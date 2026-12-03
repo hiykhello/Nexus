@@ -3,7 +3,6 @@ import config;
 import cli.tailscale_endpoint;
 import crypto;
 import net.udp_socket;
-import packet.tun_network_types;
 import tailscale.control;
 import tailscale.control_messages;
 import tailscale.magic_dns;

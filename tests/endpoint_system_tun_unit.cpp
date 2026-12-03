@@ -1,0 +1,313 @@
+// Non-root cross-platform unit & loopback tests for top-level endpoint OS TUN support.
+import std;
+import cli.endpoint_system_tun;
+import cli.openvpn_server;
+import cli.openvpn_server_tun;
+import cli.outbounds;
+import cli.proxy_http_endpoints;
+import cli.vpn_dns_bridge;
+import config;
+import packet.endpoint_tun;
+import packet.endpoint_tun_loopback;
+import relay;
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+namespace {
+    auto require(bool cond, std::string_view msg, std::source_location loc = std::source_location::current()) -> void {
+        if (!cond) {
+            std::cerr << "FAIL line " << loc.line() << ": " << msg << '\n';
+            std::exit(1);
+        }
+    }
+
+    struct TempDir {
+        fs::path path;
+        TempDir() {
+            auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            path = fs::temp_directory_path() / std::format("nexus_ep_tun_{}", stamp);
+            std::error_code ec;
+            fs::remove_all(path, ec);
+            fs::create_directories(path);
+        }
+        ~TempDir() {
+            std::error_code ec;
+            fs::remove_all(path, ec);
+        }
+    };
+
+    auto write_private(fs::path const& p, std::string_view content) -> void {
+        std::ofstream out(p, std::ios::binary | std::ios::trunc);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        require(out.good(), "write fixture file");
+        fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+    }
+
+    auto generate_pki(fs::path const& dir, fs::path& ca_crt, fs::path& srv_crt,
+                      fs::path& srv_key, fs::path& cli_crt, fs::path& cli_key) -> void {
+        fs::path ca_key = dir / "ca.key", srv_csr = dir / "srv.csr", srv_ext = dir / "srv.ext",
+                 cli_csr = dir / "cli.csr", cli_ext = dir / "cli.ext";
+        ca_crt = dir / "ca.crt"; srv_crt = dir / "srv.crt"; srv_key = dir / "srv.key";
+        cli_crt = dir / "cli.crt"; cli_key = dir / "cli.key";
+        write_private(srv_ext, "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n"
+                               "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n");
+        write_private(cli_ext, "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n");
+        auto run = [](std::string const& cmd, std::string_view lbl) { require(std::system(cmd.c_str()) == 0, lbl); };
+        run(std::format("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
+                        "-days 2 -nodes -subj /CN=EpTunCA -addext 'basicConstraints=critical,CA:TRUE' "
+                        "-addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1",
+                        ca_key.string(), ca_crt.string()), "gen CA");
+        run(std::format("openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
+                        "-nodes -subj /CN=localhost >/dev/null 2>&1 && "
+                        "openssl x509 -req -in '{}' -CA '{}' -CAkey '{}' -CAcreateserial -out '{}' -days 2 "
+                        "-extfile '{}' >/dev/null 2>&1",
+                        srv_key.string(), srv_csr.string(), srv_csr.string(), ca_crt.string(),
+                        ca_key.string(), srv_crt.string(), srv_ext.string()), "gen srv cert");
+        run(std::format("openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
+                        "-nodes -subj /CN=ep-tun-client >/dev/null 2>&1 && "
+                        "openssl x509 -req -in '{}' -CA '{}' -CAkey '{}' -CAcreateserial -out '{}' -days 2 "
+                        "-extfile '{}' >/dev/null 2>&1",
+                        cli_key.string(), cli_csr.string(), cli_csr.string(), ca_crt.string(),
+                        ca_key.string(), cli_crt.string(), cli_ext.string()), "gen cli cert");
+    }
+
+    auto make_ipv4_udp(std::array<std::uint8_t, 4> src, std::array<std::uint8_t, 4> dst,
+                       std::uint16_t sport, std::uint16_t dport, std::string_view payload)
+        -> std::vector<std::uint8_t> {
+        auto ulen = static_cast<std::uint16_t>(8u + payload.size());
+        auto tot = static_cast<std::uint16_t>(20u + ulen);
+        std::vector<std::uint8_t> p(tot, 0);
+        p[0] = 0x45; p[2] = static_cast<std::uint8_t>(tot >> 8u); p[3] = static_cast<std::uint8_t>(tot);
+        p[8] = 64; p[9] = 17;
+        std::ranges::copy(src, p.begin() + 12);
+        std::ranges::copy(dst, p.begin() + 16);
+        std::uint32_t sum = 0;
+        for (std::size_t i = 0; i < 20; i += 2) sum += (static_cast<std::uint32_t>(p[i]) << 8u) | p[i + 1];
+        while (sum >> 16u) sum = (sum & 0xffffu) + (sum >> 16u);
+        auto csum = static_cast<std::uint16_t>(~sum);
+        p[10] = static_cast<std::uint8_t>(csum >> 8u); p[11] = static_cast<std::uint8_t>(csum);
+        p[20] = static_cast<std::uint8_t>(sport >> 8u); p[21] = static_cast<std::uint8_t>(sport);
+        p[22] = static_cast<std::uint8_t>(dport >> 8u); p[23] = static_cast<std::uint8_t>(dport);
+        p[24] = static_cast<std::uint8_t>(ulen >> 8u); p[25] = static_cast<std::uint8_t>(ulen);
+        std::ranges::copy(payload, p.begin() + 28);
+        return p;
+    }
+
+    auto parse_v4_cidr_ip(std::string_view cidr) -> std::optional<std::array<std::uint8_t, 4>> {
+        auto parsed = packet::parse_tun_cidr(cidr, false);
+        if (!parsed || parsed->family != 4) return std::nullopt;
+        std::array<std::uint8_t, 4> ip{};
+        std::copy_n(parsed->address.begin(), 4, ip.begin());
+        return ip;
+    }
+
+    auto test_route_planner_and_loopback() -> void {
+        packet::EndpointTunConfig multi{
+            .interface_name = "nx-multi0", .mtu = 1400,
+            .addresses = {"10.8.0.2/24", "fd08::2/128"},
+            .include_routes = {"10.8.0.0/24"}, .auto_route = false,
+        };
+        auto plan1 = packet::build_endpoint_tun_route_plan(multi);
+        require(plan1 && plan1->addresses.size() == 2 && plan1->routes.size() == 1 && plan1->routes[0].family == 4,
+                "multi-address & explicit-only IPv4 include does not synthesize IPv6 default route");
+
+        packet::EndpointTunConfig auto_cfg{
+            .interface_name = "nx-auto0", .mtu = 1400,
+            .addresses = {"10.8.0.2/32", "fd08::2/128"},
+            .exclude_routes = {"198.51.100.10/32"},
+            .auto_route = true, .exclude_private = true,
+        };
+        auto plan2 = packet::build_endpoint_tun_route_plan(auto_cfg);
+        require(plan2 && plan2->routes.size() == 4, "auto_route emits v4/1 + v6/1 capture halves");
+        auto req_exc = packet::required_tun_excludes(*plan2);
+        require(!req_exc.empty(), "required_tun_excludes captures outer & private bypasses");
+
+        packet::EndpointTunConfig bad_name{.interface_name = "bad/name", .mtu = 1400, .addresses = {"10.0.0.2/24"}};
+        require(!packet::build_endpoint_tun_route_plan(bad_name).has_value(), "reject invalid interface-name");
+        packet::EndpointTunConfig bad_v6_mtu{.interface_name = "ok0", .mtu = 1200, .addresses = {"fd08::2/128"}};
+        require(!packet::build_endpoint_tun_route_plan(bad_v6_mtu).has_value(), "reject IPv6 MTU < 1280");
+        packet::EndpointTunConfig no_addr{.interface_name = "ok0", .mtu = 1400, .addresses = {}};
+        require(!packet::build_endpoint_tun_route_plan(no_addr).has_value(), "reject empty addresses");
+
+        static std::shared_ptr<packet::LoopbackTunWire> s_wire = std::make_shared<packet::LoopbackTunWire>();
+        auto factory = [](packet::EndpointTunConfig const& cfg)
+            -> std::expected<std::unique_ptr<packet::EndpointTunPort>, std::string> {
+            return std::make_unique<packet::LoopbackEndpointTunDevice>(s_wire, cfg);
+        };
+        packet::endpoint_tun_detail::ScopedTestPortFactory hook(factory);
+        auto port = packet::EndpointSystemTunDevice::open(multi);
+        require(port && (*port)->device_name() == "nx-multi0" && (*port)->healthy(), "loopback open");
+        s_wire->push_rx({0x45, 0x00, 0x00, 0x14});
+        require((*port)->wait_readable(50ms) == packet::EndpointTunWaitResult::readable, "loopback wait_readable");
+        std::array<std::uint8_t, 64> rx_buf{};
+        auto rd = (*port)->read_packet(rx_buf);
+        require(rd && *rd && **rd == 4, "loopback read_packet");
+        require((*port)->write_packet(std::array<std::uint8_t, 4>{1, 2, 3, 4}).has_value(), "loopback write_packet");
+        auto tx = s_wire->pop_tx(50ms);
+        require(tx && tx->size() == 4 && (*tx)[0] == 1, "loopback pop_tx");
+        multi.mtu = 1380;
+        require((*port)->reconfigure(multi).has_value() && (*port)->applied_config().mtu == 1380, "loopback reconfigure");
+        (*port)->close();
+        require(!(*port)->healthy(), "loopback closed");
+    }
+
+    struct LoopbackSlot {
+        std::shared_ptr<packet::LoopbackTunWire> srv_wire = std::make_shared<packet::LoopbackTunWire>();
+        std::shared_ptr<packet::LoopbackTunWire> cli_wire = std::make_shared<packet::LoopbackTunWire>();
+    };
+    LoopbackSlot* g_lb_slot = nullptr;
+
+    auto test_live_openvpn_system_tun_loopback(TempDir const& tmp) -> void {
+        cli::install_vpn_dns_bridge();
+        fs::path ca_crt, srv_crt, srv_key, cli_crt, cli_key;
+        generate_pki(tmp.path, ca_crt, srv_crt, srv_key, cli_crt, cli_key);
+        auto pw_file = tmp.path / "alice.pw";
+        write_private(pw_file, "ep-tun-secret");
+
+        LoopbackSlot slot;
+        g_lb_slot = &slot;
+        auto factory = [](packet::EndpointTunConfig const& cfg)
+            -> std::expected<std::unique_ptr<packet::EndpointTunPort>, std::string> {
+            auto w = cfg.interface_name == "ovpns-lb" ? g_lb_slot->srv_wire : g_lb_slot->cli_wire;
+            return std::make_unique<packet::LoopbackEndpointTunDevice>(std::move(w), cfg);
+        };
+        packet::endpoint_tun_detail::ScopedTestPortFactory hook(factory);
+
+        auto srv_cfg_res = config::parse_kdl(std::format(
+            "schema-version 1\nrole \"server\"\n"
+            "outbounds {{ outbound \"direct\" type=\"direct\"; }}\n"
+            "endpoints {{ openvpn-server \"ovpn-s\" {{ system #true; interface-name \"ovpns-lb\"; listen host=\"127.0.0.1\" port=0; "
+            "transport \"udp\"; max-clients 8; address \"10.55.0.1/24\"\n"
+            "users {{ user \"alice\" password-file=\"{}\"; }}\n"
+            "tls {{ certificate-file \"{}\"; private-key-file \"{}\"; client-ca-file \"{}\"; verify-client-certificate \"require\"; }}\n"
+            "push {{ route \"10.55.0.0/24\"; ping 10; ping-restart 60; }} }} }}\n"
+            "routing {{ final \"direct\"; }}\n",
+            pw_file.string(), srv_crt.string(), srv_key.string(), ca_crt.string()));
+        require(srv_cfg_res.has_value(), srv_cfg_res ? "" : srv_cfg_res.error());
+        auto const& srv_ep = std::get<config::OpenVpnServerEndpoint>(srv_cfg_res->endpoints[0].config);
+        auto tun_cfg_chk = cli::openvpn_server_detail::build_openvpn_server_tun_config(srv_ep);
+        require(tun_cfg_chk && tun_cfg_chk->interface_name == "ovpns-lb", "build_openvpn_server_tun_config");
+
+        cli::OpenVpnServerRuntime ovpn_srv;
+        require(ovpn_srv.configure_endpoint("ovpn-s", srv_ep).has_value(), "configure ovpn server");
+        auto ports = ovpn_srv.start();
+        require(ports && ports->size() == 1 && (*ports)[0] > 0 && ovpn_srv.device_name(0) == "ovpns-lb",
+                "start system openvpn-server on loopback TUN");
+
+        auto cli_cfg = config::parse_kdl(std::format(
+            "schema-version 1\nrole \"client\"\n"
+            "outbounds {{ outbound \"direct\" type=\"direct\"; }}\n"
+            "endpoints {{ openvpn-client \"ovpn-c\" {{ system #true; interface-name \"ovpnc-lb\"; server host=\"127.0.0.1\" port={}; transport \"udp\"\n"
+            "tls {{ server-name \"localhost\"; ca-file \"{}\"; client-cert-file \"{}\"; client-key-file \"{}\"; }}\n"
+            "authentication username=\"alice\" password-file=\"{}\"; connect-timeout-ms 4000; }} }}\n"
+            "routing {{ final \"ovpn-c\"; }}\n",
+            (*ports)[0], ca_crt.string(), cli_crt.string(), cli_key.string(), pw_file.string()));
+        require(cli_cfg.has_value(), cli_cfg ? "" : cli_cfg.error());
+
+        cli::EndpointSystemTunRuntime sys_rt;
+        require(sys_rt.configure_endpoint(cli_cfg->endpoints[0], *cli_cfg, 1).has_value(), "configure system openvpn-client");
+        require(sys_rt.start(nullptr).has_value(), "start system openvpn-client");
+
+        std::optional<std::array<std::uint8_t, 4>> assigned_v4;
+        for (int attempt = 0; attempt < 200; ++attempt) {
+            {
+                std::lock_guard lk(slot.cli_wire->mu);
+                if (!slot.cli_wire->history.empty()) {
+                    for (auto const& a : slot.cli_wire->history.back().addresses) {
+                        if ((assigned_v4 = parse_v4_cidr_ip(a))) break;
+                    }
+                }
+            }
+            if (assigned_v4) break;
+            std::this_thread::sleep_for(20ms);
+        }
+        require(assigned_v4.has_value(), "PUSH_REPLY opened client loopback TUN with assigned IPv4");
+        require(sys_rt.healthy() && ovpn_srv.healthy(), "both system TUN runtimes healthy");
+
+        // Verify Client TUN -> OpenVPN Client -> OpenVPN Server -> Server TUN packet path.
+        auto c2s = make_ipv4_udp(*assigned_v4, {10, 55, 0, 1}, 40001, 5555, "ping-c2s");
+        slot.cli_wire->push_rx(c2s);
+        auto arrived_srv = slot.srv_wire->pop_tx(2000ms);
+        require(arrived_srv && *arrived_srv == c2s, "IPv4 packet forwarded from client TUN to server TUN");
+
+        // Verify Server TUN -> OpenVPN Server -> OpenVPN Client -> Client TUN reply path.
+        auto s2c = make_ipv4_udp({10, 55, 0, 1}, *assigned_v4, 5555, 40001, "pong-s2c");
+        slot.srv_wire->push_rx(s2c);
+        auto arrived_cli = slot.cli_wire->pop_tx(2000ms);
+        require(arrived_cli && *arrived_cli == s2c, "IPv4 reply forwarded from server TUN to client TUN");
+
+        // Verify /v1/endpoints snapshot captures live system TUN status & interface name.
+        auto rt_health = cli::run_detail::EndpointRuntimeHealth{
+            .openvpn_servers = &ovpn_srv, .system_endpoints = &sys_rt};
+        auto rows = cli::run_detail::build_endpoints_snapshot(*cli_cfg, rt_health);
+        require(rows.size() == 1 && rows[0].system && rows[0].interface_name == "ovpnc-lb" && rows[0].state == "running",
+                "endpoints snapshot reports running system openvpn-client");
+
+        sys_rt.stop();
+        ovpn_srv.stop();
+        g_lb_slot = nullptr;
+    }
+
+    auto test_reload_compatibility_all_7_endpoints(TempDir const& tmp) -> void {
+        auto key = tmp.path / "s.key";
+        auto pub = tmp.path / "s.pub";
+        auto crt = tmp.path / "c.crt";
+        write_private(key, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        write_private(pub, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=");
+        write_private(crt, "cert-v1");
+        auto kdl = std::format(R"kdl(
+schema-version 1; role "client"
+dns {{ servers {{ local "dns0"; }}; final "dns0"; }}
+outbounds {{ outbound "direct" type="direct"; outbound "hop1" type="vless" {{ server host="198.51.100.50" port=443; uuid-file "{}"; }}; }}
+endpoints {{
+    wireguard "wg0" {{ system #true; interface-name "wg-s0"; detour "hop1"; private-key-file "{}"; local-address "10.1.0.2/32"; peer {{ server host="198.51.100.2" port=51820; peer-public-key-file "{}"; }}; }}
+    tailscale "ts0" {{ system #true; interface-name "ts-s0"; ephemeral #true; auth-key-file "{}"; }}
+    openvpn-client "ovc0" {{ system #true; interface-name "ovc-s0"; server host="198.51.100.3" port=1194; tls {{ server-name "v"; ca-file "{}"; }}; }}
+    openvpn-server "ovs0" {{ system #true; interface-name "ovs-s0"; listen host="127.0.0.1" port=11941; address "10.9.0.1/24"; tls {{ certificate-file "{}"; private-key-file "{}"; }}; }}
+    openconnect "oc0" {{ system #true; interface-name "oc-s0"; server host="198.51.100.4" port=443; tls {{ server-name "c"; ca-file "{}"; }}; authentication {{ cookie-file "{}"; }}; }}
+    masque-client "mqc0" {{ system #true; interface-name "mqc-s0"; server host="198.51.100.5" port=443; local-address "10.2.0.2/32"; bearer-file "{}"; ca-file "{}"; }}
+    masque-server "mqs0" {{ system #true; interface-name "mqs-s0"; listen host="127.0.0.1" port=4443; address "10.3.0.1/24"; bearer-file "{}"; tls {{ certificate-file "{}"; private-key-file "{}"; }}; }}
+}}
+routing {{ final "direct"; }}
+)kdl",
+            pub.string(), key.string(), pub.string(), crt.string(), crt.string(), crt.string(), key.string(),
+            crt.string(), crt.string(), crt.string(), crt.string(), crt.string(), crt.string(), key.string());
+
+        auto base = config::parse_kdl(kdl);
+        require(base.has_value(), base ? "" : "parse 7-endpoint KDL: " + base.error());
+        require(cli::system_endpoints_reload_compatible(*base, *base), "7-endpoint identity compatible");
+
+        auto mod_wg = *base; std::get<config::WireGuardEndpoint>(mod_wg.endpoints[0].config).l3.mtu = 1380;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_wg), "wg change requires restart");
+        auto mod_ts = *base; std::get<config::TailscaleEndpoint>(mod_ts.endpoints[1].config).accept_routes = true;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_ts), "ts change requires restart");
+        auto mod_ovc = *base; std::get<config::OpenVpnClientEndpoint>(mod_ovc.endpoints[2].config).port = 1195;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_ovc), "ovpn-client change requires restart");
+        auto mod_ovs = *base; std::get<config::OpenVpnServerEndpoint>(mod_ovs.endpoints[3].config).l3.mtu = 1360;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_ovs), "ovpn-server system change requires restart");
+        auto mod_oc = *base; std::get<config::OpenConnectEndpoint>(mod_oc.endpoints[4].config).port = 8443;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_oc), "openconnect change requires restart");
+        auto mod_mqc = *base; std::get<config::MasqueClientEndpoint>(mod_mqc.endpoints[5].config).l3.mtu = 1350;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_mqc), "masque-client change requires restart");
+        auto mod_mqs = *base; std::get<config::MasqueServerEndpoint>(mod_mqs.endpoints[6].config).listen_port = 4444;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_mqs), "masque-server change requires restart");
+        auto mod_hop = *base; mod_hop.vless_outbounds[0].config.port = 8443;
+        require(!cli::system_endpoints_reload_compatible(*base, mod_hop), "wg detour hop change requires restart");
+
+        auto fp1 = cli::system_endpoint_secrets_fingerprint(*base);
+        require(fp1.has_value(), "initial secrets fingerprint");
+        write_private(crt, "cert-v2");
+        auto fp2 = cli::system_endpoint_secrets_fingerprint(*base);
+        require(fp2.has_value() && *fp2 != *fp1, "rotating endpoint secret invalidates fingerprint");
+    }
+}
+
+auto main() -> int {
+    TempDir tmp;
+    test_route_planner_and_loopback();
+    test_live_openvpn_system_tun_loopback(tmp);
+    test_reload_compatibility_all_7_endpoints(tmp);
+    std::cout << "endpoint_system_tun_unit: ALL PASSED\n";
+    return 0;
+}

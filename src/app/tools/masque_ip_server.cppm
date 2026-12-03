@@ -22,7 +22,7 @@ export namespace cli::masque_enabled {
 
     auto make_ip_server_port(config::MasqueIpInbound const&, config::MasqueInbound const&) ->
         std::expected<masque::IpServerPort, std::string>;
-    auto make_linux_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
+    auto make_system_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
         std::expected<masque::IpServerPort, std::string>;
     auto make_userspace_ip_server_port(config::MasqueServerEndpoint const&,
         std::shared_ptr<MasqueUserspacePortHooks> hooks = {}) ->

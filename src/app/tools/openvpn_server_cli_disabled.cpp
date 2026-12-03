@@ -63,6 +63,7 @@ namespace cli {
     auto OpenVpnServerRuntime::endpoint_count() const noexcept -> std::size_t { return 0; }
     auto OpenVpnServerRuntime::bound_port(std::size_t) const noexcept -> std::uint16_t { return 0; }
     auto OpenVpnServerRuntime::endpoint_healthy(std::size_t) const noexcept -> bool { return false; }
+    auto OpenVpnServerRuntime::device_name(std::size_t) const -> std::string { return {}; }
     auto OpenVpnServerRuntime::stats(std::size_t) const -> OpenVpnServerRuntimeStats { return {}; }
     auto OpenVpnServerRuntime::inject_ip_packet(std::size_t, std::span<std::uint8_t const>) -> bool { return false; }
     auto OpenVpnServerRuntime::healthy() const noexcept -> bool { return true; }

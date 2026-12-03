@@ -10,6 +10,11 @@ namespace cli::tailscale_outbound {
         return std::unexpected("Tailscale endpoint is unavailable in this build");
     }
 
+    auto make_system_service(config::TailscaleEndpoint const&, std::string_view, config::DnsRouting const*, std::uint64_t)
+        -> std::expected<std::unique_ptr<SystemService>, std::string> {
+        return std::unexpected("Tailscale endpoint is unavailable in this build");
+    }
+
     auto resolve_dns_query(std::string_view, std::string_view, std::uint16_t, bool, bool, std::uint64_t) -> DnsQueryPlan {
         return DnsQueryPlan{.action = DnsAction::not_ready};
     }

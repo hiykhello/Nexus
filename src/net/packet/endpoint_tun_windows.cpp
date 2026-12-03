@@ -1,0 +1,130 @@
+// Windows Wintun + WindowsTunNetwork backend for EndpointSystemTunDevice.
+module;
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+module packet.endpoint_tun;
+import std;
+import packet.tun_windows;
+import packet.tun_network_windows;
+
+namespace packet::endpoint_tun_detail {
+    namespace {
+        class WindowsEndpointTunBackend final : public EndpointSystemTunDevice::Backend {
+            WindowsTun tun_;
+            WindowsTunNetwork network_;
+            TunRoutePlan current_plan_;
+            std::string dev_name_;
+            HANDLE wake_event_ = nullptr;
+            std::atomic_bool closed_{false};
+            bool failed_ = false;
+
+        public:
+            WindowsEndpointTunBackend(WindowsTun tun, WindowsTunNetwork net, TunRoutePlan plan,
+                                      std::string dev_name, HANDLE wake_event) noexcept
+                : tun_(std::move(tun)), network_(std::move(net)), current_plan_(std::move(plan)),
+                  dev_name_(std::move(dev_name)), wake_event_(wake_event) {}
+
+            ~WindowsEndpointTunBackend() override { close(); }
+
+            auto read_packet(std::span<std::uint8_t> out)
+                -> std::expected<std::optional<std::size_t>, std::error_code> override {
+                if (closed_.load(std::memory_order_acquire))
+                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                auto res = tun_.read_packet(out);
+                if (res) return *res;
+                if (auto const* ec = std::get_if<std::error_code>(&res.error())) return std::unexpected(*ec);
+                return std::unexpected(std::make_error_code(std::errc::io_error));
+            }
+
+            auto write_packet(std::span<std::uint8_t const> ip_packet)
+                -> std::expected<void, std::error_code> override {
+                if (closed_.load(std::memory_order_acquire))
+                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                auto res = tun_.write_packet(ip_packet);
+                if (res) return {};
+                if (auto const* ec = std::get_if<std::error_code>(&res.error())) return std::unexpected(*ec);
+                return std::unexpected(std::make_error_code(std::errc::io_error));
+            }
+
+            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
+                if (closed_.load(std::memory_order_acquire)) return EndpointTunWaitResult::error;
+                HANDLE read_ev = static_cast<HANDLE>(tun_.read_wait_handle());
+                DWORD const ms = timeout.count() >= std::chrono::milliseconds::max().count()
+                    ? INFINITE
+                    : static_cast<DWORD>(std::max<std::chrono::milliseconds::rep>(0, timeout.count()));
+                if (!read_ev || !wake_event_) return EndpointTunWaitResult::error;
+                HANDLE handles[2]{wake_event_, read_ev};
+                DWORD rc = ::WaitForMultipleObjects(2, handles, FALSE, ms);
+                if (rc == WAIT_OBJECT_0) {
+                    ::ResetEvent(wake_event_);
+                    return EndpointTunWaitResult::woken;
+                }
+                if (rc == WAIT_OBJECT_0 + 1) return EndpointTunWaitResult::readable;
+                if (rc == WAIT_TIMEOUT) return EndpointTunWaitResult::timeout;
+                return EndpointTunWaitResult::error;
+            }
+
+            auto wake() noexcept -> void override {
+                if (wake_event_) (void)::SetEvent(wake_event_);
+            }
+
+            auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan)
+                -> std::expected<void, std::string> override {
+                if (closed_.load(std::memory_order_acquire))
+                    return std::unexpected("Windows endpoint TUN is closed");
+                auto const luid = tun_.luid();
+                network_.stop();
+                if (auto st = network_.start(luid, plan); !st) {
+                    if (network_.start(luid, current_plan_))
+                        return std::unexpected("Windows Wintun reconfigure failed (rolled back): " + st.error().message());
+                    failed_ = true;
+                    return std::unexpected("Windows Wintun reconfigure failed: " + st.error().message());
+                }
+                current_plan_ = plan;
+                return {};
+            }
+
+            auto native_fd() const noexcept -> int override { return -1; }
+            auto device_name() const noexcept -> std::string_view override { return dev_name_; }
+            auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
+
+            auto close() noexcept -> void override {
+                if (closed_.exchange(true, std::memory_order_acq_rel)) return;
+                wake();
+                network_.stop();
+                tun_.close();
+                if (wake_event_) { ::CloseHandle(wake_event_); wake_event_ = nullptr; }
+            }
+        };
+    }
+
+    auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan)
+        -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+        HANDLE wake_ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!wake_ev) return std::unexpected("cannot create Windows Wintun wake event");
+        auto tun = WindowsTun::open(WintunConfig{
+            .name = cfg.interface_name.empty() ? std::string("Nexus") : cfg.interface_name,
+            .tunnel_type = "Nexus",
+            .ring_capacity = 0x400000});
+        if (!tun) {
+            ::CloseHandle(wake_ev);
+            if (auto const* werr = std::get_if<WintunError>(&tun.error())) {
+                if (*werr == WintunError::dll_missing)
+                    return std::unexpected("Windows system TUN requires wintun.dll next to nexus executable");
+            }
+            return std::unexpected("cannot create Windows Wintun adapter (requires Administrator privileges)");
+        }
+        std::string dev_name(tun->adapter_name());
+        WindowsTunNetwork network;
+        if (auto st = network.start(tun->luid(), plan); !st) {
+            tun->close();
+            ::CloseHandle(wake_ev);
+            return std::unexpected("cannot configure Windows Wintun routes: " + st.error().message());
+        }
+        return std::make_unique<WindowsEndpointTunBackend>(
+            std::move(*tun), std::move(network), plan, std::move(dev_name), wake_ev);
+    }
+}

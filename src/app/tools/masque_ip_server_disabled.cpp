@@ -7,7 +7,7 @@ namespace cli::masque_enabled {
         return std::unexpected("MASQUE CONNECT-IP server is unavailable in this build");
     }
 
-    auto make_linux_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
+    auto make_system_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
         std::expected<masque::IpServerPort, std::string> {
         return std::unexpected("MASQUE system TUN server is unavailable in this build");
     }

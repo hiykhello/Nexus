@@ -77,4 +77,16 @@ export namespace platform {
     [[nodiscard]] constexpr auto windows_unicast_if_option_value(std::uint32_t ifindex, bool ipv6) noexcept -> std::uint32_t {
         return ipv6 ? ifindex : host_to_net32(ifindex);
     }
+
+    [[nodiscard]] constexpr auto host_os_name() noexcept -> std::string_view {
+#if defined(_WIN32)
+        return "windows";
+#elif defined(__APPLE__)
+        return "darwin";
+#elif defined(__ANDROID__)
+        return "android";
+#else
+        return "linux";
+#endif
+    }
 }

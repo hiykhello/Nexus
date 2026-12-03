@@ -39,8 +39,10 @@ import wireguard.routing;
 import capy;
 import corosio;
 import relay.l3_mux;
+import :raw_l3_host;
 import :wireguard_detour;
 import :l3_tunnel;
+import :raw_l3_runner;
 
 namespace relay {
     namespace {
@@ -55,8 +57,7 @@ namespace relay {
         }
 
         auto parse_allowed_prefix(std::string_view text) -> std::optional<wireguard::AllowedPrefix> {
-            auto slash = text.find('/');
-            if (slash == std::string_view::npos) return std::nullopt;
+            auto slash = text.find('/'); if (slash == std::string_view::npos) return std::nullopt;
             auto ip = platform::parse_ip_address(text.substr(0, slash));
             unsigned bits = 0; auto ps = text.substr(slash + 1);
             auto [end, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), bits);
@@ -64,30 +65,21 @@ namespace relay {
             wireguard::AllowedPrefix out{static_cast<std::uint8_t>(ip->size == 4 ? 4 : 6), ip->bytes, static_cast<std::uint8_t>(bits)};
             return wireguard::valid_prefix(out) ? std::optional(out) : std::nullopt;
         }
-
         using wg_detail::to_udp_endpoint;
-
         struct SocketBinder {
-            platform::SocketBinding const& binding;
-            Clock::time_point deadline;
+            platform::SocketBinding const& binding; Clock::time_point deadline;
             auto operator()(int fd) const noexcept -> std::error_code {
                 return binding.configured() ? platform::apply_socket_binding(fd, binding, true, deadline) : std::error_code{};
             }
         };
 
         struct WgPeerConfig {
-            std::string host;
-            std::uint16_t port = 51820;
-            wireguard::Key peer_public{};
-            std::optional<wireguard::SecretKey> psk;
-            std::vector<wireguard::AllowedPrefix> allowed_ips;
-            wireguard::ReservedProfile reserved{};
-            std::uint16_t keepalive_s = 0;
-            WgPeerConfig() = default;
-            WgPeerConfig(WgPeerConfig&&) noexcept = default;
+            std::string host; std::uint16_t port = 51820; wireguard::Key peer_public{};
+            std::optional<wireguard::SecretKey> psk; std::vector<wireguard::AllowedPrefix> allowed_ips;
+            wireguard::ReservedProfile reserved{}; std::uint16_t keepalive_s = 0;
+            WgPeerConfig() = default; WgPeerConfig(WgPeerConfig&&) noexcept = default;
             auto operator=(WgPeerConfig&&) noexcept -> WgPeerConfig& = default;
-            WgPeerConfig(WgPeerConfig const&) = delete;
-            auto operator=(WgPeerConfig const&) -> WgPeerConfig& = delete;
+            WgPeerConfig(WgPeerConfig const&) = delete; auto operator=(WgPeerConfig const&) -> WgPeerConfig& = delete;
             ~WgPeerConfig() { if (psk) psk->clear(); }
         };
 
@@ -118,6 +110,8 @@ namespace relay {
                 std::unique_ptr<wireguard::MultiPeerOutbound> multi;
                 net::UdpSocket multi_udp;
                 L3Mux mux;
+                endpoints::RawL3Callbacks raw_l3;
+                std::vector<std::string> resolved_outer_excludes;
                 bool started = false, connecting = false, stopped = false, loop_active = false;
                 std::optional<wireguard::PeerHandle> peer;
                 std::stop_source stop_src;
@@ -157,7 +151,8 @@ namespace relay {
                         }
                         auto ms = now_ms();
                         while (auto pkt = h->multi->take_rx()) {
-                            h->mux.on_ip_packet(pkt->ip_packet, ms);
+                            if (h->raw_l3.on_rx_ip) h->raw_l3.on_rx_ip(pkt->ip_packet);
+                            else h->mux.on_ip_packet(pkt->ip_packet, ms);
                             moved = true;
                         }
                         h->mux.tick(ms);
@@ -179,7 +174,8 @@ namespace relay {
                         bool moved = prog->received > 0 || prog->processed > 0 || prog->sent > 0;
                         auto ms = now_ms();
                         while (auto pkt = h->port->take_packet()) {
-                            h->mux.on_ip_packet(pkt->packet(), ms);
+                            if (h->raw_l3.on_rx_ip) h->raw_l3.on_rx_ip(pkt->packet());
+                            else h->mux.on_ip_packet(pkt->packet(), ms);
                             moved = true;
                         }
                         h->mux.tick(ms);
@@ -203,13 +199,9 @@ namespace relay {
 
                 static auto run(std::shared_ptr<Host> h) -> capy::task<> {
                     struct Guard { Host& host; ~Guard() { host.loop_active = false; } } guard{*h};
-                    if (h->multi) {
-                        (void)co_await poll_multi_loop(h.get());
-                    } else if (h->detour) {
-                        (void)co_await capy::when_all(poll_loop(h.get()), detour_io(h.get(), true), detour_io(h.get(), false));
-                    } else {
-                        (void)co_await poll_loop(h.get());
-                    }
+                    if (h->multi) (void)co_await poll_multi_loop(h.get());
+                    else if (h->detour) (void)co_await capy::when_all(poll_loop(h.get()), detour_io(h.get(), true), detour_io(h.get(), false));
+                    else (void)co_await poll_loop(h.get());
                 }
 
                 auto start_multi(Session& s, DnsSlot& dns, Clock::time_point deadline) -> capy::task<bool> {
@@ -241,6 +233,7 @@ namespace relay {
                             spec.psk.emplace(std::move(copy));
                         }
                         spec.endpoint = to_udp_endpoint(eps->front());
+                        resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(spec.endpoint));
                         spec.allowed_ips = pc.allowed_ips;
                         spec.mtu = profile.l3.mtu;
                         spec.persistent_keepalive = std::chrono::seconds(pc.keepalive_s);
@@ -288,12 +281,17 @@ namespace relay {
                             ? co_await resolve_bootstrap_owned(s, context, dns, *profile.bootstrap, pc.host, pc.port, deadline)
                             : co_await resolve_local_owned(s, context, dns, pc.host, pc.port, deadline);
                         if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
-                        auto const& ep = eps->front();
-                        auto target = to_udp_endpoint(ep);
+                        auto const& ep = eps->front(); auto target = to_udp_endpoint(ep);
                         if (via) {
+                            net::UdpEndpoint detour_peer{};
                             detour = std::make_unique<WireGuardDetour>(s, context, ep);
+                            detour->session.physical_peer = &detour_peer;
                             auto connected = co_await detour->connect(*via, context, deadline);
+                            detour->session.physical_peer = nullptr;
                             if (!connected || stopped || s.closed || Clock::now() >= deadline) co_return false;
+                            resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(detour_peer.port ? detour_peer : target));
+                        } else {
+                            resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(target));
                         }
                         wireguard::PortOptions popts{};
                         popts.business_bytes = 2 * 1024 * 1024;
@@ -342,14 +340,8 @@ namespace relay {
 
                 auto stop() noexcept -> void {
                     if (stopped) return;
-                    stopped = true;
-                    stop_src.request_stop();
-                    ready_event.set();
-                    mux.reset_flows();
-                    if (detour) detour->close();
-                    if (port) port->stop();
-                    if (multi) multi->close();
-                    multi_udp.close();
+                    stopped = true; stop_src.request_stop(); ready_event.set(); mux.reset_flows();
+                    if (detour) detour->close(); if (port) port->stop(); if (multi) multi->close(); multi_udp.close();
                 }
             };
 
@@ -415,69 +407,51 @@ namespace relay {
             }
             return pc;
         }
+        auto build_wg_profile(config::WireGuardEndpoint const& cfg) -> std::expected<std::shared_ptr<WgProfile>, std::string> {
+            if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.l3.mtu < 68 || cfg.l3.mtu > 1500 ||
+                cfg.l3.idle_timeout_s > 86400 || !cfg.tcp_options.valid())
+                return std::unexpected("invalid WireGuard endpoint options");
+            auto profile = std::make_shared<WgProfile>();
+            profile->bootstrap = cfg.bootstrap_index; profile->timeout_ms = cfg.connect_timeout_ms;
+            profile->l3 = {cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.l3.mtu};
+            profile->on_demand = cfg.l3.on_demand; profile->idle_timeout_s = cfg.l3.idle_timeout_s ? cfg.l3.idle_timeout_s : 120u;
+            profile->options = cfg.tcp_options;
+            auto f = rulefile::read_private_file(cfg.private_key_file);
+            if (!f) return std::unexpected("WireGuard private-key-file: " + f.error());
+            if (!encoding::decode_key(f->bytes(), profile->private_key.writable())) return std::unexpected("WireGuard private-key-file invalid base64");
+            auto add_peer_entry = [&](std::string_view host, std::uint16_t port, std::string_view pub, std::optional<std::string_view> psk,
+                std::vector<std::string> const& ips, bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t ka) -> std::expected<void, std::string> {
+                auto loaded = load_peer(host, port, pub, psk, ips, warp, reserved, ka);
+                if (!loaded) return std::unexpected(loaded.error());
+                profile->peers.push_back(std::move(*loaded)); return {};
+            };
+            if (!cfg.peers.empty()) {
+                for (auto const& p : cfg.peers) {
+                    if (auto r = add_peer_entry(p.host, p.port, p.peer_public_key_file,
+                        p.preshared_key_file ? std::optional<std::string_view>(*p.preshared_key_file) : std::nullopt,
+                        p.allowed_ips, p.warp, p.reserved, p.keepalive_s); !r) return std::unexpected(r.error());
+                }
+            } else if (auto r = add_peer_entry(cfg.host, cfg.port, cfg.peer_public_key_file,
+                cfg.preshared_key_file ? std::optional<std::string_view>(*cfg.preshared_key_file) : std::nullopt,
+                {}, cfg.warp, cfg.reserved, cfg.keepalive_s); !r) return std::unexpected(r.error());
+            return profile;
+        }
     }
 
     auto make_wireguard_factory(config::WireGuardEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
-        if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.l3.mtu < 68 || cfg.l3.mtu > 1500 ||
-            cfg.l3.idle_timeout_s > 86400 || !cfg.tcp_options.valid())
-            return std::unexpected("invalid WireGuard endpoint options");
-        auto profile = std::make_shared<WgProfile>();
-        profile->bootstrap = cfg.bootstrap_index;
-        profile->timeout_ms = cfg.connect_timeout_ms;
-        profile->l3 = {cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.l3.mtu};
-        profile->on_demand = cfg.l3.on_demand;
-        profile->idle_timeout_s = cfg.l3.idle_timeout_s ? cfg.l3.idle_timeout_s : 120u;
-        profile->options = cfg.tcp_options;
-        {
-            auto f = rulefile::read_private_file(cfg.private_key_file);
-            if (!f) return std::unexpected("WireGuard private-key-file: " + f.error());
-            if (!encoding::decode_key(f->bytes(), profile->private_key.writable()))
-                return std::unexpected("WireGuard private-key-file invalid base64");
-        }
-        if (!cfg.peers.empty()) {
-            for (auto const& p : cfg.peers) {
-                auto psk = p.preshared_key_file ? std::optional<std::string_view>(*p.preshared_key_file) : std::nullopt;
-                auto loaded = load_peer(p.host, p.port, p.peer_public_key_file, psk, p.allowed_ips, p.warp, p.reserved, p.keepalive_s);
-                if (!loaded) return std::unexpected(loaded.error());
-                profile->peers.push_back(std::move(*loaded));
-            }
-        } else {
-            auto psk = cfg.preshared_key_file ? std::optional<std::string_view>(*cfg.preshared_key_file) : std::nullopt;
-            auto loaded = load_peer(cfg.host, cfg.port, cfg.peer_public_key_file, psk, {}, cfg.warp, cfg.reserved, cfg.keepalive_s);
-            if (!loaded) return std::unexpected(loaded.error());
-            profile->peers.push_back(std::move(*loaded));
-        }
+        auto built = build_wg_profile(cfg); if (!built) return std::unexpected(built.error());
+        auto profile = std::move(*built);
         TunnelFactory factory{
-            [profile](Session& s, io::io_context& ctx, bool relay_local, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
-                auto const& binding = lower ? lower->binding : profile->options.binding;
-                auto h = profile->get_host(ctx, binding, nullptr);
-                return h ? pro::make_proxy<TunnelFacade, WgTunnel>(s, std::move(h), profile->timeout_ms, relay_local) : pro::proxy<TunnelFacade>{};
+            [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
+                auto h = profile->get_host(ctx, lower ? lower->binding : profile->options.binding, nullptr);
+                return h ? pro::make_proxy<TunnelFacade, WgTunnel>(s, std::move(h), profile->timeout_ms, rl) : pro::proxy<TunnelFacade>{};
             },
-            cfg.connect_timeout_ms, [profile](Session& s, io::io_context& ctx, TunnelFactory const& lower, bool relay_local) -> pro::proxy<TunnelFacade> {
+            cfg.connect_timeout_ms, [profile](Session& s, io::io_context& ctx, TunnelFactory const& lower, bool rl) -> pro::proxy<TunnelFacade> {
                 if (profile->peers.size() > 1 || profile->on_demand) return pro::proxy<TunnelFacade>{};
                 auto h = profile->get_host(ctx, platform::SocketBinding{}, &lower);
-                return h ? pro::make_proxy<TunnelFacade, WgTunnel>(s, std::move(h), profile->timeout_ms, relay_local) : pro::proxy<TunnelFacade>{};
+                return h ? pro::make_proxy<TunnelFacade, WgTunnel>(s, std::move(h), profile->timeout_ms, rl) : pro::proxy<TunnelFacade>{};
             }, std::nullopt, cfg.tcp_options.configured()};
-        factory.stop_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            try { profile->stopping.try_emplace(&ctx, std::uint8_t{}); } catch (...) {}
-            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
-        };
-        factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
-            std::lock_guard lock(profile->mutex);
-            auto it = profile->hosts.find(&ctx);
-            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
-            return ok;
-        };
-        factory.finish_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            profile->hosts.erase(&ctx);
-            std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; });
-            profile->stopping.erase(&ctx);
-        };
-        return factory;
+        l3_detail::attach_l3_factory_lifecycle(factory, profile); return factory;
     }
 
     auto make_wireguard_factory(std::string_view host, std::uint16_t port, std::string_view private_key_file,
@@ -486,14 +460,35 @@ namespace relay {
         bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu, std::uint16_t keepalive_s,
         std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options)
         -> std::expected<TunnelFactory, std::string> {
-        config::WireGuardEndpoint cfg;
-        cfg.host = std::string(host); cfg.port = port;
-        cfg.private_key_file = std::string(private_key_file);
-        cfg.peer_public_key_file = std::string(peer_public_key_file);
-        if (preshared_key_file) cfg.preshared_key_file = std::string(*preshared_key_file);
-        cfg.has_v4 = has_v4; cfg.local_v4 = local_v4; cfg.has_v6 = has_v6; cfg.local_v6 = local_v6;
-        cfg.warp = warp; cfg.reserved = reserved; cfg.l3.mtu = mtu; cfg.keepalive_s = keepalive_s;
-        cfg.bootstrap_index = bootstrap; cfg.connect_timeout_ms = timeout_ms; cfg.tcp_options = std::move(options);
+        config::WireGuardEndpoint cfg{ .host = std::string(host), .port = port, .has_v4 = has_v4, .local_v4 = local_v4,
+            .has_v6 = has_v6, .local_v6 = local_v6, .warp = warp, .reserved = reserved, .keepalive_s = keepalive_s,
+            .private_key_file = std::string(private_key_file), .peer_public_key_file = std::string(peer_public_key_file),
+            .preshared_key_file = preshared_key_file ? std::string(*preshared_key_file) : std::string{},
+            .bootstrap_index = bootstrap, .connect_timeout_ms = timeout_ms, .tcp_options = std::move(options) };
+        cfg.l3.mtu = mtu;
         return make_wireguard_factory(cfg);
+    }
+
+    namespace endpoints {
+        auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
+            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            auto built = build_wg_profile(cfg);
+            if (!built) return std::unexpected(built.error());
+            auto seed = [cfg](WgProfile::Host& h) {
+                if (!h.raw_l3.on_network_update) return;
+                RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = cfg.l3.mtu, .exclude_routes = cfg.route_exclude};
+                for (auto const& e : h.resolved_outer_excludes) if (!e.empty()) spec.exclude_routes.push_back(e);
+                std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6);
+                if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
+                if (!cfg.peers.empty()) {
+                    for (auto const& p : cfg.peers) for (auto const& a : p.allowed_ips) {
+                        if (a == "0.0.0.0/0" || a == "::/0") spec.auto_route = true; else spec.include_routes.push_back(a);
+                    }
+                } else spec.auto_route = true;
+                h.raw_l3.on_network_update(spec);
+            };
+            return std::make_unique<raw_l3_detail::RawL3SessionImpl<WgProfile, WgProfile::Host, decltype(seed)>>(
+                std::move(*built), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, std::move(seed));
+        }
     }
 }

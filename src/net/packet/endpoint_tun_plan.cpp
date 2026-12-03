@@ -1,0 +1,134 @@
+// Portable route-plan builder, validation, and factory dispatch for EndpointSystemTunDevice.
+module packet.endpoint_tun;
+import std;
+import platform.ip_address;
+
+namespace packet {
+    namespace {
+        std::atomic<endpoint_tun_detail::PortOverrideFn> g_test_port_factory{nullptr};
+
+        auto parse_endpoint_address_cidr(std::string_view text) -> std::optional<TunCidr> {
+            if (text.contains('/')) return parse_tun_cidr(text, false);
+            auto ip = platform::parse_ip_address(text);
+            if (!ip) return std::nullopt;
+            TunCidr out{.family = static_cast<std::uint8_t>(ip->size == 4 ? 4 : 6), .address = ip->bytes,
+                        .prefix = static_cast<std::uint8_t>(ip->size == 4 ? 32 : 128)};
+            if (out.family == 4) std::fill(out.address.begin() + 4, out.address.end(), 0);
+            return out;
+        }
+    }
+
+    auto valid_endpoint_tun_name(std::string_view name) noexcept -> bool {
+        if (name.empty()) return true;
+        if (name.size() > 15 || name == "." || name == "..") return false;
+        return std::ranges::all_of(name, [](unsigned char c) noexcept {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        });
+    }
+
+    auto build_endpoint_tun_route_plan(EndpointTunConfig const& cfg)
+        -> std::expected<TunRoutePlan, std::string> {
+        if (!valid_endpoint_tun_name(cfg.interface_name))
+            return std::unexpected("invalid endpoint TUN interface-name");
+        if (cfg.mtu < 68 || cfg.mtu > 65535)
+            return std::unexpected("endpoint TUN MTU must be between 68 and 65535");
+        if (cfg.addresses.empty())
+            return std::unexpected("endpoint TUN configuration requires at least one local address");
+
+        TunRoutePlan plan{.mtu = cfg.mtu};
+        bool has_v4 = false, has_v6 = false;
+        for (auto const& raw : cfg.addresses) {
+            auto parsed = parse_endpoint_address_cidr(raw);
+            if (!parsed) return std::unexpected("invalid endpoint TUN address: " + raw);
+            if (!std::ranges::contains(plan.addresses, *parsed)) plan.addresses.push_back(*parsed);
+            if (parsed->family == 4) has_v4 = true;
+            else has_v6 = true;
+        }
+        if (has_v6 && cfg.mtu < 1280)
+            return std::unexpected("IPv6 TUN requires MTU >= 1280");
+
+        auto family_enabled = [&](std::uint8_t fam) noexcept {
+            return (fam == 4 && has_v4) || (fam == 6 && has_v6);
+        };
+        std::unordered_set<TunCidr, TunCidrHash> seen_exc, seen_rt;
+        seen_exc.reserve(cfg.exclude_routes.size() + 7);
+        auto push_exc = [&](TunCidr const& c) {
+            if (seen_exc.insert(c).second) plan.excludes.push_back(c);
+        };
+        for (auto const& raw : cfg.exclude_routes) {
+            auto parsed = parse_endpoint_address_cidr(raw);
+            if (!parsed) return std::unexpected("invalid endpoint exclude route CIDR: " + raw);
+            if (family_enabled(parsed->family)) push_exc(mask_tun_cidr(*parsed));
+        }
+        if (cfg.exclude_private) {
+            constexpr std::array private_cidrs{
+                TunCidr{4, {10}, 8}, TunCidr{4, {172, 16}, 12},
+                TunCidr{4, {192, 168}, 16}, TunCidr{4, {100, 64}, 10},
+                TunCidr{4, {169, 254}, 16}, TunCidr{6, {0xfc}, 7},
+                TunCidr{6, {0xfe, 0x80}, 10}
+            };
+            for (auto const& exc : private_cidrs)
+                if (family_enabled(exc.family)) push_exc(exc);
+        }
+
+        TunPrefixIndex const exc_index(plan.excludes);
+        auto emit_route = [&](TunCidr const& candidate) {
+            if (!exc_index.covers(candidate) && seen_rt.insert(candidate).second)
+                plan.routes.push_back(candidate);
+        };
+        for (auto const& raw : cfg.include_routes) {
+            auto parsed = parse_tun_cidr(raw, true);
+            if (!parsed) return std::unexpected("invalid endpoint include route CIDR: " + raw);
+            if (!family_enabled(parsed->family)) continue;
+            if (parsed->prefix == 0) {
+                emit_route(TunCidr{parsed->family, {0}, 1});
+                emit_route(TunCidr{parsed->family, {0x80}, 1});
+            } else {
+                emit_route(mask_tun_cidr(*parsed));
+            }
+        }
+        if (cfg.auto_route) {
+            if (has_v4) {
+                emit_route(TunCidr{4, {0}, 1});
+                emit_route(TunCidr{4, {0x80}, 1});
+            }
+            if (has_v6) {
+                emit_route(TunCidr{6, {0}, 1});
+                emit_route(TunCidr{6, {0x80}, 1});
+            }
+        }
+        return plan;
+    }
+
+    auto EndpointSystemTunDevice::open(EndpointTunConfig const& cfg)
+        -> std::expected<std::unique_ptr<EndpointTunPort>, std::string> {
+        if (auto* fn = g_test_port_factory.load(std::memory_order_acquire)) return fn(cfg);
+        auto plan = build_endpoint_tun_route_plan(cfg);
+        if (!plan) return std::unexpected(plan.error());
+        auto backend = endpoint_tun_detail::open_platform_backend(cfg, *plan);
+        if (!backend) return std::unexpected(backend.error());
+        auto port = std::unique_ptr<EndpointSystemTunDevice>(
+            new EndpointSystemTunDevice(std::move(*backend), cfg));
+        return std::unique_ptr<EndpointTunPort>(std::move(port));
+    }
+
+    auto EndpointSystemTunDevice::reconfigure(EndpointTunConfig const& cfg)
+        -> std::expected<void, std::string> {
+        if (!backend_) return std::unexpected("endpoint TUN device is closed");
+        if (cfg == config_) return {};
+        auto plan = build_endpoint_tun_route_plan(cfg);
+        if (!plan) return std::unexpected(plan.error());
+        if (auto ok = backend_->reconfigure(cfg, *plan); !ok) return std::unexpected(ok.error());
+        config_ = cfg;
+        return {};
+    }
+
+    namespace endpoint_tun_detail {
+        ScopedTestPortFactory::ScopedTestPortFactory(PortOverrideFn fn) noexcept
+            : prev_(g_test_port_factory.exchange(fn, std::memory_order_acq_rel)) {}
+        ScopedTestPortFactory::~ScopedTestPortFactory() {
+            g_test_port_factory.store(prev_, std::memory_order_release);
+        }
+    }
+}

@@ -1815,3 +1815,8 @@ required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]
 kind = "bin"
 main = "../wave4_cli_glue_unit.cpp"
 required_features = ["snell", "openvpn", "openconnect", "test-bins"]
+
+[targets.endpoint-system-tun-unit]
+kind = "bin"
+main = "../endpoint_system_tun_unit.cpp"
+required_features = ["wireguard-outbound", "tailscale-outbound", "openvpn", "openconnect", "masque-outbound", "masque-cli", "control-http", "tls", "test-bins"]

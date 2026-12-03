@@ -7,9 +7,21 @@ import relay;
 import utility;
 
 export namespace cli::tailscale_outbound {
+    struct SystemService {
+        virtual ~SystemService() = default;
+        [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
+        [[nodiscard]] virtual auto device_name() const -> std::string = 0;
+        [[nodiscard]] virtual auto failure() const -> std::optional<std::string> = 0;
+        virtual auto stop() noexcept -> void = 0;
+    };
+
     auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view tag,
                      config::DnsRouting const* dns = nullptr, std::uint64_t config_generation = 0)
         -> std::expected<void, std::string>;
+    [[nodiscard]] auto make_system_service(config::TailscaleEndpoint const&, std::string_view tag,
+                                           config::DnsRouting const* dns = nullptr,
+                                           std::uint64_t config_generation = 0)
+        -> std::expected<std::unique_ptr<SystemService>, std::string>;
 
     enum class DnsAction : std::uint8_t { not_ready, answer_local, nxdomain, forward, no_default_resolvers };
 

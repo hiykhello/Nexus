@@ -32,7 +32,9 @@ import corosio;
 import relay.l3_mux;
 import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openconnect_otp;
+import :raw_l3_host;
 import :l3_tunnel;
+import :raw_l3_runner;
 import :openconnect_dtls;
 import :openconnect_helpers;
 
@@ -74,6 +76,7 @@ namespace relay {
                 io::io_context& context; OpenConnectProfile const& profile; platform::TcpSocketOptions options; TunnelFactory const* via;
                 net::UdpEndpoint connected_peer{}; std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
                 DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux;
+                endpoints::RawL3Callbacks raw_l3;
                 std::uint16_t dpd_s = 30, keepalive_s = 20; std::deque<std::vector<std::uint8_t>> tx_queue;
                 capy::async_event ready_event, tx_event; oc_detail::OcArmedTimer timer; std::stop_source stop_src;
                 std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0, dns_gen = 0; std::string dns_tag;
@@ -136,7 +139,8 @@ namespace relay {
                             }
                             auto ms = oc_now_ms(); h->last_rx_ms = ms;
                             if (frame.type == openconnect::CstpType::data) {
-                                h->mux.on_ip_packet(frame.payload, ms); h->timer.maybe_wake(false, h->mux.next_tick_ms(ms));
+                                if (h->raw_l3.on_rx_ip) h->raw_l3.on_rx_ip(frame.payload);
+                                else { h->mux.on_ip_packet(frame.payload, ms); h->timer.maybe_wake(false, h->mux.next_tick_ms(ms)); }
                             } else if (auto resp = h->oc_session.handle_frame(frame)) {
                                 if (auto enc = openconnect::encode_cstp_frame(resp->type, resp->payload); enc && h->tx_queue.size() < 256) {
                                     h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
@@ -176,7 +180,8 @@ namespace relay {
                             auto const ms = oc_now_ms();
                             bool const was_est = h->dtls.established(); bool got_data = false;
                             bool const ok = h->dtls.on_datagram(std::span(buf).first(n), h->oc_session, ms, [&](std::span<std::uint8_t const> ip) {
-                                h->last_rx_ms = ms; h->mux.on_ip_packet(ip, ms); got_data = true;
+                                h->last_rx_ms = ms; got_data = true;
+                                if (h->raw_l3.on_rx_ip) h->raw_l3.on_rx_ip(ip); else h->mux.on_ip_packet(ip, ms);
                             });
                             if (h->dtls.failed_hard) { h->stop(); break; }
                             if (ok) {
@@ -228,34 +233,28 @@ namespace relay {
                 }
 
                 static auto timer_loop(Host* h) -> capy::task<capy::results<>> {
+                    auto enqueue_ctrl = [&](auto frame, bool is_dpd, std::uint64_t ms) {
+                        if (auto enc = openconnect::encode_cstp_frame(frame.type, frame.payload); enc && h->tx_queue.size() < 256) {
+                            h->last_tx_ms = ms; if (is_dpd) h->last_dpd_tx_ms = ms;
+                            h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
+                        }
+                    };
                     while (!h->stopped && !h->stop_src.stop_requested()) {
                         h->timer.begin_tick();
                         if (h->stopped || h->stop_src.stop_requested()) { h->timer.in_loop = false; break; }
-                        auto ms = oc_now_ms();
-                        h->mux.tick(ms);
+                        auto ms = oc_now_ms(); h->mux.tick(ms);
                         if (h->dtls.enabled) { h->dtls.tick(h->oc_session, ms); if (h->dtls.failed_hard) { h->timer.in_loop = false; h->stop(); break; } }
-                        if (h->dpd_s > 0 && ms >= h->last_rx_ms && ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 1000u &&
-                            ms >= h->last_dpd_tx_ms && ms - h->last_dpd_tx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 1000u) {
-                            auto dpd = h->oc_session.make_dpd_req();
-                            if (auto enc = openconnect::encode_cstp_frame(dpd.type, dpd.payload); enc && h->tx_queue.size() < 256) {
-                                h->last_tx_ms = h->last_dpd_tx_ms = ms; h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
-                            }
-                        } else if (h->keepalive_s > 0 && ms >= h->last_tx_ms && ms - h->last_tx_ms >= static_cast<std::uint64_t>(h->keepalive_s) * 1000u) {
-                            auto ka = h->oc_session.make_keepalive();
-                            if (auto enc = openconnect::encode_cstp_frame(ka.type, ka.payload); enc && h->tx_queue.size() < 256) {
-                                h->last_tx_ms = ms; h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
-                            }
-                        }
-                        if (h->dpd_s > 0 && h->last_rx_ms > 0 && ms >= h->last_rx_ms &&
-                            ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 3000u) { h->timer.in_loop = false; h->stop(); break; }
+                        auto const dpd_ms = static_cast<std::uint64_t>(h->dpd_s) * 1000u, ka_ms = static_cast<std::uint64_t>(h->keepalive_s) * 1000u;
+                        if (h->dpd_s > 0 && ms >= h->last_rx_ms && ms - h->last_rx_ms >= dpd_ms && ms >= h->last_dpd_tx_ms && ms - h->last_dpd_tx_ms >= dpd_ms)
+                            enqueue_ctrl(h->oc_session.make_dpd_req(), true, ms);
+                        else if (h->keepalive_s > 0 && ms >= h->last_tx_ms && ms - h->last_tx_ms >= ka_ms)
+                            enqueue_ctrl(h->oc_session.make_keepalive(), false, ms);
+                        if (h->dpd_s > 0 && h->last_rx_ms > 0 && ms >= h->last_rx_ms && ms - h->last_rx_ms >= dpd_ms * 3u) { h->timer.in_loop = false; h->stop(); break; }
                         std::optional<std::uint64_t> next = h->mux.next_tick_ms(ms);
                         auto clamp = [&](std::uint64_t t) noexcept { if (!next || t < *next) next = t; };
                         if (auto dt = h->dtls.next_timer_ms()) clamp(*dt);
-                        if (h->dpd_s > 0) {
-                            clamp(std::max(h->last_rx_ms, h->last_dpd_tx_ms) + static_cast<std::uint64_t>(h->dpd_s) * 1000u);
-                            if (h->last_rx_ms > 0) clamp(h->last_rx_ms + static_cast<std::uint64_t>(h->dpd_s) * 3000u);
-                        }
-                        if (h->keepalive_s > 0) clamp(h->last_tx_ms + static_cast<std::uint64_t>(h->keepalive_s) * 1000u);
+                        if (h->dpd_s > 0) { clamp(std::max(h->last_rx_ms, h->last_dpd_tx_ms) + dpd_ms); if (h->last_rx_ms > 0) clamp(h->last_rx_ms + dpd_ms * 3u); }
+                        if (h->keepalive_s > 0) clamp(h->last_tx_ms + ka_ms);
                         h->timer.end_tick(next);
                         if (next) (void)co_await io::timeout(h->timer.wake.wait(), Clock::now() + std::chrono::milliseconds(*next > ms ? (*next - ms) : 1u));
                         else if (auto [ec] = co_await h->timer.wake.wait(); ec) break;
@@ -400,6 +399,15 @@ namespace relay {
                             co_return false;
                     }
                     mux.set_endpoint(ep_l3); dpd_s = parsed->dpd_s; keepalive_s = parsed->keepalive_s;
+                    if (raw_l3.on_network_update) {
+                        endpoints::RawIpNetworkSpec spec{.interface_name = profile.cfg.l3.interface_name, .mtu = ep_l3.mtu};
+                        if (auto outer = raw_l3_detail::udp_host_cidr(connected_peer); !outer.empty()) spec.exclude_routes.push_back(outer);
+                        std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6);
+                        if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
+                        raw_l3_detail::extract_cstp_split_routes(raw_hdrs, spec);
+                        spec.auto_route = spec.include_routes.empty();
+                        if (!spec.addresses.empty()) raw_l3.on_network_update(spec);
+                    }
                     rx_buf = std::move(pending_rx); rx_head = 0;
                     oc_session.on_connected(dtls_started);
                     last_tx_ms = last_rx_ms = last_dpd_tx_ms = oc_now_ms(); loop_active = true;
@@ -450,36 +458,36 @@ namespace relay {
         };
         using l3_detail::L3Tunnel;
         using OpenConnectTunnel = L3Tunnel<OpenConnectProfile::Host>;
+        auto build_oc_profile(config::OpenConnectEndpoint const& cfg, std::uint64_t dns_gen) -> std::expected<std::shared_ptr<OpenConnectProfile>, std::string> {
+            auto loaded = oc_detail::load_openconnect_secrets(cfg);
+            if (!loaded) return std::unexpected(loaded.error());
+            auto profile = std::make_shared<OpenConnectProfile>(cfg, std::move(loaded->tls), std::move(loaded->password),
+                std::move(loaded->cookie), std::move(loaded->client_cert_fp_hex), loaded->has_client_cert, std::move(loaded->otp));
+            profile->dns_config_gen = dns_gen; return profile;
+        }
     }
-
     auto make_openconnect_factory(config::OpenConnectEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
-        auto loaded = oc_detail::load_openconnect_secrets(cfg);
-        if (!loaded) return std::unexpected(loaded.error());
-        auto profile = std::make_shared<OpenConnectProfile>(cfg, std::move(loaded->tls), std::move(loaded->password),
-            std::move(loaded->cookie), std::move(loaded->client_cert_fp_hex), loaded->has_client_cert, std::move(loaded->otp));
-        auto connect_auth = [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
-            auto h = profile->get_host(ctx, lower ? *lower : profile->cfg.tcp_options, nullptr);
-            return h ? pro::make_proxy<TunnelFacade, OpenConnectTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
-        };
-        auto connect_detour = [profile](Session& s, io::io_context& ctx, TunnelFactory const& lower, bool rl) -> pro::proxy<TunnelFacade> {
-            auto h = profile->get_host(ctx, platform::TcpSocketOptions{}, &lower);
-            return h ? pro::make_proxy<TunnelFacade, OpenConnectTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
-        };
-        TunnelFactory factory{std::move(connect_auth), cfg.connect_timeout_ms, std::move(connect_detour), std::nullopt, cfg.tcp_options.configured()};
-        factory.stop_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
-            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
-        };
-        factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
-            std::lock_guard lock(profile->mutex);
-            auto it = profile->hosts.find(&ctx);
-            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
-            return ok;
-        };
-        factory.finish_context = [profile](io::io_context& ctx) noexcept { std::lock_guard lock(profile->mutex); profile->stopped_contexts.erase(&ctx); profile->hosts.erase(&ctx); std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; }); };
-        return factory;
+        auto built = build_oc_profile(cfg, endpoints::current_vpn_dns_config_generation());
+        if (!built) return std::unexpected(built.error());
+        auto profile = std::move(*built);
+        TunnelFactory factory{
+            [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
+                auto h = profile->get_host(ctx, lower ? *lower : profile->cfg.tcp_options, nullptr);
+                return h ? pro::make_proxy<TunnelFacade, OpenConnectTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
+            }, cfg.connect_timeout_ms,
+            [profile](Session& s, io::io_context& ctx, TunnelFactory const& lower, bool rl) -> pro::proxy<TunnelFacade> {
+                auto h = profile->get_host(ctx, platform::TcpSocketOptions{}, &lower);
+                return h ? pro::make_proxy<TunnelFacade, OpenConnectTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
+            }, std::nullopt, cfg.tcp_options.configured()};
+        l3_detail::attach_l3_factory_lifecycle(factory, profile); return factory;
+    }
+    namespace endpoints {
+        auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks)
+            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            auto built = build_oc_profile(cfg, config_generation);
+            if (!built) return std::unexpected(built.error());
+            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenConnectProfile, OpenConnectProfile::Host, decltype([](OpenConnectProfile::Host&) {})>>(
+                std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, [](OpenConnectProfile::Host&) {});
+        }
     }
 }

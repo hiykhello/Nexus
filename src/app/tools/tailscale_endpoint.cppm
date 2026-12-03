@@ -54,6 +54,21 @@ export namespace cli::tailscale_endpoint {
         std::uint64_t config_generation = 0;
     };
 
+    class SystemService {
+        struct Impl;
+        std::unique_ptr<Impl> impl_;
+    public:
+        explicit SystemService(std::unique_ptr<Impl> impl) noexcept;
+        ~SystemService();
+        SystemService(SystemService const&) = delete;
+        auto operator=(SystemService const&) -> SystemService& = delete;
+        [[nodiscard]] auto healthy() const noexcept -> bool;
+        [[nodiscard]] auto device_name() const -> std::string;
+        [[nodiscard]] auto failure() const -> std::optional<std::string>;
+        auto stop() noexcept -> void;
+    };
+
     auto run(Config const& config, bool check, bool resolve) -> int;
     auto make_userspace(Config) -> relay::MeshLink;
+    auto make_system_service(Config) -> std::expected<std::unique_ptr<SystemService>, std::string>;
 }

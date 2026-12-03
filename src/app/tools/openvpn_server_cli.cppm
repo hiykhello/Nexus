@@ -136,8 +136,6 @@ export namespace cli::openvpn_server_detail {
 
     inline auto validate_endpoint_spec(std::string_view name, config::OpenVpnServerEndpoint const& ep)
         -> std::expected<void, std::string> {
-        if (ep.l3.system)
-            return std::unexpected("OpenVPN server endpoint '" + std::string(name) + "' system TUN mode is unsupported");
         if (!ep.certificate_provider.empty() && (ep.certificate_file.empty() || ep.private_key_file.empty()))
             return std::unexpected("OpenVPN server endpoint '" + std::string(name) +
                 "' requires certificate-file and private-key-file; dynamic certificate-provider is unsupported");
@@ -263,6 +261,7 @@ export namespace cli {
         [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t;
         [[nodiscard]] auto bound_port(std::size_t index) const noexcept -> std::uint16_t;
         [[nodiscard]] auto endpoint_healthy(std::size_t index) const noexcept -> bool;
+        [[nodiscard]] auto device_name(std::size_t index) const -> std::string;
         [[nodiscard]] auto stats(std::size_t index) const -> OpenVpnServerRuntimeStats;
         [[nodiscard]] auto inject_ip_packet(std::size_t index, std::span<std::uint8_t const> ip_packet) -> bool;
         [[nodiscard]] auto healthy() const noexcept -> bool;

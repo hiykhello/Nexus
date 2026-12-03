@@ -31,7 +31,9 @@ import capy;
 import corosio;
 import relay.l3_mux;
 import relay.endpoints.vpn_dns_registry;
+import :raw_l3_host;
 import :l3_tunnel;
+import :raw_l3_runner;
 import :openvpn_rekey;
 import :openvpn_transport;
 
@@ -90,6 +92,7 @@ namespace relay {
                     : co_await resolve_local_owned(s, context, dns, remote.host, remote.port, deadline);
                 if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
                 auto const& ep = eps->front();
+                resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep);
                 if (!use_tcp) {
                     udp.emplace(context);
                     if (net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) {
@@ -98,14 +101,20 @@ namespace relay {
                     }
                     udp_target = ep;
                 } else if (via) {
+                    net::UdpEndpoint detour_peer{};
                     detour_session = std::make_unique<Session>(context);
                     detour_session->dns = s.dns; detour_session->local_dns = s.local_dns;
                     detour_session->route_snapshot = s.route_snapshot;
                     detour_session->tunnel_factories = s.tunnel_factories;
                     detour_session->direct_tcp_options = s.direct_tcp_options;
+                    detour_session->physical_peer = &detour_peer;
                     detour_tunnel = via->create(*detour_session, context, false, nullptr);
-                    if (!detour_tunnel || co_await detour_tunnel->connect_until(ep, deadline) != TunnelConnectResult::connected)
+                    auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
+                    detour_session->physical_peer = nullptr;
+                    if (connected != TunnelConnectResult::connected)
                         co_return false;
+                    if (detour_peer.port != 0)
+                        resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
                 } else {
                     tcp.emplace(context);
                     bool prep_failed = false;
@@ -297,6 +306,27 @@ namespace relay {
                 if (!data.init(active_cipher, *km, next_peer_id, 0, init_ms)) co_return false;
                 peer_id = next_peer_id;
                 mux.set_endpoint(ep_l3);
+                if (raw_l3.on_network_update) {
+                    endpoints::RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = ep_l3.mtu,
+                        .auto_route = pushed->redirect_gateway || pushed->redirect_gateway_v6};
+                    if (!resolved_outer_cidr.empty()) spec.exclude_routes.push_back(resolved_outer_cidr);
+                    if (ep_l3.has_v4) {
+                        std::uint32_t m = pushed->netmask_v4
+                            ? (std::uint32_t((*pushed->netmask_v4)[0]) << 24) | (std::uint32_t((*pushed->netmask_v4)[1]) << 16) |
+                              (std::uint32_t((*pushed->netmask_v4)[2]) << 8) | (*pushed->netmask_v4)[3]
+                            : 0xffffff00u;
+                        spec.addresses.push_back(raw_l3_detail::format_ip_cidr(4, ep_l3.local_v4, static_cast<std::uint8_t>(std::popcount(m))));
+                    }
+                    if (ep_l3.has_v6) spec.addresses.push_back(raw_l3_detail::format_ip_cidr(6, ep_l3.local_v6, pushed->prefix_v6 ? pushed->prefix_v6 : 64));
+                    for (auto const& r4 : pushed->routes_v4) {
+                        std::uint32_t m = (std::uint32_t(r4.netmask[0]) << 24) | (std::uint32_t(r4.netmask[1]) << 16) |
+                                          (std::uint32_t(r4.netmask[2]) << 8) | r4.netmask[3];
+                        spec.include_routes.push_back(raw_l3_detail::format_ip_cidr(4, r4.network, static_cast<std::uint8_t>(std::popcount(m))));
+                    }
+                    for (auto const& r6 : pushed->routes_v6)
+                        spec.include_routes.push_back(raw_l3_detail::format_ip_cidr(6, r6.network, r6.prefix_len));
+                    if (!spec.addresses.empty()) raw_l3.on_network_update(spec);
+                }
                 openvpn::apply_push_keepalive(ping_s, ping_restart_s, *pushed);
                 if (exit_notify_count == 0 && pushed->explicit_exit_notify)
                     exit_notify_count = static_cast<std::uint8_t>(std::min<std::uint16_t>(*pushed->explicit_exit_notify, 5u));
@@ -425,8 +455,7 @@ namespace relay {
         auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));
         TunnelFactory factory{
             [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
-                auto const& b = lower ? lower->binding : profile->cfg.tcp_options.binding;
-                auto h = profile->get_host(ctx, b, nullptr);
+                auto h = profile->get_host(ctx, lower ? lower->binding : profile->cfg.tcp_options.binding, nullptr);
                 return h ? pro::make_proxy<TunnelFacade, OpenVpnTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
             },
             cfg.connect_timeout_ms,
@@ -435,25 +464,20 @@ namespace relay {
                 return h ? pro::make_proxy<TunnelFacade, OpenVpnTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
             }, std::nullopt, cfg.tcp_options.configured()
         };
-        factory.stop_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
-            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
-        };
-        factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
-            std::lock_guard lock(profile->mutex);
-            auto it = profile->hosts.find(&ctx);
-            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
-            for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
-            return ok;
-        };
-        factory.finish_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            profile->stopped_contexts.erase(&ctx);
-            profile->hosts.erase(&ctx);
-            std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; });
-        };
+        l3_detail::attach_l3_factory_lifecycle(factory, profile);
         return factory;
+    }
+
+    namespace endpoints {
+        auto make_openvpn_raw_l3(config::OpenVpnClientEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks)
+            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            auto secrets = ovpn_detail::load_openvpn_client_secrets(cfg);
+            if (!secrets) return std::unexpected(secrets.error());
+            auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));
+            profile->dns_config_gen = config_generation;
+            auto noop_seed = [](OpenVpnHost&) {};
+            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenVpnProfile, OpenVpnHost, decltype(noop_seed)>>(
+                std::move(profile), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, noop_seed);
+        }
     }
 }

@@ -109,6 +109,10 @@ namespace packet {
         return impl_ ? impl_->luid : 0;
     }
 
+    auto WindowsTun::read_wait_handle() const noexcept -> void* {
+        return impl_ ? static_cast<void*>(impl_->read_event) : nullptr;
+    }
+
     auto WindowsTun::wait_read(std::uint32_t timeout_ms) const noexcept -> bool {
         if (!impl_ || !impl_->read_event) return false;
         return ::WaitForSingleObject(impl_->read_event, timeout_ms) == WAIT_OBJECT_0;
@@ -159,6 +163,7 @@ namespace packet {
     }
     auto WindowsTun::adapter_name() const noexcept -> std::string_view { return {}; }
     auto WindowsTun::luid() const noexcept -> std::uint64_t { return 0; }
+    auto WindowsTun::read_wait_handle() const noexcept -> void* { return nullptr; }
     auto WindowsTun::wait_read(std::uint32_t) const noexcept -> bool { return false; }
     auto WindowsTun::read_packet(std::span<std::uint8_t>)
         -> std::expected<std::optional<std::size_t>, WintunFailure> {

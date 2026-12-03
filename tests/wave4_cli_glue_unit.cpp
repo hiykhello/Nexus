@@ -262,9 +262,11 @@ namespace {
         require(ovpn_srv_cfg.has_value(), ovpn_srv_cfg ? "" : "parse ovpn srv kdl: " + ovpn_srv_cfg.error());
         auto srv_ep = std::get<config::OpenVpnServerEndpoint>(ovpn_srv_cfg->endpoints[0].config);
         srv_ep.listen_port = 0;
-        { // A-H2 / B-M4 / B-M12 guards
-            auto bad_sys = srv_ep; bad_sys.l3.system = true;
-            require(!cli::openvpn_server_detail::validate_endpoint_spec("sys", bad_sys).has_value(), "B-M12 reject system=true");
+        { // A-H2 / B-M4 / system-TUN guards
+            auto ok_sys = srv_ep; ok_sys.l3.system = true; ok_sys.l3.interface_name = "ovpns-ok";
+            require(cli::openvpn_server_detail::validate_endpoint_spec("sys", ok_sys).has_value(), "accept valid system=true");
+            ok_sys.l3.interface_name = "bad/name";
+            require(!cli::openvpn_server_detail::validate_endpoint_spec("sys", ok_sys).has_value(), "reject invalid interface-name");
             auto bad_cp = srv_ep; bad_cp.certificate_provider = "ts-cert"; bad_cp.certificate_file.clear(); bad_cp.private_key_file.clear();
             require(!cli::openvpn_server_detail::validate_endpoint_spec("cp", bad_cp).has_value(), "B-M4 reject cert-provider without files");
             cli::openvpn_server_detail::PeerSourceGuard guard(cli::openvpn_server_detail::parse_server_pools(srv_ep.addresses));

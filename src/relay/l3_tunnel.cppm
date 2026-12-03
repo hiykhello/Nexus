@@ -204,4 +204,31 @@ namespace relay::l3_detail {
         auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
     };
+
+    template<class Profile>
+    inline auto attach_l3_factory_lifecycle(TunnelFactory& factory, std::shared_ptr<Profile> const& profile) -> void {
+        factory.stop_context = [profile](io::io_context& ctx) noexcept {
+            std::lock_guard lock(profile->mutex);
+            try {
+                if constexpr (requires { profile->stopping; }) profile->stopping.try_emplace(&ctx, std::uint8_t{});
+                else profile->stopped_contexts.insert(&ctx);
+            } catch (...) {}
+            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
+            for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
+        };
+        factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
+            std::lock_guard lock(profile->mutex);
+            auto it = profile->hosts.find(&ctx);
+            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
+            for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
+            return ok;
+        };
+        factory.finish_context = [profile](io::io_context& ctx) noexcept {
+            std::lock_guard lock(profile->mutex);
+            if constexpr (requires { profile->stopping; }) profile->stopping.erase(&ctx);
+            else profile->stopped_contexts.erase(&ctx);
+            profile->hosts.erase(&ctx);
+            std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; });
+        };
+    }
 }

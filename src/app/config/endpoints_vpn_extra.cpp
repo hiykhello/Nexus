@@ -201,7 +201,7 @@ namespace config {
             return error("OpenVPN server endpoint requires listen, tls, and address pool");
         if (out.tls_auth_mode != OpenVpnTlsAuthMode::none && !out.static_key_file)
             return error("OpenVPN server tls-auth-mode requires static-key-file");
-        if (out.l3.system) return error("openvpn-server endpoint does not support system #true");
+        if (out.l3.system && out.l3.interface_name.empty()) out.l3.interface_name = "ovpns0";
         return out;
     }
 

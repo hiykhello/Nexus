@@ -385,14 +385,14 @@ auto main() -> int {
         require(reg.find("ts-stage-test") == nullptr, "B-M1 matching generation dtor unregisters cleanly");
     }
 
-    // B-M12: Tailscale system=true fails closed in prepare_one!
+    // B-M12 (upgraded): Tailscale system=true registers non-dialing placeholder slot in prepare_one!
     {
         config::TailscaleEndpoint sys_ep{};
         sys_ep.l3.system = true;
         auto sys_srv = relay::Server::create_routing_only();
         require(sys_srv.has_value(), "routing server for B-M12");
-        auto rej = cli::tailscale_outbound::prepare_one(**sys_srv, sys_ep, "ts-sys", nullptr);
-        require(!rej.has_value() && rej.error().contains("system"), "B-M12 reject Tailscale system=true");
+        auto ok = cli::tailscale_outbound::prepare_one(**sys_srv, sys_ep, "ts-sys", nullptr);
+        require(ok.has_value(), ok ? "" : "B-M12 accept Tailscale system=true: " + ok.error());
     }
 
     // B-M9: reanchor_search_response preserves CNAME targets, TXT/MX/A, class, RDATA decompression & NODATA SOA!

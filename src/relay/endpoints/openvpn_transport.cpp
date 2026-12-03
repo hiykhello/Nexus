@@ -235,7 +235,8 @@ namespace relay::ovpn_detail {
             if (plain.size() == openvpn::ping_magic.size() && std::ranges::equal(plain, openvpn::ping_magic)) return;
             if (mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(plain))
                 (void)openvpn::mssfix_clamp_for_ipv4_budget(plain, mss_v4_cap);
-            mux.on_ip_packet(plain, ms);
+            if (raw_l3.on_rx_ip) raw_l3.on_rx_ip(plain);
+            else mux.on_ip_packet(plain, ms);
             if (ctrl && reneg.phase == RenegState::Phase::idle && ctrl->should_trigger_soft_reset(data, ms))
                 start_client_soft_reset(ms);
             else

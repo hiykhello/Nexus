@@ -428,10 +428,36 @@ namespace cli {
         return hash_secret_paths(paths);
     }
 
-    auto masque_endpoint_secrets_fingerprint(config::Config const& cfg) -> std::expected<std::string, std::string> {
+    auto system_endpoint_secrets_fingerprint(config::Config const& cfg) -> std::expected<std::string, std::string> {
         std::vector<std::string> paths;
         auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); };
         auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
+        auto add_ep_secrets = [&](config::NamedEndpoint const& ep) {
+            std::visit([&](auto const& v) {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::same_as<T, config::WireGuardEndpoint>) {
+                    add(v.private_key_file); add(v.peer_public_key_file); add_opt(v.preshared_key_file);
+                    for (auto const& peer : v.peers) { add(peer.peer_public_key_file); add_opt(peer.preshared_key_file); }
+                } else if constexpr (std::same_as<T, config::TailscaleEndpoint>) {
+                    add_opt(v.ca_file); add(v.auth_key_file);
+                    if (v.derp) add(v.derp->ca_file);
+                    for (auto const& d : v.derp_candidates) add(d.ca_file);
+                } else if constexpr (std::same_as<T, config::OpenVpnClientEndpoint>) {
+                    add(v.ca_file); add_opt(v.password_file); add_opt(v.static_key_file);
+                    add_opt(v.client_cert_file); add_opt(v.client_key_file);
+                } else if constexpr (std::same_as<T, config::OpenVpnServerEndpoint>) {
+                    add(v.certificate_file); add(v.private_key_file); add(v.client_ca_file); add_opt(v.static_key_file);
+                    for (auto const& u : v.users) add(u.second);
+                } else if constexpr (std::same_as<T, config::OpenConnectEndpoint>) {
+                    add(v.ca_file); add_opt(v.password_file); add_opt(v.cookie_file);
+                    add_opt(v.token_secret_file); add_opt(v.client_cert_file); add_opt(v.client_key_file);
+                } else if constexpr (std::same_as<T, config::MasqueClientEndpoint>) {
+                    add(v.bearer_file); add(v.ca_file); add(v.ech.config_file); add(v.basic_password_file);
+                } else if constexpr (std::same_as<T, config::MasqueServerEndpoint>) {
+                    add(v.bearer_file); add(v.basic_password_file); add(v.certificate_file); add(v.private_key_file); add(v.ech_key_file);
+                }
+            }, ep.config);
+        };
         auto add_slot = [&](std::size_t idx, std::optional<std::size_t>& next_det) {
             std::size_t base = 2;
             auto try_list = [&](auto const& list, auto fn) -> bool {
@@ -452,34 +478,19 @@ namespace cli {
                 try_list(cfg.tcp_proxy_outbounds, [&](auto const& n) { add(n.config.password_file); if (n.config.tls) { add(n.config.tls->ca_file); add(n.config.tls->ech.config_file); } return n.config.detour_index; })) return;
             for (auto const& ep : cfg.endpoints) {
                 if (!ep.is_routable()) continue;
-                if (base == idx) {
-                    next_det = ep.detour_index();
-                    if (ep.kind == config::EndpointKind::openvpn_client) {
-                        auto const& v = std::get<config::OpenVpnClientEndpoint>(ep.config);
-                        add(v.ca_file); add_opt(v.password_file); add_opt(v.static_key_file); add_opt(v.client_cert_file); add_opt(v.client_key_file);
-                    } else if (ep.kind == config::EndpointKind::openconnect) {
-                        auto const& v = std::get<config::OpenConnectEndpoint>(ep.config);
-                        add(v.ca_file); add_opt(v.password_file); add_opt(v.cookie_file); add_opt(v.token_secret_file); add_opt(v.client_cert_file); add_opt(v.client_key_file);
-                    }
-                    return;
-                }
+                if (base == idx) { next_det = ep.detour_index(); add_ep_secrets(ep); return; }
                 ++base;
             }
         };
         for (auto const& ep : cfg.endpoints) {
-            if (ep.kind == config::EndpointKind::masque_server) {
-                auto const& v = std::get<config::MasqueServerEndpoint>(ep.config);
-                add(v.bearer_file); add(v.basic_password_file); add(v.certificate_file); add(v.private_key_file); add(v.ech_key_file);
-            } else if (ep.kind == config::EndpointKind::masque_client && ep.is_system()) {
-                auto const& v = std::get<config::MasqueClientEndpoint>(ep.config);
-                add(v.bearer_file); add(v.ca_file); add(v.ech.config_file); add(v.basic_password_file);
-                if (v.detour_index && *v.detour_index >= 2) {
-                    for (std::size_t cur = *v.detour_index, depth = 0; depth < 16; ++depth) {
-                        std::optional<std::size_t> next_det;
-                        add_slot(cur, next_det);
-                        if (!next_det || *next_det < 2) break;
-                        cur = *next_det;
-                    }
+            if (ep.kind != config::EndpointKind::masque_server && !ep.is_system()) continue;
+            add_ep_secrets(ep);
+            if (auto det = ep.detour_index(); det && *det >= 2) {
+                for (std::size_t cur = *det, depth = 0; depth < 16; ++depth) {
+                    std::optional<std::size_t> next_det;
+                    add_slot(cur, next_det);
+                    if (!next_det || *next_det < 2) break;
+                    cur = *next_det;
                 }
             }
         }

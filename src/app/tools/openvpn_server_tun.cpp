@@ -1,0 +1,113 @@
+// System TUN bridge implementation for OpenVpnServerRuntime.
+module cli.openvpn_server_tun;
+import std;
+import config;
+import packet.endpoint_tun;
+import packet.tun_network_plan;
+import platform.ip_address;
+import relay.endpoints.openvpn_server;
+
+namespace cli::openvpn_server_detail {
+    namespace {
+        auto format_cidr_ip(packet::TunCidr const& c) -> std::string {
+            auto ip = platform::IpAddress::from_bytes(
+                std::span(c.address).first(c.family == 4 ? 4u : 16u));
+            return ip ? ip->to_string() + "/" + std::to_string(c.prefix) : std::string{};
+        }
+
+        auto gateway_from_pool(packet::TunCidr pool) noexcept -> std::optional<packet::TunCidr> {
+            auto masked = packet::mask_tun_cidr(pool);
+            std::size_t const width = masked.family == 4 ? 4u : 16u;
+            unsigned const host_bits = static_cast<unsigned>(width * 8u) - masked.prefix;
+            if (host_bits == 0) return std::nullopt;
+            if (host_bits >= 2) masked.address[width - 1] |= 1u;
+            return masked;
+        }
+    }
+
+    auto build_openvpn_server_tun_config(config::OpenVpnServerEndpoint const& ep)
+        -> std::expected<packet::EndpointTunConfig, std::string> {
+        packet::EndpointTunConfig cfg{};
+        cfg.interface_name = ep.l3.interface_name.empty() ? "ovpns0" : ep.l3.interface_name;
+        cfg.mtu = ep.l3.mtu;
+        for (auto const& raw : ep.addresses) {
+            auto pool = packet::parse_tun_cidr(raw, false);
+            if (!pool) return std::unexpected("invalid OpenVPN server address CIDR: " + raw);
+            auto gw = gateway_from_pool(*pool);
+            if (!gw) return std::unexpected("OpenVPN server address pool too narrow for gateway: " + raw);
+            cfg.addresses.push_back(format_cidr_ip(*gw));
+            cfg.include_routes.push_back(format_cidr_ip(packet::mask_tun_cidr(*pool)));
+        }
+        if (cfg.addresses.empty())
+            return std::unexpected("OpenVPN server system TUN requires at least one address pool");
+        for (auto const& r : ep.push_routes) {
+            if (packet::parse_tun_cidr(r, true)) cfg.include_routes.push_back(r);
+        }
+        return cfg;
+    }
+
+    auto OpenVpnServerTunBridge::start(config::OpenVpnServerEndpoint const& ep,
+                                       relay::endpoints::OpenVpnServerHost& host)
+        -> std::expected<void, std::string> {
+        auto cfg = build_openvpn_server_tun_config(ep);
+        if (!cfg) return std::unexpected(cfg.error());
+        auto opened = packet::EndpointSystemTunDevice::open(*cfg);
+        if (!opened) return std::unexpected(opened.error());
+        tun_ = std::move(*opened);
+        stop_.store(false, std::memory_order_release);
+        reader_failed_.store(false, std::memory_order_release);
+        reader_ = std::jthread([this, &host](std::stop_token) {
+            auto scratch = std::make_unique<std::array<std::uint8_t, 65536>>();
+            while (!stop_.load(std::memory_order_acquire)) {
+                auto wait = tun_->wait_readable(std::chrono::milliseconds(250));
+                if (stop_.load(std::memory_order_acquire)) break;
+                if (wait == packet::EndpointTunWaitResult::error) {
+                    reader_failed_.store(true, std::memory_order_release);
+                    break;
+                }
+                if (wait == packet::EndpointTunWaitResult::timeout) continue;
+                for (unsigned i = 0; i < 32 && !stop_.load(std::memory_order_acquire); ++i) {
+                    auto rd = tun_->read_packet(*scratch);
+                    if (!rd) {
+                        reader_failed_.store(true, std::memory_order_release);
+                        return;
+                    }
+                    if (!*rd) break;
+                    (void)host.send_ip_packet(std::span<std::uint8_t const>(scratch->data(), **rd));
+                }
+            }
+        });
+        return {};
+    }
+
+    auto OpenVpnServerTunBridge::write_from_peer(std::span<std::uint8_t const> ip_packet) noexcept -> bool {
+        if (!tun_ || stop_.load(std::memory_order_acquire) || ip_packet.empty()) return false;
+        std::lock_guard lk(write_mu_);
+        if (!tun_ || stop_.load(std::memory_order_acquire)) return false;
+        return tun_->write_packet(ip_packet).has_value();
+    }
+
+    auto OpenVpnServerTunBridge::stop_reader() noexcept -> void {
+        stop_.store(true, std::memory_order_release);
+        if (tun_) tun_->wake();
+        if (reader_.joinable()) reader_.join();
+    }
+
+    auto OpenVpnServerTunBridge::close() noexcept -> void {
+        stop_reader();
+        std::lock_guard lk(write_mu_);
+        if (tun_) {
+            if (!tun_->healthy()) reader_failed_.store(true, std::memory_order_release);
+            tun_->close();
+            tun_.reset();
+        }
+    }
+
+    auto OpenVpnServerTunBridge::healthy() const noexcept -> bool {
+        return !reader_failed_.load(std::memory_order_acquire) && (!tun_ || tun_->healthy());
+    }
+
+    auto OpenVpnServerTunBridge::device_name() const noexcept -> std::string_view {
+        return tun_ ? tun_->device_name() : std::string_view{};
+    }
+}

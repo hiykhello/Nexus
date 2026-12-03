@@ -351,7 +351,6 @@ namespace config {
         case EndpointKind::tailscale: {
             auto r = parse_tailscale_endpoint(node);
             if (!r) return std::unexpected(r.error());
-            if (r->l3.system) return error("tailscale endpoint does not support system #true");
             r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
@@ -364,7 +363,6 @@ namespace config {
         case EndpointKind::openvpn_server: {
             auto r = parse_openvpn_server_endpoint(node);
             if (!r) return std::unexpected(r.error());
-            if (r->l3.system) return error("openvpn-server endpoint does not support system #true");
             r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }

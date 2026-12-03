@@ -34,6 +34,7 @@ import cli.control;
 import control_api;
 import control_api.types;
 import cli.outbounds;
+import cli.endpoint_system_tun;
 import cli.openvpn_server;
 import cli.vpn_dns_bridge;
 import cli.route_files;
@@ -104,7 +105,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     std::string control_socket; std::optional<std::uint32_t> control_read_uid;
     ControlOperations control_operations; RuntimeRouteModeController route_mode;
     auto udp=std::make_shared<UdpRuntime>(); Hy2Runtime hy2; TuicRuntime tuic; TunRuntime tun;
-    MasqueRuntime masque{corosio::should_use_uring()}; cli::OpenVpnServerRuntime openvpn_servers;
+    MasqueRuntime masque{corosio::should_use_uring()}; cli::OpenVpnServerRuntime openvpn_servers; cli::EndpointSystemTunRuntime system_endpoints;
     {
         auto input = cli::read_config_source(run_args.config_path, config_is_dir, run_args.host_override_path);
         if (!input) { std::cerr << "configuration: " << input.error() << '\n'; return 1; }
@@ -187,20 +188,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             return 0;
         };
         for (std::size_t i=0; i<listeners.size(); ++i) if (configure(*listeners[i].server,i)) return 1;
-        for (auto const& ep : config->endpoints) {
-            if (ep.kind == config::EndpointKind::masque_server) {
-                auto const& srv = std::get<config::MasqueServerEndpoint>(ep.config);
-                if (auto ok = masque.configure_endpoint(ep.name, srv, acme_credential, &cert_reloaders, &logs); !ok)
-                    return log_failure(logs, logging::Domain::core, "MASQUE server endpoint configuration", ok.error());
-            } else if (ep.kind == config::EndpointKind::masque_client && ep.is_system()) {
-                if (auto ok = tun.configure_endpoint(ep, *config); !ok)
-                    return log_failure(logs, logging::Domain::core, "MASQUE TUN endpoint configuration", ok.error());
-            } else if (ep.kind == config::EndpointKind::openvpn_server) {
-                auto const& srv = std::get<config::OpenVpnServerEndpoint>(ep.config);
-                if (auto ok = openvpn_servers.configure_endpoint(ep.name, srv, &logs); !ok)
-                    return log_failure(logs, logging::Domain::core, "OpenVPN server endpoint configuration", ok.error());
-            }
-        }
+        if (auto ok = configure_proxy_endpoints(*config, masque, tun, openvpn_servers, system_endpoints,
+                acme_credential, &cert_reloaders, &logs); !ok)
+            return log_failure(logs, logging::Domain::core, "endpoint configuration", ok.error());
         if (auto ep_srv = init_endpoint_server(*config, *dns_transports, *shared_outbounds, network, group_hooks, 1); !ep_srv)
             return log_failure(logs, logging::Domain::proxy, "endpoint configuration failed", ep_srv.error());
         else endpoint_server = std::move(*ep_srv);
@@ -281,10 +271,10 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!control_socket.empty() || control_http_config) route_outbound_names=cli::outbound_names(*config);
         if (auto sec=cli::outbound_secrets_fingerprint(*config); !sec) return log_failure(logs,logging::Domain::core,"outbound credentials",sec.error());
         else outbound_secrets_id=std::move(*sec);
-        if (auto msec=cli::masque_endpoint_secrets_fingerprint(*config); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
+        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
         else masque_secrets_id=std::move(*msec);
         if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config ||
-            masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0)
+            masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0 || system_endpoints.has_endpoints())
             reload_config.emplace(std::move(*config));
     }
     SignalGuard signal_guard;
@@ -292,7 +282,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (install_signals) if (auto ok = signal_guard.install(true, traffic_stats); !ok)
         return log_failure(logs, logging::Domain::core, ok.error());
     ControlEventBridge control_wake;
-    ProxyHost host{listeners,dns_messages,udp,hy2,masque,tuic,tun,listener_reload.retired_tcp,{},tun.owns_host_dns(),{},shared_io.get(),&control_wake,&openvpn_servers,endpoint_server};
+    ProxyHost host{listeners,dns_messages,udp,hy2,masque,tuic,tun,listener_reload.retired_tcp,{},tun.owns_host_dns(),{},shared_io.get(),&control_wake,&openvpn_servers,&system_endpoints,endpoint_server};
     if (!control_socket.empty()) {
         auto started=control.start(control_socket,control_read_uid);
         if (!started) return log_failure(logs,logging::Domain::control,"control startup failed",started.error());
@@ -334,7 +324,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     }
     ::platform::reclaim_allocator_memory(true);
     utility::scope_exit clear_health([]() noexcept { clear_runtime_health(); });
-    auto sync_health = [&] { return sync_runtime_health(listeners, reload_config, dns_messages, *udp, hy2, masque, tuic, tun, control_operations, &openvpn_servers); };
+    auto sync_health = [&] { return sync_runtime_health(listeners, reload_config, dns_messages, *udp, hy2, masque, tuic, tun, control_operations, &openvpn_servers, &system_endpoints); };
     (void)sync_health();
     if (reload_config && remote_rulesets.has_remote()) remote_rulesets.start_background(*reload_config,reload_source,logs);
     if (reload_config && route_snapshots) local_rulesets.start(*reload_config,run_args.config_path,&logs);
@@ -344,12 +334,12 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         auto next_sec = cli::outbound_secrets_fingerprint(requested);
         if (!next_sec) return std::unexpected(std::move(next_sec.error()));
         bool const secrets_changed = (*next_sec != outbound_secrets_id);
-        if (reload_config && !masque_endpoints_reload_compatible(*reload_config, requested))
-            return std::unexpected("MASQUE endpoint change requires restart");
+        if (reload_config && !system_endpoints_reload_compatible(*reload_config, requested))
+            return std::unexpected("system endpoint change requires restart");
         if (secrets_changed) {
-            auto next_msec = cli::masque_endpoint_secrets_fingerprint(requested);
+            auto next_msec = cli::system_endpoint_secrets_fingerprint(requested);
             if (!next_msec) return std::unexpected(std::move(next_msec.error()));
-            if (*next_msec != masque_secrets_id) return std::unexpected("MASQUE endpoint credential change requires restart");
+            if (*next_msec != masque_secrets_id) return std::unexpected("system endpoint credential change requires restart");
         }
         auto staged_ovpn = openvpn_servers.prepare_reload(requested, &logs, secrets_changed);
         if (!staged_ovpn) return std::unexpected(std::move(staged_ovpn.error()));
@@ -419,7 +409,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                     auto snapshot = network ? network->get() : nullptr;
                     auto comp = control_api::has_field(fields, control_api::SnapshotFields::meta) ? std::optional(sync_health()) : std::nullopt;
                     auto ep_health = control_api::has_field(fields, control_api::SnapshotFields::endpoints)
-                        ? std::optional(capture_endpoint_runtime_health(masque, tun, &openvpn_servers)) : std::nullopt;
+                        ? std::optional(capture_endpoint_runtime_health(masque, tun, &openvpn_servers, &system_endpoints)) : std::nullopt;
                     return build_control_api_snapshot(listeners, reload_config, workers, route_outbound_names, snapshot.get(),
                         group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp,
                         host.reclaimed_traffic(), comp, &openvpn_servers, ep_health ? &*ep_health : nullptr);
@@ -485,7 +475,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (!failed) { host.drain(shutdown_grace); dns_messages.checkpoint(); }
     host.stop();
     if (network) network->stop();
-    failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy() || host.udp_undrained();
+    failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy() || !system_endpoints.healthy() || host.udp_undrained();
     auto status=report_exit(logs,failed,udp_failed || host.udp_undrained(),listener_reload.listener_generation,listeners,masque,hy2,tuic,tun);
     host.retain_undrained_if_needed();
     logs.shutdown();

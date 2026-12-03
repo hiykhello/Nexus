@@ -32,10 +32,10 @@ quic-ech = { implies = ["protocols/tls"], sources = ["quic_ech.cppm", "quic_ech.
 transport-helpers = { implies = ["protocols/websocket", "protocols/grpc-tls"], sources = ["transport_helpers.cppm"] }
 grpc-pool = { implies = ["quic-ech", "protocols/grpc-tls"], sources = ["grpc_pool.cppm"] }
 l3-mux = { sources = ["l3_mux.cppm"] }
-l3-tunnel = { implies = ["l3-mux"], sources = ["l3_tunnel.cppm"] }
-wireguard = { implies = ["l3-tunnel", "protocols/wireguard", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_WIREGUARD"], sources = ["endpoints/wireguard_detour.cppm", "endpoints/wireguard_outbound.cpp"] }
-openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_OPENVPN"], sources = ["endpoints/vpn_dns_registry.cppm", "endpoints/openvpn_rekey.cppm", "endpoints/openvpn_transport.cppm", "endpoints/openvpn_rekey.cpp", "endpoints/openvpn_transport.cpp", "endpoints/openvpn_outbound.cpp", "endpoints/openvpn_server_pool.cppm", "endpoints/openvpn_server_pool.cpp", "endpoints/openvpn_server_session.cppm", "endpoints/openvpn_server_session.cpp", "endpoints/openvpn_server.cppm", "endpoints/openvpn_server.cpp"] }
-openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["endpoints/vpn_dns_registry.cppm", "endpoints/openconnect_otp.cppm", "endpoints/openconnect_dtls.cppm", "endpoints/openconnect_helpers.cppm", "endpoints/openconnect_outbound.cpp"] }
+l3-tunnel = { implies = ["l3-mux"], sources = ["l3_tunnel.cppm", "endpoints/raw_l3_runner.cppm"] }
+wireguard = { implies = ["l3-tunnel", "protocols/wireguard", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_WIREGUARD"], sources = ["endpoints/wireguard_detour.cppm", "endpoints/wireguard_outbound.cpp", "!endpoints/raw_l3_wg_disabled.cpp"] }
+openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_OPENVPN"], sources = ["endpoints/vpn_dns_registry.cppm", "endpoints/openvpn_rekey.cppm", "endpoints/openvpn_transport.cppm", "endpoints/openvpn_rekey.cpp", "endpoints/openvpn_transport.cpp", "endpoints/openvpn_outbound.cpp", "!endpoints/raw_l3_ovpn_disabled.cpp", "endpoints/openvpn_server_pool.cppm", "endpoints/openvpn_server_pool.cpp", "endpoints/openvpn_server_session.cppm", "endpoints/openvpn_server_session.cpp", "endpoints/openvpn_server.cppm", "endpoints/openvpn_server.cpp"] }
+openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["endpoints/vpn_dns_registry.cppm", "endpoints/openconnect_otp.cppm", "endpoints/openconnect_dtls.cppm", "endpoints/openconnect_helpers.cppm", "endpoints/openconnect_outbound.cpp", "!endpoints/raw_l3_oc_disabled.cpp"] }
 host-dns = { sources = ["endpoints/host_dns_types.cppm", "endpoints/resolved_dns.cppm"] }
 endpoints-signals = { sources = ["endpoints/process_signals.cppm"] }
 endpoints-system = { implies = ["host-dns", "endpoints-signals", "wireguard", "protocols/wireguard-tun"], sources = ["endpoints/wireguard_spec.cppm", "endpoints/wireguard_spec.cpp", "endpoints/credentials.cppm", "endpoints/route_probe.cppm", "endpoints/owner.cppm", "endpoints/bootstrap.cppm", "endpoints/bootstrap.cpp"] }
@@ -122,6 +122,7 @@ sources = [
     "dial.cpp", "route_resolve.cpp", "redirect_tcp_dns.cpp", "route_resolve_udp.cpp", "tunnel_connect.cpp",
     "probe_h2_wire.cppm", "tcp_proxy_udp.cppm", "tcp_proxy_handshake.cppm", "tcp_proxy_impl.cppm",
     "probe_h2.cpp", "tcp_proxy.cpp", "http_forward.cpp", "trojan_api.cpp", "anytls_api.cpp", "hysteria2_outbound_api.cpp", "snell_api.cpp", "shadowtls_api.cpp", "tuic_api.cpp", "endpoints/masque_outbound_api.cpp", "endpoints/wireguard_api.cpp", "ssh_api.cpp", "naive_api.cpp", "endpoints/openvpn_api.cpp", "endpoints/openconnect_api.cpp", "tor_api.cpp", "outbound_context.cpp", "mux_outbound.cpp",
+    "endpoints/raw_l3_host.cppm", "endpoints/raw_l3_wg_disabled.cpp", "endpoints/raw_l3_ovpn_disabled.cpp", "endpoints/raw_l3_oc_disabled.cpp",
 ]
 
 [target.'cfg(not(os = "windows"))'.build]

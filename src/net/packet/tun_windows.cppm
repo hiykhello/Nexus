@@ -26,6 +26,7 @@ export namespace packet {
             -> std::expected<WindowsTun, WintunFailure>;
         [[nodiscard]] auto adapter_name() const noexcept -> std::string_view;
         [[nodiscard]] auto luid() const noexcept -> std::uint64_t;
+        [[nodiscard]] auto read_wait_handle() const noexcept -> void*;
         [[nodiscard]] auto wait_read(std::uint32_t timeout_ms) const noexcept -> bool;
         [[nodiscard]] auto read_packet(std::span<std::uint8_t> out)
             -> std::expected<std::optional<std::size_t>, WintunFailure>;

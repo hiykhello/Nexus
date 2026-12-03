@@ -21,7 +21,11 @@ export namespace cli {
     auto configure_outbounds(relay::Server&,config::Config const&,std::span<DnsProtection const>,
         relay::SharedOutboundsHandle,std::uint64_t config_generation = 0) -> std::expected<void,std::string>;
     [[nodiscard]] auto outbound_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
-    [[nodiscard]] auto masque_endpoint_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
+    [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
+    [[nodiscard]] inline auto masque_endpoint_secrets_fingerprint(config::Config const& cfg)
+        -> std::expected<std::string,std::string> {
+        return system_endpoint_secrets_fingerprint(cfg);
+    }
 
     namespace masque_reload_detail {
         constexpr auto same_opt = [](auto const& a, auto const& b, auto cmp) noexcept -> bool {
@@ -118,6 +122,23 @@ export namespace cli {
                 a.dpd_s == b.dpd_s && a.keepalive_s == b.keepalive_s && a.connect_timeout_ms == b.connect_timeout_ms &&
                 a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour && a.bootstrap_index == b.bootstrap_index &&
                 a.detour_index == b.detour_index && a.tcp_options == b.tcp_options && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;
+        }
+        inline auto same_openvpn_server(config::OpenVpnServerEndpoint const& a, config::OpenVpnServerEndpoint const& b) noexcept -> bool {
+            return same_l3(a.l3, b.l3) && a.listen_host == b.listen_host &&
+                a.listen_address == b.listen_address && a.listen_ipv6 == b.listen_ipv6 &&
+                a.listen_port == b.listen_port && a.transport == b.transport &&
+                a.max_clients == b.max_clients && a.addresses == b.addresses && a.users == b.users &&
+                a.certificate_file == b.certificate_file && a.private_key_file == b.private_key_file &&
+                a.certificate_provider == b.certificate_provider && a.client_ca_file == b.client_ca_file &&
+                a.verify_client_certificate == b.verify_client_certificate &&
+                a.static_key_file == b.static_key_file && a.tls_auth_mode == b.tls_auth_mode &&
+                a.key_direction == b.key_direction && a.tls_auth_sha1 == b.tls_auth_sha1 &&
+                a.data_ciphers == b.data_ciphers &&
+                a.push.routes == b.push.routes && a.push.dns == b.push.dns &&
+                a.push.search_domains == b.push.search_domains &&
+                a.push.redirect_gateway == b.push.redirect_gateway &&
+                a.push.ping_s == b.push.ping_s && a.push.ping_restart_s == b.push.ping_restart_s &&
+                a.reneg_sec == b.reneg_sec && a.mss_fix == b.mss_fix;
         }
         inline auto same_wireguard(config::WireGuardEndpoint const& a, config::WireGuardEndpoint const& b) noexcept -> bool {
             return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.listen_port == b.listen_port &&
@@ -348,25 +369,25 @@ export namespace cli {
         }
     }
 
-    // Verify complete effective compatibility for non-reloaded MASQUE endpoints (servers + system clients + full detour/bootstrap chains).
-    [[nodiscard]] inline auto masque_endpoints_reload_compatible(
+    // Verify complete effective compatibility for all non-reloaded endpoints (masque-server and all system #true endpoints + full detour/bootstrap chains).
+    [[nodiscard]] inline auto system_endpoints_reload_compatible(
         config::Config const& running, config::Config const& candidate) noexcept -> bool {
         using namespace masque_reload_detail;
-        auto is_masque_ep = [](config::NamedEndpoint const& ep) noexcept {
-            return ep.kind == config::EndpointKind::masque_server ||
-                (ep.kind == config::EndpointKind::masque_client && ep.is_system());
+        auto is_nonreload_ep = [](config::NamedEndpoint const& ep) noexcept {
+            return ep.kind == config::EndpointKind::masque_server || ep.is_system();
         };
         std::size_t ri = 0, ci = 0;
         bool has_sys_client = false;
         for (;;) {
-            while (ri < running.endpoints.size() && !is_masque_ep(running.endpoints[ri])) ++ri;
-            while (ci < candidate.endpoints.size() && !is_masque_ep(candidate.endpoints[ci])) ++ci;
+            while (ri < running.endpoints.size() && !is_nonreload_ep(running.endpoints[ri])) ++ri;
+            while (ci < candidate.endpoints.size() && !is_nonreload_ep(candidate.endpoints[ci])) ++ci;
             bool const rd = ri >= running.endpoints.size(), cd = ci >= candidate.endpoints.size();
             if (rd != cd) return false;
             if (rd) break;
             auto const &re = running.endpoints[ri++], &ce = candidate.endpoints[ci++];
             if (re.name != ce.name || re.kind != ce.kind) return false;
-            if (re.kind == config::EndpointKind::masque_server) {
+            switch (re.kind) {
+            case config::EndpointKind::masque_server: {
                 auto const &a = std::get<config::MasqueServerEndpoint>(re.config), &b = std::get<config::MasqueServerEndpoint>(ce.config);
                 if (!same_masque_server(a, b)) return false;
                 if (!a.certificate_provider.empty()) {
@@ -377,11 +398,43 @@ export namespace cli {
                     auto const *rcp = find_cp(running, a.certificate_provider), *ccp = find_cp(candidate, b.certificate_provider);
                     if (bool(rcp) != bool(ccp) || (rcp && *rcp != *ccp)) return false;
                 }
-            } else {
+                break;
+            }
+            case config::EndpointKind::openvpn_server: {
+                auto const &a = std::get<config::OpenVpnServerEndpoint>(re.config), &b = std::get<config::OpenVpnServerEndpoint>(ce.config);
+                if (!same_openvpn_server(a, b)) return false;
+                break;
+            }
+            case config::EndpointKind::masque_client: {
                 has_sys_client = true;
                 auto const &a = std::get<config::MasqueClientEndpoint>(re.config), &b = std::get<config::MasqueClientEndpoint>(ce.config);
-                if (!same_masque_client(a, b)) return false;
-                if (!same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                if (!same_masque_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                break;
+            }
+            case config::EndpointKind::wireguard: {
+                has_sys_client = true;
+                auto const &a = std::get<config::WireGuardEndpoint>(re.config), &b = std::get<config::WireGuardEndpoint>(ce.config);
+                if (!same_wireguard(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                break;
+            }
+            case config::EndpointKind::openvpn_client: {
+                has_sys_client = true;
+                auto const &a = std::get<config::OpenVpnClientEndpoint>(re.config), &b = std::get<config::OpenVpnClientEndpoint>(ce.config);
+                if (!same_openvpn_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                break;
+            }
+            case config::EndpointKind::openconnect: {
+                has_sys_client = true;
+                auto const &a = std::get<config::OpenConnectEndpoint>(re.config), &b = std::get<config::OpenConnectEndpoint>(ce.config);
+                if (!same_openconnect(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                break;
+            }
+            case config::EndpointKind::tailscale: {
+                has_sys_client = true;
+                auto const &a = std::get<config::TailscaleEndpoint>(re.config), &b = std::get<config::TailscaleEndpoint>(ce.config);
+                if (!same_tailscale(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
+                break;
+            }
             }
         }
         if (!has_sys_client) return true;
@@ -392,5 +445,10 @@ export namespace cli {
                                      running.certificate->system_store != candidate.certificate->system_store)))
             return false;
         return true;
+    }
+
+    [[nodiscard]] inline auto masque_endpoints_reload_compatible(
+        config::Config const& running, config::Config const& candidate) noexcept -> bool {
+        return system_endpoints_reload_compatible(running, candidate);
     }
 }

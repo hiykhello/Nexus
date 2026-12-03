@@ -369,7 +369,7 @@ namespace cli::masque_enabled {
 
     auto make_endpoint_ip_server_port(config::MasqueServerEndpoint const& ep,
         std::shared_ptr<MasqueUserspacePortHooks> hooks) -> std::expected<masque::IpServerPort, std::string> {
-        if (ep.l3.system) return make_linux_endpoint_ip_server_port(ep);
+        if (ep.l3.system) return make_system_endpoint_ip_server_port(ep);
         return make_userspace_ip_server_port(ep, std::move(hooks));
     }
 }

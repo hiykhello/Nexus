@@ -312,6 +312,17 @@ namespace config {
                 }
             }
         }
+        {
+            std::vector<std::string_view> sys_ifs;
+            for (auto const& in : result.inbounds)
+                if (in.tun && !in.tun->interface_name.empty()) sys_ifs.push_back(in.tun->interface_name);
+            for (auto const& ep : result.endpoints) {
+                if (!ep.is_system() || ep.l3().interface_name.empty()) continue;
+                if (std::ranges::contains(sys_ifs, std::string_view(ep.l3().interface_name)))
+                    return error("duplicate system TUN interface-name: " + ep.l3().interface_name);
+                sys_ifs.push_back(ep.l3().interface_name);
+            }
+        }
         if (auto bound=bind_outbound_selectors(result,*direct,block); !bound) return std::unexpected(bound.error());
         for(auto& client:result.http_clients) {
             if(!result.dns) return error("HTTP client requires a DNS block");

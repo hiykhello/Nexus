@@ -6,13 +6,14 @@ import tailscale.control;
 import tailscale.map_session;
 import tailscale.snapshot;
 import net.udp_socket;
-import packet.tun_network_types;
+import packet.tun_network_plan;
+import packet.endpoint_tun;
+import platform.ip_address;
 import wireguard.endpoint;
 
 export namespace tailscale::wireguard_routes {
     using Wall = std::chrono::system_clock;
     namespace cm = control_messages;
-    namespace pn = packet::tun_network_detail;
 
     enum class Error { unauthorized, conflict, limit, address, exit_node_not_found };
     struct Peer {
@@ -22,16 +23,22 @@ export namespace tailscale::wireguard_routes {
         bool managed_path = false;
         bool is_exit_node = false;
     };
+    struct RouteNetwork {
+        std::uint16_t mtu = 1280;
+        std::vector<packet::TunCidr> addresses;
+        std::vector<packet::TunCidr> routes;
+        auto operator==(RouteNetwork const&) const -> bool = default;
+    };
     struct Policy {
         bool accept_routes = false;
         std::optional<control::NodePublic> exit_node;
         std::string_view exit_node_name;
-        std::optional<packet::TunAddress> exit_node_ip;
+        std::optional<packet::TunCidr> exit_node_ip;
         bool exit_node_allow_lan_access = true;
         std::span<cm::Prefix const> advertise_routes{};
     };
     struct Plan {
-        packet::TunNetworkOptions network;
+        RouteNetwork network;
         std::vector<Peer> peers;
         std::optional<std::chrono::sys_seconds> expires;
         std::optional<std::int64_t> exit_node_peer_id;
@@ -46,35 +53,45 @@ export namespace tailscale::wireguard_routes {
     }
 
     namespace detail {
-        inline auto prefix(cm::Prefix const& remote) noexcept -> packet::TunAddress {
+        inline constexpr auto ip_bytes(std::uint8_t family) noexcept -> std::size_t {
+            return family == 6 ? 16u : family == 4 ? 4u : 0u;
+        }
+        inline auto valid_cidr(packet::TunCidr const& c, bool mask) noexcept -> bool {
+            std::size_t const width = ip_bytes(c.family);
+            if (!width || !c.prefix || c.prefix > width * 8u) return false;
+            for (std::size_t i = width; i < c.address.size(); ++i) if (c.address[i] != 0) return false;
+            if (!mask) return true;
+            return c == packet::mask_tun_cidr(c);
+        }
+        inline auto format_cidr(packet::TunCidr const& c) -> std::string {
+            auto ip = platform::IpAddress::from_bytes(std::span(c.address).first(ip_bytes(c.family)));
+            return ip ? ip->to_string() + "/" + std::to_string(c.prefix) : std::string{};
+        }
+        inline auto format_prefix(cm::Prefix const& p) -> std::string {
+            return format_cidr({p.family, p.address, p.bits});
+        }
+        inline auto prefix(cm::Prefix const& remote) noexcept -> packet::TunCidr {
             return {remote.family, remote.address, remote.bits};
         }
-
-        inline auto host(packet::TunAddress const& address) noexcept -> bool {
-            return address.prefix == pn::ip_bytes(address.family) * 8 && pn::valid(address, false);
+        inline auto host(packet::TunCidr const& address) noexcept -> bool {
+            return address.prefix == ip_bytes(address.family) * 8u && valid_cidr(address, false);
         }
-
         inline auto is_default_route(cm::Prefix const& route) noexcept -> bool {
             return (route.family == 4 || route.family == 6) && route.bits == 0 &&
                 std::ranges::all_of(route.address, [](auto b) { return b == 0; });
         }
-
-        inline auto covers(packet::TunAddress const& route, net::UdpEndpoint const& endpoint) noexcept -> bool {
-            return pn::contains(route, {endpoint.family, endpoint.address,
-                static_cast<std::uint8_t>(pn::ip_bytes(endpoint.family) * 8)});
+        inline auto covers(packet::TunCidr const& route, net::UdpEndpoint const& endpoint) noexcept -> bool {
+            return packet::tun_cidr_covers(route, {endpoint.family, endpoint.address,
+                static_cast<std::uint8_t>(ip_bytes(endpoint.family) * 8u)});
         }
-
         inline auto expires_with(Plan& plan, std::optional<std::chrono::sys_seconds> expiry) noexcept -> void {
             if (expiry && (!plan.expires || *expiry < *plan.expires)) plan.expires = expiry;
         }
-
         inline auto matches_exit_node(snapshot::Peer const& remote, Policy const& policy) noexcept -> bool {
             if (policy.exit_node) return remote.key == *policy.exit_node;
             if (policy.exit_node_ip) {
-                for (auto const& addr : remote.addresses) {
-                    if (addr.family == policy.exit_node_ip->family && addr.address == policy.exit_node_ip->bytes)
-                        return true;
-                }
+                for (auto const& addr : remote.addresses)
+                    if (addr.family == policy.exit_node_ip->family && addr.address == policy.exit_node_ip->address) return true;
             }
             if (!policy.exit_node_name.empty() && !remote.dns_name.empty()) {
                 auto want = policy.exit_node_name;
@@ -91,52 +108,38 @@ export namespace tailscale::wireguard_routes {
                 };
                 if (eq_icase(remote.dns_name, want)) return true;
                 auto dot = remote.dns_name.find('.');
-                if (dot != std::string::npos && eq_icase(std::string_view(remote.dns_name).substr(0, dot), want))
-                    return true;
+                if (dot != std::string::npos && eq_icase(std::string_view(remote.dns_name).substr(0, dot), want)) return true;
             }
             return false;
         }
-
-        inline auto push_tun_route(Plan& plan, packet::TunAddress const& route) -> std::expected<void, Error> {
-            auto routes = std::span(plan.network.routes).first(plan.network.route_count);
-            if (std::ranges::find(routes, route) != routes.end()) return std::unexpected(Error::conflict);
-            if (plan.network.route_count == plan.network.routes.size()) return std::unexpected(Error::limit);
-            plan.network.routes[plan.network.route_count++] = route;
+        inline auto push_tun_route(Plan& plan, packet::TunCidr const& route) -> std::expected<void, Error> {
+            if (std::ranges::contains(plan.network.routes, route)) return std::unexpected(Error::conflict);
+            if (plan.network.routes.size() >= 64) return std::unexpected(Error::limit);
+            plan.network.routes.push_back(route);
             return {};
         }
-
-        inline auto add_route(Plan& plan, Peer& peer, packet::TunAddress const& route,
+        inline auto add_route(Plan& plan, Peer& peer, packet::TunCidr const& route,
                               std::span<const net::UdpEndpoint> protected_endpoints) -> std::expected<void, Error> {
-            auto addresses = std::span(plan.network.addresses).first(plan.network.address_count);
-            if (std::ranges::none_of(addresses, [&](auto const& local) { return local.family == route.family; })) return {};
-            if (std::ranges::any_of(addresses, [&](auto const& local) { return pn::contains(route, local); }) ||
+            if (std::ranges::none_of(plan.network.addresses, [&](auto const& local) { return local.family == route.family; })) return {};
+            if (std::ranges::any_of(plan.network.addresses, [&](auto const& local) { return packet::tun_cidr_covers(route, local); }) ||
                 std::ranges::any_of(protected_endpoints, [&](auto const& remote) { return covers(route, remote); }))
                 return std::unexpected(Error::conflict);
             if (auto pushed = push_tun_route(plan, route); !pushed) return pushed;
-            peer.settings.allowed_ips.push_back({route.family, route.bytes, route.prefix});
+            peer.settings.allowed_ips.push_back({route.family, route.address, route.prefix});
             return {};
         }
-
-        // Install an exit-node default route (0.0.0.0/0 or ::/0) using def1 /1
-        // halves in TunNetworkOptions (keeping TunAddress::prefix >= 1 valid while
-        // allowing host-specific bypass routes for control/DERP/outer endpoints)
-        // and installing the canonical /0 prefix on the WireGuard peer AllowedIPs.
         inline auto add_exit_default_route(Plan& plan, Peer& peer, std::uint8_t family) -> std::expected<bool, Error> {
-            auto addresses = std::span(plan.network.addresses).first(plan.network.address_count);
-            if (std::ranges::none_of(addresses, [&](auto const& local) { return local.family == family; })) return false;
-            packet::TunAddress lo{family, {}, 1};
-            packet::TunAddress hi{family, {}, 1};
-            hi.bytes[0] = 0x80;
+            if (std::ranges::none_of(plan.network.addresses, [&](auto const& local) { return local.family == family; })) return false;
+            packet::TunCidr lo{family, {}, 1}, hi{family, {}, 1};
+            hi.address[0] = 0x80;
             if (auto a = push_tun_route(plan, lo); !a) return std::unexpected(a.error());
             if (auto b = push_tun_route(plan, hi); !b) return std::unexpected(b.error());
             peer.settings.allowed_ips.push_back({family, {}, 0});
             return true;
         }
-
         inline auto append_lan_bypass_routes(Plan& plan) -> void {
-            auto addresses = std::span(plan.network.addresses).first(plan.network.address_count);
-            bool has_v4 = std::ranges::any_of(addresses, [](auto const& a) { return a.family == 4; });
-            bool has_v6 = std::ranges::any_of(addresses, [](auto const& a) { return a.family == 6; });
+            bool has_v4 = std::ranges::any_of(plan.network.addresses, [](auto const& a) { return a.family == 4; });
+            bool has_v6 = std::ranges::any_of(plan.network.addresses, [](auto const& a) { return a.family == 6; });
             if (has_v4) {
                 plan.lan_bypass_routes.push_back({{10, 0, 0, 0}, 4, 8});
                 plan.lan_bypass_routes.push_back({{172, 16, 0, 0}, 4, 12});
@@ -150,6 +153,22 @@ export namespace tailscale::wireguard_routes {
         }
     }
 
+    inline auto to_endpoint_tun_config(std::string_view iface, Plan const& plan) -> packet::EndpointTunConfig {
+        packet::EndpointTunConfig cfg{.interface_name = std::string(iface), .mtu = plan.network.mtu, .auto_route = false};
+        for (auto const& a : plan.network.addresses)
+            if (auto s = detail::format_cidr(a); !s.empty()) cfg.addresses.push_back(std::move(s));
+        for (auto const& r : plan.network.routes)
+            if (auto s = detail::format_cidr(r); !s.empty()) cfg.include_routes.push_back(std::move(s));
+        for (auto const& ep : plan.bypass_endpoints) {
+            if (auto w = detail::ip_bytes(ep.family); w != 0)
+                if (auto s = detail::format_cidr({ep.family, ep.address, static_cast<std::uint8_t>(w * 8u)}); !s.empty())
+                    cfg.exclude_routes.push_back(std::move(s));
+        }
+        for (auto const& lb : plan.lan_bypass_routes)
+            if (auto s = detail::format_prefix(lb); !s.empty()) cfg.exclude_routes.push_back(std::move(s));
+        return cfg;
+    }
+
     using DiscoveryLookup = functional::function_ref<std::optional<net::UdpEndpoint>(control::NodePublic const&) const>;
 
     [[nodiscard]] inline auto plan(map_session::State const& state, Policy const& policy, std::uint16_t mtu,
@@ -159,44 +178,37 @@ export namespace tailscale::wireguard_routes {
         -> std::expected<Plan, Error> {
         auto self = state.self();
         if (!self || !usable(*self, now)) return std::unexpected(Error::unauthorized);
+        if (mtu < 68 || mtu > 65535) return std::unexpected(Error::address);
         Plan result;
         result.network.mtu = mtu;
         detail::expires_with(result, self->not_after);
         for (auto const& address : self->addresses) {
             auto local = detail::prefix(address);
-            if (!detail::host(local) || result.network.address_count == result.network.addresses.size() ||
+            if (!detail::host(local) || result.network.addresses.size() >= 16 ||
                 std::ranges::any_of(protected_endpoints, [&](auto const& remote) { return detail::covers(local, remote); }))
                 return std::unexpected(Error::address);
-            result.network.addresses[result.network.address_count++] = local;
+            result.network.addresses.push_back(local);
         }
-        if (!result.network.address_count) return std::unexpected(Error::address);
-
-        // Validate locally advertised subnet routes (advertise-routes).
+        if (result.network.addresses.empty()) return std::unexpected(Error::address);
+        if (std::ranges::any_of(result.network.addresses, [](auto const& a) { return a.family == 6; }) && mtu < 1280)
+            return std::unexpected(Error::address);
         for (auto const& adv : policy.advertise_routes) {
-            if (detail::is_default_route(adv)) {
-                result.advertised_routes.push_back(adv);
-                continue;
-            }
+            if (detail::is_default_route(adv)) { result.advertised_routes.push_back(adv); continue; }
             auto route = detail::prefix(adv);
-            if (!pn::valid(route, true)) return std::unexpected(Error::address);
+            if (!detail::valid_cidr(route, true)) return std::unexpected(Error::address);
             result.advertised_routes.push_back(adv);
         }
-
-        // Outer destinations learned from the Map must stay reachable outside
-        // the tunnel, including endpoints of peers selected in later entries.
         std::vector<net::UdpEndpoint> outer(protected_endpoints.begin(), protected_endpoints.end());
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
             for (auto const& address : remote.endpoints) {
                 auto candidate = net::UdpEndpoint{address.family, address.address, address.port};
                 outer.push_back(candidate);
-                auto local = std::span(result.network.addresses).first(result.network.address_count);
-                if (std::ranges::any_of(local, [&](auto const& entry) { return detail::covers(entry, candidate); }))
+                if (std::ranges::any_of(result.network.addresses, [&](auto const& entry) { return detail::covers(entry, candidate); }))
                     return std::unexpected(Error::conflict);
             }
         }
         result.bypass_endpoints = outer;
-
         bool wants_exit = policy.exit_node.has_value() || !policy.exit_node_name.empty() || policy.exit_node_ip.has_value();
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
@@ -209,14 +221,8 @@ export namespace tailscale::wireguard_routes {
             bool relay = !direct && relay_region && remote.home_derp == relay_region;
             if (!relay && !direct) continue;
             bool selected_exit = wants_exit && detail::matches_exit_node(remote, policy) && remote.offers_exit_node();
-            Peer peer;
-            peer.id = remote.id;
-            peer.settings.relay_only = relay;
-            peer.settings.peer = direct;
-            peer.settings.mtu = mtu;
-            peer.not_after = remote.not_after;
-            peer.managed_path = bool(discovery);
-            peer.is_exit_node = false;
+            Peer peer{.id = remote.id, .settings = {.relay_only = relay, .peer = direct, .mtu = mtu},
+                      .not_after = remote.not_after, .managed_path = bool(discovery)};
             std::ranges::copy(remote.key.view(), peer.settings.peer_public.begin());
             bool exit_routes_added = false;
             for (auto const& address : remote.allowed_ips) {
@@ -228,7 +234,7 @@ export namespace tailscale::wireguard_routes {
                     continue;
                 }
                 auto route = detail::prefix(address);
-                if (!pn::valid(route, true)) return std::unexpected(Error::address);
+                if (!detail::valid_cidr(route, true)) return std::unexpected(Error::address);
                 bool peer_address = detail::host(route) && std::ranges::find(remote.addresses, address) != remote.addresses.end();
                 if (!peer_address && !policy.accept_routes) continue;
                 auto added = detail::add_route(result, peer, route, outer);
@@ -245,7 +251,6 @@ export namespace tailscale::wireguard_routes {
             }
         }
         if (wants_exit && !result.exit_node_peer_id) return std::unexpected(Error::exit_node_not_found);
-        if (!pn::validate(result.network)) return std::unexpected(Error::address);
         return result;
     }
 

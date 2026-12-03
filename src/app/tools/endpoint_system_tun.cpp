@@ -1,0 +1,332 @@
+// Unified cross-platform system TUN runtime bridging RawL3Session and Tailscale SystemService.
+module cli.endpoint_system_tun;
+import std;
+import config;
+import packet.endpoint_tun;
+import relay;
+import cli.tailscale_outbound;
+
+namespace cli {
+    namespace {
+        auto to_tun_config(relay::endpoints::RawIpNetworkSpec const& spec) -> packet::EndpointTunConfig {
+            return {
+                .interface_name = spec.interface_name,
+                .mtu = spec.mtu,
+                .addresses = spec.addresses,
+                .include_routes = spec.include_routes,
+                .exclude_routes = spec.exclude_routes,
+                .auto_route = spec.auto_route,
+            };
+        }
+
+        struct RawSlot : std::enable_shared_from_this<RawSlot> {
+            std::string name;
+            std::string configured_iface;
+            std::optional<std::size_t> detour_index;
+            std::variant<std::monostate, config::WireGuardEndpoint, config::OpenVpnClientEndpoint,
+                         config::OpenConnectEndpoint> cfg;
+            std::uint64_t config_generation = 0;
+
+            std::mutex session_mu;
+            std::unique_ptr<relay::endpoints::RawL3Session> session;
+            std::mutex tun_mu;
+            std::unique_ptr<packet::EndpointTunPort> tun;
+            std::jthread reader;
+            std::mutex status_mu;
+            std::string live_iface;
+            std::string detail;
+            std::atomic_bool stopping{false};
+            std::atomic_bool ok{true};
+
+            ~RawSlot() { stop(); }
+
+            auto set_error(std::string msg) -> void {
+                ok.store(false, std::memory_order_release);
+                std::lock_guard lk(status_mu);
+                detail = std::move(msg);
+            }
+
+            auto launch_reader(std::shared_ptr<RawSlot> self) -> void {
+                if (reader.joinable() || stopping.load(std::memory_order_acquire)) return;
+                reader = std::jthread([self = std::move(self)](std::stop_token st) {
+                    std::vector<std::uint8_t> scratch(65536);
+                    while (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                        packet::EndpointTunPort* port = nullptr;
+                        {
+                            std::lock_guard lk(self->tun_mu);
+                            port = self->tun.get();
+                        }
+                        if (!port) break;
+                        auto wr = port->wait_readable(std::chrono::milliseconds(50));
+                        if (wr == packet::EndpointTunWaitResult::timeout) continue;
+                        if (wr == packet::EndpointTunWaitResult::woken) {
+                            if (st.stop_requested() || self->stopping.load(std::memory_order_acquire)) break;
+                            continue;
+                        }
+                        if (wr == packet::EndpointTunWaitResult::error) {
+                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                                self->set_error("system TUN wait error");
+                            break;
+                        }
+                        for (unsigned i = 0; i < 32; ++i) {
+                            std::expected<std::optional<std::size_t>, std::error_code> rd;
+                            {
+                                std::lock_guard lk(self->tun_mu);
+                                if (!self->tun || self->stopping.load(std::memory_order_acquire)) return;
+                                rd = self->tun->read_packet(scratch);
+                            }
+                            if (!rd) {
+                                auto ec = rd.error();
+                                if (ec == std::errc::operation_would_block ||
+                                    ec == std::errc::resource_unavailable_try_again)
+                                    break;
+                                if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                                    self->set_error("system TUN read failed: " + ec.message());
+                                return;
+                            }
+                            if (!*rd) break;
+                            auto pkt = std::span<std::uint8_t const>(scratch.data(), **rd);
+                            std::lock_guard slk(self->session_mu);
+                            if (self->session) (void)self->session->send_ip(pkt);
+                        }
+                    }
+                });
+            }
+
+            auto on_network(std::shared_ptr<RawSlot> const& self,
+                            relay::endpoints::RawIpNetworkSpec const& spec) -> void {
+                if (stopping.load(std::memory_order_acquire)) return;
+                auto tun_cfg = to_tun_config(spec);
+                bool need_reader = false;
+                {
+                    std::lock_guard lk(tun_mu);
+                    if (stopping.load(std::memory_order_acquire)) return;
+                    if (!tun) {
+                        auto opened = packet::EndpointSystemTunDevice::open(tun_cfg);
+                        if (!opened) {
+                            set_error(opened.error());
+                            return;
+                        }
+                        tun = std::move(*opened);
+                        need_reader = true;
+                    } else if (auto rec = tun->reconfigure(tun_cfg); !rec) {
+                        set_error(rec.error());
+                        return;
+                    }
+                    std::lock_guard slk(status_mu);
+                    live_iface = std::string(tun->device_name());
+                }
+                if (need_reader) launch_reader(self);
+            }
+
+            auto start(std::shared_ptr<RawSlot> const& self,
+                       std::shared_ptr<relay::Server> const& ep_srv) -> std::expected<void, std::string> {
+                stopping.store(false, std::memory_order_release);
+                ok.store(true, std::memory_order_release);
+                std::weak_ptr<RawSlot> weak = self;
+                relay::endpoints::RawL3Callbacks cbs{
+                    .on_rx_ip = [weak](std::span<std::uint8_t const> pkt) {
+                        auto s = weak.lock();
+                        if (!s || s->stopping.load(std::memory_order_acquire)) return;
+                        std::lock_guard lk(s->tun_mu);
+                        if (s->tun) (void)s->tun->write_packet(pkt);
+                    },
+                    .on_network_update = [weak](relay::endpoints::RawIpNetworkSpec const& spec) {
+                        if (auto s = weak.lock()) s->on_network(s, spec);
+                    },
+                    .on_health = [weak](bool healthy, std::string_view msg) {
+                        if (auto s = weak.lock()) {
+                            if (!healthy) s->set_error(msg.empty() ? "system TUN session failed" : std::string(msg));
+                        }
+                    },
+                };
+                std::expected<std::unique_ptr<relay::endpoints::RawL3Session>, std::string> built =
+                    std::unexpected("unsupported raw L3 endpoint");
+                if (auto const* wg = std::get_if<config::WireGuardEndpoint>(&cfg))
+                    built = relay::endpoints::make_wireguard_raw_l3(*wg, std::move(cbs));
+                else if (auto const* ov = std::get_if<config::OpenVpnClientEndpoint>(&cfg))
+                    built = relay::endpoints::make_openvpn_raw_l3(*ov, config_generation, std::move(cbs));
+                else if (auto const* oc = std::get_if<config::OpenConnectEndpoint>(&cfg))
+                    built = relay::endpoints::make_openconnect_raw_l3(*oc, config_generation, std::move(cbs));
+                if (!built) return std::unexpected(built.error());
+                {
+                    std::lock_guard slk(session_mu);
+                    session = std::move(*built);
+                }
+                if (auto st = session->start(ep_srv, detour_index); !st) {
+                    stop();
+                    return std::unexpected(st.error());
+                }
+                return {};
+            }
+
+            auto stop() noexcept -> void {
+                if (stopping.exchange(true, std::memory_order_acq_rel)) return;
+                if (reader.joinable()) reader.request_stop();
+                {
+                    std::lock_guard lk(tun_mu);
+                    if (tun) tun->wake();
+                }
+                if (reader.joinable()) reader.join();
+                std::unique_ptr<relay::endpoints::RawL3Session> s_doomed;
+                {
+                    std::lock_guard slk(session_mu);
+                    s_doomed = std::move(session);
+                }
+                if (s_doomed) s_doomed->stop();
+                std::unique_ptr<packet::EndpointTunPort> t_doomed;
+                {
+                    std::lock_guard lk(tun_mu);
+                    t_doomed = std::move(tun);
+                }
+                if (t_doomed) t_doomed->close();
+            }
+
+            auto status() const -> EndpointSystemTunStatus {
+                EndpointSystemTunStatus out{.healthy = ok.load(std::memory_order_acquire)};
+                std::lock_guard lk(status_mu);
+                out.interface_name = live_iface.empty() ? configured_iface : live_iface;
+                out.detail = detail;
+                return out;
+            }
+        };
+
+        struct TsSlot {
+            std::string name;
+            std::string configured_iface;
+            config::TailscaleEndpoint cfg;
+            std::optional<config::DnsRouting> dns;
+            std::uint64_t config_generation = 0;
+            std::unique_ptr<tailscale_outbound::SystemService> svc;
+
+            auto start() -> std::expected<void, std::string> {
+                auto built = tailscale_outbound::make_system_service(
+                    cfg, name, dns ? &*dns : nullptr, config_generation);
+                if (!built) return std::unexpected(built.error());
+                svc = std::move(*built);
+                return {};
+            }
+            auto stop() noexcept -> void { if (svc) svc->stop(); svc.reset(); }
+            auto healthy() const noexcept -> bool { return !svc || svc->healthy(); }
+            auto status() const -> EndpointSystemTunStatus {
+                EndpointSystemTunStatus out{.healthy = healthy(), .interface_name = configured_iface};
+                if (svc) {
+                    if (auto n = svc->device_name(); !n.empty()) out.interface_name = std::move(n);
+                    if (auto err = svc->failure()) out.detail = std::move(*err);
+                }
+                return out;
+            }
+        };
+    }
+
+    struct EndpointSystemTunRuntime::Impl {
+        std::vector<std::shared_ptr<RawSlot>> raw_slots;
+        std::vector<std::unique_ptr<TsSlot>> ts_slots;
+        std::vector<std::pair<bool, std::size_t>> order;
+        std::atomic_bool draining{false};
+    };
+
+    EndpointSystemTunRuntime::EndpointSystemTunRuntime() : impl_(std::make_shared<Impl>()) {}
+    EndpointSystemTunRuntime::~EndpointSystemTunRuntime() { stop(); }
+    EndpointSystemTunRuntime::EndpointSystemTunRuntime(EndpointSystemTunRuntime&&) noexcept = default;
+    auto EndpointSystemTunRuntime::operator=(EndpointSystemTunRuntime&&) noexcept
+        -> EndpointSystemTunRuntime& = default;
+
+    auto EndpointSystemTunRuntime::configure_endpoint(config::NamedEndpoint const& ep, config::Config const& cfg,
+                                                      std::uint64_t config_generation)
+        -> std::expected<void, std::string> {
+        if (!ep.is_system()) return std::unexpected("endpoint '" + ep.name + "' is not configured with system=#true");
+        if (ep.kind == config::EndpointKind::tailscale) {
+            auto slot = std::make_unique<TsSlot>();
+            slot->name = ep.name;
+            slot->configured_iface = ep.l3().interface_name;
+            slot->cfg = std::get<config::TailscaleEndpoint>(ep.config);
+            slot->dns = cfg.dns;
+            slot->config_generation = config_generation;
+            impl_->order.emplace_back(true, impl_->ts_slots.size());
+            impl_->ts_slots.push_back(std::move(slot));
+            return {};
+        }
+        auto slot = std::make_shared<RawSlot>();
+        slot->name = ep.name;
+        slot->configured_iface = ep.l3().interface_name;
+        slot->detour_index = ep.detour_index();
+        slot->config_generation = config_generation;
+        if (ep.kind == config::EndpointKind::wireguard)
+            slot->cfg = std::get<config::WireGuardEndpoint>(ep.config);
+        else if (ep.kind == config::EndpointKind::openvpn_client)
+            slot->cfg = std::get<config::OpenVpnClientEndpoint>(ep.config);
+        else if (ep.kind == config::EndpointKind::openconnect)
+            slot->cfg = std::get<config::OpenConnectEndpoint>(ep.config);
+        else
+            return std::unexpected("unsupported endpoint kind in EndpointSystemTunRuntime");
+        impl_->order.emplace_back(false, impl_->raw_slots.size());
+        impl_->raw_slots.push_back(std::move(slot));
+        return {};
+    }
+
+    auto EndpointSystemTunRuntime::start(std::shared_ptr<relay::Server> endpoint_server)
+        -> std::expected<void, std::string> {
+        for (auto& ts : impl_->ts_slots) {
+            if (auto r = ts->start(); !r) { stop(); return r; }
+        }
+        for (auto& raw : impl_->raw_slots) {
+            if (auto r = raw->start(raw, endpoint_server); !r) { stop(); return r; }
+        }
+        return {};
+    }
+
+    auto EndpointSystemTunRuntime::has_endpoints() const noexcept -> bool {
+        return impl_ && !impl_->order.empty();
+    }
+    auto EndpointSystemTunRuntime::endpoint_count() const noexcept -> std::size_t {
+        return impl_ ? impl_->order.size() : 0u;
+    }
+    auto EndpointSystemTunRuntime::endpoint_healthy(std::size_t index) const noexcept -> bool {
+        if (!impl_ || index >= impl_->order.size()) return false;
+        auto [is_ts, slot_idx] = impl_->order[index];
+        return is_ts ? impl_->ts_slots[slot_idx]->healthy()
+                     : impl_->raw_slots[slot_idx]->ok.load(std::memory_order_acquire);
+    }
+    auto EndpointSystemTunRuntime::endpoint_status(std::string_view name) const
+        -> std::optional<EndpointSystemTunStatus> {
+        if (!impl_) return std::nullopt;
+        for (auto const& ts : impl_->ts_slots)
+            if (ts->name == name) return ts->status();
+        for (auto const& raw : impl_->raw_slots)
+            if (raw->name == name) return raw->status();
+        return std::nullopt;
+    }
+    auto EndpointSystemTunRuntime::healthy() const noexcept -> bool {
+        if (!impl_) return true;
+        for (auto const& ts : impl_->ts_slots) if (!ts->healthy()) return false;
+        for (auto const& raw : impl_->raw_slots) if (!raw->ok.load(std::memory_order_acquire)) return false;
+        return true;
+    }
+    auto EndpointSystemTunRuntime::failure() const -> std::optional<std::string> {
+        if (!impl_) return std::nullopt;
+        for (auto const& ts : impl_->ts_slots) {
+            if (!ts->healthy()) {
+                auto st = ts->status();
+                return st.detail.empty() ? "Tailscale system TUN failed" : st.detail;
+            }
+        }
+        for (auto const& raw : impl_->raw_slots) {
+            if (!raw->ok.load(std::memory_order_acquire)) {
+                auto st = raw->status();
+                return st.detail.empty() ? "system TUN endpoint failed" : st.detail;
+            }
+        }
+        return std::nullopt;
+    }
+    auto EndpointSystemTunRuntime::begin_drain() noexcept -> void {
+        if (impl_) impl_->draining.store(true, std::memory_order_release);
+        stop();
+    }
+    auto EndpointSystemTunRuntime::drained() const noexcept -> bool { return true; }
+    auto EndpointSystemTunRuntime::stop() noexcept -> void {
+        if (!impl_) return;
+        for (auto& raw : impl_->raw_slots) if (raw) raw->stop();
+        for (auto& ts : impl_->ts_slots) if (ts) ts->stop();
+    }
+}

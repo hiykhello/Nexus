@@ -1,7 +1,9 @@
+#include <proxy/proxy_macros.h>
 module cli.tailscale_outbound;
 import std;
 import config;
 import functional;
+import proxy.v4;
 import relay;
 import cli.tailscale_endpoint;
 import cli.tailscale_registry;
@@ -178,19 +180,52 @@ namespace cli::tailscale_outbound {
             }
             return "Tailscale certificate error";
         }
+        struct SystemPlaceholderLink {
+            auto network() const -> std::optional<relay::MeshNetwork> { return std::nullopt; }
+            auto failed() const noexcept -> bool { return false; }
+            auto bind_worker() -> std::optional<relay::MeshWorkerBinding> { return std::nullopt; }
+            auto unbind_worker(std::size_t) noexcept -> void {}
+            auto send(std::size_t, std::uint64_t, std::span<std::uint8_t const>) -> bool { return false; }
+            auto receive(std::size_t, std::uint64_t) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; }
+        };
+
+        class TailscaleSystemServiceAdapter final : public SystemService {
+            std::unique_ptr<tailscale_endpoint::SystemService> inner_;
+        public:
+            explicit TailscaleSystemServiceAdapter(std::unique_ptr<tailscale_endpoint::SystemService> inner) noexcept
+                : inner_(std::move(inner)) {}
+            ~TailscaleSystemServiceAdapter() override { stop(); }
+            auto healthy() const noexcept -> bool override { return inner_ && inner_->healthy(); }
+            auto device_name() const -> std::string override { return inner_ ? inner_->device_name() : std::string{}; }
+            auto failure() const -> std::optional<std::string> override { return inner_ ? inner_->failure() : std::nullopt; }
+            auto stop() noexcept -> void override { if (inner_) inner_->stop(); }
+        };
     }
 
     auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
                      config::DnsRouting const* dns, std::uint64_t config_generation) -> std::expected<void, std::string> {
-        if (cfg.l3.system)
-            return std::unexpected("Tailscale endpoint '" + std::string(tag) + "' system TUN mode is unsupported in proxy runtime");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
         opts->config_generation = config_generation;
         auto mtu = opts->mtu;
-        if (auto added = server.add_mesh(tailscale_endpoint::make_userspace(std::move(*opts)), mtu); !added)
+        relay::MeshLink link = cfg.l3.system
+            ? pro::make_proxy_shared<relay::MeshLinkFacade, SystemPlaceholderLink>()
+            : tailscale_endpoint::make_userspace(std::move(*opts));
+        if (auto added = server.add_mesh(std::move(link), mtu); !added)
             return std::unexpected(added.error());
         return {};
+    }
+
+    auto make_system_service(config::TailscaleEndpoint const& cfg, std::string_view tag,
+                             config::DnsRouting const* dns, std::uint64_t config_generation)
+        -> std::expected<std::unique_ptr<SystemService>, std::string> {
+        if (!cfg.l3.system) return std::unexpected("Tailscale system service requires system = true");
+        auto opts = to_endpoint_config(cfg, tag, dns);
+        if (!opts) return std::unexpected(opts.error());
+        opts->config_generation = config_generation;
+        auto svc = tailscale_endpoint::make_system_service(std::move(*opts));
+        if (!svc) return std::unexpected(svc.error());
+        return std::make_unique<TailscaleSystemServiceAdapter>(std::move(*svc));
     }
 
     auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,

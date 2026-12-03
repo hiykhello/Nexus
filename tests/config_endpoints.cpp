@@ -302,26 +302,36 @@ certificate-providers { tailscale "ts-cert" endpoint="ts0"; }
 routing { final "direct"; }
 )kdl").has_value(), "B-M4: openvpn-server certificate-provider rejected at parse time");
 
-    // B-M12: system #true rejected on tailscale and openvpn-server.
-    require(!config::parse_kdl(R"kdl(
+    // B-M12 (upgraded): system #true supported on tailscale and openvpn-server, and duplicate system interface-name rejected.
+    require(config::parse_kdl(R"kdl(
 schema-version 1; role "client"
 outbounds { direct "direct"; }
-endpoints { tailscale "ts0" { system #true; ephemeral #true; }; }
+endpoints { tailscale "ts0" { system #true; interface-name "ts-sys0"; ephemeral #true; }; }
 routing { final "direct"; }
-)kdl").has_value(), "B-M12: tailscale system #true rejected");
-    require(!config::parse_kdl(R"kdl(
+)kdl").has_value(), "tailscale system #true accepted");
+    require(config::parse_kdl(R"kdl(
 schema-version 1; role "client"
 outbounds { direct "direct"; }
 endpoints {
     openvpn-server "ovpn-s" {
         system #true
+        interface-name "ovpns-sys0"
         listen host="127.0.0.1" port=11940
-        address "10.90.0.0/24"
+        address "10.90.0.1/24"
         tls { certificate-file "/tmp/c.pem"; private-key-file "/tmp/k.pem"; }
     }
 }
 routing { final "direct"; }
-)kdl").has_value(), "B-M12: openvpn-server system #true rejected");
+)kdl").has_value(), "openvpn-server system #true accepted");
+    require(!config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+inbounds { inbound "tun0" type="tun" { interface-name "nx-dup"; inet4-address "172.19.0.1/30"; }; }
+outbounds { direct "direct"; }
+endpoints {
+    wireguard "wg0" { system #true; interface-name "nx-dup"; private-key-file "/tmp/k"; peer-public-key-file "/tmp/p"; server host="198.51.100.1" port=51820; }
+}
+routing { final "direct"; }
+)kdl").has_value(), "duplicate system TUN interface-name rejected");
 
     // B-M11: child-node & property forms of accept-default-resolvers / accept-search-domain on OpenVPN/OpenConnect.
     auto vpn_dns_flags = config::parse_kdl(R"kdl(

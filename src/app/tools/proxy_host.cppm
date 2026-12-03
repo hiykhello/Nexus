@@ -6,6 +6,7 @@ export module cli.proxy_host;
 import std;
 import cli.dns_message_runtime;
 import cli.dns_transports;
+import cli.endpoint_system_tun;
 import cli.openvpn_server;
 import cli.outbounds;
 import cli.proxy_control_wake;
@@ -42,8 +43,7 @@ export namespace cli::run_detail {
         std::shared_ptr<relay::GroupRuntimeHooks> const& group_hooks, std::uint64_t config_generation = 0)
         -> std::expected<std::shared_ptr<relay::Server>, std::string> {
         bool needed = std::ranges::any_of(cfg.endpoints, [](auto const& ep) {
-            return ep.kind == config::EndpointKind::masque_server ||
-                   (ep.kind == config::EndpointKind::masque_client && ep.is_system());
+            return ep.kind == config::EndpointKind::masque_server || ep.is_system();
         });
         if (!needed) return std::shared_ptr<relay::Server>{};
         auto created = relay::Server::create_routing_only();
@@ -54,6 +54,31 @@ export namespace cli::run_detail {
         if (auto ok = cli::configure_outbounds(*srv, cfg, dns_transports, shared_outbounds, config_generation); !ok)
             return std::unexpected("endpoint routing configuration failed: " + ok.error());
         return srv;
+    }
+
+    template<class Masque, class Tun>
+    inline auto configure_proxy_endpoints(config::Config const& cfg, Masque& masque, Tun& tun,
+        cli::OpenVpnServerRuntime& openvpn_servers, cli::EndpointSystemTunRuntime& system_endpoints,
+        std::shared_ptr<void> const& acme_credential, auto* cert_reloaders, auto* logs)
+        -> std::expected<void, std::string> {
+        for (auto const& ep : cfg.endpoints) {
+            if (ep.kind == config::EndpointKind::masque_server) {
+                auto const& srv = std::get<config::MasqueServerEndpoint>(ep.config);
+                if (auto ok = masque.configure_endpoint(ep.name, srv, acme_credential, cert_reloaders, logs); !ok)
+                    return std::unexpected("MASQUE server endpoint configuration: " + ok.error());
+            } else if (ep.kind == config::EndpointKind::masque_client && ep.is_system()) {
+                if (auto ok = tun.configure_endpoint(ep, cfg); !ok)
+                    return std::unexpected("MASQUE TUN endpoint configuration: " + ok.error());
+            } else if (ep.kind == config::EndpointKind::openvpn_server) {
+                auto const& srv = std::get<config::OpenVpnServerEndpoint>(ep.config);
+                if (auto ok = openvpn_servers.configure_endpoint(ep.name, srv, logs); !ok)
+                    return std::unexpected("OpenVPN server endpoint configuration: " + ok.error());
+            } else if (ep.is_system()) {
+                if (auto ok = system_endpoints.configure_endpoint(ep, cfg, 1); !ok)
+                    return std::unexpected("system TUN endpoint configuration: " + ok.error());
+            }
+        }
+        return {};
     }
 
     inline auto reclaim_retired_generations(std::vector<std::unique_ptr<RetiredTcpGeneration>>& retired,
@@ -87,6 +112,7 @@ export namespace cli::run_detail {
         corosio::io_context* shared_io = nullptr;
         ControlEventBridge* control_wake = nullptr;
         cli::OpenVpnServerRuntime* openvpn_servers = nullptr;
+        cli::EndpointSystemTunRuntime* system_endpoints = nullptr;
         std::shared_ptr<relay::Server> endpoint_server{};
         dns::TlsQueryMaintenance shared_dns_maint{};
         std::optional<config::TorServiceConfig> tor_service{};
@@ -239,7 +265,8 @@ export namespace cli::run_detail {
                 }
                 listener.port = *bound;
             }
-            if (!endpoint_server && (masque.has_endpoints() || tun.has_endpoints())) {
+            if (!endpoint_server && (masque.has_endpoints() || tun.has_endpoints() ||
+                                      (system_endpoints && system_endpoints->has_endpoints()))) {
                 auto created = relay::Server::create_routing_only();
                 if (!created) return std::unexpected("cannot create endpoint accounting context");
                 endpoint_server = std::shared_ptr<relay::Server>(std::move(*created));
@@ -251,6 +278,10 @@ export namespace cli::run_detail {
                 return std::unexpected("cannot listen MASQUE server endpoint: " + ok.error());
             if (auto ok = tun.start_endpoints(endpoint_server); !ok)
                 return std::unexpected("cannot start MASQUE TUN endpoint: " + ok.error());
+            if (system_endpoints) {
+                if (auto ok = system_endpoints->start(endpoint_server); !ok)
+                    return std::unexpected("cannot start system TUN endpoint: " + ok.error());
+            }
             if (openvpn_servers) {
                 if (auto ok = openvpn_servers->start(); !ok)
                     return std::unexpected("cannot listen OpenVPN server endpoint: " + ok.error());
@@ -259,6 +290,7 @@ export namespace cli::run_detail {
         }
 
         auto stop_listeners() noexcept -> void {
+            if (system_endpoints) system_endpoints->stop();
             if (openvpn_servers) openvpn_servers->stop();
             hy2.stop();
             masque.stop();
@@ -268,7 +300,8 @@ export namespace cli::run_detail {
         }
 
         auto listeners_healthy() const -> bool {
-            return (!openvpn_servers || openvpn_servers->healthy()) &&
+            return (!system_endpoints || system_endpoints->healthy()) &&
+                (!openvpn_servers || openvpn_servers->healthy()) &&
                 hy2.healthy() && masque.healthy() && tuic.healthy() && tun.healthy() &&
                 std::ranges::all_of(listeners, [](auto const& item) {
                     return !ordinary(item) || item.server->healthy();
@@ -304,6 +337,7 @@ export namespace cli::run_detail {
         }
 
         auto begin_drain() -> void {
+            if (system_endpoints) system_endpoints->begin_drain();
             if (openvpn_servers) openvpn_servers->begin_drain();
             tun.begin_drain();
             for (auto& listener : listeners) if (ordinary(listener)) listener.server->begin_drain();
@@ -323,7 +357,9 @@ export namespace cli::run_detail {
                 for (auto& l : listeners) if (ordinary(l) && !l.server->drained()) l.server->finish_poll(now, false);
                 for (auto& g : retired) for (auto& l : g->listeners) if (l.server->uses_shared_context() && !l.server->drained()) l.server->finish_poll(now, false);
             }
-            bool complete = poll_retired() && tun.drained() && (!openvpn_servers || openvpn_servers->drained());
+            bool complete = poll_retired() && tun.drained() &&
+                (!openvpn_servers || openvpn_servers->drained()) &&
+                (!system_endpoints || system_endpoints->drained());
             for (auto& listener : listeners) {
                 if (!ordinary(listener) || listener.server->drained()) continue;
                 if (!shared_io) listener.server->poll(std::chrono::milliseconds(0));

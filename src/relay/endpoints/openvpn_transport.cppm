@@ -21,6 +21,7 @@ import openvpn.tls_crypt;
 import capy;
 import corosio;
 import relay.l3_mux;
+import :raw_l3_host;
 import :types;
 import :tunnel_facade;
 import :session_interface;
@@ -91,6 +92,8 @@ export namespace relay::ovpn_detail {
 
         static constexpr std::size_t kTxQueueCap = 256;
         L3Mux mux;
+        endpoints::RawL3Callbacks raw_l3;
+        std::string resolved_outer_cidr;
         containers::RingQueue<kTxQueueCap> tx_ring;
         std::array<std::vector<std::uint8_t>, kTxQueueCap> tx_slots;
         capy::async_event ready_event, tx_event, timer_wake;
