@@ -6,8 +6,10 @@ import type {
   ConnectionsResponse,
   DiagnosticsResponse,
   DnsQueryResponse,
+  EndpointStatusItem,
   EventsResponse,
   FakeIpFlushResponse,
+  GroupsResponse,
   HealthResponse,
   LatencyTier,
   LogEntry,
@@ -15,7 +17,6 @@ import type {
   ModeResponse,
   NetworkChangeResponse,
   OperationResponse,
-  OutboundGroup,
   OutboundProbeRequest,
   OutboundProbeResult,
   ReloadResponse,
@@ -29,6 +30,7 @@ import type {
 
 export type * from './types.ts';
 export * from './display-name.ts';
+export * from './protocols.ts';
 
 const TOKEN_STORAGE_KEY = 'nexus_control_bearer_token';
 const authBus = new EventTarget();
@@ -245,7 +247,8 @@ export const nexusApi = {
       method: 'PUT',
       body: JSON.stringify(outbound ? { mode, outbound } : { mode }),
     }),
-  groups: () => requestJson<{ groups: OutboundGroup[] }>('/v1/groups'),
+  groups: () => requestJson<GroupsResponse>('/v1/groups'),
+  endpoints: () => requestJson<{ endpoints: EndpointStatusItem[] }>('/v1/endpoints'),
   selectGroup: (tag: string, member: string) =>
     requestJson<{ group: string; selected: string; result: string }>(
       `/v1/groups/${encodeURIComponent(tag)}`,

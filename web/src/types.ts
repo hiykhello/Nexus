@@ -45,6 +45,7 @@ export interface RuntimeComponents {
   listeners: ComponentHealth;
   dns: ComponentHealth;
   tun: ComponentHealth;
+  endpoints?: ComponentHealth;
 }
 
 export interface HealthResponse {
@@ -53,6 +54,7 @@ export interface HealthResponse {
   restart_required?: boolean;
   restart_reasons?: string[];
   components?: RuntimeComponents;
+  endpoints?: EndpointStatusItem[];
 }
 
 export interface StatusResponse {
@@ -67,6 +69,7 @@ export interface StatusResponse {
   restart_required?: boolean;
   restart_reasons?: string[];
   components?: RuntimeComponents;
+  endpoints?: EndpointStatusItem[];
 }
 
 export interface ModeResponse {
@@ -75,10 +78,34 @@ export interface ModeResponse {
   outbound_display_name?: string;
 }
 
+export type OutboundCategoryFilter = 'all' | 'proxy' | 'endpoint';
+
+export type EndpointRole = 'client' | 'server';
+
+export interface EndpointStatusItem {
+  name: string;
+  display_name?: string;
+  type: string;
+  state: string;
+  role?: EndpointRole;
+  system?: boolean;
+  interface_name?: string;
+  latency_ms?: number;
+  peers?: number;
+  addresses?: string[];
+  detail?: string;
+}
+
 export interface OutboundMember {
   name: string;
   display_name?: string;
   state: string;
+  type?: string;
+  protocol?: string;
+  kind?: 'outbound' | 'endpoint' | string;
+  version?: number;
+  system?: boolean;
+  interface_name?: string;
   latency_ms?: number;
   ewma_ms?: number;
   last_status?: number;
@@ -93,6 +120,11 @@ export interface OutboundGroup {
   selected_display_name?: string;
   override: boolean;
   members: OutboundMember[];
+}
+
+export interface GroupsResponse {
+  groups: OutboundGroup[];
+  endpoints?: EndpointStatusItem[];
 }
 
 export interface OutboundProbeRequest {

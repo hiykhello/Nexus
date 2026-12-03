@@ -1,6 +1,10 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  classifyEndpoint,
+  classifyMemberProtocol,
+  collectDetectedEndpoints,
+  endpointLabel,
   formatBytes,
   formatRate,
   getLatencyTier,
@@ -8,6 +12,7 @@ import {
   memberLabel,
   modeOutboundLabel,
   nexusApi,
+  type EndpointStatusItem,
   type OutboundGroup,
   type RouteMode,
 } from '../api.ts';
@@ -79,6 +84,7 @@ export class NexusOverviewPage extends LitElement {
   ];
 
   @state() private groups: OutboundGroup[] = [];
+  @state() private endpoints: EndpointStatusItem[] = [];
   @state() private ruleCount = 0;
   @state() private busy = false;
   @state() private toast = '';
@@ -89,10 +95,12 @@ export class NexusOverviewPage extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this.groups = appStore.latestGroups;
+    this.endpoints = appStore.latestEndpoints;
     this.ruleCount = appStore.latestRules.length;
     this.unsubs.push(
       appStore.subscribe(() => {
         if (appStore.latestGroups.length > 0) this.groups = appStore.latestGroups;
+        if (appStore.latestEndpoints.length > 0) this.endpoints = appStore.latestEndpoints;
         if (appStore.latestRules.length > 0) this.ruleCount = appStore.latestRules.length;
         this.requestUpdate();
       }, 'change'),
@@ -121,6 +129,10 @@ export class NexusOverviewPage extends LitElement {
       ]);
       this.groups = gRes.groups ?? [];
       appStore.setGroupsCache(this.groups);
+      if (Array.isArray(gRes.endpoints)) {
+        this.endpoints = gRes.endpoints;
+        appStore.setEndpointsCache(gRes.endpoints);
+      }
       if (rRes?.rules) {
         this.ruleCount = rRes.rules.length;
         appStore.setRulesCache(rRes.rules);
@@ -238,6 +250,7 @@ export class NexusOverviewPage extends LitElement {
     const degraded = hasDegradedComponent(components);
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
     const globalTarget = modeOutboundLabel(appStore.mode, this.groups);
+    const detectedEndpoints = collectDetectedEndpoints(this.groups, this.endpoints);
     const maxVal = Math.max(1024, ...appStore.history.map((h) => Math.max(h.up, h.down)));
 
     return html`
@@ -384,6 +397,7 @@ export class NexusOverviewPage extends LitElement {
                   ${this.groups.map((g) => {
                     const gLabel = groupLabel(g);
                     const active = g.members.find((m) => m.name === g.selected);
+                    const activeProto = active ? classifyMemberProtocol(active) : null;
                     const tier = active?.breaker_open ? 'down' : getLatencyTier(active?.latency_ms, active?.state);
                     const canSwitch = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
                     return html`
@@ -396,7 +410,12 @@ export class NexusOverviewPage extends LitElement {
                         </div>
                         <div class="row between muted" style="font-size:11.5px">
                           <span>${g.mode}</span>
-                          ${g.override ? html`<span class="badge warn">${t('outbounds.override')}</span>` : ''}
+                          <div class="row" style="gap:4px">
+                            ${activeProto
+                              ? html`<span class="badge ${activeProto.isL3Endpoint ? 'accent' : ''}">${activeProto.badge}</span>`
+                              : ''}
+                            ${g.override ? html`<span class="badge warn">${t('outbounds.override')}</span>` : ''}
+                          </div>
                         </div>
                         <select
                           aria-label=${gLabel}
@@ -419,6 +438,36 @@ export class NexusOverviewPage extends LitElement {
                 </div>
               `}
         </div>
+
+        ${detectedEndpoints.length > 0
+          ? html`
+              <div class="card">
+                <div class="row between">
+                  <h3>${t('overview.endpoints')}</h3>
+                  <span class="muted tabular">${detectedEndpoints.length}</span>
+                </div>
+                <div class="group-grid">
+                  ${detectedEndpoints.map((ep) => {
+                    const info = classifyEndpoint(ep);
+                    const st = (ep.state ?? 'unknown').toLowerCase();
+                    const ok = st === 'up' || st === 'running' || st === 'active';
+                    return html`
+                      <div class="group-tile">
+                        <div class="row between">
+                          <strong class="truncate" title=${endpointLabel(ep)}>${endpointLabel(ep)}</strong>
+                          <span class="badge accent">${info.badge}</span>
+                        </div>
+                        <div class="row between muted" style="font-size:11.5px">
+                          <span class="mono">${ep.interface_name || info.label}</span>
+                          <span class="badge ${ok ? 'ok' : ''}">${ep.latency_ms !== undefined ? `${ep.latency_ms} ms` : st}</span>
+                        </div>
+                      </div>
+                    `;
+                  })}
+                </div>
+              </div>
+            `
+          : ''}
       </div>
     `;
   }

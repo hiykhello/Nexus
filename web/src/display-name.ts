@@ -1,4 +1,12 @@
-import type { ConnectionItem, ModeResponse, OutboundGroup, OutboundMember, RuleItem } from './types.ts';
+import type {
+  ConnectionItem,
+  EndpointStatusItem,
+  ModeResponse,
+  OutboundGroup,
+  OutboundMember,
+  RuleItem,
+} from './types.ts';
+import { classifyMemberProtocol } from './protocols.ts';
 
 export function displayNameOrTag(
   displayName: string | undefined | null,
@@ -24,6 +32,10 @@ export function groupLabel(group: Pick<OutboundGroup, 'name' | 'display_name'>):
 
 export function memberLabel(member: Pick<OutboundMember, 'name' | 'display_name'>): string {
   return displayNameOrTag(member.display_name, member.name);
+}
+
+export function endpointLabel(endpoint: Pick<EndpointStatusItem, 'name' | 'display_name'>): string {
+  return displayNameOrTag(endpoint.display_name, endpoint.name);
 }
 
 export function groupSelectedLabel(
@@ -69,10 +81,15 @@ export function ruleTargetLabel(rule: Pick<RuleItem, 'target' | 'target_display_
 export function matchesMemberFilter(member: OutboundMember, effectiveState: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
+  const proto = classifyMemberProtocol(member);
+  const protoText = proto
+    ? `${proto.kind} ${proto.badge} ${proto.label} ${proto.isL3Endpoint ? 'endpoint l3' : 'proxy'}`
+    : member.type ?? member.protocol ?? '';
   return (
     memberLabel(member).toLowerCase().includes(q) ||
     member.name.toLowerCase().includes(q) ||
-    effectiveState.toLowerCase().includes(q)
+    effectiveState.toLowerCase().includes(q) ||
+    protoText.toLowerCase().includes(q)
   );
 }
 

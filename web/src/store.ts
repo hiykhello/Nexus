@@ -9,6 +9,7 @@ import {
 } from './theme.ts';
 import type {
   ConnectionItem,
+  EndpointStatusItem,
   HealthResponse,
   LogEntry,
   ModeResponse,
@@ -56,6 +57,7 @@ export class AppStore extends EventTarget {
   resolvedTheme: ResolvedTheme = 'obsidian';
   latestConnections: ConnectionItem[] = [];
   latestGroups: OutboundGroup[] = [];
+  latestEndpoints: EndpointStatusItem[] = [];
   latestRules: RuleItem[] = [];
   pendingDnsDomain = '';
   pendingRuleFilter = '';
@@ -217,6 +219,11 @@ export class AppStore extends EventTarget {
 
   setGroupsCache(groups: OutboundGroup[]): void {
     this.latestGroups = groups;
+    this.emit('change');
+  }
+
+  setEndpointsCache(endpoints: EndpointStatusItem[]): void {
+    this.latestEndpoints = endpoints;
     this.emit('change');
   }
 
@@ -419,6 +426,9 @@ export class AppStore extends EventTarget {
     this.lastDown = down;
     this.lastTs = now;
     this.status = s;
+    if (Array.isArray(s.endpoints)) {
+      this.latestEndpoints = s.endpoints;
+    }
     this.runtimeHealth.ingestStatus(s);
     this.authRequired = false;
     this.streamError = '';

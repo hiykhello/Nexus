@@ -2,7 +2,7 @@ import { css, html } from 'lit';
 import { t, type I18nKey } from '../i18n.ts';
 import type { ComponentHealth, RuntimeComponents } from '../types.ts';
 
-export const COMPONENT_KEYS = ['listeners', 'dns', 'tun'] as const;
+export const COMPONENT_KEYS = ['listeners', 'dns', 'tun', 'endpoints'] as const;
 export type ComponentKey = (typeof COMPONENT_KEYS)[number];
 
 export interface ComponentBadgeInfo {
@@ -19,6 +19,7 @@ const COMP_LABEL_KEYS: Record<ComponentKey, I18nKey> = {
   listeners: 'health.comp.listeners',
   dns: 'health.comp.dns',
   tun: 'health.comp.tun',
+  endpoints: 'health.comp.endpoints',
 };
 
 const COMP_DETAIL_KEYS: Record<string, I18nKey> = {
@@ -31,6 +32,11 @@ const COMP_DETAIL_KEYS: Record<string, I18nKey> = {
   'listener-failed': 'health.detail.listenerFailed',
   'dns-listener-failed': 'health.detail.dnsListenerFailed',
   'tun-failed': 'health.detail.tunFailed',
+  'endpoint-failed': 'health.detail.endpointFailed',
+  'wireguard-failed': 'health.detail.wireguardFailed',
+  'tailscale-failed': 'health.detail.tailscaleFailed',
+  'openvpn-failed': 'health.detail.openvpnFailed',
+  'openconnect-failed': 'health.detail.openconnectFailed',
 };
 
 const RESTART_REASON_KEYS: Record<string, I18nKey> = {
@@ -53,6 +59,8 @@ const RESTART_REASON_KEYS: Record<string, I18nKey> = {
   'outbound-bootstrap': 'restart.reason.outboundBootstrap',
   'outbound-credentials': 'restart.reason.outboundCredentials',
   outbounds: 'restart.reason.outbounds',
+  endpoints: 'restart.reason.endpoints',
+  'certificate-provider': 'restart.reason.certProvider',
   routing: 'restart.reason.routing',
   log: 'restart.reason.log',
   config: 'restart.reason.config',

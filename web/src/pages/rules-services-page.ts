@@ -109,6 +109,7 @@ export class NexusRulesServicesPage extends LitElement {
   private actionBadge(action: string): string {
     const a = action.toLowerCase();
     if (a === 'route') return 'ok';
+    if (a === 'bypass' || a === 'direct') return 'accent';
     if (a === 'reject' || a === 'block') return 'err';
     if (a === 'sniff' || a === 'hijack-dns' || a === 'resolve') return 'accent';
     return 'warn';
@@ -134,7 +135,10 @@ export class NexusRulesServicesPage extends LitElement {
     const actions = Array.from(new Set(this.rules.map((r) => r.action.toLowerCase())));
     const hasFilter = this.search.trim().length > 0 || this.actionFilter !== 'all';
     const routeCount = this.rules.filter((r) => r.action.toLowerCase() === 'route' && r.target.toLowerCase() !== 'direct').length;
-    const directCount = this.rules.filter((r) => r.target.toLowerCase() === 'direct' || r.action.toLowerCase() === 'direct').length;
+    const directCount = this.rules.filter((r) => {
+      const a = r.action.toLowerCase();
+      return r.target.toLowerCase() === 'direct' || a === 'direct' || a === 'bypass';
+    }).length;
     const rejectCount = this.rules.filter((r) => ['reject', 'block'].includes(r.action.toLowerCase())).length;
 
     return html`

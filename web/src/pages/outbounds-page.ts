@@ -1,11 +1,18 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  classifyEndpoint,
+  collectDetectedEndpoints,
+  countMembersByCategory,
+  endpointLabel,
+  filterMembersByCategory,
   groupLabel,
   groupSelectedLabel,
   matchesMemberFilter,
   memberLabel,
   nexusApi,
+  type EndpointStatusItem,
+  type OutboundCategoryFilter,
   type OutboundGroup,
   type OutboundMember,
   type OutboundProbeResult,
@@ -19,9 +26,16 @@ import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
 import { sharedStyles } from '../styles.ts';
-import { nodeCardStyles, renderOutboundNodeCard } from './outbound-node-card.ts';
+import {
+  nodeCardStyles,
+  renderCategoryChips,
+  renderEndpointsPane,
+  renderEndpointsRailItem,
+  renderOutboundNodeCard,
+} from './outbound-node-card.ts';
 
 type SortOrder = 'default' | 'latency' | 'name';
+const ENDPOINTS_VIEW = '__l3_endpoints__';
 
 @customElement('nexus-outbounds-page')
 export class NexusOutboundsPage extends LitElement {
@@ -84,8 +98,10 @@ export class NexusOutboundsPage extends LitElement {
   ];
 
   @state() private groups: OutboundGroup[] = [];
+  @state() private explicitEndpoints: EndpointStatusItem[] = [];
   @state() private activeGroup = '';
   @state() private search = '';
+  @state() private categoryFilter: OutboundCategoryFilter = 'all';
   @state() private sortOrder: SortOrder = 'default';
   @state() private busy = false;
   @state() private probingNodes = new Set<string>();
@@ -120,8 +136,23 @@ export class NexusOutboundsPage extends LitElement {
       const resp = await nexusApi.groups();
       this.groups = resp.groups ?? [];
       appStore.setGroupsCache(this.groups);
-      if (this.groups.length > 0 && !this.groups.some((g) => g.name === this.activeGroup)) {
-        this.activeGroup = this.groups[0].name;
+      if (Array.isArray(resp.endpoints)) {
+        this.explicitEndpoints = resp.endpoints;
+        appStore.setEndpointsCache(resp.endpoints);
+      } else if (appStore.latestEndpoints.length > 0) {
+        this.explicitEndpoints = appStore.latestEndpoints;
+      }
+      const allEndpoints = collectDetectedEndpoints(this.groups, this.explicitEndpoints);
+      const validSelection =
+        (this.activeGroup === ENDPOINTS_VIEW && allEndpoints.length > 0) ||
+        this.groups.some((g) => g.name === this.activeGroup);
+      if (!validSelection) {
+        this.activeGroup =
+          this.groups.length > 0
+            ? this.groups[0].name
+            : allEndpoints.length > 0
+              ? ENDPOINTS_VIEW
+              : '';
       }
     } catch (err) {
       this.toast = err instanceof Error ? err.message : String(err);
@@ -176,9 +207,7 @@ export class NexusOutboundsPage extends LitElement {
     }
   }
 
-  private async probeNode(member: OutboundMember): Promise<void> {
-    const tag = member.name;
-    const label = memberLabel(member);
+  private async probeTag(tag: string, label: string): Promise<void> {
     const nextSet = new Set(this.probingNodes);
     nextSet.add(tag);
     this.probingNodes = nextSet;
@@ -201,6 +230,10 @@ export class NexusOutboundsPage extends LitElement {
     }
   }
 
+  private probeNode(member: OutboundMember): Promise<void> {
+    return this.probeTag(member.name, memberLabel(member));
+  }
+
   private effectiveLatency(m: OutboundMember): number | null {
     const live = this.liveProbes.get(m.name);
     if (live && live.latency_ms !== undefined && live.latency_ms !== null) return live.latency_ms;
@@ -212,9 +245,10 @@ export class NexusOutboundsPage extends LitElement {
   }
 
   private sortedMembers(members: OutboundMember[]): OutboundMember[] {
+    const byCat = filterMembersByCategory(members, this.categoryFilter);
     const filtered = this.search.trim()
-      ? members.filter((m) => matchesMemberFilter(m, this.effectiveState(m), this.search))
-      : [...members];
+      ? byCat.filter((m) => matchesMemberFilter(m, this.effectiveState(m), this.search))
+      : byCat;
     if (this.sortOrder === 'name') {
       return filtered.sort(
         (a, b) => memberLabel(a).localeCompare(memberLabel(b)) || a.name.localeCompare(b.name),
@@ -230,9 +264,26 @@ export class NexusOutboundsPage extends LitElement {
     return filtered;
   }
 
+  private filterEndpoints(items: readonly EndpointStatusItem[]): EndpointStatusItem[] {
+    const q = this.search.trim().toLowerCase();
+    if (!q) return [...items];
+    return items.filter((ep) => {
+      const info = classifyEndpoint(ep);
+      return `${endpointLabel(ep)} ${ep.name} ${ep.type} ${info.badge} ${info.label} ${ep.state ?? ''} ${ep.interface_name ?? ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }
+
   render() {
-    const group = this.groups.find((g) => g.name === this.activeGroup) ?? this.groups[0] ?? null;
+    const allEndpoints = collectDetectedEndpoints(this.groups, this.explicitEndpoints);
+    const viewingEndpoints = this.activeGroup === ENDPOINTS_VIEW && allEndpoints.length > 0;
+    const group = viewingEndpoints
+      ? null
+      : (this.groups.find((g) => g.name === this.activeGroup) ?? this.groups[0] ?? null);
+    const categoryCounts = group ? countMembersByCategory(group.members) : null;
     const members = group ? this.sortedMembers(group.members) : [];
+    const filteredEndpoints = viewingEndpoints ? this.filterEndpoints(allEndpoints) : [];
     const activeSpectrum = group
       ? computeGroupSpectrum(group.members, (m) => this.effectiveLatency(m), (m) => this.effectiveState(m))
       : null;
@@ -266,7 +317,7 @@ export class NexusOutboundsPage extends LitElement {
             `
           : ''}
 
-        ${this.groups.length === 0
+        ${this.groups.length === 0 && allEndpoints.length === 0
           ? html`
               <div class="card empty-state">
                 <span>${t('outbounds.empty')}</span>
@@ -288,7 +339,7 @@ export class NexusOutboundsPage extends LitElement {
                     const gSpec = computeGroupSpectrum(g.members);
                     return html`
                       <button
-                        class="rail-item ${g.name === group?.name ? 'active' : ''}"
+                        class="rail-item ${!viewingEndpoints && g.name === group?.name ? 'active' : ''}"
                         @click=${() => (this.activeGroup = g.name)}
                       >
                         <div class="row between" style="width:100%">
@@ -303,10 +354,29 @@ export class NexusOutboundsPage extends LitElement {
                       </button>
                     `;
                   })}
+                  ${renderEndpointsRailItem({
+                    endpoints: allEndpoints,
+                    active: viewingEndpoints,
+                    onSelect: () => {
+                      this.activeGroup = ENDPOINTS_VIEW;
+                    },
+                  })}
                 </div>
 
-                ${group
-                  ? html`
+                ${viewingEndpoints
+                  ? renderEndpointsPane({
+                      total: allEndpoints.length,
+                      endpoints: filteredEndpoints,
+                      search: this.search,
+                      liveProbes: this.liveProbes,
+                      probingNodes: this.probingNodes,
+                      onSearch: (val) => {
+                        this.search = val;
+                      },
+                      onProbe: (ep) => void this.probeTag(ep.name, endpointLabel(ep)),
+                    })
+                  : group
+                    ? html`
                       <div class="card">
                         <div class="row between" style="gap:10px">
                           <div class="row">
@@ -374,12 +444,20 @@ export class NexusOutboundsPage extends LitElement {
                           </select>
                         </div>
 
+                        ${renderCategoryChips({
+                          counts: categoryCounts,
+                          active: this.categoryFilter,
+                          onSelect: (cat) => {
+                            this.categoryFilter = cat;
+                          },
+                        })}
+
                         ${members.length === 0
                           ? html`
                               <div class="empty-state">
                                 <span>${t('outbounds.noMatch')}</span>
-                                ${this.search.trim()
-                                  ? html`<button class="sm" @click=${() => (this.search = '')}>${t('common.clearFilters')}</button>`
+                                ${this.search.trim() || this.categoryFilter !== 'all'
+                                  ? html`<button class="sm" @click=${() => { this.search = ''; this.categoryFilter = 'all'; }}>${t('common.clearFilters')}</button>`
                                   : html`<button class="sm" @click=${() => void this.refresh()}>${icons.refresh()} ${t('common.refresh')}</button>`}
                               </div>
                             `
@@ -405,7 +483,7 @@ export class NexusOutboundsPage extends LitElement {
                             `}
                       </div>
                     `
-                  : ''}
+                    : ''}
               </div>
             `}
       </div>
