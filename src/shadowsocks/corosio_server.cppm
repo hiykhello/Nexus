@@ -1,8 +1,3 @@
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <sys/socket.h>
-#endif
 export module shadowsocks.corosio_server;
 import std;
 import crypto;
@@ -13,6 +8,7 @@ import shadowsocks.key;
 import shadowsocks.request;
 import shadowsocks.response;
 import shadowsocks.replay;
+import platform.socket_fast_io;
 import platform.wall_clock;
 import capy;
 import corosio;
@@ -167,21 +163,19 @@ export namespace shadowsocks::detail {
         if (bounded && std::chrono::steady_clock::now()>=deadline) co_return std::unexpected(ServerWriteError::timeout);
         struct Guard { Socket& socket; bool done=false; ~Guard() { if (!done) socket.cancel(); } } guard{socket};
         std::size_t offset = 0;
-#if !defined(_WIN32)
-        if constexpr (requires(Socket& s) { { s.native_handle() } -> std::convertible_to<int>; }) {
+        if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
             if (!bounded) {
-                int const fd = static_cast<int>(socket.native_handle());
-                if (fd >= 0) {
-#ifdef MSG_NOSIGNAL
-                    constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-                    constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
+                auto const handle = platform::to_socket_handle(socket.native_handle());
+                if (handle != platform::kInvalidSocketHandle) {
                     while (offset < response->wire.size()) {
-                        ssize_t const w = ::send(fd, response->wire.data() + offset, response->wire.size() - offset, kSendFlags);
-                        if (w > 0) { offset += static_cast<std::size_t>(w); continue; }
-                        if (w < 0 && errno == EINTR) continue;
-                        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                        auto const res = platform::try_send_nonblock(
+                            handle, std::as_bytes(std::span(response->wire).subspan(offset)));
+                        if (res.status == platform::FastIoStatus::ok) {
+                            if (res.bytes == 0) break;
+                            offset += res.bytes;
+                            continue;
+                        }
+                        if (res.status == platform::FastIoStatus::would_block) break;
                         co_return std::unexpected(ServerWriteError::transport);
                     }
                     if (offset == response->wire.size()) {
@@ -191,7 +185,6 @@ export namespace shadowsocks::detail {
                 }
             }
         }
-#endif
         while (offset < response->wire.size()) {
             if (bounded && std::chrono::steady_clock::now()>=deadline)
                 co_return std::unexpected(ServerWriteError::timeout);

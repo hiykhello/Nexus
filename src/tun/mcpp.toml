@@ -36,8 +36,11 @@ sources = ["../packet/fd.cpp", "../packet/fd.cppm", "../packet/tun_linux.cpp", "
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 sources = ["../packet/fd_posix.cppm", "../packet/fd_posix.cpp", "../packet/tun_darwin.cppm", "../packet/tun_darwin.cpp", "../packet/tun_device_darwin.cppm"]
 
+[target.'cfg(not(os = "windows"))'.build]
+sources = ["../packet/tun_pump_posix.cpp"]
+
 [target.'cfg(os = "windows")'.build]
-sources = ["../packet/fd_stub.cppm", "../packet/tun_windows.cppm", "../packet/tun_windows.cpp", "../packet/tun_device_windows.cppm"]
+sources = ["../packet/fd_stub.cppm", "../packet/tun_windows.cppm", "../packet/tun_windows.cpp", "../packet/tun_device_windows.cppm", "../packet/tun_pump_windows.cpp"]
 
 [target.'cfg(not(os = "linux"))'.build]
 sources = ["!../packet/tun_network_types.cppm", "!../packet/tun_network_records.cppm", "!../packet/tun_network_requests.cppm", "!../packet/tun_network_view.cppm", "!../packet/tun_network.cppm", "!../packet/tun_default_policy.cppm"]

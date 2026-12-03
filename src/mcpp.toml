@@ -28,8 +28,8 @@ log-journald = { implies = ["logging"], sources = ["logging/journald_enabled.cpp
 byte-ring = ["containers/byte-ring"]
 blake3 = { sources = ["../3rdparty/modules/blake3.cppm"] }
 state = { implies = ["blake3"], sources = ["state/*.cpp", "state/*.cppm"] }
-memory-budget = { sources = ["memory/budget.cppm", "memory/watchdog.cppm", "memory/watchdog.cpp"] }
-ntp = { sources = ["service/ntp/sntp.cppm", "service/ntp/sntp.cpp"] }
+memory-budget = { sources = ["memory/budget.cppm", "memory/watchdog.cppm", "memory/watchdog.cpp", "memory/watchdog_posix.cpp", "memory/watchdog_windows.cpp"] }
+ntp = { sources = ["service/ntp/sntp.cppm", "service/ntp/sntp.cpp", "service/ntp/sntp_posix.cpp", "service/ntp/sntp_windows.cpp"] }
 acme = { implies = ["tls"], sources = ["service/acme/types.cppm", "service/acme/jws.cppm", "service/acme/jws.cpp", "service/acme/store.cppm", "service/acme/store.cpp", "service/acme/client.cppm", "service/acme/client.cpp", "service/acme/dns01_providers.cppm", "service/acme/dns01_providers.cpp"] }
 tls = { implies = ["memory-budget", "unified-stream"], sources = [
     "tls/*.cpp", "tls/*.cppm", "tls/ktls/ktls_disabled.cppm", "tls/resumption/psk.cpp", "tls/resumption/psk.cppm", "tls/resumption/client_policy.cppm",
@@ -66,7 +66,7 @@ tailscale = { sources = ["tailscale/derp.cppm", "tailscale/derp_messages.cppm", 
 
 unified-stream = { sources = ["net/unified_stream.cppm"] }
 stream-framing = { sources = ["net/framed_stream.cppm"] }
-datagram-driver = { sources = ["net/datagram_driver.cppm"] }
+datagram-driver = { sources = ["net/datagram_driver.cppm", "net/datagram_driver_posix.cpp", "net/datagram_driver_windows.cpp"] }
 packet-stream-socket = { sources = ["net/packet_stream_socket.cppm", "net/unified_datagram.cppm"] }
 tailscale-policy = { sources = ["tailscale/packet_filter.cppm", "tailscale/packet_filter.cpp"] }
 tailscale-map-projection = { implies = ["tailscale-control", "tailscale-policy"], sources = [
@@ -204,7 +204,7 @@ defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
 sources = [
     "coro/quitter.cppm", "../3rdparty/modules/capy.cppm", "../3rdparty/modules/corosio.cppm", "../3rdparty/modules/corosio.cpp",
-    "net/udp_socket.cppm", "net/udp_socket.cpp", "net/udp_dial.cppm", "net/udp_dial.cpp", "net/udp_connect.cppm", "net/udp_route.cppm", "net/udp_route.cpp", "net/datagram_frame.cppm", "net/ordered_datagram.cppm",
+    "net/udp_socket.cppm", "net/udp_dial.cppm", "net/udp_dial.cpp", "net/udp_connect.cppm", "net/udp_route.cppm", "net/udp_route.cpp", "net/datagram_frame.cppm", "net/ordered_datagram.cppm",
     "net/udp_authorization.cppm", "net/principal_bytes.cppm", "net/stream_relay.cppm", "net/happy_eyeballs.cppm", "net/tcp_connect.cppm", "net/tcp_fast_open.cppm", "net/connection_pool.cppm", "net/operation_token.cppm",
     "socks5/socks5.cppm", "socks5/parse.cpp",
     "socks5/udp_route.cppm", "socks5/udp_route.cpp",
@@ -229,6 +229,10 @@ sources = [
 
 [target.'cfg(not(os = "windows"))'.build]
 sources = [
+    "net/udp_socket_posix.cpp", "net/tcp_connect_posix.cpp",
+    "!net/datagram_driver_windows.cpp",
+    "!memory/watchdog_windows.cpp",
+    "!service/ntp/sntp_windows.cpp",
     "!logging/fd_windows.cppm", "!logging/sink_windows.cpp",
     "!state/file_windows.cppm", "!state/file_windows.cpp",
     "!state/lock_windows.cppm", "!state/lock_windows.cpp",
@@ -236,6 +240,10 @@ sources = [
 
 [target.'cfg(os = "windows")'.build]
 sources = [
+    "net/udp_socket_windows.cpp", "net/tcp_connect_windows.cpp",
+    "!net/datagram_driver_posix.cpp",
+    "!memory/watchdog_posix.cpp",
+    "!service/ntp/sntp_posix.cpp",
     "!logging/fd_posix.cppm", "!logging/sink_posix.cpp",
     "!state/file_posix.cppm", "!state/file_posix.cpp",
     "!state/lock_posix.cppm", "!state/lock_posix.cpp",

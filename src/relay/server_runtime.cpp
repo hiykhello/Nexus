@@ -1,11 +1,9 @@
 module;
-#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #ifndef NOMINMAX
 #define NOMINMAX
-#endif
 #endif
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
@@ -15,9 +13,6 @@ module;
 #include <boost/capy/when_all.hpp>
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/backend.hpp>
-#if !defined(_WIN32)
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#endif
 #include <boost/corosio/tcp_acceptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 #include <boost/corosio/endpoint.hpp>
@@ -206,9 +201,7 @@ namespace relay {
 
     auto Server::close_listener() noexcept -> void {
         if (listener) listener->close();
-#if !defined(_WIN32)
         if (listener_readiness) listener_readiness->close();
-#endif
         staged_listener.close(); unix_listener_cleanup=nullptr;
     }
     auto Server::retire_acceptor() noexcept -> void { accepting = false; close_listener(); }

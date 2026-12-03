@@ -1,5 +1,6 @@
 export module net.udp_socket;
 import std;
+import platform.socket_options;
 
 export namespace net {
     struct UdpEndpoint {
@@ -15,7 +16,7 @@ export namespace net {
     // authorization belong to the caller. A peek never removes a packet;
     // receive removes one packet without requiring a preceding peek.
     class UdpSocket {
-        int fd_=-1;
+        std::uintptr_t handle_=platform::kInvalidSocketHandle;
         bool closed_=false;
         auto receive_impl(std::span<std::uint8_t> buffer,int flags)
             -> std::expected<std::optional<UdpPacket>,std::error_code>;
@@ -27,7 +28,13 @@ export namespace net {
         [[nodiscard]] auto open(bool ipv6_only=false,std::string const& network_namespace={}) -> std::expected<void,std::error_code>;
         [[nodiscard]] auto bind(UdpEndpoint local) -> std::expected<void,std::error_code>;
         [[nodiscard]] auto local_endpoint() const -> std::expected<UdpEndpoint,std::error_code>;
-        [[nodiscard]] auto native_handle() const noexcept -> int { return fd_; }
+        [[nodiscard]] auto socket_handle() const noexcept -> std::uintptr_t { return handle_; }
+        [[nodiscard]] auto native_handle() const noexcept -> int {
+            if (handle_==platform::kInvalidSocketHandle ||
+                handle_>static_cast<std::uintptr_t>(std::numeric_limits<int>::max()))
+                return -1;
+            return static_cast<int>(handle_);
+        }
         [[nodiscard]] auto send(UdpEndpoint target,std::span<std::uint8_t const> data)
             -> std::expected<void,std::error_code>;
         [[nodiscard]] auto peek(std::span<std::uint8_t> buffer)

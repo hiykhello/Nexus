@@ -1,12 +1,8 @@
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <sys/socket.h>
-#endif
 export module net.stream_relay;
 import std;
 import capy;
 import corosio;
+import platform.socket_fast_io;
 import platform.socket_options;
 
 export namespace net::stream_relay {
@@ -113,26 +109,26 @@ export namespace net::stream_relay {
             }
             std::size_t got=0;
             bool need_async_read=true;
-#if !defined(_WIN32)
             if constexpr (Adapter::socket_input) {
                 if (try_nonblock_read) {
-                    if (adapter.invalid_read(std::error_code{}, std::size_t{1}, std::size_t{1})) {
-                        adapter.read_failed(); co_return false;
-                    }
-                    int fd=-1;
-                    if constexpr (requires { { adapter.input_fd() } -> std::convertible_to<int>; })
-                        fd=static_cast<int>(adapter.input_fd());
-                    if (fd>=0) {
-                        ssize_t r=-1;
-                        do { r=::recv(fd,buf.data(),buf.size(),MSG_DONTWAIT); } while (r<0 && errno==EINTR);
-                        if (r>0) {
-                            got=static_cast<std::size_t>(r);
+                    auto handle = platform::kInvalidSocketHandle;
+                    if constexpr (requires { { adapter.input_handle() } -> std::convertible_to<std::uintptr_t>; })
+                        handle = static_cast<std::uintptr_t>(adapter.input_handle());
+                    else if constexpr (requires { { adapter.input_fd() } -> std::convertible_to<int>; })
+                        handle = platform::to_socket_handle(adapter.input_fd());
+                    if (handle != platform::kInvalidSocketHandle) {
+                        if (adapter.invalid_read(std::error_code{}, std::size_t{1}, std::size_t{1})) {
+                            adapter.read_failed(); co_return false;
+                        }
+                        auto const res = platform::try_recv_nonblock(handle, std::as_writable_bytes(buf));
+                        if (res.status == platform::FastIoStatus::ok) {
+                            got = res.bytes;
                             if (adapter.invalid_read(std::error_code{}, got, buf.size())) {
                                 adapter.read_failed(); co_return false;
                             }
-                            try_nonblock_read=(got==buf.size());
-                            need_async_read=false;
-                        } else if (r==0) {
+                            try_nonblock_read = (got == buf.size());
+                            need_async_read = false;
+                        } else if (res.status == platform::FastIoStatus::eof) {
                             if constexpr (Adapter::locked_output) {
                                 auto [lock_error,guard]=co_await adapter.lock();
                                 if (lock_error || adapter.canceled()) co_return false;
@@ -141,13 +137,12 @@ export namespace net::stream_relay {
                                 co_return true;
                             } else if constexpr (requires { adapter.close_now(); }) co_return adapter.close_now();
                             else co_return co_await adapter.close_output();
-                        } else if (errno!=EAGAIN && errno!=EWOULDBLOCK) {
+                        } else if (res.status == platform::FastIoStatus::error) {
                             adapter.read_failed(); co_return false;
                         }
                     }
                 }
             }
-#endif
             if (need_async_read) {
                 auto result=co_await adapter.read(buf);
                 switch (read_state(adapter,result,buf.size())) {
@@ -200,39 +195,33 @@ export namespace net::stream_relay {
             }
             if constexpr (Adapter::socket_output) {
                 auto pending=buf.first(got);
-#if !defined(_WIN32)
                 {
-                    if (adapter.invalid_write(std::error_code{}, std::size_t{1}, std::size_t{1})) {
-                        adapter.write_failed(); co_return false;
-                    }
-                    int fd=-1;
-                    if constexpr (requires { { adapter.output_fd() } -> std::convertible_to<int>; })
-                        fd=static_cast<int>(adapter.output_fd());
-                    if (fd>=0) {
-#ifdef MSG_NOSIGNAL
-                        constexpr int kSendFlags=MSG_DONTWAIT|MSG_NOSIGNAL;
-#else
-                        constexpr int kSendFlags=MSG_DONTWAIT;
-#endif
+                    auto handle = platform::kInvalidSocketHandle;
+                    if constexpr (requires { { adapter.output_handle() } -> std::convertible_to<std::uintptr_t>; })
+                        handle = static_cast<std::uintptr_t>(adapter.output_handle());
+                    else if constexpr (requires { { adapter.output_fd() } -> std::convertible_to<int>; })
+                        handle = platform::to_socket_handle(adapter.output_fd());
+                    if (handle != platform::kInvalidSocketHandle) {
+                        if (adapter.invalid_write(std::error_code{}, std::size_t{1}, std::size_t{1})) {
+                            adapter.write_failed(); co_return false;
+                        }
                         while (!pending.empty()) {
-                            ssize_t const w=::send(fd,pending.data(),pending.size(),kSendFlags);
-                            if (w>0) {
-                                auto const n=static_cast<std::size_t>(w);
+                            auto const res = platform::try_send_nonblock(handle, std::as_bytes(pending));
+                            if (res.status == platform::FastIoStatus::ok && res.bytes > 0) {
+                                auto const n = res.bytes;
                                 if constexpr (requires { adapter.delivered(n); }) adapter.delivered(n);
                                 if (adapter.invalid_write(std::error_code{}, n, pending.size())) {
                                     adapter.write_failed(); co_return false;
                                 }
                                 adapter.after_write();
-                                pending=pending.subspan(n);
+                                pending = pending.subspan(n);
                                 continue;
                             }
-                            if (w<0 && errno==EINTR) continue;
-                            if (w<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+                            if (res.status == platform::FastIoStatus::would_block) break;
                             adapter.write_failed(); co_return false;
                         }
                     }
                 }
-#endif
                 while (!pending.empty()) {
                     auto [error,n]=co_await adapter.write(pending);
                     if constexpr (requires { adapter.delivered(n); })
@@ -267,10 +256,10 @@ export namespace net::stream_relay {
         auto delegates() const requires requires(Adapter const& a) { a.delegates(); } { return adapter.delegates(); }
         auto delegate() const requires requires(Adapter const& a) { a.delegate(); } { return adapter.delegate(); }
         auto start() { return adapter.start_upload(); }
-        auto input_fd() noexcept -> int {
-            if constexpr (requires { { adapter.local().native_handle() } -> std::convertible_to<int>; })
-                return static_cast<int>(adapter.local().native_handle());
-            else return -1;
+        auto input_handle() noexcept -> std::uintptr_t {
+            if constexpr (requires { { adapter.local().native_handle() } -> std::integral; })
+                return platform::to_socket_handle(adapter.local().native_handle());
+            else return platform::kInvalidSocketHandle;
         }
         auto read(std::span<std::uint8_t> bytes) { return adapter.local().read_some(capy::mutable_buffer(bytes.data(),bytes.size())); }
         template<class Error> auto eof(Error const& error,std::size_t n) { return adapter.upload_eof(error,n); }
@@ -301,10 +290,10 @@ export namespace net::stream_relay {
         auto read_failed() {}
         auto after_read() {}
         auto close_now() { return adapter.shutdown_local(); }
-        auto output_fd() noexcept -> int {
-            if constexpr (requires { { adapter.local().native_handle() } -> std::convertible_to<int>; })
-                return static_cast<int>(adapter.local().native_handle());
-            else return -1;
+        auto output_handle() noexcept -> std::uintptr_t {
+            if constexpr (requires { { adapter.local().native_handle() } -> std::integral; })
+                return platform::to_socket_handle(adapter.local().native_handle());
+            else return platform::kInvalidSocketHandle;
         }
         auto write(std::span<std::uint8_t const> bytes) { return adapter.local().write_some(capy::const_buffer(bytes.data(),bytes.size())); }
         template<class Error> auto invalid_write(Error const& error,std::size_t n,std::size_t size) { return adapter.invalid_download(error,n,size); }

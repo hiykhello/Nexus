@@ -1,8 +1,3 @@
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <sys/socket.h>
-#endif
 export module shadowsocks.corosio_client;
 import std;
 import crypto;
@@ -11,6 +6,7 @@ import shadowsocks.key;
 import shadowsocks.request;
 import shadowsocks.response;
 import shadowsocks.frame;
+import platform.socket_fast_io;
 import platform.socket_options;
 import platform.wall_clock;
 import capy;
@@ -64,21 +60,19 @@ export namespace shadowsocks::detail {
         auto frame=encoder.encode_wire(payload);
         if (!frame) co_return std::unexpected(SendError::invalid_frame);
         std::size_t offset=0;
-#if !defined(_WIN32)
-        if constexpr (requires(Socket& s) { { s.native_handle() } -> std::convertible_to<int>; }) {
+        if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
             if (!bounded) {
-                int const fd = static_cast<int>(socket.native_handle());
-                if (fd >= 0) {
-#ifdef MSG_NOSIGNAL
-                    constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-                    constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
+                auto const handle = platform::to_socket_handle(socket.native_handle());
+                if (handle != platform::kInvalidSocketHandle) {
                     while (offset < frame->size()) {
-                        ssize_t const w = ::send(fd, frame->data() + offset, frame->size() - offset, kSendFlags);
-                        if (w > 0) { offset += static_cast<std::size_t>(w); continue; }
-                        if (w < 0 && errno == EINTR) continue;
-                        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+                        auto const res = platform::try_send_nonblock(
+                            handle, std::as_bytes(std::span(*frame).subspan(offset)));
+                        if (res.status == platform::FastIoStatus::ok) {
+                            if (res.bytes == 0) break;
+                            offset += res.bytes;
+                            continue;
+                        }
+                        if (res.status == platform::FastIoStatus::would_block) break;
                         co_return std::unexpected(SendError::transport);
                     }
                     if (offset == frame->size()) {
@@ -88,7 +82,6 @@ export namespace shadowsocks::detail {
                 }
             }
         }
-#endif
         while (offset<frame->size()) {
             if (bounded && std::chrono::steady_clock::now()>=deadline) co_return std::unexpected(SendError::timeout);
             std::error_code error;
@@ -312,28 +305,26 @@ export namespace shadowsocks::detail {
                 if (!large_input_ && total_read_ >= 4096) (void)large_input_.acquire();
                 auto* buf = input_data();
                 auto const cap = input_capacity();
-#if !defined(_WIN32)
-                if constexpr (requires(Socket& s) { { s.native_handle() } -> std::convertible_to<int>; }) {
+                if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
                     if (!bounded) {
-                        int const fd = static_cast<int>(socket_.native_handle());
-                        if (fd >= 0) {
-                            ssize_t r = -1;
-                            do { r = ::recv(fd, buf, cap, MSG_DONTWAIT); } while (r < 0 && errno == EINTR);
-                            if (r > 0) {
-                                input_len_ = static_cast<std::size_t>(r);
+                        auto const handle = platform::to_socket_handle(socket_.native_handle());
+                        if (handle != platform::kInvalidSocketHandle) {
+                            auto const res = platform::try_recv_nonblock(
+                                handle, std::as_writable_bytes(std::span(buf, cap)));
+                            if (res.status == platform::FastIoStatus::ok) {
+                                input_len_ = res.bytes;
                                 total_read_ += input_len_;
                                 continue;
                             }
-                            if (r == 0) {
+                            if (res.status == platform::FastIoStatus::eof) {
                                 if (!decoder_.finish()) co_return std::unexpected(ReadError::truncated);
                                 eof_ = true; continue;
                             }
-                            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                            if (res.status == platform::FastIoStatus::error)
                                 co_return std::unexpected(ReadError::transport);
                         }
                     }
                 }
-#endif
                 std::error_code error;
                 std::size_t n=0;
                 if (bounded) {

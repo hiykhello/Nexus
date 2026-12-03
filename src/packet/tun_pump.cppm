@@ -24,22 +24,14 @@ export namespace packet {
             using type = std::variant<TunPumpError, DeviceError, Ts...>;
         };
 
+        [[nodiscard]] auto is_retryable_system_error(std::error_code const& value) noexcept -> bool;
+
         template<class T>
         inline auto is_retryable_error(T const& error) noexcept -> bool {
             if constexpr (requires { T::retryable(error); }) return T::retryable(error);
             return std::visit([]<class Alt>(Alt const& value) noexcept -> bool {
                 if constexpr (std::same_as<Alt, std::error_code>) {
-                    if (value == std::errc::resource_unavailable_try_again ||
-                        value == std::errc::operation_would_block ||
-                        value == std::errc::interrupted ||
-                        value == std::errc::no_buffer_space)
-                        return true;
-#if defined(_WIN32)
-                    // WintunAllocateSendPacket reports ERROR_BUFFER_OVERFLOW (111) when the send ring is full.
-                    if (value.category() == std::system_category() && value.value() == 111)
-                        return true;
-#endif
-                    return false;
+                    return is_retryable_system_error(value);
                 } else {
                     return false;
                 }

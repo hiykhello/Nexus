@@ -87,3 +87,9 @@ export namespace ntp {
         global_calibrator().reset();
     }
 }
+
+namespace ntp::platform_detail {
+    [[nodiscard]] auto resolve_interface_index(char const* name) noexcept -> std::uint32_t;
+    [[nodiscard]] auto os_resolve_host(std::string const& host, std::uint16_t port) -> std::vector<corosio::endpoint>;
+    [[nodiscard]] auto protect_udp_socket(std::uintptr_t handle) noexcept -> std::error_code;
+}

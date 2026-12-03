@@ -18,6 +18,7 @@ import relay.dns_backend;
 import relay.request_backend;
 import relay.session_quota;
 import relay.principal_limits;
+import relay.unix_readiness;
 import dns.corosio_query;
 import dns.address_sequence;
 import dns.response_cache;
@@ -146,9 +147,7 @@ export namespace relay {
         bool context_registered = false;
         bool worker_context = false, worker_stopped = false;
         std::optional<io::tcp_acceptor> listener;
-#if !defined(_WIN32)
-        std::optional<io::posix_stream_descriptor> listener_readiness;
-#endif
+        std::optional<ListenerReadiness> listener_readiness;
         using NativeSocketHandle = decltype(std::declval<io::tcp_socket const&>().native_handle());
         static constexpr NativeSocketHandle kInvalidSocket =
             std::is_unsigned_v<NativeSocketHandle> ? ~NativeSocketHandle(0) : static_cast<NativeSocketHandle>(-1);

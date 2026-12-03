@@ -1,10 +1,3 @@
-module;
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <netioapi.h>
-#else
-#include <net/if.h>
-#endif
 export module net.tcp_connect;
 import std;
 export import net.happy_eyeballs;
@@ -20,6 +13,7 @@ export namespace net {
     }
 
     namespace detail {
+        [[nodiscard]] auto interface_name_to_index(std::string_view name) noexcept -> std::uint32_t;
         template<class Endpoint>
         [[nodiscard]] inline auto is_loopback_endpoint(Endpoint const& ep) noexcept -> bool {
             if (ep.is_v6()) return ep.address().to_v6().is_loopback();
@@ -77,7 +71,7 @@ export namespace net {
         if (ip.scope_id() != 0 || bytes[0] != 0xfe || (bytes[1] & 0xc0u) != 0x80u) return endpoint;
         std::uint32_t scope = options.binding.interface_index;
         auto name = options.binding.interface_name();
-        if (!scope && !name.empty() && name.size() < 16) { char buf[16]{}; std::ranges::copy(name, buf); scope = static_cast<std::uint32_t>(::if_nametoindex(buf)); }
+        if (!scope && !name.empty() && name.size() < 16) scope = detail::interface_name_to_index(name);
         if (!scope && options.binding.auto_detect_interface) scope = auto_detect_default_interface(true);
         return scope ? Endpoint(corosio::ipv6_address(bytes, scope), endpoint.port()) : endpoint;
     }

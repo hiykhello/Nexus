@@ -1,20 +1,4 @@
 // Connection endpoint inspection, protocol naming, and TrafficRegistry implementation.
-module;
-#include <cstring>
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <netinet/in.h>
-#include <sys/socket.h>
-#endif
-
 module relay;
 import std;
 import corosio;
@@ -69,45 +53,6 @@ namespace relay {
             }
         }
 
-        auto accepted_endpoint(io::tcp_socket const& socket, bool peer_name) noexcept -> io::endpoint {
-            sockaddr_storage storage{};
-#if defined(_WIN32)
-            auto const raw = static_cast<SOCKET>(socket.native_handle());
-            if (raw == INVALID_SOCKET) return {};
-            int size = static_cast<int>(sizeof(storage));
-            int const rc = peer_name
-                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
-                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
-#else
-            auto const raw = socket.native_handle();
-            if (raw < 0) return {};
-            socklen_t size = sizeof(storage);
-            int const rc = peer_name
-                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
-                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
-#endif
-            if (rc != 0) return {};
-            if (storage.ss_family == AF_INET) {
-                auto const& peer = *reinterpret_cast<sockaddr_in const*>(&storage);
-                io::ipv4_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin_addr, bytes.size());
-                return {io::ipv4_address(bytes), ntohs(peer.sin_port)};
-            }
-            if (storage.ss_family == AF_INET6) {
-                auto const& peer = *reinterpret_cast<sockaddr_in6 const*>(&storage);
-                io::ipv6_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin6_addr, bytes.size());
-                if (std::ranges::all_of(std::span(bytes).first<10>(), [](auto byte) { return byte == 0; }) &&
-                    bytes[10] == 255 && bytes[11] == 255) {
-                    io::ipv4_address::bytes_type ipv4;
-                    std::ranges::copy(std::span(bytes).last<4>(), ipv4.begin());
-                    return {io::ipv4_address(ipv4), ntohs(peer.sin6_port)};
-                }
-                return {io::ipv6_address(bytes, peer.sin6_scope_id), ntohs(peer.sin6_port)};
-            }
-            return {};
-        }
-
         auto next_traffic_id() noexcept -> std::uint64_t {
             static constexpr std::uint64_t kBlockSize = 256;
             static std::atomic<std::uint64_t> global_traffic_id{1};
@@ -119,16 +64,6 @@ namespace relay {
             }
             return tl_next_id++;
         }
-    }
-
-    auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        return accepted_endpoint(socket, false);
-    }
-
-    auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        // Linux multishot accept can overwrite its shared sockaddr before
-        // the corresponding CQE is dispatched. Read the accepted fd instead.
-        return accepted_endpoint(socket, true);
     }
 
     auto traffic_protocol_name(TrafficProtocol protocol) noexcept -> std::string_view {

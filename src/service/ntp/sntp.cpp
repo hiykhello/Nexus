@@ -1,34 +1,10 @@
-module;
-#include <cerrno>
-#include <cstring>
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <iphlpapi.h>
-#include <netioapi.h>
-#pragma comment(lib, "ws2_32.lib")
-#pragma comment(lib, "iphlpapi.lib")
-#else
-#include <net/if.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#if defined(__linux__)
-#include <sys/random.h>
-#elif defined(__APPLE__)
-#include <cstdlib>
-#endif
-#endif
-
 module ntp;
 import std;
 import capy;
 import corosio;
 import encoding.endian;
 import platform.ip_address;
+import platform.linux_random;
 import platform.socket_options;
 import utility;
 
@@ -65,15 +41,7 @@ namespace ntp {
 
         auto random_origin_timestamp(std::int64_t t1_ms) noexcept -> Timestamp {
             std::array<std::uint8_t, 8> rnd{};
-            bool ok = false;
-#if defined(__linux__)
-            ssize_t n = -1;
-            do { n = ::getrandom(rnd.data(), rnd.size(), 0); } while (n < 0 && errno == EINTR);
-            ok = (n == static_cast<ssize_t>(rnd.size()));
-#elif defined(__APPLE__)
-            ::arc4random_buf(rnd.data(), rnd.size());
-            ok = true;
-#endif
+            bool ok = static_cast<bool>(platform::secure_random(std::as_writable_bytes(std::span(rnd))));
             if (!ok) {
                 try {
                     std::random_device rd;
@@ -104,7 +72,7 @@ namespace ntp {
             if (zone.size() >= 64) return 0;
             std::array<char, 64> name{};
             std::ranges::copy(zone, name.begin());
-            return static_cast<std::uint32_t>(::if_nametoindex(name.data()));
+            return platform_detail::resolve_interface_index(name.data());
         }
 
         auto parse_literal_endpoint(std::string_view host, std::uint16_t port) noexcept -> std::optional<corosio::endpoint> {
@@ -131,37 +99,6 @@ namespace ntp {
                 if (scope_id == 0) return std::nullopt;
             }
             return corosio::endpoint{corosio::ipv6_address(ip->bytes, scope_id), port};
-        }
-
-        auto os_resolve_host(std::string const& host, std::uint16_t port) -> std::vector<corosio::endpoint> {
-            std::vector<corosio::endpoint> out;
-            std::string port_str = std::to_string(port);
-            addrinfo hints{};
-            hints.ai_family = AF_UNSPEC;
-            hints.ai_socktype = SOCK_DGRAM;
-            addrinfo* res = nullptr;
-            if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) return out;
-            utility::scope_exit free_res([res]() noexcept { ::freeaddrinfo(res); });
-            for (addrinfo* rp = res; rp && out.size() < 8; rp = rp->ai_next) {
-                corosio::endpoint ep{};
-                if (rp->ai_family == AF_INET && rp->ai_addrlen >= static_cast<decltype(rp->ai_addrlen)>(sizeof(sockaddr_in))) {
-                    sockaddr_in sa{};
-                    std::memcpy(&sa, rp->ai_addr, sizeof(sa));
-                    corosio::ipv4_address::bytes_type b{};
-                    std::memcpy(b.data(), &sa.sin_addr, 4);
-                    ep = {corosio::ipv4_address(b), port};
-                } else if (rp->ai_family == AF_INET6 && rp->ai_addrlen >= static_cast<decltype(rp->ai_addrlen)>(sizeof(sockaddr_in6))) {
-                    sockaddr_in6 sa{};
-                    std::memcpy(&sa, rp->ai_addr, sizeof(sa));
-                    corosio::ipv6_address::bytes_type b{};
-                    std::memcpy(b.data(), &sa.sin6_addr, 16);
-                    ep = {corosio::ipv6_address(b, sa.sin6_scope_id), port};
-                } else {
-                    continue;
-                }
-                if (std::ranges::find(out, ep) == out.end()) out.push_back(ep);
-            }
-            return out;
         }
 
         auto resolve_endpoints_async(std::string_view host, std::uint16_t port,
@@ -204,7 +141,8 @@ namespace ntp {
                     });
                     std::vector<corosio::endpoint> resolved;
                     try {
-                        resolved = custom_cb ? custom_cb(host_str, port, custom_ctx) : os_resolve_host(host_str, port);
+                        resolved = custom_cb ? custom_cb(host_str, port, custom_ctx)
+                                             : platform_detail::os_resolve_host(host_str, port);
                     } catch (...) {}
                     {
                         std::lock_guard lk(state->mutex);
@@ -328,10 +266,8 @@ namespace ntp {
             corosio::udp_socket sock(io);
             if (sock.open(ep.address().family())) { last_error = SntpError::io_error; continue; }
             utility::scope_exit close_sock([&]() noexcept { sock.close(); });
-#if !defined(_WIN32)
-            if (auto perr = platform::invoke_protect_fd(sock.native_handle()); perr)
+            if (auto perr = platform_detail::protect_udp_socket(platform::to_socket_handle(sock.native_handle())); perr)
                 co_return std::unexpected(SntpError::io_error);
-#endif
             auto const local = ep.is_v6()
                 ? corosio::endpoint(corosio::ipv6_address::any(), 0)
                 : corosio::endpoint(corosio::ipv4_address::any(), 0);

@@ -1,9 +1,11 @@
 module;
-#if !defined(_WIN32)
-#include <cstring>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <cstring>
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/ex/run_async.hpp>
@@ -29,6 +31,7 @@ import net.datagram_frame;
 import net.udp_connect;
 import net.udp_socket;
 import platform.ip_address;
+import platform.socket_fast_io;
 import platform.udp_batch;
 import sniff.udp_quic;
 import sniff.stun;
@@ -36,6 +39,7 @@ import dns.message;
 import capy;
 import corosio;
 import relay.listener_options;
+import :platform;
 
 namespace relay {
     namespace {
@@ -60,56 +64,16 @@ namespace relay {
             else { k.family = 4; auto b = ep.address().to_v4().to_bytes(); std::memcpy(k.addr.data(), b.data(), 4); }
             return k;
         }
-#if !defined(_WIN32)
-        constexpr std::size_t kUdpRecvBatch = 16;
-        auto sockaddr_to_io_endpoint(sockaddr_storage const& s, socklen_t len) noexcept -> std::optional<io::endpoint> {
-            if (s.ss_family == AF_INET && len >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
-                sockaddr_in in{}; std::memcpy(&in, &s, sizeof(in));
-                io::ipv4_address::bytes_type b{}; std::memcpy(b.data(), &in.sin_addr, 4);
-                return io::endpoint(io::ipv4_address(b), platform::net_to_host16(in.sin_port));
-            }
-            if (s.ss_family == AF_INET6 && len >= static_cast<socklen_t>(sizeof(sockaddr_in6))) {
-                sockaddr_in6 in6{}; std::memcpy(&in6, &s, sizeof(in6));
-                io::ipv6_address::bytes_type b{}; std::memcpy(b.data(), &in6.sin6_addr, 16);
-                return io::endpoint(io::ipv6_address(b), platform::net_to_host16(in6.sin6_port));
-            }
-            return std::nullopt;
-        }
-        auto io_endpoint_to_sockaddr(io::endpoint const& ep, sockaddr_storage& out) noexcept -> socklen_t {
-            out = {};
-            if (ep.address().is_v6()) {
-                sockaddr_in6 in6{}; in6.sin6_family = AF_INET6; in6.sin6_port = platform::host_to_net16(ep.port());
-                auto v6 = ep.address().to_v6(); auto b = v6.to_bytes();
-                std::memcpy(&in6.sin6_addr, b.data(), 16); in6.sin6_scope_id = static_cast<std::uint32_t>(v6.scope_id());
-                std::memcpy(&out, &in6, sizeof(in6)); return static_cast<socklen_t>(sizeof(in6));
-            }
-            sockaddr_in in{}; in.sin_family = AF_INET; in.sin_port = platform::host_to_net16(ep.port());
-            auto b = ep.address().to_v4().to_bytes(); std::memcpy(&in.sin_addr, b.data(), 4);
-            std::memcpy(&out, &in, sizeof(in)); return static_cast<socklen_t>(sizeof(in));
-        }
         template<class KeepGoing, class OnPacket>
-        auto drain_udp_recv_batch(int fd, int max_rounds, KeepGoing&& keep_going, OnPacket&& on_packet) -> void {
-            if (fd < 0 || !keep_going()) return;
-            thread_local std::unique_ptr<std::uint8_t[]> slab;
-            thread_local bool in_use = false;
-            if (in_use) return;
-            if (!slab) slab = std::make_unique_for_overwrite<std::uint8_t[]>(kUdpRecvBatch * 65536);
-            in_use = true;
-            struct BusyGuard { bool* f; ~BusyGuard() { *f = false; } } bg{&in_use};
-            std::array<platform::UdpRecvSlot, kUdpRecvBatch> slots{};
-            for (std::size_t i = 0; i < kUdpRecvBatch; ++i) { slots[i].data = slab.get() + i * 65536; slots[i].capacity = 65536; }
-            for (int r = 0; r < max_rounds && keep_going(); ++r) {
-                auto got = platform::recv_udp_batch(fd, slots);
-                if (!got || *got == 0) break;
-                for (std::size_t i = 0; i < *got && keep_going(); ++i) {
-                    if (slots[i].truncated) continue;
-                    if (auto ep = sockaddr_to_io_endpoint(slots[i].peer, slots[i].peer_len))
-                        on_packet(*ep, std::span(slots[i].data, slots[i].received));
-                }
-                if (*got < kUdpRecvBatch) break;
-            }
+        auto drain_udp_recv_batch(std::uintptr_t handle, int max_rounds, KeepGoing&& keep_going, OnPacket&& on_packet) -> void {
+            if (handle == platform::kInvalidSocketHandle || !platform::has_nonblock_udp_sendto()) return;
+            struct Ctx { KeepGoing& kg; OnPacket& op; } ctx{keep_going, on_packet};
+            udp_batch_platform::drain_udp_recv_batch(
+                handle, max_rounds,
+                [](void* p) noexcept -> bool { return static_cast<Ctx*>(p)->kg(); },
+                [](void* p, io::endpoint const& ep, std::span<std::uint8_t const> d) { static_cast<Ctx*>(p)->op(ep, d); },
+                &ctx);
         }
-#endif
         struct PacketBufPool {
             std::vector<std::vector<std::uint8_t>> free_;
             auto acquire(std::span<std::uint8_t const> bytes) -> std::vector<std::uint8_t> {
@@ -190,21 +154,17 @@ namespace relay {
                     if (auto [ec] = co_await tx_down_ev_.wait(); ec) break;
                     continue;
                 }
-#if !defined(_WIN32)
-                if (int const fd = socket_.native_handle(); fd >= 0) {
+                if (auto const handle = platform::to_socket_handle(socket_.native_handle());
+                    handle != platform::kInvalidSocketHandle && platform::has_nonblock_udp_sendto()) {
                     auto const n = std::min(tx_down_.size(), platform::kUdpBatchMax);
-                    std::array<sockaddr_storage, platform::kUdpBatchMax> peers{};
-                    std::array<platform::UdpSendSlot, platform::kUdpBatchMax> slots{};
-                    for (std::size_t i = 0; i < n; ++i) {
-                        auto plen = io_endpoint_to_sockaddr(tx_down_[i].to, peers[i]);
-                        slots[i] = {reinterpret_cast<sockaddr const*>(&peers[i]), plen, raw_bytes_ptr(tx_down_[i].data), tx_down_[i].data.size()};
-                    }
-                    if (auto sent = platform::send_udp_batch(fd, std::span(slots).first(n)); sent && *sent > 0) {
+                    std::array<udp_batch_platform::UdpBatchOutItem, platform::kUdpBatchMax> items{};
+                    for (std::size_t i = 0; i < n; ++i)
+                        items[i] = {tx_down_[i].to, raw_bytes_ptr(tx_down_[i].data), tx_down_[i].data.size()};
+                    if (auto sent = udp_batch_platform::try_send_udp_batch_multi(handle, std::span(items).first(n)); sent && *sent > 0) {
                         for (std::size_t i = 0; i < *sent; ++i) { buf_pool_.release(std::move(tx_down_.front().data)); tx_down_.pop_front(); }
                         continue;
                     }
                 }
-#endif
                 auto pkt = std::move(tx_down_.front()); tx_down_.pop_front();
                 (void)co_await socket_.send_to(capy::const_buffer(raw_bytes_ptr(pkt.data), pkt.data.size()), pkt.to);
                 buf_pool_.release(std::move(pkt.data));
@@ -276,18 +236,15 @@ namespace relay {
                 if (net::prepare_udp_socket(*flow->upstream, dst, flow->session.direct_tcp_options ? &flow->session.direct_tcp_options->binding : nullptr, deadline)) co_return;
                 flow->connected = true;
                 auto writer = [&]() -> capy::task<capy::results<>> {
-#if !defined(_WIN32)
-                    sockaddr_storage dst_ss{}; auto const dst_len = io_endpoint_to_sockaddr(flow->resolved_target, dst_ss);
-#endif
                     while (!stopping_ && flow->active) {
                         if (flow->tx_queue.empty()) { flow->work.clear(); if (auto [ec] = co_await flow->work.wait(); ec) break; continue; }
-#if !defined(_WIN32)
-                        if (int const fd = flow->upstream->native_handle(); fd >= 0) {
+                        if (auto const handle = platform::to_socket_handle(flow->upstream->native_handle());
+                            handle != platform::kInvalidSocketHandle && platform::has_nonblock_udp_sendto()) {
                             auto const n = std::min(flow->tx_queue.size(), platform::kUdpBatchMax);
-                            std::array<platform::UdpSendSlot, platform::kUdpBatchMax> slots{};
+                            std::array<udp_batch_platform::UdpBatchSlice, platform::kUdpBatchMax> items{};
                             for (std::size_t i = 0; i < n; ++i)
-                                slots[i] = {reinterpret_cast<sockaddr const*>(&dst_ss), dst_len, raw_bytes_ptr(flow->tx_queue[i]), flow->tx_queue[i].size()};
-                            auto sent = platform::send_udp_batch(fd, std::span(slots).first(n));
+                                items[i] = {raw_bytes_ptr(flow->tx_queue[i]), flow->tx_queue[i].size()};
+                            auto sent = udp_batch_platform::try_send_udp_batch_single(handle, flow->resolved_target, std::span(items).first(n));
                             if (sent && *sent > 0) {
                                 std::size_t total = 0;
                                 for (std::size_t i = 0; i < *sent; ++i) {
@@ -300,7 +257,6 @@ namespace relay {
                                 buf_pool_.release(std::move(flow->tx_queue.front())); flow->tx_queue.pop_front(); continue;
                             }
                         }
-#endif
                         auto pkt = std::move(flow->tx_queue.front()); flow->tx_queue.pop_front();
                         auto [ec, n] = co_await flow->upstream->send_to(capy::const_buffer(raw_bytes_ptr(pkt), pkt.size()), flow->resolved_target);
                         buf_pool_.release(std::move(pkt));
@@ -320,9 +276,7 @@ namespace relay {
                             if (p == flow->resolved_target) { saw_reply = true; batch_bytes += d.size(); enqueue_reply(flow->client, d); }
                         };
                         on_reply(peer, std::span(buf.data(), n));
-#if !defined(_WIN32)
-                        drain_udp_recv_batch(flow->upstream->native_handle(), 1, [&] { return !stopping_ && flow->active; }, on_reply);
-#endif
+                        drain_udp_recv_batch(platform::to_socket_handle(flow->upstream->native_handle()), 1, [&] { return !stopping_ && flow->active; }, on_reply);
                         if (saw_reply) { flow->session.touched = flow->last_active = now; if (batch_bytes) flow->session.count_traffic(false, batch_bytes); }
                     }
                     flow->cancel();
@@ -429,10 +383,8 @@ namespace relay {
                 if (ec || stopping_ || draining_) break;
                 auto now = Clock::now();
                 handle_incoming(client, std::span(buf).first(n), now);
-#if !defined(_WIN32)
-                drain_udp_recv_batch(socket_.native_handle(), 2, [&] { return !stopping_ && !draining_; },
+                drain_udp_recv_batch(platform::to_socket_handle(socket_.native_handle()), 2, [&] { return !stopping_ && !draining_; },
                     [&](io::endpoint const& ep, std::span<std::uint8_t const> d) { handle_incoming(ep, d, now); });
-#endif
             }
         }
 

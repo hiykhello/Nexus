@@ -37,10 +37,8 @@ namespace relay {
 
         auto owner = platform::lookup_socket_owner(*tuple);
         if (!owner) co_return;
-#if !defined(_WIN32)
         source_uid = owner->uid;
         source_gid = owner->gid;
-#endif
         if (!owner->user.empty()) ensure_mutable_extras().source_user = std::move(owner->user);
         if (needs_process && (!owner->executables.empty() || !owner->executable.empty() || !owner->package_name.empty())) {
             auto& ex = ensure_mutable_extras();
