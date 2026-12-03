@@ -57,8 +57,8 @@
 
 1. **彻底删除旧语法与独立双轨入口**：
    - 删除 `outbounds` 中的 `type="wireguard"`、`type="tailscale"`（含强制外置 `endpoint-file` 与单实例限制）、`type="openvpn"`、`type="openconnect"`；
-   - 删除 `inbound "tun" { connect-ip-outbound ... }` 的间接 MASQUE L3 挂接及独立的 `nexus endpoint check|run` 子命令与孤立 `endpoint.kdl` 双套解析器；
-   - 统一由主配置 `nexus check` / `nexus run` 校验、启动、排空与观测，并共享统一的 L3 Endpoint 公共字段（`system`、`interface-name`、`mtu`、`udp-mapping`、`udp-filtering`、`udp-nat-max`、`udp-timeout`、`on-demand`）。
+   - 删除 `inbound "tun" { connect-ip-outbound ... }` 的间接 MASQUE L3 挂接、独立 `src/endpoint/` 历史包（`wireguard-endpoint`）以及 `nexus endpoint check|run` 子命令与孤立 `endpoint.kdl` 双套解析器；
+   - 将全部 7 类端点运行时统一收口在 **`src/relay/endpoints/`** 下（`relay-runtime` 单向依赖 `tun`，零循环依赖），统一由主配置 `nexus check` / `nexus run` 校验、启动、排空与观测，共享统一的 L3 Endpoint 公共字段（`system`、`interface-name`、`mtu`、`udp-mapping`、`udp-filtering`、`udp-nat-max`、`udp-timeout`、`on-demand`），且严格遵守**零同步休眠、全异步原生计时**约束。
 2. **统一路由命名空间**：`endpoints` 中每个命名端点与 `outbounds` 共享唯一 tag 命名空间（禁止重名），可直接作为路由 `to` 目标、策略组成员或 `detour` 上游；同时允许同一份配置内联声明多个同类端点。
 3. **热重载边界明确**：系统态 TUN 设备与内核路由变更归入 `restart_required`；纯用户态端点与 peer/规则刷新按安全热重载分级执行。
 
