@@ -166,13 +166,36 @@ namespace desktop::ws_codec {
         };
     }
 
+    inline auto http_client_to_json(HttpClientConfig const& c) -> JsonValue {
+        return JsonValue(JsonObject{
+            {"tag", c.tag},
+            {"detour_target", c.detour_target.empty() ? std::string("direct") : c.detour_target},
+            {"domain_resolver", c.domain_resolver},
+            {"ca_file", c.ca_file},
+            {"source_subscription_id", c.source_subscription_id},
+        });
+    }
+
+    inline auto http_client_from_json(JsonObject const& o) -> HttpClientConfig {
+        auto detour = json_get_string(o, "detour_target", "direct");
+        if (detour.empty()) detour = "direct";
+        return {
+            .tag = json_get_string(o, "tag"),
+            .detour_target = std::move(detour),
+            .domain_resolver = json_get_string(o, "domain_resolver"),
+            .ca_file = json_get_string(o, "ca_file"),
+            .source_subscription_id = json_get_string(o, "source_subscription_id"),
+        };
+    }
+
     inline auto workspace_v2_to_json_value(WorkspaceDocument const& doc) -> JsonValue {
-        JsonArray outbounds, groups, subs, schemes, rule_sets, raw_configs;
+        JsonArray outbounds, groups, subs, schemes, rule_sets, http_clients, raw_configs;
         for (auto const& ob : doc.outbounds) outbounds.push_back(outbound_to_json(ob));
         for (auto const& g : doc.groups) groups.push_back(group_to_json(g));
         for (auto const& s : doc.subscriptions) subs.push_back(sub_to_json(s));
         for (auto const& rs : doc.routing_schemes) schemes.push_back(routing_scheme_to_json(rs));
         for (auto const& a : doc.rule_sets) rule_sets.push_back(rule_set_to_json(a));
+        for (auto const& hc : doc.http_clients) http_clients.push_back(http_client_to_json(hc));
         for (auto const& rc : doc.raw_configs) raw_configs.push_back(raw_config_to_json(rc));
         return JsonValue(JsonObject{
             {"schema_version", static_cast<std::int64_t>(2)},
@@ -186,6 +209,8 @@ namespace desktop::ws_codec {
             {"routing_schemes", JsonValue(std::move(schemes))},
             {"dns", dns_to_json(doc.dns)},
             {"rule_sets", JsonValue(std::move(rule_sets))},
+            {"http_clients", JsonValue(std::move(http_clients))},
+            {"default_http_client", doc.default_http_client},
             {"raw_configs", JsonValue(std::move(raw_configs))},
         });
     }
@@ -220,6 +245,11 @@ namespace desktop::ws_codec {
             for (auto const& e : std::get<JsonArray>(arr->data))
                 if (e.is_object()) doc.rule_sets.push_back(rule_set_from_json(std::get<JsonObject>(e.data)));
         }
+        if (auto const* arr = json_find(root, "http_clients"); arr && arr->is_array()) {
+            for (auto const& e : std::get<JsonArray>(arr->data))
+                if (e.is_object()) doc.http_clients.push_back(http_client_from_json(std::get<JsonObject>(e.data)));
+        }
+        doc.default_http_client = json_get_string(root, "default_http_client");
         if (auto const* arr = json_find(root, "raw_configs"); arr && arr->is_array()) {
             for (auto const& e : std::get<JsonArray>(arr->data))
                 if (e.is_object()) doc.raw_configs.push_back(raw_config_from_json(std::get<JsonObject>(e.data)));

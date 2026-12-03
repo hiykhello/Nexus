@@ -128,6 +128,11 @@ namespace desktop {
                     std::int64_t v = 0;
                     auto [ptr, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), v, 10);
                     if (ec == std::errc{} && ptr == tok.data() + tok.size()) return JsonValue(v);
+                    if (!tok.empty() && tok.front() != '-') {
+                        std::uint64_t uv = 0;
+                        auto [uptr, uec] = std::from_chars(tok.data(), tok.data() + tok.size(), uv, 10);
+                        if (uec == std::errc{} && uptr == tok.data() + tok.size()) return JsonValue::from_u64(uv);
+                    }
                 }
                 double dv = 0.0;
                 auto [ptr, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), dv);
@@ -214,6 +219,7 @@ namespace desktop {
             if (std::holds_alternative<std::monostate>(v.data)) { out += "null"; return; }
             if (v.is_bool()) { out += std::get<bool>(v.data) ? "true" : "false"; return; }
             if (v.is_i64()) { out += std::to_string(std::get<std::int64_t>(v.data)); return; }
+            if (v.is_u64()) { out += std::to_string(std::get<std::uint64_t>(v.data)); return; }
             if (v.is_double()) {
                 double d = std::get<double>(v.data);
                 out += std::isfinite(d) ? std::format("{}", d) : "0";
@@ -348,6 +354,23 @@ namespace desktop {
                 double d = std::get<double>(v->data);
                 if (std::isfinite(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
                     return static_cast<std::int64_t>(d);
+                }
+            }
+        }
+        return fallback;
+    }
+
+    auto json_get_u64(JsonObject const& obj, std::string_view key, std::uint64_t fallback) noexcept -> std::uint64_t {
+        if (auto const* v = json_find(obj, key)) {
+            if (v->is_u64()) return std::get<std::uint64_t>(v->data);
+            if (v->is_i64()) {
+                auto n = std::get<std::int64_t>(v->data);
+                if (n >= 0) return static_cast<std::uint64_t>(n);
+            }
+            if (v->is_double()) {
+                double d = std::get<double>(v->data);
+                if (std::isfinite(d) && d >= 0.0 && d < 18446744073709551616.0) {
+                    return static_cast<std::uint64_t>(d);
                 }
             }
         }

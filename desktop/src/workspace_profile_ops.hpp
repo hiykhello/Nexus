@@ -63,10 +63,17 @@ namespace desktop_ui_helpers {
         std::string tr_path = tr_type == "grpc" ? n.transport.service_name : n.transport.path;
         std::string tr_host = tr_type == "grpc" ? n.transport.authority : n.transport.host;
         std::string det_name = found->detour_target.empty() ? std::string{} : desktop::resolve_display_name(ctx.doc, found->detour_target, en);
+        std::string const eff_server = !n.server.empty()
+            ? n.server : (!n.extra.wg_peers.empty() ? n.extra.wg_peers.front().server : std::string{});
+        std::int64_t const eff_port = n.port > 0
+            ? n.port : (!n.extra.wg_peers.empty() && n.extra.wg_peers.front().port > 0
+                        ? static_cast<std::int64_t>(n.extra.wg_peers.front().port) : 443);
+        std::string const eff_wg_pbk = !n.extra.wg_peer_public_key.empty()
+            ? n.extra.wg_peer_public_key : (!n.extra.wg_peers.empty() ? n.extra.wg_peers.front().public_key : std::string{});
         ws.set_editor_node_draft({
             slint::SharedString(found->id), slint::SharedString(found->subscription_id.empty() ? "manual" : found->subscription_id),
             slint::SharedString(proto), slint::SharedString(found->name),
-            slint::SharedString(n.server), slint::SharedString(std::to_string(n.port)),
+            slint::SharedString(eff_server), slint::SharedString(std::to_string(eff_port)),
             slint::SharedString(n.password), slint::SharedString(proto == "tuic" ? n.username : ""),
             slint::SharedString(proto == "tuic" ? "" : n.username),
             slint::SharedString(n.flow.empty() ? "none" : n.flow),
@@ -85,7 +92,7 @@ namespace desktop_ui_helpers {
             slint::SharedString(n.extra.snell_obfs_host),
             slint::SharedString(n.extra.naive_protocol.empty() ? "h2" : n.extra.naive_protocol),
             slint::SharedString(join_csv(n.extra.ssh_host_key_sha256)),
-            slint::SharedString(n.extra.wg_peer_public_key), slint::SharedString(n.extra.wg_preshared_key),
+            slint::SharedString(eff_wg_pbk), slint::SharedString(n.extra.wg_preshared_key),
             slint::SharedString(join_csv(n.extra.wg_local_addresses)), slint::SharedString(n.extra.wg_reserved),
             slint::SharedString(std::to_string(n.extra.wg_mtu > 0 ? n.extra.wg_mtu : 1420)),
             slint::SharedString(n.extra.masque_mode.empty() ? "connect-udp" : n.extra.masque_mode),
@@ -214,21 +221,17 @@ namespace desktop_ui_helpers {
                 }
                 auto ws_tmp = make_temp_compose_workspace(data_dir, working);
                 ScopedTempFile payload_tmp{};
-                payload_tmp.path = next_temp_runtime_path(data_dir, "sub-payload", ".txt");
-                payload_tmp.ok = write_file_atomic(payload_tmp.path, resp.body);
-                ScopedTempFile out_tmp{};
-                out_tmp.path = next_temp_runtime_path(data_dir, "sub-out", ".json");
+                (void)payload_tmp.create_private_exclusive(next_temp_runtime_path(data_dir, "sub-payload", ".txt"), resp.body);
 
                 desktop::WorkspaceRefreshResult r{};
                 if (ws_tmp.ok && payload_tmp.ok) {
                     r = desktop::refresh_subscription_via_core(
-                        bin_path, ws_tmp.path, sub.id, payload_tmp.path, "auto", now_ms, out_tmp.path);
+                        bin_path, ws_tmp.path, sub.id, payload_tmp.path, "auto", now_ms, {});
                 } else {
                     r.errors.push_back(tr(en, "临时文件失败", "Temp file error"));
                 }
                 ws_tmp.wipe_and_remove();
                 payload_tmp.wipe_and_remove();
-                out_tmp.wipe_and_remove();
 
                 if (!r.ok || r.workspace_json.empty()) {
                     last_err = (sub.name.empty() ? sub.id : sub.name) + ": " +

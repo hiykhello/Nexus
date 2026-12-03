@@ -49,6 +49,23 @@ export namespace desktop {
         bool padding = false;
     };
 
+    struct WireGuardPeerConfig {
+        std::string server;
+        std::uint16_t port = 0;
+        std::string public_key;
+        std::string preshared_key;
+        std::vector<std::string> allowed_ips;
+        std::string reserved;
+        std::uint16_t keepalive_s = 0;
+        auto operator==(WireGuardPeerConfig const&) const -> bool = default;
+    };
+
+    struct OvpnPullFilter {
+        std::string action; // "accept" | "ignore" | "reject"
+        std::string prefix;
+        auto operator==(OvpnPullFilter const&) const -> bool = default;
+    };
+
     struct NodeExtraConfig {
         std::string hy2_ports;
         std::int64_t hy2_hop_interval_ms = 0;
@@ -62,11 +79,15 @@ export namespace desktop {
         std::vector<std::string> wg_local_addresses;
         std::string wg_reserved;
         std::int64_t wg_mtu = 1420;
+        std::uint16_t wg_keepalive_s = 0;
+        std::uint16_t wg_listen_port = 0;
+        std::vector<WireGuardPeerConfig> wg_peers;
         std::string masque_mode;
         std::string masque_path;
         std::vector<std::string> masque_local_addresses;
         std::string masque_authority;
         std::int64_t masque_version = 3;
+        bool masque_disable_version_fallback = false;
         std::string masque_remote_public_key;
         std::vector<std::string> masque_advertise_routes;
         std::int64_t masque_mtu = 0;
@@ -75,6 +96,7 @@ export namespace desktop {
         std::string snell_mode;
         std::string snell_obfs;
         std::string snell_obfs_host;
+        std::string snell_obfs_uri;
         std::string snell_userkey;
         bool shadowtls_strict_tls13 = true;
         std::vector<std::string> ssh_host_key_sha256;
@@ -82,6 +104,8 @@ export namespace desktop {
         bool endpoint_system = false;
         std::string endpoint_interface_name;
         bool endpoint_on_demand = false;
+        std::string l3_udp_mapping;
+        std::uint32_t l3_idle_timeout_s = 0;
         // Tailscale L3 endpoint
         std::string ts_control_url;
         std::string ts_auth_key;
@@ -100,14 +124,18 @@ export namespace desktop {
         std::string ovpn_static_key_pem;
         std::optional<std::int64_t> ovpn_key_direction;
         bool ovpn_tls_auth_sha1 = false;
+        bool ovpn_remote_random = false;
         std::int64_t ovpn_mtu = 0;
         std::int64_t ovpn_mss_fix = 0;
         bool ovpn_route_no_pull = false;
         std::int64_t ovpn_reneg_sec = 0;
+        std::uint64_t ovpn_reneg_bytes = 0;
+        std::uint64_t ovpn_reneg_pkts = 0;
         std::int64_t ovpn_keepalive_s = 0;
         std::int64_t ovpn_keepalive_timeout_s = 0;
         std::int64_t ovpn_explicit_exit_notify = 0;
         std::vector<std::string> ovpn_remotes;
+        std::vector<OvpnPullFilter> ovpn_pull_filters;
         // OpenConnect L3 endpoint
         std::string oc_group;
         std::string oc_cookie;
@@ -286,6 +314,15 @@ export namespace desktop {
         std::int64_t update_interval_ms = 3600000;
     };
 
+    struct HttpClientConfig {
+        std::string tag;
+        std::string detour_target = "direct";
+        std::string domain_resolver;
+        std::string ca_file;
+        std::string source_subscription_id;
+        auto operator==(HttpClientConfig const&) const -> bool = default;
+    };
+
     // 6. Raw KDL configs (Settings -> Advanced only; forbidden in nexus://share/v1/).
     struct RawConfigItem {
         std::string id;
@@ -308,6 +345,8 @@ export namespace desktop {
         std::vector<RoutingScheme> routing_schemes;
         DnsConfig dns;
         std::vector<RuleSetAsset> rule_sets;
+        std::vector<HttpClientConfig> http_clients;
+        std::string default_http_client;
         std::vector<RawConfigItem> raw_configs;
     };
 }

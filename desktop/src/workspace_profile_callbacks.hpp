@@ -124,10 +124,10 @@ namespace desktop_ui_helpers {
             recompose_active_workspace(ctx);
         });
 
-        ws.on_request_new_outbound([&ctx] { reset_editor_for_new_outbound(ctx); });
-        ws.on_request_edit_outbound([&ctx](slint::SharedString id) { populate_editor_for_outbound(ctx, std::string_view(id)); });
-        ws.on_request_new_group([&ctx] { reset_editor_for_new_group(ctx); });
-        ws.on_request_edit_group([&ctx](slint::SharedString id) { populate_editor_for_group(ctx, std::string_view(id)); });
+        ws.on_request_new_outbound([&ctx] { cancel_in_flight_ovpn_import(ctx); reset_editor_for_new_outbound(ctx); });
+        ws.on_request_edit_outbound([&ctx](slint::SharedString id) { cancel_in_flight_ovpn_import(ctx); populate_editor_for_outbound(ctx, std::string_view(id)); });
+        ws.on_request_new_group([&ctx] { cancel_in_flight_ovpn_import(ctx); reset_editor_for_new_group(ctx); });
+        ws.on_request_edit_group([&ctx](slint::SharedString id) { cancel_in_flight_ovpn_import(ctx); populate_editor_for_group(ctx, std::string_view(id)); });
 
         ws.on_save_group_draft([&ctx](nexus_ui::PolicyGroupDraft d) {
             bool const en = is_en_ui(ctx.ui);

@@ -26,6 +26,7 @@ import desktop.workspace_store;
 
 #include "workspace_json_codec.hpp"
 #include "client_db_schema.hpp"
+#include "client_db_meta.hpp"
 
 namespace desktop::db_detail {
     auto write_workspace_v2_rows(sqlite3* db, WorkspaceDocument const& doc, bool preserve_existing_pins)
@@ -160,31 +161,7 @@ namespace desktop::db_detail {
             if (::sqlite3_step(rc_st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "insert raw_config"));
         }
 
-        auto meta_st = prepare_stmt(
-            db,
-            "INSERT INTO workspace_meta(key, value_json) VALUES(?1, ?2) "
-            "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;");
-        if (!meta_st) return std::unexpected(meta_st.error());
-        auto put_meta = [&](std::string_view k, std::string_view v) -> std::expected<void, std::string> {
-            ::sqlite3_reset(meta_st->get());
-            bind_text(meta_st->get(), 1, k);
-            bind_text(meta_st->get(), 2, v);
-            if (::sqlite3_step(meta_st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "upsert workspace_meta"));
-            return {};
-        };
-
-        JsonArray rsets;
-        rsets.reserve(doc.rule_sets.size());
-        for (auto const& a : doc.rule_sets) rsets.push_back(ws_codec::rule_set_to_json(a));
-
-        if (auto r = put_meta("schema_version", "2"); !r) return r;
-        if (auto r = put_meta("sync_revision", std::to_string(doc.revision)); !r) return r;
-        if (auto r = put_meta("updated_at_ms", std::to_string(doc.updated_at_ms)); !r) return r;
-        if (auto r = put_meta("active_config_mode", json_stringify(JsonValue(doc.active_config_mode), false)); !r) return r;
-        if (auto r = put_meta("active_routing_scheme_id", json_stringify(JsonValue(doc.active_routing_scheme_id), false)); !r) return r;
-        if (auto r = put_meta("dns", json_stringify(ws_codec::dns_to_json(doc.dns), false)); !r) return r;
-        if (auto r = put_meta("rule_sets", json_stringify(JsonValue(std::move(rsets)), false)); !r) return r;
-        return {};
+        return write_workspace_meta_rows(db, doc);
     }
 }
 
@@ -291,37 +268,7 @@ namespace desktop {
 
         WorkspaceDocument doc{};
         doc.schema_version = 2;
-        if (auto st = prepare_stmt(self.impl_->db, "SELECT key, value_json FROM workspace_meta;"); st) {
-            while (::sqlite3_step(st->get()) == SQLITE_ROW) {
-                auto k = col_text(st->get(), 0);
-                auto v = col_text(st->get(), 1);
-                if (k == "sync_revision") {
-                    std::int64_t n = 0;
-                    auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), n);
-                    if (ec == std::errc{}) doc.revision = n;
-                } else if (k == "updated_at_ms") {
-                    std::int64_t n = 0;
-                    auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), n);
-                    if (ec == std::errc{}) doc.updated_at_ms = n;
-                } else if (k == "active_config_mode") {
-                    if (auto p = json_parse(v); p && std::holds_alternative<std::string>(p->data))
-                        doc.active_config_mode = std::get<std::string>(p->data);
-                } else if (k == "active_routing_scheme_id") {
-                    if (auto p = json_parse(v); p && std::holds_alternative<std::string>(p->data))
-                        doc.active_routing_scheme_id = std::get<std::string>(p->data);
-                } else if (k == "dns") {
-                    if (auto p = json_parse(v); p && p->is_object())
-                        doc.dns = ws_codec::dns_from_json(std::get<JsonObject>(p->data));
-                } else if (k == "rule_sets") {
-                    if (auto p = json_parse(v); p && p->is_array()) {
-                        for (auto const& e : std::get<JsonArray>(p->data))
-                            if (e.is_object()) doc.rule_sets.push_back(ws_codec::rule_set_from_json(std::get<JsonObject>(e.data)));
-                    }
-                }
-            }
-        } else {
-            return std::unexpected(st.error());
-        }
+        if (auto mr = read_workspace_meta_rows(self.impl_->db, doc); !mr) return std::unexpected(mr.error());
 
         if (auto st = prepare_stmt(self.impl_->db, "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;"); st) {
             while (::sqlite3_step(st->get()) == SQLITE_ROW) {

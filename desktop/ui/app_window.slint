@@ -194,6 +194,10 @@ export component AppWindow inherits Window {
         if (!root.observed-palette-open) { root-focus.focus(); }
     }
 
+    changed outbound-modal-open => {
+        if (!root.outbound-modal-open) { WorkspaceState.cancel-ovpn-import(); }
+    }
+
     changed active-tab => {
         TooltipState.hide();
         if (root.tab-initialized) {
@@ -222,7 +226,7 @@ export component AppWindow inherits Window {
                 if (event.text == Key.Escape) { CommandPaletteState.close-palette(); return accept; }
                 return reject;
             }
-            if (root.outbound-modal-open && event.text == Key.Escape) { root.outbound-modal-open = false; return accept; }
+            if (root.outbound-modal-open && event.text == Key.Escape) { root.outbound-modal-open = false; WorkspaceState.cancel-ovpn-import(); return accept; }
             if (root.rule-modal-open && event.text == Key.Escape) { root.rule-modal-open = false; return accept; }
             if (Shortcuts.matches(Shortcuts.toggle-sidebar, event)) {
                 if (LayoutMetrics.is-compact-w(root.width)) { LayoutMetrics.toggle-sidebar(root.width); } else { root.sidebar-collapsed = !root.sidebar-collapsed; }
@@ -469,7 +473,7 @@ export component AppWindow inherits Window {
         if root.outbound-modal-open : OutboundModalDialog {
             width: 100%; height: 100%;
             editor-status: root.diagnostic-message; editor-ok: root.diagnostic-ok;
-            close-requested => { root.outbound-modal-open = false; }
+            close-requested => { root.outbound-modal-open = false; WorkspaceState.cancel-ovpn-import(); }
             add-outbound-node(draft) => { root.add-outbound-node(draft); }
         }
 

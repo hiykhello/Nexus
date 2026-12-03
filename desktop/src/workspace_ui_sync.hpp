@@ -3,6 +3,7 @@
 
 #include "workspace_ui_helpers.hpp"
 #include "workspace_persist_guard.hpp"
+#include "workspace_staging_guards.hpp"
 
 namespace desktop_ui_helpers {
     struct WorkspaceUiContext {
@@ -37,6 +38,7 @@ namespace desktop_ui_helpers {
         std::vector<std::function<void()>> deferred_host_commits;
         DeferredRecomposeState deferred_recompose;
         std::function<void(std::string, bool)> run_deferred_recompose;
+        ImportCancellationToken ovpn_import_token;
     };
 
     inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) -> bool {
@@ -64,41 +66,6 @@ namespace desktop_ui_helpers {
         return ctx.db && ctx.db->save_telemetry(ctx.telemetry).has_value();
     }
 
-    struct ScopedTempFile {
-        std::filesystem::path path;
-        bool ok = false;
-        ScopedTempFile() = default;
-        ScopedTempFile(ScopedTempFile const&) = delete;
-        auto operator=(ScopedTempFile const&) -> ScopedTempFile& = delete;
-        ScopedTempFile(ScopedTempFile&& o) noexcept : path(std::move(o.path)), ok(o.ok) { o.path.clear(); o.ok = false; }
-        auto operator=(ScopedTempFile&& o) noexcept -> ScopedTempFile& {
-            if (this != &o) { wipe_and_remove(); path = std::move(o.path); ok = o.ok; o.path.clear(); o.ok = false; }
-            return *this;
-        }
-        ~ScopedTempFile() { wipe_and_remove(); }
-        auto wipe_and_remove() noexcept -> void {
-            if (path.empty()) return;
-            std::error_code ec;
-            auto st = std::filesystem::symlink_status(path, ec);
-            if (!ec && std::filesystem::is_regular_file(st) && !std::filesystem::is_symlink(st)) {
-                auto sz = std::filesystem::file_size(path, ec);
-                if (!ec && sz > 0 && sz <= 16ULL * 1024ULL * 1024ULL) {
-                    if (std::ofstream out(path, std::ios::binary | std::ios::in | std::ios::out); out) {
-                        std::string zeros(static_cast<std::size_t>(std::min<std::uintmax_t>(sz, 4096)), '\0');
-                        for (std::uintmax_t rem = sz; rem > 0;) {
-                            auto chunk = static_cast<std::streamsize>(std::min<std::uintmax_t>(rem, zeros.size()));
-                            out.write(zeros.data(), chunk);
-                            rem -= static_cast<std::uintmax_t>(chunk);
-                        }
-                        out.flush();
-                    }
-                }
-            }
-            std::filesystem::remove(path, ec);
-            path.clear();
-        }
-    };
-
     inline auto next_temp_runtime_path(std::filesystem::path const& data_dir, std::string_view prefix, std::string_view ext = ".json") -> std::filesystem::path {
         static std::atomic<std::uint64_t> seq{0};
         auto const dir = data_dir / "runtime";
@@ -116,16 +83,14 @@ namespace desktop_ui_helpers {
     }
 
     inline auto make_temp_compose_workspace(std::filesystem::path const& data_dir, desktop::WorkspaceDocument const& doc) -> ScopedTempFile {
-        ScopedTempFile f{}; f.path = next_temp_runtime_path(data_dir, "compose-ws", ".json");
-        f.ok = desktop::save_workspace_atomic(f.path, doc); return f;
+        ScopedTempFile f{};
+        (void)f.create_private_exclusive(next_temp_runtime_path(data_dir, "compose-ws", ".json"), desktop::workspace_to_json(doc));
+        return f;
     }
 
     inline auto make_temp_compose_host(std::filesystem::path const& data_dir, desktop::DesktopHostConfig const& host) -> ScopedTempFile {
-        ScopedTempFile f{}; f.path = next_temp_runtime_path(data_dir, "compose-host", ".json");
-        f.ok = write_file_atomic(f.path, desktop::desktop_host_to_core_json(host));
-#ifndef _WIN32
-        if (f.ok) (void)::chmod(f.path.c_str(), 0600);
-#endif
+        ScopedTempFile f{};
+        (void)f.create_private_exclusive(next_temp_runtime_path(data_dir, "compose-host", ".json"), desktop::desktop_host_to_core_json(host));
         return f;
     }
 

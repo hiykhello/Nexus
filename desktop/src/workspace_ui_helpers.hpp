@@ -415,6 +415,45 @@ namespace desktop_ui_helpers {
         }
         return changed;
     }
+
+    // Preserves advanced TLS/transport/endpoint fields not exposed as inputs in the structured node editor form.
+    inline auto preserve_non_form_node_fields(desktop::NodeConfig& dst, desktop::NodeConfig const& src) -> void {
+        dst.tls.ca_pem = src.tls.ca_pem;
+        dst.tls.alpn = src.tls.alpn;
+        dst.tls.client_cert_pem = src.tls.client_cert_pem;
+        dst.tls.client_key_pem = src.tls.client_key_pem;
+        dst.transport.headers = src.transport.headers;
+        dst.transport.xhttp_protocol = src.transport.xhttp_protocol;
+        dst.transport.grpc_idle_timeout_ms = src.transport.grpc_idle_timeout_ms;
+        dst.transport.grpc_ping_timeout_ms = src.transport.grpc_ping_timeout_ms;
+        dst.extra.wg_keepalive_s = src.extra.wg_keepalive_s;
+        dst.extra.wg_listen_port = src.extra.wg_listen_port;
+        dst.extra.wg_peers = src.extra.wg_peers;
+        if (dst.protocol == "wireguard" && dst.extra.wg_peers.size() == 1) {
+            auto& p0 = dst.extra.wg_peers[0];
+            if (dst.server != src.server) p0.server = dst.server;
+            if (dst.port != src.port && dst.port >= 0 && dst.port <= 65535) p0.port = static_cast<std::uint16_t>(dst.port);
+            if (dst.extra.wg_peer_public_key != src.extra.wg_peer_public_key) p0.public_key = dst.extra.wg_peer_public_key;
+            if (dst.extra.wg_preshared_key != src.extra.wg_preshared_key) p0.preshared_key = dst.extra.wg_preshared_key;
+            if (dst.extra.wg_reserved != src.extra.wg_reserved) p0.reserved = dst.extra.wg_reserved;
+        }
+        dst.extra.snell_obfs_uri = src.extra.snell_obfs_uri;
+        dst.extra.l3_udp_mapping = src.extra.l3_udp_mapping;
+        dst.extra.l3_idle_timeout_s = src.extra.l3_idle_timeout_s;
+        dst.extra.masque_disable_version_fallback = src.extra.masque_disable_version_fallback;
+        dst.extra.ovpn_data_ciphers = src.extra.ovpn_data_ciphers;
+        dst.extra.ovpn_tls_auth_sha1 = src.extra.ovpn_tls_auth_sha1;
+        dst.extra.ovpn_remote_random = src.extra.ovpn_remote_random;
+        dst.extra.ovpn_reneg_sec = src.extra.ovpn_reneg_sec;
+        dst.extra.ovpn_reneg_bytes = src.extra.ovpn_reneg_bytes;
+        dst.extra.ovpn_reneg_pkts = src.extra.ovpn_reneg_pkts;
+        dst.extra.ovpn_keepalive_s = src.extra.ovpn_keepalive_s;
+        dst.extra.ovpn_keepalive_timeout_s = src.extra.ovpn_keepalive_timeout_s;
+        dst.extra.ovpn_explicit_exit_notify = src.extra.ovpn_explicit_exit_notify;
+        dst.extra.ovpn_remotes = src.extra.ovpn_remotes;
+        dst.extra.ovpn_pull_filters = src.extra.ovpn_pull_filters;
+        dst.extra.oc_user_agent = src.extra.oc_user_agent;
+    }
 }
 
 #include "workspace_form_builders.hpp"

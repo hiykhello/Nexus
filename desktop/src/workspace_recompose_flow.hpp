@@ -47,9 +47,7 @@ namespace desktop_ui_helpers {
                 return std::unexpected(tr(en, "原始配置为空", "Raw config empty"));
             }
             ScopedTempFile raw_tmp{};
-            raw_tmp.path = next_temp_runtime_path(data_dir, "compose-raw", ".kdl");
-            raw_tmp.ok = write_file_atomic(raw_tmp.path, raw->kdl);
-            if (raw_tmp.ok) {
+            if (raw_tmp.create_private_exclusive(next_temp_runtime_path(data_dir, "compose-raw", ".kdl"), raw->kdl)) {
                 composed = desktop::compose_raw_kdl_override_via_core(
                     binary_path, raw_tmp.path, host_tmp.path, secrets_dir, ws_tmp.path,
                     raw->untrusted, raw->override_dns, {});

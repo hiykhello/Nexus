@@ -359,23 +359,7 @@ namespace desktop_ui_helpers {
         built->pinned = existing.pinned;
         built->sort_order = existing.sort_order;
         if (built->node.protocol == existing.node.protocol) {
-            // Preserve advanced TLS/transport/endpoint fields not exposed as inputs in the structured form.
-            built->node.tls.ca_pem = existing.node.tls.ca_pem;
-            built->node.tls.alpn = existing.node.tls.alpn;
-            built->node.tls.client_cert_pem = existing.node.tls.client_cert_pem;
-            built->node.tls.client_key_pem = existing.node.tls.client_key_pem;
-            built->node.transport.headers = existing.node.transport.headers;
-            built->node.transport.xhttp_protocol = existing.node.transport.xhttp_protocol;
-            built->node.transport.grpc_idle_timeout_ms = existing.node.transport.grpc_idle_timeout_ms;
-            built->node.transport.grpc_ping_timeout_ms = existing.node.transport.grpc_ping_timeout_ms;
-            built->node.extra.ovpn_data_ciphers = existing.node.extra.ovpn_data_ciphers;
-            built->node.extra.ovpn_tls_auth_sha1 = existing.node.extra.ovpn_tls_auth_sha1;
-            built->node.extra.ovpn_reneg_sec = existing.node.extra.ovpn_reneg_sec;
-            built->node.extra.ovpn_keepalive_s = existing.node.extra.ovpn_keepalive_s;
-            built->node.extra.ovpn_keepalive_timeout_s = existing.node.extra.ovpn_keepalive_timeout_s;
-            built->node.extra.ovpn_explicit_exit_notify = existing.node.extra.ovpn_explicit_exit_notify;
-            built->node.extra.ovpn_remotes = existing.node.extra.ovpn_remotes;
-            built->node.extra.oc_user_agent = existing.node.extra.oc_user_agent;
+            preserve_non_form_node_fields(built->node, existing.node);
         }
         existing = std::move(*built);
         return existing.name;

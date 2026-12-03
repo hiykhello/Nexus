@@ -35,24 +35,6 @@ namespace desktop_ui_helpers {
         return items;
     }
 
-    struct ScopedPrivateDir {
-        std::filesystem::path path;
-        bool committed = false;
-
-        ScopedPrivateDir() = default;
-        explicit ScopedPrivateDir(std::filesystem::path p) : path(std::move(p)) {}
-        ScopedPrivateDir(ScopedPrivateDir const&) = delete;
-        auto operator=(ScopedPrivateDir const&) -> ScopedPrivateDir& = delete;
-        ~ScopedPrivateDir() { cleanup(); }
-
-        auto commit() noexcept -> void { committed = true; }
-        auto cleanup() noexcept -> void {
-            if (committed || path.empty()) return;
-            desktop::wipe_and_remove_private_dir(path);
-            path.clear();
-        }
-    };
-
     inline auto import_ovpn_content_async(
         WorkspaceUiContext& ctx,
         std::string ovpn_text,
@@ -66,6 +48,7 @@ namespace desktop_ui_helpers {
             push_toast(ctx.ui, tr(en, ".ovpn 内容为空", ".ovpn content empty"), "warn");
             return;
         }
+        std::uint64_t const import_token = ctx.ovpn_import_token.begin();
         ws.set_ovpn_importing(true);
         ctx.ui.set_diagnostic_ok(true);
         ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在转换 .ovpn 配置…", "Converting .ovpn profile…")));
@@ -73,14 +56,21 @@ namespace desktop_ui_helpers {
         auto const secrets_dir = ctx.secrets_dir;
         auto const bin_path = ctx.supervisor.binary_path();
 
-        bool posted = ctx.worker.post([&ctx, content = std::string(trimmed), source_name = std::move(source_name), data_dir, secrets_dir, bin_path, en]() mutable {
+        bool posted = ctx.worker.post([&ctx, import_token, content = std::string(trimmed), source_name = std::move(source_name), data_dir, secrets_dir, bin_path, en]() mutable {
+            if (!ctx.ovpn_import_token.is_current(import_token)) return;
             auto staged_dir_exp = desktop::create_unique_private_subdir(secrets_dir, "ovpn");
             auto staged_secrets = std::make_shared<ScopedPrivateDir>(
                 staged_dir_exp ? std::move(*staged_dir_exp) : std::filesystem::path{});
             ScopedTempFile ovpn_tmp{};
-            ovpn_tmp.path = next_temp_runtime_path(data_dir, "import-ovpn", ".ovpn");
-            ovpn_tmp.ok = staged_dir_exp.has_value() && desktop::write_private_file_exclusive(ovpn_tmp.path, content);
+            if (staged_dir_exp) {
+                (void)ovpn_tmp.create_private_exclusive(next_temp_runtime_path(data_dir, "import-ovpn", ".ovpn"), content);
+            }
             desktop::OvpnConvertResult res{};
+            if (!ctx.ovpn_import_token.is_current(import_token)) {
+                ovpn_tmp.wipe_and_remove();
+                staged_secrets->cleanup();
+                return;
+            }
             if (!staged_dir_exp) {
                 res.errors.push_back(tr(en, "创建密钥目录失败", "Failed to create import secrets directory"));
             } else if (ovpn_tmp.ok) {
@@ -89,11 +79,19 @@ namespace desktop_ui_helpers {
                 res.errors.push_back(tr(en, "写入临时文件失败", "Temp file write failed"));
             }
             ovpn_tmp.wipe_and_remove();
+            if (!ctx.ovpn_import_token.is_current(import_token)) {
+                staged_secrets->cleanup();
+                return;
+            }
             if (!res.ok || res.nodes.empty()) {
                 staged_secrets->cleanup();
             }
 
-            on_ui_thread(ctx.weak_ui, [&ctx, res = std::move(res), source_name = std::move(source_name), staged_secrets = std::move(staged_secrets), en](auto& s) mutable {
+            on_ui_thread(ctx.weak_ui, [&ctx, import_token, res = std::move(res), source_name = std::move(source_name), staged_secrets = std::move(staged_secrets), en](auto& s) mutable {
+                if (!ctx.ovpn_import_token.is_current(import_token)) {
+                    staged_secrets->cleanup();
+                    return;
+                }
                 auto const& g = s->template global<nexus_ui::WorkspaceState>();
                 g.set_ovpn_importing(false);
                 if (!res.ok || res.nodes.empty()) {
@@ -122,7 +120,8 @@ namespace desktop_ui_helpers {
                     staged_secrets->cleanup();
                     return;
                 }
-                staged_secrets->commit();
+                auto committed_span = std::span<desktop::OutboundItem const>(ctx.doc.outbounds).last(added);
+                (void)finalize_ovpn_staging_dir(*staged_secrets, committed_span);
                 g.set_ovpn_import_path(slint::SharedString(""));
                 g.set_ovpn_import_text(slint::SharedString(""));
                 s->set_outbound_modal_open(false);
@@ -135,7 +134,9 @@ namespace desktop_ui_helpers {
                 recompose_active_workspace(ctx, last_id);
             });
         });
-        if (!posted) ws.set_ovpn_importing(false);
+        if (!posted && ctx.ovpn_import_token.is_current(import_token)) {
+            ws.set_ovpn_importing(false);
+        }
     }
 
     inline auto import_ovpn_file_async(WorkspaceUiContext& ctx, std::string path_str) -> void {
@@ -169,9 +170,16 @@ namespace desktop_ui_helpers {
         import_ovpn_content_async(ctx, ss.str(), std::move(fallback_name));
     }
 
+    inline auto cancel_in_flight_ovpn_import(WorkspaceUiContext& ctx) -> void {
+        ctx.ovpn_import_token.invalidate();
+        ctx.ui.global<nexus_ui::WorkspaceState>().set_ovpn_importing(false);
+    }
+
     inline auto bind_ovpn_import_callbacks(WorkspaceUiContext& ctx) -> void {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
+        ws.on_cancel_ovpn_import([&ctx] { cancel_in_flight_ovpn_import(ctx); });
         ws.on_request_import_ovpn([&ctx] {
+            cancel_in_flight_ovpn_import(ctx);
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             g.set_editor_kind(slint::SharedString("ovpn"));
             g.set_ovpn_import_path(slint::SharedString(""));

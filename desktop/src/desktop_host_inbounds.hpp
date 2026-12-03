@@ -263,8 +263,9 @@ namespace desktop::host_detail {
         cfg.enable_tun = on;
         if (cfg.inbounds.empty()) {
             if (!on && canonical_active_inbound_tags(cfg).empty()) {
+                cfg.allow_lan = false;
                 cfg.enable_mixed = true;
-                if (cfg.mixed_listen.empty()) cfg.mixed_listen = "127.0.0.1:7890";
+                if (!is_loopback_listen_endpoint(cfg.mixed_listen)) cfg.mixed_listen = "127.0.0.1:7890";
             }
             return;
         }
@@ -292,25 +293,14 @@ namespace desktop::host_detail {
             cfg.inbounds.push_back(make_tun_inbound_from_host(cfg, make_unique_tag("tun-in")));
         }
         if (!on && canonical_active_inbound_tags(cfg).empty()) {
-            bool reenabled = false;
-            for (auto& in : cfg.inbounds) {
-                if (lower_ascii_str(in.type) == "tun") continue;
-                if (!in.allow_lan && is_loopback_listen_endpoint(in.listen)) {
-                    in.enabled = true;
-                    reenabled = true;
-                    break;
-                }
-            }
-            if (!reenabled) {
-                HostInboundConfig fallback{};
-                fallback.tag = make_unique_tag("mixed-in");
-                fallback.type = "mixed";
-                fallback.enabled = true;
-                fallback.listen = is_loopback_listen_endpoint(cfg.mixed_listen)
-                    ? cfg.mixed_listen : std::string("127.0.0.1:7890");
-                fallback.allow_lan = false;
-                cfg.inbounds.push_back(std::move(fallback));
-            }
+            HostInboundConfig fallback{};
+            fallback.tag = make_unique_tag("mixed-in");
+            fallback.type = "mixed";
+            fallback.enabled = true;
+            fallback.listen = is_loopback_listen_endpoint(cfg.mixed_listen)
+                ? cfg.mixed_listen : std::string("127.0.0.1:7890");
+            fallback.allow_lan = false;
+            cfg.inbounds.push_back(std::move(fallback));
             cfg.enable_mixed = true;
             if (cfg.mixed_listen.empty()) cfg.mixed_listen = "127.0.0.1:7890";
         }
