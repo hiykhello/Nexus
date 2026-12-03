@@ -229,6 +229,13 @@ extension NexusAppModel {
         }
     }
 
+    private func isRawReplayStillCurrent(generation: UInt64, expectedMode: String) -> Bool {
+        !Task.isCancelled
+            && rawSelectionReplayGeneration == generation
+            && isRunning
+            && currentActiveConfigMode == expectedMode
+    }
+
     func restoreActiveRawConfigSelectionsIfNeeded(force: Bool = false) async {
         guard !isStorageBlocked, isRunning, let rawConfig = workspace.activeRawConfig else { return }
         let rawConfigID = rawConfig.id
@@ -240,44 +247,34 @@ extension NexusAppModel {
         let gensBefore = groupSelectionGenerations
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         let task = Task<Void, Never> { @MainActor in
-            guard let saved = try? await store.loadRawConfigGroupSelections(rawConfigId: rawConfigID),
-                  !saved.isEmpty
-            else {
-                if !Task.isCancelled && rawSelectionReplayGeneration == replayGen && currentActiveConfigMode == expectedMode && isRunning {
-                    lastRestoredRawConfigId = rawConfigID
+            let status = await RawSelectionReplayPolicy.executeReplay(
+                loadSelections: {
+                    try await store.loadRawConfigGroupSelections(rawConfigId: rawConfigID)
+                },
+                isStillCurrent: {
+                    await self.isRawReplayStillCurrent(generation: replayGen, expectedMode: expectedMode)
+                },
+                applySelection: { groupTag, memberTag in
+                    let key = await self.selectionKey(for: groupTag, configMode: expectedMode)
+                    return await self.replayRawSelectionThroughQueue(
+                        groupTag: groupTag,
+                        memberTag: memberTag,
+                        expectedMode: expectedMode,
+                        expectedGenerationBefore: gensBefore[key]
+                    )
                 }
-                return
-            }
-            guard !Task.isCancelled, rawSelectionReplayGeneration == replayGen, isRunning, currentActiveConfigMode == expectedMode else { return }
-            var restoredAny = false
-            var skippedForActiveSelection = false
-            var anyFailed = false
-            for (groupTag, memberTag) in saved.sorted(by: { $0.key < $1.key }) {
-                guard !Task.isCancelled, rawSelectionReplayGeneration == replayGen, isRunning, currentActiveConfigMode == expectedMode else { return }
-                let key = selectionKey(for: groupTag, configMode: expectedMode)
-                let result = await replayRawSelectionThroughQueue(
-                    groupTag: groupTag,
-                    memberTag: memberTag,
-                    expectedMode: expectedMode,
-                    expectedGenerationBefore: gensBefore[key]
-                )
-                switch result {
-                case .some(true):
-                    restoredAny = true
-                case .none:
-                    skippedForActiveSelection = true
-                case .some(false):
-                    anyFailed = true
-                }
-            }
-            if !anyFailed && (restoredAny || skippedForActiveSelection)
-                && !Task.isCancelled && rawSelectionReplayGeneration == replayGen
-                && currentActiveConfigMode == expectedMode && isRunning {
+            )
+            guard isRawReplayStillCurrent(generation: replayGen, expectedMode: expectedMode) else { return }
+            if status.shouldMarkRestored {
                 lastRestoredRawConfigId = rawConfigID
             }
-            if restoredAny && !Task.isCancelled && rawSelectionReplayGeneration == replayGen
-                && isRunning && currentActiveConfigMode == expectedMode {
+            switch status {
+            case .completedApplied(let appliedCount, _) where appliedCount > 0:
                 await refreshGroupsAndMetrics()
+            case .retryableApplyFailure(let appliedCount) where appliedCount > 0:
+                await refreshGroupsAndMetrics()
+            default:
+                break
             }
         }
         rawSelectionReplayTask = task

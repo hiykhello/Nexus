@@ -76,9 +76,10 @@ public actor NexusClientDatabase {
         }) else {
             return nil
         }
-        // Migrate legacy plaintext credential rows into Keychain before returning the workspace.
-        if let secretVault, secretVault.hasPlaintextSecrets(in: loaded) {
-            return try saveWorkspaceReturningPersisted(loaded)
+        // Migrate legacy plaintext credentials and v1 Keychain refs into fresh bound v2 accounts
+        // under the cross-handle exclusive vault lock before returning the workspace.
+        if let secretVault, secretVault.needsPersistenceMigration(in: loaded) {
+            return try migrateLoadedWorkspaceIfNeeded(using: secretVault)
         }
         return loaded
     }
@@ -88,84 +89,132 @@ public actor NexusClientDatabase {
     }
 
     internal func saveWorkspaceReturningPersisted(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        let previousAccounts: Set<String>
-        if let secretVault {
-            previousAccounts = try readCommittedSecretAccounts(using: secretVault)
-        } else {
-            previousAccounts = []
-        }
-        let staged: (document: WorkspaceDocument, stagedAccounts: [String], referencedAccounts: Set<String>)
-        if let secretVault {
-            staged = try secretVault.stageSecrets(in: doc)
-        } else {
-            staged = (doc, [], [])
-        }
-        do {
+        guard let secretVault else {
             try withTransaction { db in
-                try SQLiteCore.writeWorkspaceLocked(
-                    db,
-                    doc: staged.document,
-                    requireVaulted: secretVault != nil,
-                    secretVault: secretVault
-                )
+                try SQLiteCore.writeWorkspaceLocked(db, doc: doc, requireVaulted: false, secretVault: nil)
             }
-        } catch {
-            secretVault?.deleteAccounts(staged.stagedAccounts)
-            throw error
+            return doc
         }
-        if let secretVault {
-            let retired = previousAccounts.subtracting(staged.referencedAccounts)
-            secretVault.deleteAccounts(retired)
+        return try NexusDatabaseVaultLock.withExclusiveLock(forDatabaseURL: dbURL) {
+            var stagedAccounts: [String] = []
+            var retiredAfterCommit: Set<String> = []
+            let committed: WorkspaceDocument
+            do {
+                committed = try withTransaction { db in
+                    let existing = try SQLiteCore.loadWorkspaceLocked(db)
+                    let previousAccounts = existing.map { secretVault.referencedAccounts(in: $0) } ?? []
+                    let staged = try secretVault.stageSecrets(in: doc)
+                    stagedAccounts = staged.stagedAccounts
+                    try SQLiteCore.writeWorkspaceLocked(
+                        db,
+                        doc: staged.document,
+                        requireVaulted: true,
+                        secretVault: secretVault
+                    )
+                    retiredAfterCommit = previousAccounts.subtracting(staged.referencedAccounts)
+                    return staged.document
+                }
+            } catch {
+                secretVault.deleteAccounts(stagedAccounts)
+                throw error
+            }
+            secretVault.deleteAccounts(retiredAfterCommit)
+            return committed
         }
-        return staged.document
     }
 
     /// Atomically persists `doc` only when the workspace tables are still empty.
-    /// Checks emptiness BEFORE staging Keychain accounts so an existing workspace is never disturbed.
+    /// Checks emptiness under the vault lock BEFORE staging Keychain accounts so an existing
+    /// workspace is never disturbed.
     public func saveWorkspaceIfEmpty(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        if let existing = try loadWorkspace() {
-            return existing
-        }
-        let staged: (document: WorkspaceDocument, stagedAccounts: [String], referencedAccounts: Set<String>)
-        if let secretVault {
-            staged = try secretVault.stageSecrets(in: doc)
-        } else {
-            staged = (doc, [], [])
-        }
-        let result: (document: WorkspaceDocument, wrote: Bool)
-        do {
-            result = try withTransaction { db in
+        guard let secretVault else {
+            return try withTransaction { db in
                 if let existing = try SQLiteCore.loadWorkspaceLocked(db) {
-                    return (existing, false)
+                    return existing
                 }
-                try SQLiteCore.writeWorkspaceLocked(
-                    db,
-                    doc: staged.document,
-                    requireVaulted: secretVault != nil,
-                    secretVault: secretVault
-                )
-                return (staged.document, true)
-            }
-        } catch {
-            secretVault?.deleteAccounts(staged.stagedAccounts)
-            throw error
-        }
-        if !result.wrote {
-            secretVault?.deleteAccounts(staged.stagedAccounts)
-            if let secretVault, secretVault.hasPlaintextSecrets(in: result.document) {
-                return try saveWorkspaceReturningPersisted(result.document)
+                try SQLiteCore.writeWorkspaceLocked(db, doc: doc, requireVaulted: false, secretVault: nil)
+                return doc
             }
         }
-        return result.document
+        return try NexusDatabaseVaultLock.withExclusiveLock(forDatabaseURL: dbURL) {
+            var stagedAccounts: [String] = []
+            var retiredAfterCommit: Set<String> = []
+            let committed: WorkspaceDocument
+            do {
+                committed = try withTransaction { db in
+                    if let existing = try SQLiteCore.loadWorkspaceLocked(db) {
+                        guard secretVault.needsPersistenceMigration(in: existing) else {
+                            return existing
+                        }
+                        let previousAccounts = secretVault.referencedAccounts(in: existing)
+                        let migrated = try secretVault.migrateTrustedSQLiteDocument(existing)
+                        stagedAccounts = migrated.stagedAccounts
+                        try SQLiteCore.writeWorkspaceLocked(
+                            db,
+                            doc: migrated.document,
+                            requireVaulted: true,
+                            secretVault: secretVault
+                        )
+                        retiredAfterCommit = previousAccounts
+                            .subtracting(migrated.referencedAccounts)
+                            .union(migrated.retiredLegacyAccounts)
+                        return migrated.document
+                    }
+                    let staged = try secretVault.stageSecrets(in: doc)
+                    stagedAccounts = staged.stagedAccounts
+                    try SQLiteCore.writeWorkspaceLocked(
+                        db,
+                        doc: staged.document,
+                        requireVaulted: true,
+                        secretVault: secretVault
+                    )
+                    return staged.document
+                }
+            } catch {
+                secretVault.deleteAccounts(stagedAccounts)
+                throw error
+            }
+            secretVault.deleteAccounts(retiredAfterCommit)
+            return committed
+        }
     }
 
-    private func readCommittedSecretAccounts(using vault: WorkspaceSecretVault) throws -> Set<String> {
-        guard let existing = try withReadTransaction({ db in
-            try SQLiteCore.loadWorkspaceLocked(db)
-        }) else {
-            return []
+    private func migrateLoadedWorkspaceIfNeeded(
+        using secretVault: WorkspaceSecretVault
+    ) throws -> WorkspaceDocument? {
+        try NexusDatabaseVaultLock.withExclusiveLock(forDatabaseURL: dbURL) {
+            var stagedAccounts: [String] = []
+            var retiredAfterCommit: Set<String> = []
+            let committed: WorkspaceDocument?
+            do {
+                committed = try withTransaction { db in
+                    guard let current = try SQLiteCore.loadWorkspaceLocked(db) else {
+                        return nil
+                    }
+                    guard secretVault.needsPersistenceMigration(in: current) else {
+                        return current
+                    }
+                    let previousAccounts = secretVault.referencedAccounts(in: current)
+                    let migrated = try secretVault.migrateTrustedSQLiteDocument(current)
+                    stagedAccounts = migrated.stagedAccounts
+                    try SQLiteCore.writeWorkspaceLocked(
+                        db,
+                        doc: migrated.document,
+                        requireVaulted: true,
+                        secretVault: secretVault
+                    )
+                    retiredAfterCommit = previousAccounts
+                        .subtracting(migrated.referencedAccounts)
+                        .union(migrated.retiredLegacyAccounts)
+                    return migrated.document
+                }
+            } catch {
+                secretVault.deleteAccounts(stagedAccounts)
+                throw error
+            }
+            secretVault.deleteAccounts(retiredAfterCommit)
+            return committed
         }
-        return vault.referencedAccounts(in: existing)
     }
 
     /// Fast index-only list from `outbounds` without reading `outbound_payloads`.
@@ -237,18 +286,35 @@ public actor NexusClientDatabase {
     }
 
     public func deleteOutbound(id: String) throws {
-        let retiredAccounts: Set<String>
-        if let secretVault, let existing = try loadOutboundPayload(id: id) {
-            retiredAccounts = secretVault.referencedAccounts(in: existing)
-        } else {
-            retiredAccounts = []
+        try NexusDatabaseVaultLock.withExclusiveLock(forDatabaseURL: dbURL) {
+            let retiredAccounts: Set<String> = try withTransaction { db in
+                var toRetire: Set<String> = []
+                if let secretVault {
+                    let selStmt = try SQLiteCore.prepare(
+                        db,
+                        sql: "SELECT payload_json FROM outbound_payloads WHERE outbound_id = ?;"
+                    )
+                    defer { sqlite3_finalize(selStmt) }
+                    try SQLiteCore.bindText(selStmt, index: 1, value: id)
+                    let rc = sqlite3_step(selStmt)
+                    if rc == SQLITE_ROW {
+                        let existing = try SQLiteCore.decodeJSON(
+                            WorkspaceOutbound.self,
+                            from: SQLiteCore.columnText(selStmt, index: 0)
+                        )
+                        toRetire = secretVault.referencedAccounts(in: existing)
+                    } else if rc != SQLITE_DONE {
+                        throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+                    }
+                }
+                let delStmt = try SQLiteCore.prepare(db, sql: "DELETE FROM outbounds WHERE id = ?;")
+                defer { sqlite3_finalize(delStmt) }
+                try SQLiteCore.bindText(delStmt, index: 1, value: id)
+                try SQLiteCore.stepDone(db, stmt: delStmt)
+                return toRetire
+            }
+            secretVault?.deleteAccounts(retiredAccounts)
         }
-        let db = try ensureOpen()
-        let stmt = try SQLiteCore.prepare(db, sql: "DELETE FROM outbounds WHERE id = ?;")
-        defer { sqlite3_finalize(stmt) }
-        try SQLiteCore.bindText(stmt, index: 1, value: id)
-        try SQLiteCore.stepDone(db, stmt: stmt)
-        secretVault?.deleteAccounts(retiredAccounts)
     }
 
     internal func ensureOpen() throws -> OpaquePointer {

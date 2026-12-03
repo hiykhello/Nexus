@@ -144,6 +144,7 @@ final class NexusAppModel {
     var rawSelectionReplayTask: Task<Void, Never>?
     var rawSelectionReplayGeneration: UInt64 = 0
     var lastRestoredRawConfigId: String?
+    var pendingBackupRestore: WorkspaceBackupRestoreResult?
     var pendingCredentialReentryProfiles: [String] = []
 
     init(embeddedCoreHooks: EmbeddedCoreHooks? = nil) {

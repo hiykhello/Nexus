@@ -5,52 +5,6 @@ import Foundation
 public enum OvpnImportParser {
     public static let maxInputBytes = 512 * 1024
 
-    /// Streams a user-selected `.ovpn` file with a hard byte cap BEFORE buffering into memory,
-    /// checking task cancellation between streamed read chunks.
-    public static func readBoundedFile(
-        at url: URL,
-        maxBytes: Int = OvpnImportParser.maxInputBytes
-    ) throws -> String {
-        try Task.checkCancellation()
-        let limit = max(1, maxBytes)
-        #if os(macOS) || os(iOS)
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        #endif
-
-        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-           let reportedSize = values.fileSize,
-           reportedSize > limit {
-            throw OvpnImportError.inputTooLarge(reportedSize)
-        }
-
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(min(limit, 64 * 1024))
-        let chunkSize = 16 * 1024
-        while true {
-            try Task.checkCancellation()
-            let remaining = limit - buffer.count
-            let toRead = min(chunkSize, remaining + 1)
-            let chunk = try handle.read(upToCount: toRead) ?? Data()
-            if chunk.isEmpty { break }
-            if buffer.count + chunk.count > limit {
-                throw OvpnImportError.inputTooLarge(buffer.count + chunk.count)
-            }
-            buffer.append(chunk)
-        }
-        try Task.checkCancellation()
-        guard !buffer.isEmpty else {
-            throw OvpnImportError.emptyInput
-        }
-        guard let text = String(data: buffer, encoding: .utf8) else {
-            throw OvpnImportError.invalidUTF8
-        }
-        return text
-    }
-
     public static func parse(
         _ rawText: String,
         suggestedName: String? = nil,
@@ -89,6 +43,7 @@ public enum OvpnImportParser {
         var requiresInlineTlsCrypt = false
         var requiresInlineTlsCryptV2 = false
         var requiresInlineAuthUserPass = false
+        var requiresInlinePeerFingerprint = false
         var authUserPassDeclared = false
         var declaredWrapMode = ""
         var inlineBlocks: [String: String] = [:]
@@ -99,6 +54,18 @@ public enum OvpnImportParser {
                 throw OvpnImportError.conflictingTlsWrapMode
             }
             declaredWrapMode = mode
+        }
+
+        func appendValidatedPin(_ rawPin: String) throws {
+            guard let normalized = OvpnImportHelpers.normalizeSha256Pin(rawPin) else {
+                throw OvpnImportError.invalidDirective(directive: "peer-fingerprint", detail: "无效的 SHA-256 指纹：\(rawPin)")
+            }
+            if !peerFingerprints.contains(normalized) {
+                guard peerFingerprints.count < OvpnImportHelpers.maxPeerFingerprints else {
+                    throw OvpnImportError.invalidDirective(directive: "peer-fingerprint", detail: "证书指纹不能超过 16 个")
+                }
+                peerFingerprints.append(normalized)
+            }
         }
 
         let lines = rawText
@@ -130,12 +97,14 @@ public enum OvpnImportParser {
                 guard closed else { throw OvpnImportError.unclosedInlineBlock(tag) }
                 let trimmedBody = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if tag == "peer-fingerprint" {
+                    var foundPin = false
                     for rawFp in bodyLines {
                         let fp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines)
                         if fp.isEmpty || fp.hasPrefix("#") || fp.hasPrefix(";") { continue }
-                        let hex = fp.replacingOccurrences(of: ":", with: "").lowercased()
-                        if hex.count == 64 { peerFingerprints.append(hex) }
+                        try appendValidatedPin(fp)
+                        foundPin = true
                     }
+                    guard foundPin else { throw OvpnImportError.missingInlineBlock("peer-fingerprint") }
                     continue
                 }
                 if ["ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "auth-user-pass"].contains(tag) {
@@ -283,9 +252,20 @@ public enum OvpnImportParser {
             case "verify-x509-name":
                 verifyX509Name = try OvpnImportHelpers.validateVerifyX509Name(tokens: tokens, line: line)
             case "peer-fingerprint":
-                if tokens.count >= 2 {
-                    let hex = tokens[1].replacingOccurrences(of: ":", with: "").lowercased()
-                    if hex.count == 64 { peerFingerprints.append(hex) }
+                guard tokens.count == 2 else {
+                    throw OvpnImportError.invalidDirective(
+                        directive: "peer-fingerprint",
+                        detail: tokens.count < 2 ? "缺少 SHA-256 证书指纹" : "参数过多"
+                    )
+                }
+                let arg = tokens[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !arg.isEmpty else {
+                    throw OvpnImportError.invalidDirective(directive: "peer-fingerprint", detail: "证书指纹不能为空")
+                }
+                if arg.lowercased() == "[inline]" {
+                    requiresInlinePeerFingerprint = true
+                } else {
+                    try appendValidatedPin(arg)
                 }
             case "ca":
                 let arg = tokens.count >= 2 ? tokens[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
@@ -377,6 +357,9 @@ public enum OvpnImportParser {
         }
         if requiresInlineTlsCryptV2 && (inlineBlocks["tls-crypt-v2"] ?? "").isEmpty {
             throw OvpnImportError.missingInlineBlock("tls-crypt-v2")
+        }
+        if requiresInlinePeerFingerprint && peerFingerprints.isEmpty {
+            throw OvpnImportError.missingInlineBlock("peer-fingerprint")
         }
 
         var username = ""

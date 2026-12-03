@@ -39,44 +39,70 @@ extension NexusAppModel {
         secretVault: WorkspaceSecretVault,
         embeddedHooks: EmbeddedCoreHooks?
     ) -> WorkspaceComposerBridge {
+        #if os(iOS)
+        let hooks = embeddedHooks ?? EmbeddedCoreHooks.embeddedCAPI()
+        #else
         let hooks = embeddedHooks ?? EmbeddedCoreHooks.cliBacked(coreBinaryPath: paths.coreBinaryPath)
+        #endif
         return WorkspaceComposerBridge(hooks: hooks, secretVault: secretVault)
+    }
+
+    var activePublishTarget: ApplePublishTarget {
+        AppleStoragePaths.resolvePublishTarget(
+            paths: resolvedPaths,
+            daemonState: daemonState,
+            tunElevationMode: tunElevationMode,
+            backend: backend
+        )
     }
 
     /// Composes the active workspace through `WorkspaceComposerBridge` (resolving Keychain refs
     /// strictly in memory and throwing before invoking Core if any ref is missing/untrusted) and
-    /// atomically publishes the generated KDL to `resolvedPaths.runtimeConfigURL`.
+    /// atomically publishes the generated KDL to the live runtime handoff target (`0600`).
     @discardableResult
-    func composeAndPublishActiveWorkspace() async throws -> WorkspaceComposeResult {
+    func composeAndPublishActiveWorkspace() async throws -> (result: WorkspaceComposeResult, target: ApplePublishTarget) {
+        let target = activePublishTarget
         var effectiveHost = hostConfig
         effectiveHost.applyResolvedPaths(resolvedPaths)
-        return try await composerBridge.composeAndPublish(
+        let result = try await composerBridge.composeAndPublish(
             workspace: workspace,
             host: effectiveHost,
-            secretsDir: resolvedPaths.secretsDir.path,
-            outputConfigURL: resolvedPaths.runtimeConfigURL
+            secretsDir: target.secretsDir.path,
+            outputConfigURL: target.configURL
         )
+        return (result, target)
     }
 
     var canComposeLocally: Bool {
-        if embeddedCoreHooks != nil { return true }
-        #if os(macOS)
+        if let hooks = embeddedCoreHooks {
+            return hooks.composeWorkspace != nil
+        }
+        #if os(iOS)
+        return EmbeddedCoreHooks.isEmbeddedCAPIAvailable()
+        #elseif os(macOS)
         if let bin = resolvedPaths.coreBinaryPath, !bin.isEmpty {
             return FileManager.default.isExecutableFile(atPath: bin)
         }
-        #endif
         return false
+        #else
+        return false
+        #endif
     }
 
     /// Publishes composed runtime KDL via `WorkspaceComposerBridge` and triggers daemon reload when running.
+    /// Secret GC is deferred until confirmed publish (offline) or confirmed live reload (online).
     func applyWorkspaceAfterMutation(successStatus: String? = nil) async {
         if isRunning {
-            await reloadConfig()
+            _ = await reloadConfig()
             return
         }
         guard canComposeLocally else { return }
         do {
-            _ = try await composeAndPublishActiveWorkspace()
+            let published = try await composeAndPublishActiveWorkspace()
+            _ = await composerBridge.commitAppliedSecretGeneration(
+                secretsDir: published.target.secretsDir.path,
+                appliedSecretFiles: published.result.secretFiles
+            )
             actionErrorMessage = nil
             if let successStatus { statusSummary = successStatus }
         } catch {

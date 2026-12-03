@@ -237,7 +237,8 @@ final class AuditFixesPassC2ExtendedTests: XCTestCase {
         let vault = WorkspaceSecretVault(backing: backing, workspaceID: "ws_parity")
         let db = NexusClientDatabase(rootDirectory: dir, secretVault: vault)
         try await db.saveWorkspace(doc)
-        let loaded = try XCTUnwrap(try await db.loadWorkspace())
+        let loadedOpt = try await db.loadWorkspace()
+        let loaded = try XCTUnwrap(loadedOpt)
         XCTAssertEqual(loaded.httpClients, httpClients)
         XCTAssertEqual(loaded.defaultHttpClient, "ruleset-direct")
         XCTAssertEqual(try vault.resolveSecrets(in: loaded), doc)
@@ -272,7 +273,8 @@ final class AuditFixesPassC2ExtendedTests: XCTestCase {
             )
         )
         try await db.saveWorkspace(WorkspaceDocument(outbounds: [localOb]))
-        let existing = try XCTUnwrap(try await db.loadWorkspace())
+        let existingOpt = try await db.loadWorkspace()
+        let existing = try XCTUnwrap(existingOpt)
 
         // Redacted backup from same device preserves verified local Keychain refs without re-entry prompt.
         let redacted = WorkspaceSecretVault.redactSensitiveSecrets(in: existing)

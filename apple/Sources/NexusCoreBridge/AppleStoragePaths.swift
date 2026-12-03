@@ -88,6 +88,18 @@ public struct AppleStorageUsageBreakdown: Sendable, Equatable {
     }
 }
 
+public struct ApplePublishTarget: Sendable, Equatable {
+    public let configURL: URL
+    public let secretsDir: URL
+    public let usesServiceHandoff: Bool
+
+    public init(configURL: URL, secretsDir: URL, usesServiceHandoff: Bool) {
+        self.configURL = configURL
+        self.secretsDir = secretsDir
+        self.usesServiceHandoff = usesServiceHandoff
+    }
+}
+
 public struct AppleResolvedPaths: Sendable, Equatable {
     public let platform: AppleHostPlatform
     public let isSandboxed: Bool
@@ -135,8 +147,52 @@ public enum AppleStoragePaths {
     public static let appGroupIdentifier = "group.org.nexus.apple"
     public static let macOSDesktopFolderName = "NexusDesktop"
     public static let macOSPrivilegedBinaryPath = "/Library/Application Support/NexusDesktop/bin/nexus"
+    public static let macOSDaemonDataDirectory = "/Library/Application Support/NexusDesktop"
+    public static let macOSDaemonRuntimeConfigPath = "/Library/Application Support/NexusDesktop/runtime/config.kdl"
+    public static let macOSDaemonSecretsDirectory = "/Library/Application Support/NexusDesktop/secrets"
+    public static let macOSLaunchDaemonPlistPath = "/Library/LaunchDaemons/\(PrivilegedDaemonController.defaultPlistName)"
     public static let macOSControlSocketPath = "/var/run/nexus-desktop/c.sock"
     public static let bootstrapFileName = "paths.json"
+
+    /// Resolves the live runtime config & secrets handoff target aligned with `org.nexus.apple.daemon.plist`
+    /// on macOS (service-owned handoff when LaunchDaemon is active/provisioned) and App Group container on iOS.
+    public static func resolvePublishTarget(
+        paths: AppleResolvedPaths,
+        daemonState: DaemonRegistrationState = .notRegistered,
+        tunElevationMode: TunElevationMode = .persistentDaemon,
+        backend: AppleTunnelBackend = .launchDaemonUtun,
+        fileManager: FileManager = .default,
+        launchDaemonPlistExists: Bool? = nil,
+        serviceHandoffDirWritable: Bool? = nil
+    ) -> ApplePublishTarget {
+        guard paths.platform == .desktopMacOS, backend == .launchDaemonUtun else {
+            return ApplePublishTarget(
+                configURL: paths.runtimeConfigURL,
+                secretsDir: paths.secretsDir,
+                usesServiceHandoff: false
+            )
+        }
+        let serviceConfigURL = URL(fileURLWithPath: macOSDaemonRuntimeConfigPath)
+        let serviceSecretsURL = URL(fileURLWithPath: macOSDaemonSecretsDirectory, isDirectory: true)
+        let plistInstalled = launchDaemonPlistExists ?? fileManager.fileExists(atPath: macOSLaunchDaemonPlistPath)
+        let handoffWritable = serviceHandoffDirWritable
+            ?? fileManager.isWritableFile(atPath: serviceConfigURL.deletingLastPathComponent().path)
+        let useService = daemonState == .enabled
+            || plistInstalled
+            || (tunElevationMode == .persistentDaemon && (daemonState.isRegisteredOrPending || handoffWritable))
+        if useService {
+            return ApplePublishTarget(
+                configURL: serviceConfigURL,
+                secretsDir: serviceSecretsURL,
+                usesServiceHandoff: true
+            )
+        }
+        return ApplePublishTarget(
+            configURL: paths.runtimeConfigURL,
+            secretsDir: paths.secretsDir,
+            usesServiceHandoff: false
+        )
+    }
 
     public static func isProcessSandboxed(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         #if os(iOS)

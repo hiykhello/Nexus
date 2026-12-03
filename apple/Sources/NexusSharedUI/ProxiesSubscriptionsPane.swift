@@ -145,7 +145,10 @@ public struct ProxiesSubscriptionsPane: View {
                 .buttonStyle(.borderless)
             }
             if !sub.url.isEmpty {
-                Text(sub.url)
+                let displayURL = WorkspaceSecretVault.hasAnyKeychainScheme(sub.url)
+                    ? "已加密保存至钥匙串（含凭据链接）"
+                    : sub.url
+                Text(displayURL)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

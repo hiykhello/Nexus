@@ -119,7 +119,8 @@ final class NexusClientDatabaseTests: XCTestCase {
         )
 
         try await db.saveWorkspace(doc)
-        let loaded = try XCTUnwrap(try await db.loadWorkspace())
+        let loadedOpt = try await db.loadWorkspace()
+        let loaded = try XCTUnwrap(loadedOpt)
         XCTAssertEqual(try vault.resolveSecrets(in: loaded), doc)
 
         // Vertical split: fast index-only outbound summaries without touching outbound_payloads.
@@ -134,7 +135,8 @@ final class NexusClientDatabaseTests: XCTestCase {
         let subSummaries = try await db.listOutboundSummaries(subscriptionId: "sub_jp")
         XCTAssertEqual(subSummaries.map(\.id), ["ob_jp_1"])
 
-        let payloadBefore = try XCTUnwrap(try await db.loadOutboundPayload(id: "ob_jp_1"))
+        let payloadBeforeOpt = try await db.loadOutboundPayload(id: "ob_jp_1")
+        let payloadBefore = try XCTUnwrap(payloadBeforeOpt)
         XCTAssertEqual(try vault.resolveSecrets(in: payloadBefore), obVless)
 
         // Group hot-selection update without rewriting full workspace confirms row update (and returns false if absent).

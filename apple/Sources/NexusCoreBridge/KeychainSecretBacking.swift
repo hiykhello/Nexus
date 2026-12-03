@@ -89,6 +89,7 @@ public final class InMemorySecretBacking: WorkspaceSecretBacking, @unchecked Sen
 internal enum WorkspaceSecretOwnerKind: String, Sendable, Equatable {
     case outbound = "ob"
     case subscription = "sub"
+    case rawConfig = "raw"
 }
 
 internal struct ParsedBoundKeychainRef: Sendable, Equatable {
@@ -98,4 +99,31 @@ internal struct ParsedBoundKeychainRef: Sendable, Equatable {
     let ownerID: String
     let field: String
     let nonce: String
+}
+
+internal extension WorkspaceSecretVault {
+    static func hexEncode(_ text: String) -> String {
+        Data(text.utf8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func hexDecode(_ hex: String) -> String? {
+        let bytes = Array(hex.utf8)
+        guard bytes.count % 2 == 0 else { return nil }
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count / 2)
+        var i = 0
+        while i < bytes.count {
+            guard let hi = hexNibble(bytes[i]), let lo = hexNibble(bytes[i + 1]) else { return nil }
+            out.append((hi << 4) | lo)
+            i += 2
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    private static func hexNibble(_ b: UInt8) -> UInt8? {
+        if (0x30...0x39).contains(b) { return b - 0x30 }
+        if (0x61...0x66).contains(b) { return b - 0x61 + 10 }
+        if (0x41...0x46).contains(b) { return b - 0x41 + 10 }
+        return nil
+    }
 }

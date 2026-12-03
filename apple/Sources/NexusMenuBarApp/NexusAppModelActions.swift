@@ -195,26 +195,38 @@ extension NexusAppModel {
         }
     }
 
-    func reloadConfig() async {
+    @discardableResult
+    func reloadConfig() async -> ReloadApplyOutcome {
+        let published: (result: WorkspaceComposeResult, target: ApplePublishTarget)
         do {
-            _ = try await composeAndPublishActiveWorkspace()
+            published = try await composeAndPublishActiveWorkspace()
         } catch {
             actionErrorMessage = "重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-            return
+            return .failed
         }
+        let reloadResult: ReloadOperationResult
         do {
-            let result = try await httpControl.reloadDetailed()
-            actionErrorMessage = nil
-            applyReloadResult(result)
+            reloadResult = try await httpControl.reloadDetailed()
         } catch {
             do {
                 let raw = try await session.reload()
-                actionErrorMessage = nil
-                applyReloadResult(ReloadOperationResult.parseWire(raw))
+                reloadResult = ReloadOperationResult.parseWire(raw)
             } catch {
                 actionErrorMessage = "重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                return .failed
             }
         }
+        actionErrorMessage = nil
+        applyReloadResult(reloadResult)
+        if reloadResult.restartRequired {
+            return .restartRequired
+        }
+        // Defer orphan secret GC strictly until confirmed live apply (retaining previous generation).
+        _ = await composerBridge.commitAppliedSecretGeneration(
+            secretsDir: published.target.secretsDir.path,
+            appliedSecretFiles: published.result.secretFiles
+        )
+        return .appliedLive
     }
 
     func applyLogLevel(_ level: String, domain: String = "global") async {

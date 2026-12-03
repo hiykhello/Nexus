@@ -218,7 +218,7 @@ internal enum SQLiteCore {
         requireVaulted: Bool = false,
         secretVault: WorkspaceSecretVault? = nil
     ) throws {
-        if requireVaulted, let secretVault, secretVault.hasPlaintextSecrets(in: doc) {
+        if requireVaulted, let secretVault, secretVault.needsPersistenceMigration(in: doc) {
             throw WorkspaceSecretError.keychainStoreFailed(account: "unvaulted-plaintext")
         }
 

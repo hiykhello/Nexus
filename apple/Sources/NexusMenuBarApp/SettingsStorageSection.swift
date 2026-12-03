@@ -19,6 +19,7 @@ struct SettingsStorageSection: View {
     @State private var showImportBackupSheet: Bool = false
     @State private var backupJSONInput: String = ""
     @State private var showBackupCopied: Bool = false
+    @State private var reentryDraftValues: [String: String] = [:]
 
     var body: some View {
         Section("存储与数据") {
@@ -30,6 +31,19 @@ struct SettingsStorageSection: View {
             }
             #endif
             storageActionButtons
+                .sheet(
+                    isPresented: Binding(
+                        get: { model.pendingBackupRestore != nil },
+                        set: { presented in
+                            if !presented {
+                                reentryDraftValues = [:]
+                                model.cancelPendingBackupRestore()
+                            }
+                        }
+                    )
+                ) {
+                    credentialReentrySheet
+                }
             HStack {
                 LabeledContent("应用内存", value: String(format: "%.1f MiB", model.residentMemoryMiB))
                     .font(.caption.monospacedDigit())
@@ -57,9 +71,9 @@ struct SettingsStorageSection: View {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("导入") {
                             let payload = backupJSONInput
+                            showImportBackupSheet = false
                             Task {
                                 await model.importWorkspaceBackupJSON(payload)
-                                showImportBackupSheet = false
                             }
                         }
                         .disabled(backupJSONInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -70,6 +84,62 @@ struct SettingsStorageSection: View {
             .frame(minWidth: 460, minHeight: 300)
             #endif
         }
+    }
+
+    private var credentialReentrySheet: some View {
+        let pendingFields = model.pendingBackupRestore?.unresolvedRedactedFields ?? []
+        return NavigationStack {
+            Form {
+                Section("补全脱敏凭据后才会替换当前工作区") {
+                    ForEach(pendingFields) { rec in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(rec.displayName) · \(rec.field)")
+                                .font(.caption.weight(.semibold))
+                            let binding = Binding<String>(
+                                get: { reentryDraftValues[rec.id] ?? "" },
+                                set: { reentryDraftValues[rec.id] = $0 }
+                            )
+                            if rec.field == "custom_kdl" || rec.field == "kdl" {
+                                TextEditor(text: binding)
+                                    .font(.caption.monospaced())
+                                    .frame(minHeight: 80)
+                            } else if rec.field == "url" || rec.field.hasPrefix("more_urls.") {
+                                TextField("输入完整订阅链接", text: binding)
+                                    .font(.caption.monospaced())
+                            } else {
+                                SecureField("输入凭据值", text: binding)
+                                    .font(.caption.monospaced())
+                            }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("补全恢复凭据")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") {
+                        reentryDraftValues = [:]
+                        model.cancelPendingBackupRestore()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成恢复") {
+                        let submitted = reentryDraftValues
+                        Task {
+                            await model.completePendingBackupRestore(reenteredValues: submitted)
+                            if model.pendingBackupRestore == nil {
+                                reentryDraftValues = [:]
+                            }
+                        }
+                    }
+                    .disabled(pendingFields.contains { (reentryDraftValues[$0.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 340)
+        #endif
     }
 
     @ViewBuilder

@@ -8,6 +8,9 @@ public actor WorkspaceComposerBridge {
 
     private let hooks: EmbeddedCoreHooks
     private let secretVault: WorkspaceSecretVault
+    private var activeSecretFilesByDir: [String: [String]] = [:]
+    private var previousSecretFilesByDir: [String: [String]] = [:]
+    private var preExistingSecretFilesByDir: [String: [String]] = [:]
 
     public init(hooks: EmbeddedCoreHooks, secretVault: WorkspaceSecretVault = .live()) {
         self.hooks = hooks
@@ -20,17 +23,19 @@ public actor WorkspaceComposerBridge {
         secretsDir: String,
         activeProfileID: String = ""
     ) throws -> WorkspaceComposeResult {
+        snapshotPreExistingSecretsIfNeeded(secretsDir: secretsDir)
         if let rawConfig = workspace.activeRawConfig {
-            let dnsOnlyWorkspace = rawConfig.overrideDns
+            let resolvedRaw = try secretVault.resolveSecrets(in: rawConfig)
+            let dnsOnlyWorkspace = resolvedRaw.overrideDns
                 ? WorkspaceSecretVault.redactSensitiveSecrets(in: workspace)
                 : nil
             return try composeRawKdlOverride(
-                rawKdl: rawConfig.kdl,
+                rawKdl: resolvedRaw.kdl,
                 host: host,
                 secretsDir: secretsDir,
                 workspace: dnsOnlyWorkspace,
-                untrusted: rawConfig.untrusted,
-                overrideDns: rawConfig.overrideDns
+                untrusted: resolvedRaw.untrusted,
+                overrideDns: resolvedRaw.overrideDns
             )
         }
         guard let hook = hooks.composeWorkspace else {
@@ -52,6 +57,8 @@ public actor WorkspaceComposerBridge {
 
     /// Composes `workspace` + `host` through vault-aware resolution and atomically publishes
     /// the generated KDL to `outputConfigURL` (`0600`) BEFORE daemon reload is requested.
+    /// Does NOT garbage-collect secret files here; callers MUST invoke `commitAppliedSecretGeneration`
+    /// only AFTER live reload / apply succeeds so active-generation secrets are never deleted early.
     @discardableResult
     public func composeAndPublish(
         workspace: WorkspaceDocument,
@@ -74,6 +81,75 @@ public actor WorkspaceComposerBridge {
         }
         try WorkspaceStore.atomicWrite0600(data: Data(result.kdl.utf8), to: outputConfigURL)
         return result
+    }
+
+    /// Confirms `appliedSecretFiles` as the active generation for `secretsDir` AFTER publication
+    /// and live reload succeed, retaining the immediately preceding generation's secret files and
+    /// pruning only older unreferenced `.secret`/`.pem`/`.ech` files.
+    @discardableResult
+    public func commitAppliedSecretGeneration(
+        secretsDir: String,
+        appliedSecretFiles: [String],
+        previousSecretFiles: [String]? = nil
+    ) -> [URL] {
+        let trimmed = secretsDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let dirURL = URL(fileURLWithPath: trimmed, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let key = dirURL.path
+        let retainedPrevious = previousSecretFiles
+            ?? activeSecretFilesByDir[key]
+            ?? preExistingSecretFilesByDir[key]
+            ?? []
+        let deleted = WorkspaceSubscriptionHelpers.gcOrphanSecretFiles(
+            in: dirURL,
+            activeSecretFiles: appliedSecretFiles,
+            previousGenerationSecretFiles: retainedPrevious,
+            composeOk: true
+        )
+        previousSecretFilesByDir[key] = retainedPrevious
+        activeSecretFilesByDir[key] = appliedSecretFiles
+        preExistingSecretFilesByDir.removeValue(forKey: key)
+        return deleted
+    }
+
+    public func trackedSecretGeneration(
+        forSecretsDir secretsDir: String
+    ) -> (active: [String], previous: [String]) {
+        let key = URL(fileURLWithPath: secretsDir, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+            .path
+        return (activeSecretFilesByDir[key] ?? [], previousSecretFilesByDir[key] ?? [])
+    }
+
+    private func snapshotPreExistingSecretsIfNeeded(secretsDir: String) {
+        let trimmed = secretsDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let dirURL = URL(fileURLWithPath: trimmed, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let key = dirURL.path
+        guard activeSecretFilesByDir[key] == nil, preExistingSecretFilesByDir[key] == nil else { return }
+        let managedExts: Set<String> = ["secret", "pem", "ech"]
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsSubdirectoryDescendants]
+        ) else {
+            preExistingSecretFilesByDir[key] = []
+            return
+        }
+        var existing: [String] = []
+        for url in entries where managedExts.contains(url.pathExtension.lowercased()) {
+            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  vals.isRegularFile == true,
+                  vals.isSymbolicLink != true
+            else { continue }
+            existing.append(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+        preExistingSecretFilesByDir[key] = existing
     }
 
     /// Invokes Core's canonical parser & 5-tier matcher via `nexus_core_workspace_refresh_subscription`.
@@ -106,6 +182,10 @@ public actor WorkspaceComposerBridge {
         untrusted: Bool = false,
         overrideDns: Bool = false
     ) throws -> WorkspaceComposeResult {
+        if WorkspaceSecretVault.hasAnyKeychainScheme(rawKdl) {
+            throw WorkspaceSecretError.untrustedKeychainReference(field: "raw_kdl")
+        }
+        snapshotPreExistingSecretsIfNeeded(secretsDir: secretsDir)
         guard let hook = hooks.composeRawKdlOverride else {
             throw WorkspaceBridgeError.hookUnavailable("composeRawKdlOverride")
         }

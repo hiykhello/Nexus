@@ -24,9 +24,10 @@ private final class LockedPipeDataBox: @unchecked Sendable {
 
 public extension EmbeddedCoreHooks {
     /// Production macOS CLI-backed `EmbeddedCoreHooks` invoking the bundled/configured `nexus`
-    /// binary for `workspace compose` (`--json-result`, `--gc-secrets`) using ephemeral `0700`/`0600`
-    /// private staging files that are unconditionally deleted in `defer`.
-    /// On iOS/non-macOS platforms, supply statically linked embedded C-ABI hooks instead.
+    /// binary for `workspace compose` (`--json-result`) using ephemeral `0700`/`0600` private
+    /// staging files unconditionally deleted in `defer`. Secret GC is intentionally deferred until
+    /// confirmed config publication/reload via `WorkspaceComposerBridge.commitAppliedSecretGeneration`.
+    /// On iOS/non-macOS platforms, use `EmbeddedCoreHooks.embeddedCAPI()` instead.
     static func cliBacked(coreBinaryPath: String?) -> EmbeddedCoreHooks {
         #if os(macOS)
         let binaryPath = (coreBinaryPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +62,6 @@ public extension EmbeddedCoreHooks {
                         "--workspace", wsURL.path,
                         "--host", hostURL.path,
                         "--secrets-dir", secretsDir,
-                        "--gc-secrets",
                         "--json-result",
                     ]
                     if !activeProfileID.isEmpty {

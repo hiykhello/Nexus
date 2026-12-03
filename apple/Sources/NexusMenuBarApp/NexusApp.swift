@@ -58,7 +58,7 @@ struct NexusMenuBarApp: App {
 @MainActor
 @main
 struct NexusMobileApp: App {
-    @State private var model = NexusAppModel()
+    @State private var model = NexusAppModel(embeddedCoreHooks: .embeddedCAPI())
 
     var body: some Scene {
         WindowGroup {

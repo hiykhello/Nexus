@@ -295,7 +295,8 @@ final class AuditFixesPassC2Tests: XCTestCase {
         try await legacyDB.saveWorkspace(WorkspaceDocument(outbounds: [wgOb]))
         try await legacyDB.checkpointAndClose()
         let migratedDB = NexusClientDatabase(rootDirectory: dir, fileName: "legacy.db", secretVault: vault)
-        let loadedAfterMigration = try XCTUnwrap(try await migratedDB.loadWorkspace())
+        let loadedAfterMigrationOpt = try await migratedDB.loadWorkspace()
+        let loadedAfterMigration = try XCTUnwrap(loadedAfterMigrationOpt)
         XCTAssertFalse(vault.hasPlaintextSecrets(in: loadedAfterMigration))
         let migratedRaw = try readRawOutboundPayloadFromSQLite(dbURL: migratedDB.dbURL, outboundID: wgOb.id)
         XCTAssertFalse(migratedRaw.contains("SUPER_SECRET_WG_PRIVKEY"))
@@ -388,7 +389,8 @@ final class AuditFixesPassC2Tests: XCTestCase {
 
         // Deleting Keychain item behind valid bound ref MUST throw keychainSecretMissing BEFORE Core hook runs.
         backing.deleteSecret(account: newAccount)
-        let loadedWithDangling = try XCTUnwrap(try await db.loadWorkspace())
+        let loadedWithDanglingOpt = try await db.loadWorkspace()
+        let loadedWithDangling = try XCTUnwrap(loadedWithDanglingOpt)
         do {
             _ = try await bridge.compose(
                 workspace: loadedWithDangling,

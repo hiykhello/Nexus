@@ -318,9 +318,19 @@ public struct WorkspaceSubscriptionItem: Codable, Sendable, Equatable, Identifia
         self.defaultDetourBroken = try c.decodeIfPresent(Bool.self, forKey: .defaultDetourBroken) ?? false
         self.includeRegex = try c.decodeIfPresent(String.self, forKey: .includeRegex) ?? ""
         self.excludeRegex = try c.decodeIfPresent(String.self, forKey: .excludeRegex) ?? ""
-        self.url = SubscriptionInfoParser.sanitizeSafeURL(try c.decodeIfPresent(String.self, forKey: .url) ?? "")
+        let rawURL = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        self.url = WorkspaceSecretVault.hasAnyKeychainScheme(rawURL)
+            ? rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            : SubscriptionInfoParser.sanitizeSafeURL(rawURL)
         let rawMore = try c.decodeIfPresent([String].self, forKey: .moreUrls) ?? []
-        self.moreUrls = rawMore.map(SubscriptionInfoParser.sanitizeSafeURL).filter { !$0.isEmpty }
+        self.moreUrls = rawMore.compactMap { entry in
+            if WorkspaceSecretVault.hasAnyKeychainScheme(entry) {
+                let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+            let clean = SubscriptionInfoParser.sanitizeSafeURL(entry)
+            return clean.isEmpty ? nil : clean
+        }
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         self.autoUpdateMinutes = try c.decodeIfPresent(Int.self, forKey: .autoUpdateMinutes) ?? 0
         self.userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent) ?? ""

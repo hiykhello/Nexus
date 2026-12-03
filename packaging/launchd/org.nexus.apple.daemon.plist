@@ -6,15 +6,15 @@
     <string>org.nexus.apple.daemon</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Library/Application Support/Nexus/bin/nexus</string>
+        <string>/Library/Application Support/NexusDesktop/bin/nexus</string>
         <string>-D</string>
-        <string>/var/lib/nexus</string>
+        <string>/Library/Application Support/NexusDesktop</string>
         <string>run</string>
         <string>--config</string>
-        <string>/Library/Application Support/Nexus/config.kdl</string>
+        <string>/Library/Application Support/NexusDesktop/runtime/config.kdl</string>
     </array>
     <key>WorkingDirectory</key>
-    <string>/var/lib/nexus</string>
+    <string>/Library/Application Support/NexusDesktop</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -34,8 +34,8 @@
     <key>ProcessType</key>
     <string>Interactive</string>
     <key>StandardOutPath</key>
-    <string>/var/log/org.nexus.apple.daemon.log</string>
+    <string>/Library/Logs/NexusDesktop/daemon.log</string>
     <key>StandardErrorPath</key>
-    <string>/var/log/org.nexus.apple.daemon.log</string>
+    <string>/Library/Logs/NexusDesktop/daemon.log</string>
 </dict>
 </plist>

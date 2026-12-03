@@ -77,9 +77,150 @@ public struct OvpnImportResult: Sendable, Equatable {
     }
 }
 
+public extension OvpnImportParser {
+    /// Streams a user-selected `.ovpn` file with a hard byte cap BEFORE buffering into memory,
+    /// checking task cancellation between streamed read chunks.
+    static func readBoundedFile(
+        at url: URL,
+        maxBytes: Int = OvpnImportParser.maxInputBytes
+    ) throws -> String {
+        try Task.checkCancellation()
+        let limit = max(1, maxBytes)
+        #if os(macOS) || os(iOS)
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        #endif
+
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let reportedSize = values.fileSize,
+           reportedSize > limit {
+            throw OvpnImportError.inputTooLarge(reportedSize)
+        }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        var buffer = Data()
+        buffer.reserveCapacity(min(limit, 64 * 1024))
+        let chunkSize = 16 * 1024
+        while true {
+            try Task.checkCancellation()
+            let remaining = limit - buffer.count
+            let toRead = min(chunkSize, remaining + 1)
+            let chunk = try handle.read(upToCount: toRead) ?? Data()
+            if chunk.isEmpty { break }
+            if buffer.count + chunk.count > limit {
+                throw OvpnImportError.inputTooLarge(buffer.count + chunk.count)
+            }
+            buffer.append(chunk)
+        }
+        try Task.checkCancellation()
+        guard !buffer.isEmpty else {
+            throw OvpnImportError.emptyInput
+        }
+        guard let text = String(data: buffer, encoding: .utf8) else {
+            throw OvpnImportError.invalidUTF8
+        }
+        return text
+    }
+}
+
 /// Validation, tokenization, and formatting helpers for `OvpnImportParser`,
 /// aligned 1:1 with `src/openvpn/ovpn_parser.cpp` and `src/provider/ovpn_import.cpp`.
 internal enum OvpnImportHelpers {
+    static let maxPeerFingerprints = 16
+
+    /// Normalizes a SHA-256 certificate pin to lowercase 64-character hex, matching
+    /// `src/provider/detail.cppm::normalize_sha256_pin` plus dash-separated hex pairs:
+    /// - optional `sha256:`, `sha256/`, or `sha-256:` prefix (case-insensitive)
+    /// - 64-char raw hex
+    /// - 95-char `:`-separated or `-`-separated hex pairs (consistent separator)
+    /// - 43/44-char canonical Base64 / Base64URL encoding of 32 bytes
+    static func normalizeSha256Pin(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let lowerPrefix8 = String(s.prefix(8)).lowercased()
+        let lowerPrefix7 = String(s.prefix(7)).lowercased()
+        if lowerPrefix8 == "sha-256:" {
+            s = String(s.dropFirst(8))
+        } else if lowerPrefix7 == "sha256:" || lowerPrefix7 == "sha256/" {
+            s = String(s.dropFirst(7))
+        }
+        let bytes = Array(s.utf8)
+        if bytes.count == 64 {
+            var out = ""
+            out.reserveCapacity(64)
+            for b in bytes {
+                guard let ch = lowerHexChar(b) else { return nil }
+                out.append(ch)
+            }
+            return out
+        }
+        if bytes.count == 95 {
+            let sep = bytes[2]
+            guard sep == 0x3A || sep == 0x2D else { return nil } // ':' or '-'
+            var out = ""
+            out.reserveCapacity(64)
+            for i in 0..<32 {
+                guard let hi = lowerHexChar(bytes[i * 3]),
+                      let lo = lowerHexChar(bytes[i * 3 + 1])
+                else { return nil }
+                if i < 31 && bytes[i * 3 + 2] != sep { return nil }
+                out.append(hi)
+                out.append(lo)
+            }
+            return out
+        }
+        if let rawDigest = decodeBase6432(bytes) {
+            return rawDigest.map { String(format: "%02x", $0) }.joined()
+        }
+        return nil
+    }
+
+    private static func lowerHexChar(_ b: UInt8) -> Character? {
+        if b >= 0x30 && b <= 0x39 { return Character(UnicodeScalar(b)) }
+        if b >= 0x61 && b <= 0x66 { return Character(UnicodeScalar(b)) }
+        if b >= 0x41 && b <= 0x46 { return Character(UnicodeScalar(b + 0x20)) }
+        return nil
+    }
+
+    private static func decodeBase6432(_ input: [UInt8]) -> [UInt8]? {
+        var slice = input[...]
+        if slice.count == 44 {
+            guard slice.last == 0x3D else { return nil } // '='
+            slice = slice.dropLast()
+        } else if slice.count != 43 {
+            return nil
+        }
+        var sawStd = false
+        var sawUrl = false
+        var out: [UInt8] = []
+        out.reserveCapacity(32)
+        var acc: UInt32 = 0
+        var bits = 0
+        for ch in slice {
+            let val: UInt32
+            if ch >= 0x41 && ch <= 0x5A { val = UInt32(ch - 0x41) }
+            else if ch >= 0x61 && ch <= 0x7A { val = UInt32(ch - 0x61 + 26) }
+            else if ch >= 0x30 && ch <= 0x39 { val = UInt32(ch - 0x30 + 52) }
+            else if ch == 0x2B { val = 62; sawStd = true } // '+'
+            else if ch == 0x2F { val = 63; sawStd = true } // '/'
+            else if ch == 0x2D { val = 62; sawUrl = true } // '-'
+            else if ch == 0x5F { val = 63; sawUrl = true } // '_'
+            else { return nil }
+            if sawStd && sawUrl { return nil }
+            acc = (acc << 6) | val
+            bits += 6
+            if bits >= 8 {
+                bits -= 8
+                if out.count >= 32 { return nil }
+                out.append(UInt8((acc >> bits) & 0xFF))
+            }
+        }
+        guard out.count == 32, bits == 2, (acc & 0x03) == 0 else { return nil }
+        return out
+    }
+
     /// Matches `src/provider/detail.cppm::is_domain_hostname`.
     static func isValidDnsHostname(_ host: String) -> Bool {
         let utf8 = Array(host.utf8)

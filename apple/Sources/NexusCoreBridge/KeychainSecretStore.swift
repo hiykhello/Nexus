@@ -116,12 +116,15 @@ public struct WorkspaceSecretVault: Sendable {
         return lower.hasSuffix("-key") || lower.hasSuffix("_key") || lower.hasSuffix(".key")
     }
 
-    /// Single canonical credential-field traversal for an outbound, used by vaulting, resolution,
-    /// plaintext migration detection, and backup redaction.
+    /// Single canonical credential-field traversal for an outbound (`protocol` structured credentials
+    /// AND `custom_kdl` raw KDL payloads), used by vaulting, resolution, migration, and backup redaction.
     internal static func visitCredentialFields(
         in outbound: inout WorkspaceOutbound,
         _ body: (_ field: String, _ value: inout String) throws -> Void
     ) rethrows {
+        if outbound.kind == .customKdl || !outbound.customKdl.isEmpty {
+            try body("custom_kdl", &outbound.customKdl)
+        }
         guard outbound.kind == .protocol else { return }
         let proto = outbound.node.protocolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         try body("password", &outbound.node.password)
@@ -141,11 +144,21 @@ public struct WorkspaceSecretVault: Sendable {
         try body("extra.hy2_salamander_password", &outbound.node.extra.hy2SalamanderPassword)
     }
 
-    /// Single canonical credential-field traversal for a subscription's sensitive auth headers.
+    /// Single canonical credential-field traversal for a subscription's credential-bearing URLs
+    /// (userinfo/query tokens) and sensitive auth headers.
     internal static func visitCredentialFields(
         in subscription: inout WorkspaceSubscriptionItem,
         _ body: (_ field: String, _ value: inout String) throws -> Void
     ) rethrows {
+        if isCredentialBearingURL(subscription.url) || hasAnyKeychainScheme(subscription.url) {
+            try body("url", &subscription.url)
+        }
+        for idx in subscription.moreUrls.indices {
+            let candidate = subscription.moreUrls[idx]
+            if isCredentialBearingURL(candidate) || hasAnyKeychainScheme(candidate) {
+                try body("more_urls.\(idx)", &subscription.moreUrls[idx])
+            }
+        }
         let keys = subscription.requestHeaders.keys.sorted()
         for key in keys {
             var val = subscription.requestHeaders[key] ?? ""
@@ -156,12 +169,52 @@ public struct WorkspaceSecretVault: Sendable {
         }
     }
 
+    /// Single canonical credential-field traversal for a raw KDL configuration (`raw_configs[]`).
+    internal static func visitCredentialFields(
+        in rawConfig: inout WorkspaceRawConfig,
+        _ body: (_ field: String, _ value: inout String) throws -> Void
+    ) rethrows {
+        try body("kdl", &rawConfig.kdl)
+    }
+
+    internal func stageSingleField(
+        _ current: inout String,
+        ownerKind: WorkspaceSecretOwnerKind,
+        ownerID: String,
+        field: String,
+        staged: inout [String],
+        referenced: inout Set<String>
+    ) throws {
+        guard !current.isEmpty else { return }
+        if Self.hasAnyKeychainScheme(current) {
+            guard let existingAccount = verifiedBoundAccount(
+                from: current,
+                ownerKind: ownerKind,
+                ownerID: ownerID,
+                field: field
+            ) else {
+                throw WorkspaceSecretError.untrustedKeychainReference(field: "\(ownerID).\(field)")
+            }
+            guard backing.loadSecret(account: existingAccount) != nil else {
+                throw WorkspaceSecretError.keychainSecretMissing(account: existingAccount, field: "\(ownerID).\(field)")
+            }
+            referenced.insert(existingAccount)
+            return
+        }
+        let freshAccount = makeBoundAccount(ownerKind: ownerKind, ownerID: ownerID, field: field)
+        guard backing.saveSecret(current, account: freshAccount) else {
+            throw WorkspaceSecretError.keychainStoreFailed(account: freshAccount)
+        }
+        staged.append(freshAccount)
+        referenced.insert(freshAccount)
+        current = Self.makeReference(account: freshAccount)
+    }
+
     /// Stages plaintext secrets under FRESH UUID-suffixed Keychain accounts without touching any
     /// previously committed items. Validates ownership and backing presence of any existing refs.
     public func stageSecrets(
         in outbound: WorkspaceOutbound
     ) throws -> (outbound: WorkspaceOutbound, stagedAccounts: [String], referencedAccounts: Set<String>) {
-        guard outbound.kind == .protocol else { return (outbound, [], []) }
         var copy = outbound
         var staged: [String] = []
         var referenced: Set<String> = []
@@ -169,29 +222,14 @@ public struct WorkspaceSecretVault: Sendable {
 
         do {
             try Self.visitCredentialFields(in: &copy) { field, current in
-                guard !current.isEmpty else { return }
-                if Self.hasAnyKeychainScheme(current) {
-                    guard let existingAccount = verifiedBoundAccount(
-                        from: current,
-                        ownerKind: .outbound,
-                        ownerID: outboundID,
-                        field: field
-                    ) else {
-                        throw WorkspaceSecretError.untrustedKeychainReference(field: "\(outboundID).\(field)")
-                    }
-                    guard backing.loadSecret(account: existingAccount) != nil else {
-                        throw WorkspaceSecretError.keychainSecretMissing(account: existingAccount, field: "\(outboundID).\(field)")
-                    }
-                    referenced.insert(existingAccount)
-                    return
-                }
-                let freshAccount = makeBoundAccount(ownerKind: .outbound, ownerID: outboundID, field: field)
-                guard backing.saveSecret(current, account: freshAccount) else {
-                    throw WorkspaceSecretError.keychainStoreFailed(account: freshAccount)
-                }
-                staged.append(freshAccount)
-                referenced.insert(freshAccount)
-                current = Self.makeReference(account: freshAccount)
+                try stageSingleField(
+                    &current,
+                    ownerKind: .outbound,
+                    ownerID: outboundID,
+                    field: field,
+                    staged: &staged,
+                    referenced: &referenced
+                )
             }
             return (copy, staged, referenced)
         } catch {
@@ -217,31 +255,31 @@ public struct WorkspaceSecretVault: Sendable {
                 var sub = copy.subscriptions[idx]
                 let subID = sub.id
                 try Self.visitCredentialFields(in: &sub) { field, current in
-                    guard !current.isEmpty else { return }
-                    if Self.hasAnyKeychainScheme(current) {
-                        guard let existingAccount = verifiedBoundAccount(
-                            from: current,
-                            ownerKind: .subscription,
-                            ownerID: subID,
-                            field: field
-                        ) else {
-                            throw WorkspaceSecretError.untrustedKeychainReference(field: "\(subID).\(field)")
-                        }
-                        guard backing.loadSecret(account: existingAccount) != nil else {
-                            throw WorkspaceSecretError.keychainSecretMissing(account: existingAccount, field: "\(subID).\(field)")
-                        }
-                        allReferenced.insert(existingAccount)
-                        return
-                    }
-                    let freshAccount = makeBoundAccount(ownerKind: .subscription, ownerID: subID, field: field)
-                    guard backing.saveSecret(current, account: freshAccount) else {
-                        throw WorkspaceSecretError.keychainStoreFailed(account: freshAccount)
-                    }
-                    allStaged.append(freshAccount)
-                    allReferenced.insert(freshAccount)
-                    current = Self.makeReference(account: freshAccount)
+                    try stageSingleField(
+                        &current,
+                        ownerKind: .subscription,
+                        ownerID: subID,
+                        field: field,
+                        staged: &allStaged,
+                        referenced: &allReferenced
+                    )
                 }
                 copy.subscriptions[idx] = sub
+            }
+            for idx in copy.rawConfigs.indices {
+                var rawCfg = copy.rawConfigs[idx]
+                let rawID = rawCfg.id
+                try Self.visitCredentialFields(in: &rawCfg) { field, current in
+                    try stageSingleField(
+                        &current,
+                        ownerKind: .rawConfig,
+                        ownerID: rawID,
+                        field: field,
+                        staged: &allStaged,
+                        referenced: &allReferenced
+                    )
+                }
+                copy.rawConfigs[idx] = rawCfg
             }
             return (copy, allStaged, allReferenced)
         } catch {
@@ -276,23 +314,19 @@ public struct WorkspaceSecretVault: Sendable {
     /// Throws if any reference fails ownership validation or cannot be loaded from Keychain
     /// so literal `keychain://...` strings can NEVER be passed to Core.
     public func resolveSecrets(in outbound: WorkspaceOutbound) throws -> WorkspaceOutbound {
-        guard outbound.kind == .protocol else { return outbound }
         var copy = outbound
         let outboundID = copy.id
         try Self.visitCredentialFields(in: &copy) { field, current in
-            guard Self.hasAnyKeychainScheme(current) else { return }
-            guard let account = verifiedBoundAccount(
-                from: current,
-                ownerKind: .outbound,
-                ownerID: outboundID,
-                field: field
-            ) else {
-                throw WorkspaceSecretError.untrustedKeychainReference(field: "\(outboundID).\(field)")
-            }
-            guard let secret = backing.loadSecret(account: account), !secret.isEmpty else {
-                throw WorkspaceSecretError.keychainSecretMissing(account: account, field: "\(outboundID).\(field)")
-            }
-            current = secret
+            try resolveSingleField(&current, ownerKind: .outbound, ownerID: outboundID, field: field)
+        }
+        return copy
+    }
+
+    public func resolveSecrets(in rawConfig: WorkspaceRawConfig) throws -> WorkspaceRawConfig {
+        var copy = rawConfig
+        let rawID = copy.id
+        try Self.visitCredentialFields(in: &copy) { field, current in
+            try resolveSingleField(&current, ownerKind: .rawConfig, ownerID: rawID, field: field)
         }
         return copy
     }
@@ -304,23 +338,33 @@ public struct WorkspaceSecretVault: Sendable {
             var sub = copy.subscriptions[idx]
             let subID = sub.id
             try Self.visitCredentialFields(in: &sub) { field, current in
-                guard Self.hasAnyKeychainScheme(current) else { return }
-                guard let account = verifiedBoundAccount(
-                    from: current,
-                    ownerKind: .subscription,
-                    ownerID: subID,
-                    field: field
-                ) else {
-                    throw WorkspaceSecretError.untrustedKeychainReference(field: "\(subID).\(field)")
-                }
-                guard let secret = backing.loadSecret(account: account), !secret.isEmpty else {
-                    throw WorkspaceSecretError.keychainSecretMissing(account: account, field: "\(subID).\(field)")
-                }
-                current = secret
+                try resolveSingleField(&current, ownerKind: .subscription, ownerID: subID, field: field)
             }
             copy.subscriptions[idx] = sub
         }
+        copy.rawConfigs = try copy.rawConfigs.map { try resolveSecrets(in: $0) }
         return copy
+    }
+
+    private func resolveSingleField(
+        _ current: inout String,
+        ownerKind: WorkspaceSecretOwnerKind,
+        ownerID: String,
+        field: String
+    ) throws {
+        guard Self.hasAnyKeychainScheme(current) else { return }
+        guard let account = verifiedBoundAccount(
+            from: current,
+            ownerKind: ownerKind,
+            ownerID: ownerID,
+            field: field
+        ) else {
+            throw WorkspaceSecretError.untrustedKeychainReference(field: "\(ownerID).\(field)")
+        }
+        guard let secret = backing.loadSecret(account: account), !secret.isEmpty else {
+            throw WorkspaceSecretError.keychainSecretMissing(account: account, field: "\(ownerID).\(field)")
+        }
+        current = secret
     }
 
     public func hasPlaintextSecrets(in doc: WorkspaceDocument) -> Bool {
@@ -334,6 +378,14 @@ public struct WorkspaceSecretVault: Sendable {
         }
         for sub in doc.subscriptions {
             var copy = sub
+            var found = false
+            Self.visitCredentialFields(in: &copy) { _, val in
+                if !val.isEmpty && !Self.hasAnyKeychainScheme(val) { found = true }
+            }
+            if found { return true }
+        }
+        for rawCfg in doc.rawConfigs {
+            var copy = rawCfg
             var found = false
             Self.visitCredentialFields(in: &copy) { _, val in
                 if !val.isEmpty && !Self.hasAnyKeychainScheme(val) { found = true }
@@ -369,6 +421,15 @@ public struct WorkspaceSecretVault: Sendable {
                 }
             }
         }
+        for rawCfg in doc.rawConfigs {
+            var copy = rawCfg
+            let rid = rawCfg.id
+            Self.visitCredentialFields(in: &copy) { field, val in
+                if let acc = verifiedBoundAccount(from: val, ownerKind: .rawConfig, ownerID: rid, field: field) {
+                    out.insert(acc)
+                }
+            }
+        }
         return out
     }
 
@@ -384,49 +445,26 @@ public struct WorkspaceSecretVault: Sendable {
         }
     }
 
-    /// Strips ALL sensitive credentials and ALL Keychain references using the exact same shared
-    /// credential-field list so plaintext clipboard Export Backup never leaks secrets or local refs.
+    /// Strips ALL sensitive credentials, credential-bearing subscription URLs, raw KDL payloads,
+    /// and ALL Keychain references so plaintext clipboard Export Backup never leaks secrets or local refs.
     public static func redactSensitiveSecrets(in doc: WorkspaceDocument) -> WorkspaceDocument {
         var copy = doc
         copy.outbounds = copy.outbounds.map { ob in
             var redacted = ob
-            visitCredentialFields(in: &redacted) { _, val in
-                val = ""
-            }
+            visitCredentialFields(in: &redacted) { _, val in val = "" }
             return redacted
         }
         copy.subscriptions = copy.subscriptions.map { sub in
             var redacted = sub
-            visitCredentialFields(in: &redacted) { _, val in
-                val = ""
-            }
+            visitCredentialFields(in: &redacted) { _, val in val = "" }
+            redacted.moreUrls.removeAll { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return redacted
+        }
+        copy.rawConfigs = copy.rawConfigs.map { rawCfg in
+            var redacted = rawCfg
+            visitCredentialFields(in: &redacted) { _, val in val = "" }
             return redacted
         }
         return copy
-    }
-
-    internal static func hexEncode(_ text: String) -> String {
-        Data(text.utf8).map { String(format: "%02x", $0) }.joined()
-    }
-
-    internal static func hexDecode(_ hex: String) -> String? {
-        let bytes = Array(hex.utf8)
-        guard bytes.count % 2 == 0 else { return nil }
-        var out: [UInt8] = []
-        out.reserveCapacity(bytes.count / 2)
-        var i = 0
-        while i < bytes.count {
-            guard let hi = hexNibble(bytes[i]), let lo = hexNibble(bytes[i + 1]) else { return nil }
-            out.append((hi << 4) | lo)
-            i += 2
-        }
-        return String(bytes: out, encoding: .utf8)
-    }
-
-    private static func hexNibble(_ b: UInt8) -> UInt8? {
-        if (0x30...0x39).contains(b) { return b - 0x30 }
-        if (0x61...0x66).contains(b) { return b - 0x61 + 10 }
-        if (0x41...0x46).contains(b) { return b - 0x41 + 10 }
-        return nil
     }
 }

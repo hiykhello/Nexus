@@ -121,9 +121,9 @@ public struct LaunchDaemonPlistSpec: Sendable, Equatable {
     public init(
         label: String = PrivilegedDaemonController.defaultLabel,
         binaryPath: String = AppleStoragePaths.macOSPrivilegedBinaryPath,
-        configPath: String = "/Library/Application Support/NexusDesktop/runtime/config.kdl",
-        dataDirectory: String = "/Library/Application Support/NexusDesktop",
-        workingDirectory: String = "/Library/Application Support/NexusDesktop",
+        configPath: String = AppleStoragePaths.macOSDaemonRuntimeConfigPath,
+        dataDirectory: String = AppleStoragePaths.macOSDaemonDataDirectory,
+        workingDirectory: String = AppleStoragePaths.macOSDaemonDataDirectory,
         runAtLoad: Bool = true,
         keepAliveOnCrash: Bool = true,
         throttleIntervalSeconds: Int = 5,

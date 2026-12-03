@@ -101,10 +101,13 @@ public actor WorkspaceStore {
     }
 
     public func loadRawConfigGroupSelections(rawConfigId: String) async throws -> [String: String] {
-        guard let raw = try await database.getHostKV(Self.rawConfigSelectionsKey(for: rawConfigId)),
-              let data = raw.data(using: .utf8)
-        else { return [:] }
-        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+        guard let raw = try await database.getHostKV(Self.rawConfigSelectionsKey(for: rawConfigId)) else {
+            return [:]
+        }
+        guard let data = raw.data(using: .utf8) else {
+            throw NexusDatabaseError.invalidUTF8
+        }
+        return try JSONDecoder().decode([String: String].self, from: data)
     }
 
     public func shrinkMemory() async throws {

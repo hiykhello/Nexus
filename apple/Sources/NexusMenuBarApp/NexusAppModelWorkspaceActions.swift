@@ -302,8 +302,10 @@ extension NexusAppModel {
         guard await saveWorkspaceDocument(next, successStatus: "已启用原始配置") else { return }
         cancelPendingSelectionAndReplayTasks()
         if isRunning {
-            await reloadConfig()
-            await restoreActiveRawConfigSelectionsIfNeeded(force: true)
+            let reloadOutcome = await reloadConfig()
+            if RawSelectionReplayPolicy.shouldReplayAfterRawActivation(reloadOutcome: reloadOutcome) {
+                await restoreActiveRawConfigSelectionsIfNeeded(force: true)
+            }
         } else {
             await applyWorkspaceAfterMutation(successStatus: "已启用原始配置")
         }
@@ -389,6 +391,8 @@ extension NexusAppModel {
                 defaultPaths: defaults
             )
             cancelPendingSelectionAndReplayTasks()
+            pendingBackupRestore = nil
+            pendingCredentialReentryProfiles = []
             pathOverrides = overrides
             resolvedPaths = nextPaths
             let nextVault = WorkspaceSecretVault.live(
@@ -417,32 +421,63 @@ extension NexusAppModel {
 
     func exportWorkspaceBackupJSON() -> String? {
         guard !isStorageBlocked else { return nil }
-        // C-H7: Never export OpenVPN/mTLS private keys, static keys, OpenVPN passwords, or device-local
-        // Keychain refs to plaintext clipboard backups (use E2EE WebDAV Sync for encrypted credential backup).
-        let redacted = WorkspaceSecretVault.redactSensitiveSecrets(in: workspace)
-        return try? redacted.encodeCanonicalJSON(pretty: true)
+        // Never export credentials, credential-bearing subscription URLs, raw KDL, or Keychain refs
+        // to plaintext clipboard backups; record exact redacted fields for restore completeness checks.
+        let backup = WorkspaceSecretVault.createRedactedBackup(from: workspace)
+        return try? backup.encodeCanonicalJSON(pretty: true)
     }
 
     func importWorkspaceBackupJSON(_ rawJSON: String) async {
         guard ensureStorageWritable() else { return }
         do {
-            let decoded = try WorkspaceDocument.decodeCanonicalJSON(rawJSON)
-            let restored = try workspaceSecretVault.prepareBackupRestore(incoming: decoded, existing: workspace)
-            let status = restored.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
-            guard await saveWorkspaceDocument(restored.document, successStatus: status) else { return }
-            if !restored.profilesRequiringCredentialReentry.isEmpty {
+            let backup = try WorkspaceRedactedBackup.decode(from: rawJSON)
+            let restored = try workspaceSecretVault.prepareBackupRestore(backup: backup, existing: workspace)
+            if restored.requiresCredentialReentry {
+                // Do NOT replace or commit the workspace while redacted credentials remain unresolved.
+                pendingBackupRestore = restored
                 let names = restored.profilesRequiringCredentialReentry.map(\.displayName)
                 pendingCredentialReentryProfiles = names
-                actionErrorMessage = "备份已导入，以下节点缺少已脱敏凭据，请重新填写：\(names.joined(separator: "、"))"
-            } else {
-                pendingCredentialReentryProfiles = []
-                await applyWorkspaceAfterMutation(successStatus: status)
+                actionErrorMessage = "备份包含未还原的脱敏凭据，尚未替换工作区，请先补全：\(names.joined(separator: "、"))"
+                return
             }
+            let status = restored.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
+            guard await saveWorkspaceDocument(restored.document, successStatus: status) else { return }
+            pendingBackupRestore = nil
+            pendingCredentialReentryProfiles = []
+            await applyWorkspaceAfterMutation(successStatus: status)
         } catch let secretError as WorkspaceSecretError {
             actionErrorMessage = "导入备份失败：\(secretError.localizedDescription)"
         } catch {
             actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
+    }
+
+    func completePendingBackupRestore(reenteredValues: [String: String]) async {
+        guard ensureStorageWritable(), let pending = pendingBackupRestore else { return }
+        do {
+            let updated = try pending.applyingReenteredCredentials(reenteredValues)
+            if updated.requiresCredentialReentry {
+                pendingBackupRestore = updated
+                let names = updated.profilesRequiringCredentialReentry.map(\.displayName)
+                pendingCredentialReentryProfiles = names
+                actionErrorMessage = "仍有未补全的脱敏凭据，尚未替换当前工作区：\(names.joined(separator: "、"))"
+                return
+            }
+            let status = updated.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
+            guard await saveWorkspaceDocument(updated.document, successStatus: status) else { return }
+            pendingBackupRestore = nil
+            pendingCredentialReentryProfiles = []
+            await applyWorkspaceAfterMutation(successStatus: status)
+        } catch let secretError as WorkspaceSecretError {
+            actionErrorMessage = "导入备份失败：\(secretError.localizedDescription)"
+        } catch {
+            actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+        }
+    }
+
+    func cancelPendingBackupRestore() {
+        pendingBackupRestore = nil
+        pendingCredentialReentryProfiles = []
     }
 }
 #endif
