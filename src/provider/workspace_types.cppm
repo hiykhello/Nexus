@@ -22,6 +22,9 @@ export namespace provider {
         bool fragment = false;
         bool record_fragment = false;
         std::string ech_query_server_name;
+        std::vector<std::string> alpn;
+        std::string client_cert_pem;
+        std::string client_key_pem;
     };
 
     struct WorkspaceTransport {
@@ -67,7 +70,30 @@ export namespace provider {
         int snell_version = 5;
         std::string snell_obfs;
         std::string snell_obfs_host;
+        std::string snell_mode;
+        std::string snell_userkey;
+        bool shadowtls_strict_tls13 = true;
         std::vector<std::string> ssh_host_key_sha256;
+        bool endpoint_system = false;
+        std::string endpoint_interface_name;
+        bool endpoint_on_demand = false;
+        std::string ts_control_url, ts_auth_key, ts_state_dir, ts_hostname, ts_exit_node;
+        bool ts_ephemeral = false, ts_accept_routes = false, ts_exit_node_allow_lan = false;
+        std::vector<std::string> ts_advertise_routes;
+        std::string ovpn_transport, ovpn_cipher, ovpn_tls_auth_mode, ovpn_static_key_pem;
+        std::vector<std::string> ovpn_data_ciphers, ovpn_remotes;
+        std::optional<int> ovpn_key_direction;
+        bool ovpn_tls_auth_sha1 = false, ovpn_route_no_pull = false;
+        std::uint16_t ovpn_mtu = 0, ovpn_mss_fix = 0, ovpn_keepalive_s = 0, ovpn_keepalive_timeout_s = 0;
+        std::uint32_t ovpn_reneg_sec = 0;
+        std::uint8_t ovpn_explicit_exit_notify = 0;
+        std::string oc_group, oc_cookie, oc_token_mode, oc_token_secret, oc_user_agent;
+        bool oc_dtls = true;
+        std::uint16_t oc_mtu = 0;
+        std::string masque_authority, masque_remote_public_key;
+        std::uint8_t masque_version = 3;
+        std::vector<std::string> masque_advertise_routes;
+        std::uint16_t masque_mtu = 0;
     };
 
     struct WorkspaceNode {
@@ -233,7 +259,7 @@ export namespace provider {
         std::string path;
         std::string url;
         std::string sha256;
-        std::string download_detour;
+        std::string http_client;
         std::string source_subscription_id;
         std::uint32_t update_interval_ms = 3600000;
     };
@@ -281,7 +307,8 @@ export namespace provider {
         bool strict_route = false;
         bool route_exclude_private = true;
         std::vector<std::string> route_exclude;
-        std::optional<bool> endpoint_independent_nat;
+        std::string udp_mapping;
+        std::string udp_filtering;
     };
 
     struct DesktopHostConfig {

@@ -1,3 +1,4 @@
+// Modern sing-box v1.15 JSON (outbounds[], groups) & SIP008 parser.
 module provider;
 import std;
 import :detail;
@@ -20,6 +21,22 @@ namespace provider::detail {
                 return {};
             }
             return std::unexpected("invalid " + std::string(field) + " type");
+        }
+
+        auto join_str_or_array(JsonVal const* val, char sep = '\n') -> std::string {
+            if (!val) return {};
+            if (val->kind == JsonVal::Kind::str_v) return val->sval;
+            if (val->kind == JsonVal::Kind::arr_v) {
+                std::string out;
+                for (auto const& item : val->arr) {
+                    auto s = item.as_str();
+                    if (s.empty()) continue;
+                    if (!out.empty()) out.push_back(sep);
+                    out.append(s);
+                }
+                return out;
+            }
+            return {};
         }
 
         auto append_utf8(std::string& out, unsigned cp) -> void {
@@ -134,19 +151,69 @@ namespace provider::detail {
             return v ? v->as_str() : std::string{};
         }
 
+        auto valid_port(JsonVal const* v) -> std::optional<std::uint16_t> {
+            auto iv = v ? v->as_int() : std::nullopt;
+            return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
+        }
+
+        auto parse_dial_common(JsonVal const& ob, ParsedProxy& p) -> void {
+            if (auto* dt = ob.get("detour")) {
+                p.detour_raw = clean_display_name(dt->as_str());
+                if (lower_ascii(p.detour_raw) != "direct") p.detour = sanitize_tag(p.detour_raw, {});
+            }
+            if (auto const* dr = ob.get("domain_resolver"); dr && dr->kind != JsonVal::Kind::null_v) {
+                if (dr->kind == JsonVal::Kind::str_v) p.domain_resolver = sanitize_tag(dr->sval, {});
+                else if (dr->kind == JsonVal::Kind::obj_v) p.domain_resolver = sanitize_tag(get_str(*dr, "server"), {});
+            }
+        }
+
+        auto parse_multiplex(JsonVal const& obj, ParsedProxy& dst) -> void {
+            if (auto* mux = obj.get("multiplex"); mux && mux->get("enabled") && mux->get("enabled")->as_bool()) {
+                dst.mux_enabled = true;
+                if (auto* pr = mux->get("protocol")) dst.mux_protocol = pr->as_str();
+                if (auto* mc = mux->get("max_connections"); mc && mc->as_int() && *mc->as_int() > 0) dst.mux_max_connections = static_cast<std::uint32_t>(*mc->as_int());
+                if (auto* ms = mux->get("min_streams"); ms && ms->as_int() && *ms->as_int() > 0) dst.mux_min_streams = static_cast<std::uint32_t>(*ms->as_int());
+                if (auto* mx = mux->get("max_streams"); mx && mx->as_int() && *mx->as_int() > 0) dst.mux_max_streams = static_cast<std::uint32_t>(*mx->as_int());
+                if (auto* pd = mux->get("padding")) dst.mux_padding = pd->as_bool();
+                if (auto* ot = mux->get("only_tcp")) dst.mux_only_tcp = ot->as_bool();
+            }
+        }
+
+        auto parse_transport_block(JsonVal const& ob, ParsedProxy& p) -> void {
+            auto* tr = ob.get("transport");
+            if (!tr || tr->kind != JsonVal::Kind::obj_v) return;
+            auto tt = lower_ascii(get_str(*tr, "type"));
+            if (tt == "ws") p.transport = "websocket";
+            else if (tt == "http" || tt == "splithttp" || tt == "xhttp") p.transport = "xhttp";
+            else p.transport = tt;
+            if (auto* pa = tr->get("path")) p.path = pa->as_str();
+            if (auto* sn = tr->get("service_name")) p.service_name = sn->as_str();
+            if (auto* hd = tr->get("headers")) if (auto* h = hd->get("Host")) p.host_header = h->as_str();
+            if (p.host_header.empty() && tr->get("host")) {
+                auto const* hv = tr->get("host");
+                p.host_header = (hv->kind == JsonVal::Kind::arr_v && !hv->arr.empty()) ? hv->arr.front().as_str() : hv->as_str();
+            }
+            if (auto* m = tr->get("mode")) p.xhttp_mode = m->as_str();
+            if (auto* med = tr->get("max_early_data"); med && med->as_int() && *med->as_int() > 0)
+                p.ws_max_early_data = static_cast<std::uint32_t>(*med->as_int());
+            if (auto* edh = tr->get("early_data_header_name")) p.ws_early_data_header_name = edh->as_str();
+            if (auto* it = tr->get("idle_timeout")) p.grpc_idle_timeout_ms = parse_duration_ms(it->as_str());
+            if (auto* pt = tr->get("ping_timeout")) p.grpc_ping_timeout_ms = parse_duration_ms(pt->as_str());
+            if (auto* pws = tr->get("permit_without_stream")) p.grpc_permit_without_stream = pws->as_bool(false);
+        }
+
         auto convert_sip008_list(JsonVal const& arr, ParsedDocument& doc) -> void {
             doc.detected_format = ProviderFormat::sip008_json;
             for (auto const& item : arr.arr) {
                 auto* srv = item.get("server"); auto* meth = item.get("method"); auto* pwd = item.get("password");
-                auto port = item.get("server_port") ? item.get("server_port")->as_int() : std::nullopt;
-                if (!srv || srv->as_str().empty() || !port || *port <= 0 || *port > 65535 || !meth || !pwd) {
+                auto port = valid_port(item.get("server_port"));
+                if (!srv || srv->as_str().empty() || !port || !meth || !pwd) {
                     doc.warnings.push_back("skipped incomplete SIP008 server entry");
                     continue;
                 }
                 ParsedProxy p{};
                 p.protocol = ProxyProtocol::shadowsocks; p.tls_enabled = false;
-                p.host = srv->as_str(); p.port = static_cast<std::uint16_t>(*port);
-                p.method = meth->as_str(); p.secret = pwd->as_str();
+                p.host = srv->as_str(); p.port = *port; p.method = meth->as_str(); p.secret = pwd->as_str();
                 auto raw_tag = clean_display_name(get_str(item, "remarks"));
                 if (raw_tag.empty()) raw_tag = clean_display_name(get_str(item, "id"));
                 p.tag = sanitize_tag(raw_tag, "ss-" + p.host);
@@ -155,66 +222,34 @@ namespace provider::detail {
             }
         }
 
-        auto parse_singbox_proxy(JsonVal const& ob) -> std::expected<ParsedProxy, std::string> {
+        auto parse_singbox_proxy(JsonVal const& ob, std::vector<std::string>& warnings)
+            -> std::expected<ParsedProxy, std::string> {
             auto type = lower_ascii(get_str(ob, "type"));
             auto tag_raw = clean_display_name(get_str(ob, "tag"));
             ParsedProxy p{};
-            if (type == "wireguard") {
-                p.protocol = ProxyProtocol::wireguard; p.tls_enabled = false;
-                p.wg_private_key = get_str(ob, "private_key");
-                for (std::string_view key : {"local_address", "address"})
-                    if (auto* la = ob.get(key); la && la->kind == JsonVal::Kind::arr_v)
-                        for (auto const& a : la->arr) {
-                            auto s = a.as_str();
-                            if (s.contains(':')) p.wg_local_ipv6 = s; else if (!s.empty()) p.wg_local_ipv4 = s;
-                        }
-                auto valid_port = [](JsonVal const* v) -> std::optional<std::uint16_t> {
-                    auto iv = v ? v->as_int() : std::nullopt;
-                    return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
-                };
-                if (auto* peers = ob.get("peers"); peers && peers->kind == JsonVal::Kind::arr_v && !peers->arr.empty()) {
-                    auto const& peer = peers->arr.front();
-                    p.host = !get_str(peer, "server").empty() ? get_str(peer, "server") : get_str(peer, "address");
-                    if (auto* sp = peer.get("server_port")) { if (auto vp = valid_port(sp)) p.port = *vp; else return std::unexpected("invalid WireGuard server_port"); }
-                    else if (auto* pt = peer.get("port")) { if (auto vp = valid_port(pt)) p.port = *vp; else return std::unexpected("invalid WireGuard port"); }
-                    p.wg_peer_public_key = get_str(peer, "public_key");
-                    p.wg_preshared_key = get_str(peer, "pre_shared_key");
-                    if (auto* res = peer.get("reserved"); res && res->kind == JsonVal::Kind::arr_v && res->arr.size() == 3)
-                        for (std::size_t i = 0; i < 3; ++i) p.wg_reserved[i] = static_cast<std::uint8_t>(res->arr[i].as_int().value_or(0));
-                }
-                if (p.host.empty()) p.host = get_str(ob, "server");
-                if (!p.port && ob.get("server_port")) { if (auto vp = valid_port(ob.get("server_port"))) p.port = *vp; else return std::unexpected("invalid WireGuard server_port"); }
-                if (p.wg_peer_public_key.empty()) p.wg_peer_public_key = get_str(ob, "peer_public_key");
-                if (p.wg_preshared_key.empty()) p.wg_preshared_key = get_str(ob, "pre_shared_key");
-                if (auto* mtu = ob.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 68 && *mtu->as_int() <= 65535)
-                    p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
-                p.tag = sanitize_tag(tag_raw, "wg-" + p.host);
+            parse_dial_common(ob, p);
+
+            if (type == "tor") {
+                p.protocol = ProxyProtocol::tor; p.tls_enabled = false; p.udp = false;
+                p.host = !get_str(ob, "server").empty() ? get_str(ob, "server") : std::string("127.0.0.1");
+                p.port = valid_port(ob.get("server_port")).value_or(9050);
+                if (auto* trc = ob.get("torrc"); trc && trc->kind == JsonVal::Kind::obj_v)
+                    if (auto sp = valid_port(trc->get("SocksPort"))) p.port = *sp;
+                p.tag = sanitize_tag(tag_raw, "tor");
                 p.display_name = tag_raw.empty() ? p.tag : tag_raw;
-                if (auto* dt = ob.get("detour")) { p.detour_raw = clean_display_name(dt->as_str()); p.detour = sanitize_tag(p.detour_raw, {}); }
-                if (p.host.empty() || !p.port || p.wg_private_key.empty() || p.wg_peer_public_key.empty())
-                    return std::unexpected("incomplete WireGuard outbound");
+                if (ob.get("executable_path") || ob.get("data_directory") || ob.get("extra_args"))
+                    warnings.push_back("tor outbound '" + p.tag + "' mapped to external Tor SOCKS5 listener (" + p.host + ":" + std::to_string(p.port) + ")");
                 return p;
             }
+
             auto* srv = ob.get("server");
-            auto port = ob.get("server_port") ? ob.get("server_port")->as_int() : std::nullopt;
-            if (!srv || srv->as_str().empty() || !port || *port <= 0 || *port > 65535)
+            auto port = valid_port(ob.get("server_port"));
+            if (!srv || srv->as_str().empty() || !port)
                 return std::unexpected("outbound '" + tag_raw + "' missing server/server_port");
-            p.host = srv->as_str(); p.port = static_cast<std::uint16_t>(*port);
+            p.host = srv->as_str(); p.port = *port;
             p.tag = sanitize_tag(tag_raw, type + "-" + p.host);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
-            if (auto* dt = ob.get("detour")) { p.detour_raw = clean_display_name(dt->as_str()); p.detour = sanitize_tag(p.detour_raw, {}); }
 
-            auto parse_multiplex = [](JsonVal const& obj, ParsedProxy& dst) {
-                if (auto* mux = obj.get("multiplex"); mux && mux->get("enabled") && mux->get("enabled")->as_bool()) {
-                    dst.mux_enabled = true;
-                    if (auto* pr = mux->get("protocol")) dst.mux_protocol = pr->as_str();
-                    if (auto* mc = mux->get("max_connections"); mc && mc->as_int() && *mc->as_int() > 0) dst.mux_max_connections = static_cast<std::uint32_t>(*mc->as_int());
-                    if (auto* ms = mux->get("min_streams"); ms && ms->as_int() && *ms->as_int() > 0) dst.mux_min_streams = static_cast<std::uint32_t>(*ms->as_int());
-                    if (auto* mx = mux->get("max_streams"); mx && mx->as_int() && *mx->as_int() > 0) dst.mux_max_streams = static_cast<std::uint32_t>(*mx->as_int());
-                    if (auto* pd = mux->get("padding")) dst.mux_padding = pd->as_bool();
-                    if (auto* ot = mux->get("only_tcp")) dst.mux_only_tcp = ot->as_bool();
-                }
-            };
             if (type == "vless") {
                 p.protocol = ProxyProtocol::vless; p.secret = get_str(ob, "uuid"); p.flow = get_str(ob, "flow");
             } else if (type == "trojan") {
@@ -227,28 +262,40 @@ namespace provider::detail {
                 parse_multiplex(ob, p);
                 return p;
             } else if (type == "hysteria2") {
-                p.protocol = ProxyProtocol::hysteria2;
-                p.secret = ob.get("password") ? ob.get("password")->as_str() : std::string{};
-                if (auto* obfs = ob.get("obfs")) {
-                    if (auto* ot = obfs->get("type")) p.obfs = ot->as_str();
-                    if (auto* op = obfs->get("password")) p.obfs_password = op->as_str();
-                }
-                if (auto* sp = ob.get("server_ports")) {
-                    if (sp->kind == JsonVal::Kind::arr_v) {
-                        for (auto const& el : sp->arr) {
-                            auto s = el.as_str();
-                            if (!s.empty()) { if (!p.hy2_ports.empty()) p.hy2_ports.push_back(','); p.hy2_ports.append(s); }
-                        }
-                    } else p.hy2_ports = sp->as_str();
-                }
+                p.protocol = ProxyProtocol::hysteria2; p.secret = get_str(ob, "password");
+                if (auto* obfs = ob.get("obfs")) { p.obfs = get_str(*obfs, "type"); p.obfs_password = get_str(*obfs, "password"); }
+                if (auto* sp = ob.get("server_ports")) p.hy2_ports = join_str_or_array(sp, ',');
                 if (auto* hi = ob.get("hop_interval")) p.hy2_hop_interval_ms = parse_duration_ms(hi->as_str());
                 if (auto* up = ob.get("up_mbps"); up && up->as_int() && *up->as_int() > 0) p.hy2_up_mbps = static_cast<std::uint32_t>(*up->as_int());
                 if (auto* dn = ob.get("down_mbps"); dn && dn->as_int() && *dn->as_int() > 0) p.hy2_down_mbps = static_cast<std::uint32_t>(*dn->as_int());
             } else if (type == "snell") {
-                p.protocol = ProxyProtocol::snell; p.tls_enabled = false; p.secret = get_str(ob, "password");
-                if (auto* v = ob.get("version"); v && v->as_int()) p.snell_version = static_cast<int>(*v->as_int());
-                if (auto* obfs = ob.get("obfs_opts")) { p.obfs = get_str(*obfs, "mode"); p.host_header = get_str(*obfs, "host"); }
+                p.protocol = ProxyProtocol::snell; p.tls_enabled = false;
+                p.secret = !get_str(ob, "psk").empty() ? get_str(ob, "psk") : get_str(ob, "password");
+                if (auto* v = ob.get("version"); v && v->as_int()) {
+                    auto iv = *v->as_int();
+                    if (iv < 4 || iv > 6) return std::unexpected("unsupported Snell version " + std::to_string(iv) + " on " + p.tag + " (supported: 4, 5, 6)");
+                    p.snell_version = static_cast<int>(iv);
+                }
+                if (auto* om = ob.get("obfs_mode")) p.obfs = lower_ascii(om->as_str());
+                if (auto* oh = ob.get("obfs_host")) p.host_header = oh->as_str();
+                if (auto* ou = ob.get("obfs_uri")) p.obfs_uri = ou->as_str();
+                if (auto* obfs = ob.get("obfs_opts"); obfs && obfs->kind == JsonVal::Kind::obj_v) {
+                    if (p.obfs.empty()) p.obfs = lower_ascii(get_str(*obfs, "mode"));
+                    if (p.host_header.empty()) p.host_header = get_str(*obfs, "host");
+                    if (p.obfs_uri.empty()) p.obfs_uri = get_str(*obfs, "uri");
+                }
+                if (auto* md = ob.get("mode")) p.snell_mode = lower_ascii(md->as_str());
+                p.snell_userkey = !get_str(ob, "userkey").empty() ? get_str(ob, "userkey") :
+                                  (!get_str(ob, "user_key").empty() ? get_str(ob, "user_key") : get_str(ob, "user"));
+                if (auto* re = ob.get("reuse")) p.snell_reuse = re->as_bool(true);
+                parse_multiplex(ob, p);
                 return p;
+            } else if (type == "shadowtls") {
+                p.protocol = ProxyProtocol::shadowtls; p.tls_enabled = true;
+                if (auto* v = ob.get("version"); v && v->as_int() && *v->as_int() != 3)
+                    return std::unexpected("unsupported ShadowTLS version " + std::to_string(*v->as_int()) + " on " + p.tag + " (only ShadowTLS v3 is supported)");
+                p.secret = get_str(ob, "password");
+                p.shadowtls_strict_tls13 = true;
             } else if (type == "tuic") {
                 p.protocol = ProxyProtocol::tuic; p.username = get_str(ob, "uuid"); p.secret = get_str(ob, "password");
                 p.congestion_control = get_str(ob, "congestion_control"); p.udp_relay_mode = get_str(ob, "udp_relay_mode");
@@ -261,8 +308,7 @@ namespace provider::detail {
                 p.protocol = ProxyProtocol::ssh; p.tls_enabled = false;
                 p.username = get_str(ob, "user"); p.secret = get_str(ob, "password");
                 p.path = !get_str(ob, "private_key_path").empty() ? get_str(ob, "private_key_path") : get_str(ob, "private_key");
-                if (auto ok = append_pin_list(ob.get("host_key"), p.certificate_sha256, "host_key"); !ok)
-                    return std::unexpected(ok.error());
+                if (auto ok = append_pin_list(ob.get("host_key"), p.certificate_sha256, "host_key"); !ok) return std::unexpected(ok.error());
                 return p;
             } else if (type == "socks") {
                 p.protocol = ProxyProtocol::socks5; p.tls_enabled = false;
@@ -273,49 +319,8 @@ namespace provider::detail {
             } else {
                 return std::unexpected("unsupported sing-box outbound type: " + type);
             }
-            if (auto* tls = ob.get("tls"); tls && tls->kind != JsonVal::Kind::null_v) {
-                if (tls->kind != JsonVal::Kind::obj_v) return std::unexpected("invalid tls block on " + p.tag);
-                if (auto* en = tls->get("enabled")) p.tls_enabled = en->as_bool(true);
-                if (p.protocol == ProxyProtocol::socks5 && p.tls_enabled)
-                    return std::unexpected("TLS over SOCKS5 is not supported: " + p.tag);
-                if (auto* sni = tls->get("server_name")) p.sni = sni->as_str();
-                if (auto* ins = tls->get("insecure")) p.skip_cert_verify = ins->as_bool(false);
-                if (auto ok = append_pin_list(tls->get("certificate_sha256"), p.certificate_sha256, "certificate_sha256"); !ok)
-                    return std::unexpected(ok.error());
-                if (auto ok = append_pin_list(tls->get("certificate_public_key_sha256"), p.certificate_sha256, "certificate_public_key_sha256"); !ok)
-                    return std::unexpected(ok.error());
-                if (auto* alpn = tls->get("alpn")) {
-                    if (alpn->kind == JsonVal::Kind::arr_v) {
-                        for (auto const& a : alpn->arr) if (auto s = a.as_str(); !s.empty()) p.alpn.push_back(std::move(s));
-                    } else if (auto s = alpn->as_str(); !s.empty()) p.alpn.push_back(std::move(s));
-                }
-                if (auto* ech = tls->get("ech"); ech && ech->kind == JsonVal::Kind::obj_v &&
-                    ech->get("enabled") && ech->get("enabled")->as_bool()) {
-                    if (auto* cp = ech->get("config_path"); cp && !cp->as_str().empty()) p.ech_config_file = cp->as_str();
-                    else p.ech_dns = true;
-                    if (auto* qn = ech->get("query_server_name"); qn && !qn->as_str().empty())
-                        p.ech_query_server_name = qn->as_str();
-                }
-                if (auto* utls = tls->get("utls")) if (auto* fp = utls->get("fingerprint")) p.fingerprint = fp->as_str();
-                if (auto* real = tls->get("reality"); real && real->get("enabled") && real->get("enabled")->as_bool()) {
-                    if (auto* pk = real->get("public_key")) p.reality_public_key = pk->as_str();
-                    if (auto* sid = real->get("short_id")) p.reality_short_id = sid->as_str();
-                }
-            }
-            if (p.tls_enabled && p.sni.empty()) p.sni = p.host;
-            if (auto* tr = ob.get("transport"); tr && tr->kind == JsonVal::Kind::obj_v) {
-                auto tt = lower_ascii(tr->get("type") ? tr->get("type")->as_str() : std::string{});
-                p.transport = (tt == "ws") ? "websocket" : (tt == "splithttp" ? "xhttp" : tt);
-                if (auto* pa = tr->get("path")) p.path = pa->as_str();
-                if (auto* sn = tr->get("service_name")) p.service_name = sn->as_str();
-                if (auto* hd = tr->get("headers")) if (auto* h = hd->get("Host")) p.host_header = h->as_str();
-                if (p.host_header.empty() && tr->get("host")) {
-                    auto const* hv = tr->get("host");
-                    if (hv->kind == JsonVal::Kind::arr_v && !hv->arr.empty()) p.host_header = hv->arr.front().as_str();
-                    else p.host_header = hv->as_str();
-                }
-                if (auto* m = tr->get("mode")) p.xhttp_mode = m->as_str();
-            }
+            if (auto ok = parse_singbox_tls_block(ob, p); !ok) return std::unexpected(ok.error());
+            parse_transport_block(ob, p);
             parse_multiplex(ob, p);
             return p;
         }
@@ -336,22 +341,23 @@ namespace provider::detail {
             return doc;
         }
         if (root->kind != JsonVal::Kind::obj_v) return std::unexpected("sing-box JSON root must be an object");
+        if (auto ok = validate_singbox_deprecated(*root); !ok) return std::unexpected(ok.error());
         doc.detected_format = ProviderFormat::singbox_json;
         if (auto* ins = root->get("inbounds"); ins && ins->kind == JsonVal::Kind::arr_v && !ins->arr.empty()) {
             auto const& in0 = ins->arr.front();
-            auto it = lower_ascii(in0.get("type") ? in0.get("type")->as_str() : std::string("mixed"));
+            auto it = lower_ascii(get_str(in0, "type"));
             if (it == "mixed" || it == "socks" || it == "http")
                 doc.inbound_type = (it == "socks") ? "socks5" : it;
-            if (auto* lp = in0.get("listen_port"); lp && lp->as_int() && *lp->as_int() > 0 && *lp->as_int() <= 65535)
-                doc.inbound_port = static_cast<std::uint16_t>(*lp->as_int());
+            if (auto lp = valid_port(in0.get("listen_port"))) doc.inbound_port = *lp;
         }
+        parse_singbox_dns_and_http(*root, doc);
         if (auto* obs = root->get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
             for (auto const& ob : obs->arr) {
-                auto type = lower_ascii(ob.get("type") ? ob.get("type")->as_str() : std::string{});
-                if (type == "direct" || type == "block" || type == "dns") continue;
+                auto type = lower_ascii(get_str(ob, "type"));
+                if (type == "direct") continue;
                 if (type == "selector" || type == "urltest") {
                     ParsedGroup g{};
-                    auto raw_gname = clean_display_name(ob.get("tag") ? ob.get("tag")->as_str() : std::string("proxy"));
+                    auto raw_gname = clean_display_name(get_str(ob, "tag"));
                     if (raw_gname.empty()) raw_gname = "proxy";
                     g.display_name = raw_gname;
                     auto gl = lower_ascii(raw_gname);
@@ -385,21 +391,23 @@ namespace provider::detail {
                     doc.groups.push_back(std::move(g));
                     continue;
                 }
-                auto p = parse_singbox_proxy(ob);
+                auto p = parse_singbox_proxy(ob, doc.warnings);
                 if (!p) doc.warnings.push_back(p.error());
                 else doc.proxies.push_back(std::move(*p));
             }
         }
         if (auto* eps = root->get("endpoints"); eps && eps->kind == JsonVal::Kind::arr_v) {
             for (auto const& ep : eps->arr) {
-                auto p = parse_singbox_proxy(ep);
+                auto p = parse_singbox_endpoint(ep);
                 if (!p) doc.warnings.push_back(p.error());
                 else doc.proxies.push_back(std::move(*p));
             }
         }
-        if (auto* route = root->get("route")) parse_singbox_route(*route, doc);
+        if (auto* route = root->get("route")) {
+            if (auto ok = parse_singbox_route(*route, doc); !ok) return std::unexpected(ok.error());
+        }
         if (doc.proxies.empty() && doc.groups.empty() && !doc.warnings.empty())
-            return std::unexpected("no supported outbounds in sing-box JSON (" + doc.warnings.front() + ")");
+            return std::unexpected("no supported outbounds or endpoints in sing-box JSON (" + doc.warnings.front() + ")");
         return doc;
     }
 }

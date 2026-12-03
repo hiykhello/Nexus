@@ -43,35 +43,6 @@ namespace provider::ws_detail {
             return normalize_sha256(s);
         }
 
-        auto parse_wg_reserved(std::string_view raw) -> std::optional<std::array<std::uint8_t, 3>> {
-            auto s = trim(raw);
-            if (s.empty()) return std::nullopt;
-            if (s.contains(',')) {
-                std::array<std::uint8_t, 3> out{};
-                std::size_t idx = 0;
-                bool done = false;
-                while (!s.empty() && idx < 3) {
-                    auto comma = s.find(',');
-                    auto tok = trim(s.substr(0, comma));
-                    unsigned v = 0;
-                    auto [e, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), v);
-                    if (tok.empty() || ec != std::errc{} || e != tok.data() + tok.size() || v > 255) return std::nullopt;
-                    out[idx++] = static_cast<std::uint8_t>(v);
-                    if (comma == std::string_view::npos) { done = true; break; }
-                    s.remove_prefix(comma + 1);
-                }
-                if (idx == 3 && done) return out;
-                return std::nullopt;
-            }
-            if (auto dec = encoding::decode_base64_flexible(s); dec && dec->size() == 3) {
-                return std::array<std::uint8_t, 3>{
-                    static_cast<std::uint8_t>((*dec)[0]),
-                    static_cast<std::uint8_t>((*dec)[1]),
-                    static_cast<std::uint8_t>((*dec)[2])};
-            }
-            return std::nullopt;
-        }
-
         auto leading_slash(std::string_view p) -> std::string {
             if (p.empty()) return "/";
             return p.front() == '/' ? std::string(p) : "/" + std::string(p);
@@ -147,6 +118,20 @@ namespace provider::ws_detail {
                 if (!norm.empty() && (allow_tls12 || norm != "tls12")) {
                     os << "      fingerprint " << kdl_quote(norm) << '\n';
                     using_tls12 = (norm == "tls12");
+                }
+            }
+            if (!t.alpn.empty() && lower_ascii(n.protocol) != "tuic") {
+                std::vector<std::string_view> valid_alpn;
+                for (auto const& a : t.alpn) {
+                    if (!a.empty() && a.size() <= 255 && valid_alpn.size() < 16 &&
+                        std::ranges::all_of(a, [](unsigned char c) { return c >= 33 && c <= 126; }) &&
+                        !std::ranges::contains(valid_alpn, std::string_view(a)))
+                        valid_alpn.push_back(a);
+                }
+                if (!valid_alpn.empty()) {
+                    os << "      alpn";
+                    for (auto a : valid_alpn) os << ' ' << kdl_quote(a);
+                    os << '\n';
                 }
             }
             if (t.fragment || t.record_fragment) {
@@ -257,7 +242,8 @@ namespace provider::ws_detail {
 
     auto node_is_datagram_capable(WorkspaceNode const& n) noexcept -> bool {
         auto pr = lower_ascii(n.protocol);
-        if (pr == "ssh" || pr == "naive" || pr == "shadowtls" || pr == "http" || pr == "https" || pr == "http-connect")
+        if (pr == "ssh" || pr == "naive" || pr == "shadowtls" || pr == "tor" ||
+            pr == "http" || pr == "https" || pr == "http-connect")
             return false;
         if (pr == "shadowsocks" || pr == "ss") {
             auto pe = lower_ascii(n.packet_encoding);
@@ -273,11 +259,20 @@ namespace provider::ws_detail {
         if (proto == "ss") proto = "shadowsocks";
         if (proto == "hy2") proto = "hysteria2";
         if (proto == "wg") proto = "wireguard";
+        if (proto == "openvpn") proto = "openvpn-client";
         if (proto == "socks") proto = "socks5";
         if (proto == "http" || proto == "https") proto = "http-connect";
         if (proto == "vmess" || proto == "ssr" || proto == "shadowsocksr" || proto == "hysteria")
             return std::unexpected("unsupported legacy protocol '" + proto + "' on " + std::string(tag));
-        if (n.server.empty() || n.port == 0)
+        if (is_workspace_endpoint_protocol(proto, n.extra.masque_mode))
+            return emit_node_endpoint(ctx, n, proto, tag, display_name, detour);
+        std::string server = n.server;
+        std::uint16_t port = n.port;
+        if (proto == "tor") {
+            if (server.empty()) server = "127.0.0.1";
+            if (port == 0) port = 9050;
+        }
+        if (server.empty() || port == 0)
             return std::unexpected("outbound missing server or port: " + std::string(tag));
         struct RollbackGuard {
             ComposeContext& c;
@@ -285,13 +280,13 @@ namespace provider::ws_detail {
             bool ok = false;
             ~RollbackGuard() { if (!ok) c.rollback_to(cp); }
         } guard{ctx, ctx.checkpoint()};
-        ctx.note_protect_host(n.server);
+        ctx.note_protect_host(server);
 
         std::ostringstream os;
-        bool is_ep = (proto == "wireguard");
-        os << (is_ep ? "  endpoint " : "  outbound ") << kdl_quote(tag) << " type=" << kdl_quote(proto) << " {\n";
+        std::string_view emit_proto = (proto == "tor") ? std::string_view("socks5") : std::string_view(proto);
+        os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(emit_proto) << " {\n";
         if (!display_name.empty()) os << "    display-name " << kdl_quote(display_name) << '\n';
-        os << "    server host=" << kdl_quote(n.server) << " port=" << n.port << '\n';
+        os << "    server host=" << kdl_quote(server) << " port=" << port << '\n';
 
         if (proto == "vless") {
             auto uuid = !n.password.empty() ? n.password : n.username;
@@ -385,10 +380,22 @@ namespace provider::ws_detail {
             int ver = (n.extra.snell_version == 6) ? 6 : 4;
             os << "    version " << ver << '\n';
             os << "    psk-file " << kdl_quote(*kf) << '\n';
-            auto obfs = lower_ascii(n.extra.snell_obfs);
-            if (ver == 4 && (obfs == "http" || obfs == "tls")) {
-                os << "    obfs " << kdl_quote(obfs) << '\n';
-                if (!n.extra.snell_obfs_host.empty()) os << "    obfs-host " << kdl_quote(n.extra.snell_obfs_host) << '\n';
+            if (ver == 6) {
+                if (!n.extra.snell_userkey.empty()) {
+                    auto uk = ctx.write_hashed_secret("snell-user", n.extra.snell_userkey);
+                    if (!uk) return std::unexpected(uk.error());
+                    os << "    user-file " << kdl_quote(*uk) << '\n';
+                }
+                auto mode = lower_ascii(n.extra.snell_mode);
+                if (mode == "default" || mode == "unshaped" || mode == "unsafe-raw")
+                    os << "    mode " << kdl_quote(mode) << '\n';
+            } else {
+                auto obfs = lower_ascii(n.extra.snell_obfs);
+                if (obfs == "none" || obfs == "http" || obfs == "tls") {
+                    os << "    obfs-mode " << kdl_quote(obfs) << '\n';
+                    if ((obfs == "http" || obfs == "tls") && !n.extra.snell_obfs_host.empty())
+                        os << "    obfs-host " << kdl_quote(n.extra.snell_obfs_host) << '\n';
+                }
             }
             if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
         } else if (proto == "naive") {
@@ -425,45 +432,16 @@ namespace provider::ws_detail {
             }
             if (n.method == "chacha20-poly1305@openssh.com" || n.method == "aes256-gcm@openssh.com" ||
                 n.method == "aes128-gcm@openssh.com") os << "    cipher " << kdl_quote(n.method) << '\n';
-        } else if (proto == "wireguard") {
-            if (n.password.empty() || n.extra.wg_peer_public_key.empty() || n.extra.wg_local_addresses.empty())
-                return std::unexpected("WireGuard requires private key, peer public key and local_addresses on " + std::string(tag));
-            auto priv = ctx.write_hashed_secret("wg-priv", n.password);
-            if (!priv) return std::unexpected(priv.error());
-            auto pub = ctx.write_hashed_secret("wg-pub", n.extra.wg_peer_public_key);
-            if (!pub) return std::unexpected(pub.error());
-            os << "    private-key-file " << kdl_quote(*priv) << '\n';
-            os << "    peer-public-key-file " << kdl_quote(*pub) << '\n';
-            if (!n.extra.wg_preshared_key.empty()) {
-                auto psk = ctx.write_hashed_secret("wg-psk", n.extra.wg_preshared_key);
-                if (!psk) return std::unexpected(psk.error());
-                os << "    preshared-key-file " << kdl_quote(*psk) << '\n';
-            }
-            for (auto const& addr : n.extra.wg_local_addresses)
-                if (!addr.empty()) os << "    local-address " << kdl_quote(addr) << '\n';
-            auto mtu = std::clamp<std::uint16_t>(n.extra.wg_mtu ? n.extra.wg_mtu : 1420, 68, 1500);
-            os << "    mtu " << mtu << '\n';
-            if (!n.extra.wg_reserved.empty()) {
-                auto res = parse_wg_reserved(n.extra.wg_reserved);
-                if (!res) return std::unexpected("invalid WireGuard reserved bytes on " + std::string(tag));
-                os << "    reserved " << unsigned((*res)[0]) << ' ' << unsigned((*res)[1]) << ' ' << unsigned((*res)[2]) << '\n';
-            }
         } else if (proto == "masque") {
             if (n.password.empty()) return std::unexpected("MASQUE requires bearer token on " + std::string(tag));
             auto bf = ctx.write_hashed_secret("masque-bearer", n.password);
             if (!bf) return std::unexpected(bf.error());
-            std::string auth_host = !n.tls.sni.empty() ? n.tls.sni : n.server;
+            std::string auth_host = !n.extra.masque_authority.empty() ? n.extra.masque_authority
+                                                                      : (!n.tls.sni.empty() ? n.tls.sni : server);
             os << "    authority " << kdl_quote(auth_host) << '\n';
             os << "    authentication {\n      bearer-file " << kdl_quote(*bf) << "\n    }\n";
             if (auto ok = emit_tls(ctx, os, n, tag, false, false, true, true, false); !ok) return std::unexpected(ok.error());
-            auto mode = lower_ascii(n.extra.masque_mode);
-            if (mode == "connect-ip") {
-                os << "    mode \"connect-ip\"\n";
-                if (!n.extra.masque_path.empty()) os << "    path " << kdl_quote(leading_slash(n.extra.masque_path)) << '\n';
-                for (auto const& la : n.extra.masque_local_addresses)
-                    if (!la.empty()) os << "    local-address " << kdl_quote(la) << '\n';
-            }
-        } else if (proto == "socks5" || proto == "http-connect") {
+        } else if (proto == "socks5" || proto == "http-connect" || proto == "tor") {
             if (!n.username.empty() && !n.password.empty()) {
                 auto pf = ctx.write_hashed_secret("proxy-pass", n.password);
                 if (!pf) return std::unexpected(pf.error());
@@ -479,13 +457,13 @@ namespace provider::ws_detail {
             if (!pf) return std::unexpected(pf.error());
             os << "    authentication {\n      password-file " << kdl_quote(*pf) << "\n    }\n";
             if (auto ok = emit_tls(ctx, os, n, tag, false, false, true, false, true); !ok) return std::unexpected(ok.error());
-            os << "    strict-tls13 #true\n";
+            os << "    strict-tls13 " << (n.extra.shadowtls_strict_tls13 ? "#true" : "#false") << '\n';
         } else {
             return std::unexpected("unsupported outbound protocol '" + proto + "' on " + std::string(tag));
         }
 
         if (!detour.empty()) os << "    detour " << kdl_quote(detour) << '\n';
-        else emit_physical_socket_opts(ctx, os, n.server, detour);
+        else emit_physical_socket_opts(ctx, os, server, detour);
         os << "  }\n";
         guard.ok = true;
         return os.str();

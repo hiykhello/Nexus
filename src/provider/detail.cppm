@@ -1,5 +1,6 @@
 module provider:detail;
 import std;
+import functional;
 import encoding.base64;
 import encoding.hex;
 import encoding.json;
@@ -226,9 +227,37 @@ namespace provider::detail {
         case ProxyProtocol::ssh: return "ssh";
         case ProxyProtocol::socks5: return "socks5";
         case ProxyProtocol::http_connect: return "http-connect";
+        case ProxyProtocol::shadowtls: return "shadowtls";
+        case ProxyProtocol::tor: return "tor";
         case ProxyProtocol::wireguard: return "wireguard";
+        case ProxyProtocol::tailscale: return "tailscale";
+        case ProxyProtocol::openvpn_client: return "openvpn-client";
+        case ProxyProtocol::openconnect: return "openconnect";
+        case ProxyProtocol::masque_client: return "masque-client";
         }
         return "vless";
+    }
+
+    inline auto is_endpoint_protocol(ProxyProtocol p) noexcept -> bool {
+        return p == ProxyProtocol::wireguard || p == ProxyProtocol::tailscale ||
+               p == ProxyProtocol::openvpn_client || p == ProxyProtocol::openconnect ||
+               p == ProxyProtocol::masque_client;
+    }
+
+    inline auto is_domain_hostname(std::string_view host) noexcept -> bool {
+        if (host.empty() || host.size() > 253 || platform::parse_ip_address(host)) return false;
+        std::size_t start = 0;
+        for (std::size_t i = 0; i <= host.size(); ++i) {
+            if (i == host.size() || host[i] == '.') {
+                if (i == start || i - start > 63 || host[start] == '-' || host[i - 1] == '-') return false;
+                start = i + 1;
+            } else {
+                auto c = static_cast<unsigned char>(host[i]);
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+                    return false;
+            }
+        }
+        return true;
     }
 
     inline auto json_escape(std::string_view s) -> std::string {
@@ -282,11 +311,21 @@ namespace provider::detail {
         }
     };
 
+    using DetailSecretWriter = functional::copyable_function<std::expected<std::string, std::string>(
+        std::string_view key_hint, std::string_view content)>;
+
     [[nodiscard]] auto parse_duration_ms(std::string_view s) -> std::uint32_t;
-    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> void;
+    [[nodiscard]] auto validate_singbox_deprecated(JsonVal const& root) -> std::expected<void, std::string>;
+    [[nodiscard]] auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string>;
+    [[nodiscard]] auto parse_singbox_endpoint(JsonVal const& ep) -> std::expected<ParsedProxy, std::string>;
+    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc) -> void;
+    [[nodiscard]] auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> std::expected<void, std::string>;
     auto emit_converted_routing_kdl(std::ostringstream& out, ParsedDocument& doc,
         std::set<std::string> const& valid_tags,
         std::unordered_map<std::string, std::string> const& name_to_tag,
+        std::set<std::string> const& dns_server_tags,
+        std::set<std::string> const& http_client_tags,
+        std::string const& default_http_client,
         std::string const& def_out, bool def_block) -> void;
 
     [[nodiscard]] auto parse_yaml_dom(std::string_view body) -> std::expected<YamlVal, std::string>;
@@ -296,4 +335,13 @@ namespace provider::detail {
         -> std::expected<ParsedDocument, std::string>;
     [[nodiscard]] auto parse_singbox_or_sip008(std::string_view body, ProviderFormat hint)
         -> std::expected<ParsedDocument, std::string>;
+    [[nodiscard]] auto looks_like_ovpn(std::string_view body) noexcept -> bool;
+    [[nodiscard]] auto parse_ovpn_document(std::string_view body)
+        -> std::expected<ParsedDocument, std::string>;
+    [[nodiscard]] auto emit_endpoint_kdl(ParsedProxy const& p, DetailSecretWriter& write_secret,
+        std::string_view fallback_ca, std::string_view resolved_domain_resolver = {})
+        -> std::expected<std::string, std::string>;
+    [[nodiscard]] auto emit_outbound_kdl_with_resolver(ParsedProxy const& p, DetailSecretWriter& write_secret,
+        std::string_view fallback_ca, std::string_view resolved_domain_resolver)
+        -> std::expected<std::string, std::string>;
 }

@@ -156,10 +156,15 @@ namespace provider::ws_detail {
         if (!doc || doc->size() != 1)
             return std::unexpected("custom_kdl must contain exactly one outbound node on " + std::string(tag));
         auto& node = doc->front();
-        if (node.name != "outbound") {
+        auto is_ep_kind = [](std::string_view s) noexcept {
+            return s == "wireguard" || s == "tailscale" || s == "openvpn-client" ||
+                   s == "openconnect" || s == "masque-client";
+        };
+        if (node.name != "outbound" && node.name != "endpoint") {
+            bool ep = is_ep_kind(node.name);
             if (!std::ranges::any_of(node.properties, [](auto const& kv) { return kv.first == "type"; }))
                 node.properties.push_back({"type", glaze::KdlValue{node.name, {}}});
-            node.name = "outbound";
+            node.name = ep ? "endpoint" : "outbound";
         }
         node.arguments = {glaze::KdlValue{std::string(tag), {}}};
         std::erase_if(node.children, [](auto const& c) {
@@ -328,8 +333,19 @@ namespace provider::ws_detail {
                 bool auto_r = in.auto_route || (is_linux && in.strict_route);
                 if (auto_r) ins << "    auto-route #true\n";
                 if (is_linux && in.strict_route) ins << "    strict-route #true\n";
-                bool eim = in.endpoint_independent_nat.value_or(true);
-                if (ctx.fake_ip_active || !eim) ins << "    udp-mapping \"address-port-dependent\"\n";
+                auto valid_nat = [](std::string_view v) noexcept {
+                    return v == "endpoint-independent" || v == "address-dependent" || v == "address-port-dependent";
+                };
+                auto um = lower_ascii(trim(in.udp_mapping));
+                auto uf = lower_ascii(trim(in.udp_filtering));
+                if (!um.empty() && !valid_nat(um))
+                    return std::unexpected("invalid TUN udp_mapping '" + in.udp_mapping + "' on " + tag);
+                if (!uf.empty() && !valid_nat(uf))
+                    return std::unexpected("invalid TUN udp_filtering '" + in.udp_filtering + "' on " + tag);
+                if (ctx.fake_ip_active && (um.empty() || um == "endpoint-independent"))
+                    um = "address-port-dependent";
+                if (!um.empty()) ins << "    udp-mapping " << kdl_quote(um) << '\n';
+                if (!uf.empty()) ins << "    udp-filtering " << kdl_quote(uf) << '\n';
                 if (is_linux ? in.strict_route : auto_r) {
                     if (in.route_exclude_private) ins << "    route-exclude-private #true\n";
                     for (auto const& ex : in.route_exclude)

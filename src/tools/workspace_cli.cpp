@@ -18,7 +18,7 @@ namespace {
         "usage:\n"
         "  nexus workspace compose --workspace <ws.json> --host <host.json> --secrets-dir <dir> [--active <id>] [--emit-kdl <out.kdl>] [--gc-secrets] [--previous-secret <path>...] [--untrusted] [--override-dns] [--json-result]\n"
         "  nexus workspace compose --host-override --raw-kdl <raw.kdl> --host <host.json> [--secrets-dir <dir>] [--workspace <dns-ws.json>] [--untrusted] [--override-dns] [--emit-kdl <out.kdl>] [--json-result]\n"
-        "  nexus workspace refresh-subscription --workspace <ws.json> --subscription-id <id> --payload <file|-> [--format auto|uri|base64|clash|sing-box|sip008] [--now-ms <ms>] [--out-workspace <out.json>] [--json-result]\n"
+        "  nexus workspace refresh-subscription --workspace <ws.json> --subscription-id <id> --payload <file|-> [--format auto|uri|base64|clash|sing-box|sip008|ovpn] [--now-ms <ms>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace export-share --workspace <ws.json> --id <target-id> [--id <id2>...] [--json-result]\n"
         "  nexus workspace import-share --workspace <ws.json> (--uri <nexus://...> | --uri-file <file>) [--subscription-id <sub-id>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace seal-sync --workspace <ws.json> (--passphrase-file <file> | --passphrase-env <VAR>) [--device-label <lbl>] [--out <env.enc>] [--json-result]\n"
@@ -121,6 +121,7 @@ namespace {
         if (fmt == "clash") return provider::ProviderFormat::clash_yaml;
         if (fmt == "sing-box" || fmt == "singbox") return provider::ProviderFormat::singbox_json;
         if (fmt == "sip008") return provider::ProviderFormat::sip008_json;
+        if (fmt == "ovpn" || fmt == "openvpn") return provider::ProviderFormat::ovpn;
         return std::nullopt;
     }
 

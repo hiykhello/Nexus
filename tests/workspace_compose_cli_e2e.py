@@ -161,7 +161,7 @@ def test_workspace_v2_compose_and_platforms(nexus: str, root: Path) -> None:
         "schema_version": 2, "platform": "android", "state_dir": str(root / "and-state"),
         "dns_listen": "127.0.0.1:1053",
         "inbounds": [
-            {"tag": "tun-in", "type": "tun", "mtu": 1400, "endpoint_independent_nat": False},
+            {"tag": "tun-in", "type": "tun", "mtu": 1400, "udp_mapping": "address-port-dependent"},
             {"tag": "local-mixed", "type": "mixed", "listen": "127.0.0.1:10808"},
         ],
         "android": {"protect_socket_path": "/tmp/nexus-protect.sock"},
@@ -305,7 +305,7 @@ def test_linux_strict_route_and_raw_config_override(nexus: str, root: Path) -> N
     }
     host_and = {
         "schema_version": 2, "platform": "android", "control_socket": "/tmp/nx-fc-ctl.sock",
-        "inbounds": [{"tag": "tun-in", "type": "tun", "mtu": 1480, "endpoint_independent_nat": False}],
+        "inbounds": [{"tag": "tun-in", "type": "tun", "mtu": 1480, "udp_mapping": "address-port-dependent"}],
     }
     rc, res_fc, _, _ = compose(nexus, root, "and-fc", ws_fc, host_and, emit_kdl=True)
     assert rc == 0 and res_fc["ok"], res_fc
@@ -347,10 +347,13 @@ def test_uri_parser_hy2_mport_and_wg_reserved(nexus: str, root: Path) -> None:
     assert "reserved " not in nodes["WG-BadCSV"]["kdl"], nodes["WG-BadCSV"]["kdl"]
     for tag, n in nodes.items():
         probe = root / f"uri-{tag}.kdl"
+        is_ep = n["kdl"].lstrip().startswith("endpoint ")
+        ob_block = 'outbounds {\noutbound "direct" type="direct"\n' + ("" if is_ep else n["kdl"]) + '}\n'
+        ep_block = ('endpoints {\n' + n["kdl"] + '}\n') if is_ep else ""
         probe.write_text(
             'schema-version 1\nrole "client"\ncertificate { store "system"; }\n'
             'inbounds { inbound "i" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }\n'
-            'outbounds {\noutbound "direct" type="direct"\n' + n["kdl"] + '}\n'
+            + ob_block + ep_block +
             f'routing {{ final "{tag}"; }}\n'
         )
         chk = subprocess.run([nexus, "check", str(probe)], capture_output=True, text=True, timeout=15)

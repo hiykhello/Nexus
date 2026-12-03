@@ -303,9 +303,13 @@ namespace provider::ws_detail {
         -> std::expected<Workspace, std::string>;
     auto ensure_canonical_proxy_group(Workspace& ws) -> void;
 
-    // Implemented in workspace_emit.cpp
+    // Implemented in workspace_emit.cpp & workspace_emit_endpoints.cpp
     auto outbound_is_xhttp_vless(WorkspaceOutbound const& ob) noexcept -> bool;
     auto node_is_datagram_capable(WorkspaceNode const& n) noexcept -> bool;
+    auto is_workspace_endpoint_protocol(std::string_view proto, std::string_view masque_mode) noexcept -> bool;
+    auto emit_node_endpoint(ComposeContext& ctx, WorkspaceNode const& n, std::string_view proto,
+                            std::string_view tag, std::string_view display_name, std::string_view detour)
+        -> std::expected<std::string, std::string>;
     auto emit_node_outbound(ComposeContext& ctx, WorkspaceNode const& n, std::string_view tag,
                             std::string_view display_name, std::string_view detour)
         -> std::expected<std::string, std::string>;

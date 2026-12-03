@@ -253,7 +253,6 @@ rules:
   "inbounds": [{"type": "mixed", "listen_port": 7895}],
   "outbounds": [
     {"type": "direct", "tag": "direct"},
-    {"type": "block", "tag": "block"},
     {"type": "trojan", "tag": "SB-TR", "server": "198.51.100.30", "server_port": 443, "password": "pw", "tls": {"enabled": true, "server_name": "tr.sb.test"}},
     {"type": "selector", "tag": "proxy", "outbounds": ["SB-TR", "direct"]}
   ],

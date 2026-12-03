@@ -4,7 +4,7 @@ import rulefile;
 
 namespace {
     constexpr std::string_view usage =
-        "usage: nexus convert-config [--emit-nodes-json] [--from auto|uri|base64|clash|sing-box|sip008] "
+        "usage: nexus convert-config [--emit-nodes-json] [--from auto|uri|base64|clash|sing-box|sip008|ovpn] "
         "[--secrets-dir <dir>] [--inline-placeholders] [--inbound-listen <host:port>] "
         "[--inbound-type mixed|socks5|http] [--default-group <name>] [--ca-file <path>] "
         "[--include <regex>] [--exclude <regex>] [--tag-prefix <prefix>] "
@@ -18,6 +18,7 @@ namespace {
         if (s == "clash" || s == "clash-yaml") return F::clash_yaml;
         if (s == "sing-box" || s == "singbox" || s == "singbox-json") return F::singbox_json;
         if (s == "sip008") return F::sip008_json;
+        if (s == "ovpn" || s == "openvpn") return F::ovpn;
         return std::nullopt;
     }
 }

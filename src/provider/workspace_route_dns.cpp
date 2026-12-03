@@ -177,8 +177,20 @@ namespace provider::ws_detail {
         // Stable http-clients {} whenever ANY workspace rule_sets[] asset is remote (prevents tun_live_identity drift!)
         bool emit_http_clients = (ctx.any_workspace_remote_ruleset || route_has_remote || dns_has_remote);
         if (emit_http_clients && ctx.dns_emitted && !ctx.resolved_ca_file.empty() && !ctx.direct_dns_primary.empty()) {
+            std::set<std::string> extra_clients;
+            for (auto const& a : ctx.ws.rule_sets) {
+                if (lower_ascii(a.source_type) == "remote" && !a.http_client.empty()) {
+                    auto hc = sanitize_tag(a.http_client, "ruleset-http");
+                    if (hc != "ruleset-http") extra_clients.insert(std::move(hc));
+                }
+            }
             http_clients_out << "http-clients {\n  default \"ruleset-http\"\n  ruleset-http {\n    outbound \"direct\"\n    domain-resolver "
-                             << kdl_quote(ctx.direct_dns_primary) << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n}\n";
+                             << kdl_quote(ctx.direct_dns_primary) << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
+            for (auto const& hc : extra_clients) {
+                http_clients_out << "  " << kdl_quote(hc) << " {\n    outbound \"direct\"\n    domain-resolver "
+                                 << kdl_quote(ctx.direct_dns_primary) << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
+            }
+            http_clients_out << "}\n";
         }
         return {};
     }

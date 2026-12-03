@@ -252,9 +252,15 @@ namespace provider {
         out.congestion_control = qget({"congestion_control", "cc"});
         out.udp_relay_mode = qget({"udp_relay_mode"});
         if (out.protocol == ProxyProtocol::snell) {
-            if (auto v = qget({"version", "v"}); v == "4") out.snell_version = 4;
+            auto v = qget({"version", "v"});
+            if (v == "6") out.snell_version = 6;
+            else if (v == "4") out.snell_version = 4;
             else out.snell_version = 5;
             out.obfs_password = out.host_header = qget({"obfs-host", "obfs_host"});
+            out.obfs_uri = qget({"obfs-uri", "obfs_uri"});
+            out.snell_mode = lower_ascii(qget({"mode"}));
+            out.snell_userkey = qget({"userkey", "user_key", "user-key"});
+            if (auto r = qget({"reuse"}); !r.empty()) out.snell_reuse = is_truthy(r);
         }
         if (out.protocol == ProxyProtocol::ssh) {
             out.method = qget({"cipher"});

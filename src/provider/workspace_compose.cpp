@@ -271,7 +271,6 @@ namespace provider {
         }
         mark_ref(ws.dns.simple.remote_detour_target);
         for (auto const& cs : ws.dns.simple.custom_servers) mark_ref(cs.detour_target);
-        for (auto const& a : ws.rule_sets) if (!a.download_detour.empty()) mark_ref(a.download_detour);
         for (std::size_t gi = 0; gi < n_grps; ++gi) {
             for (auto const& m : grp_members[gi]) mark_ref(m);
             if (!ws.groups[gi].selected_target.empty()) mark_ref(ws.groups[gi].selected_target);

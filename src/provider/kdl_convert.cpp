@@ -1,0 +1,339 @@
+// Standalone convert-config KDL assembly (DNS, http-clients, outbounds, endpoints, groups, routing).
+module provider;
+import std;
+import platform.ip_address;
+import :detail;
+
+namespace provider {
+    using namespace detail;
+
+    namespace {
+        auto parse_listen_ep(std::string_view s) -> std::pair<std::string, std::uint16_t> {
+            if (auto hp = split_host_port(s)) return *hp;
+            return {"127.0.0.1", 7890};
+        }
+
+        auto system_ca_exists() -> bool {
+            for (std::string_view p : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}) {
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(p, ec) && !ec) return true;
+            }
+            return false;
+        }
+
+        auto is_supported_rs_fmt(std::string_view fmt) noexcept -> bool {
+            return fmt == "kdl" || fmt == "beve" || fmt == "srs" || fmt == "nxmm" || fmt == "json" ||
+                   fmt == "domain-list" || fmt == "ipcidr-list" || fmt == "classical" || fmt == "adguard";
+        }
+
+        auto emit_dns_and_http_clients(std::ostringstream& out, ParsedDocument const& doc,
+                                       std::set<std::string> const& valid_tags,
+                                       std::set<std::string> const& non_manual_groups,
+                                       std::unordered_map<std::string, ProxyProtocol> const& ep_kinds,
+                                       std::set<std::string> const& known_dns_tags,
+                                       std::string_view fallback_ca,
+                                       bool need_dns, bool any_remote_rs,
+                                       std::set<std::string>& dns_tags_out,
+                                       std::set<std::string>& hc_tags_out,
+                                       std::string& def_hc_out) -> void {
+            std::vector<std::string> dns_lines;
+            std::string first_dns;
+            bool need_local_fallback = false;
+            for (auto const& ds : doc.dns_servers) {
+                if (ds.tag.empty() || dns_tags_out.contains(ds.tag)) continue;
+                auto t = lower_ascii(ds.type);
+                if (t == "local" || t == "dhcp" || t == "mdns") {
+                    dns_lines.push_back("    server " + kdl_escape(ds.tag) + " type=" + kdl_escape(t) + "\n");
+                    dns_tags_out.insert(ds.tag);
+                    if (first_dns.empty()) first_dns = ds.tag;
+                } else if (t == "tailscale" || t == "openvpn" || t == "openconnect") {
+                    auto it = ep_kinds.find(ds.endpoint_tag);
+                    bool match = it != ep_kinds.end() &&
+                        ((t == "tailscale" && it->second == ProxyProtocol::tailscale) ||
+                         (t == "openvpn" && it->second == ProxyProtocol::openvpn_client) ||
+                         (t == "openconnect" && it->second == ProxyProtocol::openconnect));
+                    if (!match) continue;
+                    std::ostringstream l;
+                    l << "    server " << kdl_escape(ds.tag) << " type=" << kdl_escape(t)
+                      << " endpoint=" << kdl_escape(ds.endpoint_tag);
+                    if (ds.accept_default_resolvers) l << " accept-default-resolvers=#true";
+                    if (ds.accept_search_domain) l << " accept-search-domain=#true";
+                    l << '\n';
+                    dns_lines.push_back(l.str());
+                    dns_tags_out.insert(ds.tag);
+                    if (first_dns.empty()) first_dns = ds.tag;
+                } else if (t == "udp" || t == "tcp" || t == "tls" || t == "https" || t == "quic" || t == "https3") {
+                    if (ds.host.empty()) continue;
+                    bool is_ip = platform::parse_ip_address(ds.host).has_value();
+                    bool enc = (t == "tls" || t == "https" || t == "quic" || t == "https3");
+                    std::string sni = !ds.server_name.empty() ? ds.server_name : (is_domain_hostname(ds.host) ? ds.host : std::string{});
+                    if (enc && !is_domain_hostname(sni)) continue;
+                    std::string dr;
+                    if (!is_ip) {
+                        if (!is_domain_hostname(ds.host)) continue;
+                        if (!ds.domain_resolver.empty() && ds.domain_resolver != ds.tag &&
+                            known_dns_tags.contains(ds.domain_resolver))
+                            dr = ds.domain_resolver;
+                        else { dr = "local"; need_local_fallback = true; }
+                    }
+                    std::ostringstream l;
+                    l << "    server " << kdl_escape(ds.tag) << " type=" << kdl_escape(t) << " host=" << kdl_escape(ds.host);
+                    if (ds.port > 0) l << " port=" << ds.port;
+                    if (enc) {
+                        l << " server-name=" << kdl_escape(sni);
+                        if (!fallback_ca.empty()) l << " ca-file=" << kdl_escape(fallback_ca);
+                    }
+                    if ((t == "https" || t == "https3") && !ds.path.empty()) l << " path=" << kdl_escape(ds.path);
+                    if (!dr.empty()) l << " domain-resolver=" << kdl_escape(dr);
+                    if (!ds.detour.empty() && valid_tags.contains(ds.detour) && ds.detour != "block")
+                        l << " detour=" << kdl_escape(ds.detour);
+                    l << '\n';
+                    dns_lines.push_back(l.str());
+                    dns_tags_out.insert(ds.tag);
+                    if (first_dns.empty()) first_dns = ds.tag;
+                }
+            }
+            if ((need_dns || any_remote_rs || !doc.http_clients.empty() || need_local_fallback) &&
+                !dns_tags_out.contains("local") && (dns_lines.empty() || need_local_fallback)) {
+                dns_lines.insert(dns_lines.begin(), "    server \"local\" type=\"local\"\n");
+                dns_tags_out.insert("local");
+                if (first_dns.empty()) first_dns = "local";
+            }
+            if (!dns_lines.empty()) {
+                out << "dns {\n  servers {\n";
+                for (auto const& l : dns_lines) out << l;
+                out << "  }\n  final " << kdl_escape(first_dns) << "\n}\n";
+            }
+            if (dns_tags_out.empty()) return;
+            std::string boot_dr = dns_tags_out.contains(doc.default_domain_resolver) ? doc.default_domain_resolver : first_dns;
+            std::vector<ParsedHttpClient> clients;
+            for (auto const& hc : doc.http_clients) {
+                if (hc.tag.empty() || hc_tags_out.contains(hc.tag)) continue;
+                hc_tags_out.insert(hc.tag);
+                clients.push_back(hc);
+            }
+            if (any_remote_rs) {
+                for (auto const& rs : doc.rule_sets) {
+                    if (rs.source_type != "remote" || !rs.url.starts_with("https://") || !is_supported_rs_fmt(rs.format)) continue;
+                    if (!rs.http_client.empty() && !hc_tags_out.contains(rs.http_client)) {
+                        hc_tags_out.insert(rs.http_client);
+                        clients.push_back(ParsedHttpClient{.tag = rs.http_client, .detour = "direct", .domain_resolver = boot_dr});
+                    } else if (rs.http_client.empty() && def_hc_out.empty()) {
+                        def_hc_out = hc_tags_out.contains(doc.default_http_client) ? doc.default_http_client : std::string("ruleset-http");
+                        if (hc_tags_out.insert(def_hc_out).second)
+                            clients.push_back(ParsedHttpClient{.tag = def_hc_out, .detour = "direct", .domain_resolver = boot_dr});
+                    }
+                }
+            }
+            if (def_hc_out.empty() && !doc.default_http_client.empty() && hc_tags_out.contains(doc.default_http_client))
+                def_hc_out = doc.default_http_client;
+            if (!clients.empty()) {
+                out << "http-clients {\n";
+                if (!def_hc_out.empty()) out << "  default " << kdl_escape(def_hc_out) << '\n';
+                for (auto const& hc : clients) {
+                    std::string ob = (!hc.detour.empty() && valid_tags.contains(hc.detour) &&
+                                      hc.detour != "block" && !non_manual_groups.contains(hc.detour))
+                        ? hc.detour : std::string("direct");
+                    std::string dr = (!hc.domain_resolver.empty() && dns_tags_out.contains(hc.domain_resolver))
+                        ? hc.domain_resolver : boot_dr;
+                    out << "  " << kdl_escape(hc.tag) << " {\n    outbound " << kdl_escape(ob)
+                        << "\n    domain-resolver " << kdl_escape(dr) << '\n';
+                    auto ca = (!hc.ca_file.empty() && hc.ca_file.front() == '/') ? std::string_view(hc.ca_file) : fallback_ca;
+                    if (!ca.empty()) out << "    ca-file " << kdl_escape(ca) << '\n';
+                    out << "  }\n";
+                }
+                out << "}\n";
+            }
+        }
+    }
+
+    auto convert_config_to_kdl(std::string_view input, ConvertOptions const& opts)
+        -> std::expected<std::pair<std::string, std::vector<std::string>>, std::string> {
+        auto parsed = parse_subscription(input, opts.format);
+        if (!parsed) return std::unexpected(parsed.error());
+        auto doc = std::move(*parsed);
+        if (auto ok = apply_filter(doc.proxies, opts.filter); !ok) return std::unexpected(ok.error());
+        if (doc.proxies.empty() && doc.groups.empty())
+            return std::unexpected("no matching proxies after filtering");
+
+        std::set<std::string> known_dns_tags;
+        for (auto const& ds : doc.dns_servers) {
+            auto t = lower_ascii(ds.type);
+            if (!ds.tag.empty() && t != "tailscale" && t != "openvpn" && t != "openconnect")
+                known_dns_tags.insert(ds.tag);
+        }
+
+        std::set<std::string> used_secrets;
+        std::string fallback_ca = !opts.ca_file.empty() ? opts.ca_file : opts.filter.ca_file;
+        std::vector<std::pair<std::string, std::string>> emitted;
+        std::set<std::string> valid_tags{"direct", "block"};
+        std::unordered_map<std::string, std::string> name_to_tag;
+        std::unordered_map<std::string, ProxyProtocol> ep_kinds;
+        bool any_insecure = false, any_ech_dns = false, any_dr = false;
+        for (auto const& p : doc.proxies) {
+            if (p.skip_cert_verify) any_insecure = true;
+            if (p.ech_dns) any_ech_dns = true;
+            std::string dr;
+            if (!p.domain_resolver.empty() && known_dns_tags.contains(p.domain_resolver) &&
+                (p.protocol == ProxyProtocol::tailscale || is_domain_hostname(p.host))) {
+                dr = p.domain_resolver;
+                any_dr = true;
+            }
+            std::set<std::string> pending_secrets;
+            std::vector<StagedSecret> staged_secrets;
+            DetailSecretWriter writer = [&](std::string_view hint, std::string_view content) -> std::expected<std::string, std::string> {
+                return stage_provider_secret(opts, used_secrets, pending_secrets, staged_secrets, hint, content);
+            };
+            auto kdl = emit_outbound_kdl_with_resolver(p, writer, fallback_ca, dr);
+            if (!kdl) { doc.warnings.push_back(kdl.error()); continue; }
+            if (auto committed = commit_provider_secrets(opts, used_secrets, staged_secrets); !committed) {
+                doc.warnings.push_back(committed.error()); continue;
+            }
+            valid_tags.insert(p.tag);
+            if (is_endpoint_protocol(p.protocol)) ep_kinds.emplace(p.tag, p.protocol);
+            if (!p.display_name.empty()) name_to_tag.try_emplace(p.display_name, p.tag);
+            name_to_tag.try_emplace(p.tag, p.tag);
+            emitted.emplace_back(p.tag, std::move(*kdl));
+        }
+        if (!doc.proxies.empty() && emitted.empty()) {
+            std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
+            return std::unexpected("failed to import any valid proxy: " + reason);
+        }
+        if (any_insecure)
+            doc.warnings.push_back("upstream skip-cert-verify/insecure was upgraded to verified TLS (specify --ca-file or trust system CAs)");
+
+        std::ostringstream out;
+        out << "schema-version 1\nrole \"client\"\n";
+        if (!fallback_ca.empty()) out << "certificate {\n  ca-file " << kdl_escape(fallback_ca) << "\n}\n";
+        else if (system_ca_exists()) out << "certificate {\n  store \"system\"\n}\n";
+
+        auto [in_host, in_port] = parse_listen_ep(opts.inbound_listen);
+        if (doc.inbound_port && opts.inbound_listen == "127.0.0.1:7890") in_port = doc.inbound_port;
+        auto in_type = opts.inbound_type.empty() ? doc.inbound_type : opts.inbound_type;
+        if (in_type != "socks5" && in_type != "http") in_type = "mixed";
+        out << "inbounds {\n  inbound \"local-in\" type=" << kdl_escape(in_type) << " {\n    listen host="
+            << kdl_escape(in_host) << " port=" << in_port << "\n    authentication \"none\"\n  }\n}\n";
+
+        out << "outbounds {\n  direct \"direct\"\n  block \"block\"\n";
+        std::vector<std::string> emitted_eps;
+        for (auto const& [tag, node_kdl] : emitted) {
+            if (node_kdl.starts_with("  endpoint ")) emitted_eps.push_back(node_kdl);
+            else out << node_kdl;
+        }
+
+        struct ResolvedGroup { ParsedGroup const* group = nullptr; std::vector<std::string> members; bool alive = true; };
+        std::vector<ResolvedGroup> group_candidates;
+        std::set<std::string> declared_groups;
+        for (auto const& g : doc.groups) {
+            if (g.name.empty() || valid_tags.contains(g.name) || !declared_groups.insert(g.name).second) continue;
+            group_candidates.push_back({&g, {}, true});
+            name_to_tag.try_emplace(g.name, g.name);
+        }
+        auto resolve_member = [&](std::string const& m) -> std::string {
+            if (valid_tags.contains(m) || declared_groups.contains(m)) return m;
+            if (auto it = name_to_tag.find(m); it != name_to_tag.end() &&
+                (valid_tags.contains(it->second) || declared_groups.contains(it->second))) return it->second;
+            return {};
+        };
+        for (;;) {
+            bool changed = false;
+            for (auto& rg : group_candidates) {
+                if (!rg.alive) continue;
+                auto const& g = *rg.group;
+                rg.members.clear();
+                for (auto const& raw_m : g.members) {
+                    auto m = resolve_member(raw_m);
+                    if (m.empty() || m == g.name) continue;
+                    if (!std::ranges::contains(rg.members, m)) rg.members.push_back(std::move(m));
+                }
+                if (rg.members.empty() && g.use_providers.empty())
+                    for (auto const& [t, _] : emitted) rg.members.push_back(t);
+                if (rg.members.empty() && g.use_providers.empty()) {
+                    rg.alive = false; declared_groups.erase(g.name); changed = true;
+                }
+            }
+            if (!changed) break;
+        }
+
+        std::vector<std::string> group_kdl;
+        std::set<std::string> group_names, non_manual_groups, referenced_outbounds;
+        for (auto const& rg : group_candidates) {
+            if (!rg.alive) continue;
+            auto const& g = *rg.group;
+            for (auto const& m : rg.members) referenced_outbounds.insert(m);
+            group_names.insert(g.name);
+            if (g.type != "selector") non_manual_groups.insert(g.name);
+            valid_tags.insert(g.name);
+            std::ostringstream go;
+            go << "  outbound " << kdl_escape(g.name) << " type=" << kdl_escape(g.type) << " {\n";
+            if (!g.display_name.empty()) go << "    display-name " << kdl_escape(g.display_name) << '\n';
+            if (!rg.members.empty()) {
+                go << "    members";
+                for (auto const& m : rg.members) go << ' ' << kdl_escape(m);
+                go << '\n';
+            }
+            for (auto const& u : g.use_providers) go << "    use " << kdl_escape(u) << '\n';
+            if (g.type == "url-test" || g.type == "fallback") {
+                go << "    probe-url " << kdl_escape(g.probe_url) << '\n';
+                go << "    probe-interval-ms " << g.interval_ms << '\n';
+                if (g.type == "url-test") go << "    tolerance-ms " << g.tolerance_ms << '\n';
+            }
+            go << "  }\n";
+            group_kdl.push_back(go.str());
+        }
+        bool need_fallback_group = !emitted.empty() && (group_names.empty() || !opts.default_group.empty() ||
+            std::ranges::any_of(emitted, [&](auto const& e) { return !referenced_outbounds.contains(e.first); }));
+        std::string def_group = !opts.default_group.empty() ? sanitize_tag(opts.default_group, "proxy") : "proxy";
+        if (need_fallback_group && !group_names.contains(def_group)) {
+            std::ostringstream go;
+            go << "  outbound " << kdl_escape(def_group) << " type=\"selector\" {\n    members";
+            for (auto const& [t, _] : emitted) go << ' ' << kdl_escape(t);
+            go << "\n  }\n";
+            group_kdl.push_back(go.str());
+            group_names.insert(def_group);
+            valid_tags.insert(def_group);
+        }
+        for (auto const& gk : group_kdl) out << gk;
+        out << "}\n";
+        if (!emitted_eps.empty()) {
+            out << "endpoints {\n";
+            for (auto const& ek : emitted_eps) out << ek;
+            out << "}\n";
+        }
+
+        bool has_provider_groups = std::ranges::any_of(group_candidates, [](auto const& rg) {
+            return rg.alive && !rg.group->use_providers.empty();
+        });
+        if (emitted.empty() && !has_provider_groups) {
+            std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
+            return std::unexpected("failed to import any valid proxy: " + reason);
+        }
+        std::string resolved_default = doc.default_outbound;
+        if (!resolved_default.empty() && !valid_tags.contains(resolved_default)) {
+            if (auto it = name_to_tag.find(resolved_default); it != name_to_tag.end() && valid_tags.contains(it->second))
+                resolved_default = it->second;
+        }
+        if (!resolved_default.empty() && resolved_default != "direct" &&
+            resolved_default != "block" && !valid_tags.contains(resolved_default)) {
+            std::string reason = doc.warnings.empty() ? "outbound was not emitted" : doc.warnings.back();
+            return std::unexpected("default outbound '" + doc.default_outbound + "' is unavailable: " + reason);
+        }
+
+        bool any_remote_rs = std::ranges::any_of(doc.rule_sets, [](auto const& rs) {
+            return rs.source_type == "remote" && rs.url.starts_with("https://") && is_supported_rs_fmt(rs.format);
+        });
+        std::set<std::string> dns_server_tags, http_client_tags;
+        std::string default_http_client;
+        emit_dns_and_http_clients(out, doc, valid_tags, non_manual_groups, ep_kinds, known_dns_tags, fallback_ca,
+                                  any_ech_dns || any_dr, any_remote_rs,
+                                  dns_server_tags, http_client_tags, default_http_client);
+
+        bool def_block = (resolved_default == "block");
+        std::string def_out = def_block ? std::string("direct") :
+            (valid_tags.contains(resolved_default) ? resolved_default :
+             (group_names.contains(def_group) ? def_group : (emitted.empty() ? "direct" : emitted.front().first)));
+        emit_converted_routing_kdl(out, doc, valid_tags, name_to_tag, dns_server_tags,
+                                   http_client_tags, default_http_client, def_out, def_block);
+        return std::pair{out.str(), std::move(doc.warnings)};
+    }
+}

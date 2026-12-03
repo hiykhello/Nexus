@@ -48,12 +48,16 @@ namespace provider {
                 if (auto it2 = raw_to_ref.find(norm); it2 != raw_to_ref.end()) return it2->second;
                 return norm;
             };
+            if (!r.action.empty() && r.action != "route" && r.action != "reject" && r.action != "bypass")
+                return std::nullopt;
             WorkspaceRoutingRule out{};
             out.id = "r_sub_" + std::to_string(idx + 1);
             out.enabled = true;
             out.scope = "both";
             out.invert = r.invert;
-            out.target = resolve(!r.target_raw.empty() ? r.target_raw : r.target);
+            if (r.action == "reject") out.target = "block";
+            else if (r.action == "bypass" && r.target.empty() && r.target_raw.empty()) out.target = "direct";
+            else out.target = resolve(!r.target_raw.empty() ? r.target_raw : r.target);
 
             auto add_pred = [&](std::string_view k, std::string_view v) {
                 if (v.empty()) return;
@@ -171,12 +175,9 @@ namespace provider {
                 }
                 WorkspaceRuleSetAsset asset{
                     .tag = rs.tag, .source_type = "remote", .format = rs.format, .url = rs.url,
-                    .sha256 = rs.sha256, .source_subscription_id = sub.id, .update_interval_ms = rs.update_interval_ms,
+                    .sha256 = rs.sha256, .http_client = rs.http_client,
+                    .source_subscription_id = sub.id, .update_interval_ms = rs.update_interval_ms,
                 };
-                if (!rs.download_detour.empty()) {
-                    auto it = raw_to_ref.find(rs.download_detour);
-                    asset.download_detour = (it != raw_to_ref.end()) ? it->second : normalize_target_ref(rs.download_detour);
-                }
                 ws.rule_sets.push_back(std::move(asset));
             }
 

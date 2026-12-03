@@ -349,18 +349,6 @@ namespace openvpn {
         return km;
     }
 
-    auto parse_cipher(std::string_view name) noexcept -> std::optional<Cipher> {
-        auto trimmed = trim_ascii_wire(name);
-        if (eq_icase_wire(trimmed, "AES-256-GCM")) return Cipher::aes_256_gcm;
-        if (eq_icase_wire(trimmed, "AES-128-GCM")) return Cipher::aes_128_gcm;
-        if (eq_icase_wire(trimmed, "CHACHA20-POLY1305")) return Cipher::chacha20_poly1305;
-        return std::nullopt;
-    }
-
-    auto default_data_ciphers() -> std::vector<Cipher> {
-        return {Cipher::aes_256_gcm, Cipher::aes_128_gcm, Cipher::chacha20_poly1305};
-    }
-
     auto format_iv_ciphers(std::span<Cipher const> ciphers) -> std::string {
         auto defaults = default_data_ciphers();
         auto list = ciphers.empty() ? std::span<Cipher const>(defaults) : ciphers;

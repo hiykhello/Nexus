@@ -295,6 +295,7 @@ discover = [
     "tests/session_quota.cpp", "tests/session_registry.cpp",
     "tests/workspace_schema_unit.cpp",
     "tests/provider_audit_unit.cpp",
+    "tests/provider_singbox_ovpn_unit.cpp",
     "tests/workspace_v2_parser_matcher_unit.cpp",
     "tests/workspace_v2_compiler_unit.cpp",
     "tests/containers_swiss_unit.cpp",

@@ -1,4 +1,4 @@
-// Sing-Box route.rule_set + compound AND route.rules parser and parse_subscription entrypoint.
+// Modern sing-box v1.15 route.rule_set + action-based route.rules parser and parse_subscription entrypoint.
 module provider;
 import std;
 import :detail;
@@ -31,13 +31,42 @@ namespace provider::detail {
             return {clean.empty() ? std::string("direct") : clean, clean.empty() ? std::string("direct") : clean};
         }
 
+        auto collect_dns_ctx_predicate(JsonVal const* v, std::string_view kdl_key,
+                                       std::vector<ParsedRulePredicate>& preds) -> void {
+            if (!v || v->kind == JsonVal::Kind::null_v) return;
+            std::vector<std::string> vals;
+            auto push_v = [&](std::string s) {
+                s = std::string(trim(s));
+                if (!s.empty() && !std::ranges::contains(vals, s)) vals.push_back(std::move(s));
+            };
+            if (v->kind == JsonVal::Kind::obj_v) {
+                for (auto const& [srv, entry] : v->obj) {
+                    auto tag = sanitize_tag(srv, {});
+                    auto add_one = [&](std::string val) {
+                        val = std::string(trim(val));
+                        if (!val.empty()) push_v(tag.empty() ? std::move(val) : (tag + "=" + val));
+                    };
+                    if (entry.kind == JsonVal::Kind::arr_v) {
+                        for (auto const& el : entry.arr) add_one(el.as_str());
+                    } else {
+                        add_one(entry.as_str());
+                    }
+                }
+            } else if (v->kind == JsonVal::Kind::arr_v) {
+                for (auto const& el : v->arr) push_v(el.as_str());
+            } else {
+                push_v(v->as_str());
+            }
+            if (!vals.empty()) preds.push_back({std::string(kdl_key), std::move(vals)});
+        }
+
         auto collect_rule_predicates(JsonVal const& r, std::vector<ParsedRulePredicate>& preds) -> void {
-            constexpr std::array<std::string_view, 19> kFields{
+            constexpr std::array<std::string_view, 17> kFields{
                 "domain", "domain_suffix", "domain_keyword", "domain_regex",
                 "ip_cidr", "source_ip_cidr", "port", "port_range",
                 "source_port", "source_port_range", "protocol",
                 "process_name", "process_path", "process_path_regex",
-                "package_name", "network", "rule_set", "geoip", "geosite"
+                "package_name", "network", "rule_set"
             };
             for (auto k : kFields) {
                 auto const* v = r.get(k);
@@ -48,8 +77,7 @@ namespace provider::detail {
                 auto push_val = [&](std::string s) {
                     s = std::string(trim(s));
                     if (s.empty()) return;
-                    if (kk == "geoip" || kk == "geosite" || kk == "network" || kk == "protocol")
-                        s = lower_ascii(s);
+                    if (kk == "network" || kk == "protocol") s = lower_ascii(s);
                     if (!std::ranges::contains(vals, s)) vals.push_back(std::move(s));
                 };
                 if (v->kind == JsonVal::Kind::arr_v) {
@@ -63,6 +91,44 @@ namespace provider::detail {
                 preds.push_back({"ip-is-private", {"true"}});
             if (auto* spriv = r.get("source_ip_is_private"); spriv && spriv->as_bool(false))
                 preds.push_back({"source-ip-is-private", {"true"}});
+            collect_dns_ctx_predicate(r.get("dns_server_address"), "dns-server-address", preds);
+            collect_dns_ctx_predicate(r.get("dns_search_domain"), "dns-search-domain", preds);
+        }
+
+        auto parse_rule_action_options(JsonVal const& r, ParsedRule& pr) -> void {
+            if (auto* m = r.get("method"); m && !m->as_str().empty()) pr.reject_method = lower_ascii(m->as_str());
+            if (auto* nd = r.get("no_drop")) pr.reject_no_drop = nd->as_bool(false);
+            if (auto* oa = r.get("override_address"); oa && !oa->as_str().empty()) pr.override_address = oa->as_str();
+            if (auto* op = r.get("override_port"); op && op->as_int() && *op->as_int() > 0 && *op->as_int() <= 65535)
+                pr.override_port = static_cast<std::uint16_t>(*op->as_int());
+            if (auto* ut = r.get("udp_timeout"); ut && !ut->as_str().empty())
+                pr.udp_timeout_ms = parse_interval_clamped(ut->as_str(), 1000, 3600000, 0);
+            if (auto* ud = r.get("udp_disable_domain_unmapping")) pr.udp_disable_domain_unmapping = ud->as_bool(false);
+            if ((r.get("tls_fragment") && r.get("tls_fragment")->as_bool(false)) ||
+                (r.get("tls_record_fragment") && r.get("tls_record_fragment")->as_bool(false)))
+                pr.tls_record_fragment = true;
+            if (auto* fd = r.get("fallback_delay"); fd && fd->kind == JsonVal::Kind::str_v && !fd->sval.empty())
+                pr.fallback_delay = fd->sval;
+            if (auto* ct = r.get("connect_timeout"); ct && !ct->as_str().empty())
+                pr.connect_timeout_ms = parse_interval_clamped(ct->as_str(), 1, 3600000, 0);
+            if (auto* sn = r.get("sniffer")) {
+                if (sn->kind == JsonVal::Kind::arr_v) {
+                    for (auto const& el : sn->arr) {
+                        auto s = lower_ascii(trim(el.as_str()));
+                        if (!s.empty()) { if (!pr.sniffer.empty()) pr.sniffer.push_back(','); pr.sniffer += s; }
+                    }
+                } else pr.sniffer = lower_ascii(trim(sn->as_str()));
+            }
+            if (auto* to = r.get("timeout"); to && !to->as_str().empty())
+                pr.sniff_timeout_ms = parse_interval_clamped(to->as_str(), 1, 10000, 0);
+            if (auto* od = r.get("override_destination")) pr.sniff_override_destination = od->as_bool(false);
+            if (auto* st = r.get("strategy"); st && !st->as_str().empty()) pr.resolve_strategy = lower_ascii(st->as_str());
+            if (auto* sv = r.get("server"); sv && !sv->as_str().empty()) pr.resolve_server = sanitize_tag(sv->as_str(), {});
+            if (auto* dc = r.get("disable_cache")) pr.resolve_disable_cache = dc->as_bool(false);
+            if (auto* rt = r.get("rewrite_ttl"); rt && rt->as_int() && *rt->as_int() >= 0)
+                pr.resolve_rewrite_ttl = static_cast<std::uint32_t>(*rt->as_int());
+            if (auto* cs = r.get("client_subnet"); cs && !cs->as_str().empty()) pr.resolve_client_subnet = cs->as_str();
+            if (auto* ms = r.get("rule_set_ip_cidr_match_source")) pr.ip_cidr_match_source = ms->as_bool(false);
         }
     }
 
@@ -70,29 +136,32 @@ namespace provider::detail {
         return parse_interval_clamped(s, 500, 3600000, 300000);
     }
 
-    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> void {
+    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> std::expected<void, std::string> {
         if (auto* fn = route.get("final"); fn && !fn->as_str().empty()) {
             auto [tgt, tgt_raw] = normalize_sb_target(fn->as_str());
             doc.default_outbound = std::move(tgt);
             doc.default_outbound_raw = std::move(tgt_raw);
         }
+        if (auto* dhc = route.get("default_http_client"); dhc && !dhc->as_str().empty())
+            doc.default_http_client = sanitize_tag(dhc->as_str(), {});
+        if (auto* ddr = route.get("default_domain_resolver")) {
+            if (ddr->kind == JsonVal::Kind::str_v) doc.default_domain_resolver = sanitize_tag(ddr->sval, {});
+            else if (ddr->kind == JsonVal::Kind::obj_v && ddr->get("server"))
+                doc.default_domain_resolver = sanitize_tag(ddr->get("server")->as_str(), {});
+        }
         if (auto* rsets = route.get("rule_set"); rsets && rsets->kind == JsonVal::Kind::arr_v) {
             for (auto const& item : rsets->arr) {
                 if (item.kind != JsonVal::Kind::obj_v) continue;
-                auto raw_tag = item.get("tag") ? item.get("tag")->as_str() : std::string{};
-                auto tag = sanitize_tag(raw_tag, {});
+                auto tag = sanitize_tag(item.get("tag") ? item.get("tag")->as_str() : std::string{}, {});
                 if (tag.empty()) continue;
-                ParsedRuleSet rs{};
-                rs.tag = std::move(tag);
+                ParsedRuleSet rs{.tag = std::move(tag)};
                 auto t = lower_ascii(item.get("type") ? item.get("type")->as_str() : std::string("remote"));
                 rs.source_type = (t == "local" || t == "inline") ? t : "remote";
                 auto fmt = lower_ascii(item.get("format") ? item.get("format")->as_str() : std::string("binary"));
-                if (fmt == "binary") rs.format = "srs";
-                else if (fmt == "source") rs.format = "json";
-                else rs.format = fmt;
+                rs.format = (fmt == "binary") ? "srs" : (fmt == "source" ? "json" : fmt);
                 if (auto* u = item.get("url")) rs.url = std::string(trim(u->as_str()));
                 if (auto* p = item.get("path")) rs.path = std::string(trim(p->as_str()));
-                if (auto* dd = item.get("download_detour")) rs.download_detour = clean_display_name(dd->as_str());
+                if (auto* hc = item.get("http_client")) rs.http_client = sanitize_tag(hc->as_str(), {});
                 if (auto* ui = item.get("update_interval")) {
                     if (ui->kind == JsonVal::Kind::int_v) {
                         auto sec = ui->ival;
@@ -110,10 +179,34 @@ namespace provider::detail {
                 if (r.kind != JsonVal::Kind::obj_v) continue;
                 auto out = r.get("outbound") ? r.get("outbound")->as_str() : std::string{};
                 auto act = r.get("action") ? lower_ascii(r.get("action")->as_str()) : std::string{};
-                if (act == "reject") out = "block";
-                if (out.empty()) continue;
-                auto [target, target_raw] = normalize_sb_target(out);
+                if (act.empty()) act = out.empty() ? std::string{} : std::string("route");
+                if (act != "route" && act != "route-options" && act != "bypass" && act != "reject" &&
+                    act != "hijack-dns" && act != "sniff" && act != "resolve") {
+                    if (!act.empty()) doc.warnings.push_back("skipped unsupported sing-box route action '" + act + "'");
+                    continue;
+                }
+                if (act == "route" && out.empty()) continue;
+                std::string target, target_raw;
+                if (act == "reject") { target = "block"; target_raw = "block"; }
+                else if (!out.empty()) { std::tie(target, target_raw) = normalize_sb_target(out); }
                 bool inv = r.get("invert") && r.get("invert")->as_bool();
+
+                auto make_rule = [&](std::vector<ParsedRulePredicate> preds, bool rule_inv) -> ParsedRule {
+                    ParsedRule pr{};
+                    pr.action = act;
+                    pr.target = target;
+                    pr.target_raw = target_raw;
+                    pr.invert = rule_inv;
+                    parse_rule_action_options(r, pr);
+                    if (preds.size() == 1 && preds[0].values.size() == 1) {
+                        pr.kind = preds[0].kind;
+                        pr.value = preds[0].values[0];
+                    } else if (!preds.empty()) {
+                        pr.kind = "and";
+                    }
+                    pr.predicates = std::move(preds);
+                    return pr;
+                };
 
                 std::vector<ParsedRulePredicate> preds;
                 if (auto* rt = r.get("type"); rt && lower_ascii(rt->as_str()) == "logical") {
@@ -123,35 +216,18 @@ namespace provider::detail {
                         bool ok_flat = true;
                         for (auto const& sub : subs->arr) {
                             if (sub.kind != JsonVal::Kind::obj_v || (sub.get("invert") && sub.get("invert")->as_bool())) {
-                                ok_flat = false;
-                                break;
+                                ok_flat = false; break;
                             }
                             collect_rule_predicates(sub, preds);
                         }
-                        if (!ok_flat) {
-                            preds.clear();
-                            doc.warnings.push_back("skipped unsupported nested logical sing-box route rule");
-                            continue;
-                        }
+                        if (!ok_flat) { doc.warnings.push_back("skipped unsupported nested logical sing-box route rule"); continue; }
                     } else if (mode == "or" && subs && subs->kind == JsonVal::Kind::arr_v && !inv) {
                         for (auto const& sub : subs->arr) {
                             if (sub.kind != JsonVal::Kind::obj_v) continue;
                             std::vector<ParsedRulePredicate> sp;
                             collect_rule_predicates(sub, sp);
                             if (sp.empty()) continue;
-                            bool sub_inv = sub.get("invert") && sub.get("invert")->as_bool();
-                            ParsedRule pr{};
-                            pr.target = target;
-                            pr.target_raw = target_raw;
-                            pr.invert = sub_inv;
-                            if (sp.size() == 1 && sp[0].values.size() == 1) {
-                                pr.kind = sp[0].kind;
-                                pr.value = sp[0].values[0];
-                            } else {
-                                pr.kind = "and";
-                            }
-                            pr.predicates = std::move(sp);
-                            doc.rules.push_back(std::move(pr));
+                            doc.rules.push_back(make_rule(std::move(sp), sub.get("invert") && sub.get("invert")->as_bool()));
                         }
                         continue;
                     } else {
@@ -161,21 +237,11 @@ namespace provider::detail {
                 } else {
                     collect_rule_predicates(r, preds);
                 }
-                if (preds.empty()) continue;
-                ParsedRule pr{};
-                pr.target = std::move(target);
-                pr.target_raw = std::move(target_raw);
-                pr.invert = inv;
-                if (preds.size() == 1 && preds[0].values.size() == 1) {
-                    pr.kind = preds[0].kind;
-                    pr.value = preds[0].values[0];
-                } else {
-                    pr.kind = "and";
-                }
-                pr.predicates = std::move(preds);
-                doc.rules.push_back(std::move(pr));
+                if (preds.empty() && act == "route") continue;
+                doc.rules.push_back(make_rule(std::move(preds), inv));
             }
         }
+        return {};
     }
 }
 
@@ -185,6 +251,7 @@ namespace provider {
         if (body.size() >= 3 && body.substr(0, 3) == "\xef\xbb\xbf") body.remove_prefix(3);
         body = detail::trim(body);
         if (body.empty()) return std::unexpected("empty subscription input");
+        if (fmt == ProviderFormat::ovpn) return detail::parse_ovpn_document(body);
         if (fmt == ProviderFormat::uri_list) return detail::parse_uri_list(body, false);
         if (fmt == ProviderFormat::clash_yaml) return detail::parse_clash_yaml(body);
         if (fmt == ProviderFormat::singbox_json || fmt == ProviderFormat::sip008_json)
@@ -201,12 +268,14 @@ namespace provider {
                    sv.contains("\nproxies:") || sv.contains("\nproxy-groups:");
         };
         if (looks_clash_yaml(body)) return detail::parse_clash_yaml(body);
+        if (detail::looks_like_ovpn(body)) return detail::parse_ovpn_document(body);
         if (body.contains("://")) return detail::parse_uri_list(body, false);
         if (auto dec = detail::base64_decode(body)) {
             auto dec_sv = detail::trim(*dec);
             if (dec_sv.starts_with('{') || dec_sv.starts_with('['))
                 return detail::parse_singbox_or_sip008(dec_sv, ProviderFormat::auto_detect);
             if (looks_clash_yaml(dec_sv)) return detail::parse_clash_yaml(dec_sv);
+            if (detail::looks_like_ovpn(dec_sv)) return detail::parse_ovpn_document(dec_sv);
             if (dec_sv.contains("://")) return detail::parse_uri_list(dec_sv, true);
         }
         return std::unexpected("unrecognized subscription or configuration format");
@@ -217,6 +286,9 @@ namespace provider::detail {
     auto emit_converted_routing_kdl(std::ostringstream& out, ParsedDocument& doc,
         std::set<std::string> const& valid_tags,
         std::unordered_map<std::string, std::string> const& name_to_tag,
+        std::set<std::string> const& dns_server_tags,
+        std::set<std::string> const& http_client_tags,
+        std::string const& default_http_client,
         std::string const& def_out, bool def_block) -> void {
         auto resolve_tgt = [&](std::string const& raw) -> std::string {
             if (valid_tags.contains(raw)) return raw;
@@ -224,14 +296,33 @@ namespace provider::detail {
                 return it->second;
             return {};
         };
+        auto is_supported_rs_fmt = [](std::string_view fmt) noexcept {
+            return fmt == "kdl" || fmt == "beve" || fmt == "srs" || fmt == "nxmm" || fmt == "json" ||
+                   fmt == "domain-list" || fmt == "ipcidr-list" || fmt == "classical" || fmt == "adguard";
+        };
+        std::set<std::string> valid_rsets;
+        std::map<std::string, ParsedRuleSet const*> rset_by_tag;
+        for (auto const& rs : doc.rule_sets) {
+            if (!is_supported_rs_fmt(rs.format)) continue;
+            bool ok_local = (rs.source_type == "local" && !rs.path.empty());
+            std::string hc = !rs.http_client.empty() ? rs.http_client : default_http_client;
+            bool ok_remote = (rs.source_type == "remote" && rs.url.starts_with("https://") &&
+                              !hc.empty() && http_client_tags.contains(hc));
+            if (ok_local || ok_remote) { valid_rsets.insert(rs.tag); rset_by_tag.emplace(rs.tag, &rs); }
+        }
+        std::set<std::string> used_rsets;
         auto format_atom = [&](std::string_view kind, std::string_view value) -> std::optional<std::string> {
-            if (kind == "rule-set" || kind == "geosite") return std::nullopt;
-            if (kind == "geoip") {
+            if (kind == "rule-set") {
+                if (!valid_rsets.contains(std::string(value))) return std::nullopt;
+                used_rsets.insert(std::string(value));
+                return "rule-set " + kdl_escape(value);
+            }
+            if (doc.detected_format == ProviderFormat::clash_yaml && kind == "geoip") {
                 if (lower_ascii(value) == "private") return std::string("ip-is-private #true");
                 return std::nullopt;
             }
-            if (kind == "ip-is-private" || kind == "source-ip-is-private")
-                return std::string(kind) + " #true";
+            if (kind == "geoip" || kind == "geosite") return std::nullopt;
+            if (kind == "ip-is-private" || kind == "source-ip-is-private") return std::string(kind) + " #true";
             if ((kind == "port" || kind == "source-port") && !value.empty() &&
                 std::ranges::all_of(value, [](unsigned char c) { return std::isdigit(c); }))
                 return std::string(kind) + " " + std::string(value);
@@ -241,50 +332,70 @@ namespace provider::detail {
         std::ostringstream rules_os;
         bool any_rule = false;
         for (auto const& r : doc.rules) {
-            auto target = resolve_tgt(r.target);
-            if (target.empty()) continue;
-            std::vector<ParsedRulePredicate> const& preds = r.predicates;
-            if (preds.empty()) {
-                auto atom = format_atom(r.kind, r.value);
-                if (!atom) {
-                    doc.warnings.push_back("skipped " + r.kind + " routing rule '" + r.value + "' (no local rule-set block emitted)");
-                    continue;
-                }
-                any_rule = true;
-                rules_os << "    -";
-                if (target == "block") rules_os << " action=\"reject\"";
-                else rules_os << " to=" << kdl_escape(target);
-                rules_os << " {\n";
-                if (r.invert) rules_os << "      not {\n        " << *atom << "\n      }\n";
-                else rules_os << "      " << *atom << "\n";
-                rules_os << "    }\n";
-                continue;
+            std::string act = r.action.empty() ? std::string("route") : r.action;
+            std::string target;
+            if (act == "route" || (act == "bypass" && !r.target.empty())) {
+                target = resolve_tgt(r.target);
+                if (target.empty()) continue;
+                if (act == "route" && target == "block") act = "reject";
             }
             std::vector<std::vector<std::string>> groups;
             bool skip_rule = false;
-            for (auto const& p : preds) {
-                std::vector<std::string> alts;
-                for (auto const& v : p.values) {
-                    if (auto atom = format_atom(p.kind, v)) alts.push_back(std::move(*atom));
+            auto const& preds = r.predicates;
+            if (preds.empty() && !r.kind.empty()) {
+                if (auto atom = format_atom(r.kind, r.value)) groups.push_back({std::move(*atom)});
+                else { doc.warnings.push_back("skipped " + r.kind + " routing rule '" + r.value + "'"); continue; }
+            } else {
+                for (auto const& p : preds) {
+                    std::vector<std::string> alts;
+                    for (auto const& v : p.values) if (auto atom = format_atom(p.kind, v)) alts.push_back(std::move(*atom));
+                    if (alts.empty()) { doc.warnings.push_back("skipped " + p.kind + " routing rule"); skip_rule = true; break; }
+                    groups.push_back(std::move(alts));
                 }
-                if (alts.empty()) {
-                    doc.warnings.push_back("skipped " + p.kind + " routing rule (no local rule-set block emitted)");
-                    skip_rule = true;
-                    break;
-                }
-                groups.push_back(std::move(alts));
             }
-            if (skip_rule || groups.empty()) continue;
+            if (skip_rule) continue;
+            if (act == "route-options" && r.override_address.empty() && !r.override_port && !r.udp_timeout_ms &&
+                !r.udp_disable_domain_unmapping && !r.tls_record_fragment && r.fallback_delay.empty() && !r.connect_timeout_ms)
+                continue;
+            if (groups.empty() && act == "route") continue;
+
             any_rule = true;
-            rules_os << "    -";
-            if (target == "block") rules_os << " action=\"reject\"";
-            else rules_os << " to=" << kdl_escape(target);
+            rules_os << "    - action=" << kdl_escape(act);
+            if ((act == "route" || act == "bypass") && !target.empty() && target != "block")
+                rules_os << " outbound=" << kdl_escape(target);
+            if (act == "reject") {
+                if (r.reject_method == "drop" || r.reject_method == "default")
+                    rules_os << " method=" << kdl_escape(r.reject_method);
+                if (r.reject_no_drop) rules_os << " no-drop=#true";
+            }
+            if (act == "route" || act == "route-options" || act == "bypass") {
+                if (!r.override_address.empty()) rules_os << " override-address=" << kdl_escape(r.override_address);
+                if (r.override_port) rules_os << " override-port=" << r.override_port;
+                if (r.udp_timeout_ms >= 1000) rules_os << " udp-timeout-ms=" << r.udp_timeout_ms;
+                if (r.udp_disable_domain_unmapping) rules_os << " udp-disable-domain-unmapping=#true";
+                if (r.tls_record_fragment) rules_os << " tls-record-fragment=#true";
+                if (!r.fallback_delay.empty()) rules_os << " fallback-delay=" << kdl_escape(r.fallback_delay);
+                if (r.connect_timeout_ms > 0) rules_os << " connect-timeout-ms=" << r.connect_timeout_ms;
+            }
+            if (act == "sniff") {
+                if (!r.sniffer.empty()) rules_os << " sniffer=" << kdl_escape(r.sniffer);
+                if (r.sniff_timeout_ms > 0) rules_os << " sniff-timeout-ms=" << r.sniff_timeout_ms;
+                if (r.sniff_override_destination) rules_os << " override-destination=#true";
+            }
+            if (act == "resolve") {
+                if (!r.resolve_strategy.empty()) rules_os << " strategy=" << kdl_escape(r.resolve_strategy);
+                if (!r.resolve_server.empty() && dns_server_tags.contains(r.resolve_server))
+                    rules_os << " server=" << kdl_escape(r.resolve_server);
+                if (r.resolve_disable_cache) rules_os << " disable-cache=#true";
+                if (r.resolve_rewrite_ttl > 0) rules_os << " rewrite-ttl=" << r.resolve_rewrite_ttl;
+                if (!r.resolve_client_subnet.empty()) rules_os << " client-subnet=" << kdl_escape(r.resolve_client_subnet);
+            }
+            if (groups.empty()) { rules_os << '\n'; continue; }
             rules_os << " {\n";
             auto emit_groups = [&](std::string_view ind) {
                 for (auto const& alts : groups) {
-                    if (alts.size() == 1) {
-                        rules_os << ind << alts.front() << '\n';
-                    } else {
+                    if (alts.size() == 1) rules_os << ind << alts.front() << '\n';
+                    else {
                         rules_os << ind << "or {\n";
                         for (auto const& a : alts) rules_os << ind << "  " << a << '\n';
                         rules_os << ind << "}\n";
@@ -307,7 +418,28 @@ namespace provider::detail {
             any_rule = true;
             rules_os << "    - action=\"reject\" {\n      or {\n        network \"tcp\"\n        network \"udp\"\n      }\n    }\n";
         }
-        out << "routing {\n  final " << kdl_escape(def_out) << '\n';
+        out << "routing {\n";
+        if (!used_rsets.empty()) {
+            out << "  rulesets {\n";
+            for (auto const& tag : used_rsets) {
+                auto const& rs = *rset_by_tag.at(tag);
+                if (rs.source_type == "local") {
+                    out << "    " << kdl_escape(rs.tag) << " type=\"local\" path=" << kdl_escape(rs.path)
+                        << " format=" << kdl_escape(rs.format) << '\n';
+                } else {
+                    out << "    " << kdl_escape(rs.tag) << " type=\"remote\" url=" << kdl_escape(rs.url)
+                        << " format=" << kdl_escape(rs.format);
+                    std::string hc = (!rs.http_client.empty() && http_client_tags.contains(rs.http_client))
+                        ? rs.http_client : default_http_client;
+                    if (!hc.empty()) out << " http-client=" << kdl_escape(hc);
+                    if (rs.update_interval_ms >= 1000 && rs.update_interval_ms <= 86400000)
+                        out << " update-interval-ms=" << rs.update_interval_ms;
+                    out << '\n';
+                }
+            }
+            out << "  }\n";
+        }
+        out << "  final " << kdl_escape(def_out) << '\n';
         if (any_rule) out << "  rules {\n" << rules_os.str() << "  }\n";
         out << "}\n";
     }

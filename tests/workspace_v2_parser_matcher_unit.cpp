@@ -164,7 +164,6 @@ rules:
         constexpr std::string_view sb_json = R"json({
           "outbounds": [
             {"type": "direct", "tag": "direct"},
-            {"type": "block", "tag": "block"},
             {"type": "vless", "tag": "🇸🇬 新加坡 01", "server": "sg1.example.test", "server_port": 443,
              "uuid": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "server_name": "sg1.example.test"}},
             {"type": "shadowsocks", "tag": "ss-mux", "server": "ss.example.test", "server_port": 8388,
@@ -173,15 +172,18 @@ rules:
             {"type": "selector", "tag": "🎯 手动选择", "outbounds": ["🇸🇬 新加坡 01", "ss-mux", "direct"],
              "default": "🇸🇬 新加坡 01", "interrupt_exist_connections": true}
           ],
+          "http_clients": [
+            {"tag": "ruleset-http", "detour": "direct"}
+          ],
           "route": {
             "rule_set": [
               {"tag": "geoip-cn", "type": "remote", "format": "binary",
-               "url": "https://rules.example.test/geoip-cn.srs", "download_detour": "direct", "update_interval": "1d"},
+               "url": "https://rules.example.test/geoip-cn.srs", "http_client": "ruleset-http", "update_interval": "1d"},
               {"tag": "local-srs", "type": "local", "format": "binary", "path": "/tmp/local.srs"}
             ],
             "rules": [
               {"domain_suffix": ["a.test", "b.test"], "port": [443, 8443], "network": "tcp", "outbound": "🎯 手动选择"},
-              {"invert": true, "ip_is_private": true, "port": 80, "outbound": "block"},
+              {"invert": true, "ip_is_private": true, "port": 80, "action": "reject"},
               {"type": "logical", "mode": "and", "rules": [{"protocol": "tls"}, {"domain_keyword": "video"}], "outbound": "direct"}
             ],
             "final": "🎯 手动选择"
@@ -200,15 +202,15 @@ rules:
               doc->groups[0].selected == "🇸🇬 新加坡 01" && doc->groups[0].interrupt_exist_connections,
               "Sing-Box preserves UTF-8 group display_name, default->selected, interrupt_exist_connections");
         check(doc->rule_sets.size() == 2 && doc->rule_sets[0].tag == "geoip-cn" &&
-              doc->rule_sets[0].update_interval_ms == 86400000 && doc->rule_sets[0].download_detour == "direct" &&
+              doc->rule_sets[0].update_interval_ms == 86400000 && doc->rule_sets[0].http_client == "ruleset-http" &&
               doc->rule_sets[1].source_type == "local",
               "Sing-Box route.rule_set parsed into ParsedDocument::rule_sets");
         // Compound multi-field AND rules must NOT split into multiple OR rules!
         check(doc->rules.size() == 3, "Sing-Box preserves 3 compound rules instead of splitting into OR rules");
         check(doc->rules[0].predicates.size() == 3 && !doc->rules[0].invert,
               "Sing-Box rule #0 preserves all 3 AND predicates (domain_suffix + port + network)");
-        check(doc->rules[1].invert && doc->rules[1].predicates.size() == 2 && doc->rules[1].target == "block",
-              "Sing-Box rule #1 preserves invert + ip_is_private + port");
+        check(doc->rules[1].invert && doc->rules[1].predicates.size() == 2 && doc->rules[1].action == "reject",
+              "Sing-Box rule #1 preserves invert + ip_is_private + port + reject action");
         check(doc->rules[2].predicates.size() == 2 && doc->rules[2].target == "direct",
               "Sing-Box rule #2 preserves logical AND sub-rules");
 

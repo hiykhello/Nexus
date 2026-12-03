@@ -1,0 +1,315 @@
+// Modern sing-box v1.15 TLS, endpoints[], dns.servers[] and http_clients[] parsers.
+module provider;
+import std;
+import :detail;
+
+namespace provider::detail {
+    namespace {
+        auto sb_get_str(JsonVal const& ob, std::string_view key) -> std::string {
+            auto const* v = ob.get(key);
+            return v ? v->as_str() : std::string{};
+        }
+
+        auto sb_valid_port(JsonVal const* v) -> std::optional<std::uint16_t> {
+            auto iv = v ? v->as_int() : std::nullopt;
+            return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
+        }
+
+        auto sb_join_str_or_array(JsonVal const* val, char sep = '\n') -> std::string {
+            if (!val) return {};
+            if (val->kind == JsonVal::Kind::str_v) return val->sval;
+            if (val->kind == JsonVal::Kind::arr_v) {
+                std::string out;
+                for (auto const& item : val->arr) {
+                    auto s = item.as_str();
+                    if (s.empty()) continue;
+                    if (!out.empty()) out.push_back(sep);
+                    out.append(s);
+                }
+                return out;
+            }
+            return {};
+        }
+
+        auto sb_append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
+            -> std::expected<void, std::string> {
+            if (!val || val->kind == JsonVal::Kind::null_v) return {};
+            if (val->kind == JsonVal::Kind::str_v) {
+                if (!val->sval.empty()) out.push_back(val->sval);
+                return {};
+            }
+            if (val->kind == JsonVal::Kind::arr_v) {
+                for (auto const& item : val->arr) {
+                    if (item.kind != JsonVal::Kind::str_v || item.sval.empty())
+                        return std::unexpected("invalid " + std::string(field) + " entry");
+                    out.push_back(item.sval);
+                }
+                return {};
+            }
+            return std::unexpected("invalid " + std::string(field) + " type");
+        }
+
+        auto sb_domain_resolver(JsonVal const& ob) -> std::string {
+            auto const* dr = ob.get("domain_resolver");
+            if (!dr || dr->kind == JsonVal::Kind::null_v) return {};
+            if (dr->kind == JsonVal::Kind::str_v) return sanitize_tag(dr->sval, {});
+            if (dr->kind == JsonVal::Kind::obj_v) return sanitize_tag(sb_get_str(*dr, "server"), {});
+            return {};
+        }
+
+        auto sb_sanitize_detour(std::string_view raw) -> std::string {
+            auto clean = clean_display_name(raw);
+            if (clean.empty()) return {};
+            auto l = lower_ascii(clean);
+            if (l == "direct") return "direct";
+            return sanitize_tag(clean, {});
+        }
+    }
+
+    auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string> {
+        auto* tls = ob.get("tls");
+        if (!tls || tls->kind == JsonVal::Kind::null_v) {
+            if (p.tls_enabled && p.sni.empty()) p.sni = p.host;
+            return {};
+        }
+        if (tls->kind != JsonVal::Kind::obj_v) return std::unexpected("invalid tls block on " + p.tag);
+        if (auto* en = tls->get("enabled")) p.tls_enabled = en->as_bool(true);
+        if (p.protocol == ProxyProtocol::socks5 && p.tls_enabled)
+            return std::unexpected("TLS over SOCKS5 is not supported: " + p.tag);
+        if (auto* sni = tls->get("server_name")) p.sni = sni->as_str();
+        if (auto* ins = tls->get("insecure")) p.skip_cert_verify = ins->as_bool(false);
+        if (auto* cp = tls->get("certificate_path"); cp && !cp->as_str().empty()) p.ca_file = cp->as_str();
+        if (auto* cert = tls->get("certificate")) p.ca_pem = sb_join_str_or_array(cert);
+        if (auto* ccp = tls->get("client_certificate_path"); ccp && !ccp->as_str().empty()) p.client_cert_file = ccp->as_str();
+        if (auto* cc = tls->get("client_certificate")) p.client_cert_pem = sb_join_str_or_array(cc);
+        if (auto* ckp = tls->get("client_key_path"); ckp && !ckp->as_str().empty()) p.client_key_file = ckp->as_str();
+        if (auto* ck = tls->get("client_key")) p.client_key_pem = sb_join_str_or_array(ck);
+        if (auto* fr = tls->get("fragment")) p.tls_fragment = fr->as_bool(false);
+        if (auto* rfr = tls->get("record_fragment")) p.tls_record_fragment = rfr->as_bool(false);
+        if (auto ok = sb_append_pin_list(tls->get("certificate_sha256"), p.certificate_sha256, "certificate_sha256"); !ok) return ok;
+        if (auto ok = sb_append_pin_list(tls->get("certificate_public_key_sha256"), p.certificate_sha256, "certificate_public_key_sha256"); !ok) return ok;
+        if (auto* rpk = tls->get("remote_public_key"); rpk && !rpk->as_str().empty()) p.masque_remote_public_key = rpk->as_str();
+        if (auto* alpn = tls->get("alpn")) {
+            if (alpn->kind == JsonVal::Kind::arr_v) {
+                for (auto const& a : alpn->arr) if (auto s = a.as_str(); !s.empty()) p.alpn.push_back(std::move(s));
+            } else if (auto s = alpn->as_str(); !s.empty()) p.alpn.push_back(std::move(s));
+        }
+        if (auto* ech = tls->get("ech"); ech && ech->kind == JsonVal::Kind::obj_v && ech->get("enabled") && ech->get("enabled")->as_bool()) {
+            if (auto* cp = ech->get("config_path"); cp && !cp->as_str().empty()) p.ech_config_file = cp->as_str();
+            else if (auto* cfg = ech->get("config"); cfg && !sb_join_str_or_array(cfg).empty()) p.ech_config_pem = sb_join_str_or_array(cfg);
+            else p.ech_dns = true;
+            if (auto* qn = ech->get("query_server_name"); qn && !qn->as_str().empty()) p.ech_query_server_name = qn->as_str();
+        }
+        if (auto* utls = tls->get("utls")) if (auto* fp = utls->get("fingerprint")) p.fingerprint = fp->as_str();
+        if (auto* real = tls->get("reality"); real && real->get("enabled") && real->get("enabled")->as_bool()) {
+            if (auto* pk = real->get("public_key")) p.reality_public_key = pk->as_str();
+            if (auto* sid = real->get("short_id")) p.reality_short_id = sid->as_str();
+        }
+        if (p.tls_enabled && p.sni.empty()) p.sni = p.host;
+        return {};
+    }
+
+    auto parse_singbox_endpoint(JsonVal const& ep) -> std::expected<ParsedProxy, std::string> {
+        auto type = lower_ascii(sb_get_str(ep, "type"));
+        auto tag_raw = clean_display_name(sb_get_str(ep, "tag"));
+        ParsedProxy p{};
+        p.ep_system = ep.get("system") && ep.get("system")->as_bool(false);
+        p.ep_interface_name = !sb_get_str(ep, "name").empty() ? sb_get_str(ep, "name") : sb_get_str(ep, "interface_name");
+        p.ep_on_demand = ep.get("on_demand") && ep.get("on_demand")->as_bool(false);
+        if (auto lp = sb_valid_port(ep.get("listen_port"))) p.ep_listen_port = *lp;
+        if (auto* dt = ep.get("detour")) {
+            p.detour_raw = clean_display_name(dt->as_str());
+            auto sd = sb_sanitize_detour(p.detour_raw);
+            if (sd != "direct") p.detour = std::move(sd);
+        }
+        p.domain_resolver = sb_domain_resolver(ep);
+
+        if (type == "wireguard") {
+            p.protocol = ProxyProtocol::wireguard; p.tls_enabled = false;
+            p.wg_private_key = sb_get_str(ep, "private_key");
+            if (auto* addr = ep.get("address"); addr && addr->kind == JsonVal::Kind::arr_v) {
+                for (auto const& a : addr->arr) {
+                    auto s = a.as_str();
+                    if (s.contains(':')) p.wg_local_ipv6 = s; else if (!s.empty()) p.wg_local_ipv4 = s;
+                }
+            } else if (addr && addr->kind == JsonVal::Kind::str_v && !addr->sval.empty()) {
+                if (addr->sval.contains(':')) p.wg_local_ipv6 = addr->sval; else p.wg_local_ipv4 = addr->sval;
+            }
+            if (auto* peers = ep.get("peers"); peers && peers->kind == JsonVal::Kind::arr_v) {
+                for (auto const& pe : peers->arr) {
+                    ParsedWireGuardPeer peer{};
+                    peer.host = !sb_get_str(pe, "address").empty() ? sb_get_str(pe, "address") : sb_get_str(pe, "server");
+                    auto pt = sb_valid_port(pe.get("port") ? pe.get("port") : pe.get("server_port"));
+                    if (!pt) return std::unexpected("invalid WireGuard peer port");
+                    peer.port = *pt;
+                    peer.public_key = sb_get_str(pe, "public_key");
+                    peer.preshared_key = sb_get_str(pe, "pre_shared_key");
+                    if (auto* aips = pe.get("allowed_ips"); aips && aips->kind == JsonVal::Kind::arr_v)
+                        for (auto const& a : aips->arr) if (auto s = a.as_str(); !s.empty()) peer.allowed_ips.push_back(std::move(s));
+                    if (auto* ka = pe.get("persistent_keepalive_interval"); ka && ka->as_int() && *ka->as_int() > 0)
+                        peer.keepalive_s = static_cast<std::uint16_t>(std::min<std::int64_t>(*ka->as_int(), 65535));
+                    if (auto* res = pe.get("reserved"); res && res->kind == JsonVal::Kind::arr_v && res->arr.size() == 3)
+                        for (std::size_t i = 0; i < 3; ++i) peer.reserved[i] = static_cast<std::uint8_t>(res->arr[i].as_int().value_or(0));
+                    p.wg_peers.push_back(std::move(peer));
+                }
+            }
+            if (!p.wg_peers.empty()) {
+                auto const& f = p.wg_peers.front();
+                p.host = f.host; p.port = f.port; p.wg_peer_public_key = f.public_key;
+                p.wg_preshared_key = f.preshared_key; p.wg_reserved = f.reserved; p.wg_keepalive_s = f.keepalive_s;
+            }
+            if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 68 && *mtu->as_int() <= 1500)
+                p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
+            p.tag = sanitize_tag(tag_raw, "wg-" + p.host);
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            if (p.host.empty() || !p.port || p.wg_private_key.empty() || p.wg_peer_public_key.empty())
+                return std::unexpected("incomplete WireGuard endpoint '" + p.tag + "'");
+            return p;
+        }
+        if (type == "tailscale") {
+            p.protocol = ProxyProtocol::tailscale; p.tls_enabled = false;
+            p.ts_control_url = sb_get_str(ep, "control_url");
+            p.ts_auth_key = sb_get_str(ep, "auth_key");
+            p.ts_state_dir = !sb_get_str(ep, "state_directory").empty() ? sb_get_str(ep, "state_directory") : sb_get_str(ep, "state_dir");
+            p.ts_hostname = sb_get_str(ep, "hostname");
+            p.ts_ephemeral = ep.get("ephemeral") && ep.get("ephemeral")->as_bool(false);
+            p.ts_accept_routes = ep.get("accept_routes") && ep.get("accept_routes")->as_bool(false);
+            p.ts_exit_node = sb_get_str(ep, "exit_node");
+            p.ts_exit_node_allow_lan = ep.get("exit_node_allow_lan_access") && ep.get("exit_node_allow_lan_access")->as_bool(false);
+            if (auto* ar = ep.get("advertise_routes"); ar && ar->kind == JsonVal::Kind::arr_v)
+                for (auto const& r : ar->arr) if (auto s = r.as_str(); !s.empty()) p.ts_advertise_routes.push_back(std::move(s));
+            if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 1280 && *mtu->as_int() <= 1500)
+                p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
+            p.tag = sanitize_tag(tag_raw, "ts-ep");
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            return p;
+        }
+        if (type == "openvpn-client" || type == "openvpn") {
+            p.protocol = ProxyProtocol::openvpn_client; p.tls_enabled = true;
+            p.host = sb_get_str(ep, "server");
+            p.port = sb_valid_port(ep.get("server_port")).value_or(0);
+            if (auto* srvs = ep.get("servers"); srvs && srvs->kind == JsonVal::Kind::arr_v) {
+                for (auto const& s : srvs->arr) {
+                    auto h = sb_get_str(s, "server");
+                    if (h.empty()) h = sb_get_str(s, "host");
+                    auto pt = sb_valid_port(s.get("server_port") ? s.get("server_port") : s.get("port"));
+                    if (!h.empty() && pt) p.ovpn_remotes.push_back({std::move(h), *pt, lower_ascii(sb_get_str(s, "transport"))});
+                }
+                if (p.host.empty() && !p.ovpn_remotes.empty()) { p.host = p.ovpn_remotes.front().host; p.port = p.ovpn_remotes.front().port; }
+            }
+            if (p.host.empty() || !p.port) return std::unexpected("OpenVPN endpoint '" + tag_raw + "' missing server/server_port");
+            p.tag = sanitize_tag(tag_raw, "ovpn-" + p.host);
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            if (auto tr = lower_ascii(sb_get_str(ep, "transport")); tr == "tcp" || tr == "udp") p.ovpn_transport = tr;
+            p.ovpn_cipher = lower_ascii(sb_get_str(ep, "cipher"));
+            if (auto* dc = ep.get("data_ciphers"); dc && dc->kind == JsonVal::Kind::arr_v)
+                for (auto const& c : dc->arr) if (auto s = lower_ascii(c.as_str()); !s.empty()) p.ovpn_data_ciphers.push_back(std::move(s));
+            p.username = sb_get_str(ep, "username"); p.secret = sb_get_str(ep, "password");
+            p.ovpn_tls_auth_mode = lower_ascii(sb_get_str(ep, "tls_auth_mode"));
+            p.ovpn_static_key_file = sb_get_str(ep, "static_key_path");
+            p.ovpn_static_key_pem = sb_join_str_or_array(ep.get("static_key"));
+            if (auto* kd = ep.get("key_direction"); kd && kd->as_int()) p.ovpn_key_direction = static_cast<int>(*kd->as_int());
+            if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 576 && *mtu->as_int() <= 1500)
+                p.ovpn_mtu = static_cast<std::uint16_t>(*mtu->as_int());
+            if (auto* mss = ep.get("mss_fix"); mss && mss->as_int() && *mss->as_int() >= 576 && *mss->as_int() <= 1500)
+                p.ovpn_mss_fix = static_cast<std::uint16_t>(*mss->as_int());
+            if (auto* rs = ep.get("reneg_sec"); rs && rs->as_int() && *rs->as_int() >= 0)
+                p.ovpn_reneg_sec = static_cast<std::uint32_t>(std::min<std::int64_t>(*rs->as_int(), 86400));
+            p.ovpn_route_no_pull = ep.get("route_no_pull") && ep.get("route_no_pull")->as_bool(false);
+            if (auto ok = parse_singbox_tls_block(ep, p); !ok) return std::unexpected(ok.error());
+            return p;
+        }
+        if (type == "openconnect") {
+            p.protocol = ProxyProtocol::openconnect; p.tls_enabled = true;
+            p.host = sb_get_str(ep, "server");
+            auto pt = sb_valid_port(ep.get("server_port"));
+            if (p.host.empty() || !pt) return std::unexpected("OpenConnect endpoint '" + tag_raw + "' missing server/server_port");
+            p.port = *pt;
+            p.tag = sanitize_tag(tag_raw, "oc-" + p.host);
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            p.username = sb_get_str(ep, "username"); p.secret = sb_get_str(ep, "password");
+            p.oc_group = !sb_get_str(ep, "group").empty() ? sb_get_str(ep, "group") : sb_get_str(ep, "auth_group");
+            p.oc_cookie = sb_get_str(ep, "cookie");
+            p.oc_token_mode = lower_ascii(sb_get_str(ep, "token_mode"));
+            p.oc_token_secret = sb_get_str(ep, "token_secret");
+            p.oc_dtls = ep.get("dtls") ? ep.get("dtls")->as_bool(true) : !(ep.get("disable_dtls") && ep.get("disable_dtls")->as_bool(false));
+            p.oc_user_agent = sb_get_str(ep, "user_agent");
+            if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 576 && *mtu->as_int() <= 1500)
+                p.oc_mtu = static_cast<std::uint16_t>(*mtu->as_int());
+            if (auto ok = parse_singbox_tls_block(ep, p); !ok) return std::unexpected(ok.error());
+            return p;
+        }
+        if (type == "masque-client" || type == "masque") {
+            p.protocol = ProxyProtocol::masque_client; p.tls_enabled = true;
+            p.host = sb_get_str(ep, "server");
+            auto pt = sb_valid_port(ep.get("server_port"));
+            if (p.host.empty() || !pt) return std::unexpected("MASQUE endpoint '" + tag_raw + "' missing server/server_port");
+            p.port = *pt;
+            p.tag = sanitize_tag(tag_raw, "masque-" + p.host);
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            p.masque_authority = sb_get_str(ep, "authority");
+            if (auto* v = ep.get("version"); v && v->as_int() && (*v->as_int() >= 1 && *v->as_int() <= 3))
+                p.masque_version = static_cast<std::uint8_t>(*v->as_int());
+            p.masque_path = sb_get_str(ep, "path");
+            p.masque_protocol = sb_get_str(ep, "protocol");
+            p.username = sb_get_str(ep, "username");
+            p.secret = !sb_get_str(ep, "bearer").empty() ? sb_get_str(ep, "bearer") :
+                       (!sb_get_str(ep, "token").empty() ? sb_get_str(ep, "token") : sb_get_str(ep, "password"));
+            for (std::string_view key : {"address", "local_address"})
+                if (auto* la = ep.get(key); la && la->kind == JsonVal::Kind::arr_v)
+                    for (auto const& a : la->arr) if (auto s = a.as_str(); !s.empty()) p.masque_local_addresses.push_back(std::move(s));
+            if (auto* ar = ep.get("advertise_routes"); ar && ar->kind == JsonVal::Kind::arr_v)
+                for (auto const& r : ar->arr) if (auto s = r.as_str(); !s.empty()) p.masque_advertise_routes.push_back(std::move(s));
+            if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 1280 && *mtu->as_int() <= 1500)
+                p.masque_mtu = static_cast<std::uint16_t>(*mtu->as_int());
+            if (auto ok = parse_singbox_tls_block(ep, p); !ok) return std::unexpected(ok.error());
+            return p;
+        }
+        return std::unexpected("unsupported sing-box endpoint type: " + type);
+    }
+
+    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc) -> void {
+        if (auto* dns = root.get("dns"); dns && dns->kind == JsonVal::Kind::obj_v) {
+            if (auto* srvs = dns->get("servers"); srvs && srvs->kind == JsonVal::Kind::arr_v) {
+                int idx = 0;
+                for (auto const& s : srvs->arr) {
+                    if (s.kind != JsonVal::Kind::obj_v) continue;
+                    auto tp = lower_ascii(sb_get_str(s, "type"));
+                    if (tp == "h3") tp = "https3";
+                    if (tp != "local" && tp != "udp" && tp != "tcp" && tp != "tls" && tp != "https" &&
+                        tp != "quic" && tp != "https3" && tp != "dhcp" && tp != "mdns" &&
+                        tp != "tailscale" && tp != "openvpn" && tp != "openconnect")
+                        continue;
+                    ParsedDnsServer ds{};
+                    ds.tag = sanitize_tag(sb_get_str(s, "tag"), "dns-" + std::to_string(idx++));
+                    ds.type = tp;
+                    ds.host = sb_get_str(s, "server");
+                    ds.port = sb_valid_port(s.get("server_port")).value_or(0);
+                    ds.path = sb_get_str(s, "path");
+                    if (auto* tls = s.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
+                        ds.server_name = sb_get_str(*tls, "server_name");
+                    if (ds.server_name.empty()) ds.server_name = ds.host;
+                    ds.detour = sb_sanitize_detour(sb_get_str(s, "detour"));
+                    ds.domain_resolver = sb_domain_resolver(s);
+                    ds.endpoint_tag = sanitize_tag(sb_get_str(s, "endpoint"), {});
+                    ds.accept_default_resolvers = s.get("accept_default_resolvers") && s.get("accept_default_resolvers")->as_bool(false);
+                    ds.accept_search_domain = s.get("accept_search_domain") && s.get("accept_search_domain")->as_bool(false);
+                    doc.dns_servers.push_back(std::move(ds));
+                }
+            }
+        }
+        if (auto* hcs = root.get("http_clients"); hcs && hcs->kind == JsonVal::Kind::arr_v) {
+            for (auto const& hc : hcs->arr) {
+                if (hc.kind != JsonVal::Kind::obj_v) continue;
+                auto tag = sanitize_tag(sb_get_str(hc, "tag"), {});
+                if (tag.empty()) continue;
+                ParsedHttpClient c{.tag = std::move(tag)};
+                if (auto dt = sb_sanitize_detour(sb_get_str(hc, "detour")); !dt.empty()) c.detour = std::move(dt);
+                c.domain_resolver = sb_domain_resolver(hc);
+                if (auto* tls = hc.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
+                    c.ca_file = sb_get_str(*tls, "certificate_path");
+                doc.http_clients.push_back(std::move(c));
+            }
+        }
+    }
+}

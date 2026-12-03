@@ -43,9 +43,7 @@ export namespace openvpn {
         std::uint64_t client_session_id, std::uint64_t server_session_id,
         bool server_role = false) -> std::expected<KeyMaterial, std::string>;
 
-    // Cipher parsing, IV_CIPHERS negotiation, and peer_info / options builders.
-    [[nodiscard]] auto parse_cipher(std::string_view name) noexcept -> std::optional<Cipher>;
-    [[nodiscard]] auto default_data_ciphers() -> std::vector<Cipher>;
+    // Cipher IV_CIPHERS negotiation, and peer_info / options builders.
     [[nodiscard]] auto format_iv_ciphers(std::span<Cipher const> ciphers = {}) -> std::string;
     [[nodiscard]] auto parse_peer_info_ciphers(std::string_view peer_info) -> std::pair<std::vector<Cipher>, bool>;
     [[nodiscard]] auto negotiate_cipher(std::span<Cipher const> local_ciphers,

@@ -37,6 +37,31 @@ export namespace openvpn {
         return c == Cipher::aes_128_gcm ? 128u : 256u;
     }
 
+    [[nodiscard]] inline auto parse_cipher(std::string_view name) noexcept -> std::optional<Cipher> {
+        while (!name.empty() && (name.front() == ' ' || name.front() == '\t' || name.front() == '\r' || name.front() == '\n'))
+            name.remove_prefix(1);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r' || name.back() == '\n'))
+            name.remove_suffix(1);
+        auto eq_icase = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                unsigned char ca = static_cast<unsigned char>(a[i]), cb = static_cast<unsigned char>(b[i]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+                if (ca != cb) return false;
+            }
+            return true;
+        };
+        if (eq_icase(name, "AES-256-GCM")) return Cipher::aes_256_gcm;
+        if (eq_icase(name, "AES-128-GCM")) return Cipher::aes_128_gcm;
+        if (eq_icase(name, "CHACHA20-POLY1305")) return Cipher::chacha20_poly1305;
+        return std::nullopt;
+    }
+
+    [[nodiscard]] inline auto default_data_ciphers() -> std::vector<Cipher> {
+        return {Cipher::aes_256_gcm, Cipher::aes_128_gcm, Cipher::chacha20_poly1305};
+    }
+
     // OpenVPN P_KEY_ID_MASK wraps renegotiated key IDs through 1..7 (0 is initial hard reset).
     [[nodiscard]] constexpr auto next_key_id(std::uint8_t current) noexcept -> std::uint8_t {
         return (current >= 7u) ? 1u : static_cast<std::uint8_t>(current + 1u);

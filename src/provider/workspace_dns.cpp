@@ -197,7 +197,9 @@ namespace provider::ws_detail {
         if (lower_ascii(a.source_type) == "remote") {
             has_remote = true;
             os << "    " << kdl_quote(a.tag) << " type=\"remote\" url=" << kdl_quote(a.url) << " format=" << kdl_quote(fmt);
-            if (is_dns) os << " http-client=\"ruleset-http\"";
+            std::string hc = !a.http_client.empty() ? sanitize_tag(a.http_client, "ruleset-http") : std::string{};
+            if (!hc.empty()) os << " http-client=" << kdl_quote(hc);
+            else if (is_dns) os << " http-client=\"ruleset-http\"";
             if (!a.sha256.empty()) os << " sha256=" << kdl_quote(a.sha256);
             if (a.update_interval_ms >= 1000 && a.update_interval_ms <= 86400000) os << " update-interval-ms=" << a.update_interval_ms;
             os << '\n';

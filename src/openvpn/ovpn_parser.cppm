@@ -1,7 +1,6 @@
 export module openvpn.ovpn_parser;
 import std;
 export import openvpn.types;
-export import openvpn.wire;
 
 export namespace openvpn {
     enum class OvpnTlsWrapMode : std::uint8_t {

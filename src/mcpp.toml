@@ -141,7 +141,7 @@ masque-client = { implies = ["masque-session", "quic-tls-client", "quic-shared-p
 naive-client = { implies = ["http2-client", "masque-client", "packet-stream-socket"], sources = ["naive/padding.cppm", "naive/padding.cpp", "naive/h2_connect.cppm", "naive/h3_connect.cppm", "naive/h3_client.cppm"] }
 naive = { implies = ["naive-client", "http2-server", "quic-tls-server", "masque-server", "quic-retry"], sources = ["naive/h2_server.cppm"] }
 derp-server = { implies = ["tailscale"], sources = ["tailscale/derp_server.cppm", "tailscale/derp_server.cpp"] }
-openvpn = { implies = ["tls"], sources = ["openvpn/types.cppm", "openvpn/wire.cppm", "openvpn/wire.cpp", "openvpn/push.cpp", "openvpn/session.cppm", "openvpn/session.cpp", "openvpn/control.cppm", "openvpn/control.cpp", "openvpn/tls_crypt.cppm", "openvpn/tls_crypt.cpp", "openvpn/tls_crypt_v2.cpp", "openvpn/mssfix.cppm", "openvpn/ovpn_parser.cppm", "openvpn/ovpn_parser.cpp"] }
+openvpn = { implies = ["tls"], sources = ["openvpn/wire.cppm", "openvpn/wire.cpp", "openvpn/push.cpp", "openvpn/session.cppm", "openvpn/session.cpp", "openvpn/control.cppm", "openvpn/control.cpp", "openvpn/tls_crypt.cppm", "openvpn/tls_crypt.cpp", "openvpn/tls_crypt_v2.cpp", "openvpn/mssfix.cppm"] }
 openconnect = { implies = ["tls"], sources = ["openconnect/types.cppm", "openconnect/auth.cppm", "openconnect/auth.cpp", "openconnect/cstp.cppm", "openconnect/cstp.cpp", "openconnect/dtls.cppm", "openconnect/dtls.cpp", "openconnect/dtls_fallback.cpp"] }
 
 [feature-deps.acme]
