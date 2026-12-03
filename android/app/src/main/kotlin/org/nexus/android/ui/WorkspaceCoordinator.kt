@@ -130,11 +130,15 @@ class WorkspaceCoordinator(
     internal suspend fun composeForLaunchLocked(
         emitKdlFile: File = socketPaths.composedConfigFile,
         updateLastCompose: Boolean = true,
+        secretsDirOverride: File? = null,
+        workDirOverride: File? = null,
     ): ComposeResult {
         val runId = UUID.randomUUID().toString()
-        socketPaths.runtimeDir.mkdirs()
-        val composeWsFile = File(socketPaths.runtimeDir, ".compose-ws-$runId.json")
-        val composeHostFile = File(socketPaths.runtimeDir, ".compose-host-$runId.json")
+        val workDir = workDirOverride ?: socketPaths.runtimeDir
+        val effectiveSecretsDir = secretsDirOverride ?: socketPaths.secretsDir
+        workDir.mkdirs()
+        val composeWsFile = File(workDir, ".compose-ws-$runId.json")
+        val composeHostFile = File(workDir, ".compose-host-$runId.json")
         return try {
             runStorageGuarded(onBlocked = { ComposeResult(ok = false, errors = listOf(it)) }) {
                 val doc = workspaceStore.loadOrInit()
@@ -142,13 +146,11 @@ class WorkspaceCoordinator(
                 val inboundTag = AndroidHostConfig.selectActiveInboundTag(host)
                 val activeRaw = doc.activeRawConfig()
                 val rawResult = if (activeRaw != null) {
-                    if (activeRaw.overrideDns) {
-                        workspaceStore.writeCoreInputFile(composeWsFile, doc)
-                    }
+                    if (activeRaw.overrideDns) workspaceStore.writeCoreInputFile(composeWsFile, doc)
                     composer.composeRawKdlOverride(
                         rawKdlContent = activeRaw.kdl,
                         hostFile = composeHostFile,
-                        secretsDir = socketPaths.secretsDir,
+                        secretsDir = effectiveSecretsDir,
                         workspaceDnsFile = if (activeRaw.overrideDns) composeWsFile else null,
                         untrusted = activeRaw.untrusted,
                         overrideDns = activeRaw.overrideDns,
@@ -159,9 +161,9 @@ class WorkspaceCoordinator(
                     composer.composeWorkspace(
                         workspaceFile = composeWsFile,
                         hostFile = composeHostFile,
-                        secretsDir = socketPaths.secretsDir,
+                        secretsDir = effectiveSecretsDir,
                         emitKdlFile = emitKdlFile,
-                        gcSecrets = updateLastCompose,
+                        gcSecrets = updateLastCompose && secretsDirOverride == null,
                     )
                 }
                 rawResult.copy(activeInboundTag = inboundTag).also { if (updateLastCompose && it.ok) lastCompose = it }

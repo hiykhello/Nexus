@@ -21,6 +21,8 @@ internal object WorkspaceJsonEncoder {
         root.put("routing_schemes", JSONArray().apply { doc.routingSchemes.forEach { put(encodeRoutingScheme(it)) } })
         root.put("dns", encodeDns(doc.dns))
         root.put("rule_sets", JSONArray().apply { doc.ruleSets.forEach { put(encodeRuleSetAsset(it)) } })
+        root.put("http_clients", JSONArray().apply { doc.httpClients.forEach { put(encodeHttpClient(it)) } })
+        root.put("default_http_client", doc.defaultHttpClient)
         root.put("raw_configs", JSONArray().apply { doc.rawConfigs.forEach { put(encodeRawConfig(it)) } })
         return if (indentSpaces > 0) root.toString(indentSpaces) + "\n" else root.toString()
     }
@@ -148,11 +150,15 @@ internal object WorkspaceJsonEncoder {
         put("wg_local_addresses", toJsonStringArray(e.wgLocalAddresses))
         put("wg_reserved", e.wgReserved)
         put("wg_mtu", e.wgMtu)
+        put("wg_keepalive_s", e.wgKeepaliveS.coerceIn(0, 65535))
+        put("wg_listen_port", e.wgListenPort.coerceIn(0, 65535))
+        put("wg_peers", JSONArray().apply { e.wgPeers.forEach { put(encodeWireGuardPeer(it)) } })
         put("masque_mode", e.masqueMode)
         put("masque_path", e.masquePath)
         put("masque_local_addresses", toJsonStringArray(e.masqueLocalAddresses))
         put("masque_authority", e.masqueAuthority)
         put("masque_version", e.masqueVersion)
+        put("masque_disable_version_fallback", e.masqueDisableVersionFallback)
         put("masque_remote_public_key", e.masqueRemotePublicKey)
         put("masque_advertise_routes", toJsonStringArray(e.masqueAdvertiseRoutes))
         put("masque_mtu", e.masqueMtu)
@@ -161,12 +167,15 @@ internal object WorkspaceJsonEncoder {
         put("snell_mode", e.snellMode)
         put("snell_obfs", e.snellObfs)
         put("snell_obfs_host", e.snellObfsHost)
+        put("snell_obfs_uri", e.snellObfsUri)
         put("snell_userkey", e.snellUserkey)
         put("shadowtls_strict_tls13", e.shadowtlsStrictTls13)
         put("ssh_host_key_sha256", toJsonStringArray(e.sshHostKeySha256))
         put("endpoint_system", e.endpointSystem)
         put("endpoint_interface_name", e.endpointInterfaceName)
         put("endpoint_on_demand", e.endpointOnDemand)
+        put("l3_udp_mapping", e.l3UdpMapping)
+        put("l3_idle_timeout_s", e.l3IdleTimeoutS.coerceAtLeast(0))
         put("ts_control_url", e.tsControlUrl)
         put("ts_auth_key", e.tsAuthKey)
         put("ts_state_dir", e.tsStateDir)
@@ -183,14 +192,18 @@ internal object WorkspaceJsonEncoder {
         put("ovpn_static_key_pem", e.ovpnStaticKeyPem)
         e.ovpnKeyDirection?.let { put("ovpn_key_direction", it) }
         put("ovpn_tls_auth_sha1", e.ovpnTlsAuthSha1)
+        put("ovpn_remote_random", e.ovpnRemoteRandom)
         put("ovpn_mtu", e.ovpnMtu)
         put("ovpn_mss_fix", e.ovpnMssFix)
         put("ovpn_route_no_pull", e.ovpnRouteNoPull)
         put("ovpn_reneg_sec", e.ovpnRenegSec)
+        put("ovpn_reneg_bytes", e.ovpnRenegBytes.coerceAtLeast(0L))
+        put("ovpn_reneg_pkts", e.ovpnRenegPkts.coerceAtLeast(0L))
         put("ovpn_keepalive_s", e.ovpnKeepaliveS)
         put("ovpn_keepalive_timeout_s", e.ovpnKeepaliveTimeoutS)
         put("ovpn_explicit_exit_notify", e.ovpnExplicitExitNotify)
         put("ovpn_remotes", toJsonStringArray(e.ovpnRemotes))
+        put("ovpn_pull_filters", JSONArray().apply { e.ovpnPullFilters.forEach { put(encodeOvpnPullFilter(it)) } })
         put("oc_group", e.ocGroup)
         put("oc_cookie", e.ocCookie)
         put("oc_token_mode", e.ocTokenMode)
@@ -198,6 +211,21 @@ internal object WorkspaceJsonEncoder {
         put("oc_dtls", e.ocDtls)
         put("oc_user_agent", e.ocUserAgent)
         put("oc_mtu", e.ocMtu)
+    }
+
+    private fun encodeWireGuardPeer(p: WorkspaceWireGuardPeer): JSONObject = JSONObject().apply {
+        put("server", p.server)
+        put("port", p.port.coerceIn(0, 65535))
+        put("public_key", p.publicKey)
+        put("preshared_key", p.presharedKey)
+        put("allowed_ips", toJsonStringArray(p.allowedIps))
+        put("reserved", p.reserved)
+        put("keepalive_s", p.keepaliveS.coerceIn(0, 65535))
+    }
+
+    private fun encodeOvpnPullFilter(f: WorkspaceOvpnPullFilter): JSONObject = JSONObject().apply {
+        put("action", f.action)
+        put("prefix", f.prefix)
     }
 
     fun encodeSubscription(s: SubscriptionItem): JSONObject = JSONObject().apply {
@@ -304,6 +332,14 @@ internal object WorkspaceJsonEncoder {
         put("http_client", a.httpClient)
         put("source_subscription_id", a.sourceSubscriptionId)
         put("update_interval_ms", a.updateIntervalMs)
+    }
+
+    fun encodeHttpClient(hc: WorkspaceHttpClient): JSONObject = JSONObject().apply {
+        put("tag", hc.tag)
+        put("detour_target", hc.detourTarget.ifBlank { "direct" })
+        put("domain_resolver", hc.domainResolver)
+        put("ca_file", hc.caFile)
+        put("source_subscription_id", hc.sourceSubscriptionId)
     }
 
     fun encodeRawConfig(rc: RawConfigItem): JSONObject = JSONObject().apply {

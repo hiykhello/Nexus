@@ -143,6 +143,23 @@ class AndroidHostPolishTest {
             upgraded.copy(android = upgraded.android.copy(lastSyncedEtag = "\"etag-9\"", themePreset = AndroidThemePreset.OBSIDIAN)),
         )
         assertEquals(upgraded.inbounds, checkpointOnly.inbounds)
+
+        // Zero-legacy per-inbound credential strictness: global lanUsername/lanPassword never migrates onto explicit inbounds[].
+        val toggledAllowLan = AndroidHostConfig.clearStaleInboundsOnEdit(
+            upgraded,
+            upgraded.copy(
+                android = upgraded.android.copy(
+                    allowLan = true,
+                    localListen = "0.0.0.0:10808",
+                    lanUsername = "legacy-global-user",
+                    lanPassword = "legacy-global-pass",
+                ),
+            ),
+        )
+        val localMixedAfter = toggledAllowLan.inbounds.first { it.tag == "local-mixed" }
+        assertEquals("", localMixedAfter.username)
+        assertEquals("", localMixedAfter.password)
+        assertEquals("lan-secret", toggledAllowLan.inbounds.first { it.tag == "lan-mixed" }.password)
     }
 
     @Test

@@ -285,6 +285,8 @@ internal fun buildEditedOutbound(
             port = if (nodeDraft.port in 1..65535) nodeDraft.port else 9050,
         )
     } else nodeDraft
+    val isWireGuardWithPeers = (proto == "wireguard" || proto == "wg") &&
+        normalizedNode.extra.wgPeers.any { it.server.isNotBlank() && it.port in 1..65535 }
     val isTailscale = proto == "tailscale"
     if (isTailscale) {
         val hasTsConfig = normalizedNode.extra.tsAuthKey.isNotBlank() ||
@@ -294,10 +296,13 @@ internal fun buildEditedOutbound(
         if (!hasTsConfig) {
             return Result.failure(IllegalArgumentException("请填写 Tailscale Auth Key 或 Control URL"))
         }
-    } else if (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535) {
+    } else if (!isWireGuardWithPeers && (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535)) {
         return Result.failure(IllegalArgumentException("地址或端口无效"))
     }
-    val fallbackHost = normalizedNode.server.ifBlank { normalizedNode.extra.tsHostname.ifBlank { proto } }
+    val fallbackHost = normalizedNode.server.ifBlank {
+        normalizedNode.extra.wgPeers.firstOrNull { it.server.isNotBlank() }?.server
+            ?: normalizedNode.extra.tsHostname.ifBlank { proto }
+    }
     val finalName = name.trim().ifEmpty { "${normalizedNode.protocol.uppercase()}-$fallbackHost" }
     return Result.success(
         WorkspaceOutbound(

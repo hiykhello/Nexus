@@ -132,6 +132,11 @@ suspend fun WorkspaceCoordinator.deleteSubscription(
         val nextActiveScheme = doc.activeRoutingSchemeId
             .takeIf { id -> nextSchemes.any { it.id == id } }
             ?: nextSchemes.first().id
+        val nextRuleSets = doc.ruleSets.filterNot { it.sourceSubscriptionId == subId }
+        val nextHttpClients = doc.httpClients.filterNot { it.sourceSubscriptionId == subId }
+        val nextDefaultHttpClient = doc.defaultHttpClient.takeIf { tag ->
+            tag.isBlank() || tag == "ruleset-http" || nextHttpClients.any { it.tag == tag }
+        }.orEmpty()
         val nextRaw = doc.rawConfigs.filterNot { it.subscriptionId == subId }
         val nextMode = if (doc.activeRawConfigId != null && nextRaw.none { it.id == doc.activeRawConfigId }) {
             WorkspaceDocument.CONFIG_MODE_WORKSPACE
@@ -143,6 +148,9 @@ suspend fun WorkspaceCoordinator.deleteSubscription(
                 groups = nextGroups,
                 routingSchemes = nextSchemes,
                 activeRoutingSchemeId = nextActiveScheme,
+                ruleSets = nextRuleSets,
+                httpClients = nextHttpClients,
+                defaultHttpClient = nextDefaultHttpClient,
                 rawConfigs = nextRaw,
                 activeConfigMode = nextMode,
             ),

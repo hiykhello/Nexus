@@ -71,6 +71,16 @@ class NexusClientDatabase internal constructor(
                     }
                 }
             }.orEmpty()
+        val httpClients = meta[META_HTTP_CLIENTS]?.takeIf { it.isNotBlank() }
+            ?.let { raw ->
+                val arr = JSONArray(raw)
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(WorkspaceJsonCodec.decodeHttpClient(it)) }
+                    }
+                }
+            }.orEmpty()
+        val defaultHttpClient = meta[META_DEFAULT_HTTP_CLIENT]?.let { decodeJsonString(it) }.orEmpty()
         val decodedRawConfigs = rawConfigs.map { r ->
             RawConfigItem(
                 id = r.id,
@@ -94,6 +104,8 @@ class NexusClientDatabase internal constructor(
             routingSchemes = decodedSchemes,
             dns = dns,
             ruleSets = ruleSets,
+            httpClients = httpClients,
+            defaultHttpClient = defaultHttpClient,
             rawConfigs = decodedRawConfigs,
         )
     }
@@ -340,6 +352,8 @@ class NexusClientDatabase internal constructor(
         const val META_ACTIVE_ROUTING_SCHEME_ID = "active_routing_scheme_id"
         const val META_DNS = "dns"
         const val META_RULE_SETS = "rule_sets"
+        const val META_HTTP_CLIENTS = "http_clients"
+        const val META_DEFAULT_HTTP_CLIENT = "default_http_client"
 
         const val KV_ANDROID_HOST_CONFIG = "android_host_config"
         const val KV_TELEMETRY_STATE = "telemetry_state"
@@ -350,6 +364,9 @@ class NexusClientDatabase internal constructor(
             val ruleSetArr = JSONArray().apply {
                 doc.ruleSets.forEach { put(WorkspaceJsonCodec.encodeRuleSetAsset(it)) }
             }
+            val httpClientArr = JSONArray().apply {
+                doc.httpClients.forEach { put(WorkspaceJsonCodec.encodeHttpClient(it)) }
+            }
             return linkedMapOf(
                 META_SCHEMA_VERSION to WorkspaceDocument.SCHEMA_VERSION.toString(),
                 META_SYNC_REVISION to doc.revision.coerceAtLeast(1L).toString(),
@@ -358,6 +375,8 @@ class NexusClientDatabase internal constructor(
                 META_ACTIVE_ROUTING_SCHEME_ID to JSONObject.quote(doc.activeRoutingScheme().id),
                 META_DNS to WorkspaceJsonCodec.encodeDns(doc.dns).toString(),
                 META_RULE_SETS to ruleSetArr.toString(),
+                META_HTTP_CLIENTS to httpClientArr.toString(),
+                META_DEFAULT_HTTP_CLIENT to JSONObject.quote(doc.defaultHttpClient),
             )
         }
 

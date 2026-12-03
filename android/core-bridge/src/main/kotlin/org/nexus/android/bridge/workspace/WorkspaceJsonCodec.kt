@@ -32,6 +32,9 @@ object WorkspaceJsonCodec {
     internal fun encodeRuleSetAsset(a: RuleSetAsset): JSONObject = WorkspaceJsonEncoder.encodeRuleSetAsset(a)
     internal fun decodeRuleSetAsset(obj: JSONObject): RuleSetAsset = WorkspaceJsonDecoder.decodeRuleSetAsset(obj)
 
+    internal fun encodeHttpClient(hc: WorkspaceHttpClient): JSONObject = WorkspaceJsonEncoder.encodeHttpClient(hc)
+    internal fun decodeHttpClient(obj: JSONObject): WorkspaceHttpClient = WorkspaceJsonDecoder.decodeHttpClient(obj)
+
     internal fun encodeRawConfig(rc: RawConfigItem): JSONObject = WorkspaceJsonEncoder.encodeRawConfig(rc)
     internal fun decodeRawConfig(obj: JSONObject): RawConfigItem = WorkspaceJsonDecoder.decodeRawConfig(obj)
 

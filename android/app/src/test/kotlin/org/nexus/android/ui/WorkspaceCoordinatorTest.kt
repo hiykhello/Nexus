@@ -331,7 +331,7 @@ class WorkspaceCoordinatorTest {
                 sockets.composedConfigFile.writeText("schema-version 1\n// rev-2-overwritten\n", Charsets.UTF_8)
                 assertTrue("Snapshot KDL must remain immutable after concurrent overwrite", snapFile.readText(Charsets.UTF_8).contains("rev-1"))
             } finally {
-                snapFile.delete()
+                snap.cleanup()
             }
         } finally {
             dir.deleteRecursively()

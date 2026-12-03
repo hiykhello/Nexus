@@ -28,6 +28,8 @@ internal object WorkspaceJsonDecoder {
             .ifEmpty { WorkspaceDefaults.defaultRoutingSchemes() }
         val dns = root.optJSONObject("dns")?.let { decodeDns(it) } ?: DnsConfig()
         val ruleSets = decodeArray(root.optJSONArray("rule_sets")) { decodeRuleSetAsset(it) }
+        val httpClients = decodeArray(root.optJSONArray("http_clients")) { decodeHttpClient(it) }
+        val defaultHttpClient = root.optString("default_http_client", "")
         val rawConfigs = decodeArray(root.optJSONArray("raw_configs")) { decodeRawConfig(it) }
         val activeScheme = root.optString("active_routing_scheme_id", "").trim()
             .takeIf { id -> schemes.any { it.id == id } }
@@ -45,6 +47,8 @@ internal object WorkspaceJsonDecoder {
             routingSchemes = schemes,
             dns = dns,
             ruleSets = ruleSets,
+            httpClients = httpClients,
+            defaultHttpClient = defaultHttpClient,
             rawConfigs = rawConfigs,
         )
     }
@@ -185,11 +189,15 @@ internal object WorkspaceJsonDecoder {
         wgLocalAddresses = readStringList(obj.optJSONArray("wg_local_addresses")),
         wgReserved = obj.optString("wg_reserved", ""),
         wgMtu = obj.optInt("wg_mtu", 0),
+        wgKeepaliveS = obj.optInt("wg_keepalive_s", 0).coerceIn(0, 65535),
+        wgListenPort = obj.optInt("wg_listen_port", 0).coerceIn(0, 65535),
+        wgPeers = decodeArray(obj.optJSONArray("wg_peers")) { decodeWireGuardPeer(it) },
         masqueMode = obj.optString("masque_mode", ""),
         masquePath = obj.optString("masque_path", ""),
         masqueLocalAddresses = readStringList(obj.optJSONArray("masque_local_addresses")),
         masqueAuthority = obj.optString("masque_authority", ""),
         masqueVersion = obj.optInt("masque_version", 3),
+        masqueDisableVersionFallback = obj.optBoolean("masque_disable_version_fallback", false),
         masqueRemotePublicKey = obj.optString("masque_remote_public_key", ""),
         masqueAdvertiseRoutes = readStringList(obj.optJSONArray("masque_advertise_routes")),
         masqueMtu = obj.optInt("masque_mtu", 0),
@@ -198,12 +206,15 @@ internal object WorkspaceJsonDecoder {
         snellMode = obj.optString("snell_mode", ""),
         snellObfs = obj.optString("snell_obfs", ""),
         snellObfsHost = obj.optString("snell_obfs_host", ""),
+        snellObfsUri = obj.optString("snell_obfs_uri", ""),
         snellUserkey = obj.optString("snell_userkey", ""),
         shadowtlsStrictTls13 = obj.optBoolean("shadowtls_strict_tls13", true),
         sshHostKeySha256 = readStringList(obj.optJSONArray("ssh_host_key_sha256")),
         endpointSystem = obj.optBoolean("endpoint_system", false),
         endpointInterfaceName = obj.optString("endpoint_interface_name", ""),
         endpointOnDemand = obj.optBoolean("endpoint_on_demand", false),
+        l3UdpMapping = obj.optString("l3_udp_mapping", ""),
+        l3IdleTimeoutS = obj.optInt("l3_idle_timeout_s", 0).coerceAtLeast(0),
         tsControlUrl = obj.optString("ts_control_url", ""),
         tsAuthKey = obj.optString("ts_auth_key", ""),
         tsStateDir = obj.optString("ts_state_dir", ""),
@@ -222,14 +233,18 @@ internal object WorkspaceJsonDecoder {
             obj.optInt("ovpn_key_direction")
         } else null,
         ovpnTlsAuthSha1 = obj.optBoolean("ovpn_tls_auth_sha1", false),
+        ovpnRemoteRandom = obj.optBoolean("ovpn_remote_random", false),
         ovpnMtu = obj.optInt("ovpn_mtu", 0),
         ovpnMssFix = obj.optInt("ovpn_mss_fix", 0),
         ovpnRouteNoPull = obj.optBoolean("ovpn_route_no_pull", false),
         ovpnRenegSec = obj.optInt("ovpn_reneg_sec", 0),
+        ovpnRenegBytes = obj.optLong("ovpn_reneg_bytes", 0L).coerceAtLeast(0L),
+        ovpnRenegPkts = obj.optLong("ovpn_reneg_pkts", 0L).coerceAtLeast(0L),
         ovpnKeepaliveS = obj.optInt("ovpn_keepalive_s", 0),
         ovpnKeepaliveTimeoutS = obj.optInt("ovpn_keepalive_timeout_s", 0),
         ovpnExplicitExitNotify = obj.optInt("ovpn_explicit_exit_notify", 0),
         ovpnRemotes = readStringList(obj.optJSONArray("ovpn_remotes")),
+        ovpnPullFilters = decodeArray(obj.optJSONArray("ovpn_pull_filters")) { decodeOvpnPullFilter(it) },
         ocGroup = obj.optString("oc_group", ""),
         ocCookie = obj.optString("oc_cookie", ""),
         ocTokenMode = obj.optString("oc_token_mode", ""),
@@ -237,6 +252,21 @@ internal object WorkspaceJsonDecoder {
         ocDtls = obj.optBoolean("oc_dtls", true),
         ocUserAgent = obj.optString("oc_user_agent", ""),
         ocMtu = obj.optInt("oc_mtu", 0),
+    )
+
+    private fun decodeWireGuardPeer(obj: JSONObject): WorkspaceWireGuardPeer = WorkspaceWireGuardPeer(
+        server = obj.optString("server", ""),
+        port = obj.optInt("port", 0).coerceIn(0, 65535),
+        publicKey = obj.optString("public_key", ""),
+        presharedKey = obj.optString("preshared_key", ""),
+        allowedIps = readStringList(obj.optJSONArray("allowed_ips")),
+        reserved = obj.optString("reserved", ""),
+        keepaliveS = obj.optInt("keepalive_s", 0).coerceIn(0, 65535),
+    )
+
+    private fun decodeOvpnPullFilter(obj: JSONObject): WorkspaceOvpnPullFilter = WorkspaceOvpnPullFilter(
+        action = obj.optString("action", ""),
+        prefix = obj.optString("prefix", ""),
     )
 
     fun decodeSubUsage(uObj: JSONObject): SubscriptionUsage = SubscriptionUsage(
@@ -371,6 +401,14 @@ internal object WorkspaceJsonDecoder {
         httpClient = obj.optString("http_client", ""),
         sourceSubscriptionId = obj.optString("source_subscription_id", ""),
         updateIntervalMs = obj.optLong("update_interval_ms", 3_600_000L),
+    )
+
+    fun decodeHttpClient(obj: JSONObject): WorkspaceHttpClient = WorkspaceHttpClient(
+        tag = obj.optString("tag", ""),
+        detourTarget = obj.optString("detour_target", "direct").ifBlank { "direct" },
+        domainResolver = obj.optString("domain_resolver", ""),
+        caFile = obj.optString("ca_file", ""),
+        sourceSubscriptionId = obj.optString("source_subscription_id", ""),
     )
 
     fun decodeRawConfig(obj: JSONObject): RawConfigItem = RawConfigItem(

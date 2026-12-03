@@ -53,6 +53,21 @@ data class NodeMultiplexConfig(
     }
 }
 
+data class WorkspaceWireGuardPeer(
+    val server: String = "",
+    val port: Int = 0,
+    val publicKey: String = "",
+    val presharedKey: String = "",
+    val allowedIps: List<String> = emptyList(),
+    val reserved: String = "",
+    val keepaliveS: Int = 0,
+)
+
+data class WorkspaceOvpnPullFilter(
+    val action: String = "",
+    val prefix: String = "",
+)
+
 data class NodeExtraConfig(
     val hy2Ports: String = "",
     val hy2HopIntervalMs: Int = 0,
@@ -66,11 +81,15 @@ data class NodeExtraConfig(
     val wgLocalAddresses: List<String> = emptyList(),
     val wgReserved: String = "",
     val wgMtu: Int = 0,
+    val wgKeepaliveS: Int = 0,
+    val wgListenPort: Int = 0,
+    val wgPeers: List<WorkspaceWireGuardPeer> = emptyList(),
     val masqueMode: String = "",
     val masquePath: String = "",
     val masqueLocalAddresses: List<String> = emptyList(),
     val masqueAuthority: String = "",
     val masqueVersion: Int = 3,
+    val masqueDisableVersionFallback: Boolean = false,
     val masqueRemotePublicKey: String = "",
     val masqueAdvertiseRoutes: List<String> = emptyList(),
     val masqueMtu: Int = 0,
@@ -79,12 +98,15 @@ data class NodeExtraConfig(
     val snellMode: String = "",
     val snellObfs: String = "",
     val snellObfsHost: String = "",
+    val snellObfsUri: String = "",
     val snellUserkey: String = "",
     val shadowtlsStrictTls13: Boolean = true,
     val sshHostKeySha256: List<String> = emptyList(),
     val endpointSystem: Boolean = false,
     val endpointInterfaceName: String = "",
     val endpointOnDemand: Boolean = false,
+    val l3UdpMapping: String = "",
+    val l3IdleTimeoutS: Int = 0,
     val tsControlUrl: String = "",
     val tsAuthKey: String = "",
     val tsStateDir: String = "",
@@ -101,14 +123,18 @@ data class NodeExtraConfig(
     val ovpnStaticKeyPem: String = "",
     val ovpnKeyDirection: Int? = null,
     val ovpnTlsAuthSha1: Boolean = false,
+    val ovpnRemoteRandom: Boolean = false,
     val ovpnMtu: Int = 0,
     val ovpnMssFix: Int = 0,
     val ovpnRouteNoPull: Boolean = false,
     val ovpnRenegSec: Int = 0,
+    val ovpnRenegBytes: Long = 0L,
+    val ovpnRenegPkts: Long = 0L,
     val ovpnKeepaliveS: Int = 0,
     val ovpnKeepaliveTimeoutS: Int = 0,
     val ovpnExplicitExitNotify: Int = 0,
     val ovpnRemotes: List<String> = emptyList(),
+    val ovpnPullFilters: List<WorkspaceOvpnPullFilter> = emptyList(),
     val ocGroup: String = "",
     val ocCookie: String = "",
     val ocTokenMode: String = "",

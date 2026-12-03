@@ -100,8 +100,17 @@ object SecretFileIO {
         }
     }
 
-    fun createUniquePrivateSubdir(parentDir: File, prefix: String = "import"): File {
-        parentDir.mkdirs()
+    fun createUniquePrivateSubdir(
+        parentDir: File,
+        prefix: String = "import",
+        onCreated: ((File) -> Unit)? = null,
+    ): File {
+        if (!parentDir.exists() && !parentDir.mkdirs() && !parentDir.isDirectory) {
+            throw java.io.IOException("Failed to create parent directory ${parentDir.path}")
+        }
+        if (!parentDir.isDirectory) {
+            throw java.io.IOException("Parent path is not a directory: ${parentDir.path}")
+        }
         restrictDir0700(parentDir)
         val cleanPrefix = sanitizeId(prefix).ifEmpty { "import" }
         repeat(16) {
@@ -113,11 +122,10 @@ object SecretFileIO {
                 )
                 true
             }.getOrElse {
-                if (candidate.exists()) false else candidate.mkdir().also { ok ->
-                    if (ok) restrictDir0700(candidate)
-                }
+                if (candidate.exists()) false else candidate.mkdir()
             }
             if (created) {
+                onCreated?.invoke(candidate)
                 restrictDir0700(candidate)
                 return candidate
             }
@@ -125,28 +133,39 @@ object SecretFileIO {
         throw java.io.IOException("Failed to create unique subdirectory under ${parentDir.path}")
     }
 
+    fun wipeAndDeleteFile(file: File) {
+        if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return
+        runCatching {
+            if (Files.isSymbolicLink(file.toPath())) {
+                file.delete()
+                return
+            }
+            if (file.isFile) {
+                runCatching {
+                    val len = file.length()
+                    if (len in 1L..(16L * 1024L * 1024L)) {
+                        java.io.RandomAccessFile(file, "rw").use { raf ->
+                            val zeros = ByteArray(minOf(len, 4096L).toInt())
+                            var rem = len
+                            while (rem > 0L) {
+                                val chunk = minOf(rem, zeros.size.toLong()).toInt()
+                                raf.write(zeros, 0, chunk)
+                                rem -= chunk
+                            }
+                        }
+                    }
+                }
+            }
+            file.delete()
+        }
+    }
+
     fun wipeAndDeleteDir(dir: File) {
         if (!dir.exists() || Files.isSymbolicLink(dir.toPath())) return
         runCatching {
             dir.walkBottomUp().forEach { f ->
-                if (Files.isSymbolicLink(f.toPath())) {
-                    f.delete()
-                } else if (f.isFile) {
-                    runCatching {
-                        val len = f.length()
-                        if (len in 1L..(16L * 1024L * 1024L)) {
-                            java.io.RandomAccessFile(f, "rw").use { raf ->
-                                val zeros = ByteArray(minOf(len, 4096L).toInt())
-                                var rem = len
-                                while (rem > 0L) {
-                                    val chunk = minOf(rem, zeros.size.toLong()).toInt()
-                                    raf.write(zeros, 0, chunk)
-                                    rem -= chunk
-                                }
-                            }
-                        }
-                    }
-                    f.delete()
+                if (f.isFile || Files.isSymbolicLink(f.toPath())) {
+                    wipeAndDeleteFile(f)
                 } else {
                     f.delete()
                 }

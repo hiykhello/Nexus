@@ -194,6 +194,14 @@ data class RuleSetAsset(
     val updateIntervalMs: Long = 3_600_000L,
 )
 
+data class WorkspaceHttpClient(
+    val tag: String,
+    val detourTarget: String = "direct",
+    val domainResolver: String = "",
+    val caFile: String = "",
+    val sourceSubscriptionId: String = "",
+)
+
 data class RawConfigItem(
     val id: String,
     val name: String = "",
@@ -217,6 +225,8 @@ data class WorkspaceDocument(
     val routingSchemes: List<RoutingSchemeItem> = WorkspaceDefaults.defaultRoutingSchemes(),
     val dns: DnsConfig = DnsConfig(),
     val ruleSets: List<RuleSetAsset> = emptyList(),
+    val httpClients: List<WorkspaceHttpClient> = emptyList(),
+    val defaultHttpClient: String = "",
     val rawConfigs: List<RawConfigItem> = emptyList(),
 ) {
     val activeRawConfigId: String?
