@@ -10,6 +10,7 @@ import cli.vpn_dns_bridge;
 import config;
 import packet.endpoint_tun;
 import packet.endpoint_tun_loopback;
+import platform.os_fs;
 import relay;
 
 namespace fs = std::filesystem;
@@ -30,7 +31,8 @@ namespace {
             path = fs::temp_directory_path() / std::format("nexus_ep_tun_{}", stamp);
             std::error_code ec;
             fs::remove_all(path, ec);
-            fs::create_directories(path);
+            auto dir_ok = platform::ensure_private_directory(path);
+            require(dir_ok.has_value(), dir_ok ? "" : dir_ok.error());
         }
         ~TempDir() {
             std::error_code ec;
@@ -39,10 +41,8 @@ namespace {
     };
 
     auto write_private(fs::path const& p, std::string_view content) -> void {
-        std::ofstream out(p, std::ios::binary | std::ios::trunc);
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        require(out.good(), "write fixture file");
-        fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+        auto ok = platform::write_private_file_atomic(p, content, false, true);
+        require(ok.has_value(), ok ? "" : ok.error());
     }
 
     auto generate_pki(fs::path const& dir, fs::path& ca_crt, fs::path& srv_crt,

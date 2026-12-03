@@ -87,7 +87,7 @@ bash scripts/package-linux-arch.sh \
 
 ## 4. macOS、Windows、Android 与 Web 发行打包
 
-- **macOS（`arm64`）**：[scripts/package-macos-release.sh](../scripts/package-macos-release.sh) 产出独立 CLI 压缩包 `nexus-<ver>-darwin-arm64.tar.gz`（含 [launchd/org.nexus.apple.daemon.plist](launchd/org.nexus.apple.daemon.plist) 与 Shell 补全）及 `Nexus.app` 应用包（`Contents/MacOS/Nexus` + `Contents/Helpers/nexus` + ad-hoc 签名，产出 `.app.zip` 与 `.dmg`）。
+- **macOS（`arm64`）**：[scripts/package-macos-release.sh](../scripts/package-macos-release.sh) 产出独立 CLI 压缩包 `nexus-<ver>-darwin-arm64.tar.gz`（含 [launchd/org.nexus.core.daemon.plist](launchd/org.nexus.core.daemon.plist) 与 Shell 补全；GUI `.app` 守护使用 [launchd/org.nexus.apple.daemon.plist](launchd/org.nexus.apple.daemon.plist)）及 `Nexus.app` 应用包（`Contents/MacOS/Nexus` + `Contents/Helpers/nexus` + ad-hoc 签名，产出 `.app.zip` 与 `.dmg`）。
 - **Windows（`amd64`）**：[scripts/package-windows-release.ps1](../scripts/package-windows-release.ps1) 产出独立内核包 `nexus-<ver>-windows-amd64.zip`（含 [windows/install-service.ps1](windows/install-service.ps1)）与桌面端包 `nexus-desktop-<ver>-windows-amd64.zip`（含 `nexus-desktop.exe`、同目录私有 `nexus.exe`、可选 `nexus-tun-helper.exe` 与 `slint_cpp.dll`）。
 - **Shell 自动补全**：[completions/nexus.bash](completions/nexus.bash)、[completions/_nexus](completions/_nexus)、[completions/nexus.fish](completions/nexus.fish)。
 - **CI 与全平台正式发布**：见 [.github/workflows/ci-cross-platform.yml](../.github/workflows/ci-cross-platform.yml) 与 [.github/workflows/release.yml](../.github/workflows/release.yml)（`v*` 标签或手动触发，统一发布全平台 PGO 内核、全部 GUI 产物、Linux `.deb`/`.rpm`/`.pkg.tar.zst`、Android `arm64-v8a` APK、Web Dashboard 与合并 `SHA256SUMS`）。

@@ -338,6 +338,11 @@ namespace config {
             if(entry.config.detour && !packet_capable(*entry.config.detour))
                 return std::unexpected("MASQUE detour requires a datagram-capable outbound");
         for (auto const& ep : config.endpoints) {
+            if (auto const* ts = std::get_if<TailscaleEndpoint>(&ep.config); ts && ts->detour) {
+                auto target = outbound_index(config, direct, block, *ts->detour);
+                if (!target || *target != 0)
+                    return std::unexpected("Tailscale endpoint detour '" + *ts->detour + "' is unsupported (only direct dialing is supported)");
+            }
             if (auto const* mc = std::get_if<MasqueClientEndpoint>(&ep.config); mc && mc->detour && !packet_capable(*mc->detour))
                 return std::unexpected("MASQUE client endpoint detour requires a datagram-capable outbound");
             if (auto const* oc = std::get_if<OpenConnectEndpoint>(&ep.config); oc && oc->dtls && !oc->dtls_fallback && oc->detour_index && *oc->detour_index != 0)
@@ -459,41 +464,24 @@ namespace config {
             return {};
         };
         for (auto const& in : config.inbounds) {
-            if (in.vless) {
-                if (auto ok = check_cert_provider(in.vless->certificate_provider); !ok) return ok;
+            if (in.vless) { if (auto ok = check_cert_provider(in.vless->certificate_provider); !ok) return ok;
                 if (in.vless->xhttp && in.vless->xhttp->endpoint.version == xhttp::HttpVersion::http3 && !in.vless->ech_key_file.empty())
-                    return std::unexpected("VLESS XHTTP HTTP/3 inbound does not support TLS ech-key-file");
-            }
+                    return std::unexpected("VLESS XHTTP HTTP/3 inbound does not support TLS ech-key-file"); }
             if (in.trojan) { if (auto ok = check_cert_provider(in.trojan->certificate_provider); !ok) return ok; }
             if (in.anytls) { if (auto ok = check_cert_provider(in.anytls->certificate_provider); !ok) return ok; }
-            if (in.hysteria2) {
-                auto const& cp = in.hysteria2->connection.certificate_provider;
-                auto const& alpn = in.hysteria2->connection.alpn;
-                if (auto ok = check_quic_tls("Hysteria2", cp, alpn); !ok) return ok;
-            }
-            if (in.tuic) {
-                if (auto ok = check_quic_tls("TUIC", in.tuic->certificate_provider, in.tuic->alpn); !ok) return ok;
-            }
-            if (in.masque) {
-                if (auto ok = check_quic_tls("MASQUE", in.masque->certificate_provider, in.masque->alpn); !ok) return ok;
-            }
-            if (in.http) {
-                if (auto ok = check_cert_provider(in.http->certificate_provider); !ok) return ok;
+            if (in.hysteria2) { if (auto ok = check_quic_tls("Hysteria2", in.hysteria2->connection.certificate_provider, in.hysteria2->connection.alpn); !ok) return ok; }
+            if (in.tuic) { if (auto ok = check_quic_tls("TUIC", in.tuic->certificate_provider, in.tuic->alpn); !ok) return ok; }
+            if (in.masque) { if (auto ok = check_quic_tls("MASQUE", in.masque->certificate_provider, in.masque->alpn); !ok) return ok; }
+            if (in.http) { if (auto ok = check_cert_provider(in.http->certificate_provider); !ok) return ok;
                 if (in.http->has_tls && in.http->http3 && !in.http->ech_key_file.empty())
-                    return std::unexpected("HTTP/3 inbound does not support TLS ech-key-file");
-            }
-            if (in.naive) {
-                if (auto ok = check_cert_provider(in.naive->certificate_provider); !ok) return ok;
+                    return std::unexpected("HTTP/3 inbound does not support TLS ech-key-file"); }
+            if (in.naive) { if (auto ok = check_cert_provider(in.naive->certificate_provider); !ok) return ok;
                 if (in.naive->protocol != NaiveProtocol::h2 && !in.naive->ech_key_file.empty())
-                    return std::unexpected("NaiveProxy HTTP/3 inbound does not support TLS ech-key-file");
-            }
+                    return std::unexpected("NaiveProxy HTTP/3 inbound does not support TLS ech-key-file"); }
         }
         for (auto const& ep : config.endpoints) {
-            if (auto const* os = std::get_if<OpenVpnServerEndpoint>(&ep.config)) {
-                if (auto ok = check_cert_provider(os->certificate_provider); !ok) return ok;
-            } else if (auto const* ms = std::get_if<MasqueServerEndpoint>(&ep.config)) {
-                if (auto ok = check_cert_provider(ms->certificate_provider); !ok) return ok;
-            }
+            if (auto const* os = std::get_if<OpenVpnServerEndpoint>(&ep.config)) { if (auto ok = check_cert_provider(os->certificate_provider); !ok) return ok; }
+            else if (auto const* ms = std::get_if<MasqueServerEndpoint>(&ep.config)) { if (auto ok = check_cert_provider(ms->certificate_provider); !ok) return ok; }
         }
         return {};
     }

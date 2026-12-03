@@ -106,12 +106,16 @@ namespace packet::endpoint_tun_detail {
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
         HANDLE wake_ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!wake_ev) return std::unexpected("cannot create Windows Wintun wake event");
+        struct EventGuard {
+            HANDLE h = nullptr;
+            ~EventGuard() { if (h) (void)::CloseHandle(h); }
+            auto release() noexcept -> HANDLE { return std::exchange(h, nullptr); }
+        } ev_guard{wake_ev};
         auto tun = WindowsTun::open(WintunConfig{
             .name = cfg.interface_name.empty() ? std::string("Nexus") : cfg.interface_name,
             .tunnel_type = "Nexus",
             .ring_capacity = 0x400000});
         if (!tun) {
-            ::CloseHandle(wake_ev);
             if (auto const* werr = std::get_if<WintunError>(&tun.error())) {
                 if (*werr == WintunError::dll_missing)
                     return std::unexpected("Windows system TUN requires wintun.dll next to nexus executable");
@@ -122,10 +126,9 @@ namespace packet::endpoint_tun_detail {
         WindowsTunNetwork network;
         if (auto st = network.start(tun->luid(), plan); !st) {
             tun->close();
-            ::CloseHandle(wake_ev);
             return std::unexpected("cannot configure Windows Wintun routes: " + st.error().message());
         }
         return std::make_unique<WindowsEndpointTunBackend>(
-            std::move(*tun), std::move(network), plan, std::move(dev_name), wake_ev);
+            std::move(*tun), std::move(network), plan, std::move(dev_name), ev_guard.release());
     }
 }

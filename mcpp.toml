@@ -126,7 +126,7 @@ tailscale-control = ["tailscale", "tls", "http2", "protocols/tailscale-control"]
 tailscale-policy = ["protocols/tailscale-policy"]
 tailscale-map-projection = ["tailscale-control", "tailscale-policy", "protocols/tailscale-map-projection"]
 endpoint-system-tun = { sources = ["src/app/tools/endpoint_system_tun.cpp", "!src/app/tools/endpoint_system_tun_disabled.cpp"] }
-tailscale-endpoint = { implies = ["wireguard", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/app/tools/tailscale_pkt_wait.cppm", "src/app/tools/tailscale_pkt_wait_linux.cpp", "src/app/tools/tailscale_pkt_wait_posix.cpp", "src/app/tools/tailscale_pkt_wait_windows.cpp", "src/app/tools/tailscale_registry.cppm", "src/app/tools/tailscale_bootstrap.cppm", "src/app/tools/tailscale_mesh_link.cppm", "src/app/tools/tailscale_relay_runner.cppm", "src/app/tools/tailscale_endpoint.cpp", "src/app/tools/tailscale_identity.cppm", "src/app/tools/tailscale_identity_posix.cpp", "src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tailscale_endpoint_disabled.cpp"] }
+tailscale-endpoint = { implies = ["wireguard", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/app/tools/tailscale_pkt_wait.cppm", "src/app/tools/tailscale_pkt_wait_linux.cpp", "src/app/tools/tailscale_pkt_wait_posix.cpp", "src/app/tools/tailscale_pkt_wait_windows.cpp", "src/app/tools/tailscale_registry.cppm", "src/app/tools/tailscale_registry.cpp", "src/app/tools/tailscale_bootstrap.cppm", "src/app/tools/tailscale_mesh_link.cppm", "src/app/tools/tailscale_relay_runner.cppm", "src/app/tools/tailscale_endpoint.cpp", "src/app/tools/tailscale_identity.cppm", "src/app/tools/tailscale_identity_posix.cpp", "src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tailscale_endpoint_disabled.cpp"] }
 tailscale-outbound = { implies = ["tailscale-endpoint", "endpoint-system-tun", "relay-runtime/mesh-outbound"], sources = ["src/app/tools/tailscale_outbound.cpp", "!src/app/tools/tailscale_outbound_disabled.cpp"] }
 hysteria2-core = ["protocols/hysteria2-core"]
 quic-crypto = ["crypto", "protocols/quic-crypto"]
@@ -198,6 +198,7 @@ openconnect = { implies = ["tls", "endpoint-system-tun", "protocols/openconnect"
 reverse-tunnel = { implies = ["relay-runtime/reverse-tunnel"], sources = ["src/app/tools/svc_reverse_tunnel.cpp", "!src/app/tools/svc_reverse_tunnel_disabled.cpp"] }
 bridge = { sources = ["src/app/tools/svc_bridge_posix.cpp", "src/app/tools/svc_bridge_windows.cpp", "!src/app/tools/svc_bridge_disabled.cpp"] }
 tor = { implies = ["relay-runtime/tor"], defines = ["NEXUS_ENABLE_TOR"], sources = ["src/app/tools/svc_tor.cpp", "!src/app/tools/svc_tor_disabled.cpp"] }
+android-sidecar = { implies = ["protocols/android-sidecar"], defines = ["NEXUS_ANDROID_SIDECAR"] }
 
 [feature-deps.crypto-primitives]
 crypto = { path = "src/base/crypto" }
@@ -238,6 +239,9 @@ tun = { path = "src/net/tun", default-features = false }
 
 [feature-deps.openconnect]
 tun = { path = "src/net/tun", default-features = false }
+
+[target.'cfg(os = "linux")'.feature-deps.android-sidecar]
+tun = { path = "src/net/tun", default-features = false, features = ["android-sidecar"] }
 
 [build]
 target_budget = "24GiB"

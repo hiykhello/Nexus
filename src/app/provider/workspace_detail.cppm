@@ -361,7 +361,8 @@ namespace provider::ws_detail {
         Workspace& ws,
         std::map<std::string, std::string> const& bundled_secrets,
         std::string_view secrets_dir,
-        std::vector<std::string>& restored_paths) -> std::expected<void, std::string>;
+        std::vector<std::string>& restored_paths,
+        bool dry_run = false) -> std::expected<void, std::string>;
 
     struct DomainAtom { std::string kind, value; };
     auto parse_domain_expr(std::string_view raw) -> std::optional<DomainAtom>;

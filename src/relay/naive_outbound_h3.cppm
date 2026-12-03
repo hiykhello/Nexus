@@ -166,6 +166,7 @@ namespace relay::naive_out_detail {
         Pool pool;
         capy::async_mutex starting; capy::async_event stop_ev_;
         Conn* starting_conn = nullptr;
+        std::size_t retiring_ = 0;
         bool stopped = false, reaper_active_ = false;
 
         H3Worker(OutboundContext const& env, std::string h, std::uint16_t p,
@@ -201,7 +202,11 @@ namespace relay::naive_out_detail {
             if (auto* active = starting_conn) active->stop();
             pool.stop();
         }
-        auto drained() const noexcept -> bool { return !reaper_active_ && !starting_conn && pool.drained(); }
+        auto retire_conn(std::unique_ptr<Conn> conn) noexcept -> void {
+            ++retiring_;
+            Conn::retire(environment.context, std::move(conn), [this]() noexcept { --retiring_; });
+        }
+        auto drained() const noexcept -> bool { return !reaper_active_ && !starting_conn && !retiring_ && pool.drained(); }
         ~H3Worker() { stop(); if (!drained()) std::terminate(); }
 
         struct AcquireResult {
@@ -241,15 +246,12 @@ namespace relay::naive_out_detail {
                 started = co_await conn->start(environment.context, deadline);
             }
             if (started != Conn::StartResult::connected || caller_stop.stop_requested() || stopped) {
-                if (started == Conn::StartResult::connected) co_await conn->shutdown_and_drain();
+                retire_conn(std::move(conn));
                 co_return AcquireResult{.error = started == Conn::StartResult::timeout || Clock::now() >= deadline
                     ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
             }
             auto lease = slot->commit(std::move(conn));
-            if (!lease) {
-                if (conn) co_await conn->shutdown_and_drain();
-                co_return AcquireResult{.error = TunnelConnectResult::failed};
-            }
+            if (!lease) { retire_conn(std::move(conn)); co_return AcquireResult{.error = TunnelConnectResult::failed}; }
             co_return AcquireResult{.lease = std::move(*lease), .reused = false};
         }
     };
@@ -316,7 +318,7 @@ namespace relay::naive_out_detail {
         std::string remote_host_;
         std::vector<std::uint8_t> dgram_rx_;
         std::size_t dgram_off_ = 0;
-        bool ready_ = false, udp_opened_ = false, canceled_ = false;
+        bool ready_ = false, udp_opened_ = false, canceled_ = false, lease_reused_ = false;
         bool up_done_ = false, down_done_ = false;
         capy::async_event udp_opened_event_;
 
@@ -337,6 +339,7 @@ namespace relay::naive_out_detail {
                 }
                 if (st) (*st)->release();
                 bool const retry = !st && attempt == 0 && res.reused &&
+                    (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
                 if (retry) lease_->connection().stop();
                 lease_.reset();
@@ -358,35 +361,25 @@ namespace relay::naive_out_detail {
             if (stream_) stream_->release();
             if (ready_ && relay_local_) session_.client.cancel();
         }
-        auto connect(corosio::endpoint dst) -> capy::task<TunnelConnectResult> {
-            return connect_until(dst, session_.started + std::chrono::milliseconds(profile_.timeout_ms));
-        }
-        auto connect_until(corosio::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-            return connect_auth(format_authority(dst), deadline);
-        }
-        auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-            return connect_auth(format_domain_authority(domain, port), deadline);
-        }
+        auto connect(corosio::endpoint dst) -> capy::task<TunnelConnectResult> { return connect_until(dst, session_.started + std::chrono::milliseconds(profile_.timeout_ms)); }
+        auto connect_until(corosio::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return connect_auth(format_authority(dst), deadline); }
+        auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return connect_auth(format_domain_authority(domain, port), deadline); }
         auto has_uot() const noexcept -> bool { return false; }
         auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto has_xudp() const noexcept -> bool { return false; }
         auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-
         auto packet_transport() const noexcept -> net::PacketTransport {
             return worker_.enable_datagrams ? net::PacketTransport{net::PacketTransportKind::framed, {}, false} : net::PacketTransport{};
         }
-
-        auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-            return connect_packets(net::ProxyAddress{}, deadline);
-        }
-
+        auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return connect_packets(net::ProxyAddress{}, deadline); }
         auto connect_packets(net::ProxyAddress const&, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (!worker_.enable_datagrams || ready_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
             auto res = co_await worker_.acquire(stop_, deadline);
             if (!res.lease) co_return res.error;
             lease_.emplace(std::move(*res.lease));
+            lease_reused_ = res.reused;
             ready_ = true;
             co_return TunnelConnectResult::connected;
         }
@@ -411,12 +404,16 @@ namespace relay::naive_out_detail {
                         remote_host_.assign(reinterpret_cast<char const*>(remote_addr_.bytes.data()), remote_addr_.length);
                     }
                     auto open_deadline = Clock::now() + std::chrono::milliseconds(profile_.timeout_ms);
+                    auto open_dl = lease_reused_ ? std::min(open_deadline, Clock::now() + std::chrono::seconds(3)) : open_deadline;
                     auto open_op = lease_->connection().open_connect_udp(
                         profile_.client_profile->authority(), remote_host_, remote_addr_.port,
-                        profile_.auth_header, open_deadline);
+                        profile_.auth_header, open_dl);
                     auto st = co_await LocalOpToken(std::move(open_op), stop_);
-                    if (!st && !canceled_ && !session_.closed && !lease_->connection().usable() && Clock::now() < open_deadline) {
+                    if (!st && !canceled_ && !session_.closed && lease_reused_ &&
+                        (!lease_->connection().usable() || Clock::now() >= open_dl) && Clock::now() < open_deadline) {
+                        lease_->connection().stop();
                         lease_.reset();
+                        lease_reused_ = false;
                         auto fresh = co_await worker_.acquire(stop_, open_deadline, false);
                         if (fresh.lease && !canceled_ && !session_.closed) {
                             lease_.emplace(std::move(*fresh.lease));

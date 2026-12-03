@@ -331,9 +331,9 @@ int main() {
                 out << "-----BEGIN CERTIFICATE-----\nCAPI_SECRET\n-----END CERTIFICATE-----\n";
             }
             std::filesystem::permissions(ca_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
-            std::string ws_sec_json = std::string(R"json({"schema_version":2,"revision":7,"raw_configs":[{"id":"r1","name":"R","kdl":"outbounds { outbound \"direct\" type=\"direct\" }\nhttp-clients { http-client \"c\" outbound=\"direct\" ca-file \")json")
+            std::string ws_sec_json = std::string(R"json({"schema_version":2,"revision":7,"outbounds":[{"id":"ob_c1","tag":"ob_c1","name":"Custom","kind":"custom_kdl","custom_kdl":"outbound \"ob_c1\" type=\"vless\" { server host=\"198.51.100.1\" port=443; uuid-file \")json")
                 + ca_path.generic_string()
-                + R"json(\" }\nrouting { final \"direct\" }"}]})json";
+                + R"json(\"; tls { server-name \"edge.example\"; }; }"}]})json";
             size_t s_need = 0;
             assert(nexus_core_workspace_seal_sync_v2(ws_sec_json.c_str(), "correct-horse-battery", "sec-box", sec_src.string().c_str(), nullptr, 0, &s_need, err_buf, sizeof(err_buf)) == -4);
             std::string s_out(s_need + 1, '\0');
@@ -347,10 +347,16 @@ int main() {
             }
             size_t o_need = 0;
             assert(nexus_core_workspace_open_sync_v2(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), nullptr, 0, &o_need, err_buf, sizeof(err_buf)) == -4);
-            assert(!std::filesystem::exists(sec_dst / "capi-secret-ca.pem"));
+            assert(std::filesystem::is_empty(sec_dst) || !std::filesystem::exists(sec_dst));
             std::string o_out(o_need + 1, '\0');
             assert(nexus_core_workspace_open_sync_v2(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), o_out.data(), o_out.size(), &o_need, err_buf, sizeof(err_buf)) == 0);
-            assert(o_out.find("\"ok\":true") != std::string::npos && std::filesystem::is_regular_file(sec_dst / "capi-secret-ca.pem"));
+            assert(o_out.find("\"ok\":true") != std::string::npos && o_out.find("sec-") != std::string::npos);
+            bool found_restored_pem = false;
+            for (auto const& ent : std::filesystem::directory_iterator(sec_dst)) {
+                auto const fn = ent.path().filename().string();
+                if (ent.is_regular_file() && fn.starts_with("sec-") && fn.ends_with(".pem")) found_restored_pem = true;
+            }
+            assert(found_restored_pem);
             std::error_code ec;
             std::filesystem::remove_all(sec_src, ec);
             std::filesystem::remove_all(sec_dst, ec);

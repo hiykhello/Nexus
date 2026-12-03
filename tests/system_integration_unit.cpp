@@ -97,11 +97,11 @@ namespace {
             user_unit->contains("WantedBy=default.target"), "systemd user unit rendered");
 
         auto plist = platform::render_launchd_plist(sys_spec);
-        require(plist.has_value() && plist->contains("<string>org.nexus.apple.daemon.nexus-test</string>") &&
+        require(plist.has_value() && plist->contains("<string>org.nexus.core.daemon.nexus-test</string>") &&
             plist->contains("<string>/usr/bin/nexus</string>") &&
             plist->contains("<key>KeepAlive</key>") &&
-            platform::launchd_service_label("nexus") == "org.nexus.apple.daemon" &&
-            platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.apple.daemon",
+            platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
+            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon",
             "launchd plist rendered with unified label");
 
         auto wincmd = platform::render_windows_service_command(sys_spec);
@@ -112,7 +112,7 @@ namespace {
             "reject slash in service name");
         require(platform::validate_service_spec({.name = "NexusEdge", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value() &&
             platform::validate_service_spec({.name = "Nexus..Edge", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value() &&
-            platform::validate_service_spec({.name = "org.nexus.apple.daemon", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value(),
+            platform::validate_service_spec({.name = "org.nexus.core.daemon", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value(),
             "accept mixed-case, dotted, and default launchd service names");
 
         auto tmp = std::filesystem::temp_directory_path() / "nexus-sys-integration-svc-test";
@@ -121,24 +121,26 @@ namespace {
         auto written = platform::install_service(sys_spec, tmp.string(), false);
         require(written.has_value() && std::filesystem::exists(*written),
             "install_service writes overridden unit dir");
-        require(platform::launchd_service_label("") == "org.nexus.apple.daemon" &&
-            platform::launchd_service_label("nexus") == "org.nexus.apple.daemon" &&
+        require(platform::launchd_service_label("") == "org.nexus.core.daemon" &&
+            platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
+            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon" &&
             platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.apple.daemon" &&
-            platform::launchd_service_label("proxy") == "org.nexus.apple.daemon.proxy" &&
-            platform::launchd_service_label("NexusEdge") == "org.nexus.apple.daemon.NexusEdge" &&
-            platform::launchd_service_label("com.example.agent") == "org.nexus.apple.daemon.com.example.agent" &&
-            platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.apple.daemon.org.nexus.apple.daemon.edge" &&
-            platform::launchd_service_label("example.edge") == "org.nexus.apple.daemon.example.edge",
+            platform::launchd_service_label("proxy") == "org.nexus.core.daemon.proxy" &&
+            platform::launchd_service_label("NexusEdge") == "org.nexus.core.daemon.NexusEdge" &&
+            platform::launchd_service_label("com.example.agent") == "org.nexus.core.daemon.com.example.agent" &&
+            platform::launchd_service_label("org.nexus.core.daemon.edge") == "org.nexus.core.daemon.edge" &&
+            platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.apple.daemon.edge" &&
+            platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge",
             "canonical launchd label mapping");
         {
             auto u_missing = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(!u_missing.installed && u_missing.label == "org.nexus.apple.daemon", "resolve detects absent canonical plist");
-            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << "<plist/>";
+            require(!u_missing.installed && u_missing.label == "org.nexus.core.daemon", "resolve detects absent canonical plist");
+            std::ofstream(tmp / "org.nexus.core.daemon.plist") << "<plist/>";
             auto u_can = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(u_can.installed && u_can.label == "org.nexus.apple.daemon", "resolve detects canonical plist");
-            std::ofstream(tmp / "org.nexus.apple.daemon.example.edge.plist") << "<plist/>";
+            require(u_can.installed && u_can.label == "org.nexus.core.daemon", "resolve detects canonical plist");
+            std::ofstream(tmp / "org.nexus.core.daemon.example.edge.plist") << "<plist/>";
             auto u_dcan = platform::resolve_launchd_unit("example.edge", false, tmp.string());
-            require(u_dcan.installed && u_dcan.label == "org.nexus.apple.daemon.example.edge", "resolve detects dotted canonical plist");
+            require(u_dcan.installed && u_dcan.label == "org.nexus.core.daemon.example.edge", "resolve detects dotted canonical plist");
         }
         std::filesystem::remove_all(tmp);
 

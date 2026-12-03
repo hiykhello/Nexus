@@ -392,7 +392,7 @@ jobs:
           mkdir -p dist-android-core
           bash scripts/build-core-pgo.sh \
             --target linux-musl --engine docker --arch aarch64 --profile release \
-            --client-only --no-io-uring --out dist-android-core/nexus-arm64
+            --client-only --no-io-uring --features android-sidecar --out dist-android-core/nexus-arm64
       - name: Upload Android arm64 core binary
         uses: actions/upload-artifact@v7
         with:

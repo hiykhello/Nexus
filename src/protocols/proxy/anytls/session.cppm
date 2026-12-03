@@ -311,7 +311,7 @@ export namespace anytls {
             if (closed_) co_return false;
             if (!streams_.writable(id)) co_return true;
             (void)streams_.finish(id);
-            changed_.set();
+            changed_.set(); space_.set();
             auto sent=deadline ? co_await writer_.frame(Command::fin,id,{},deadline)
                                : co_await writer_.frame_timeout(Command::fin,id,{});
             if (!sent) {

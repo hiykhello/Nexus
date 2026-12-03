@@ -64,6 +64,15 @@ namespace cli::tailscale_identity {
 
     Keys::Keys(Keys&& other) noexcept
         : machine(std::move(other.machine)), node(std::move(other.node)), handle(std::exchange(other.handle, -1)) {}
+    auto Keys::operator=(Keys&& other) noexcept -> Keys& {
+        if (this != &other) {
+            if (handle >= 0) ::close(static_cast<int>(handle));
+            machine = std::move(other.machine);
+            node = std::move(other.node);
+            handle = std::exchange(other.handle, -1);
+        }
+        return *this;
+    }
     Keys::~Keys() { if (handle >= 0) ::close(static_cast<int>(handle)); }
 
     auto load(std::string_view state_dir, bool ephemeral, bool check) -> std::expected<Keys, std::string> {

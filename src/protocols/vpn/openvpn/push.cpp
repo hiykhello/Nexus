@@ -245,8 +245,14 @@ namespace openvpn {
                 if (toks.size() >= 3) { if (auto gw = parse_v6(toks[2])) r.gateway = *gw; }
                 cfg.routes_v6.push_back(r);
             } else if (toks[0] == "redirect-gateway") {
-                cfg.redirect_gateway = true;
-                for (std::size_t i = 1; i < toks.size(); ++i) if (eq_icase(toks[i], "ipv6")) cfg.redirect_gateway_v6 = true;
+                bool saw_v6 = false;
+                bool disable_v4 = false;
+                for (std::size_t i = 1; i < toks.size(); ++i) {
+                    if (eq_icase(toks[i], "ipv6")) saw_v6 = true;
+                    else if (eq_icase(toks[i], "!ipv4")) disable_v4 = true;
+                }
+                if (!disable_v4) cfg.redirect_gateway = true;
+                if (saw_v6) cfg.redirect_gateway_v6 = true;
             } else if (toks[0] == "dhcp-option" && toks.size() >= 3) {
                 if (eq_icase(toks[1], "DNS") || eq_icase(toks[1], "DNS6")) cfg.dns_servers.emplace_back(toks[2]);
                 else if (eq_icase(toks[1], "DOMAIN") || eq_icase(toks[1], "DOMAIN-SEARCH")) cfg.search_domains.emplace_back(toks[2]);

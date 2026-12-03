@@ -14,6 +14,7 @@ utility = { path = "../../base/utility" }
 platform = { path = "../../base/platform" }
 
 [features]
+android-sidecar = { defines = ["NEXUS_ANDROID_SIDECAR"] }
 network = { sources = [
     "../packet/tun_network_types.cppm", "../packet/tun_network_records.cppm",
     "../packet/tun_network_requests.cppm", "../packet/tun_network_view.cppm", "../packet/tun_network.cppm",

@@ -122,28 +122,30 @@ namespace packet::endpoint_tun_detail {
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
         int pfds[2]{-1, -1};
         if (::pipe(pfds) != 0) return std::unexpected("cannot create macOS TUN wake pipe");
-        auto close_pipes = [&]() noexcept {
-            if (pfds[0] >= 0) { (void)::close(pfds[0]); pfds[0] = -1; }
-            if (pfds[1] >= 0) { (void)::close(pfds[1]); pfds[1] = -1; }
-        };
-        if (!set_nonblock_cloexec(pfds[0]) || !set_nonblock_cloexec(pfds[1])) {
-            close_pipes();
+        struct PipeGuard {
+            int fds[2];
+            ~PipeGuard() {
+                if (fds[0] >= 0) (void)::close(fds[0]);
+                if (fds[1] >= 0) (void)::close(fds[1]);
+            }
+            auto release() noexcept -> std::pair<int, int> {
+                return {std::exchange(fds[0], -1), std::exchange(fds[1], -1)};
+            }
+        } pipe_guard{{pfds[0], pfds[1]}};
+        if (!set_nonblock_cloexec(pipe_guard.fds[0]) || !set_nonblock_cloexec(pipe_guard.fds[1]))
             return std::unexpected("cannot configure macOS TUN wake pipe");
-        }
         std::string utun_hint = cfg.interface_name.starts_with("utun") ? cfg.interface_name : std::string{};
         auto tun = DarwinTun::open(DarwinTunConfig{.name = utun_hint, .mtu = cfg.mtu});
-        if (!tun) {
-            close_pipes();
+        if (!tun)
             return std::unexpected("cannot open macOS utun device (requires root/entitlement)");
-        }
         std::string dev_name(tun->device_name());
         DarwinTunNetwork network;
         if (auto st = network.start(dev_name, plan); !st) {
             tun->close();
-            close_pipes();
             return std::unexpected("cannot configure macOS utun routes: " + st.error().message());
         }
+        auto [rd_fd, wr_fd] = pipe_guard.release();
         return std::make_unique<DarwinEndpointTunBackend>(
-            std::move(*tun), std::move(network), plan, std::move(dev_name), pfds[0], pfds[1]);
+            std::move(*tun), std::move(network), plan, std::move(dev_name), rd_fd, wr_fd);
     }
 }

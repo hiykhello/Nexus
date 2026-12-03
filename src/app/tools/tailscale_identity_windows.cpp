@@ -23,7 +23,20 @@ namespace cli::tailscale_identity {
 
         struct WinHandle {
             HANDLE h = INVALID_HANDLE_VALUE;
-            ~WinHandle() { if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h); }
+            WinHandle() = default;
+            explicit WinHandle(HANDLE v) noexcept : h(v) {}
+            ~WinHandle() { reset(); }
+            WinHandle(WinHandle const&) = delete;
+            auto operator=(WinHandle const&) -> WinHandle& = delete;
+            WinHandle(WinHandle&& o) noexcept : h(std::exchange(o.h, INVALID_HANDLE_VALUE)) {}
+            auto operator=(WinHandle&& o) noexcept -> WinHandle& {
+                if (this != &o) { reset(); h = std::exchange(o.h, INVALID_HANDLE_VALUE); }
+                return *this;
+            }
+            auto reset() noexcept -> void {
+                if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h);
+                h = INVALID_HANDLE_VALUE;
+            }
         };
 
         struct LocalMem {
@@ -143,6 +156,15 @@ namespace cli::tailscale_identity {
 
     Keys::Keys(Keys&& other) noexcept
         : machine(std::move(other.machine)), node(std::move(other.node)), handle(std::exchange(other.handle, -1)) {}
+    auto Keys::operator=(Keys&& other) noexcept -> Keys& {
+        if (this != &other) {
+            if (handle != -1 && handle != 0) ::CloseHandle(reinterpret_cast<HANDLE>(handle));
+            machine = std::move(other.machine);
+            node = std::move(other.node);
+            handle = std::exchange(other.handle, -1);
+        }
+        return *this;
+    }
     Keys::~Keys() {
         if (handle != -1 && handle != 0) ::CloseHandle(reinterpret_cast<HANDLE>(handle));
     }
@@ -174,7 +196,7 @@ namespace cli::tailscale_identity {
                     if (!::GetFileInformationByHandle(lk_check.h, &linfo) ||
                         (linfo.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)))
                         return std::unexpected("invalid Tailscale lock file");
-                    lk_check = WinHandle{};
+                    lk_check.reset();
                 }
                 PSECURITY_DESCRIPTOR sd = nullptr;
                 if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &sd, nullptr))

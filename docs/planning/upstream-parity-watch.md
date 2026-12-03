@@ -34,7 +34,7 @@
 
 | 上游仓库 | 跟踪分支 | Round 1 水位 Commit | 已落地对照基线 | 待追踪候选项（验证稳定后直修接入） |
 | --- | --- | --- | --- | --- |
-| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `59097144`（2026-12-03） | 7 类顶层 `endpoints`、用户态 + 全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、TLS 证书固定 | 新版 Android/Apple NE 睡眠恢复、FakeIP 瞬时写入重试、HTTP/2&3 池化连接稳定性 |
+| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `59097144`（2026-12-03） | 7 类顶层 `endpoints`、用户态与桌面全平台（Linux/macOS/Windows）`system #true` TUN（iOS/Android 走宿主 NetworkExtension / `VpnService`）、Snell v6、VLESS/Hy2/TUIC/MASQUE、TLS 证书固定 | 新版 Android/Apple NE 睡眠恢复、FakeIP 瞬时写入重试、HTTP/2&3 池化连接稳定性 |
 | **SagerNet/sing-tun** | `dev` | `f1dd9d4d`（2026-11-30） | 全平台 TUN（Linux/Darwin/Wintun）、`ENOBUFS`/`ENOMEM` 退避、UDP NAT 续期 | `nftables` 掩码保留 `fwmark` 与端口 53 劫持规则顺序优化 |
 | **XTLS/Xray-core** | `main` | `919d0ae8`（2026-11-30） | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片；底层已备 `ML-KEM-768` 与 `ML-DSA-44/65/87` 原语 | `FinalMask` 正交外层流量遮罩、REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`） |
 | **MetaCubeX/mihomo** | `Alpha`（当前 HEAD `faf5a5e0`） | `f7ec2b9a`（Round 1 已核验 `Meta` 至 `f7ec2b9a`；Round 2 起按 `f7ec2b9a..Alpha` 增量对照） | Clash YAML 导入、Provider 刷新、FakeIP 热重载保活、Sniffer、`/v1/*` 控制面与系统代理 | `Alpha` 分支增量、异常订阅容错与桌面代理绕过列表边角 |

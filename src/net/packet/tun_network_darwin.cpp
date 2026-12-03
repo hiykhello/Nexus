@@ -47,6 +47,7 @@ namespace packet {
             sockaddr_storage ss{};
             std::size_t len = 0;
             int flags = 0;
+            unsigned int ifindex = 0;
             bool valid = false;
         };
 
@@ -248,12 +249,12 @@ namespace packet {
             return {};
         }
 
-        auto route_matches(int rtm_fd, TunCidr const& dst, GatewayAddr const& gw, unsigned int tun_ifindex, int& seq) noexcept -> bool {
+        auto route_matches(int rtm_fd, TunCidr const& dst, GatewayAddr const& gw, unsigned int expected_ifindex, int& seq) noexcept -> bool {
             unsigned int got_idx = 0;
             TunCidr probe = dst;
             auto got = query_route_for(rtm_fd, probe, &got_idx, seq++);
             if (!got.valid) return false;
-            if ((gw.flags & RTF_GATEWAY) == 0) return got_idx == tun_ifindex;
+            if ((gw.flags & RTF_GATEWAY) == 0) return got_idx == expected_ifindex;
             return got.len == gw.len && std::memcmp(&got.ss, &gw.ss, gw.len) == 0;
         }
 
@@ -262,13 +263,17 @@ namespace packet {
             unsigned int idx = 0;
             auto gw = query_route_for(rtm_fd, zero, &idx, seq);
             if (!gw.valid || idx == tun_ifindex) return {};
+            gw.ifindex = idx;
             return gw;
         }
 
         auto resolve_egress_gateway(int rtm_fd, TunCidr const& exc, unsigned int tun_ifindex, int& seq) noexcept -> GatewayAddr {
             unsigned int idx = 0;
             auto specific = query_route_for(rtm_fd, exc, &idx, seq++);
-            if (specific.valid && idx != 0 && idx != tun_ifindex) return specific;
+            if (specific.valid && idx != 0 && idx != tun_ifindex) {
+                specific.ifindex = idx;
+                return specific;
+            }
             return query_default_gateway(rtm_fd, exc.family, tun_ifindex, seq++);
         }
     }
@@ -387,7 +392,7 @@ namespace packet {
         auto install_exclude = [&](TunCidr const& exc, GatewayAddr const& gw) -> std::error_code {
             auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
             if (!err) impl_->installed_routes.push_back({exc, gw});
-            else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, impl_->ifindex, seq)) return err;
+            else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, gw.ifindex, seq)) return err;
             return {};
         };
         auto tun_gw = make_iface_gateway(impl_->ifindex);

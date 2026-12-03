@@ -184,8 +184,8 @@ namespace cli::masque_enabled {
         -> std::expected<masque::IpServerPort, std::string> {
         if (!packet::valid_endpoint_tun_name(options.interface) || options.interface.empty())
             return std::unexpected("invalid CONNECT-IP server interface-name");
-        if (mtu < 1280 || mtu > 65535)
-            return std::unexpected("invalid CONNECT-IP server MTU");
+        if (mtu != masque::ip_server_mtu)
+            return std::unexpected("invalid CONNECT-IP server MTU (must be 1280)");
         packet::EndpointTunConfig tun_cfg{
             .interface_name = options.interface,
             .mtu = mtu,
@@ -206,7 +206,7 @@ namespace cli::masque_enabled {
             auto client = parse_host_or_cidr(text, false);
             if (!client || std::ranges::find(assigned, client->family, &masque::AddressEntry::version) != assigned.end() ||
                 std::ranges::count(local, client->family, &packet::TunCidr::family) != 1 ||
-                std::ranges::find(local, *client) != local.end() ||
+                std::ranges::any_of(local, [&](auto const& l) { return l.family == client->family && l.address == client->address; }) ||
                 (client->family == (server.listen_host.contains(':') ? 6 : 4) && client->address == server.listen_address))
                 return std::unexpected("invalid or unpaired CONNECT-IP client-address");
             tun_cfg.include_routes.push_back(format_host(*client));
@@ -217,6 +217,7 @@ namespace cli::masque_enabled {
             auto prefix = parse_host_or_cidr(text, true);
             if (!prefix || std::ranges::find(assigned, prefix->family, &masque::AddressEntry::version) == assigned.end())
                 return std::unexpected("CONNECT-IP allow-ip requires a numeric network with an assigned client address family");
+            if (routes.size() >= 16) return std::unexpected("CONNECT-IP server allows at most 16 allowed routes");
             routes.push_back({prefix->family, 0, prefix->address, route_last(*prefix)});
             route_family[prefix->family == 6] = true;
         }

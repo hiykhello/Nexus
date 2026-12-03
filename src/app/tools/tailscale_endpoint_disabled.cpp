@@ -4,7 +4,7 @@ import relay;
 
 namespace cli::tailscale_endpoint {
     struct SystemService::Impl {};
-    SystemService::SystemService(std::unique_ptr<Impl>) noexcept = default;
+    SystemService::SystemService(std::unique_ptr<Impl>) noexcept {}
     SystemService::~SystemService() = default;
     auto SystemService::healthy() const noexcept -> bool { return false; }
     auto SystemService::device_name() const -> std::string { return {}; }

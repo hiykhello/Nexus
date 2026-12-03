@@ -339,6 +339,8 @@ namespace config {
             return error("OpenConnect token-mode and token-secret-file must be configured together");
         if (out.server_name.empty()) out.server_name = out.host;
         if (!v4_set && v6_set) out.has_v4 = false;
+        if (out.l3.system && out.l3.on_demand)
+            return error("OpenConnect system #true TUN does not support on-demand");
         if (out.l3.system && out.l3.interface_name.empty()) out.l3.interface_name = "oc0";
         return out;
     }

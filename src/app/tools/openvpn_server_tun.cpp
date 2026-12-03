@@ -79,9 +79,11 @@ namespace cli::openvpn_server_detail {
                     break;
                 }
                 if (wait == packet::EndpointTunWaitResult::timeout) continue;
-                for (unsigned i = 0; i < 32 && !stop_.load(std::memory_order_acquire); ++i) {
+                while (!stop_.load(std::memory_order_acquire)) {
                     auto rd = tun_->read_packet(*scratch);
                     if (!rd) {
+                        auto ec = rd.error();
+                        if (ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again) break;
                         reader_failed_.store(true, std::memory_order_release);
                         return;
                     }

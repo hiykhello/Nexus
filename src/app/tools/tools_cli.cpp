@@ -82,6 +82,7 @@ namespace cli {
             platform::SocketPeer src{};
             auto const n = platform::socket_recvfrom_peer(sock.get(), rx, &src);
             if (n < 20 || src.family != ep.family || src.port != ep.port ||
+                (ep.family == 6 && src.scope_id != ep.scope_id) ||
                 std::memcmp(src.address.data(), ep.address.data(), ep.family == 6 ? 16 : 4) != 0)
                 continue;
             auto pkt = std::span(rx).first(static_cast<std::size_t>(n));

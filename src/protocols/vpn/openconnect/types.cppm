@@ -45,7 +45,9 @@ export namespace openconnect {
         std::string opaque;
         std::string dtls_session_id;
         std::string ipv4_address;
+        std::string ipv4_netmask;
         std::string ipv6_address;
+        std::uint8_t ipv6_prefix = 128;
         std::uint16_t mtu = 1400;
         std::uint16_t dpd_s = 30;
         std::uint16_t keepalive_s = 20;

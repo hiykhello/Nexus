@@ -53,7 +53,7 @@ write_sha256() {
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] stage $PKG_NAME in $OUT_DIR/${PKG_NAME}.tar.gz"
-    echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.apple.daemon.plist, completions/*"
+    echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.core.daemon.plist, completions/*"
     if [ -n "$APP_BIN" ]; then
         echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus)"
         [ "$MAKE_DMG" -eq 1 ] && echo "[dry-run] stage DMG -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.dmg"

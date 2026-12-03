@@ -338,6 +338,8 @@ namespace config {
         if (!v4_set && v6_set) out.has_v4 = false;
         if (out.transport == OpenVpnTransport::udp && out.tcp_options.tcp_configured())
             return error("OpenVPN UDP transport does not support TCP socket options");
+        if (out.l3.system && out.l3.on_demand)
+            return error("OpenVPN system #true TUN does not support on-demand");
         if (out.l3.system && out.l3.interface_name.empty()) out.l3.interface_name = "ovpn0";
         return out;
     }

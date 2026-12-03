@@ -18,7 +18,7 @@ namespace n = ::platform::netlink;
 using Default=e::Owner<n::NoHooks,wireguard::PortNoHooks,p::TunDefaultPolicy<>>;
 static_assert(sizeof(e::Owner<>)==464632);
 static_assert(sizeof(p::TunNetworkLease<>)==72632);
-static_assert(sizeof(p::TunNetworkOptions)==1464);
+static_assert(sizeof(p::TunNetworkOptions)==1472);
 static_assert(sizeof(p::tun_network_detail::RouteRecord)==60);
 auto main()->int {
     using namespace wireguard;

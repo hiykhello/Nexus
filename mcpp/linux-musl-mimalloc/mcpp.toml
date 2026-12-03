@@ -40,6 +40,7 @@ nexus = { path = "../..", default-features = false, features = [
 [features]
 # Optional static io_uring backend (links static /usr/lib/liburing.a on Alpine).
 io-uring = ["nexus/io-uring"]
+android-sidecar = ["nexus/android-sidecar"]
 
 [build]
 dialect_cxxflags = ["-fstack-protector-strong"]

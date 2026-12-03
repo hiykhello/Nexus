@@ -17,7 +17,7 @@ export namespace cli::tailscale_endpoint {
         auto init(corosio::io_context& ctx) noexcept -> void;
         auto notify() noexcept -> void;
         auto wait(corosio::io_context& ctx, std::array<int, 2> fds,
-                  std::chrono::steady_clock::time_point until) -> capy::task<bool>;
+                  std::chrono::steady_clock::time_point until, std::uint64_t tun_gen = 0) -> capy::task<bool>;
         auto cancel() noexcept -> void;
         auto close() noexcept -> void;
     };

@@ -61,6 +61,7 @@ export namespace tailscale::wireguard_tun {
         auto set_tun_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
         auto add_protected_endpoint(net::UdpEndpoint ep) -> void;
         [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
+        [[nodiscard]] auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t>;
         [[nodiscard]] auto device_name() const -> std::string;
         [[nodiscard]] auto has_active_peers() const noexcept -> bool;
         [[nodiscard]] auto using_exit_node() const noexcept -> bool;

@@ -51,7 +51,7 @@ namespace cli::tailscale_endpoint {
             }
         }
         auto wait(io::io_context& ctx, std::array<int, 2>,
-                  std::chrono::steady_clock::time_point until) -> capy::task<bool> {
+                  std::chrono::steady_clock::time_point until, std::uint64_t = 0) -> capy::task<bool> {
             init(ctx);
             if (!state_ || state_->closed.load(std::memory_order_acquire)) co_return false;
             if (state_->pending.exchange(false, std::memory_order_acq_rel)) {
@@ -105,8 +105,8 @@ namespace cli::tailscale_endpoint {
     auto PktWaiter::init(io::io_context& ctx) noexcept -> void { impl_->init(ctx); }
     auto PktWaiter::notify() noexcept -> void { impl_->notify(); }
     auto PktWaiter::wait(io::io_context& ctx, std::array<int, 2> fds,
-                         std::chrono::steady_clock::time_point until) -> capy::task<bool> {
-        return impl_->wait(ctx, fds, until);
+                         std::chrono::steady_clock::time_point until, std::uint64_t tun_gen) -> capy::task<bool> {
+        return impl_->wait(ctx, fds, until, tun_gen);
     }
     auto PktWaiter::cancel() noexcept -> void { impl_->cancel(); }
     auto PktWaiter::close() noexcept -> void { if (impl_) impl_->close(); }

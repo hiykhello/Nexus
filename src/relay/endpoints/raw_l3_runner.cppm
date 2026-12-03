@@ -57,9 +57,10 @@ export namespace relay::raw_l3_detail {
 
     inline auto format_l3_addresses(std::string& ipv4_cidr, std::string& ipv6_cidr,
                                     bool has_v4, std::array<std::uint8_t, 4> const& v4,
-                                    bool has_v6, std::array<std::uint8_t, 16> const& v6) -> void {
-        if (has_v4) ipv4_cidr = format_ip_cidr(4, v4, 32);
-        if (has_v6) ipv6_cidr = format_ip_cidr(6, v6, 128);
+                                    bool has_v6, std::array<std::uint8_t, 16> const& v6,
+                                    std::uint8_t v4_prefix = 32, std::uint8_t v6_prefix = 128) -> void {
+        if (has_v4) ipv4_cidr = format_ip_cidr(4, v4, v4_prefix);
+        if (has_v6) ipv6_cidr = format_ip_cidr(6, v6, v6_prefix);
     }
 
     inline auto extract_cstp_split_routes(std::string_view raw_hdrs, endpoints::RawIpNetworkSpec& spec) -> void {
@@ -218,7 +219,10 @@ export namespace relay::raw_l3_detail {
                     self.context_active_.store(false, std::memory_order_release);
                     if (self.profile_ && self.ctx_) {
                         std::lock_guard plk(self.profile_->mutex);
-                        self.profile_->stopped_contexts.insert(self.ctx_);
+                        if constexpr (requires { self.profile_->stopped_contexts; })
+                            self.profile_->stopped_contexts.insert(self.ctx_);
+                        else if constexpr (requires { self.profile_->stopping; })
+                            self.profile_->stopping.emplace(self.ctx_, 1);
                         self.profile_->hosts.erase(self.ctx_);
                         std::erase_if(self.profile_->retired, [&](auto const& e) { return e.first == self.ctx_; });
                     }
@@ -270,15 +274,26 @@ export namespace relay::raw_l3_detail {
                         (void)co_await capy::when_all(tx_loop(host.get(), tx_done), monitor());
                     }
                     host->stop();
-                    while (host->loop_active || host->connecting) {
-                        auto [ec] = co_await io::delay(std::chrono::milliseconds(20));
-                        if (ec) break;
-                    }
                 };
                 capy::run_async(ctx_->get_executor(), stop_src_.get_token(),
                     [&]() noexcept { done = true; ctx_->stop(); },
                     [&](std::exception_ptr) noexcept { done = true; ctx_->stop(); })(attempt_task());
                 while (!done) { ctx_->restart(); ctx_->run(); }
+                if (host->loop_active || host->connecting) {
+                    host->stop();
+                    auto drain_dl = Clock::now() + std::chrono::seconds(5);
+                    auto drain_task = [&]() -> capy::task<> {
+                        while ((host->loop_active || host->connecting) && Clock::now() < drain_dl) {
+                            auto [ec] = co_await io::delay(std::chrono::milliseconds(20));
+                            if (ec) break;
+                        }
+                    };
+                    bool drained_host = false;
+                    capy::run_async(ctx_->get_executor(),
+                        [&]() noexcept { drained_host = true; ctx_->stop(); },
+                        [&](std::exception_ptr) noexcept { drained_host = true; ctx_->stop(); })(drain_task());
+                    while (!drained_host) { ctx_->restart(); ctx_->run(); }
+                }
                 { std::lock_guard lk(mu_); active_host_.reset(); }
                 if (stopped_.load(std::memory_order_acquire) || stop_src_.stop_requested()) break;
                 if (callbacks_.on_health) callbacks_.on_health(false, "reconnecting");
@@ -346,6 +361,7 @@ export namespace relay::raw_l3_detail {
             stop_src_.request_stop();
             post_executor_stop();
             if (worker_.joinable()) worker_.join();
+            if (routing_) routing_->stop();
             routing_.reset();
             owned_io_.reset();
             ctx_ = nullptr;

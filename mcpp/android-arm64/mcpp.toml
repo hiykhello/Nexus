@@ -17,7 +17,7 @@ sysroot = "musl@system"
 nexus = { path = "../../3rdparty/mcpp-index" }
 
 [dependencies]
-nexus = { path = "../..", default-features = false, features = ["profile-sidecar"] }
+nexus = { path = "../..", default-features = false, features = ["profile-sidecar", "android-sidecar"] }
 
 [build]
 defines = ["NEXUS_ANDROID_SIDECAR"]

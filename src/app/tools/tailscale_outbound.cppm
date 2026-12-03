@@ -38,6 +38,7 @@ export namespace cli::tailscale_outbound {
 
     struct DnsQueryPlan {
         DnsAction action = DnsAction::not_ready;
+        bool system_mode = false;
         std::string canonical_qname;
         std::vector<std::array<std::uint8_t, 4>> ipv4;
         std::vector<std::array<std::uint8_t, 16>> ipv6;

@@ -360,6 +360,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 DynamicResolver rr{&st.context, opt.server ? std::optional(to_corosio_endpoint(*opt.server)) : std::nullopt,
                                    opt.host, opt.port, st.config.bootstrap_server, st.config.bootstrap_dns,
                                    [&st](std::vector<io::endpoint> const& eps) { capy_on_resolved(st, eps); }};
+                if (rr.static_ep) capy_on_resolved(st, {*rr.static_ep});
                 platform::TcpSocketOptions binding;
                 Relay conn(opt.authority, st.node_identity, opt.pin, st.context, std::move(rr), selected->tls, binding);
                 struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
@@ -413,6 +414,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
             tls_backoff = std::chrono::milliseconds(250);
             auto rr = bootstrap_detail::make_derp_resolver(st.context, *target, st.config.bootstrap_server, st.config.bootstrap_dns);
             rr.on_resolved = [&st](std::vector<io::endpoint> const& eps) { capy_on_resolved(st, eps); };
+            if (rr.static_ep) capy_on_resolved(st, {*rr.static_ep});
             platform::TcpSocketOptions binding;
             Relay conn(target->authority, st.node_identity, std::nullopt, st.context, std::move(rr), *derp_tls, binding);
             struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};

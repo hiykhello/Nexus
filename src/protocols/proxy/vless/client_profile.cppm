@@ -15,6 +15,7 @@ import tls.outbound_fragment;
 import tls.tls12_client;
 import httpupgrade;
 import platform.ip_address;
+import platform.os_fs;
 import quic.ech_config;
 
 export namespace vless::detail {
@@ -270,7 +271,7 @@ export namespace vless::detail {
                 return std::unexpected("invalid TLS key exchange");
             if (config.host.empty() || config.host.size()>253 || !config.port ||
                 std::ranges::any_of(config.host,[](unsigned char c) { return c<33 || c>126; }) ||
-                (!config.reality && (config.ca_file.empty() || config.ca_file.front()!='/' || config.ca_file.find('\0')!=std::string::npos)) ||
+                (!config.reality && !platform::is_absolute_path(config.ca_file)) ||
                 (config.reality && !config.ca_file.empty()))
                 return std::unexpected("invalid VLESS server or CA path");
             auto* batch = active_load_cache();

@@ -64,7 +64,8 @@ export namespace provider {
     [[nodiscard]] auto open_workspace_sync(
         std::string_view envelope_json,
         std::string_view passphrase,
-        std::string_view secrets_dir = {}) -> WorkspaceSyncOpenResult;
+        std::string_view secrets_dir = {},
+        bool dry_run = false) -> WorkspaceSyncOpenResult;
 
     [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
     [[nodiscard]] auto serialize_refresh_result_json(WorkspaceRefreshResult const& result) -> std::string;

@@ -31,12 +31,15 @@ namespace cli {
             std::unique_ptr<relay::endpoints::RawL3Session> session;
             mutable std::mutex tun_mu;
             std::unique_ptr<packet::EndpointTunPort> tun;
+            std::optional<packet::EndpointTunConfig> last_tun_cfg;
             std::jthread reader;
             mutable std::mutex status_mu;
             std::string live_iface;
             std::string detail;
+            std::string tun_error;
             std::atomic_bool stopping{false};
             std::atomic_bool ok{true};
+            std::atomic_bool tun_ok{true};
             std::atomic_bool ready{false};
             std::atomic_bool all_drained{true};
 
@@ -46,6 +49,15 @@ namespace cli {
                 ok.store(false, std::memory_order_release);
                 ready.store(false, std::memory_order_release);
                 std::lock_guard lk(status_mu);
+                detail = std::move(msg);
+            }
+
+            auto set_tun_error(std::string msg) -> void {
+                tun_ok.store(false, std::memory_order_release);
+                ok.store(false, std::memory_order_release);
+                ready.store(false, std::memory_order_release);
+                std::lock_guard lk(status_mu);
+                tun_error = msg;
                 detail = std::move(msg);
             }
 
@@ -72,7 +84,7 @@ namespace cli {
                                     self->set_error("system TUN wait error");
                                 break;
                             }
-                            for (unsigned i = 0; i < 32; ++i) {
+                            while (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
                                 std::expected<std::optional<std::size_t>, std::error_code> rd;
                                 {
                                     std::lock_guard lk(self->tun_mu);
@@ -113,42 +125,65 @@ namespace cli {
                 if (!tun) {
                     auto opened = packet::EndpointSystemTunDevice::open(tun_cfg);
                     if (!opened) {
-                        set_error(opened.error());
+                        set_tun_error(opened.error());
                         return;
                     }
                     tun = std::move(*opened);
+                    last_tun_cfg = tun_cfg;
                     {
                         std::lock_guard slk(status_mu);
                         live_iface = std::string(tun->device_name());
+                        tun_error.clear();
                         detail.clear();
                     }
+                    tun_ok.store(true, std::memory_order_release);
                     ready.store(true, std::memory_order_release);
                     ok.store(true, std::memory_order_release);
                     launch_reader_locked(self);
                     return;
                 }
                 if (auto rec = tun->reconfigure(tun_cfg); !rec) {
-                    set_error(rec.error());
+                    set_tun_error(rec.error());
                     return;
                 }
+                last_tun_cfg = tun_cfg;
                 {
                     std::lock_guard slk(status_mu);
                     live_iface = std::string(tun->device_name());
+                    tun_error.clear();
                     detail.clear();
                 }
+                tun_ok.store(true, std::memory_order_release);
                 ready.store(true, std::memory_order_release);
                 ok.store(true, std::memory_order_release);
+            }
+
+            auto revoke_routes_on_reconnect() -> void {
+                std::lock_guard lk(tun_mu);
+                if (!tun || !last_tun_cfg) return;
+                if (!last_tun_cfg->auto_route && last_tun_cfg->include_routes.empty()) return;
+                auto stripped = *last_tun_cfg;
+                stripped.auto_route = false;
+                stripped.include_routes.clear();
+                stripped.exclude_routes.clear();
+                if (auto rec = tun->reconfigure(stripped); !rec) {
+                    set_tun_error(rec.error());
+                    return;
+                }
+                last_tun_cfg = std::move(stripped);
             }
 
             auto start(std::shared_ptr<RawSlot> const& self,
                        std::shared_ptr<relay::Server> const& ep_srv) -> std::expected<void, std::string> {
                 stopping.store(false, std::memory_order_release);
                 ok.store(true, std::memory_order_release);
+                tun_ok.store(true, std::memory_order_release);
                 ready.store(false, std::memory_order_release);
                 all_drained.store(true, std::memory_order_release);
                 {
                     std::lock_guard slk(status_mu);
                     detail.clear();
+                    tun_error.clear();
                 }
                 std::weak_ptr<RawSlot> weak = self;
                 relay::endpoints::RawL3Callbacks cbs{
@@ -165,6 +200,8 @@ namespace cli {
                         auto s = weak.lock();
                         if (!s || s->stopping.load(std::memory_order_acquire)) return;
                         if (healthy) {
+                            if (!s->tun_ok.load(std::memory_order_acquire) || !s->ready.load(std::memory_order_acquire))
+                                return;
                             std::lock_guard slk(s->status_mu);
                             if (s->detail == "reconnecting" || !s->detail.empty()) s->detail.clear();
                             s->ok.store(true, std::memory_order_release);
@@ -172,6 +209,8 @@ namespace cli {
                         }
                         if (msg == "reconnecting") {
                             s->ready.store(false, std::memory_order_release);
+                            s->revoke_routes_on_reconnect();
+                            if (!s->tun_ok.load(std::memory_order_acquire)) return;
                             std::lock_guard slk(s->status_mu);
                             s->detail = "reconnecting";
                             return;

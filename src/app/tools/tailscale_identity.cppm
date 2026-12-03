@@ -10,6 +10,7 @@ export namespace cli::tailscale_identity {
         Keys(Keys const&) = delete;
         auto operator=(Keys const&) -> Keys& = delete;
         Keys(Keys&&) noexcept;
+        auto operator=(Keys&&) noexcept -> Keys&;
         ~Keys();
     };
 

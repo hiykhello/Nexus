@@ -112,7 +112,13 @@ namespace packet {
                     s.valid = false;
                 }
             }
-            if (iphlp) { ::FreeLibrary(iphlp); iphlp = nullptr; }
+            if (addresses.empty() && routes.empty() && iphlp) {
+                ::FreeLibrary(iphlp);
+                iphlp = nullptr;
+                set_if = nullptr;
+                del_unicast = nullptr;
+                del_forward = nullptr;
+            }
             active = false;
         }
     };
@@ -281,4 +287,5 @@ namespace packet {
     auto WindowsTunNetwork::stop() noexcept -> void { if (impl_) impl_->active = false; }
     auto WindowsTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
     auto WindowsTunNetwork::drained() const noexcept -> bool { return true; }
+#endif
 }

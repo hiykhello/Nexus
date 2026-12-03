@@ -106,5 +106,5 @@ namespace tls::detail {
     [[nodiscard]] auto verify_server_certificate_chain_os(
         std::span<std::span<std::uint8_t const> const> chain,
         PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t now)
-        -> std::expected<void, CertificateTrustError>;
+        -> std::expected<std::vector<std::vector<std::uint8_t>>, CertificateTrustError>;
 }

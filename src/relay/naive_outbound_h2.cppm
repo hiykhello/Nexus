@@ -323,6 +323,7 @@ namespace relay::naive_out_detail {
                 }
                 if (st) (*st)->release();
                 bool const retry = !st && attempt == 0 && res.reused &&
+                    (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
                 if (retry) lease_->connection().stop();
                 lease_.reset();

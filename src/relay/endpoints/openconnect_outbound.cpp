@@ -49,14 +49,9 @@ namespace relay {
             bool has_client_cert = false; std::optional<endpoints::OtpConfig> otp;
             mutable std::mutex hotp_mutex; mutable std::uint64_t hotp_counter = 0;
             std::uint64_t dns_config_gen = endpoints::current_vpn_dns_config_generation();
-
-            OpenConnectProfile(config::OpenConnectEndpoint c, tls::ShapedClientProfile t,
-                               std::string pw, std::string ck, std::string cert_fp, bool has_cert,
-                               std::optional<endpoints::OtpConfig> otp_cfg)
+            OpenConnectProfile(config::OpenConnectEndpoint c, tls::ShapedClientProfile t, std::string pw, std::string ck, std::string cert_fp, bool has_cert, std::optional<endpoints::OtpConfig> otp_cfg)
                 : cfg(std::move(c)), tls(std::move(t)), password(std::move(pw)), initial_cookie(std::move(ck)),
-                  client_cert_fp_hex(std::move(cert_fp)), has_client_cert(has_cert), otp(std::move(otp_cfg)),
-                  hotp_counter(otp ? otp->counter : 0u) {}
-
+                  client_cert_fp_hex(std::move(cert_fp)), has_client_cert(has_cert), otp(std::move(otp_cfg)), hotp_counter(otp ? otp->counter : 0u) {}
             [[nodiscard]] auto try_generate_otp() const -> std::expected<std::optional<std::string>, std::string> {
                 if (!otp || !otp->active()) return std::unexpected("OTP not configured");
                 if (otp->mode == config::OpenConnectTokenMode::hotp) {
@@ -72,29 +67,21 @@ namespace relay {
                 auto code = endpoints::generate_totp(otp->secret, now_s, otp->period_s, otp->digits, otp->hash);
                 return code ? std::expected<std::optional<std::string>, std::string>(std::move(*code)) : std::unexpected(code.error());
             }
-
             struct Host : std::enable_shared_from_this<Host> {
                 io::io_context& context; OpenConnectProfile const& profile; platform::TcpSocketOptions options; TunnelFactory const* via;
                 net::UdpEndpoint connected_peer{}; std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
-                DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux;
-                endpoints::RawL3Callbacks raw_l3;
+                DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux; endpoints::RawL3Callbacks raw_l3;
                 std::uint16_t dpd_s = 30, keepalive_s = 20; std::deque<std::vector<std::uint8_t>> tx_queue;
                 capy::async_event ready_event, tx_event; oc_detail::OcArmedTimer timer; std::stop_source stop_src;
                 std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0, dns_gen = 0; std::string dns_tag;
                 bool started = false, connecting = false, stopped = false, loop_active = false;
-
                 Host(io::io_context& ctx, OpenConnectProfile const& p, platform::TcpSocketOptions opts, TunnelFactory const* d)
                     : context(ctx), profile(p), options(std::move(opts)), via(d),
                       mux(L3Endpoint{p.cfg.has_v4, p.cfg.local_v4, p.cfg.has_v6, p.cfg.local_v6, p.cfg.l3.mtu}, &Host::send_ip, this),
-                      dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s), dns_tag(p.cfg.l3.tag) {
-                    dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
-                }
-
+                      dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s), dns_tag(p.cfg.l3.tag) { dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback; }
                 ~Host() { if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen, profile.dns_config_gen); }
-
                 static auto send_ip(void* ctx, std::span<std::uint8_t const> pkt) -> bool {
-                    auto* h = static_cast<Host*>(ctx);
-                    if (h->stopped) return false;
+                    auto* h = static_cast<Host*>(ctx); if (h->stopped) return false;
                     auto wake_for_tx = [&](std::uint64_t ms) noexcept {
                         auto needed = h->mux.next_tick_ms(ms);
                         if (oc_detail::is_tcp_psh_packet(pkt) && (!needed || ms + 25u < *needed)) needed = ms + 25u;
@@ -102,20 +89,14 @@ namespace relay {
                     };
                     bool const strict_dtls = h->profile.cfg.dtls && !h->profile.cfg.dtls_fallback;
                     if (h->dtls.established()) {
-                        if (h->dtls.send_data(pkt, h->oc_session)) {
-                            auto const ms = oc_now_ms();
-                            h->last_tx_ms = ms; wake_for_tx(ms); return true;
-                        }
+                        if (h->dtls.send_data(pkt, h->oc_session)) { auto const ms = oc_now_ms(); h->last_tx_ms = ms; wake_for_tx(ms); return true; }
                         if (h->dtls.failed_hard) { h->stop(); return false; }
                         if (strict_dtls || !h->dtls.may_send_cstp_data()) return false;
                     } else if (strict_dtls || !h->dtls.may_send_cstp_data()) { if (h->dtls.failed_hard) h->stop(); return false; }
                     if (h->dtls.failed_hard) { h->stop(); return false; }
                     if (h->tx_queue.size() >= 256) return false;
-                    auto frame = openconnect::encode_cstp_frame(openconnect::CstpType::data, pkt);
-                    if (!frame) return false;
-                    auto const ms = oc_now_ms();
-                    h->last_tx_ms = ms; h->tx_queue.push_back(std::move(*frame)); h->tx_event.set();
-                    wake_for_tx(ms); return true;
+                    auto frame = openconnect::encode_cstp_frame(openconnect::CstpType::data, pkt); if (!frame) return false;
+                    auto const ms = oc_now_ms(); h->last_tx_ms = ms; h->tx_queue.push_back(std::move(*frame)); h->tx_event.set(); wake_for_tx(ms); return true;
                 }
 
                 auto open_tls(Session& p, std::unique_ptr<Session>& s, std::unique_ptr<OcConnector>& c,
@@ -403,7 +384,18 @@ namespace relay {
                     if (raw_l3.on_network_update) {
                         endpoints::RawIpNetworkSpec spec{.interface_name = profile.cfg.l3.interface_name, .mtu = ep_l3.mtu};
                         if (auto outer = raw_l3_detail::udp_host_cidr(connected_peer); !outer.empty()) spec.exclude_routes.push_back(outer);
-                        std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6);
+                        std::uint8_t v4_pfx = 32;
+                        if (!parsed->ipv4_netmask.empty()) {
+                            if (auto nm = platform::parse_ip_address(parsed->ipv4_netmask); nm && nm->size == 4) {
+                                auto mb = nm->view();
+                                std::uint32_t const m = (std::uint32_t(mb[0]) << 24) | (std::uint32_t(mb[1]) << 16) |
+                                    (std::uint32_t(mb[2]) << 8) | mb[3];
+                                std::uint32_t const inv = ~m;
+                                if ((inv & (inv + 1u)) == 0u) v4_pfx = static_cast<std::uint8_t>(std::popcount(m));
+                            }
+                        }
+                        std::string v4, v6;
+                        raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6, v4_pfx, parsed->ipv6_prefix);
                         if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
                         raw_l3_detail::extract_cstp_split_routes(raw_hdrs, spec);
                         if (!spec.addresses.empty()) raw_l3.on_network_update(spec);
@@ -447,8 +439,7 @@ namespace relay {
                 std::lock_guard lock(mutex);
                 std::erase_if(retired, [&](auto const& e) { return e.first == &ctx && (!e.second || (!e.second->loop_active && !e.second->connecting)); });
                 if (stopped_contexts.contains(&ctx)) return nullptr;
-                auto it = hosts.find(&ctx);
-                if (it != hosts.end() && it->second) {
+                if (auto it = hosts.find(&ctx); it != hosts.end() && it->second) {
                     if (!it->second->stopped) return it->second;
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
                     hosts.erase(it);
@@ -456,8 +447,7 @@ namespace relay {
                 auto h = std::make_shared<Host>(ctx, *this, opts, via); hosts[&ctx] = h; return h;
             }
         };
-        using l3_detail::L3Tunnel;
-        using OpenConnectTunnel = L3Tunnel<OpenConnectProfile::Host>;
+        using l3_detail::L3Tunnel; using OpenConnectTunnel = L3Tunnel<OpenConnectProfile::Host>;
         auto build_oc_profile(config::OpenConnectEndpoint const& cfg, std::uint64_t dns_gen) -> std::expected<std::shared_ptr<OpenConnectProfile>, std::string> {
             auto loaded = oc_detail::load_openconnect_secrets(cfg);
             if (!loaded) return std::unexpected(loaded.error());
@@ -482,13 +472,11 @@ namespace relay {
         l3_detail::attach_l3_factory_lifecycle(factory, profile); return factory;
     }
     namespace endpoints {
-        auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks)
-            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
-            auto built = build_oc_profile(cfg, config_generation);
-            if (!built) return std::unexpected(built.error());
+        auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks) -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            if (cfg.l3.on_demand) return std::unexpected("OpenConnect system #true TUN does not support on-demand");
+            auto built = build_oc_profile(cfg, config_generation); if (!built) return std::unexpected(built.error());
             auto net_seed = [](OpenConnectProfile::Host&) {};
-            return std::make_unique<raw_l3_detail::RawL3SessionImpl<
-                OpenConnectProfile, OpenConnectProfile::Host, decltype(net_seed), platform::TcpSocketOptions>>(
+            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenConnectProfile, OpenConnectProfile::Host, decltype(net_seed), platform::TcpSocketOptions>>(
                 std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, net_seed);
         }
     }

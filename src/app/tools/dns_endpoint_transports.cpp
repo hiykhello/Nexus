@@ -240,22 +240,28 @@ namespace cli {
         }
 
         auto forward_to_endpoints(corosio::io_context& context, EndpointDnsBinding const& binding,
-                                  std::span<corosio::endpoint const> endpoints,
-                                  dns::QueryMessage const& query, std::uint16_t id,
-                                  std::chrono::steady_clock::time_point deadline, dns::InputBudget& budget,
-                                  std::stop_token stop)
+                                  std::span<corosio::endpoint const> endpoints, dns::QueryMessage const& query,
+                                  std::uint16_t id, std::chrono::steady_clock::time_point deadline,
+                                  dns::InputBudget& budget, std::stop_token stop, bool direct_os = false)
             -> capy::task<std::expected<dns::Response, dns::detail::UdpError>> {
             using Error = dns::detail::UdpError;
             if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
             if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
-            auto* server = resolve_bound_server(context, binding);
-            if (endpoints.empty() || !server || !binding.outbound_index || *binding.outbound_index < 2)
+            relay::Server* server = direct_os ? nullptr : resolve_bound_server(context, binding);
+            if (endpoints.empty() || (!direct_os && (!server || !binding.outbound_index || *binding.outbound_index < 2)))
                 co_return std::unexpected(Error::transport);
             Error last = Error::transport;
             for (auto const& ep : endpoints) {
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
-                auto res = co_await query_tunnel_endpoint(context, *server, *binding.outbound_index, ep, query, id, deadline, budget, stop);
+                std::expected<dns::Response, Error> res = std::unexpected(Error::transport);
+                if (direct_os) {
+                    dns::detail::FallbackQuery fq(context, false, &budget);
+                    std::stop_callback sc(stop, [&]() noexcept { fq.cancel(); });
+                    res = co_await fq.query_borrowed(ep, query, deadline, id);
+                } else {
+                    res = co_await query_tunnel_endpoint(context, *server, *binding.outbound_index, ep, query, id, deadline, budget, stop);
+                }
                 if (res) co_return std::move(*res);
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 last = res.error();
@@ -297,7 +303,7 @@ namespace cli {
                             if (eps.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = step.query_name;
-                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop, plan.system_mode);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());
@@ -370,7 +376,7 @@ namespace cli {
                             if (sd_norm.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = orig_norm + "." + sd_norm;
-                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop, plan.system_mode);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());
@@ -395,24 +401,17 @@ namespace cli {
         }
     }
 
-    auto ensure_tailscale_dns_metadata_hook() noexcept -> void {
-        static std::once_flag once;
-        std::call_once(once, []() noexcept { tailscale_outbound::set_dns_metadata_change_hook(&notify_endpoint_dns_metadata_changed); });
-    }
+    auto ensure_tailscale_dns_metadata_hook() noexcept -> void { static std::once_flag once; std::call_once(once, []() noexcept { tailscale_outbound::set_dns_metadata_change_hook(&notify_endpoint_dns_metadata_changed); }); }
     auto register_vpn_dns_lookup(VpnDnsLookup lookup) -> void {
-        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-          reg.lookup = [fn = std::move(lookup)](config::DnsServerKind k, std::string_view t, std::uint64_t, void const*, bool) mutable { return fn ? fn(k, t) : std::nullopt; };
-          reg.rev_fn = nullptr; reg.custom_hook = true; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu); reg.lookup = [fn = std::move(lookup)](config::DnsServerKind k, std::string_view t, std::uint64_t, void const*, bool) mutable { return fn ? fn(k, t) : std::nullopt; }; reg.rev_fn = nullptr; reg.custom_hook = true; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
         notify_endpoint_dns_metadata_changed();
     }
     auto register_vpn_dns_bridge_lookup(VpnDnsGenLookup lookup, VpnDnsRevisionFn rev_fn) -> void {
-        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-          reg.lookup = std::move(lookup); reg.rev_fn = rev_fn; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu); reg.lookup = std::move(lookup); reg.rev_fn = rev_fn; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
         notify_endpoint_dns_metadata_changed();
     }
     auto clear_vpn_dns_lookup() noexcept -> void {
-        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-          reg.lookup = {}; reg.rev_fn = nullptr; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu); reg.lookup = {}; reg.rev_fn = nullptr; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
         notify_endpoint_dns_metadata_changed();
     }
     auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag, std::uint64_t config_generation,

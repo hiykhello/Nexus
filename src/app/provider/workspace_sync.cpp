@@ -215,7 +215,8 @@ namespace provider {
     auto open_workspace_sync(
         std::string_view envelope_json,
         std::string_view passphrase,
-        std::string_view secrets_dir) -> WorkspaceSyncOpenResult {
+        std::string_view secrets_dir,
+        bool dry_run) -> WorkspaceSyncOpenResult {
         WorkspaceSyncOpenResult res{};
         if (envelope_json.size() > kMaxEnvelopeBytes) {
             res.errors.push_back("sync envelope exceeds 16 MiB limit");
@@ -289,7 +290,7 @@ namespace provider {
                 return res;
             }
             ws = std::move(*loaded);
-            if (auto ok = restore_custom_kdl_secrets(ws, {}, secrets_dir, res.restored_secret_files); !ok) {
+            if (auto ok = restore_custom_kdl_secrets(ws, {}, secrets_dir, res.restored_secret_files, dry_run); !ok) {
                 res.errors.push_back(ok.error());
                 return res;
             }
@@ -315,7 +316,7 @@ namespace provider {
                 return res;
             }
             ws = std::move(*loaded);
-            if (auto ok = restore_custom_kdl_secrets(ws, bundle.bundled_secrets, secrets_dir, res.restored_secret_files); !ok) {
+            if (auto ok = restore_custom_kdl_secrets(ws, bundle.bundled_secrets, secrets_dir, res.restored_secret_files, dry_run); !ok) {
                 res.errors.push_back(ok.error());
                 return res;
             }

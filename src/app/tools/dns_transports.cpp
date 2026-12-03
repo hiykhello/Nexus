@@ -17,13 +17,14 @@ namespace cli {
     auto dns_system_trust_identity() -> std::expected<std::string, std::string> {
         auto anchors = tls::load_shared_system_trust_bundle();
         if (!anchors) return std::unexpected("cannot read DNS cache system trust identity");
+        if ((*anchors)->views.empty()) return std::unexpected("empty DNS cache system trust identity");
         ::state::Bytes combined;
         std::size_t total = 0;
-        for (auto const& cert : (*anchors)->certificates) total += 4 + cert.size();
+        for (auto const& v : (*anchors)->views) total += 4 + v.size();
         combined.reserve(total);
-        for (auto const& cert : (*anchors)->certificates) {
-            ::state::append_le(combined, cert.size(), 4);
-            combined.append_range(std::as_bytes(std::span(cert)));
+        for (auto const& v : (*anchors)->views) {
+            ::state::append_le(combined, v.size(), 4);
+            combined.append_range(std::as_bytes(v));
         }
         auto hash = ::state::fingerprint(combined);
         return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());

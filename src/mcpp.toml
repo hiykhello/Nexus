@@ -18,6 +18,7 @@ capy-corosio = { path = "../3rdparty/mcpp-corosio" }
 nexus.ngcpp-proxy = "=0.1.0"
 
 [features]
+android-sidecar = { defines = ["NEXUS_ANDROID_SIDECAR"] }
 io-uring = ["capy-corosio/io-uring"]
 logging = { sources = [
     "base/logging/core.cppm", "base/logging/core.cpp", "base/logging/fd_posix.cppm", "base/logging/fd_windows.cppm", "base/logging/logging.cppm", "base/logging/logging.cpp",

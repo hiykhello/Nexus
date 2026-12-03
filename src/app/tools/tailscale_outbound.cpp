@@ -180,16 +180,6 @@ namespace cli::tailscale_outbound {
             }
             return "Tailscale certificate error";
         }
-        struct SystemPlaceholderLink {
-            std::shared_ptr<tailscale_endpoint::EndpointRegistry::Registration> alias_reg;
-            auto network() const -> std::optional<relay::MeshNetwork> { return std::nullopt; }
-            auto failed() const noexcept -> bool { return false; }
-            auto bind_worker() -> std::optional<relay::MeshWorkerBinding> { return std::nullopt; }
-            auto unbind_worker(std::size_t) noexcept -> void {}
-            auto send(std::size_t, std::uint64_t, std::span<std::uint8_t const>) -> bool { return false; }
-            auto receive(std::size_t, std::uint64_t) -> std::optional<std::vector<std::uint8_t>> { return std::nullopt; }
-        };
-
         class TailscaleSystemServiceAdapter final : public SystemService {
             std::unique_ptr<tailscale_endpoint::SystemService> inner_;
         public:
@@ -205,16 +195,13 @@ namespace cli::tailscale_outbound {
 
     auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
                      config::DnsRouting const* dns, std::uint64_t config_generation) -> std::expected<void, std::string> {
+        if (cfg.l3.system)
+            return std::unexpected("system-mode Tailscale endpoint cannot be registered as a userspace mesh outbound");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
         opts->config_generation = config_generation;
         auto mtu = opts->mtu;
-        relay::MeshLink link = [&]() -> relay::MeshLink {
-            if (!cfg.l3.system) return tailscale_endpoint::make_userspace(std::move(*opts));
-            auto alias = std::make_shared<tailscale_endpoint::EndpointRegistry::Registration>(
-                tailscale_endpoint::EndpointRegistry::instance().alias_generation(std::string(tag), config_generation));
-            return pro::make_proxy_shared<relay::MeshLinkFacade, SystemPlaceholderLink>(std::move(alias));
-        }();
+        relay::MeshLink link = tailscale_endpoint::make_userspace(std::move(*opts));
         if (auto added = server.add_mesh(std::move(link), mtu); !added)
             return std::unexpected(added.error());
         return {};
@@ -237,16 +224,22 @@ namespace cli::tailscale_outbound {
                            std::uint64_t config_generation) -> DnsQueryPlan {
         auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag, config_generation);
         if (!svc) return DnsQueryPlan{.action = DnsAction::not_ready};
+        bool const is_sys = svc->is_system_mode();
         auto engine = svc->dns_engine();
-        if (!engine || !engine->ready()) return DnsQueryPlan{.action = DnsAction::not_ready};
+        if (!engine || !engine->ready()) return DnsQueryPlan{.action = DnsAction::not_ready, .system_mode = is_sys};
         auto norm = tailscale::magic_dns::normalize_name(qname);
-        if (norm.empty()) return DnsQueryPlan{.action = DnsAction::nxdomain};
+        if (norm.empty()) return DnsQueryPlan{.action = DnsAction::nxdomain, .system_mode = is_sys};
 
         if (accept_search_domain && !norm.contains('.')) {
             auto bare = engine->resolve_exact(norm, qtype, false);
-            if (bare.action == dt::Action::answer_local) return convert_decision(bare);
+            if (bare.action == dt::Action::answer_local) {
+                auto out = convert_decision(bare);
+                out.system_mode = is_sys;
+                return out;
+            }
             DnsQueryPlan combined;
             combined.action = DnsAction::nxdomain;
+            combined.system_mode = is_sys;
             combined.canonical_qname = norm;
             combined.ttl_s = bare.ttl_s;
             for (auto const& sd : engine->search_domains()) {
@@ -255,6 +248,7 @@ namespace cli::tailscale_outbound {
                 if (step.action == dt::Action::answer_local) {
                     if (combined.forwards.empty()) {
                         auto out = convert_decision(step);
+                        out.system_mode = is_sys;
                         out.canonical_qname = norm;
                         return out;
                     }
@@ -272,7 +266,9 @@ namespace cli::tailscale_outbound {
             }
             return combined;
         }
-        return convert_decision(engine->resolve_exact(norm, qtype, accept_default_resolvers));
+        auto out = convert_decision(engine->resolve_exact(norm, qtype, accept_default_resolvers));
+        out.system_mode = is_sys;
+        return out;
     }
 
     auto dns_metadata(std::string_view endpoint_tag, std::uint64_t config_generation) -> DnsMetadata {

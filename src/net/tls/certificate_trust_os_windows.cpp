@@ -13,12 +13,13 @@ module;
 
 module tls.certificate_trust;
 import crypto;
+import platform.ip_address;
 import std;
 
 namespace tls {
     namespace {
         struct WinStatKey {
-            std::uint64_t vol = 0, ino = 0, size = 0, mtime = 0;
+            std::uint64_t vol = 0, ino = 0, size = 0, mtime = 0, ctime = 0;
             auto operator==(WinStatKey const&) const -> bool = default;
         };
 
@@ -28,29 +29,19 @@ namespace tls {
                 auto mix = [&](std::uint64_t v) noexcept {
                     h ^= std::hash<std::uint64_t>{}(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
                 };
-                mix(k.ino); mix(k.size); mix(k.mtime);
+                mix(k.ino); mix(k.size); mix(k.mtime); mix(k.ctime);
                 return h;
             }
         };
 
         struct WinDigestHash {
             auto operator()(std::array<std::uint8_t, 32> const& d) const noexcept -> std::size_t {
-                std::size_t v = 0;
-                std::memcpy(&v, d.data(), sizeof(v));
-                return v;
+                std::size_t v = 0; std::memcpy(&v, d.data(), sizeof(v)); return v;
             }
         };
 
-        struct WinStatEntry {
-            std::weak_ptr<TrustAnchors const> anchors;
-            std::array<std::uint8_t, 32> sha256{};
-            bool had_duplicates = false;
-        };
-
-        struct WinContentEntry {
-            std::weak_ptr<TrustAnchors const> anchors;
-            bool had_duplicates = false;
-        };
+        struct WinStatEntry { std::weak_ptr<TrustAnchors const> anchors; std::array<std::uint8_t, 32> sha256{}; bool had_duplicates = false; };
+        struct WinContentEntry { std::weak_ptr<TrustAnchors const> anchors; bool had_duplicates = false; };
 
         struct WinTrustCache {
             static constexpr std::size_t kPinnedSlots = 4;
@@ -63,9 +54,7 @@ namespace tls {
             auto pin_recent(SharedTrustAnchors const& value) noexcept -> void {
                 if (!value) return;
                 std::size_t pos = kPinnedSlots - 1;
-                for (std::size_t i = 0; i < kPinnedSlots; ++i) {
-                    if (recent_pins[i].get() == value.get()) { pos = i; break; }
-                }
+                for (std::size_t i = 0; i < kPinnedSlots; ++i) { if (recent_pins[i].get() == value.get()) { pos = i; break; } }
                 for (std::size_t i = pos; i > 0; --i) recent_pins[i] = std::move(recent_pins[i - 1]);
                 recent_pins[0] = value;
             }
@@ -76,43 +65,26 @@ namespace tls {
             }
         };
 
-        auto win_trust_cache() -> WinTrustCache& {
-            static WinTrustCache cache;
-            return cache;
-        }
-
-        struct StoreGuard {
-            HCERTSTORE s = nullptr;
-            ~StoreGuard() { if (s) ::CertCloseStore(s, 0); }
-        };
-
+        auto win_trust_cache() -> WinTrustCache& { static WinTrustCache cache; return cache; }
+        struct StoreGuard { HCERTSTORE s = nullptr; ~StoreGuard() { if (s) ::CertCloseStore(s, 0); } };
+        struct ChainGuard { PCCERT_CHAIN_CONTEXT c = nullptr; ~ChainGuard() { if (c) ::CertFreeCertificateChain(c); } };
         struct CtxGuard {
             PCCERT_CONTEXT c = nullptr;
             ~CtxGuard() { if (c) ::CertFreeCertificateContext(c); }
-            auto reset(PCCERT_CONTEXT next) noexcept -> void {
-                if (c) ::CertFreeCertificateContext(c);
-                c = next;
-            }
+            auto reset(PCCERT_CONTEXT next) noexcept -> void { if (c) ::CertFreeCertificateContext(c); c = next; }
             auto release() noexcept -> PCCERT_CONTEXT { return std::exchange(c, nullptr); }
         };
-
-        struct FileHandleGuard {
-            HANDLE h = INVALID_HANDLE_VALUE;
-            ~FileHandleGuard() { if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h); }
-        };
+        struct FileHandleGuard { HANDLE h = INVALID_HANDLE_VALUE; ~FileHandleGuard() { if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h); } };
 
         auto cert_allows_server_auth(PCCERT_CONTEXT cert) -> bool {
             DWORD cb = 0;
-            if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, nullptr, &cb)) {
-                if (::GetLastError() == CRYPT_E_NOT_FOUND) return true;
-                return false;
-            }
+            if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, nullptr, &cb))
+                return ::GetLastError() == CRYPT_E_NOT_FOUND;
             if (cb == 0) return true;
             std::vector<std::uint8_t> buf(cb);
             auto* usage = reinterpret_cast<PCERT_ENHKEY_USAGE>(buf.data());
-            if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, usage, &cb))
+            if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, usage, &cb) || usage->cUsageIdentifier == 0)
                 return false;
-            if (usage->cUsageIdentifier == 0) return false;
             for (DWORD i = 0; i < usage->cUsageIdentifier; ++i) {
                 std::string_view oid = usage->rgpszUsageIdentifier[i] ? usage->rgpszUsageIdentifier[i] : "";
                 if (oid == "1.3.6.1.5.5.7.3.1" || oid == "2.5.29.37.0") return true;
@@ -123,12 +95,13 @@ namespace tls {
         auto is_small_and_recent(WinStatKey const& key) noexcept -> bool {
             if (key.size > 16384) return false;
             constexpr std::uint64_t kEpochTicks = 116444736000000000ULL;
-            if (key.mtime <= kEpochTicks) return false;
-            auto mtime_sec = static_cast<std::int64_t>((key.mtime - kEpochTicks) / 10000000ULL);
-            auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-            auto diff = now_sec >= mtime_sec ? (now_sec - mtime_sec) : (mtime_sec - now_sec);
-            return diff <= 2;
+            auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            auto recent = [&](std::uint64_t ticks) noexcept {
+                if (ticks <= kEpochTicks) return false;
+                auto s = static_cast<std::int64_t>((ticks - kEpochTicks) / 10000000ULL);
+                return (now_sec >= s ? (now_sec - s) : (s - now_sec)) <= 2;
+            };
+            return recent(key.mtime) || recent(key.ctime);
         }
 
         auto to_wide_utf8(std::string_view utf8, std::wstring& out) -> bool {
@@ -142,9 +115,86 @@ namespace tls {
 
     namespace detail {
         auto verify_server_certificate_chain_os(
-            std::span<std::span<std::uint8_t const> const>, PeerNameKind, std::span<std::uint8_t const>, std::int64_t)
-            -> std::expected<void, CertificateTrustError> {
-            return std::unexpected(CertificateTrustError::verification_failed);
+            std::span<std::span<std::uint8_t const> const> chain, PeerNameKind kind,
+            std::span<std::uint8_t const> name, std::int64_t now)
+            -> std::expected<std::vector<std::vector<std::uint8_t>>, CertificateTrustError> {
+            if (chain.empty()) return std::unexpected(CertificateTrustError::invalid_input);
+            constexpr std::int64_t kWinEpochOffset = 11644473600LL;
+            if (now < -kWinEpochOffset || now > 300000000000LL)
+                return std::unexpected(CertificateTrustError::invalid_input);
+            std::uint64_t const ticks = static_cast<std::uint64_t>(now + kWinEpochOffset) * 10000000ULL;
+            FILETIME verify_ft{static_cast<DWORD>(ticks & 0xffffffffULL), static_cast<DWORD>(ticks >> 32)};
+
+            std::string host_utf8;
+            if (kind == PeerNameKind::dns) {
+                host_utf8.assign(reinterpret_cast<char const*>(name.data()), name.size());
+            } else if (kind == PeerNameKind::ip && name.size() == 4) {
+                std::array<std::uint8_t, 4> a{}; std::copy_n(name.data(), 4, a.begin());
+                host_utf8 = platform::format_ipv4(a);
+            } else if (kind == PeerNameKind::ip && name.size() == 16) {
+                std::array<std::uint8_t, 16> a{}; std::copy_n(name.data(), 16, a.begin());
+                host_utf8 = platform::format_ipv6(a);
+            } else return std::unexpected(CertificateTrustError::invalid_input);
+            std::wstring host_w;
+            if (!to_wide_utf8(host_utf8, host_w)) return std::unexpected(CertificateTrustError::invalid_input);
+
+            StoreGuard mem_store{::CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, nullptr)};
+            if (!mem_store.s) return std::unexpected(CertificateTrustError::crypto_error);
+            CtxGuard leaf;
+            for (std::size_t i = 0; i < chain.size(); ++i) {
+                PCCERT_CONTEXT added = nullptr;
+                if (!::CertAddEncodedCertificateToStore(mem_store.s, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                        chain[i].data(), static_cast<DWORD>(chain[i].size()), CERT_STORE_ADD_ALWAYS, i == 0 ? &added : nullptr))
+                    return std::unexpected(CertificateTrustError::invalid_certificate);
+                if (i == 0) leaf.reset(added);
+            }
+            if (!leaf.c || !leaf.c->pCertInfo) return std::unexpected(CertificateTrustError::invalid_certificate);
+            if (!::CertFindExtension(szOID_SUBJECT_ALT_NAME2, leaf.c->pCertInfo->cExtension, leaf.c->pCertInfo->rgExtension))
+                return std::unexpected(CertificateTrustError::verification_failed);
+
+            LPSTR server_auth_oid = const_cast<LPSTR>(szOID_PKIX_KP_SERVER_AUTH);
+            CERT_CHAIN_PARA para{};
+            para.cbSize = sizeof(para);
+            para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+            para.RequestedUsage.Usage.cUsageIdentifier = 1;
+            para.RequestedUsage.Usage.rgpszUsageIdentifier = &server_auth_oid;
+            PCCERT_CHAIN_CONTEXT raw_chain = nullptr;
+            if (!::CertGetCertificateChain(nullptr, leaf.c, &verify_ft, mem_store.s, &para,
+                    CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, nullptr, &raw_chain) || !raw_chain)
+                return std::unexpected(CertificateTrustError::crypto_error);
+            ChainGuard chain_guard{raw_chain};
+            if (raw_chain->TrustStatus.dwErrorStatus != CERT_TRUST_NO_ERROR ||
+                raw_chain->cChain == 0 || !raw_chain->rgpChain || !raw_chain->rgpChain[0] ||
+                raw_chain->rgpChain[0]->cElement == 0 || raw_chain->rgpChain[0]->cElement > 10)
+                return std::unexpected(CertificateTrustError::verification_failed);
+
+            auto const* simple = raw_chain->rgpChain[0];
+            std::vector<std::vector<std::uint8_t>> verified_ders;
+            verified_ders.reserve(simple->cElement);
+            for (DWORD i = 0; i < simple->cElement; ++i) {
+                auto const* el = simple->rgpElement[i];
+                if (!el || !el->pCertContext || !el->pCertContext->pbCertEncoded ||
+                    el->pCertContext->cbCertEncoded == 0 || el->pCertContext->cbCertEncoded > 1048576 ||
+                    el->TrustStatus.dwErrorStatus != CERT_TRUST_NO_ERROR)
+                    return std::unexpected(CertificateTrustError::verification_failed);
+                verified_ders.emplace_back(el->pCertContext->pbCertEncoded,
+                    el->pCertContext->pbCertEncoded + el->pCertContext->cbCertEncoded);
+            }
+
+            HTTPSPolicyCallbackData ssl_para{};
+            ssl_para.cbStruct = sizeof(ssl_para);
+            ssl_para.dwAuthType = AUTHTYPE_SERVER;
+            ssl_para.pwszServerName = host_w.data();
+            CERT_CHAIN_POLICY_PARA pol_para{};
+            pol_para.cbSize = sizeof(pol_para);
+            pol_para.pvExtraPolicyPara = &ssl_para;
+            CERT_CHAIN_POLICY_STATUS pol_status{};
+            pol_status.cbSize = sizeof(pol_status);
+            if (!::CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, raw_chain, &pol_para, &pol_status))
+                return std::unexpected(CertificateTrustError::crypto_error);
+            if (pol_status.dwError != 0)
+                return std::unexpected(CertificateTrustError::verification_failed);
+            return verified_ders;
         }
 
         auto load_os_system_trust_bundle_raw() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
@@ -167,8 +217,7 @@ namespace tls {
             while (true) {
                 ctx.reset(::CertEnumCertificatesInStore(store.s, ctx.release()));
                 if (!ctx.c) break;
-                if (!ctx.c->pbCertEncoded || !ctx.c->cbCertEncoded) continue;
-                if (!cert_allows_server_auth(ctx.c)) continue;
+                if (!ctx.c->pbCertEncoded || !ctx.c->cbCertEncoded || !cert_allows_server_auth(ctx.c)) continue;
                 if (result.size() >= max_count || ctx.c->cbCertEncoded > max_bytes - total) break;
                 std::vector<std::uint8_t> der(ctx.c->pbCertEncoded, ctx.c->pbCertEncoded + ctx.c->cbCertEncoded);
                 if (std::ranges::find(disallowed, der) != disallowed.end()) continue;
@@ -197,11 +246,14 @@ namespace tls {
         constexpr std::size_t max_bytes = 4194304;
         std::uint64_t const fsize = u64(info.nFileSizeHigh, info.nFileSizeLow);
         if (fsize > max_bytes) return std::unexpected(TrustBundleError::limit_exceeded);
+        std::uint64_t const mtime = u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime);
+        std::uint64_t ctime = mtime;
+        FILE_BASIC_INFO basic{};
+        if (::GetFileInformationByHandleEx(fh.h, FileBasicInfo, &basic, sizeof(basic)) && basic.ChangeTime.QuadPart > 0)
+            ctime = static_cast<std::uint64_t>(basic.ChangeTime.QuadPart);
         WinStatKey const skey{
             static_cast<std::uint64_t>(info.dwVolumeSerialNumber),
-            u64(info.nFileIndexHigh, info.nFileIndexLow),
-            fsize,
-            u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime),
+            u64(info.nFileIndexHigh, info.nFileIndexLow), fsize, mtime, ctime,
         };
         auto& cache = win_trust_cache();
         SharedTrustAnchors stat_hit;
@@ -211,10 +263,8 @@ namespace tls {
             std::lock_guard lock(cache.mutex);
             if (auto it = cache.by_stat.find(skey); it != cache.by_stat.end()) {
                 if (auto locked = it->second.anchors.lock(); locked && !it->second.had_duplicates) {
-                    stat_hit = std::move(locked);
-                    stat_sha256 = it->second.sha256;
-                    stat_matched = true;
-                    cache.pin_recent(stat_hit);
+                    stat_hit = std::move(locked); stat_sha256 = it->second.sha256;
+                    stat_matched = true; cache.pin_recent(stat_hit);
                 }
             }
         }
@@ -239,9 +289,7 @@ namespace tls {
             if (auto it = cache.by_content.find(sha256); it != cache.by_content.end()) {
                 if (auto locked = it->second.anchors.lock(); locked && !it->second.had_duplicates) {
                     cache.by_stat[skey] = WinStatEntry{locked, sha256, it->second.had_duplicates};
-                    cache.pin_recent(locked);
-                    cache.prune_if_needed();
-                    return locked;
+                    cache.pin_recent(locked); cache.prune_if_needed(); return locked;
                 }
             }
         }
@@ -252,29 +300,21 @@ namespace tls {
         if (auto it = cache.by_content.find(sha256); it != cache.by_content.end()) {
             if (auto locked = it->second.anchors.lock(); locked && !it->second.had_duplicates) {
                 cache.by_stat[skey] = WinStatEntry{locked, sha256, it->second.had_duplicates};
-                cache.pin_recent(locked);
-                cache.prune_if_needed();
-                return locked;
+                cache.pin_recent(locked); cache.prune_if_needed(); return locked;
             }
         }
         cache.by_content[sha256] = WinContentEntry{created, parsed->had_duplicates};
         cache.by_stat[skey] = WinStatEntry{created, sha256, parsed->had_duplicates};
-        cache.pin_recent(created);
-        cache.prune_if_needed();
+        cache.pin_recent(created); cache.prune_if_needed();
         return created;
     }
 
     auto load_shared_system_trust_bundle() -> std::expected<SharedTrustAnchors, TrustBundleError> {
+        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] != '\0')
+            if (auto loaded = load_shared_trust_bundle(env); loaded && !(*loaded)->certificates.empty()) return loaded;
         auto& cache = win_trust_cache();
-        {
-            std::lock_guard lock(cache.mutex);
-            if (cache.os_system_pin) return cache.os_system_pin;
-        }
-        auto raw = detail::load_os_system_trust_bundle_raw();
-        if (!raw) return std::unexpected(raw.error());
-        auto created = make_shared_trust_anchors(std::move(*raw));
         std::lock_guard lock(cache.mutex);
-        if (!cache.os_system_pin) cache.os_system_pin = std::move(created);
+        if (!cache.os_system_pin) cache.os_system_pin = detail::make_os_delegated_trust_anchors();
         return cache.os_system_pin;
     }
 
@@ -285,9 +325,9 @@ namespace tls {
     }
 
     auto load_system_trust_bundle() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
-        auto loaded = load_shared_system_trust_bundle();
-        if (!loaded) return std::unexpected(loaded.error());
-        return (*loaded)->certificates;
+        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] != '\0')
+            if (auto loaded = load_shared_trust_bundle(env); loaded && !(*loaded)->certificates.empty())
+                return (*loaded)->certificates;
+        return detail::load_os_system_trust_bundle_raw();
     }
-}
 }

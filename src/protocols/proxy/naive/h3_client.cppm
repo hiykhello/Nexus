@@ -138,13 +138,37 @@ export namespace naive {
         auto acquired() noexcept -> void { ++leased_; }
         auto released() noexcept -> void { Call call(*this); --leased_; }
         auto cancel() noexcept -> void { stop(); }
-        auto shutdown_and_drain() -> capy::task<> {
-            stop();
-            while (running_) {
-                driver_.changed().clear();
-                co_await driver_.changed().wait();
-            }
-            clear();
+        template<class OnDone>
+        static auto retire(corosio::io_context& ctx, std::unique_ptr<OwnedH3ConnectClient> conn, OnDone on_done) noexcept -> void {
+            if (!conn) { on_done(); return; }
+            conn->stop();
+            if (!conn->running_) { conn->clear(); on_done(); return; }
+            struct State {
+                std::unique_ptr<OwnedH3ConnectClient> conn;
+                OnDone done;
+                bool completed = false;
+                ~State() { finish(); }
+                auto finish() noexcept -> void {
+                    if (completed) return;
+                    completed = true;
+                    conn->clear();
+                    conn.reset();
+                    done();
+                }
+            };
+            auto st = std::make_shared<State>(State{std::move(conn), std::move(on_done), false});
+            auto drain = [st]() -> capy::task<> {
+                while (st->conn && st->conn->running_) {
+                    st->conn->driver_.changed().clear();
+                    if (!st->conn->running_) break;
+                    auto [ec] = co_await st->conn->driver_.changed().wait();
+                    if (ec) break;
+                }
+            };
+            try {
+                capy::run_async(ctx.get_executor(), [st]() noexcept { st->finish(); },
+                    [st](std::exception_ptr) noexcept { st->finish(); })(drain());
+            } catch (...) { st->finish(); }
         }
         auto stop() noexcept -> void {
             Call call(*this);
@@ -175,24 +199,20 @@ export namespace naive {
             if (H3Clock::now() >= deadline) co_return StartResult::timeout;
             if (starting_ || running_ || canceled_) co_return StartResult::failed;
             starting_ = true;
-            auto cleanup_unstarted = [&]() -> capy::task<> {
+            auto abort_start = [&]() noexcept -> void {
                 stop();
-                while (running_) {
-                    driver_.changed().clear();
-                    co_await driver_.changed().wait();
-                }
                 starting_ = false;
                 clear();
             };
             auto peer = co_await connector_.prepare(socket_, deadline);
             if (!peer || canceled_) {
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return H3Clock::now() >= deadline ? StartResult::timeout : StartResult::failed;
             }
             local_ = socket_.local_endpoint();
             auto reserved = port_.registry().reserve();
             if (!reserved) {
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return StartResult::failed;
             }
             std::array<std::uint8_t, 8> src_bytes{};
@@ -205,13 +225,13 @@ export namespace naive {
             if (!crypto::random_bytes(src_bytes) || !crypto::random_bytes(dst_bytes) ||
                 !port_.registry().insert(*reserved, src_bytes) || !tls || !settings || !params) {
                 (void)port_.registry().release(*reserved);
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return StartResult::failed;
             }
             auto now = H3Clock::now();
             if (now >= deadline) {
                 (void)port_.registry().release(*reserved);
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return StartResult::timeout;
             }
             auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - now).count();
@@ -225,7 +245,7 @@ export namespace naive {
                     factory_.bundle->memory.transport(), now) ||
                 !port_.attach(*reserved, factory_.bundle->session)) {
                 (void)port_.registry().release(*reserved);
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return StartResult::failed;
             }
             running_ = true;
@@ -238,7 +258,7 @@ export namespace naive {
                 launch_failed = true;
             }
             if (launch_failed) {
-                co_await cleanup_unstarted();
+                abort_start();
                 co_return StartResult::failed;
             }
             driver_.notify();
@@ -253,7 +273,7 @@ export namespace naive {
                 auto [err] = co_await corosio::timeout(driver_.changed().wait(), deadline);
                 if (err) break;
             }
-            co_await cleanup_unstarted();
+            abort_start();
             co_return H3Clock::now() >= deadline ? StartResult::timeout : StartResult::failed;
         }
 

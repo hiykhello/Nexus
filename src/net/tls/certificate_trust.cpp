@@ -181,9 +181,23 @@ namespace tls {
             return {};
         };
         if (os_delegated) {
-            if (auto os_res = detail::verify_server_certificate_chain_os(chain, kind, name, now); !os_res)
-                return std::unexpected(os_res.error());
-            return check_pins([&]() { return certs.size(); }, [&](std::size_t i) { return certs[i].get(); });
+            auto os_res = detail::verify_server_certificate_chain_os(chain, kind, name, now);
+            if (!os_res) return std::unexpected(os_res.error());
+            if (pins.empty()) return {};
+            if (os_res->empty() || os_res->size() > 32) return std::unexpected(CertificateTrustError::verification_failed);
+            std::vector<Cert> verified_certs;
+            verified_certs.reserve(os_res->size());
+            for (auto const& raw_der : *os_res) {
+                if (raw_der.empty() || raw_der.size() > max_cert)
+                    return std::unexpected(CertificateTrustError::invalid_certificate);
+                auto cursor = raw_der.data();
+                Cert vc(d2i_X509(nullptr, &cursor, static_cast<long>(raw_der.size())), X509_free);
+                if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
+                if (!vc || cursor != raw_der.data() + raw_der.size())
+                    return std::unexpected(CertificateTrustError::invalid_certificate);
+                verified_certs.push_back(std::move(vc));
+            }
+            return check_pins([&]() { return verified_certs.size(); }, [&](std::size_t i) { return verified_certs[i].get(); });
         }
         auto chain_size = certs.size();
         for (auto der : anchors) if (!parse(der)) return std::unexpected(parse_allocation_failed || backend_errors.allocation_failed() ? CertificateTrustError::crypto_error : CertificateTrustError::invalid_certificate);

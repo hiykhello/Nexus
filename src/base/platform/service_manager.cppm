@@ -23,11 +23,15 @@ export namespace platform {
         std::string detail;
     };
 
-    inline constexpr std::string_view default_launchd_label = "org.nexus.apple.daemon";
+    inline constexpr std::string_view default_launchd_label = "org.nexus.core.daemon";
+    inline constexpr std::string_view apple_launchd_label = "org.nexus.apple.daemon";
 
     [[nodiscard]] inline auto launchd_service_label(std::string_view name) -> std::string {
         if (name.empty() || name == "nexus" || name == default_launchd_label)
             return std::string(default_launchd_label);
+        if (name == apple_launchd_label || name.starts_with("org.nexus.core.daemon.") ||
+            name.starts_with("org.nexus.apple.daemon."))
+            return std::string(name);
         return std::format("{}.{}", default_launchd_label, name);
     }
 

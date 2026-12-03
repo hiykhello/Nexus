@@ -460,7 +460,9 @@ namespace relay {
         bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu, std::uint16_t keepalive_s,
         std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options) -> std::expected<TunnelFactory, std::string> {
         config::WireGuardEndpoint cfg{.host = std::string(host), .port = port, .private_key_file = std::string(private_key_file),
-            .peer_public_key_file = std::string(peer_public_key_file), .preshared_key_file = preshared_key_file ? std::string(*preshared_key_file) : std::string{},
+            .peer_public_key_file = std::string(peer_public_key_file),
+            .preshared_key_file = (preshared_key_file && !preshared_key_file->empty())
+                ? std::optional<std::string>(std::string(*preshared_key_file)) : std::nullopt,
             .local_v4 = local_v4, .has_v4 = has_v4, .local_v6 = local_v6, .has_v6 = has_v6, .reserved = reserved, .warp = warp,
             .keepalive_s = keepalive_s, .connect_timeout_ms = timeout_ms, .bootstrap_index = bootstrap, .tcp_options = std::move(options)};
         cfg.l3.mtu = mtu; return make_wireguard_factory(cfg);

@@ -292,7 +292,9 @@ export namespace config {
         EndpointKind kind = EndpointKind::wireguard;
         EndpointVariant config;
 
-        [[nodiscard]] auto is_routable() const noexcept -> bool { return is_routable_endpoint(kind); }
+        [[nodiscard]] auto is_routable() const noexcept -> bool {
+            return is_routable_endpoint(kind) && !(kind == EndpointKind::tailscale && is_system());
+        }
         [[nodiscard]] auto l3() const noexcept -> EndpointL3Options const& {
             return std::visit([](auto const& c) noexcept -> EndpointL3Options const& { return c.l3; }, config);
         }

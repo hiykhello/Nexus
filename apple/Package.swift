@@ -1,5 +1,44 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let configuredRel = ProcessInfo.processInfo.environment["NEXUS_CORE_XCFRAMEWORK_PATH"]?
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+let xcframeworkRel = (configuredRel?.isEmpty == false) ? configuredRel! : "Frameworks/NexusCore.xcframework"
+let xcframeworkURL = packageDir.appendingPathComponent(xcframeworkRel)
+let hasNativeXCFramework = FileManager.default.fileExists(atPath: xcframeworkURL.path)
+
+var coreBridgeDeps: [Target.Dependency] = []
+var targets: [Target] = []
+
+if hasNativeXCFramework {
+    coreBridgeDeps.append("NexusCoreC")
+    targets.append(.binaryTarget(name: "NexusCoreC", path: xcframeworkRel))
+}
+
+targets.append(contentsOf: [
+    .target(
+        name: "NexusCoreBridge",
+        dependencies: coreBridgeDeps,
+        path: "Sources/NexusCoreBridge"
+    ),
+    .target(
+        name: "NexusSharedUI",
+        dependencies: ["NexusCoreBridge"],
+        path: "Sources/NexusSharedUI"
+    ),
+    .executableTarget(
+        name: "NexusMenuBarApp",
+        dependencies: ["NexusCoreBridge", "NexusSharedUI"],
+        path: "Sources/NexusMenuBarApp"
+    ),
+    .testTarget(
+        name: "NexusCoreBridgeTests",
+        dependencies: ["NexusCoreBridge"],
+        path: "Tests/NexusCoreBridgeTests"
+    ),
+])
 
 let package = Package(
     name: "NexusApple",
@@ -12,25 +51,5 @@ let package = Package(
         .library(name: "NexusSharedUI", targets: ["NexusSharedUI"]),
         .executable(name: "NexusMenuBarApp", targets: ["NexusMenuBarApp"]),
     ],
-    targets: [
-        .target(
-            name: "NexusCoreBridge",
-            path: "Sources/NexusCoreBridge"
-        ),
-        .target(
-            name: "NexusSharedUI",
-            dependencies: ["NexusCoreBridge"],
-            path: "Sources/NexusSharedUI"
-        ),
-        .executableTarget(
-            name: "NexusMenuBarApp",
-            dependencies: ["NexusCoreBridge", "NexusSharedUI"],
-            path: "Sources/NexusMenuBarApp"
-        ),
-        .testTarget(
-            name: "NexusCoreBridgeTests",
-            dependencies: ["NexusCoreBridge"],
-            path: "Tests/NexusCoreBridgeTests"
-        ),
-    ]
+    targets: targets
 )

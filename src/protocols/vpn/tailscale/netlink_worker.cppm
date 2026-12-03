@@ -13,14 +13,14 @@ export namespace tailscale::wireguard_tun_detail {
         std::thread worker_;
         std::jthread wait_thread_;
         std::unique_ptr<packet::EndpointTunPort> port_;
-        std::uint64_t desired_gen_ = 0, completed_gen_ = 0, applied_version_ = 0;
+        std::uint64_t desired_gen_ = 0, completed_gen_ = 0, applied_version_ = 0, fd_gen_ = 0;
         Op desired_op_ = Op::none;
         packet::EndpointTunConfig desired_config_{};
         std::optional<packet::EndpointTunConfig> applied_config_;
         void (*notify_cb_)(void*) noexcept = nullptr;
         void* notify_ctx_ = nullptr;
         std::size_t notify_active_ = 0;
-        std::condition_variable notify_done_cv_;
+        std::condition_variable notify_done_cv_, done_cv_;
         bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false;
 
         auto wake_notify_locked(std::unique_lock<std::mutex>& lock) noexcept -> void {
@@ -62,7 +62,7 @@ export namespace tailscale::wireguard_tun_detail {
             { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
             stop_waiter(raw);
             std::unique_ptr<packet::EndpointTunPort> doomed;
-            { std::lock_guard io_lk(io_mutex_); doomed = std::move(port_); }
+            { std::lock_guard io_lk(io_mutex_); doomed = std::move(port_); ++fd_gen_; }
             if (doomed) doomed->close();
         }
         auto apply_port(packet::EndpointTunConfig const& cfg) -> bool {
@@ -74,12 +74,12 @@ export namespace tailscale::wireguard_tun_detail {
             }
             stop_waiter(raw);
             std::unique_ptr<packet::EndpointTunPort> existing;
-            { std::lock_guard io_lk(io_mutex_); existing = std::move(port_); }
+            { std::lock_guard io_lk(io_mutex_); existing = std::move(port_); ++fd_gen_; }
             if (existing) {
                 auto rec = existing->reconfigure(cfg);
                 if (rec) {
                     auto* p = existing.get();
-                    { std::lock_guard io_lk(io_mutex_); port_ = std::move(existing); }
+                    { std::lock_guard io_lk(io_mutex_); port_ = std::move(existing); ++fd_gen_; }
                     start_waiter_if_needed(p);
                     return true;
                 }
@@ -89,7 +89,7 @@ export namespace tailscale::wireguard_tun_detail {
             auto opened = packet::EndpointSystemTunDevice::open(cfg);
             if (!opened) return false;
             auto* p = opened->get();
-            { std::lock_guard io_lk(io_mutex_); port_ = std::move(*opened); }
+            { std::lock_guard io_lk(io_mutex_); port_ = std::move(*opened); ++fd_gen_; }
             start_waiter_if_needed(p);
             return true;
         }
@@ -103,17 +103,17 @@ export namespace tailscale::wireguard_tun_detail {
                     lock.unlock();
                     stop_port();
                     lock.lock();
-                    if (desired_op_ == Op::revoke && desired_gen_ == gen) { completed_gen_ = gen; busy_ = false; wake_notify_locked(lock); }
-                    if (ending && !need_revoke_) { busy_ = false; break; }
+                    if (desired_op_ == Op::revoke && desired_gen_ == gen) { completed_gen_ = gen; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock); }
+                    if (ending && !need_revoke_) { busy_ = false; done_cv_.notify_all(); break; }
                     continue;
                 }
-                if (failed_) { completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock); continue; }
+                if (failed_) { completed_gen_ = desired_gen_; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock); continue; }
                 if (desired_gen_ == completed_gen_) continue;
                 auto gen = desired_gen_; auto op = desired_op_;
                 packet::EndpointTunConfig cfg;
                 try { cfg = desired_config_; } catch (...) {
                     failed_ = true; applied_config_.reset(); ++applied_version_;
-                    completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock); continue;
+                    completed_gen_ = desired_gen_; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock); continue;
                 }
                 busy_ = true;
                 lock.unlock();
@@ -121,14 +121,14 @@ export namespace tailscale::wireguard_tun_detail {
                 lock.lock();
                 if (!ok) {
                     failed_ = true; applied_config_.reset(); ++applied_version_;
-                    completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock);
+                    completed_gen_ = desired_gen_; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock);
                 } else if (desired_gen_ == gen && !need_revoke_ && !shutdown_) {
                     try {
                         if (op == Op::apply) { applied_config_ = std::move(cfg); }
                         else applied_config_.reset();
                     } catch (...) { failed_ = true; applied_config_.reset(); }
                     ++applied_version_;
-                    completed_gen_ = gen; busy_ = false; wake_notify_locked(lock);
+                    completed_gen_ = gen; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock);
                 }
             }
         }
@@ -202,6 +202,15 @@ export namespace tailscale::wireguard_tun_detail {
         auto native_fd() const noexcept -> int {
             std::lock_guard io_lk(io_mutex_);
             return port_ ? port_->native_fd() : -1;
+        }
+        auto native_fd_with_gen() const noexcept -> std::pair<int, std::uint64_t> {
+            std::lock_guard io_lk(io_mutex_);
+            return {port_ ? port_->native_fd() : -1, fd_gen_};
+        }
+        auto flush_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> void {
+            if (!worker_.joinable()) return;
+            std::unique_lock lock(mutex_);
+            done_cv_.wait_for(lock, timeout, [&] { return shutdown_ || failed_ || (!busy_ && desired_gen_ == completed_gen_); });
         }
         auto device_name() const -> std::string {
             std::lock_guard io_lk(io_mutex_);

@@ -386,7 +386,8 @@ namespace provider::ws_detail {
 
     auto restore_custom_kdl_secrets(
         Workspace& ws, std::map<std::string, std::string> const& bundled_secrets,
-        std::string_view secrets_dir, std::vector<std::string>& restored_paths) -> std::expected<void, std::string> {
+        std::string_view secrets_dir, std::vector<std::string>& restored_paths,
+        bool dry_run) -> std::expected<void, std::string> {
         bool any_token = std::ranges::any_of(ws.outbounds, [](auto const& ob) {
             return ob.kind == "custom_kdl" && ob.custom_kdl.contains(kSyncSecretPrefix);
         });
@@ -455,10 +456,12 @@ namespace provider::ws_detail {
                 return std::unexpected("custom_kdl on '" + ob.id + "' retains unresolved sync-secret token");
             rewritten_kdl.emplace_back(i, std::move(*out_kdl));
         }
-        std::vector<SecretFileWrite> writes;
-        writes.reserve(decoded.size());
-        for (auto const& d : decoded) writes.push_back({d.key, d.raw, d.dest_path});
-        if (auto ok = write_secret_files_batch(abs_dest, writes); !ok) return std::unexpected(ok.error());
+        if (!dry_run) {
+            std::vector<SecretFileWrite> writes;
+            writes.reserve(decoded.size());
+            for (auto const& d : decoded) writes.push_back({d.key, d.raw, d.dest_path});
+            if (auto ok = write_secret_files_batch(abs_dest, writes); !ok) return std::unexpected(ok.error());
+        }
         for (auto& [idx, kdl] : rewritten_kdl) ws.outbounds[idx].custom_kdl = std::move(kdl);
         for (auto const& d : decoded) restored_paths.push_back(d.dest_path);
         return {};

@@ -143,19 +143,74 @@ namespace cli {
             return fallback;
         }
 
+        auto read_dns_name(std::span<std::uint8_t const> pkt, std::size_t& off, std::string* name_out = nullptr) -> bool {
+            std::size_t cur = off, end_off = 0;
+            bool jumped = false;
+            unsigned hops = 0;
+            if (name_out) name_out->clear();
+            while (cur < pkt.size()) {
+                std::uint8_t len = pkt[cur];
+                if (len == 0u) {
+                    if (!jumped) end_off = cur + 1u;
+                    off = end_off;
+                    return true;
+                }
+                if ((len & 0xc0u) == 0xc0u) {
+                    if (cur + 1u >= pkt.size() || ++hops > 16u) return false;
+                    std::size_t target = (std::size_t(len & 0x3fu) << 8u) | pkt[cur + 1u];
+                    if (target >= pkt.size()) return false;
+                    if (!jumped) { end_off = cur + 2u; jumped = true; }
+                    cur = target;
+                    continue;
+                }
+                if ((len & 0xc0u) != 0u || len > 63u || cur + 1u + len > pkt.size()) return false;
+                if (name_out) {
+                    if (name_out->size() + len + 1u > 255u) return false;
+                    if (!name_out->empty()) name_out->push_back('.');
+                    for (std::size_t i = 0; i < len; ++i)
+                        name_out->push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(pkt[cur + 1u + i]))));
+                }
+                cur += 1u + len;
+            }
+            return false;
+        }
+
         auto verify_probe_response(std::string_view kind, std::span<std::uint8_t const> req,
                                    std::span<std::uint8_t const> rx) -> std::optional<std::string> {
             if (kind == "ntp") {
-                if (rx.size() < 48u || (rx[0] & 0x07u) != 4u || rx[1] == 0u) return std::nullopt;
-                auto orig = rx.subspan(24u, 8u);
-                if (!std::ranges::equal(orig, req.subspan(40u, 8u))) return std::nullopt;
-                return std::format("stratum={} mode=4", unsigned(rx[1]));
+                if (rx.size() < 48u) return std::nullopt;
+                auto const li = (rx[0] >> 6u) & 0x03u;
+                auto const vn = (rx[0] >> 3u) & 0x07u;
+                auto const mode = rx[0] & 0x07u;
+                auto const stratum = rx[1];
+                if (li == 3u || (vn != 3u && vn != 4u) || mode != 4u || stratum == 0u || stratum > 15u)
+                    return std::nullopt;
+                if (!std::ranges::equal(rx.subspan(24u, 8u), req.subspan(40u, 8u))) return std::nullopt;
+                if (std::ranges::all_of(rx.subspan(32u, 4u), [](auto b) { return b == 0u; }) ||
+                    std::ranges::all_of(rx.subspan(40u, 4u), [](auto b) { return b == 0u; }))
+                    return std::nullopt;
+                return std::format("stratum={} mode=4", unsigned(stratum));
             }
             if (kind == "dns") {
                 if (rx.size() < 12u || rx[0] != req[0] || rx[1] != req[1]) return std::nullopt;
-                if ((rx[2] & 0x80u) == 0u || (rx[3] & 0x0fu) != 0u) return std::nullopt;
-                std::uint16_t ancount = static_cast<std::uint16_t>((rx[6] << 8) | rx[7]);
-                if (ancount == 0u) return std::nullopt;
+                if ((rx[2] & 0x80u) == 0u || (rx[2] & 0x02u) != 0u || (rx[3] & 0x0fu) != 0u) return std::nullopt;
+                std::uint16_t const qdcount = static_cast<std::uint16_t>((rx[4] << 8) | rx[5]);
+                std::uint16_t const ancount = static_cast<std::uint16_t>((rx[6] << 8) | rx[7]);
+                if (qdcount != 1u || ancount == 0u) return std::nullopt;
+                std::size_t off = 12u;
+                std::string qname;
+                if (!read_dns_name(rx, off, &qname) || qname != "example.com" || off + 4u > rx.size())
+                    return std::nullopt;
+                if (rx[off] != 0x00 || rx[off + 1] != 0x01 || rx[off + 2] != 0x00 || rx[off + 3] != 0x01)
+                    return std::nullopt;
+                off += 4u;
+                for (std::uint16_t i = 0; i < ancount; ++i) {
+                    if (!read_dns_name(rx, off) || off + 10u > rx.size()) return std::nullopt;
+                    std::uint16_t const rdlen = static_cast<std::uint16_t>((rx[off + 8u] << 8) | rx[off + 9u]);
+                    off += 10u;
+                    if (off + rdlen > rx.size()) return std::nullopt;
+                    off += rdlen;
+                }
                 return std::format("rc=0 answers={}", ancount);
             }
             if (kind == "stun") {
@@ -269,6 +324,7 @@ namespace cli {
                 platform::SocketPeer src{};
                 auto n = platform::socket_recvfrom_peer(udp.get(), rx, &src);
                 if (n <= 0 || src.family != send_peer.family || src.port != send_peer.port ||
+                    (send_peer.family == 6 && src.scope_id != send_peer.scope_id) ||
                     !std::ranges::equal(std::span(src.address).first(src.family == 6 ? 16 : 4),
                                         std::span(send_peer.address).first(send_peer.family == 6 ? 16 : 4)))
                     continue;

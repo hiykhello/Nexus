@@ -6,7 +6,7 @@ set -euo pipefail
 #   ./scripts/build-apple-xcframework.sh [--dry-run] [--out-dir <dir>]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT_DIR="$ROOT/target/apple"
+OUT_DIR="$ROOT/apple/Frameworks"
 DRY_RUN=0
 
 while [ "$#" -gt 0 ]; do

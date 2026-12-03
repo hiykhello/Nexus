@@ -479,6 +479,7 @@ namespace relay {
     namespace endpoints {
         auto make_openvpn_raw_l3(config::OpenVpnClientEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks)
             -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            if (cfg.l3.on_demand) return std::unexpected("OpenVPN system #true TUN does not support on-demand");
             auto secrets = ovpn_detail::load_openvpn_client_secrets(cfg);
             if (!secrets) return std::unexpected(secrets.error());
             auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));

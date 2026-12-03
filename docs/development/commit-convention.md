@@ -23,8 +23,8 @@ Nexus 仓库采用统一、克制、机器易检索的子系统前缀提交规�
 | --- | --- |
 | `tls` | 自研 TLS 1.3、uTLS 指纹、REALITY、ECH、kTLS、证书信任缓存与热重载（`src/net/tls/`、`src/base/crypto/`） |
 | `quic` | 自研 QUIC 传输、连接迁移、Hysteria 2 / TUIC / HTTP/3 / MASQUE 底层承载（`src/net/quic/`、`src/protocols/vpn/masque/`） |
-| `relay` | 代理转发运行时、各入出站协议实现、路由执行引擎、策略组探活与连接复用（`src/relay/`、`src/net/rules/`、`src/udp-runtime/`） |
-| `dns` | DNS 协议编解码、DoT/DoH/DoQ/DoH3、FakeIP、视图分流、乐观缓存与反向域名映射（`src/net/dns/`、`src/dns-shared/`） |
+| `relay` | 代理转发运行时、各入出站协议实现、路由执行引擎、策略组探活与连接复用（`src/relay/`、`src/net/rules/`、`src/net/udp-runtime/`） |
+| `dns` | DNS 协议编解码、DoT/DoH/DoQ/DoH3、FakeIP、视图分流、乐观缓存与反向域名映射（`src/net/dns/`、`src/net/dns-shared/`） |
 | `tun` | 用户态网络栈、Linux/Darwin/Windows TUN 适配、策略路由、`auto-redirect` 与 `systemd-resolved`（`src/net/tun/`） |
 | `config` | KDL 2.0 解析器、语法糖脱糖、多文件合并、热重载边界校验与 Workspace Schema（`src/app/config/`） |
 | `provider` | 本地/远程节点提供源同步、订阅格式导入转换（`convert-config`）与工作区同步（`src/app/provider/`、`src/app/tools/provider_*`、`src/app/tools/workspace_*`） |

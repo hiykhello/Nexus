@@ -149,7 +149,7 @@ namespace cli::tun_enabled {
             masque_tun::TunWatcher watcher;
             relay::TrafficRegistration traffic;
             LinkState<Client> link{client, scope, traffic};
-            std::vector<std::uint8_t> scratch(65536), pending_tun_rx;
+            std::vector<std::uint8_t> scratch(65536), pending_tun_rx, pending_tun_tx;
 
             struct Cleanup {
                 Impl& owner; Client& client; masque_tun::TunWatcher& watcher; std::unique_ptr<packet::EndpointTunPort>& tun;
@@ -181,45 +181,62 @@ namespace cli::tun_enabled {
                        ec == std::errc::interrupted;
             };
             std::pair<std::uint64_t, std::uint64_t> epoch{};
+            unsigned burst = 0;
             while (!stopped.load(std::memory_order_acquire) && client.ready() && !traffic.close_requested()) {
                 auto control = std::pair{client.address_epoch(), client.route_epoch()};
                 if (control != epoch) {
-                    epoch = control; link.mtu_report_size = 0; pending_tun_rx.clear();
+                    epoch = control; link.mtu_report_size = 0; pending_tun_rx.clear(); pending_tun_tx.clear();
                     client.discard_ip_datagrams(true);
                     auto merged = masque_tun::merge_static_addresses(client.assigned_addresses(), static_addresses);
-                    auto next = masque_tun::snapshot(options.interface_name, options.mtu, merged, client.advertised_routes(),
-                        routes, std::span(outer_hosts).first(outer_count), scope);
-                    if (!next || std::ranges::any_of(next->addresses, [&](auto const& a) {
-                            return std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) { return a.family == h.family && a.address == h.address; });
-                        })) {
-                        fail("CONNECT-IP TUN control snapshot is invalid or exceeds capacity"); break;
-                    }
-                    if (!tun_port && !next->addresses.empty()) {
-                        auto opened = packet::EndpointSystemTunDevice::open(next->config);
-                        if (!opened) { fail(opened.error()); break; }
-                        tun_port = std::move(*opened);
-                        { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
-                        watcher.start(context, *tun_port); link.snap = std::move(*next);
-                    } else if (tun_port && (!link.snap || next->config != link.snap->config)) {
+                    if (merged.empty()) {
                         watcher.stop();
-                        auto updated = tun_port->reconfigure(next->config);
-                        if (!updated) { fail(updated.error()); break; }
-                        { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
-                        watcher.start(context, *tun_port); link.snap = std::move(*next);
+                        if (tun_port) {
+                            bool ok = tun_port->healthy(); tun_port->close(); tun_port.reset();
+                            if (!ok) { fail("CONNECT-IP TUN removal could not be verified"); break; }
+                        }
+                        { std::lock_guard lk(mutex); live_device_name.clear(); }
+                        link.snap.reset();
+                    } else {
+                        auto next = masque_tun::snapshot(options.interface_name, options.mtu, merged, client.advertised_routes(),
+                            routes, std::span(outer_hosts).first(outer_count), scope);
+                        if (!next || std::ranges::any_of(next->addresses, [&](auto const& a) {
+                                return std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) { return a.family == h.family && a.address == h.address; });
+                            })) {
+                            fail("CONNECT-IP TUN control snapshot is invalid or exceeds capacity"); break;
+                        }
+                        if (!tun_port && !next->addresses.empty()) {
+                            auto opened = packet::EndpointSystemTunDevice::open(next->config);
+                            if (!opened) { fail(opened.error()); break; }
+                            tun_port = std::move(*opened);
+                            { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
+                            watcher.start(context, *tun_port); link.snap = std::move(*next);
+                        } else if (tun_port && (!link.snap || next->config != link.snap->config)) {
+                            watcher.stop();
+                            auto updated = tun_port->reconfigure(next->config);
+                            if (!updated) { fail(updated.error()); break; }
+                            { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
+                            watcher.start(context, *tun_port); link.snap = std::move(*next);
+                        }
                     }
                 }
                 if (!tun_port && Clock::now() >= deadline) break;
 
                 bool moved = false;
                 if (tun_port) {
-                    if (link.mtu_report_size && client.send(std::span(link.mtu_report).first(link.mtu_report_size))) link.mtu_report_size = 0;
-                    for (unsigned i = 0; i < 32; ++i) {
-                        auto rd = tun_port->read_packet(scratch);
-                        if (!rd) { if (is_again(rd.error())) break; fail("CONNECT-IP TUN read failed: " + rd.error().message()); co_return capy::results<>{}; }
-                        if (!*rd) break;
-                        auto pkt = std::span<std::uint8_t const>(scratch).first(**rd);
-                        if (link.permits(pkt, false) && client.send(pkt)) traffic.count(true, pkt.size());
-                        moved = true;
+                    if (link.mtu_report_size && client.send(std::span(link.mtu_report).first(link.mtu_report_size))) { link.mtu_report_size = 0; moved = true; }
+                    if (!pending_tun_tx.empty()) {
+                        if (client.send(pending_tun_tx)) { traffic.count(true, pending_tun_tx.size()); pending_tun_tx.clear(); moved = true; }
+                    }
+                    if (pending_tun_tx.empty()) {
+                        for (unsigned i = 0; i < 16; ++i) {
+                            auto rd = tun_port->read_packet(scratch);
+                            if (!rd) { if (is_again(rd.error())) break; fail("CONNECT-IP TUN read failed: " + rd.error().message()); co_return capy::results<>{}; }
+                            if (!*rd) break;
+                            auto pkt = std::span<std::uint8_t const>(scratch).first(**rd);
+                            if (!link.permits(pkt, false)) continue;
+                            if (client.send(pkt)) { traffic.count(true, pkt.size()); moved = true; }
+                            else { pending_tun_tx.assign(pkt.begin(), pkt.end()); moved = false; break; }
+                        }
                     }
                     if (!pending_tun_rx.empty()) {
                         auto wr = tun_port->write_packet(pending_tun_rx);
@@ -227,8 +244,9 @@ namespace cli::tun_enabled {
                         else if (!is_again(wr.error())) { fail("CONNECT-IP TUN write failed: " + wr.error().message()); co_return capy::results<>{}; }
                     }
                     if (pending_tun_rx.empty()) {
-                        for (unsigned i = 0; i < 32; ++i) {
+                        for (unsigned i = 0; i < 16; ++i) {
                             auto pkt = client.try_receive(); if (!pkt) break;
+                            moved = true;
                             if (link.permits(*pkt, true)) {
                                 auto wr = tun_port->write_packet(*pkt);
                                 if (wr) traffic.count(false, pkt->size());
@@ -240,14 +258,18 @@ namespace cli::tun_enabled {
                                     if (!err_pkt.empty()) { if (!client.send(err_pkt)) link.mtu_report_size = err_pkt.size(); link.next_mtu_report = Clock::now() + std::chrono::milliseconds(100); }
                                 }
                             }
-                            moved = true;
                         }
                     }
                 }
-                if (moved) continue;
+                if (moved && ++burst < 4) continue;
+                burst = 0;
+                if (moved) {
+                    (void)co_await corosio::delay(std::chrono::milliseconds(0));
+                    continue;
+                }
                 client.rx_event().clear(); watcher.wake->ev.clear();
                 if (watcher.wake->pending.exchange(false, std::memory_order_acq_rel) || std::pair{client.address_epoch(), client.route_epoch()} != epoch) continue;
-                auto next_dl = !tun_port ? deadline : (!pending_tun_rx.empty() ? Clock::now() + std::chrono::milliseconds(5) : Clock::now() + std::chrono::milliseconds(250));
+                auto next_dl = !tun_port ? deadline : ((!pending_tun_rx.empty() || !pending_tun_tx.empty()) ? Clock::now() + std::chrono::milliseconds(5) : Clock::now() + std::chrono::milliseconds(250));
                 co_await masque_tun::await_bridge_events(client.rx_event(), tun_port ? &watcher : nullptr, next_dl);
                 if (stopped.load(std::memory_order_acquire)) break;
             }
@@ -462,20 +484,10 @@ namespace cli::tun_enabled {
         return impl_->options.interface_name;
     }
     auto MasqueTunHost::healthy() const noexcept -> bool { return !impl_->failed.load(std::memory_order_acquire); }
-    auto MasqueTunHost::device_name() const -> std::string {
-        std::lock_guard lk(impl_->mutex);
-        return impl_->live_device_name;
-    }
-    auto MasqueTunHost::failure() const -> std::optional<std::string> {
-        std::lock_guard lk(impl_->mutex);
-        return impl_->error;
-    }
+    auto MasqueTunHost::device_name() const -> std::string { std::lock_guard lk(impl_->mutex); return impl_->live_device_name; }
+    auto MasqueTunHost::failure() const -> std::optional<std::string> { std::lock_guard lk(impl_->mutex); return impl_->error; }
     auto MasqueTunHost::stop() noexcept -> void {
-        {
-            std::lock_guard lk(impl_->mutex);
-            impl_->stopped.store(true, std::memory_order_release);
-            if (impl_->active_context) impl_->active_context->stop();
-        }
+        { std::lock_guard lk(impl_->mutex); impl_->stopped.store(true, std::memory_order_release); if (impl_->active_context) impl_->active_context->stop(); }
         impl_->stop_cv.notify_all();
         if (impl_->worker.joinable()) impl_->worker.join();
         if (impl_->routing) { impl_->routing->stop(); impl_->routing.reset(); }

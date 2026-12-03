@@ -5,8 +5,9 @@ module;
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <sddl.h>
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #if defined(_MSC_VER)
 #pragma comment(lib, "advapi32.lib")
 #endif
@@ -21,16 +22,76 @@ namespace platform {
                 L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &out_sd, nullptr) != 0;
         }
 
-        struct LocalFreeGuard {
-            HLOCAL ptr = nullptr;
-            ~LocalFreeGuard() { if (ptr) ::LocalFree(ptr); }
+        struct LocalFreeGuard { HLOCAL ptr = nullptr; ~LocalFreeGuard() { if (ptr) ::LocalFree(ptr); } };
+        struct WinHandleGuard {
+            HANDLE h = INVALID_HANDLE_VALUE;
+            ~WinHandleGuard() { if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h); }
+            auto reset() noexcept -> void { if (h != INVALID_HANDLE_VALUE && h != nullptr) { ::CloseHandle(h); h = INVALID_HANDLE_VALUE; } }
         };
 
-        auto set_owner_only_acl(std::filesystem::path const& target) noexcept -> bool {
+        auto has_reparse_ancestor(std::filesystem::path const& dir) noexcept -> bool {
+            std::filesystem::path acc;
+            for (auto const& part : dir) {
+                acc /= part;
+                if (acc.empty()) continue;
+                auto const& s = acc.native();
+                if (s.size() == 2 && s[1] == L':') continue;
+                if (s == L"\\" || s == L"/" || s == L"\\\\" || s == L"\\\\?\\" || s == L"\\\\.\\") continue;
+                DWORD const attrs = ::GetFileAttributesW(acc.c_str());
+                if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return true;
+            }
+            return false;
+        }
+
+        auto final_dir_path(HANDLE dir_h, std::filesystem::path& out) -> bool {
+            DWORD len = ::GetFinalPathNameByHandleW(dir_h, nullptr, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+            if (len == 0 || len > 32768) return false;
+            std::wstring buf(len, L'\0');
+            DWORD got = ::GetFinalPathNameByHandleW(dir_h, buf.data(), len, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+            if (got == 0 || got >= len) return false;
+            buf.resize(got);
+            out = std::filesystem::path(std::move(buf));
+            return true;
+        }
+
+        auto apply_owner_dacl_handle(HANDLE h) noexcept -> bool {
             PSECURITY_DESCRIPTOR sd = nullptr;
             if (!windows_owner_only_sd(sd)) return false;
             LocalFreeGuard guard{sd};
-            return ::SetFileSecurityW(target.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd) != 0;
+            BOOL present = FALSE, defaulted = FALSE;
+            PACL dacl = nullptr;
+            if (!::GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) || !present || !dacl) return false;
+            return ::SetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                     nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
+        }
+
+        auto copy_existing_dacl_to_handle(std::filesystem::path const& dst_path, HANDLE dst_tmp_h) -> std::expected<void, std::string> {
+            WinHandleGuard dst_h{::CreateFileW(dst_path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+            if (dst_h.h == INVALID_HANDLE_VALUE) {
+                if (::GetLastError() == ERROR_FILE_NOT_FOUND) return {};
+                return std::unexpected("cannot inspect destination permissions: " + dst_path.string());
+            }
+            BY_HANDLE_FILE_INFORMATION dinfo{};
+            if (!::GetFileInformationByHandle(dst_h.h, &dinfo) ||
+                (dinfo.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+                return std::unexpected("unsafe destination file: " + dst_path.string());
+            PACL existing_dacl = nullptr;
+            PSECURITY_DESCRIPTOR raw_sd = nullptr;
+            if (::GetSecurityInfo(dst_h.h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                  nullptr, nullptr, &existing_dacl, nullptr, &raw_sd) != ERROR_SUCCESS || !raw_sd)
+                return std::unexpected("cannot read destination ACL: " + dst_path.string());
+            LocalFreeGuard sd_guard{raw_sd};
+            SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+            DWORD rev = 0;
+            SECURITY_INFORMATION si = DACL_SECURITY_INFORMATION;
+            if (::GetSecurityDescriptorControl(raw_sd, &ctrl, &rev)) {
+                si |= (ctrl & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION;
+            }
+            if (::SetSecurityInfo(dst_tmp_h, SE_FILE_OBJECT, si, nullptr, nullptr, existing_dacl, nullptr) != ERROR_SUCCESS)
+                return std::unexpected("cannot preserve destination ACL: " + dst_path.string());
+            return {};
         }
 
         auto windows_ticks_to_unix(std::uint64_t ticks) noexcept -> std::pair<std::int64_t, std::int64_t> {
@@ -45,8 +106,7 @@ namespace platform {
     auto is_absolute_path(std::string_view path) noexcept -> bool {
         if (path.empty() || path.find('\0') != std::string_view::npos) return false;
         auto is_alpha = [](char c) noexcept { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
-        if (path.size() >= 3 && is_alpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
-            return true;
+        if (path.size() >= 3 && is_alpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) return true;
         if (path.starts_with("\\\\?\\") || path.starts_with("\\\\.\\")) return true;
         return path.size() >= 5 && path[0] == '\\' && path[1] == '\\' && path[2] != '\\';
     }
@@ -57,12 +117,11 @@ namespace platform {
         std::string path_str;
         try { path_str.assign(path); } catch (...) { return out; }
         DWORD const flags = FILE_ATTRIBUTE_NORMAL | (follow_links ? 0u : FILE_FLAG_OPEN_REPARSE_POINT);
-        HANDLE h = ::CreateFileA(path_str.c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return out;
-        struct HandleGuard { HANDLE h; ~HandleGuard() { ::CloseHandle(h); } } g{h};
+        WinHandleGuard g{::CreateFileA(path_str.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr)};
+        if (g.h == INVALID_HANDLE_VALUE) return out;
         BY_HANDLE_FILE_INFORMATION info{};
-        if (!::GetFileInformationByHandle(h, &info)) return out;
+        if (!::GetFileInformationByHandle(g.h, &info)) return out;
         out.exists = true;
         if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return out;
         if (!follow_links && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return out;
@@ -72,16 +131,14 @@ namespace platform {
         auto const mt = windows_ticks_to_unix(u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
         auto ct = mt;
         FILE_BASIC_INFO basic{};
-        if (::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)) && basic.ChangeTime.QuadPart > 0)
+        if (::GetFileInformationByHandleEx(g.h, FileBasicInfo, &basic, sizeof(basic)) && basic.ChangeTime.QuadPart > 0)
             ct = windows_ticks_to_unix(static_cast<std::uint64_t>(basic.ChangeTime.QuadPart));
         out.is_regular = true;
         out.dev = static_cast<std::uint64_t>(info.dwVolumeSerialNumber);
         out.ino = u64(info.nFileIndexHigh, info.nFileIndexLow);
         out.size = u64(info.nFileSizeHigh, info.nFileSizeLow);
-        out.mtime_sec = mt.first;
-        out.mtime_nsec = mt.second;
-        out.ctime_sec = ct.first;
-        out.ctime_nsec = ct.second;
+        out.mtime_sec = mt.first; out.mtime_nsec = mt.second;
+        out.ctime_sec = ct.first; out.ctime_nsec = ct.second;
         return out;
     }
 
@@ -92,15 +149,9 @@ namespace platform {
         try {
             auto name = L"Local\\nexus-stop-" + std::to_wstring(::GetCurrentProcessId());
             handle_ = ::CreateEventW(nullptr, TRUE, FALSE, name.c_str());
-        } catch (...) {
-            handle_ = nullptr;
-        }
+        } catch (...) { handle_ = nullptr; }
     }
-
-    ProcessStopEvent::~ProcessStopEvent() {
-        if (handle_) ::CloseHandle(static_cast<HANDLE>(handle_));
-    }
-
+    ProcessStopEvent::~ProcessStopEvent() { if (handle_) ::CloseHandle(static_cast<HANDLE>(handle_)); }
     auto ProcessStopEvent::signaled() const noexcept -> bool {
         return handle_ && ::WaitForSingleObject(static_cast<HANDLE>(handle_), 0) == WAIT_OBJECT_0;
     }
@@ -109,11 +160,16 @@ namespace platform {
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         if (ec) return std::unexpected("cannot create directory: " + ec.message());
-        DWORD const attrs = ::GetFileAttributesW(dir.c_str());
-        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        if (has_reparse_ancestor(dir)) return std::unexpected("unsafe directory path: " + dir.string());
+        WinHandleGuard dir_h{::CreateFileW(dir.c_str(), FILE_READ_ATTRIBUTES | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (dir_h.h == INVALID_HANDLE_VALUE || !::GetFileInformationByHandle(dir_h.h, &info) ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             return std::unexpected("unsafe directory path: " + dir.string());
-        if (!set_owner_only_acl(dir))
+        if (!apply_owner_dacl_handle(dir_h.h))
             return std::unexpected("cannot set private ACL on directory: " + dir.string());
         return {};
     }
@@ -129,10 +185,18 @@ namespace platform {
             if (ec) return std::unexpected("cannot create output directory: " + ec.message());
             parent = std::filesystem::weakly_canonical(parent, ec);
             if (ec) return std::unexpected("cannot canonicalize output directory: " + ec.message());
+        } else if (has_reparse_ancestor(parent)) {
+            return std::unexpected("unsafe parent directory: " + parent.string());
         }
-        DWORD const pattrs = ::GetFileAttributesW(parent.c_str());
-        if (pattrs == INVALID_FILE_ATTRIBUTES || (pattrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-            (pattrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        WinHandleGuard dir_h{::CreateFileW(parent.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+        BY_HANDLE_FILE_INFORMATION pinfo{};
+        std::filesystem::path pinned_parent;
+        if (dir_h.h == INVALID_HANDLE_VALUE || !::GetFileInformationByHandle(dir_h.h, &pinfo) ||
+            (pinfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (pinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            !final_dir_path(dir_h.h, pinned_parent))
             return std::unexpected("unsafe parent directory: " + parent.string());
         auto const base = path.filename().string();
         if (base.empty() || base == "." || base == "..") return std::unexpected("invalid file path: " + path.string());
@@ -144,40 +208,45 @@ namespace platform {
         if (set_windows_owner_perms) {
             if (!windows_owner_only_sd(sd)) return std::unexpected("cannot allocate Windows owner security descriptor");
             sd_guard.ptr = sd;
-            sa.nLength = sizeof(sa);
-            sa.lpSecurityDescriptor = sd;
-            sa.bInheritHandle = FALSE;
+            sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = sd; sa.bInheritHandle = FALSE;
             psa = &sa;
         }
-        auto const tmp = parent / std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
-        HANDLE h = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, psa, CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return std::unexpected("cannot create temporary file: " + path.string());
-        auto cleanup_tmp = [&]() noexcept {
-            if (h != INVALID_HANDLE_VALUE) { ::CloseHandle(h); h = INVALID_HANDLE_VALUE; }
-            ::DeleteFileW(tmp.c_str());
-        };
+        auto const tmp = pinned_parent / std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
+        auto const dst = pinned_parent / path.filename();
+        WinHandleGuard h{::CreateFileW(tmp.c_str(), GENERIC_WRITE | WRITE_DAC, 0, psa, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+        if (h.h == INVALID_HANDLE_VALUE) return std::unexpected("cannot create temporary file: " + path.string());
+        auto cleanup_tmp = [&]() noexcept { h.reset(); ::DeleteFileW(tmp.c_str()); };
+        BY_HANDLE_FILE_INFORMATION tinfo{};
+        if (!::GetFileInformationByHandle(h.h, &tinfo) || (tinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            cleanup_tmp();
+            return std::unexpected("unsafe temporary file: " + path.string());
+        }
         for (std::size_t off = 0; off < data.size();) {
             DWORD const chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - off, 1u << 20));
             DWORD written = 0;
-            if (!::WriteFile(h, data.data() + off, chunk, &written, nullptr) || written == 0) {
+            if (!::WriteFile(h.h, data.data() + off, chunk, &written, nullptr) || written == 0) {
                 cleanup_tmp();
                 return std::unexpected("failed writing file: " + path.string());
             }
             off += static_cast<std::size_t>(written);
         }
-        if (!::FlushFileBuffers(h)) {
+        if (!::FlushFileBuffers(h.h)) {
             cleanup_tmp();
             return std::unexpected("failed flushing file: " + path.string());
         }
-        ::CloseHandle(h);
-        h = INVALID_HANDLE_VALUE;
-        if (set_windows_owner_perms && !set_owner_only_acl(tmp)) {
+        if (set_windows_owner_perms) {
+            if (!apply_owner_dacl_handle(h.h)) {
+                cleanup_tmp();
+                return std::unexpected("cannot apply private ACL to file: " + path.string());
+            }
+        } else if (auto preserved = copy_existing_dacl_to_handle(dst, h.h); !preserved) {
             cleanup_tmp();
-            return std::unexpected("cannot apply private ACL to file: " + path.string());
+            return std::unexpected(preserved.error());
         }
-        if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            cleanup_tmp();
+        h.reset();
+        if (!::MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            ::DeleteFileW(tmp.c_str());
             return std::unexpected("failed replacing file: " + path.string());
         }
         return {};
@@ -185,30 +254,23 @@ namespace platform {
 
     auto sync_native_handle(std::uintptr_t handle) noexcept -> int {
         HANDLE h = reinterpret_cast<HANDLE>(handle);
-        if (!h || h == INVALID_HANDLE_VALUE) {
-            ::SetLastError(ERROR_INVALID_HANDLE);
-            return -1;
-        }
+        if (!h || h == INVALID_HANDLE_VALUE) { ::SetLastError(ERROR_INVALID_HANDLE); return -1; }
         if (::FlushFileBuffers(h)) return 0;
         DWORD const err = ::GetLastError();
         BY_HANDLE_FILE_INFORMATION info{};
-        bool const is_dir = ::GetFileInformationByHandle(h, &info) != 0 &&
-            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        bool const is_dir = ::GetFileInformationByHandle(h, &info) != 0 && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (classify_windows_flush_result(false, is_dir, static_cast<std::uint32_t>(err))) return 0;
         ::SetLastError(err);
         return -1;
     }
 
-    auto atomic_replace_path(std::filesystem::path const& source,
-        std::filesystem::path const& destination) -> std::error_code {
+    auto atomic_replace_path(std::filesystem::path const& source, std::filesystem::path const& destination) -> std::error_code {
         if (source.empty() || destination.empty()) return std::make_error_code(std::errc::invalid_argument);
-        if (::MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            return {};
+        if (::MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return {};
         return {static_cast<int>(::GetLastError()), std::system_category()};
     }
 
-    auto is_reparse_or_symlink(std::filesystem::path const& path) noexcept
-        -> std::expected<bool, std::error_code> {
+    auto is_reparse_or_symlink(std::filesystem::path const& path) noexcept -> std::expected<bool, std::error_code> {
         if (path.empty()) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         DWORD attrs = ::GetFileAttributesW(path.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES) {

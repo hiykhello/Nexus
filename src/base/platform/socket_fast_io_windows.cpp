@@ -26,6 +26,7 @@ namespace platform {
                 sockaddr_in6 a{};
                 a.sin6_family = AF_INET6;
                 a.sin6_port = host_to_net16(peer.port);
+                a.sin6_scope_id = peer.scope_id;
                 std::memcpy(&a.sin6_addr, peer.address.data(), 16);
                 std::memcpy(&out, &a, sizeof(a));
                 return static_cast<int>(sizeof(a));
@@ -194,8 +195,10 @@ namespace platform {
             close_unadopted_socket(handle);
             return std::unexpected(ec);
         }
-        auto peer = decode_sockaddr_peer(&bound,
-            blen > 0 ? std::min<std::size_t>(static_cast<std::size_t>(blen), sizeof(bound)) : 0u);
+        auto const bound_len = blen > 0 ? std::min<std::size_t>(static_cast<std::size_t>(blen), sizeof(bound)) : 0u;
+        auto peer = local.family == 6 && local.scope_id != 0
+            ? decode_sockaddr_peer_scoped(&bound, bound_len)
+            : decode_sockaddr_peer(&bound, bound_len);
         if (!peer) {
             close_unadopted_socket(handle);
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));

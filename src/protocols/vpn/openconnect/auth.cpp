@@ -342,8 +342,16 @@ namespace openconnect {
             auto key = trim(line.substr(0, colon));
             auto val = trim(line.substr(colon + 1));
             if (eq_icase(key, "X-CSTP-Address")) res.ipv4_address = std::string(val);
+            else if (eq_icase(key, "X-CSTP-Netmask")) res.ipv4_netmask = std::string(val);
             else if (eq_icase(key, "X-CSTP-Address-IP6")) {
-                if (auto slash = val.find('/'); slash != std::string_view::npos) val = val.substr(0, slash);
+                if (auto slash = val.find('/'); slash != std::string_view::npos) {
+                    unsigned p = 128;
+                    auto pstr = val.substr(slash + 1);
+                    auto [pend, ec] = std::from_chars(pstr.data(), pstr.data() + pstr.size(), p);
+                    if (ec == std::errc{} && pend == pstr.data() + pstr.size() && p <= 128)
+                        res.ipv6_prefix = static_cast<std::uint8_t>(p);
+                    val = val.substr(0, slash);
+                }
                 res.ipv6_address = std::string(val);
             } else if (eq_icase(key, "X-DTLS-Session-ID")) res.dtls_session_id = std::string(val);
             else if (eq_icase(key, "X-DTLS-App-ID")) res.dtls_app_id = std::string(val);

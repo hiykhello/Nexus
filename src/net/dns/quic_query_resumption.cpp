@@ -66,10 +66,11 @@ namespace dns::doq_detail {
             std::chrono::milliseconds connect_timeout;
             QuicDnsDatagramFactory datagram;
             bool early_data;
+            std::optional<platform::IpAddress> server_ip;
 
             Profile(tls::ClientProfile identity, platform::SocketBinding socket, std::chrono::milliseconds timeout,
                 std::array<std::uint8_t, 16> generation, bool early, QuicDnsDatagramFactory route)
-                : generation_(generation), tls(std::move(identity)), binding(std::move(socket)), connect_timeout(timeout), datagram(std::move(route)), early_data(early) {}
+                : generation_(generation), tls(std::move(identity)), binding(std::move(socket)), connect_timeout(timeout), datagram(std::move(route)), early_data(early), server_ip(platform::parse_ip_address(tls.server_name)) {}
             Profile(Profile const&) = delete;
             auto operator=(Profile const&) -> Profile& = delete;
 
@@ -111,9 +112,8 @@ namespace dns::doq_detail {
             auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             auto const& server = profile.tls.server_name;
-            auto ip = platform::parse_ip_address(server);
-            auto kind = ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns;
-            auto name = ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
+            auto kind = profile.server_ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns;
+            auto name = profile.server_ip ? profile.server_ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
             auto setup = quic::ClientResumptionSetup<Cache>::create(std::move(hello.hello), hello.initial_groups(),
                 profile.anchors(), kind, name, now, "doq", *tickets, profile.scope(peer), profile.early_data && replayable);
             if (!setup) return false;

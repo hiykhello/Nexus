@@ -113,7 +113,9 @@ int main() {
         if (!verify(chain,auto_many,t::PeerNameKind::dns,dns("server.example"),valid_time)) return 20;
         auto s1=t::load_shared_system_trust_bundle();
         auto s2=t::load_shared_system_trust_bundle();
-        if (!s1 || !s2 || s1->get()!=s2->get() || (*s1)->certificates.size()!=auto_system->size()) return 23;
+        if (!s1 || !s2 || s1->get()!=s2->get()) return 23;
+        if ((*s1)->certificates.empty() ? ((*s1)->views.size()!=1 || !(*s1)->valid_limits)
+                                        : ((*s1)->certificates.size()!=auto_system->size())) return 23;
         if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt") && !std::getenv("SSL_CERT_FILE")) {
             auto explicit_sys=t::load_shared_trust_bundle("/etc/ssl/certs/ca-certificates.crt");
             if (!explicit_sys || explicit_sys->get()!=s1->get()) return 24;

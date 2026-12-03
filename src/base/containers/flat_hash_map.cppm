@@ -145,36 +145,48 @@ export namespace containers {
         }
 
         auto rehash_to(std::size_t new_cap) -> void {
+            constexpr bool kNothrowMove = std::is_nothrow_copy_constructible_v<Key> &&
+                std::is_nothrow_move_constructible_v<Value> && noexcept(hash_key(std::declval<Key const&>()));
+            constexpr bool kCopyFallback = !kNothrowMove && std::is_copy_constructible_v<Value>;
+            std::vector<std::pair<std::size_t, std::size_t>> moved_pairs;
+            if constexpr (!kNothrowMove && !kCopyFallback) moved_pairs.reserve(size_);
             auto [new_ctrl, new_slots] = allocate_raw(new_cap);
             std::size_t moved = 0;
             try {
                 for (std::size_t i = 0; i < capacity_; i += kGroupWidth) {
                     for (auto m = SwissGroup(ctrl_ + i).match_full(); m; m.clear_lowest()) {
-                        auto& kv = slot_at(i + m.lowest_bit());
+                        auto const old_idx = i + m.lowest_bit();
+                        auto& kv = slot_at(old_idx);
                         auto const h = hash_key(kv.first);
                         auto const pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
-                        std::construct_at(new_slots + pos, std::piecewise_construct,
-                            std::forward_as_tuple(kv.first),
-                            std::forward_as_tuple(std::move_if_noexcept(kv.second)));
+                        if constexpr (kNothrowMove || !kCopyFallback) {
+                            std::construct_at(new_slots + pos, std::piecewise_construct,
+                                std::forward_as_tuple(kv.first), std::forward_as_tuple(std::move(kv.second)));
+                        } else {
+                            std::construct_at(new_slots + pos, std::piecewise_construct,
+                                std::forward_as_tuple(kv.first), std::forward_as_tuple(kv.second));
+                        }
+                        if constexpr (!kNothrowMove && !kCopyFallback) moved_pairs.emplace_back(old_idx, pos);
                         set_ctrl_buf(new_ctrl, new_cap, pos, h2(h));
                         ++moved;
                     }
                 }
             } catch (...) {
-                if constexpr (!std::is_trivially_destructible_v<value_type>) {
+                if constexpr (!kNothrowMove && !kCopyFallback) {
+                    for (auto it = moved_pairs.rbegin(); it != moved_pairs.rend(); ++it) {
+                        if constexpr (std::is_nothrow_move_assignable_v<Value>)
+                            slot_at(it->first).second = std::move(std::launder(new_slots + it->second)->second);
+                        std::destroy_at(std::launder(new_slots + it->second));
+                    }
+                } else if constexpr (!std::is_trivially_destructible_v<value_type>) {
                     for (std::size_t i = 0; i < new_cap && moved > 0; i += kGroupWidth)
-                        for (auto m = SwissGroup(new_ctrl + i).match_full(); m; m.clear_lowest()) {
+                        for (auto m = SwissGroup(new_ctrl + i).match_full(); m; m.clear_lowest(), --moved)
                             std::destroy_at(std::launder(new_slots + i + m.lowest_bit()));
-                            --moved;
-                        }
                 }
-                deallocate_raw(new_ctrl);
-                throw;
+                deallocate_raw(new_ctrl); throw;
             }
-            destroy_all_slots();
-            deallocate_raw(ctrl_);
-            ctrl_ = new_ctrl; slots_ = new_slots; capacity_ = new_cap;
-            growth_left_ = max_load(new_cap) - size_;
+            destroy_all_slots(); deallocate_raw(ctrl_);
+            ctrl_ = new_ctrl; slots_ = new_slots; capacity_ = new_cap; growth_left_ = max_load(new_cap) - size_;
         }
 
         auto prepare_rehash_for_insert() -> void {
@@ -370,16 +382,21 @@ export namespace containers {
             return *this;
         }
         FlatHashMap(FlatHashMap&& o) noexcept(std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<Eq>)
-            : ctrl_(std::exchange(o.ctrl_, nullptr)), slots_(std::exchange(o.slots_, nullptr)),
-              capacity_(std::exchange(o.capacity_, 0)), size_(std::exchange(o.size_, 0)),
-              growth_left_(std::exchange(o.growth_left_, 0)), hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {}
+            : hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {
+            ctrl_ = std::exchange(o.ctrl_, nullptr); slots_ = std::exchange(o.slots_, nullptr);
+            capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0); growth_left_ = std::exchange(o.growth_left_, 0);
+        }
         auto operator=(FlatHashMap&& o) noexcept(std::is_nothrow_move_assignable_v<Hash> && std::is_nothrow_move_assignable_v<Eq>) -> FlatHashMap& {
             if (this != &o) {
-                hash_ = std::move(o.hash_); eq_ = std::move(o.eq_);
                 destroy_and_deallocate();
+                if constexpr (std::is_nothrow_move_assignable_v<Hash> && std::is_nothrow_move_assignable_v<Eq>) {
+                    hash_ = std::move(o.hash_); eq_ = std::move(o.eq_);
+                } else {
+                    try { hash_ = std::move(o.hash_); eq_ = std::move(o.eq_); }
+                    catch (...) { o.destroy_and_deallocate(); throw; }
+                }
                 ctrl_ = std::exchange(o.ctrl_, nullptr); slots_ = std::exchange(o.slots_, nullptr);
-                capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0);
-                growth_left_ = std::exchange(o.growth_left_, 0);
+                capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0); growth_left_ = std::exchange(o.growth_left_, 0);
             }
             return *this;
         }
@@ -387,8 +404,14 @@ export namespace containers {
 
         auto swap(FlatHashMap& o) noexcept(std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<Eq>) -> void {
             using std::swap;
+            if constexpr (std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<Eq>) {
+                swap(hash_, o.hash_); swap(eq_, o.eq_);
+            } else {
+                try { swap(hash_, o.hash_); swap(eq_, o.eq_); }
+                catch (...) { destroy_and_deallocate(); o.destroy_and_deallocate(); throw; }
+            }
             swap(ctrl_, o.ctrl_); swap(slots_, o.slots_); swap(capacity_, o.capacity_);
-            swap(size_, o.size_); swap(growth_left_, o.growth_left_); swap(hash_, o.hash_); swap(eq_, o.eq_);
+            swap(size_, o.size_); swap(growth_left_, o.growth_left_);
         }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
@@ -434,51 +457,29 @@ export namespace containers {
         template<class K> requires kTransparent<K>
         [[nodiscard]] auto count(K const& k) const -> std::size_t { return contains(k) ? 1 : 0; }
 
-        template<class... Args>
-        auto try_emplace(Key const& key, Args&&... args) -> std::pair<iterator, bool> { return try_emplace_impl(key, std::forward<Args>(args)...); }
-        template<class... Args>
-        auto try_emplace(Key&& key, Args&&... args) -> std::pair<iterator, bool> { return try_emplace_impl(std::move(key), std::forward<Args>(args)...); }
+        template<class... Args> auto try_emplace(Key const& key, Args&&... args) -> std::pair<iterator, bool> { return try_emplace_impl(key, std::forward<Args>(args)...); }
+        template<class... Args> auto try_emplace(Key&& key, Args&&... args) -> std::pair<iterator, bool> { return try_emplace_impl(std::move(key), std::forward<Args>(args)...); }
         template<class K, class... Args> requires (kTransparent<K> && std::constructible_from<Key, K&&>)
         auto try_emplace(K&& key, Args&&... args) -> std::pair<iterator, bool> { return try_emplace_impl(std::forward<K>(key), std::forward<Args>(args)...); }
-
-        template<class... Args>
-        auto emplace(Args&&... args) -> std::pair<iterator, bool> {
-            if constexpr (sizeof...(Args) == 2) {
-                return emplace_two(std::forward<Args>(args)...);
-            } else {
-                std::pair<Key, Value> kv(std::forward<Args>(args)...);
-                return try_emplace_impl(std::move(kv.first), std::move(kv.second));
-            }
+        template<class... Args> auto emplace(Args&&... args) -> std::pair<iterator, bool> {
+            if constexpr (sizeof...(Args) == 2) return emplace_two(std::forward<Args>(args)...);
+            std::pair<Key, Value> kv(std::forward<Args>(args)...);
+            return try_emplace_impl(std::move(kv.first), std::move(kv.second));
         }
-
         auto insert(value_type const& kv) -> std::pair<iterator, bool> { return try_emplace_impl(kv.first, kv.second); }
         auto insert(value_type&& kv) -> std::pair<iterator, bool> { return try_emplace_impl(kv.first, std::move(kv.second)); }
         template<class P> requires (!std::same_as<std::remove_cvref_t<P>, value_type> && std::constructible_from<std::pair<Key, Value>, P&&>)
-        auto insert(P&& kv) -> std::pair<iterator, bool> {
-            std::pair<Key, Value> owned(std::forward<P>(kv));
-            return try_emplace_impl(std::move(owned.first), std::move(owned.second));
-        }
-
-        template<class M>
-        auto insert_or_assign(Key const& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(key, std::forward<M>(obj)); }
-        template<class M>
-        auto insert_or_assign(Key&& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(std::move(key), std::forward<M>(obj)); }
+        auto insert(P&& kv) -> std::pair<iterator, bool> { std::pair<Key, Value> owned(std::forward<P>(kv)); return try_emplace_impl(std::move(owned.first), std::move(owned.second)); }
+        template<class M> auto insert_or_assign(Key const& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(key, std::forward<M>(obj)); }
+        template<class M> auto insert_or_assign(Key&& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(std::move(key), std::forward<M>(obj)); }
         template<class K, class M> requires (kTransparent<K> && std::constructible_from<Key, K&&>)
         auto insert_or_assign(K&& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(std::forward<K>(key), std::forward<M>(obj)); }
-
         auto operator[](Key const& key) -> Value& { return try_emplace_impl(key).first->second; }
         auto operator[](Key&& key) -> Value& { return try_emplace_impl(std::move(key)).first->second; }
-
-        auto erase(const_iterator it) noexcept -> iterator {
-            if (it.idx_ >= capacity_) return end();
-            erase_at_pos(it.idx_);
-            return {ctrl_, slots_, it.idx_ + 1, capacity_, true};
-        }
+        auto erase(const_iterator it) noexcept -> iterator { if (it.idx_ >= capacity_) return end(); erase_at_pos(it.idx_); return {ctrl_, slots_, it.idx_ + 1, capacity_, true}; }
         auto erase(iterator it) noexcept -> iterator { return erase(const_iterator(it)); }
         auto erase(Key const& k) -> std::size_t { return erase_key_impl(k); }
-        template<class K> requires kTransparent<K>
-        auto erase(K const& k) -> std::size_t { return erase_key_impl(k); }
-
+        template<class K> requires kTransparent<K> auto erase(K const& k) -> std::size_t { return erase_key_impl(k); }
         [[nodiscard]] friend auto operator==(FlatHashMap const& a, FlatHashMap const& b) -> bool {
             if (a.size_ != b.size_) return false;
             auto matches = [](FlatHashMap const& lhs, FlatHashMap const& rhs) {
@@ -491,7 +492,5 @@ export namespace containers {
             return matches(a, b) && (std::is_empty_v<Eq> || matches(b, a));
         }
     };
-
-    template<class Value>
-    using FlatStringMap = FlatHashMap<std::string, Value, FlatStringHash, std::equal_to<>>;
+    template<class Value> using FlatStringMap = FlatHashMap<std::string, Value, FlatStringHash, std::equal_to<>>;
 }
