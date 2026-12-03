@@ -57,12 +57,14 @@ namespace provider::detail {
             return {};
         }
 
-        auto sb_sanitize_detour(std::string_view raw) -> std::string {
+        auto sb_sanitize_detour(std::string_view raw, std::set<std::string> const& direct_aliases) -> std::string {
             auto clean = clean_display_name(raw);
             if (clean.empty()) return {};
             auto l = lower_ascii(clean);
-            if (l == "direct") return "direct";
-            return sanitize_tag(clean, {});
+            if (l == "direct" || direct_aliases.contains(clean)) return "direct";
+            auto san = sanitize_tag(clean, {});
+            if (direct_aliases.contains(san)) return "direct";
+            return san;
         }
     }
 
@@ -109,7 +111,8 @@ namespace provider::detail {
         return {};
     }
 
-    auto parse_singbox_endpoint(JsonVal const& ep) -> std::expected<ParsedProxy, std::string> {
+    auto parse_singbox_endpoint(JsonVal const& ep, std::set<std::string> const& direct_aliases)
+        -> std::expected<ParsedProxy, std::string> {
         auto type = lower_ascii(sb_get_str(ep, "type"));
         auto tag_raw = clean_display_name(sb_get_str(ep, "tag"));
         ParsedProxy p{};
@@ -119,8 +122,9 @@ namespace provider::detail {
         if (auto lp = sb_valid_port(ep.get("listen_port"))) p.ep_listen_port = *lp;
         if (auto* dt = ep.get("detour")) {
             p.detour_raw = clean_display_name(dt->as_str());
-            auto sd = sb_sanitize_detour(p.detour_raw);
-            if (sd != "direct") p.detour = std::move(sd);
+            auto sd = sb_sanitize_detour(p.detour_raw, direct_aliases);
+            if (sd == "direct") p.detour_raw.clear();
+            else p.detour = std::move(sd);
         }
         p.domain_resolver = sb_domain_resolver(ep);
 
@@ -137,6 +141,8 @@ namespace provider::detail {
             }
             if (auto* peers = ep.get("peers"); peers && peers->kind == JsonVal::Kind::arr_v) {
                 for (auto const& pe : peers->arr) {
+                    if (pe.kind != JsonVal::Kind::obj_v)
+                        return std::unexpected("WireGuard peer entry must be a JSON object");
                     ParsedWireGuardPeer peer{};
                     peer.host = !sb_get_str(pe, "address").empty() ? sb_get_str(pe, "address") : sb_get_str(pe, "server");
                     auto pt = sb_valid_port(pe.get("port") ? pe.get("port") : pe.get("server_port"));
@@ -148,8 +154,16 @@ namespace provider::detail {
                         for (auto const& a : aips->arr) if (auto s = a.as_str(); !s.empty()) peer.allowed_ips.push_back(std::move(s));
                     if (auto* ka = pe.get("persistent_keepalive_interval"); ka && ka->as_int() && *ka->as_int() > 0)
                         peer.keepalive_s = static_cast<std::uint16_t>(std::min<std::int64_t>(*ka->as_int(), 65535));
-                    if (auto* res = pe.get("reserved"); res && res->kind == JsonVal::Kind::arr_v && res->arr.size() == 3)
-                        for (std::size_t i = 0; i < 3; ++i) peer.reserved[i] = static_cast<std::uint8_t>(res->arr[i].as_int().value_or(0));
+                    if (auto* res = pe.get("reserved"); res && res->kind != JsonVal::Kind::null_v) {
+                        if (res->kind != JsonVal::Kind::arr_v || res->arr.size() != 3)
+                            return std::unexpected("WireGuard peer 'reserved' must be an array of 3 integers in [0, 255]");
+                        for (std::size_t i = 0; i < 3; ++i) {
+                            auto const& item = res->arr[i];
+                            if (item.kind != JsonVal::Kind::int_v || item.ival < 0 || item.ival > 255)
+                                return std::unexpected("WireGuard peer 'reserved' entry must be an integer in [0, 255]");
+                            peer.reserved[i] = static_cast<std::uint8_t>(item.ival);
+                        }
+                    }
                     p.wg_peers.push_back(std::move(peer));
                 }
             }
@@ -250,6 +264,7 @@ namespace provider::detail {
             p.masque_authority = sb_get_str(ep, "authority");
             if (auto* v = ep.get("version"); v && v->as_int() && (*v->as_int() >= 1 && *v->as_int() <= 3))
                 p.masque_version = static_cast<std::uint8_t>(*v->as_int());
+            p.masque_disable_version_fallback = ep.get("disable_version_fallback") && ep.get("disable_version_fallback")->as_bool(false);
             p.masque_path = sb_get_str(ep, "path");
             p.masque_protocol = sb_get_str(ep, "protocol");
             p.username = sb_get_str(ep, "username");
@@ -289,7 +304,7 @@ namespace provider::detail {
                     if (auto* tls = s.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
                         ds.server_name = sb_get_str(*tls, "server_name");
                     if (ds.server_name.empty()) ds.server_name = ds.host;
-                    ds.detour = sb_sanitize_detour(sb_get_str(s, "detour"));
+                    ds.detour = sb_sanitize_detour(sb_get_str(s, "detour"), doc.direct_aliases);
                     ds.domain_resolver = sb_domain_resolver(s);
                     ds.endpoint_tag = sanitize_tag(sb_get_str(s, "endpoint"), {});
                     ds.accept_default_resolvers = s.get("accept_default_resolvers") && s.get("accept_default_resolvers")->as_bool(false);
@@ -304,7 +319,10 @@ namespace provider::detail {
                 auto tag = sanitize_tag(sb_get_str(hc, "tag"), {});
                 if (tag.empty()) continue;
                 ParsedHttpClient c{.tag = std::move(tag)};
-                if (auto dt = sb_sanitize_detour(sb_get_str(hc, "detour")); !dt.empty()) c.detour = std::move(dt);
+                if (auto raw_dt = clean_display_name(sb_get_str(hc, "detour")); !raw_dt.empty()) {
+                    c.detour = sb_sanitize_detour(raw_dt, doc.direct_aliases);
+                    c.detour_raw = (c.detour == "direct") ? std::string("direct") : std::move(raw_dt);
+                }
                 c.domain_resolver = sb_domain_resolver(hc);
                 if (auto* tls = hc.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
                     c.ca_file = sb_get_str(*tls, "certificate_path");

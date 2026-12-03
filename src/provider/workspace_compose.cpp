@@ -271,6 +271,7 @@ namespace provider {
         }
         mark_ref(ws.dns.simple.remote_detour_target);
         for (auto const& cs : ws.dns.simple.custom_servers) mark_ref(cs.detour_target);
+        for (auto const& hc : ws.http_clients) mark_ref(hc.detour_target);
         for (std::size_t gi = 0; gi < n_grps; ++gi) {
             for (auto const& m : grp_members[gi]) mark_ref(m);
             if (!ws.groups[gi].selected_target.empty()) mark_ref(ws.groups[gi].selected_target);
@@ -312,6 +313,7 @@ namespace provider {
             }
             seed_selected(ws.dns.simple.remote_detour_target);
             for (auto const& cs : ws.dns.simple.custom_servers) seed_selected(cs.detour_target);
+            for (auto const& hc : ws.http_clients) seed_selected(hc.detour_target);
             // Tier 2: pinned -> Tier 3: manual -> Tier 4: active-sub -> Tier 5: remaining
             for (int tier = 0; tier < 4 && kept_obs.size() < max_obs; ++tier) {
                 for (std::size_t idx = 0; idx < n_obs && kept_obs.size() < max_obs; ++idx) {
@@ -392,6 +394,7 @@ namespace provider {
             std::string sel_tag = ctx.resolve_target_tag(g.selected_target);
             if (sel_tag.empty() || !std::ranges::contains(mtags, sel_tag)) sel_tag = mtags.front();
             ctx.target_tag_by_id.emplace(g.id, g.tag);
+            if (lower_ascii(g.mode) != "selector") ctx.non_manual_group_tags.insert(g.tag);
             if (all_dgram) ctx.datagram_capable_tags.insert(g.tag);
             emitted_grp_kdl.push_back(emit_group_outbound(g, g.tag, mtags, sel_tag));
             emitted_grp_selected.emplace(g.tag, sel_tag);

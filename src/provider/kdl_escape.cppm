@@ -1,0 +1,140 @@
+// Unified KDL 2.0 string escaping & UTF-8 validation shared across provider & workspace compiler.
+export module provider.kdl_escape;
+import std;
+
+export namespace provider {
+    namespace kdl_escape_detail {
+        constexpr auto is_cont(unsigned char b) noexcept -> bool {
+            return (b & 0xC0u) == 0x80u;
+        }
+
+        // Decodes one UTF-8 scalar value at s[i], advancing i. Returns std::nullopt (advancing by 1) on invalid UTF-8.
+        constexpr auto decode_utf8_scalar(std::string_view s, std::size_t& i) noexcept -> std::optional<char32_t> {
+            auto const b0 = static_cast<unsigned char>(s[i]);
+            if (b0 < 0x80u) {
+                ++i;
+                return static_cast<char32_t>(b0);
+            }
+            if (b0 >= 0xC2u && b0 <= 0xDFu && i + 1u < s.size()) {
+                auto const b1 = static_cast<unsigned char>(s[i + 1u]);
+                if (is_cont(b1)) {
+                    i += 2u;
+                    return static_cast<char32_t>(((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu));
+                }
+            } else if (b0 >= 0xE0u && b0 <= 0xEFu && i + 2u < s.size()) {
+                auto const b1 = static_cast<unsigned char>(s[i + 1u]);
+                auto const b2 = static_cast<unsigned char>(s[i + 2u]);
+                if (is_cont(b1) && is_cont(b2) &&
+                    !(b0 == 0xE0u && b1 < 0xA0u) &&
+                    !(b0 == 0xEDu && b1 >= 0xA0u)) {
+                    i += 3u;
+                    return static_cast<char32_t>(((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu));
+                }
+            } else if (b0 >= 0xF0u && b0 <= 0xF4u && i + 3u < s.size()) {
+                auto const b1 = static_cast<unsigned char>(s[i + 1u]);
+                auto const b2 = static_cast<unsigned char>(s[i + 2u]);
+                auto const b3 = static_cast<unsigned char>(s[i + 3u]);
+                if (is_cont(b1) && is_cont(b2) && is_cont(b3) &&
+                    !(b0 == 0xF0u && b1 < 0x90u) &&
+                    !(b0 == 0xF4u && b1 >= 0x90u)) {
+                    i += 4u;
+                    return static_cast<char32_t>(((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) |
+                                                 ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu));
+                }
+            }
+            ++i;
+            return std::nullopt;
+        }
+
+        constexpr auto is_kdl2_forbidden_or_control(char32_t cp) noexcept -> bool {
+            if (cp <= 0x1Fu || cp == 0x7Fu || cp == 0x85u) return true;
+            if (cp == 0x2028u || cp == 0x2029u || cp == 0xFEFFu) return true;
+            if (cp == 0x200Eu || cp == 0x200Fu) return true;
+            if (cp >= 0x202Au && cp <= 0x202Eu) return true;
+            if (cp >= 0x2066u && cp <= 0x2069u) return true;
+            return false;
+        }
+    }
+
+    // Replaces any invalid UTF-8 byte sequences with U+FFFD so output is strictly valid UTF-8.
+    [[nodiscard]] inline auto sanitize_utf8_text(std::string_view s) -> std::string {
+        std::string out;
+        out.reserve(s.size());
+        for (std::size_t i = 0; i < s.size();) {
+            std::size_t const start = i;
+            if (kdl_escape_detail::decode_utf8_scalar(s, i).has_value()) {
+                out.append(s.data() + start, i - start);
+            } else {
+                out.append("\xef\xbf\xbd", 3u);
+            }
+        }
+        return out;
+    }
+
+    // Emits a KDL 2.0 quoted string with strict UTF-8 validation and full escaping of quotes,
+    // backslashes, control characters (U+0000..U+001F, U+007F, U+0085), line/paragraph separators
+    // (U+2028, U+2029), BOM (U+FEFF), and directional bidi controls (U+200E..U+200F, U+202A..U+202E, U+2066..U+2069).
+    [[nodiscard]] inline auto kdl_quote_v2(std::string_view s) -> std::string {
+        std::string out;
+        out.reserve(s.size() + 2u);
+        out.push_back('"');
+        for (std::size_t i = 0; i < s.size();) {
+            std::size_t const start = i;
+            auto decoded = kdl_escape_detail::decode_utf8_scalar(s, i);
+            if (!decoded) {
+                out.append("\xef\xbf\xbd", 3u);
+                continue;
+            }
+            char32_t const cp = *decoded;
+            if (cp == U'"') { out.append("\\\""); continue; }
+            if (cp == U'\\') { out.append("\\\\"); continue; }
+            if (cp == U'\n') { out.append("\\n"); continue; }
+            if (cp == U'\r') { out.append("\\r"); continue; }
+            if (cp == U'\t') { out.append("\\t"); continue; }
+            if (cp == U'\b') { out.append("\\b"); continue; }
+            if (cp == U'\f') { out.append("\\f"); continue; }
+            if (kdl_escape_detail::is_kdl2_forbidden_or_control(cp)) {
+                out.append(std::format("\\u{{{:x}}}", static_cast<std::uint32_t>(cp)));
+                continue;
+            }
+            out.append(s.data() + start, i - start);
+        }
+        out.push_back('"');
+        return out;
+    }
+
+    // Ensures compact JSON emitted by glaze::write_json escapes all C0 control bytes (< 0x20)
+    // inside string literals as \u00XX and replaces invalid UTF-8 sequences with U+FFFD.
+    [[nodiscard]] inline auto sanitize_json_payload(std::string_view json) -> std::string {
+        std::string out;
+        out.reserve(json.size());
+        bool in_str = false;
+        bool esc = false;
+        for (std::size_t i = 0; i < json.size();) {
+            std::size_t const start = i;
+            auto decoded = kdl_escape_detail::decode_utf8_scalar(json, i);
+            if (!decoded) {
+                out.append("\xef\xbf\xbd", 3u);
+                esc = false;
+                continue;
+            }
+            char32_t const cp = *decoded;
+            if (in_str) {
+                if (esc) {
+                    esc = false;
+                } else if (cp == U'\\') {
+                    esc = true;
+                } else if (cp == U'"') {
+                    in_str = false;
+                } else if (cp < 0x20u) {
+                    out.append(std::format("\\u{:04x}", static_cast<unsigned>(cp)));
+                    continue;
+                }
+            } else if (cp == U'"') {
+                in_str = true;
+            }
+            out.append(json.data() + start, i - start);
+        }
+        return out;
+    }
+}

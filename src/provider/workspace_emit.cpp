@@ -285,7 +285,7 @@ namespace provider::ws_detail {
         std::ostringstream os;
         std::string_view emit_proto = (proto == "tor") ? std::string_view("socks5") : std::string_view(proto);
         os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(emit_proto) << " {\n";
-        if (!display_name.empty()) os << "    display-name " << kdl_quote(display_name) << '\n';
+        if (auto dn = sanitize_display_label(display_name); !dn.empty()) os << "    display-name " << kdl_quote(dn) << '\n';
         os << "    server host=" << kdl_quote(server) << " port=" << port << '\n';
 
         if (proto == "vless") {
@@ -395,6 +395,8 @@ namespace provider::ws_detail {
                     os << "    obfs-mode " << kdl_quote(obfs) << '\n';
                     if ((obfs == "http" || obfs == "tls") && !n.extra.snell_obfs_host.empty())
                         os << "    obfs-host " << kdl_quote(n.extra.snell_obfs_host) << '\n';
+                    if (obfs == "http" && !n.extra.snell_obfs_uri.empty())
+                        os << "    obfs-uri " << kdl_quote(leading_slash(n.extra.snell_obfs_uri)) << '\n';
                 }
             }
             if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());

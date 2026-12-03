@@ -1,17 +1,9 @@
 // Memoized secret writer, prev-gen-safe secret GC, group/custom emitters & canonical HostConfig inbounds.
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <cstdio>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module provider.workspace_compose;
 import std;
 import glaze;
 import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider::ws_detail {
@@ -21,26 +13,6 @@ namespace provider::ws_detail {
                 ? (ip.bytes[0] == 127)
                 : (std::ranges::all_of(std::span(ip.bytes).first(15), [](auto b) { return b == 0; }) && ip.bytes[15] == 1);
         }
-
-#if !defined(_WIN32)
-        auto existing_secret_matches(int dfd, std::string const& filename, std::string_view content) -> bool {
-            int fd = ::openat(dfd, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-            if (fd < 0) return false;
-            struct FdGuard { int f; ~FdGuard() { if (f >= 0) ::close(f); } } g{fd};
-            struct stat st{};
-            if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() ||
-                (st.st_mode & 0777) != 0600 || static_cast<std::size_t>(st.st_size) != content.size())
-                return false;
-            std::string existing(content.size(), '\0');
-            for (std::size_t off = 0; off < existing.size();) {
-                auto n = ::read(fd, existing.data() + off, existing.size() - off);
-                if (n < 0) { if (errno == EINTR) continue; return false; }
-                if (n == 0) return false;
-                off += static_cast<std::size_t>(n);
-            }
-            return existing == content;
-        }
-#endif
     }
 
     auto ComposeContext::write_hashed_secret(std::string_view kind, std::string_view content, std::string_view ext)
@@ -60,67 +32,15 @@ namespace provider::ws_detail {
         if (!secrets_dir_ready) {
             cached_secrets_dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
             if (ec) cached_secrets_dir = std::filesystem::absolute(opts.secrets_dir, ec);
-            std::filesystem::create_directories(cached_secrets_dir, ec);
-            if (ec) return std::unexpected("cannot create secrets-dir: " + ec.message());
+            if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
             secrets_dir_ready = true;
         }
-        auto const& dir = cached_secrets_dir;
-        auto full_path = dir / filename;
-        auto path_str = full_path.string();
-#if !defined(_WIN32)
-        int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (dfd < 0) return std::unexpected("cannot open secrets-dir safely: " + dir.string());
-        struct DirFd { int fd; ~DirFd() { if (fd >= 0) ::close(fd); } } d{dfd};
-        struct stat st{};
-        if (::fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || ::fchmod(dfd, 0700) != 0)
-            return std::unexpected("unsafe secrets-dir ownership or permissions: " + dir.string());
-
-        // Memoized on-disk fast path: skip rewriting existing 0600 euid-owned file with matching content!
-        if (existing_secret_matches(dfd, filename, content)) {
-            secret_path_cache.emplace(filename, path_str);
-            if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
-            return path_str;
-        }
-
-        bool existed = (::fstatat(dfd, filename.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0);
-        static std::atomic<std::uint64_t> seq{0};
-        auto tmp = std::format(".{}.tmp.{}.{}", filename, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
-        int fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) return std::unexpected("cannot create secret file: " + path_str);
-        auto drop = [&] { ::close(fd); (void)::unlinkat(dfd, tmp.c_str(), 0); };
-        if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod secret file: " + path_str); }
-        for (std::size_t off = 0; off < content.size();) {
-            auto n = ::write(fd, content.data() + off, content.size() - off);
-            if (n <= 0) { if (n < 0 && errno == EINTR) continue; drop(); return std::unexpected("cannot write secret file: " + path_str); }
-            off += static_cast<std::size_t>(n);
-        }
-        if (::close(fd) != 0 || ::renameat(dfd, tmp.c_str(), dfd, filename.c_str()) != 0) {
-            (void)::unlinkat(dfd, tmp.c_str(), 0);
-            return std::unexpected("cannot install secret file: " + path_str);
-        }
-#else
-        bool existed = std::filesystem::is_regular_file(full_path, ec) && !ec;
-        if (existed) {
-            std::ifstream in(full_path, std::ios::in | std::ios::binary);
-            if (in) {
-                std::string cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                if (cur == content) {
-                    secret_path_cache.emplace(filename, path_str);
-                    if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
-                    return path_str;
-                }
-            }
-        }
-        std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-        std::ofstream out(full_path, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out) return std::unexpected("cannot write secret file: " + path_str);
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        out.close();
-        if (!out) return std::unexpected("cannot flush secret file: " + path_str);
-        std::filesystem::permissions(full_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                     std::filesystem::perm_options::replace, ec);
-#endif
-        if (!existed) created_secrets.push_back(path_str);
+        auto path_str = (cached_secrets_dir / filename).string();
+        if (!is_host_absolute_path(path_str))
+            return std::unexpected("resolved secret path is not absolute: " + path_str);
+        auto written = write_secret_file_memoized(cached_secrets_dir, filename, content);
+        if (!written) return std::unexpected(written.error());
+        if (written->created) created_secrets.emplace_back(filename, path_str);
         secret_path_cache.emplace(filename, path_str);
         if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
         return path_str;
@@ -173,9 +93,9 @@ namespace provider::ws_detail {
             auto* s = std::get_if<std::string>(&c.arguments[0].data);
             return s && s->empty();
         });
-        if (!display_name.empty()) {
+        if (auto dn = sanitize_display_label(display_name); !dn.empty()) {
             node.children.insert(node.children.begin(),
-                glaze::KdlNode{.name = "display-name", .arguments = {glaze::KdlValue{std::string(display_name), {}}}});
+                glaze::KdlNode{.name = "display-name", .arguments = {glaze::KdlValue{std::move(dn), {}}}});
         }
         for (auto const& c : node.children)
             if (c.name == "server")
@@ -196,7 +116,7 @@ namespace provider::ws_detail {
             mode = "selector";
         std::ostringstream os;
         os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(mode) << " {\n";
-        if (!g.name.empty()) os << "    display-name " << kdl_quote(g.name) << '\n';
+        if (auto dn = sanitize_display_label(g.name); !dn.empty()) os << "    display-name " << kdl_quote(dn) << '\n';
         for (auto const& m : member_tags) os << "    member " << kdl_quote(m) << '\n';
         if (mode == "selector" && !member_tags.empty()) {
             std::string_view sel = (!selected_tag.empty() && std::ranges::contains(member_tags, std::string(selected_tag)))
@@ -235,12 +155,12 @@ namespace provider::ws_detail {
         } else if (h.workers >= 1) out << "workers " << h.workers << '\n';
         if (!h.ca_file.empty()) out << "certificate {\n  ca-file " << kdl_quote(h.ca_file) << "\n}\n";
         else if (!ctx.resolved_ca_file.empty()) out << "certificate {\n  store \"system\"\n}\n";
-        bool has_state = (!h.state_dir.empty() && h.state_dir.starts_with('/')) ||
-                         (!h.cache_dir.empty() && h.cache_dir.starts_with('/'));
+        bool has_state = (!h.state_dir.empty() && is_host_absolute_path(h.state_dir)) ||
+                         (!h.cache_dir.empty() && is_host_absolute_path(h.cache_dir));
         if (has_state) {
             out << "state {\n";
-            if (!h.state_dir.empty() && h.state_dir.starts_with('/')) out << "  directory " << kdl_quote(h.state_dir) << '\n';
-            if (!h.cache_dir.empty() && h.cache_dir.starts_with('/')) out << "  cache-directory " << kdl_quote(h.cache_dir) << '\n';
+            if (!h.state_dir.empty() && is_host_absolute_path(h.state_dir)) out << "  directory " << kdl_quote(h.state_dir) << '\n';
+            if (!h.cache_dir.empty() && is_host_absolute_path(h.cache_dir)) out << "  cache-directory " << kdl_quote(h.cache_dir) << '\n';
             out << "}\n";
         }
         if (!h.control_socket.empty() || !h.control_http_listen.empty()) {
@@ -254,7 +174,7 @@ namespace provider::ws_detail {
         auto lvl = lower_ascii(h.log_level);
         if (lvl != "trace" && lvl != "debug" && lvl != "info" && lvl != "warn" && lvl != "error" && lvl != "off") lvl = "info";
         out << "log {\n  level " << kdl_quote(lvl) << '\n';
-        if (!h.log_file.empty() && h.log_file.starts_with('/')) out << "  sink \"file\" path=" << kdl_quote(h.log_file) << '\n';
+        if (!h.log_file.empty() && is_host_absolute_path(h.log_file)) out << "  sink \"file\" path=" << kdl_quote(h.log_file) << '\n';
         out << "}\n";
     }
 

@@ -123,6 +123,7 @@ export namespace provider {
         // MASQUE client endpoint fields
         std::string masque_authority, masque_path, masque_protocol, masque_remote_public_key;
         std::uint8_t masque_version = 3;
+        bool masque_disable_version_fallback = false;
         std::uint16_t masque_mtu = 0;
         std::vector<std::string> masque_local_addresses, masque_advertise_routes;
     };
@@ -315,6 +316,7 @@ export namespace provider {
     struct ParsedHttpClient {
         std::string tag;
         std::string detour = "direct";
+        std::string detour_raw;
         std::string domain_resolver;
         std::string ca_file;
         auto operator==(ParsedHttpClient const&) const -> bool = default;
@@ -328,12 +330,14 @@ export namespace provider {
         std::vector<ParsedRuleSet> rule_sets;
         std::vector<ParsedDnsServer> dns_servers;
         std::vector<ParsedHttpClient> http_clients;
+        std::set<std::string> direct_aliases;
         std::string default_http_client;
         std::string default_domain_resolver;
         std::string default_outbound = "direct";
         std::string default_outbound_raw = "direct";
         std::uint16_t inbound_port = 7890;
         std::string inbound_type = "mixed";
+        std::string inbound_tag;
         std::vector<std::string> warnings;
     };
 
@@ -341,6 +345,7 @@ export namespace provider {
         ProviderFormat format = ProviderFormat::auto_detect;
         std::string secrets_dir;
         bool inline_placeholders = false;
+        bool allow_external_files = false;
         std::string inbound_listen = "127.0.0.1:7890";
         std::string inbound_type = "mixed";
         std::string default_group;

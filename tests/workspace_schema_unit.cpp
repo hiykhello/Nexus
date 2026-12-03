@@ -394,12 +394,17 @@ namespace {
     }
 }
 
+#include "workspace_c1_audit_tests.hpp"
+
 auto main() -> int {
     test_h2mux_preservation();
     test_group_and_host_flags();
     test_tls_fragment_and_ech_query_sni();
     test_transport_ws_early_data_and_grpc_keepalive();
     test_minimal_v2_defaults_and_share_roundtrip();
+    test_c1_workspace_http_clients_and_direct_alias();
+    test_c1_workspace_ovpn_wg_tailscale_roundtrip();
+    test_c1_secret_rollback_and_apple_schema_and_kdl_escape();
     std::cout << "workspace_schema_unit OK\n";
     return 0;
 }

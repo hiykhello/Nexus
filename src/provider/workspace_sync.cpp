@@ -5,6 +5,7 @@ import crypto;
 import encoding.base64;
 import encoding.hex;
 import glaze;
+import provider.kdl_escape;
 import :detail;
 
 namespace provider {
@@ -124,6 +125,7 @@ namespace provider {
             res.errors.push_back("failed to canonicalize workspace.json");
             return res;
         }
+        *canonical_pt = sanitize_json_payload(*canonical_pt);
         StringCleaner clean_pt{*canonical_pt};
         auto pt_hash = sha256_bytes(*canonical_pt);
         if (!pt_hash) { res.errors.push_back(pt_hash.error()); return res; }
@@ -159,6 +161,7 @@ namespace provider {
 
         auto env_json = glaze::write_json(env);
         if (!env_json) { res.errors.push_back("failed to serialize sync envelope JSON"); return res; }
+        *env_json = sanitize_json_payload(*env_json);
         auto env_hash = sha256_bytes(*env_json);
         if (!env_hash) { res.errors.push_back(env_hash.error()); return res; }
 
@@ -247,6 +250,7 @@ namespace provider {
 
         auto sanitized = glaze::write_json(*loaded);
         if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
+        *sanitized = sanitize_json_payload(*sanitized);
 
         res.ok = true;
         res.revision = env.revision;

@@ -2,6 +2,7 @@
 module provider;
 import std;
 import utility.tls_fingerprint;
+import provider.secret_file;
 import :detail;
 
 namespace provider::detail {
@@ -22,10 +23,16 @@ namespace provider::detail {
         }
 
         auto resolve_secret_or_abs(DetailSecretWriter& write_secret, std::string_view hint,
-                                   std::string_view pem, std::string_view path)
+                                   std::string_view pem, std::string_view path,
+                                   std::string_view field_name, std::string_view tag)
             -> std::expected<std::string, std::string> {
             if (!pem.empty()) return write_secret(hint, pem);
-            if (!path.empty() && path.front() == '/') return std::string(path);
+            if (!path.empty()) {
+                if (!is_host_absolute_path(path))
+                    return std::unexpected(std::string(field_name) + " path must be absolute on " +
+                                           std::string(tag) + ": " + std::string(path));
+                return std::string(path);
+            }
             return std::string{};
         }
 
@@ -41,7 +48,7 @@ namespace provider::detail {
             if (has_rpk) {
                 os << "      remote-public-key " << kdl_escape(p.masque_remote_public_key) << '\n';
             } else {
-                auto ca = resolve_secret_or_abs(write_secret, p.tag + "-ca", p.ca_pem, p.ca_file);
+                auto ca = resolve_secret_or_abs(write_secret, p.tag + "-ca", p.ca_pem, p.ca_file, "ca-file", p.tag);
                 if (!ca) return std::unexpected(ca.error());
                 if (!ca->empty()) os << "      ca-file " << kdl_escape(*ca) << '\n';
                 else if (!fallback_ca.empty()) os << "      ca-file " << kdl_escape(fallback_ca) << '\n';
@@ -54,9 +61,9 @@ namespace provider::detail {
                 }
             }
             if (allow_mtls) {
-                auto cert = resolve_secret_or_abs(write_secret, p.tag + "-cert", p.client_cert_pem, p.client_cert_file);
+                auto cert = resolve_secret_or_abs(write_secret, p.tag + "-cert", p.client_cert_pem, p.client_cert_file, "client-cert-file", p.tag);
                 if (!cert) return std::unexpected(cert.error());
-                auto key = resolve_secret_or_abs(write_secret, p.tag + "-key", p.client_key_pem, p.client_key_file);
+                auto key = resolve_secret_or_abs(write_secret, p.tag + "-key", p.client_key_pem, p.client_key_file, "client-key-file", p.tag);
                 if (!key) return std::unexpected(key.error());
                 if (cert->empty() != key->empty())
                     return std::unexpected("client-cert-file and client-key-file must be set together on " + p.tag);
@@ -93,7 +100,7 @@ namespace provider::detail {
                 }
             }
             if (allow_ech && !has_rpk && is_domain_hostname(sni)) {
-                auto ech = resolve_secret_or_abs(write_secret, p.tag + "-ech", p.ech_config_pem, p.ech_config_file);
+                auto ech = resolve_secret_or_abs(write_secret, p.tag + "-ech", p.ech_config_pem, p.ech_config_file, "ech-config-file", p.tag);
                 if (!ech) return std::unexpected(ech.error());
                 if (!ech->empty()) os << "      ech-config-file " << kdl_escape(*ech) << '\n';
                 else if (p.ech_dns) {
@@ -193,8 +200,11 @@ namespace provider::detail {
                 if (!af) return std::unexpected(af.error());
                 os << "    auth-key-file " << kdl_escape(*af) << '\n';
             }
-            if (!p.ts_state_dir.empty() && p.ts_state_dir.front() == '/')
+            if (!p.ts_state_dir.empty()) {
+                if (!is_host_absolute_path(p.ts_state_dir))
+                    return std::unexpected("tailscale state-dir must be absolute on " + p.tag + ": " + p.ts_state_dir);
                 os << "    state-dir " << kdl_escape(p.ts_state_dir) << '\n';
+            }
             if (!p.ts_hostname.empty()) os << "    hostname " << kdl_escape(p.ts_hostname) << '\n';
             if (p.ts_ephemeral) os << "    ephemeral #true\n";
             if (p.ts_accept_routes) os << "    accept-routes #true\n";
@@ -204,9 +214,9 @@ namespace provider::detail {
                 os << '\n';
             }
             if (!p.ts_exit_node.empty()) os << "    exit-node " << kdl_escape(p.ts_exit_node) << '\n';
-            if (p.ts_exit_node_allow_lan) os << "    exit-node-allow-lan-access #true\n";
+            os << "    exit-node-allow-lan-access " << (p.ts_exit_node_allow_lan ? "#true" : "#false") << '\n';
             if (p.ep_listen_port > 0) os << "    listen-port " << p.ep_listen_port << '\n';
-            auto ca = resolve_secret_or_abs(write_secret, p.tag + "-ca", p.ca_pem, p.ca_file);
+            auto ca = resolve_secret_or_abs(write_secret, p.tag + "-ca", p.ca_pem, p.ca_file, "ca-file", p.tag);
             if (!ca) return std::unexpected(ca.error());
             if (!ca->empty()) os << "    ca-file " << kdl_escape(*ca) << '\n';
             else if (!fallback_ca.empty()) os << "    ca-file " << kdl_escape(fallback_ca) << '\n';
@@ -217,6 +227,7 @@ namespace provider::detail {
         auto emit_ovpn_endpoint(std::ostringstream& os, ParsedProxy const& p,
                                 DetailSecretWriter& write_secret, std::string_view fallback_ca)
             -> std::expected<void, std::string> {
+            std::string eff_tr = lower_ascii(p.ovpn_transport);
             if (p.ovpn_remotes.size() > 1) {
                 os << "    servers {\n";
                 for (auto const& r : p.ovpn_remotes) {
@@ -234,10 +245,15 @@ namespace provider::detail {
                 auto port = !p.ovpn_remotes.empty() ? p.ovpn_remotes[0].port : p.port;
                 if (host.empty() || port == 0)
                     return std::unexpected("OpenVPN client requires server host and port: " + p.tag);
-                os << "    server host=" << kdl_escape(host) << " port=" << port << '\n';
+                os << "    server host=" << kdl_escape(host) << " port=" << port;
+                if (p.ovpn_remotes.size() == 1 &&
+                    (p.ovpn_remotes[0].transport == "udp" || p.ovpn_remotes[0].transport == "tcp")) {
+                    os << " transport=" << kdl_escape(p.ovpn_remotes[0].transport);
+                    eff_tr = p.ovpn_remotes[0].transport;
+                }
+                os << '\n';
             }
-            auto tr = lower_ascii(p.ovpn_transport);
-            os << "    transport " << kdl_escape(tr == "tcp" ? "tcp" : "udp") << '\n';
+            os << "    transport " << kdl_escape(eff_tr == "tcp" ? "tcp" : "udp") << '\n';
             if (!p.ovpn_data_ciphers.empty()) {
                 os << "    data-ciphers";
                 for (auto const& c : p.ovpn_data_ciphers) os << ' ' << kdl_escape(c);
@@ -248,7 +264,8 @@ namespace provider::detail {
             if (auto ok = emit_ep_tls(os, p, write_secret, fallback_ca, true, false, false, true, true); !ok)
                 return std::unexpected(ok.error());
             auto skey = resolve_secret_or_abs(write_secret, p.tag + "-ovpn-key",
-                                              p.ovpn_static_key_pem, p.ovpn_static_key_file);
+                                              p.ovpn_static_key_pem, p.ovpn_static_key_file,
+                                              "static-key-file", p.tag);
             if (!skey) return std::unexpected(skey.error());
             if (!skey->empty()) {
                 os << "    static-key-file " << kdl_escape(*skey) << '\n';
@@ -339,6 +356,7 @@ namespace provider::detail {
             os << "    authority " << kdl_escape(auth_h) << '\n';
             if (p.masque_version >= 1 && p.masque_version <= 3)
                 os << "    version " << unsigned(p.masque_version) << '\n';
+            if (p.masque_disable_version_fallback) os << "    disable-version-fallback #true\n";
             if (!p.masque_path.empty()) os << "    path " << kdl_escape(normalize_path_slash(p.masque_path)) << '\n';
             if (!p.masque_protocol.empty()) os << "    protocol " << kdl_escape(p.masque_protocol) << '\n';
             if (!p.username.empty() && !p.secret.empty()) {

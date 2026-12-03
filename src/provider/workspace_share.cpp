@@ -5,6 +5,7 @@ import crypto;
 import encoding.base64;
 import encoding.hex;
 import glaze;
+import provider.kdl_escape;
 import :detail;
 
 namespace provider {
@@ -286,6 +287,7 @@ namespace provider {
 
         auto encoded = glaze::write_json(bundle);
         if (!encoded) { res.errors.push_back("failed to serialize share bundle JSON"); return res; }
+        *encoded = sanitize_json_payload(*encoded);
         if (encoded->size() > kMaxBundleBytes) { res.errors.push_back("share bundle exceeds 256 KiB limit"); return res; }
         auto bytes = std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(encoded->data()), encoded->size());
         res.uri = std::string(kSharePrefix) + encoding::encode_base64url(bytes, false);
@@ -369,7 +371,7 @@ namespace provider {
         if (ws.groups.empty() && !ws.outbounds.empty()) ensure_canonical_proxy_group(ws);
         auto out_json = glaze::write_json(ws);
         if (!out_json) { res.errors.push_back("failed to serialize updated workspace.json"); return res; }
-        res.workspace_json = std::move(*out_json);
+        res.workspace_json = sanitize_json_payload(*out_json);
         res.ok = true;
         return res;
     }

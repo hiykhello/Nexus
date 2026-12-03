@@ -2,6 +2,7 @@
 module provider;
 import std;
 import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider {
@@ -28,6 +29,7 @@ namespace provider {
 
         auto emit_dns_and_http_clients(std::ostringstream& out, ParsedDocument const& doc,
                                        std::set<std::string> const& valid_tags,
+                                       std::unordered_map<std::string, std::string> const& name_to_tag,
                                        std::set<std::string> const& non_manual_groups,
                                        std::unordered_map<std::string, ProxyProtocol> const& ep_kinds,
                                        std::set<std::string> const& known_dns_tags,
@@ -35,7 +37,14 @@ namespace provider {
                                        bool need_dns, bool any_remote_rs,
                                        std::set<std::string>& dns_tags_out,
                                        std::set<std::string>& hc_tags_out,
-                                       std::string& def_hc_out) -> void {
+                                       std::string& def_hc_out) -> std::expected<void, std::string> {
+            auto resolve_tag = [&](std::string const& raw) -> std::string {
+                if (raw.empty()) return {};
+                if (valid_tags.contains(raw)) return raw;
+                if (auto it = name_to_tag.find(raw); it != name_to_tag.end() && valid_tags.contains(it->second))
+                    return it->second;
+                return {};
+            };
             std::vector<std::string> dns_lines;
             std::string first_dns;
             bool need_local_fallback = false;
@@ -85,8 +94,8 @@ namespace provider {
                     }
                     if ((t == "https" || t == "https3") && !ds.path.empty()) l << " path=" << kdl_escape(ds.path);
                     if (!dr.empty()) l << " domain-resolver=" << kdl_escape(dr);
-                    if (!ds.detour.empty() && valid_tags.contains(ds.detour) && ds.detour != "block")
-                        l << " detour=" << kdl_escape(ds.detour);
+                    if (auto dt = resolve_tag(ds.detour); !dt.empty() && dt != "block")
+                        l << " detour=" << kdl_escape(dt);
                     l << '\n';
                     dns_lines.push_back(l.str());
                     dns_tags_out.insert(ds.tag);
@@ -104,7 +113,7 @@ namespace provider {
                 for (auto const& l : dns_lines) out << l;
                 out << "  }\n  final " << kdl_escape(first_dns) << "\n}\n";
             }
-            if (dns_tags_out.empty()) return;
+            if (dns_tags_out.empty()) return {};
             std::string boot_dr = dns_tags_out.contains(doc.default_domain_resolver) ? doc.default_domain_resolver : first_dns;
             std::vector<ParsedHttpClient> clients;
             for (auto const& hc : doc.http_clients) {
@@ -112,12 +121,13 @@ namespace provider {
                 hc_tags_out.insert(hc.tag);
                 clients.push_back(hc);
             }
+            if (!doc.default_http_client.empty() && !hc_tags_out.contains(doc.default_http_client))
+                return std::unexpected("route.default_http_client references undefined http_client '" + doc.default_http_client + "'");
             if (any_remote_rs) {
                 for (auto const& rs : doc.rule_sets) {
                     if (rs.source_type != "remote" || !rs.url.starts_with("https://") || !is_supported_rs_fmt(rs.format)) continue;
                     if (!rs.http_client.empty() && !hc_tags_out.contains(rs.http_client)) {
-                        hc_tags_out.insert(rs.http_client);
-                        clients.push_back(ParsedHttpClient{.tag = rs.http_client, .detour = "direct", .domain_resolver = boot_dr});
+                        return std::unexpected("route.rule_set '" + rs.tag + "' references undefined http_client '" + rs.http_client + "'");
                     } else if (rs.http_client.empty() && def_hc_out.empty()) {
                         def_hc_out = hc_tags_out.contains(doc.default_http_client) ? doc.default_http_client : std::string("ruleset-http");
                         if (hc_tags_out.insert(def_hc_out).second)
@@ -131,25 +141,43 @@ namespace provider {
                 out << "http-clients {\n";
                 if (!def_hc_out.empty()) out << "  default " << kdl_escape(def_hc_out) << '\n';
                 for (auto const& hc : clients) {
-                    std::string ob = (!hc.detour.empty() && valid_tags.contains(hc.detour) &&
-                                      hc.detour != "block" && !non_manual_groups.contains(hc.detour))
-                        ? hc.detour : std::string("direct");
+                    std::string ob = "direct";
+                    if (!hc.detour_raw.empty() || !hc.detour.empty()) {
+                        std::string resolved = resolve_tag(hc.detour_raw);
+                        if (resolved.empty()) resolved = resolve_tag(hc.detour);
+                        if (resolved.empty()) {
+                            auto const& ref = !hc.detour_raw.empty() ? hc.detour_raw : hc.detour;
+                            return std::unexpected("http-client '" + hc.tag + "' detour '" + ref +
+                                                   "' cannot be resolved to an available outbound");
+                        }
+                        if (resolved == "block" || non_manual_groups.contains(resolved)) {
+                            return std::unexpected("http-client '" + hc.tag + "' detour '" + resolved +
+                                                   "' must be 'direct', a leaf outbound, or a manual selector group");
+                        }
+                        ob = std::move(resolved);
+                    }
                     std::string dr = (!hc.domain_resolver.empty() && dns_tags_out.contains(hc.domain_resolver))
                         ? hc.domain_resolver : boot_dr;
                     out << "  " << kdl_escape(hc.tag) << " {\n    outbound " << kdl_escape(ob)
                         << "\n    domain-resolver " << kdl_escape(dr) << '\n';
-                    auto ca = (!hc.ca_file.empty() && hc.ca_file.front() == '/') ? std::string_view(hc.ca_file) : fallback_ca;
+                    std::string_view ca = fallback_ca;
+                    if (!hc.ca_file.empty()) {
+                        if (!is_host_absolute_path(hc.ca_file))
+                            return std::unexpected("http-client '" + hc.tag + "' ca-file must be absolute: " + hc.ca_file);
+                        ca = hc.ca_file;
+                    }
                     if (!ca.empty()) out << "    ca-file " << kdl_escape(ca) << '\n';
                     out << "  }\n";
                 }
                 out << "}\n";
             }
+            return {};
         }
     }
 
     auto convert_config_to_kdl(std::string_view input, ConvertOptions const& opts)
         -> std::expected<std::pair<std::string, std::vector<std::string>>, std::string> {
-        auto parsed = parse_subscription(input, opts.format);
+        auto parsed = parse_subscription(input, opts.format, opts.allow_external_files);
         if (!parsed) return std::unexpected(parsed.error());
         auto doc = std::move(*parsed);
         if (auto ok = apply_filter(doc.proxies, opts.filter); !ok) return std::unexpected(ok.error());
@@ -168,6 +196,7 @@ namespace provider {
         std::vector<std::pair<std::string, std::string>> emitted;
         std::set<std::string> valid_tags{"direct", "block"};
         std::unordered_map<std::string, std::string> name_to_tag;
+        for (auto const& alias : doc.direct_aliases) name_to_tag.try_emplace(alias, "direct");
         std::unordered_map<std::string, ProxyProtocol> ep_kinds;
         bool any_insecure = false, any_ech_dns = false, any_dr = false;
         for (auto const& p : doc.proxies) {
@@ -211,7 +240,8 @@ namespace provider {
         if (doc.inbound_port && opts.inbound_listen == "127.0.0.1:7890") in_port = doc.inbound_port;
         auto in_type = opts.inbound_type.empty() ? doc.inbound_type : opts.inbound_type;
         if (in_type != "socks5" && in_type != "http") in_type = "mixed";
-        out << "inbounds {\n  inbound \"local-in\" type=" << kdl_escape(in_type) << " {\n    listen host="
+        auto in_tag = doc.inbound_tag.empty() ? std::string("local-in") : doc.inbound_tag;
+        out << "inbounds {\n  inbound " << kdl_escape(in_tag) << " type=" << kdl_escape(in_type) << " {\n    listen host="
             << kdl_escape(in_host) << " port=" << in_port << "\n    authentication \"none\"\n  }\n}\n";
 
         out << "outbounds {\n  direct \"direct\"\n  block \"block\"\n";
@@ -324,9 +354,10 @@ namespace provider {
         });
         std::set<std::string> dns_server_tags, http_client_tags;
         std::string default_http_client;
-        emit_dns_and_http_clients(out, doc, valid_tags, non_manual_groups, ep_kinds, known_dns_tags, fallback_ca,
-                                  any_ech_dns || any_dr, any_remote_rs,
-                                  dns_server_tags, http_client_tags, default_http_client);
+        if (auto ok = emit_dns_and_http_clients(out, doc, valid_tags, name_to_tag, non_manual_groups, ep_kinds,
+                                                known_dns_tags, fallback_ca, any_ech_dns || any_dr, any_remote_rs,
+                                                dns_server_tags, http_client_tags, default_http_client); !ok)
+            return std::unexpected(ok.error());
 
         bool def_block = (resolved_default == "block");
         std::string def_out = def_block ? std::string("direct") :

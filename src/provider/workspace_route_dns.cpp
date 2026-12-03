@@ -2,6 +2,7 @@
 module provider.workspace_compose;
 import std;
 import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider::ws_detail {
@@ -130,7 +131,7 @@ namespace provider::ws_detail {
                     proto_p.push_back("protocol " + kdl_quote(lp));
             }
             if (is_desktop) for (auto const& proc : r.desktop_process) if (auto tp = trim(proc); !tp.empty())
-                proc_p.push_back((tp.starts_with('/') ? "process-path " : "process-name ") + kdl_quote(tp));
+                proc_p.push_back((is_host_absolute_path(tp) ? "process-path " : "process-name ") + kdl_quote(tp));
             if (is_android) for (auto const& pkg : r.android_packages) if (auto tp = trim(pkg); !tp.empty())
                 pkg_p.push_back("package-name " + kdl_quote(tp));
             if (dom_p.empty() && ip_p.empty() && sip_p.empty() && rs_p.empty() && port_p.empty() &&
@@ -174,21 +175,63 @@ namespace provider::ws_detail {
         }
         routing_out << "  rules sniff-timeout-ms=300 unknown=\"skip\" udp=#true {\n" << rules_os.str() << "  }\n  final " << kdl_quote(resolved_default) << "\n}\n";
 
-        // Stable http-clients {} whenever ANY workspace rule_sets[] asset is remote (prevents tun_live_identity drift!)
-        bool emit_http_clients = (ctx.any_workspace_remote_ruleset || route_has_remote || dns_has_remote);
-        if (emit_http_clients && ctx.dns_emitted && !ctx.resolved_ca_file.empty() && !ctx.direct_dns_primary.empty()) {
-            std::set<std::string> extra_clients;
-            for (auto const& a : ctx.ws.rule_sets) {
-                if (lower_ascii(a.source_type) == "remote" && !a.http_client.empty()) {
-                    auto hc = sanitize_tag(a.http_client, "ruleset-http");
-                    if (hc != "ruleset-http") extra_clients.insert(std::move(hc));
-                }
+        // Stable http-clients {} whenever ANY workspace rule_sets[] asset is remote or http_clients[] is configured.
+        std::vector<std::pair<std::string, std::string>> resolved_clients; // {tag, outbound}
+        std::unordered_set<std::string> configured_hc_tags;
+        for (auto const& hc : ctx.ws.http_clients) {
+            auto tag = sanitize_tag(hc.tag, {});
+            if (tag.empty() || !configured_hc_tags.insert(tag).second)
+                return std::unexpected("invalid or duplicate workspace http_client tag '" + hc.tag + "'");
+            std::string ob = "direct";
+            auto dt = trim(hc.detour_target);
+            if (!dt.empty() && lower_ascii(dt) != "direct") {
+                ob = ctx.resolve_target_tag(dt);
+                if (ob.empty())
+                    return std::unexpected("http-client '" + hc.tag + "' detour_target '" + hc.detour_target + "' cannot be resolved");
+                if (ob == "block" || ctx.non_manual_group_tags.contains(ob))
+                    return std::unexpected("http-client '" + hc.tag + "' detour_target '" + ob + "' must be 'direct', a leaf outbound, or a manual selector group");
             }
-            http_clients_out << "http-clients {\n  default \"ruleset-http\"\n  ruleset-http {\n    outbound \"direct\"\n    domain-resolver "
-                             << kdl_quote(ctx.direct_dns_primary) << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
-            for (auto const& hc : extra_clients) {
-                http_clients_out << "  " << kdl_quote(hc) << " {\n    outbound \"direct\"\n    domain-resolver "
-                                 << kdl_quote(ctx.direct_dns_primary) << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
+            resolved_clients.emplace_back(std::move(tag), std::move(ob));
+        }
+        bool need_builtin_ruleset_http = false;
+        for (auto const& a : ctx.ws.rule_sets) {
+            if (lower_ascii(a.source_type) != "remote" || !a.url.starts_with("https://")) continue;
+            if (a.http_client.empty()) {
+                if (ctx.ws.default_http_client.empty()) need_builtin_ruleset_http = true;
+            } else {
+                auto htag = sanitize_tag(a.http_client, {});
+                if (htag.empty())
+                    return std::unexpected("remote rule-set '" + a.tag + "' has invalid http_client '" + a.http_client + "'");
+                if (htag == "ruleset-http") need_builtin_ruleset_http = true;
+                else if (!configured_hc_tags.contains(htag))
+                    return std::unexpected("remote rule-set '" + a.tag + "' references undefined http_client '" + a.http_client + "'");
+            }
+        }
+        std::string default_hc;
+        if (!ctx.ws.default_http_client.empty()) {
+            default_hc = sanitize_tag(ctx.ws.default_http_client, {});
+            if (default_hc.empty() || (default_hc != "ruleset-http" && !configured_hc_tags.contains(default_hc)))
+                return std::unexpected("default_http_client references undefined http_client '" + ctx.ws.default_http_client + "'");
+            if (default_hc == "ruleset-http") need_builtin_ruleset_http = true;
+        }
+        if (need_builtin_ruleset_http && !configured_hc_tags.contains("ruleset-http"))
+            resolved_clients.insert(resolved_clients.begin(), {"ruleset-http", "direct"});
+        if (default_hc.empty() && !resolved_clients.empty())
+            default_hc = configured_hc_tags.contains("ruleset-http") || need_builtin_ruleset_http
+                ? std::string("ruleset-http") : resolved_clients.front().first;
+
+        bool emit_http_clients = (ctx.any_workspace_remote_ruleset || route_has_remote || dns_has_remote || !resolved_clients.empty());
+        if (emit_http_clients && ctx.dns_emitted && !ctx.resolved_ca_file.empty() && !ctx.direct_dns_primary.empty()) {
+            if (resolved_clients.empty()) {
+                resolved_clients.emplace_back("ruleset-http", "direct");
+                default_hc = "ruleset-http";
+            }
+            http_clients_out << "http-clients {\n";
+            if (!default_hc.empty()) http_clients_out << "  default " << kdl_quote(default_hc) << '\n';
+            for (auto const& [hc_tag, hc_ob] : resolved_clients) {
+                http_clients_out << "  " << kdl_quote(hc_tag) << " {\n    outbound " << kdl_quote(hc_ob)
+                                 << "\n    domain-resolver " << kdl_quote(ctx.direct_dns_primary)
+                                 << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
             }
             http_clients_out << "}\n";
         }

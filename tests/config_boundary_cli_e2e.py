@@ -317,6 +317,43 @@ def test_convert_nodes_json(nexus: str, root: Path) -> None:
     )
     assert r_big.returncode == 1 and b"exceeds maximum size" in r_big.stderr, (r_big.returncode, r_big.stderr)
 
+    # C-H2 + C-M18: convert-config --from ovpn rejects external files by default and emits structured node for inline .ovpn
+    ovpn_ext = "client\ndev tun\nremote ext.vpn.test 1194\nca /etc/passwd\n"
+    r_ov_ext = run_cli(nexus, "convert-config", "--from", "ovpn", "--inline-placeholders", "-", stdin_text=ovpn_ext)
+    assert r_ov_ext.returncode != 0, (r_ov_ext.returncode, r_ov_ext.stdout, r_ov_ext.stderr)
+
+    ovpn_inline = (
+        "client\ndev tun\nproto udp\nremote inline.vpn.test 1194\n"
+        "<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+        "<tls-crypt>\n-----BEGIN OpenVPN Static key V1-----\n0011\n-----END OpenVPN Static key V1-----\n</tls-crypt>\n"
+        "<auth-user-pass>\nalice\nsecretpw\n</auth-user-pass>\n"
+    )
+    ovpn_sec = root / "ovpn-sec"
+    r_ov_ok = run_cli(
+        nexus, "convert-config", "--emit-nodes-json", "--from", "ovpn",
+        "--secrets-dir", str(ovpn_sec), "-", stdin_text=ovpn_inline,
+    )
+    assert r_ov_ok.returncode == 0, (r_ov_ok.returncode, r_ov_ok.stderr)
+    ov_payload = json.loads(r_ov_ok.stdout)
+    assert len(ov_payload["nodes"]) == 1, ov_payload
+    ov_n = ov_payload["nodes"][0]
+    assert ov_n["kind"] == "protocol" and isinstance(ov_n.get("node"), dict), ov_n
+    assert ov_n["node"]["protocol"] == "openvpn-client" and ov_n["node"]["username"] == "alice", ov_n["node"]
+    assert "MIIB" in ov_n["node"]["tls"]["ca_pem"] and "0011" in ov_n["node"]["extra"]["ovpn_static_key_pem"], ov_n["node"]
+
+    ovpn_adv = (
+        "client\ndev tun\nproto udp\nremote a.vpn.test 443 tcp\nremote b.vpn.test 1194\n"
+        "remote-random\npull-filter ignore \"redirect-gateway\"\n"
+        "<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+    )
+    r_ov_adv = run_cli(
+        nexus, "convert-config", "--emit-nodes-json", "--from", "ovpn",
+        "--inline-placeholders", "-", stdin_text=ovpn_adv,
+    )
+    assert r_ov_adv.returncode == 0, (r_ov_adv.returncode, r_ov_adv.stderr)
+    ov_adv = json.loads(r_ov_adv.stdout)["nodes"][0]
+    assert ov_adv["kind"] == "custom_kdl" and "node" not in ov_adv and "pull-filter" in ov_adv["kdl"], ov_adv
+
 
 def test_run_host_override_and_hot_reload(nexus: str, root: Path) -> None:
     p1 = pick_free_port()

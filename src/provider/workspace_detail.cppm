@@ -6,6 +6,8 @@ import encoding.base64;
 import encoding.hex;
 import encoding.json;
 import platform.ip_address;
+import provider.kdl_escape;
+import provider.secret_file;
 import provider.workspace_types;
 
 namespace provider::ws_detail {
@@ -36,15 +38,18 @@ namespace provider::ws_detail {
     }
 
     inline auto kdl_quote(std::string_view s) -> std::string {
+        return kdl_quote_v2(s);
+    }
+
+    inline auto sanitize_display_label(std::string_view s) -> std::string {
         std::string out;
-        out.reserve(s.size() + 2);
-        out.push_back('"');
-        for (char c : s) {
-            if (c == '\\' || c == '"') out.push_back('\\');
-            if (c != '\r' && c != '\n' && c != '\0') out.push_back(c);
+        out.reserve(std::min<std::size_t>(s.size(), 512u));
+        for (unsigned char c : s) {
+            if (c < 0x20u || c == 0x7fu) continue;
+            if (out.size() >= 512u) break;
+            out.push_back(static_cast<char>(c));
         }
-        out.push_back('"');
-        return out;
+        return sanitize_utf8_text(out);
     }
 
     inline auto json_quote(std::string_view s) -> std::string {
@@ -222,6 +227,7 @@ namespace provider::ws_detail {
         std::unordered_map<std::string, WorkspaceRuleSetAsset const*> asset_by_tag;
         std::unordered_map<std::string, std::string> target_tag_by_id; // id -> emitted KDL tag ("direct"/"block"/tag)
         std::unordered_set<std::string> datagram_capable_tags;
+        std::unordered_set<std::string> non_manual_group_tags;
         std::vector<std::string> protect_domains;
         std::unordered_set<std::string> protect_domain_set;
         std::vector<WorkspaceDiagnostic> diagnostics;
@@ -229,7 +235,7 @@ namespace provider::ws_detail {
         std::vector<std::string> errors;
         std::vector<std::string> secret_files;
         std::unordered_set<std::string> secret_file_set;
-        std::vector<std::string> created_secrets;
+        std::vector<std::pair<std::string, std::string>> created_secrets; // {cache_key, full_path}
         std::unordered_map<std::string, std::string> secret_path_cache;
         std::filesystem::path cached_secrets_dir;
         bool secrets_dir_ready = false;
@@ -254,7 +260,8 @@ namespace provider::ws_detail {
         auto rollback_to(Checkpoint const& cp) noexcept -> void {
             std::error_code ec;
             while (created_secrets.size() > cp.created_n) {
-                std::filesystem::remove(created_secrets.back(), ec);
+                secret_path_cache.erase(created_secrets.back().first);
+                std::filesystem::remove(created_secrets.back().second, ec);
                 created_secrets.pop_back();
             }
             while (secret_files.size() > cp.secret_n) {
@@ -290,7 +297,7 @@ namespace provider::ws_detail {
 
         auto rollback_secrets() noexcept -> void {
             std::error_code ec;
-            for (auto const& f : created_secrets) std::filesystem::remove(f, ec);
+            for (auto const& [_, path] : created_secrets) std::filesystem::remove(path, ec);
             created_secrets.clear();
             secret_files.clear();
             secret_file_set.clear();

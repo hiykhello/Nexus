@@ -2,6 +2,7 @@
 module provider;
 import std;
 import utility.tls_fingerprint;
+import provider.secret_file;
 import :detail;
 
 namespace provider::detail {
@@ -43,7 +44,9 @@ namespace provider::detail {
                     auto caf = write_secret(p.tag + "-ca", p.ca_pem);
                     if (!caf) return std::unexpected(caf.error());
                     os << "      ca-file " << kdl_escape(*caf) << '\n';
-                } else if (!p.ca_file.empty() && p.ca_file.front() == '/') {
+                } else if (!p.ca_file.empty()) {
+                    if (!is_host_absolute_path(p.ca_file))
+                        return std::unexpected("ca-file path must be absolute on " + p.tag + ": " + p.ca_file);
                     os << "      ca-file " << kdl_escape(p.ca_file) << '\n';
                 } else if (!fallback_ca.empty()) {
                     os << "      ca-file " << kdl_escape(fallback_ca) << '\n';
@@ -91,7 +94,9 @@ namespace provider::detail {
                     auto ef = write_secret(p.tag + "-ech", p.ech_config_pem);
                     if (!ef) return std::unexpected(ef.error());
                     os << "      ech-config-file " << kdl_escape(*ef) << '\n';
-                } else if (!p.ech_config_file.empty() && p.ech_config_file.front() == '/') {
+                } else if (!p.ech_config_file.empty()) {
+                    if (!is_host_absolute_path(p.ech_config_file))
+                        return std::unexpected("ech-config-file path must be absolute on " + p.tag + ": " + p.ech_config_file);
                     os << "      ech-config-file " << kdl_escape(p.ech_config_file) << '\n';
                 } else if (p.ech_dns) {
                     os << "      ech-dns #true\n";

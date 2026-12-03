@@ -3,6 +3,7 @@ module provider.workspace_compose;
 import std;
 import glaze;
 import provider;
+import provider.kdl_escape;
 import provider.types;
 import rules.regex;
 import :detail;
@@ -59,8 +60,8 @@ namespace provider {
             else if (r.action == "bypass" && r.target.empty() && r.target_raw.empty()) out.target = "direct";
             else out.target = resolve(!r.target_raw.empty() ? r.target_raw : r.target);
 
-            auto add_pred = [&](std::string_view k, std::string_view v) {
-                if (v.empty()) return;
+            auto add_pred = [&](std::string_view k, std::string_view v) -> bool {
+                if (v.empty()) return true;
                 if (k == "domain") out.domains.push_back("full:" + std::string(v));
                 else if (k == "domain-suffix") out.domains.push_back("domain:" + std::string(v));
                 else if (k == "domain-keyword") out.domains.push_back("keyword:" + std::string(v));
@@ -69,6 +70,7 @@ namespace provider {
                 else if (k == "ip-cidr") out.ips.push_back(std::string(v));
                 else if (k == "ip-is-private") out.ips.push_back("private");
                 else if (k == "source-ip-cidr") out.source_ips.push_back(std::string(v));
+                else if (k == "source-ip-is-private") out.source_ips.push_back("private");
                 else if (k == "geoip") {
                     auto lv = lower_ascii(v);
                     if (lv == "private") out.ips.push_back("private");
@@ -81,12 +83,14 @@ namespace provider {
                 else if (k == "protocol") out.protocols.push_back(lower_ascii(v));
                 else if (k == "process-name" || k == "process-path") out.desktop_process.push_back(std::string(v));
                 else if (k == "package-name") out.android_packages.push_back(std::string(v));
+                else return false;
+                return true;
             };
             if (!r.predicates.empty()) {
                 for (auto const& pred : r.predicates)
-                    for (auto const& val : pred.values) add_pred(pred.kind, val);
+                    for (auto const& val : pred.values) if (!add_pred(pred.kind, val)) return std::nullopt;
             } else {
-                add_pred(r.kind, r.value);
+                if (!add_pred(r.kind, r.value)) return std::nullopt;
             }
             bool any = !out.domains.empty() || !out.ips.empty() || !out.rule_sets.empty() ||
                        !out.ports.empty() || !out.source_ips.empty() || !out.source_ports.empty() ||
@@ -167,6 +171,25 @@ namespace provider {
             }
             ws.groups = std::move(kept_groups);
 
+            std::erase_if(ws.http_clients, [&](auto const& hc) { return hc.source_subscription_id == sub.id; });
+            for (auto const& hc : doc.http_clients) {
+                if (hc.tag.empty()) continue;
+                WorkspaceHttpClient whc{.tag = hc.tag, .domain_resolver = hc.domain_resolver, .source_subscription_id = sub.id};
+                auto const& raw_dt = !hc.detour_raw.empty() ? hc.detour_raw : hc.detour;
+                if (!raw_dt.empty()) {
+                    auto norm = normalize_target_ref(raw_dt);
+                    if (norm == "direct" || norm == "block") whc.detour_target = norm;
+                    else if (auto it = raw_to_ref.find(raw_dt); it != raw_to_ref.end()) whc.detour_target = it->second;
+                    else if (auto it2 = raw_to_ref.find(hc.detour); it2 != raw_to_ref.end()) whc.detour_target = it2->second;
+                    else whc.detour_target = raw_dt;
+                }
+                ws.http_clients.push_back(std::move(whc));
+            }
+            if (!doc.default_http_client.empty()) ws.default_http_client = doc.default_http_client;
+            else if (!ws.default_http_client.empty() &&
+                     std::ranges::none_of(ws.http_clients, [&](auto const& hc) { return hc.tag == ws.default_http_client; }))
+                ws.default_http_client.clear();
+
             std::erase_if(ws.rule_sets, [&](auto const& a) { return a.source_subscription_id == sub.id; });
             for (auto const& rs : doc.rule_sets) {
                 if (rs.source_type != "remote" || !rs.url.starts_with("https://")) {
@@ -175,7 +198,8 @@ namespace provider {
                 }
                 WorkspaceRuleSetAsset asset{
                     .tag = rs.tag, .source_type = "remote", .format = rs.format, .url = rs.url,
-                    .sha256 = rs.sha256, .http_client = rs.http_client,
+                    .sha256 = rs.sha256,
+                    .http_client = !rs.http_client.empty() ? rs.http_client : doc.default_http_client,
                     .source_subscription_id = sub.id, .update_interval_ms = rs.update_interval_ms,
                 };
                 ws.rule_sets.push_back(std::move(asset));
@@ -247,7 +271,7 @@ namespace provider {
             auto encoded = glaze::write_json(ws);
             if (!encoded) { res.errors.push_back("failed to serialize workspace JSON"); return res; }
             res.ok = true;
-            res.workspace_json = std::move(*encoded);
+            res.workspace_json = sanitize_json_payload(*encoded);
             return res;
         }
 
@@ -333,6 +357,7 @@ namespace provider {
         run_tier(tier4_key, true);  run_tier(tier5_key, true);
 
         std::unordered_map<std::string, std::string> raw_name_to_id;
+        for (auto const& alias : doc.direct_aliases) raw_name_to_id.try_emplace(alias, "direct");
         for (std::size_t ii = 0; ii < incoming.size(); ++ii) {
             if (in_match[ii]) {
                 auto const& old_ob = old_sub_obs[*in_match[ii]];
@@ -393,7 +418,7 @@ namespace provider {
         auto encoded = glaze::write_json(ws);
         if (!encoded) { res.errors.push_back("failed to serialize refreshed workspace JSON"); return res; }
         res.ok = true;
-        res.workspace_json = std::move(*encoded);
+        res.workspace_json = sanitize_json_payload(*encoded);
         return res;
     }
 

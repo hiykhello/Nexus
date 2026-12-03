@@ -156,12 +156,28 @@ namespace provider::detail {
                         return std::unexpected("dns.servers[]: missing required modern 'type' field (legacy implicit server format removed in sing-box v1.14)");
                     if (s.get("domain_strategy"))
                         return std::unexpected("dns.servers[]: deprecated 'domain_strategy' was removed in sing-box v1.14; use 'domain_resolver'");
+                    if (auto ok = check_numeric_fallback_delay(s, "dns.servers[]"); !ok) return ok;
                     if (auto ok = check_tls_deprecated(s.get("tls"), "dns.servers[]"); !ok) return ok;
                 }
             }
             if (auto* rules = dns.get("rules"); rules && rules->kind == JsonVal::Kind::arr_v) {
                 for (auto const& r : rules->arr)
                     if (auto ok = check_dns_rule_deprecated(r); !ok) return ok;
+            }
+            return {};
+        }
+
+        auto check_http_clients_deprecated(JsonVal const& hcs) -> std::expected<void, std::string> {
+            for (auto const& hc : hcs.arr) {
+                if (hc.kind != JsonVal::Kind::obj_v) continue;
+                auto tag = hc.get("tag") ? hc.get("tag")->as_str() : std::string{};
+                std::string ctx = tag.empty() ? std::string("http_clients[]") : ("http_clients[" + tag + "]");
+                if (hc.get("domain_strategy"))
+                    return std::unexpected(ctx + ": deprecated dial field 'domain_strategy' was removed in sing-box v1.14; use 'domain_resolver'");
+                if (hc.get("proxy_protocol") || hc.get("proxy_protocol_accept_no_header"))
+                    return std::unexpected(ctx + ": deprecated 'proxy_protocol' was removed in sing-box v1.6");
+                if (auto ok = check_numeric_fallback_delay(hc, ctx); !ok) return ok;
+                if (auto ok = check_tls_deprecated(hc.get("tls"), ctx); !ok) return ok;
             }
             return {};
         }
@@ -193,10 +209,14 @@ namespace provider::detail {
                 if (ep.kind != JsonVal::Kind::obj_v) continue;
                 if (ep.get("domain_strategy"))
                     return std::unexpected("endpoints[]: deprecated 'domain_strategy' was removed in sing-box v1.14; use 'domain_resolver'");
+                if (ep.get("proxy_protocol") || ep.get("proxy_protocol_accept_no_header"))
+                    return std::unexpected("endpoints[]: deprecated 'proxy_protocol' was removed in sing-box v1.6");
                 if (auto ok = check_numeric_fallback_delay(ep, "endpoints[]"); !ok) return ok;
                 if (auto ok = check_tls_deprecated(ep.get("tls"), "endpoints[]"); !ok) return ok;
             }
         }
+        if (auto* hcs = root.get("http_clients"); hcs && hcs->kind == JsonVal::Kind::arr_v)
+            if (auto ok = check_http_clients_deprecated(*hcs); !ok) return ok;
         if (auto* route = root.get("route"); route && route->kind == JsonVal::Kind::obj_v) {
             if (route->get("geoip") || route->get("geosite"))
                 return std::unexpected("route: deprecated 'route.geoip'/'route.geosite' was removed in sing-box v1.12; use 'route.rule_set'");

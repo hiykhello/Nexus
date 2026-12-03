@@ -2,6 +2,8 @@
 module provider;
 import std;
 import openvpn.ovpn_parser;
+import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider::detail {
@@ -57,16 +59,72 @@ namespace provider::detail {
         return false;
     }
 
-    auto parse_ovpn_document(std::string_view body) -> std::expected<ParsedDocument, std::string> {
+    auto parse_ovpn_document(std::string_view body, bool allow_external_files) -> std::expected<ParsedDocument, std::string> {
         auto parsed = openvpn::parse_ovpn(body);
         if (!parsed) return std::unexpected(parsed.error());
         auto const& cfg = *parsed;
         if (cfg.remotes.empty())
             return std::unexpected(".ovpn profile requires at least one 'remote' directive");
 
+        auto check_ext = [&](std::string_view directive, std::string_view block_name,
+                             std::string_view ext_path, std::string_view inline_pem) -> std::expected<void, std::string> {
+            if (ext_path.empty()) return {};
+            if (!allow_external_files) {
+                return std::unexpected(".ovpn external file directive '" + std::string(directive) +
+                                       "' is rejected by default; embed inline <" + std::string(block_name) +
+                                       "> or explicitly enable local allow-external-files");
+            }
+            if (inline_pem.empty() && !is_host_absolute_path(ext_path)) {
+                return std::unexpected(".ovpn external '" + std::string(directive) +
+                                       "' path must be an absolute local path: " + std::string(ext_path));
+            }
+            return {};
+        };
+        auto inline_wrap = [&]() -> std::string_view {
+            if (cfg.tls_wrap_mode == openvpn::OvpnTlsWrapMode::tls_auth) return cfg.inline_tls_auth;
+            if (cfg.tls_wrap_mode == openvpn::OvpnTlsWrapMode::tls_crypt) return cfg.inline_tls_crypt;
+            if (cfg.tls_wrap_mode == openvpn::OvpnTlsWrapMode::tls_crypt_v2) return cfg.inline_tls_crypt_v2;
+            return {};
+        }();
+        auto wrap_name = ovpn_wrap_kdl(cfg.tls_wrap_mode);
+        if (auto ok = check_ext("ca", "ca", cfg.ca_file, cfg.inline_ca); !ok) return std::unexpected(ok.error());
+        if (auto ok = check_ext("cert", "cert", cfg.cert_file, cfg.inline_cert); !ok) return std::unexpected(ok.error());
+        if (auto ok = check_ext("key", "key", cfg.key_file, cfg.inline_key); !ok) return std::unexpected(ok.error());
+        if (auto ok = check_ext(wrap_name.empty() ? "tls-auth" : wrap_name,
+                                wrap_name.empty() ? "tls-auth" : wrap_name,
+                                cfg.tls_wrap_file, inline_wrap); !ok)
+            return std::unexpected(ok.error());
+        if (!cfg.auth_user_pass_file.empty()) {
+            if (!allow_external_files) {
+                return std::unexpected(".ovpn external file directive 'auth-user-pass' is rejected by default; "
+                                       "embed inline <auth-user-pass> or explicitly enable local allow-external-files");
+            }
+            if (cfg.inline_username.empty() || cfg.inline_password.empty()) {
+                return std::unexpected(".ovpn external 'auth-user-pass' file cannot be imported directly because "
+                                       "Nexus requires separate username and single-line password-file; embed inline "
+                                       "<auth-user-pass> or configure authentication manually");
+            }
+        }
+
+        if (!cfg.verify_x509_name.empty()) {
+            if (cfg.verify_x509_type != "name") {
+                return std::unexpected(".ovpn verify-x509-name mode '" + cfg.verify_x509_type +
+                                       "' cannot be faithfully enforced by TLS server-name; migrate to exact hostname "
+                                       "'verify-x509-name <host> name' or pin 'peer-fingerprint'");
+            }
+            if (!is_domain_hostname(cfg.verify_x509_name) && !platform::parse_ip_address(cfg.verify_x509_name)) {
+                return std::unexpected(".ovpn verify-x509-name '" + cfg.verify_x509_name +
+                                       "' is not a valid DNS hostname or IP literal for TLS server-name; "
+                                       "migrate to exact hostname/IP or pin 'peer-fingerprint'");
+            }
+        }
+
         ParsedDocument doc{};
         doc.detected_format = ProviderFormat::ovpn;
-        doc.warnings = cfg.warnings;
+        for (auto const& w : cfg.warnings) {
+            if (allow_external_files && w.starts_with("external file directive '")) continue;
+            doc.warnings.push_back(w);
+        }
 
         ParsedProxy p{};
         p.protocol = ProxyProtocol::openvpn_client;
@@ -76,11 +134,7 @@ namespace provider::detail {
         p.tag = sanitize_tag("ovpn-" + p.host, "ovpn-client");
         p.display_name = "OpenVPN (" + p.host + ")";
 
-        auto default_tr = (cfg.proto == openvpn::Transport::tcp) ? std::string("tcp") : std::string("udp");
-        if (cfg.remotes.front().transport)
-            p.ovpn_transport = (*cfg.remotes.front().transport == openvpn::Transport::tcp) ? "tcp" : "udp";
-        else
-            p.ovpn_transport = default_tr;
+        p.ovpn_transport = (cfg.proto == openvpn::Transport::tcp) ? std::string("tcp") : std::string("udp");
 
         for (auto const& r : cfg.remotes) {
             ParsedOvpnRemote rem{.host = r.host, .port = r.port};

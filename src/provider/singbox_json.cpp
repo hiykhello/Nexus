@@ -129,11 +129,30 @@ namespace provider::detail {
                 if (c == '-' || (c >= '0' && c <= '9')) {
                     auto start = pos;
                     if (src[pos] == '-') ++pos;
-                    bool is_flt = false;
-                    while (pos < src.size() && (std::isdigit(static_cast<unsigned char>(src[pos])) ||
-                           src[pos] == '.' || src[pos] == 'e' || src[pos] == 'E' || src[pos] == '+' || src[pos] == '-')) {
-                        if (src[pos] == '.' || src[pos] == 'e' || src[pos] == 'E') is_flt = true;
+                    if (pos >= src.size() || src[pos] < '0' || src[pos] > '9')
+                        return std::unexpected("invalid JSON number");
+                    if (src[pos] == '0') {
                         ++pos;
+                        if (pos < src.size() && src[pos] >= '0' && src[pos] <= '9')
+                            return std::unexpected("invalid JSON number leading zero");
+                    } else {
+                        while (pos < src.size() && src[pos] >= '0' && src[pos] <= '9') ++pos;
+                    }
+                    bool is_flt = false;
+                    if (pos < src.size() && src[pos] == '.') {
+                        is_flt = true;
+                        ++pos;
+                        if (pos >= src.size() || src[pos] < '0' || src[pos] > '9')
+                            return std::unexpected("invalid JSON number fraction");
+                        while (pos < src.size() && src[pos] >= '0' && src[pos] <= '9') ++pos;
+                    }
+                    if (pos < src.size() && (src[pos] == 'e' || src[pos] == 'E')) {
+                        is_flt = true;
+                        ++pos;
+                        if (pos < src.size() && (src[pos] == '+' || src[pos] == '-')) ++pos;
+                        if (pos >= src.size() || src[pos] < '0' || src[pos] > '9')
+                            return std::unexpected("invalid JSON number exponent");
+                        while (pos < src.size() && src[pos] >= '0' && src[pos] <= '9') ++pos;
                     }
                     if (!is_flt) {
                         std::int64_t iv = 0;
@@ -156,10 +175,17 @@ namespace provider::detail {
             return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
         }
 
-        auto parse_dial_common(JsonVal const& ob, ParsedProxy& p) -> void {
+        auto is_direct_alias(std::string_view clean, std::set<std::string> const& direct_aliases) -> bool {
+            if (lower_ascii(clean) == "direct" || direct_aliases.contains(std::string(clean))) return true;
+            auto san = sanitize_tag(clean, {});
+            return !san.empty() && direct_aliases.contains(san);
+        }
+
+        auto parse_dial_common(JsonVal const& ob, ParsedProxy& p, std::set<std::string> const& direct_aliases) -> void {
             if (auto* dt = ob.get("detour")) {
                 p.detour_raw = clean_display_name(dt->as_str());
-                if (lower_ascii(p.detour_raw) != "direct") p.detour = sanitize_tag(p.detour_raw, {});
+                if (is_direct_alias(p.detour_raw, direct_aliases)) p.detour_raw.clear();
+                else p.detour = sanitize_tag(p.detour_raw, {});
             }
             if (auto const* dr = ob.get("domain_resolver"); dr && dr->kind != JsonVal::Kind::null_v) {
                 if (dr->kind == JsonVal::Kind::str_v) p.domain_resolver = sanitize_tag(dr->sval, {});
@@ -222,12 +248,13 @@ namespace provider::detail {
             }
         }
 
-        auto parse_singbox_proxy(JsonVal const& ob, std::vector<std::string>& warnings)
+        auto parse_singbox_proxy(JsonVal const& ob, std::set<std::string> const& direct_aliases,
+                                 std::vector<std::string>& warnings)
             -> std::expected<ParsedProxy, std::string> {
             auto type = lower_ascii(get_str(ob, "type"));
             auto tag_raw = clean_display_name(get_str(ob, "tag"));
             ParsedProxy p{};
-            parse_dial_common(ob, p);
+            parse_dial_common(ob, p, direct_aliases);
 
             if (type == "tor") {
                 p.protocol = ProxyProtocol::tor; p.tls_enabled = false; p.udp = false;
@@ -331,6 +358,9 @@ namespace provider::detail {
         JsonDomParser parser{body};
         auto root = parser.parse();
         if (!root) return std::unexpected(root.error());
+        parser.skip_ws();
+        if (parser.pos != parser.src.size())
+            return std::unexpected("unexpected trailing JSON token");
         ParsedDocument doc{};
         if (hint == ProviderFormat::sip008_json || root->kind == JsonVal::Kind::arr_v || root->get("servers")) {
             auto const* arr = root->kind == JsonVal::Kind::arr_v ? &*root : root->get("servers");
@@ -349,6 +379,18 @@ namespace provider::detail {
             if (it == "mixed" || it == "socks" || it == "http")
                 doc.inbound_type = (it == "socks") ? "socks5" : it;
             if (auto lp = valid_port(in0.get("listen_port"))) doc.inbound_port = *lp;
+            if (auto itag = clean_display_name(get_str(in0, "tag")); !itag.empty())
+                doc.inbound_tag = sanitize_tag(itag, "local-in");
+        }
+        if (auto* obs = root->get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
+            for (auto const& ob : obs->arr) {
+                if (ob.kind != JsonVal::Kind::obj_v || lower_ascii(get_str(ob, "type")) != "direct") continue;
+                if (auto raw_tag = clean_display_name(get_str(ob, "tag")); !raw_tag.empty()) {
+                    doc.direct_aliases.insert(raw_tag);
+                    if (auto san = sanitize_tag(raw_tag, {}); !san.empty())
+                        doc.direct_aliases.insert(std::move(san));
+                }
+            }
         }
         parse_singbox_dns_and_http(*root, doc);
         if (auto* obs = root->get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
@@ -368,14 +410,16 @@ namespace provider::detail {
                         for (auto const& m : mems->arr) {
                             auto ms = clean_display_name(m.as_str());
                             auto ml = lower_ascii(ms);
-                            std::string norm = (ml == "direct") ? "direct" : (ml == "block" || ml == "reject") ? "block" : ms;
+                            std::string norm = is_direct_alias(ms, doc.direct_aliases) ? "direct"
+                                : (ml == "block" || ml == "reject") ? "block" : ms;
                             if (!norm.empty() && seen.insert(norm).second) g.members.push_back(std::move(norm));
                         }
                     }
                     if (auto* df = ob.get("default"); df && !df->as_str().empty()) {
                         auto ds = clean_display_name(df->as_str());
                         auto dl = lower_ascii(ds);
-                        g.selected = (dl == "direct") ? "direct" : (dl == "block" || dl == "reject") ? "block" : ds;
+                        g.selected = is_direct_alias(ds, doc.direct_aliases) ? "direct"
+                            : (dl == "block" || dl == "reject") ? "block" : ds;
                     }
                     if (auto* iec = ob.get("interrupt_exist_connections")) g.interrupt_exist_connections = iec->as_bool(false);
                     if (auto* u = ob.get("url"); u && !u->as_str().empty()) g.probe_url = u->as_str();
@@ -391,14 +435,14 @@ namespace provider::detail {
                     doc.groups.push_back(std::move(g));
                     continue;
                 }
-                auto p = parse_singbox_proxy(ob, doc.warnings);
+                auto p = parse_singbox_proxy(ob, doc.direct_aliases, doc.warnings);
                 if (!p) doc.warnings.push_back(p.error());
                 else doc.proxies.push_back(std::move(*p));
             }
         }
         if (auto* eps = root->get("endpoints"); eps && eps->kind == JsonVal::Kind::arr_v) {
             for (auto const& ep : eps->arr) {
-                auto p = parse_singbox_endpoint(ep);
+                auto p = parse_singbox_endpoint(ep, doc.direct_aliases);
                 if (!p) doc.warnings.push_back(p.error());
                 else doc.proxies.push_back(std::move(*p));
             }

@@ -10,7 +10,8 @@ export namespace provider {
     [[nodiscard]] auto parse_subscription_userinfo(std::string_view header)
         -> std::optional<SubscriptionUserinfo>;
     [[nodiscard]] auto parse_share_uri(std::string_view uri) -> std::expected<ParsedProxy, std::string>;
-    [[nodiscard]] auto parse_subscription(std::string_view body, ProviderFormat fmt = ProviderFormat::auto_detect)
+    [[nodiscard]] auto parse_subscription(std::string_view body, ProviderFormat fmt = ProviderFormat::auto_detect,
+                                          bool allow_external_files = false)
         -> std::expected<ParsedDocument, std::string>;
     [[nodiscard]] auto apply_filter(std::vector<ParsedProxy>& proxies, ProviderFilter const& filter)
         -> std::expected<void, std::string>;

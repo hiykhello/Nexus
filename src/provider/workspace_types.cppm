@@ -50,6 +50,23 @@ export namespace provider {
         bool padding = false;
     };
 
+    struct WorkspaceWireGuardPeer {
+        std::string server;
+        std::uint16_t port = 0;
+        std::string public_key;
+        std::string preshared_key;
+        std::vector<std::string> allowed_ips;
+        std::string reserved;
+        std::uint16_t keepalive_s = 0;
+        auto operator==(WorkspaceWireGuardPeer const&) const -> bool = default;
+    };
+
+    struct WorkspaceOvpnPullFilter {
+        std::string action; // "accept" | "ignore" | "reject"
+        std::string prefix;
+        auto operator==(WorkspaceOvpnPullFilter const&) const -> bool = default;
+    };
+
     struct WorkspaceNodeExtra {
         std::string hy2_ports;
         std::uint32_t hy2_hop_interval_ms = 0;
@@ -63,6 +80,9 @@ export namespace provider {
         std::vector<std::string> wg_local_addresses;
         std::string wg_reserved;
         std::uint16_t wg_mtu = 1420;
+        std::uint16_t wg_keepalive_s = 0;
+        std::uint16_t wg_listen_port = 0;
+        std::vector<WorkspaceWireGuardPeer> wg_peers;
         std::string masque_mode;
         std::string masque_path;
         std::vector<std::string> masque_local_addresses;
@@ -70,6 +90,7 @@ export namespace provider {
         int snell_version = 5;
         std::string snell_obfs;
         std::string snell_obfs_host;
+        std::string snell_obfs_uri;
         std::string snell_mode;
         std::string snell_userkey;
         bool shadowtls_strict_tls13 = true;
@@ -77,21 +98,26 @@ export namespace provider {
         bool endpoint_system = false;
         std::string endpoint_interface_name;
         bool endpoint_on_demand = false;
+        std::string l3_udp_mapping;
+        std::uint32_t l3_idle_timeout_s = 0;
         std::string ts_control_url, ts_auth_key, ts_state_dir, ts_hostname, ts_exit_node;
         bool ts_ephemeral = false, ts_accept_routes = false, ts_exit_node_allow_lan = false;
         std::vector<std::string> ts_advertise_routes;
         std::string ovpn_transport, ovpn_cipher, ovpn_tls_auth_mode, ovpn_static_key_pem;
         std::vector<std::string> ovpn_data_ciphers, ovpn_remotes;
         std::optional<int> ovpn_key_direction;
-        bool ovpn_tls_auth_sha1 = false, ovpn_route_no_pull = false;
+        bool ovpn_tls_auth_sha1 = false, ovpn_remote_random = false, ovpn_route_no_pull = false;
         std::uint16_t ovpn_mtu = 0, ovpn_mss_fix = 0, ovpn_keepalive_s = 0, ovpn_keepalive_timeout_s = 0;
         std::uint32_t ovpn_reneg_sec = 0;
+        std::uint64_t ovpn_reneg_bytes = 0, ovpn_reneg_pkts = 0;
         std::uint8_t ovpn_explicit_exit_notify = 0;
+        std::vector<WorkspaceOvpnPullFilter> ovpn_pull_filters;
         std::string oc_group, oc_cookie, oc_token_mode, oc_token_secret, oc_user_agent;
         bool oc_dtls = true;
         std::uint16_t oc_mtu = 0;
         std::string masque_authority, masque_remote_public_key;
         std::uint8_t masque_version = 3;
+        bool masque_disable_version_fallback = false;
         std::vector<std::string> masque_advertise_routes;
         std::uint16_t masque_mtu = 0;
     };
@@ -264,6 +290,15 @@ export namespace provider {
         std::uint32_t update_interval_ms = 3600000;
     };
 
+    struct WorkspaceHttpClient {
+        std::string tag;
+        std::string detour_target = "direct"; // TargetRef: "direct" | <outbound_id> | <manual_selector_group_id>
+        std::string domain_resolver;
+        std::string ca_file;
+        std::string source_subscription_id;
+        auto operator==(WorkspaceHttpClient const&) const -> bool = default;
+    };
+
     // 6. Raw KDL configs (excluded from share bundles; sandboxed when untrusted/remote).
     struct WorkspaceRawConfig {
         std::string id;
@@ -286,6 +321,8 @@ export namespace provider {
         std::vector<WorkspaceRoutingScheme> routing_schemes;
         WorkspaceDns dns{};
         std::vector<WorkspaceRuleSetAsset> rule_sets;
+        std::vector<WorkspaceHttpClient> http_clients;
+        std::string default_http_client;
         std::vector<WorkspaceRawConfig> raw_configs;
     };
 

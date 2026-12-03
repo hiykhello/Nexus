@@ -1,15 +1,9 @@
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <cstdio>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module provider;
 import std;
 import glaze;
+import provider.kdl_escape;
+import provider.secret_file;
+import provider.node_convert;
 import :detail;
 
 namespace provider {
@@ -33,6 +27,8 @@ namespace provider {
             if (ec) dir = std::filesystem::absolute(opts.secrets_dir, ec);
             if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
             auto path = (dir / (unique + ".secret")).string();
+            if (!is_host_absolute_path(path))
+                return std::unexpected("resolved secret path is not absolute: " + path);
             staged.push_back({std::move(unique), path, std::string(content)});
             return path;
         }
@@ -49,69 +45,11 @@ namespace provider {
             std::error_code ec;
             auto dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
             if (ec) dir = std::filesystem::absolute(opts.secrets_dir, ec);
-            std::filesystem::create_directories(dir, ec);
-            if (ec) return std::unexpected("cannot create secrets-dir: " + ec.message());
-#if !defined(_WIN32)
-            int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-            if (dfd < 0) return std::unexpected("cannot open secrets-dir safely: " + dir.string());
-            struct DirFd { int fd; ~DirFd() { if (fd >= 0) ::close(fd); } } d{dfd};
-            struct stat st{};
-            if (::fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || ::fchmod(dfd, 0700) != 0)
-                return std::unexpected("unsafe secrets-dir ownership or permissions: " + dir.string());
-            static std::atomic<std::uint64_t> seq{0};
-            std::vector<std::pair<std::string, std::string>> temps;
-            temps.reserve(staged.size());
-            auto cleanup_temps = [&](std::size_t from = 0) noexcept {
-                for (std::size_t i = from; i < temps.size(); ++i)
-                    (void)::unlinkat(dfd, temps[i].first.c_str(), 0);
-            };
-            for (auto const& s : staged) {
-                auto base = s.unique + ".secret";
-                auto tmp = std::format(".{}.tmp.{}.{}", base, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
-                int fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-                if (fd < 0) { cleanup_temps(); return std::unexpected("cannot create secret file: " + s.path); }
-                auto drop = [&] { ::close(fd); (void)::unlinkat(dfd, tmp.c_str(), 0); cleanup_temps(); };
-                if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod secret file: " + s.path); }
-                for (std::size_t off = 0; off < s.content.size();) {
-                    auto n = ::write(fd, s.content.data() + off, s.content.size() - off);
-                    if (n <= 0) { if (n < 0 && errno == EINTR) continue; drop(); return std::unexpected("cannot write secret file: " + s.path); }
-                    off += static_cast<std::size_t>(n);
-                }
-                if (::close(fd) != 0) { (void)::unlinkat(dfd, tmp.c_str(), 0); cleanup_temps(); return std::unexpected("cannot close secret file: " + s.path); }
-                temps.emplace_back(std::move(tmp), std::move(base));
-            }
-            for (std::size_t i = 0; i < temps.size(); ++i) {
-                if (::renameat(dfd, temps[i].first.c_str(), dfd, temps[i].second.c_str()) != 0) {
-                    cleanup_temps(i);
-                    return std::unexpected("cannot install secret file: " + staged[i].path);
-                }
-            }
-#else
-            std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-            static std::atomic<std::uint64_t> seq{0};
-            std::vector<std::pair<std::filesystem::path, std::filesystem::path>> temps;
-            temps.reserve(staged.size());
-            auto cleanup_temps = [&](std::size_t from = 0) noexcept {
-                std::error_code rm_ec;
-                for (std::size_t i = from; i < temps.size(); ++i) std::filesystem::remove(temps[i].first, rm_ec);
-            };
-            for (auto const& s : staged) {
-                auto final_p = dir / (s.unique + ".secret");
-                auto tmp_p = dir / std::format(".{}.secret.tmp.{}", s.unique, seq.fetch_add(1, std::memory_order_relaxed));
-                std::ofstream out(tmp_p, std::ios::out | std::ios::binary | std::ios::trunc);
-                if (!out) { cleanup_temps(); return std::unexpected("cannot write secret file: " + s.path); }
-                out.write(s.content.data(), static_cast<std::streamsize>(s.content.size()));
-                out.close();
-                if (!out) { std::error_code rm_ec; std::filesystem::remove(tmp_p, rm_ec); cleanup_temps(); return std::unexpected("cannot flush secret file: " + s.path); }
-                std::filesystem::permissions(tmp_p, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                             std::filesystem::perm_options::replace, ec);
-                temps.emplace_back(std::move(tmp_p), std::move(final_p));
-            }
-            for (std::size_t i = 0; i < temps.size(); ++i) {
-                std::filesystem::rename(temps[i].first, temps[i].second, ec);
-                if (ec) { cleanup_temps(i); return std::unexpected("cannot install secret file: " + staged[i].path); }
-            }
-#endif
+            if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
+            std::vector<SecretFileWrite> writes;
+            writes.reserve(staged.size());
+            for (auto const& s : staged) writes.push_back({s.unique + ".secret", s.content, s.path});
+            if (auto ok = write_secret_files_batch(dir, writes); !ok) return std::unexpected(ok.error());
             for (auto const& s : staged) {
                 committed_secrets.insert(s.unique);
                 if (written_paths) written_paths->push_back(s.path);
@@ -122,7 +60,7 @@ namespace provider {
 
     auto convert_config_to_nodes_json(std::string_view input, ConvertOptions const& opts)
         -> std::expected<std::pair<std::string, std::vector<std::string>>, std::string> {
-        auto parsed = parse_subscription(input, opts.format);
+        auto parsed = parse_subscription(input, opts.format, opts.allow_external_files);
         if (!parsed) return std::unexpected(parsed.error());
         auto doc = std::move(*parsed);
         if (auto ok = apply_filter(doc.proxies, opts.filter); !ok) return std::unexpected(ok.error());
@@ -168,8 +106,14 @@ namespace provider {
             if (emitted++) json.push_back(',');
             auto standalone = dedent_two(*kdl);
             std::string_view primary_secret = node_secrets.empty() ? std::string_view{} : std::string_view(node_secrets.front());
+            bool structured = can_emit_lossless_structured_node(p);
+            std::string_view disp = p.display_name.empty() ? std::string_view(p.tag) : std::string_view(p.display_name);
             json += "{\"tag\":";
             json += detail::json_escape(p.tag);
+            json += ",\"display_name\":";
+            json += detail::json_escape(disp);
+            json += ",\"kind\":";
+            json += structured ? "\"protocol\"" : "\"custom_kdl\"";
             json += ",\"protocol\":";
             json += detail::json_escape(detail::protocol_kdl_name(p.protocol));
             json += ",\"host\":";
@@ -185,6 +129,13 @@ namespace provider {
             }
             json += "],\"kdl\":";
             json += detail::json_escape(standalone);
+            if (structured) {
+                auto ws_node = convert_parsed_proxy_to_workspace_node(p);
+                if (auto node_json = glaze::write_json(ws_node); node_json) {
+                    json += ",\"node\":";
+                    json += sanitize_json_payload(*node_json);
+                }
+            }
             json.push_back('}');
         }
         if (emitted == 0) return std::unexpected("no valid proxies could be emitted");

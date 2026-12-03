@@ -4,7 +4,10 @@
 
 import std;
 import config;
+import glaze;
 import provider;
+import provider.kdl_escape;
+import provider.secret_file;
 import provider.workspace_compose;
 
 namespace {
@@ -443,12 +446,17 @@ corp-secret-pass
     }
 }
 
+#include "provider_c1_audit_tests.hpp"
+
 int main() {
     TempDir tmp("nexus-provider-sb-ovpn");
     test_deprecated_singbox_fields_rejected();
     test_modern_singbox_115_full_conversion(tmp);
     test_ovpn_direct_import_and_validation(tmp);
     test_workspace_v2_endpoints_and_roundtrip(tmp);
+    test_c1_secret_files_and_abs_paths(tmp);
+    test_c1_ovpn_hardening(tmp);
+    test_c1_singbox_and_kdl_escape(tmp);
     if (g_failures != 0) {
         std::cerr << g_failures << " test(s) failed\n";
         return 1;

@@ -4,6 +4,7 @@ import std;
 import config;
 import glaze;
 import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider::ws_detail {
@@ -176,10 +177,10 @@ namespace provider::ws_detail {
             upsert(c + "\n", "control");
         }
         // 4. state
-        if ((!h.state_dir.empty() && h.state_dir.starts_with('/')) || (!h.cache_dir.empty() && h.cache_dir.starts_with('/'))) {
+        if ((!h.state_dir.empty() && is_host_absolute_path(h.state_dir)) || (!h.cache_dir.empty() && is_host_absolute_path(h.cache_dir))) {
             std::string s = "state {\n";
-            if (!h.state_dir.empty() && h.state_dir.starts_with('/')) s += "  directory " + kdl_quote(h.state_dir) + "\n";
-            if (!h.cache_dir.empty() && h.cache_dir.starts_with('/')) s += "  cache-directory " + kdl_quote(h.cache_dir) + "\n";
+            if (!h.state_dir.empty() && is_host_absolute_path(h.state_dir)) s += "  directory " + kdl_quote(h.state_dir) + "\n";
+            if (!h.cache_dir.empty() && is_host_absolute_path(h.cache_dir)) s += "  cache-directory " + kdl_quote(h.cache_dir) + "\n";
             upsert(s + "}\n", "state");
         }
         // 5. log
@@ -187,7 +188,7 @@ namespace provider::ws_detail {
             auto lvl = lower_ascii(h.log_level);
             if (lvl != "trace" && lvl != "debug" && lvl != "info" && lvl != "warn" && lvl != "error" && lvl != "off") lvl = "info";
             std::string l = "log {\n  level " + kdl_quote(lvl) + "\n";
-            if (!h.log_file.empty() && h.log_file.starts_with('/')) l += "  sink \"file\" path=" + kdl_quote(h.log_file) + "\n";
+            if (!h.log_file.empty() && is_host_absolute_path(h.log_file)) l += "  sink \"file\" path=" + kdl_quote(h.log_file) + "\n";
             upsert(l + "}\n", "log");
         }
         // 6. optional dns override (must run BEFORE inbounds so ctx.fake_ip_active is accurate!)

@@ -4,6 +4,7 @@ import std;
 import config;
 import glaze;
 import platform.ip_address;
+import provider.secret_file;
 import :detail;
 
 namespace provider::ws_detail {
@@ -199,7 +200,7 @@ namespace provider::ws_detail {
             os << "    " << kdl_quote(a.tag) << " type=\"remote\" url=" << kdl_quote(a.url) << " format=" << kdl_quote(fmt);
             std::string hc = !a.http_client.empty() ? sanitize_tag(a.http_client, "ruleset-http") : std::string{};
             if (!hc.empty()) os << " http-client=" << kdl_quote(hc);
-            else if (is_dns) os << " http-client=\"ruleset-http\"";
+            (void)is_dns;
             if (!a.sha256.empty()) os << " sha256=" << kdl_quote(a.sha256);
             if (a.update_interval_ms >= 1000 && a.update_interval_ms <= 86400000) os << " update-interval-ms=" << a.update_interval_ms;
             os << '\n';
@@ -343,7 +344,7 @@ namespace provider::ws_detail {
         }
         std::string fakeip_line;
         if (sd.fake_ip_enabled) {
-            if (ctx.host.state_dir.empty() || !ctx.host.state_dir.starts_with('/')) {
+            if (ctx.host.state_dir.empty() || !is_host_absolute_path(ctx.host.state_dir)) {
                 ctx.warnings.push_back("fake-ip disabled: absolute host.state_dir is required");
             } else {
                 if (!dns_listen_ep) dns_listen_ep = {"127.0.0.1", 1053};

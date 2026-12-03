@@ -113,6 +113,8 @@ namespace openvpn {
         }
 
         auto apply_inline_block(OvpnConfig& cfg, std::string_view tag, std::string& content) -> std::expected<void, std::string> {
+            if (tag != "peer-fingerprint" && tag != "auth-user-pass" && trim_ws(content).empty())
+                return std::unexpected("empty inline <" + std::string(tag) + "> block");
             if (tag == "ca") cfg.inline_ca = std::move(content);
             else if (tag == "cert") cfg.inline_cert = std::move(content);
             else if (tag == "key") { cleanse_string(cfg.inline_key); cfg.inline_key = take_secret(content); }
@@ -208,6 +210,14 @@ namespace openvpn {
         OvpnConfig cfg;
         std::optional<std::string> legacy_cipher;
         bool data_ciphers_seen = false;
+        bool need_inline_ca = false, need_inline_cert = false, need_inline_key = false;
+        bool need_inline_tls_auth = false, need_inline_tls_crypt = false, need_inline_tls_crypt_v2 = false;
+        bool need_inline_auth_user_pass = false;
+        auto check_ext_path = [](std::string_view dir, std::string_view tok) -> std::expected<void, std::string> {
+            if (tok.empty() || tok.find('\0') != std::string_view::npos)
+                return std::unexpected("invalid empty or NUL path in .ovpn " + std::string(dir));
+            return {};
+        };
         std::string active_tag, block_buf;
         struct BlockWipe { std::string& b; ~BlockWipe() { cleanse_string(b); } } bw{block_buf};
 
@@ -311,7 +321,14 @@ namespace openvpn {
                 cfg.key_direction = *kd;
             } else if (dir == "auth-user-pass") {
                 cfg.auth_user_pass = true;
-                if (t.size() >= 2 && t[1] != "[inline]") cfg.auth_user_pass_file = t[1];
+                if (t.size() >= 2) {
+                    if (t[1] == "[inline]") need_inline_auth_user_pass = true;
+                    else {
+                        if (auto ok = check_ext_path(dir, t[1]); !ok) return std::unexpected(ok.error());
+                        cfg.auth_user_pass_file = t[1];
+                        cfg.warnings.push_back("external file directive 'auth-user-pass' requires explicit local allow-external-files opt-in");
+                    }
+                }
             } else if (dir == "auth-nocache") {
                 cfg.auth_nocache = true;
             } else if (dir == "tun-mtu") {
@@ -370,7 +387,12 @@ namespace openvpn {
             } else if (dir == "tls-auth") {
                 if (t.size() < 2) return std::unexpected(".ovpn tls-auth requires key path");
                 if (auto ok = set_wrap_mode(cfg, OvpnTlsWrapMode::tls_auth); !ok) return std::unexpected(ok.error());
-                if (t[1] != "[inline]") cfg.tls_wrap_file = t[1];
+                if (t[1] == "[inline]") need_inline_tls_auth = true;
+                else {
+                    if (auto ok = check_ext_path(dir, t[1]); !ok) return std::unexpected(ok.error());
+                    cfg.tls_wrap_file = t[1];
+                    cfg.warnings.push_back("external file directive 'tls-auth' requires explicit local allow-external-files opt-in");
+                }
                 if (t.size() >= 3) {
                     auto kd = parse_key_dir(t[2]);
                     if (!kd) return std::unexpected("invalid key direction in .ovpn tls-auth");
@@ -380,13 +402,30 @@ namespace openvpn {
                 if (t.size() < 2) return std::unexpected(".ovpn " + dir + " requires key path");
                 auto mode = (dir == "tls-crypt") ? OvpnTlsWrapMode::tls_crypt : OvpnTlsWrapMode::tls_crypt_v2;
                 if (auto ok = set_wrap_mode(cfg, mode); !ok) return std::unexpected(ok.error());
-                if (t[1] != "[inline]") cfg.tls_wrap_file = t[1];
-            } else if ((dir == "ca" || dir == "cert" || dir == "key") && t.size() >= 2 && t[1] != "[inline]") {
-                (dir == "ca" ? cfg.ca_file : (dir == "cert" ? cfg.cert_file : cfg.key_file)) = t[1];
+                if (t[1] == "[inline]") (dir == "tls-crypt" ? need_inline_tls_crypt : need_inline_tls_crypt_v2) = true;
+                else {
+                    if (auto ok = check_ext_path(dir, t[1]); !ok) return std::unexpected(ok.error());
+                    cfg.tls_wrap_file = t[1];
+                    cfg.warnings.push_back("external file directive '" + dir + "' requires explicit local allow-external-files opt-in");
+                }
+            } else if (dir == "ca" || dir == "cert" || dir == "key") {
+                if (t.size() < 2) return std::unexpected(".ovpn " + dir + " requires file path or [inline]");
+                if (t[1] == "[inline]") {
+                    (dir == "ca" ? need_inline_ca : (dir == "cert" ? need_inline_cert : need_inline_key)) = true;
+                } else {
+                    if (auto ok = check_ext_path(dir, t[1]); !ok) return std::unexpected(ok.error());
+                    (dir == "ca" ? cfg.ca_file : (dir == "cert" ? cfg.cert_file : cfg.key_file)) = t[1];
+                    cfg.warnings.push_back("external file directive '" + dir + "' requires explicit local allow-external-files opt-in");
+                }
             } else if (dir == "verify-x509-name") {
-                if (t.size() < 2) return std::unexpected(".ovpn verify-x509-name requires name");
+                if (t.size() < 2 || t.size() > 3) return std::unexpected(".ovpn verify-x509-name requires name [type]");
+                if (t[1].empty() || t[1].find('\0') != std::string::npos)
+                    return std::unexpected("invalid empty or NUL value in .ovpn verify-x509-name");
+                auto mode = t.size() >= 3 ? to_lower_ascii(t[2]) : std::string("subject");
+                if (mode != "subject" && mode != "name" && mode != "name-prefix")
+                    return std::unexpected("unsupported .ovpn verify-x509-name match type: " + t[2]);
                 cfg.verify_x509_name = t[1];
-                cfg.verify_x509_type = t.size() >= 3 ? to_lower_ascii(t[2]) : "subject";
+                cfg.verify_x509_type = std::move(mode);
             } else if (dir == "peer-fingerprint") {
                 if (t.size() < 2) return std::unexpected(".ovpn peer-fingerprint requires fingerprint");
                 cfg.peer_fingerprints.push_back(t[1]);
@@ -394,6 +433,13 @@ namespace openvpn {
         }
 
         if (!active_tag.empty()) return std::unexpected("unclosed inline block <" + active_tag + "> in .ovpn");
+        if (need_inline_ca && cfg.inline_ca.empty()) return std::unexpected(".ovpn ca [inline] missing <ca> block");
+        if (need_inline_cert && cfg.inline_cert.empty()) return std::unexpected(".ovpn cert [inline] missing <cert> block");
+        if (need_inline_key && cfg.inline_key.empty()) return std::unexpected(".ovpn key [inline] missing <key> block");
+        if (need_inline_tls_auth && cfg.inline_tls_auth.empty()) return std::unexpected(".ovpn tls-auth [inline] missing <tls-auth> block");
+        if (need_inline_tls_crypt && cfg.inline_tls_crypt.empty()) return std::unexpected(".ovpn tls-crypt [inline] missing <tls-crypt> block");
+        if (need_inline_tls_crypt_v2 && cfg.inline_tls_crypt_v2.empty()) return std::unexpected(".ovpn tls-crypt-v2 [inline] missing <tls-crypt-v2> block");
+        if (need_inline_auth_user_pass && cfg.inline_username.empty()) return std::unexpected(".ovpn auth-user-pass [inline] missing <auth-user-pass> block");
         if (legacy_cipher.has_value()) {
             if (!data_ciphers_seen || cfg.data_ciphers.empty()) {
                 return std::unexpected("unsupported legacy OpenVPN cipher '" + *legacy_cipher +
