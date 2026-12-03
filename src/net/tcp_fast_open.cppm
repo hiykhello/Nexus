@@ -1,7 +1,9 @@
 module;
+#if defined(__linux__)
 #include <cerrno>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 export module net.tcp_fast_open;
 import std;
@@ -37,6 +39,9 @@ export namespace net {
             if(!error && Clock::now()>=deadline)error=std::make_error_code(std::errc::timed_out);
             co_return FastOpenResult{error};
         }
+        if(stop.stop_requested())co_return FastOpenResult{std::make_error_code(std::errc::operation_canceled)};
+        if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out)};
+#if defined(__linux__) && defined(MSG_FASTOPEN)
         sockaddr_storage address{};socklen_t length;
         if(endpoint.is_v4()) {
             auto* value=reinterpret_cast<sockaddr_in*>(&address);value->sin_family=AF_INET;value->sin_port=htons(endpoint.port());
@@ -46,9 +51,6 @@ export namespace net {
             auto ip=endpoint.address().to_v6();auto bytes=ip.to_bytes();std::memcpy(&value->sin6_addr,bytes.data(),bytes.size());
             value->sin6_scope_id=ip.scope_id();length=sizeof(*value);
         }
-        if(stop.stop_requested())co_return FastOpenResult{std::make_error_code(std::errc::operation_canceled)};
-        if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out)};
-#if defined(__linux__) && defined(MSG_FASTOPEN)
         auto count=::sendto(socket.native_handle(),payload.data(),payload.size(),MSG_FASTOPEN|MSG_DONTWAIT|MSG_NOSIGNAL,
                             reinterpret_cast<sockaddr const*>(&address),length);
         std::size_t accepted=0;
@@ -66,7 +68,6 @@ export namespace net {
         if(error_length!=sizeof(socket_error))co_return FastOpenResult{std::make_error_code(std::errc::protocol_error),accepted};
         co_return FastOpenResult{{socket_error,std::generic_category()},accepted};
 #else
-        (void)address; (void)length;
         co_return FastOpenResult{std::make_error_code(std::errc::operation_not_supported),0,true};
 #endif
     }

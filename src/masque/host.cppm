@@ -1,6 +1,3 @@
-module;
-#include <fcntl.h>
-#include <unistd.h>
 export module masque.host;
 import std;
 import functional;
@@ -9,6 +6,8 @@ import masque.ip_server;
 import masque.config;
 import masque.udp_session;
 import net.udp_socket;
+import platform.socket_fast_io;
+import platform.socket_options;
 import dns.local_config;
 import dns.corosio_local;
 import nghttp3;
@@ -105,8 +104,9 @@ export namespace masque {
         auto launch_watch(UdpHandle handle,int fd) -> bool {
             if(handle.slot>=Streams || watches_[handle.slot])return false;
             auto watch=std::make_unique<Watch>(context_,handle,fd);
-            auto duplicate=::fcntl(fd,F_DUPFD_CLOEXEC,0);if(duplicate<0)return false;
-            if(watch->socket.assign(duplicate)) {::close(duplicate);return false;}
+            auto duplicate=platform::duplicate_socket_fd(platform::to_socket_handle(fd));
+            if(!duplicate)return false;
+            if(watch->socket.assign(*duplicate)) {platform::close_unadopted_socket(*duplicate);return false;}
             auto* raw=watch.get();watches_[handle.slot]=std::move(watch);++active_;
             try {
                 capy::run_async(context_.get_executor(),raw->stop.get_token(),[this,raw]() noexcept {raw->socket.close();raw->done=true;complete();},

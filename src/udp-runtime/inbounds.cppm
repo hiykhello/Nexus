@@ -116,7 +116,7 @@ export namespace relay::udp_runtime {
         std::size_t consecutive_errors = 0, zero_progress = 0;
         auto backoff = [&]() noexcept {
             if (++consecutive_errors >= max_consecutive_errors) return false;
-            try { std::this_thread::sleep_for(std::chrono::milliseconds(1)); } catch (...) {}
+            std::this_thread::yield();
             return true;
         };
         while (!all_drained()) {
@@ -153,7 +153,7 @@ export namespace relay::udp_runtime {
                 }
                 if (!all_drained() && polled == 0) {
                     if (threw) {
-                        try { std::this_thread::sleep_for(std::chrono::milliseconds(1)); } catch (...) {}
+                        std::this_thread::yield();
                         continue;
                     }
                     try {

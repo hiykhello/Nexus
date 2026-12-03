@@ -1,8 +1,6 @@
 // HTTP/1.1 CONNECT admission and tunnel setup for session executor.
 module;
-#include <cerrno>
-#include <string.h>
-#include <sys/socket.h>
+#include <cstring>
 
 module relay;
 import :session_internal;
@@ -12,6 +10,7 @@ import corosio;
 import encoding.base64;
 import http.connect;
 import http.header;
+import platform.socket_fast_io;
 import rules;
 import socks5;
 import utility;
@@ -89,7 +88,7 @@ namespace relay::session_detail {
             }
             if (!offset) return false;
             auto end = input.find("\r\n", *offset) + 2;
-            ::memmove(buffer.data() + *offset, buffer.data() + end, size - end);
+            std::memmove(buffer.data() + *offset, buffer.data() + end, size - end);
             auto removed = end - *offset;
             size -= removed;
             utility::secure_zero(buffer.data() + size, removed);
@@ -117,24 +116,15 @@ namespace relay::session_detail {
                 auto text = std::string_view(reinterpret_cast<char const*>(buffer.data()), size);
                 status = boundary.inspect(text);
                 if (status != http::HeaderBoundaryStatus::incomplete) break;
-                int const fd = session.client.native_handle();
-                bool got_sync = false;
-                if (fd >= 0) {
-                    for (;;) {
-                        ssize_t const r = ::recv(fd, buffer.data() + size, buffer.size() - size, MSG_DONTWAIT);
-                        if (r > 0) {
-                            session.touched = Clock::now();
-                            size += static_cast<std::size_t>(r);
-                            got_sync = true;
-                            break;
-                        }
-                        if (r == 0) { fail(); co_return false; }
-                        if (errno == EINTR) continue;
-                        if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                        fail(); co_return false;
-                    }
+                auto const res = platform::try_recv_nonblock(
+                    platform::to_socket_handle(session.client.native_handle()),
+                    std::as_writable_bytes(std::span(buffer.data() + size, buffer.size() - size)));
+                if (res.status == platform::FastIoStatus::ok) {
+                    session.touched = Clock::now();
+                    size += res.bytes;
+                    continue;
                 }
-                if (got_sync) continue;
+                if (res.status != platform::FastIoStatus::would_block) { fail(); co_return false; }
                 auto [error, n] = co_await session.client.read_some(capy::mutable_buffer(buffer.data() + size, buffer.size() - size));
                 if (error || n == 0) { fail(); co_return false; }
                 session.touched = Clock::now();

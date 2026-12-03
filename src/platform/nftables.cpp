@@ -1,16 +1,19 @@
 module;
+#if defined(__linux__)
 #include <cerrno>
 #include <cstring>
 #include <linux/netlink.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 module platform.nftables;
 import std;
 import platform.linux_random;
 
 namespace platform::nftables {
+#if defined(__linux__)
     namespace {
         auto error() noexcept -> std::error_code {return {errno,std::generic_category()};}
     }
@@ -156,4 +159,29 @@ namespace platform::nftables {
         if (!result || result==std::errc::no_such_file_or_directory) return {};
         return result;
     }
+#else
+    auto encode(std::string_view,Redirect const*,std::uint32_t,bool) -> std::expected<Transaction,std::error_code> {
+        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+    }
+    auto encode_staged(std::string_view,Redirect const&,std::uint32_t,std::uint32_t,std::span<std::string const>,
+        std::span<std::string const>,bool,bool) -> std::expected<StagedPlan,std::error_code> {
+        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+    }
+    auto encode_cleanup_staged(std::string_view,std::span<std::string const>,std::span<std::string const>,
+        std::uint32_t) -> std::expected<Transaction,std::error_code> {
+        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+    }
+    auto Table::close_socket() noexcept -> void { socket_ = -1; }
+    auto Table::exchange(Transaction const&,Clock::time_point) -> ExchangeResult {
+        return {std::make_error_code(std::errc::operation_not_supported),false};
+    }
+    Table::~Table() = default;
+    auto Table::start(Redirect const&,Clock::time_point) -> std::error_code {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+    auto Table::replace(Redirect const&,Clock::time_point) -> std::error_code {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
+    auto Table::stop(Clock::time_point) -> std::error_code { return {}; }
+#endif
 }

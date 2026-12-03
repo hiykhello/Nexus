@@ -1,12 +1,10 @@
 // Receive ownership, authentication dispatch, and staged socket binding.
-module;
-#include <unistd.h>
-
 export module ss_udp.listener_receive;
 import std;
 import capy;
 import corosio;
 import shadowsocks.udp_dispatch;
+import platform.socket_options;
 import platform.udp_batch;
 import ss_udp.listener_ingress;
 import ss_udp.listener_route;
@@ -151,7 +149,7 @@ export namespace shadowsocks::detail {
                 if (!duplicate) return std::unexpected(duplicate.error());
                 if (duplicate->fd >= 0) {
                     if (auto error = socket.assign(duplicate->fd)) {
-                        ::close(duplicate->fd);
+                        platform::close_unadopted_socket(duplicate->fd);
                         return std::unexpected(error);
                     }
                     return duplicate->receive;

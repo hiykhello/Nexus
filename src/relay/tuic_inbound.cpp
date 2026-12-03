@@ -1,7 +1,3 @@
-module;
-#if !defined(_WIN32)
-#include <sys/socket.h>
-#endif
 module relay.tuic_host;
 import std;
 import :hooks;
@@ -16,6 +12,7 @@ import tuic.server;
 import tls.ech_server;
 import tls.server_credential;
 import quic.cid_registry;
+import platform.socket_fast_io;
 import platform.udp_batch;
 import platform.worker_affinity;
 import socks5;
@@ -139,7 +136,6 @@ namespace relay {
             return false;
         }
 
-#if defined(_WIN32)
         static auto udp_writer(Worker& w, std::shared_ptr<TuicHooks::UdpEntry> entry) -> capy::task<> {
             struct Done {
                 Worker& w; std::shared_ptr<TuicHooks::UdpEntry> entry;
@@ -185,7 +181,6 @@ namespace relay {
                 if (!ok && drop_uninitialized()) break;
             }
         }
-#endif
 
         static auto udp_reader(Worker& w, std::shared_ptr<TuicHooks::UdpEntry> entry, std::size_t fam) -> capy::task<> {
             struct Done {
@@ -197,54 +192,54 @@ namespace relay {
                 }
             } done{w, entry};
             auto& sock = *entry->sockets[fam];
-#if !defined(_WIN32)
-            auto drain = [&]() -> bool {
-                if (!w.udp_rx_slab) { w.udp_rx_slab.reset(new (std::nothrow) std::uint8_t[kTuicUdpBatch * 65535]); if (!w.udp_rx_slab) return false; }
-                std::array<platform::UdpRecvSlot, kTuicUdpBatch> slots{};
-                for (std::size_t i = 0; i < kTuicUdpBatch; ++i) { slots[i].data = w.udp_rx_slab.get() + i * 65535; slots[i].capacity = 65535; }
-                bool sent_any = false;
-                for (int round = 0; round < 4 && !entry->closed && !w.hooks.stopping; ++round) {
-                    int const fd = static_cast<int>(sock.native_handle()); if (fd < 0) return false;
-                    auto got = platform::recv_udp_batch(fd, slots);
-                    if (!got) {
-                        auto const e = got.error();
-                        if (e == std::errc::connection_refused || e == std::errc::connection_reset || e == std::errc::network_reset || e == std::errc::message_size) continue;
-                        return false;
+            if (platform::has_nonblock_udp_sendto()) {
+                auto drain = [&]() -> bool {
+                    if (!w.udp_rx_slab) { w.udp_rx_slab.reset(new (std::nothrow) std::uint8_t[kTuicUdpBatch * 65535]); if (!w.udp_rx_slab) return false; }
+                    std::array<platform::UdpRecvSlot, kTuicUdpBatch> slots{};
+                    for (std::size_t i = 0; i < kTuicUdpBatch; ++i) { slots[i].data = w.udp_rx_slab.get() + i * 65535; slots[i].capacity = 65535; }
+                    bool sent_any = false;
+                    for (int round = 0; round < 4 && !entry->closed && !w.hooks.stopping; ++round) {
+                        int const fd = static_cast<int>(sock.native_handle()); if (fd < 0) return false;
+                        auto got = platform::recv_udp_batch(fd, slots);
+                        if (!got) {
+                            auto const e = got.error();
+                            if (e == std::errc::connection_refused || e == std::errc::connection_reset || e == std::errc::network_reset || e == std::errc::message_size) continue;
+                            return false;
+                        }
+                        if (*got == 0) break;
+                        auto const now = Clock::now(); auto* app = w.listener.app(entry->session); if (!app || app->stopping()) return false;
+                        for (std::size_t i = 0; i < *got && !entry->closed && !w.hooks.stopping; ++i) {
+                            if (slots[i].truncated) continue;
+                            if (auto peer = platform::decode_sockaddr_peer(&slots[i].peer, static_cast<std::size_t>(slots[i].peer_len));
+                                peer && forward_downlink(w, *entry, from_socket_peer(*peer), {slots[i].data, slots[i].received}, now)) sent_any = true;
+                        }
+                        if (*got < kTuicUdpBatch) break;
                     }
-                    if (*got == 0) break;
-                    auto const now = Clock::now(); auto* app = w.listener.app(entry->session); if (!app || app->stopping()) return false;
-                    for (std::size_t i = 0; i < *got && !entry->closed && !w.hooks.stopping; ++i) {
-                        if (slots[i].truncated) continue;
-                        if (auto peer = sockaddr_to_udp(slots[i].peer, slots[i].peer_len);
-                            peer && forward_downlink(w, *entry, *peer, {slots[i].data, slots[i].received}, now)) sent_any = true;
+                    if (sent_any) w.listener.notify();
+                    return true;
+                };
+                while (!entry->closed && !w.hooks.stopping) {
+                    if (!drain() || entry->closed || w.hooks.stopping) break;
+                    auto [ec] = co_await sock.wait(corosio::wait_type::read);
+                    if (entry->closed || w.hooks.stopping) break;
+                    if (ec && ec != std::errc::connection_refused && ec != std::errc::connection_reset) break;
+                }
+            } else {
+                std::unique_ptr<std::uint8_t[]> buf(new (std::nothrow) std::uint8_t[65535]); if (!buf) co_return;
+                while (!entry->closed && !w.hooks.stopping) {
+                    corosio::endpoint src_ep; auto [ec, n] = co_await sock.recv_from(capy::mutable_buffer(buf.get(), 65535), src_ep);
+                    if (entry->closed || w.hooks.stopping) break;
+                    if (ec) { if (ec == std::errc::connection_refused || ec == std::errc::connection_reset || ec == std::errc::message_size) continue; break; }
+                    auto const peer = udp_peer(src_ep);
+                    while (!entry->closed && !w.hooks.stopping && entry->sources.classify(peer) == net::UdpReplyAuthorization::pending) {
+                        entry->auth_wake.clear();
+                        if (entry->sources.classify(peer) != net::UdpReplyAuthorization::pending) break;
+                        (void)co_await entry->auth_wake.wait();
                     }
-                    if (*got < kTuicUdpBatch) break;
+                    if (entry->closed || w.hooks.stopping) break;
+                    if (forward_downlink(w, *entry, peer, {buf.get(), n}, Clock::now())) w.listener.notify();
                 }
-                if (sent_any) w.listener.notify();
-                return true;
-            };
-            while (!entry->closed && !w.hooks.stopping) {
-                if (!drain() || entry->closed || w.hooks.stopping) break;
-                auto [ec] = co_await sock.wait(corosio::wait_type::read);
-                if (entry->closed || w.hooks.stopping) break;
-                if (ec && ec != std::errc::connection_refused && ec != std::errc::connection_reset) break;
             }
-#else
-            std::unique_ptr<std::uint8_t[]> buf(new (std::nothrow) std::uint8_t[65535]); if (!buf) co_return;
-            while (!entry->closed && !w.hooks.stopping) {
-                corosio::endpoint src_ep; auto [ec, n] = co_await sock.recv_from(capy::mutable_buffer(buf.get(), 65535), src_ep);
-                if (entry->closed || w.hooks.stopping) break;
-                if (ec) { if (ec == std::errc::connection_refused || ec == std::errc::connection_reset || ec == std::errc::message_size) continue; break; }
-                auto const peer = udp_peer(src_ep);
-                while (!entry->closed && !w.hooks.stopping && entry->sources.classify(peer) == net::UdpReplyAuthorization::pending) {
-                    entry->auth_wake.clear();
-                    if (entry->sources.classify(peer) != net::UdpReplyAuthorization::pending) break;
-                    (void)co_await entry->auth_wake.wait();
-                }
-                if (entry->closed || w.hooks.stopping) break;
-                if (forward_downlink(w, *entry, peer, {buf.get(), n}, Clock::now())) w.listener.notify();
-            }
-#endif
         }
 
         static auto launch_pending(Worker& w) noexcept -> void {
@@ -270,7 +265,6 @@ namespace relay {
                 try { capy::run_async(ex, [] {}, [](std::exception_ptr) noexcept {})(udp_reader(w, entry, r.fam)); }
                 catch (...) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
             }
-#if defined(_WIN32)
             while (!w.hooks.pending_udp_writers.empty()) {
                 auto entry = std::move(w.hooks.pending_udp_writers.front()); w.hooks.pending_udp_writers.pop_front();
                 if (!entry || entry->closed || w.hooks.stopping) {
@@ -280,7 +274,6 @@ namespace relay {
                 try { capy::run_async(ex, [] {}, [](std::exception_ptr) noexcept {})(udp_writer(w, entry)); }
                 catch (...) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
             }
-#endif
         }
 
         auto maintain_worker(Worker& w) -> capy::task<> {

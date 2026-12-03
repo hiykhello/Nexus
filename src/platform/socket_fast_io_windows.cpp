@@ -1,0 +1,201 @@
+module;
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <cstring>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "ws2_32.lib")
+#endif
+
+module platform.socket_fast_io;
+import std;
+import platform.ip_address;
+import platform.socket_options;
+
+namespace platform {
+    namespace {
+        [[nodiscard]] auto encode_peer(SocketPeer const& peer, sockaddr_storage& out) noexcept -> int {
+            if (peer.family == 6) {
+                sockaddr_in6 a{};
+                a.sin6_family = AF_INET6;
+                a.sin6_port = host_to_net16(peer.port);
+                std::memcpy(&a.sin6_addr, peer.address.data(), 16);
+                std::memcpy(&out, &a, sizeof(a));
+                return static_cast<int>(sizeof(a));
+            }
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_port = host_to_net16(peer.port);
+            std::memcpy(&a.sin_addr, peer.address.data(), 4);
+            std::memcpy(&out, &a, sizeof(a));
+            return static_cast<int>(sizeof(a));
+        }
+
+        [[nodiscard]] auto map_wsa_error(int err) noexcept -> std::error_code {
+            switch (err) {
+            case WSAEMSGSIZE: return std::make_error_code(std::errc::message_size);
+            case WSAENETUNREACH: return std::make_error_code(std::errc::network_unreachable);
+            case WSAEHOSTUNREACH: return std::make_error_code(std::errc::host_unreachable);
+            case WSAECONNREFUSED: return std::make_error_code(std::errc::connection_refused);
+            default: return {err, std::system_category()};
+            }
+        }
+    }
+    auto try_recv_nonblock(std::uintptr_t, std::span<std::byte>) noexcept -> FastIoResult {
+        return {FastIoStatus::would_block, 0, {}};
+    }
+
+    auto try_send_nonblock(std::uintptr_t, std::span<std::byte const>) noexcept -> FastIoResult {
+        return {FastIoStatus::would_block, 0, {}};
+    }
+
+    auto has_nonblock_udp_sendto() noexcept -> bool { return false; }
+
+    auto try_sendto_nonblock(std::uintptr_t, SocketPeer const&, std::span<std::byte const>) noexcept -> FastIoResult {
+        return {FastIoStatus::unsupported, 0, {}};
+    }
+
+    auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
+        if (!addr || len < sizeof(ADDRESS_FAMILY)) return std::nullopt;
+        ADDRESS_FAMILY family{};
+        std::memcpy(&family, addr, sizeof(family));
+        if (family == AF_INET && len >= sizeof(sockaddr_in)) {
+            sockaddr_in a{};
+            std::memcpy(&a, addr, sizeof(a));
+            SocketPeer ep{4, {}, net_to_host16(a.sin_port)};
+            std::memcpy(ep.address.data(), &a.sin_addr, 4);
+            return ep;
+        }
+        if (family == AF_INET6 && len >= sizeof(sockaddr_in6)) {
+            sockaddr_in6 a{};
+            std::memcpy(&a, addr, sizeof(a));
+            if (a.sin6_scope_id != 0) return std::nullopt;
+            SocketPeer ep{6, {}, net_to_host16(a.sin6_port)};
+            std::memcpy(ep.address.data(), &a.sin6_addr, 16);
+            return ep;
+        }
+        return std::nullopt;
+    }
+
+    auto try_recvfrom_nonblock(std::uintptr_t handle, std::span<std::byte> buf) noexcept -> FastDatagramResult {
+        if (handle == kInvalidSocketHandle)
+            return {FastIoStatus::error, {}, 0, false, std::make_error_code(std::errc::bad_file_descriptor)};
+        sockaddr_storage from{};
+        int width = static_cast<int>(sizeof(from));
+        int const cap = static_cast<int>(std::min<std::size_t>(buf.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        int const count = ::recvfrom(static_cast<SOCKET>(handle), reinterpret_cast<char*>(buf.data()), cap, 0,
+            reinterpret_cast<sockaddr*>(&from), &width);
+        if (count == SOCKET_ERROR) {
+            int const err = ::WSAGetLastError();
+            if (err == WSAEWOULDBLOCK || err == WSAEINTR) return {FastIoStatus::would_block};
+            if (err == WSAEMSGSIZE) return {FastIoStatus::ok, {}, buf.size() + 1, true, {}};
+            return {FastIoStatus::error, {}, 0, false, {err, std::system_category()}};
+        }
+        auto const size = static_cast<std::size_t>(count);
+        auto peer = decode_sockaddr_peer(&from, width > 0 ? static_cast<std::size_t>(width) : 0u);
+        if (!peer) return {FastIoStatus::ok, {}, size, false, {}};
+        return {FastIoStatus::ok, *peer, size, false, {}};
+    }
+
+    auto query_original_dst(std::uintptr_t, bool, bool) noexcept -> std::optional<OriginalDestination> {
+        return std::nullopt;
+    }
+
+    auto enable_abortive_reset(std::uintptr_t handle) noexcept -> std::error_code {
+        if (handle == kInvalidSocketHandle) return std::make_error_code(std::errc::bad_file_descriptor);
+        ::linger rst{1, 0};
+        if (::setsockopt(static_cast<SOCKET>(handle), SOL_SOCKET, SO_LINGER,
+            reinterpret_cast<char const*>(&rst), sizeof(rst)) == 0)
+            return {};
+        return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+    }
+
+    auto disable_udp_fragmentation(std::uintptr_t handle) noexcept -> bool {
+        if (handle == kInvalidSocketHandle) return false;
+#if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
+        DWORD on = 1;
+        auto const s = static_cast<SOCKET>(handle);
+        if (::setsockopt(s, IPPROTO_IP, IP_DONTFRAG, reinterpret_cast<char const*>(&on), sizeof(on)) != 0)
+            return false;
+        return ::setsockopt(s, IPPROTO_IPV6, IPV6_DONTFRAG, reinterpret_cast<char const*>(&on), sizeof(on)) == 0;
+#else
+        return true;
+#endif
+    }
+
+    auto try_splice_nonblock(std::uintptr_t, std::uintptr_t, std::size_t) noexcept -> FastIoResult {
+        return {FastIoStatus::unsupported, 0, {}};
+    }
+
+    auto duplicate_socket_fd(std::uintptr_t handle) noexcept -> std::expected<int, std::error_code> {
+        if (handle == kInvalidSocketHandle)
+            return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+        WSAPROTOCOL_INFOW info{};
+        if (::WSADuplicateSocketW(static_cast<SOCKET>(handle), ::GetCurrentProcessId(), &info) != 0)
+            return std::unexpected(std::error_code(static_cast<int>(::WSAGetLastError()), std::system_category()));
+        SOCKET const dup = ::WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &info, 0,
+            WSA_FLAG_OVERLAPPED);
+        if (dup == INVALID_SOCKET)
+            return std::unexpected(std::error_code(static_cast<int>(::WSAGetLastError()), std::system_category()));
+        return static_cast<int>(dup);
+    }
+
+    auto open_bound_udp_socket(SocketPeer const& local) noexcept -> std::expected<BoundUdpSocket, std::error_code> {
+        if (local.family != 4 && local.family != 6)
+            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        auto opened = open_physical_socket(local.family == 6, true, false, {});
+        if (!opened) return std::unexpected(opened.error());
+        int const fd = *opened;
+        auto const s = static_cast<SOCKET>(fd);
+        if (local.family == 6) {
+            DWORD on = 1;
+            if (::setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<char const*>(&on), sizeof(on)) != 0) {
+                std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
+                close_unadopted_socket(fd);
+                return std::unexpected(ec);
+            }
+        }
+        sockaddr_storage ss{};
+        int const slen = encode_peer(local, ss);
+        if (::bind(s, reinterpret_cast<sockaddr const*>(&ss), slen) != 0) {
+            std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
+            close_unadopted_socket(fd);
+            return std::unexpected(ec);
+        }
+        sockaddr_storage bound{};
+        int blen = static_cast<int>(sizeof(bound));
+        if (::getsockname(s, reinterpret_cast<sockaddr*>(&bound), &blen) != 0) {
+            std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
+            close_unadopted_socket(fd);
+            return std::unexpected(ec);
+        }
+        auto peer = decode_sockaddr_peer(&bound, blen > 0 ? static_cast<std::size_t>(blen) : 0u);
+        if (!peer) {
+            close_unadopted_socket(fd);
+            return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));
+        }
+        return BoundUdpSocket{fd, *peer};
+    }
+
+    auto send_raw_datagram(std::uintptr_t handle, SocketPeer const& dst,
+        std::span<std::byte const> payload) noexcept -> FastIoResult {
+        if (handle == kInvalidSocketHandle || (dst.family != 4 && dst.family != 6))
+            return {FastIoStatus::error, 0, std::make_error_code(std::errc::invalid_argument)};
+        sockaddr_storage ss{};
+        int const slen = encode_peer(dst, ss);
+        static constexpr char kEmpty = 0;
+        int const sent = ::sendto(static_cast<SOCKET>(handle),
+            payload.empty() ? &kEmpty : reinterpret_cast<char const*>(payload.data()),
+            static_cast<int>(payload.size()), 0, reinterpret_cast<sockaddr const*>(&ss), slen);
+        if (sent != SOCKET_ERROR) return {FastIoStatus::ok, static_cast<std::size_t>(sent), {}};
+        int const err = static_cast<int>(::WSAGetLastError());
+        if (err == WSAEWOULDBLOCK || err == WSAEINTR) return {FastIoStatus::would_block, 0, {}};
+        return {FastIoStatus::error, 0, map_wsa_error(err)};
+    }
+}

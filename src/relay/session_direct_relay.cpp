@@ -1,13 +1,10 @@
 // Fast-path direct TCP relay with pooled buffer burst I/O and splice promotion.
-module;
-#include <cerrno>
-#include <sys/socket.h>
-
 module relay;
 import :session_internal;
 import std;
 import capy;
 import corosio;
+import platform.socket_fast_io;
 import platform.socket_options;
 
 namespace relay::session_detail {
@@ -18,10 +15,12 @@ namespace relay::session_detail {
             bool allow_splice) -> capy::task<DirectOutcome> {
             auto& input = upstream ? session.client : session.target;
             auto& output = upstream ? session.target : session.client;
-            int const initial_out_fd = output.native_handle();
-            if (input.native_handle() < 0 || initial_out_fd < 0) co_return DirectOutcome::failed;
+            auto const initial_in = platform::to_socket_handle(input.native_handle());
+            auto const initial_out = platform::to_socket_handle(output.native_handle());
+            if (initial_in == platform::kInvalidSocketHandle || initial_out == platform::kInvalidSocketHandle)
+                co_return DirectOutcome::failed;
             if (upstream && allow_splice && (!session.direct_tcp_options || !session.direct_tcp_options->configured()))
-                platform::tune_tcp_low_latency(initial_out_fd);
+                platform::tune_tcp_low_latency(static_cast<int>(output.native_handle()));
 
             // Keep the coroutine frame <= 16 KiB so it fits mimalloc's 16 KiB bin.
             std::array<std::uint8_t, 14336> small_buf;
@@ -58,30 +57,28 @@ namespace relay::session_detail {
                 auto* ptr = large_buf ? large_buf.data() : small_buf.data();
                 auto const cap = large_buf ? DirectBufferPool::kBufferSize : small_buf.size();
 
-                ssize_t received = -1;
+                std::size_t len = 0;
                 bool need_async_read = !try_nonblock_read;
                 if (try_nonblock_read) {
-                    int const in_fd = input.native_handle();
-                    if (in_fd < 0) {
+                    auto const in_h = platform::to_socket_handle(input.native_handle());
+                    if (in_h == platform::kInvalidSocketHandle) {
                         flush_accounting();
                         co_return DirectOutcome::failed;
                     }
-                    received = ::recv(in_fd, ptr, cap, MSG_DONTWAIT);
-                    if (received < 0) {
-                        int const err = errno;
-                        if (err == EINTR) continue;
-                        if (err != EAGAIN && err != EWOULDBLOCK) {
-                            flush_accounting();
-                            co_return DirectOutcome::failed;
-                        }
-                        need_async_read = true;
-                    } else if (received == 0) {
+                    auto const res = platform::try_recv_nonblock(in_h, std::as_writable_bytes(std::span(ptr, cap)));
+                    if (res.status == platform::FastIoStatus::ok) {
+                        len = res.bytes;
+                        try_nonblock_read = (len == cap);
+                    } else if (res.status == platform::FastIoStatus::eof) {
                         flush_accounting();
                         session.mark_half_closed();
                         (void)output.shutdown(io::shutdown_send);
                         co_return DirectOutcome::done_eof;
+                    } else if (res.status == platform::FastIoStatus::would_block) {
+                        need_async_read = true;
                     } else {
-                        try_nonblock_read = (static_cast<std::size_t>(received) == cap);
+                        flush_accounting();
+                        co_return DirectOutcome::failed;
                     }
                 }
                 if (need_async_read) {
@@ -94,13 +91,12 @@ namespace relay::session_detail {
                         co_return DirectOutcome::done_eof;
                     }
                     if (ec || session.closed) co_return DirectOutcome::failed;
-                    received = static_cast<ssize_t>(n);
+                    len = n;
                     try_nonblock_read = (n == cap);
                 }
 
                 std::optional<std::vector<std::uint8_t>> shaped;
                 auto const* send_ptr = static_cast<std::uint8_t const*>(ptr);
-                auto len = static_cast<std::size_t>(received);
                 std::size_t prefix_len = 0;
                 bool tls_frag = false;
                 if (upstream && session.direct_shaping_pending()) {
@@ -124,27 +120,20 @@ namespace relay::session_detail {
                         auto rec = std::size_t{5} + ((std::size_t{send_ptr[off + 3]} << 8) | send_ptr[off + 4]);
                         if (rec <= step) step = rec;
                     }
-#ifdef MSG_NOSIGNAL
-                    constexpr int kDirectSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-                    constexpr int kDirectSendFlags = MSG_DONTWAIT;
-#endif
-                    int const out_fd = output.native_handle();
-                    if (out_fd < 0) {
+                    auto const out_h = platform::to_socket_handle(output.native_handle());
+                    if (out_h == platform::kInvalidSocketHandle) {
                         flush_accounting();
                         co_return DirectOutcome::failed;
                     }
-                    ssize_t written = ::send(out_fd, send_ptr + off, step, kDirectSendFlags);
-                    if (written > 0) {
-                        auto const w = static_cast<std::size_t>(written);
-                        off += w;
-                        burst_bytes += w;
-                        total_bytes += w;
-                        since_yield += w;
+                    auto const res = platform::try_send_nonblock(out_h, std::as_bytes(std::span(send_ptr + off, step)));
+                    if (res.status == platform::FastIoStatus::ok) {
+                        off += res.bytes;
+                        burst_bytes += res.bytes;
+                        total_bytes += res.bytes;
+                        since_yield += res.bytes;
                         continue;
                     }
-                    if (written < 0 && errno == EINTR) continue;
-                    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                    if (res.status == platform::FastIoStatus::would_block) {
                         flush_accounting();
                         since_yield = 0;
                         auto [we, wn] = co_await output.write_some(capy::const_buffer(send_ptr + off, step));

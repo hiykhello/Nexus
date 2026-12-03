@@ -1,62 +1,24 @@
-module;
-#include <cerrno>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 module socks5.udp_ingress;
 import net.principal_bytes;
 import platform.ip_address;
+import platform.socket_fast_io;
+import platform.socket_options;
 import std;
 import rules;
 import capy;
 import corosio;
 namespace socks5 {
     namespace {
-        auto error() -> std::error_code { return {errno,std::generic_category()}; }
-        struct SocketAddress { sockaddr_storage data{}; socklen_t size=0; };
-        auto address(UdpPeer const& peer) -> SocketAddress {
-            SocketAddress result;
-            if (peer.address_type==1) {
-                sockaddr_in addr{}; addr.sin_family=AF_INET; addr.sin_port=platform::host_to_net16(peer.port);
-                std::copy_n(peer.address.begin(),4,reinterpret_cast<std::uint8_t*>(&addr.sin_addr));
-                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
-            } else {
-                sockaddr_in6 addr{}; addr.sin6_family=AF_INET6; addr.sin6_port=platform::host_to_net16(peer.port);
-                std::ranges::copy(peer.address,addr.sin6_addr.s6_addr);
-                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
-            }
-            return result;
+        auto is_v4_mapped(std::array<std::uint8_t,16> const& a) noexcept -> bool {
+            return std::ranges::all_of(std::span(a).first<10>(),[](auto b){return b==0;}) && a[10]==0xff && a[11]==0xff;
         }
-        auto peer(sockaddr_storage const& storage,socklen_t length) -> std::optional<UdpPeer> {
-            if (storage.ss_family==AF_INET && length==sizeof(sockaddr_in)) {
-                sockaddr_in addr{}; std::memcpy(&addr,&storage,sizeof(addr));
-                UdpPeer result{1,{},platform::net_to_host16(addr.sin_port)};
-                std::copy_n(reinterpret_cast<std::uint8_t const*>(&addr.sin_addr),4,result.address.begin()); return result;
-            }
-            if (storage.ss_family==AF_INET6 && length==sizeof(sockaddr_in6)) {
-                sockaddr_in6 addr{}; std::memcpy(&addr,&storage,sizeof(addr));
-                if (addr.sin6_scope_id || IN6_IS_ADDR_V4MAPPED(&addr.sin6_addr)) return {};
-                UdpPeer result{4,{},platform::net_to_host16(addr.sin6_port)};
-                std::copy_n(addr.sin6_addr.s6_addr,16,result.address.begin()); return result;
-            }
+        auto to_socket_peer(UdpPeer const& p) noexcept -> platform::SocketPeer {
+            return {static_cast<std::uint8_t>(p.address_type==1 ? 4 : 6),p.address,p.port};
+        }
+        auto from_socket_peer(platform::SocketPeer const& p) noexcept -> std::optional<UdpPeer> {
+            if (p.family==4) { UdpPeer r{1,{},p.port}; std::copy_n(p.address.begin(),4,r.address.begin()); return r; }
+            if (p.family==6 && !is_v4_mapped(p.address)) return UdpPeer{4,p.address,p.port};
             return {};
-        }
-        auto open_dgram_fd(bool ipv6) noexcept -> int {
-#if defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
-            return ::socket(ipv6 ? AF_INET6 : AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
-#else
-            int fd=::socket(ipv6 ? AF_INET6 : AF_INET,SOCK_DGRAM,0);
-            if (fd<0) return -1;
-            int fl=::fcntl(fd,F_GETFL,0), fdfl=::fcntl(fd,F_GETFD,0);
-            if (fl<0 || ::fcntl(fd,F_SETFL,fl|O_NONBLOCK)<0 || fdfl<0 || ::fcntl(fd,F_SETFD,fdfl|FD_CLOEXEC)<0) {
-                int err=errno; ::close(fd); errno=err; return -1;
-            }
-#ifdef SO_NOSIGPIPE
-            int one=1; (void)::setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
-#endif
-            return fd;
-#endif
         }
     }
     UdpIngress::~UdpIngress() { close(); }
@@ -66,7 +28,7 @@ namespace socks5 {
         deferred_.clear(); deferred_bytes_=0;parked_=replaying_=collecting_=false;input_metadata_={};parked_metadata_={};std::vector<std::uint8_t>{}.swap(parked_bytes_);
         aliases_.clear();
         if (!waiting_) watches_.clear();
-        if (fd_>=0) { ::close(fd_); fd_=-1; }
+        if (fd_>=0) { platform::close_unadopted_socket(fd_); fd_=-1; }
     }
     auto UdpIngress::open(UdpPeer local) -> std::expected<UdpPeer,UdpDirectError> {
         if (closed_ || association_.closed()) return std::unexpected(UdpDirectError{Status::association_closed});
@@ -74,28 +36,16 @@ namespace socks5 {
         if ((local.address_type!=1 && local.address_type!=4) ||
             std::ranges::all_of(local.address,[](auto b){return b==0;}) ||
             (local.address_type==1 && std::ranges::any_of(std::span(local.address).subspan(4),[](auto b){return b!=0;})) ||
-            (local.address_type==4 && std::ranges::all_of(std::span(local.address).first<10>(),[](auto b){return b==0;}) &&
-             local.address[10]==255 && local.address[11]==255))
+            (local.address_type==4 && is_v4_mapped(local.address)))
             return std::unexpected(UdpDirectError{Status::invalid_address});
-        int fd=open_dgram_fd(local.address_type==4);
-        if (fd<0) return std::unexpected(UdpDirectError{error()});
-        if (local.address_type==4) {
-            int on=1;
-            if (::setsockopt(fd,IPPROTO_IPV6,IPV6_V6ONLY,&on,sizeof(on))<0) {
-                auto failure=error(); ::close(fd); return std::unexpected(UdpDirectError{failure});
-            }
+        auto bound=platform::open_bound_udp_socket(to_socket_peer(local));
+        if (!bound) {
+            if (bound.error()==std::errc::address_family_not_supported) return std::unexpected(UdpDirectError{Status::invalid_address});
+            return std::unexpected(UdpDirectError{bound.error()});
         }
-        auto addr=address(local);
-        if (::bind(fd,reinterpret_cast<sockaddr*>(&addr.data),addr.size)<0) {
-            auto failure=error(); ::close(fd); return std::unexpected(UdpDirectError{failure});
-        }
-        sockaddr_storage bound{}; socklen_t length=sizeof(bound);
-        if (::getsockname(fd,reinterpret_cast<sockaddr*>(&bound),&length)<0) {
-            auto failure=error(); ::close(fd); return std::unexpected(UdpDirectError{failure});
-        }
-        auto result=peer(bound,length);
-        if (!result) { ::close(fd); return std::unexpected(UdpDirectError{Status::invalid_address}); }
-        fd_=fd; return *result;
+        auto result=from_socket_peer(bound->local);
+        if (!result) { platform::close_unadopted_socket(bound->fd); return std::unexpected(UdpDirectError{Status::invalid_address}); }
+        fd_=bound->fd; return *result;
     }
     auto UdpIngress::reserve_bytes(bool upstream,std::size_t size) const
         -> std::optional<net::PrincipalBytes::Reservation> {
@@ -129,16 +79,14 @@ namespace socks5 {
             auto received=read_lookahead(report);if(!received)return std::unexpected(received.error());
         }
         if (!input_pending_ && !replaying_) {
-            sockaddr_storage from{}; socklen_t length=sizeof(from);
-            auto n=::recvfrom(fd_,input_bytes_.data(),input_bytes_.size(),MSG_TRUNC,reinterpret_cast<sockaddr*>(&from),&length);
-            if (n>=0) {
+            auto rec=platform::try_recvfrom_nonblock(platform::to_socket_handle(fd_),std::as_writable_bytes(std::span(input_bytes_)));
+            if (rec.status==platform::FastIoStatus::ok) {
                 report.input=true;
-                auto source=peer(from,length);
-                if (static_cast<std::size_t>(n)>input_bytes_.size()) report.input_error=UdpDirectError{Status::too_large};
-                else if (!source) report.input_error=UdpDirectError{Status::invalid_address};
-                else { input_size_=static_cast<std::size_t>(n); input_source_=*source; input_pending_=true; input_metadata_={}; }
-            } else if (errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR) {
-                auto failure=error(); close(); return std::unexpected(UdpDirectError{failure});
+                if (rec.truncated) report.input_error=UdpDirectError{Status::too_large};
+                else if (auto source=from_socket_peer(rec.source); !source) report.input_error=UdpDirectError{Status::invalid_address};
+                else { input_size_=rec.bytes; input_source_=*source; input_pending_=true; input_metadata_={}; }
+            } else if (rec.status==platform::FastIoStatus::error) {
+                close(); return std::unexpected(UdpDirectError{rec.error});
             }
         }
         if (input_pending_ && !domain_pending_ && !route_pending_ && !tunnel_) {
@@ -235,10 +183,10 @@ namespace socks5 {
             (void)direction;
             if (std::ranges::find(watches_,fd,&Watch::fd)!=watches_.end()) continue;
             Watch watch{fd,io::udp_socket(context)};
-            auto duplicate=::fcntl(fd,F_DUPFD_CLOEXEC,0);
-            if (duplicate<0) co_return false;
-            if (watch.socket.assign(duplicate)) {
-                ::close(duplicate);
+            auto duplicate=platform::duplicate_socket_fd(platform::to_socket_handle(fd));
+            if (!duplicate) co_return false;
+            if (watch.socket.assign(*duplicate)) {
+                platform::close_unadopted_socket(*duplicate);
                 co_return false;
             }
             watches_.push_back(std::move(watch));
@@ -284,18 +232,14 @@ namespace socks5 {
         // copy their exact wire size, so small datagrams do not each retain a
         // 64 KiB scratch allocation.
         parked_bytes_.resize(input_bytes_.size());
-        sockaddr_storage from{};socklen_t length=sizeof(from);
-        auto n=::recvfrom(fd_,parked_bytes_.data(),parked_bytes_.size(),MSG_TRUNC,reinterpret_cast<sockaddr*>(&from),&length);
-        if(n<0) {
-            parked_bytes_.clear();
-            if(errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)return {};
-            auto failure=error();close();return std::unexpected(UdpDirectError{failure});
-        }
-        report.input=true;auto source=peer(from,length);
-        if(static_cast<std::size_t>(n)>parked_bytes_.size())report.input_error=UdpDirectError{Status::too_large};
-        else if(!source)report.input_error=UdpDirectError{Status::invalid_address};
+        auto rec=platform::try_recvfrom_nonblock(platform::to_socket_handle(fd_),std::as_writable_bytes(std::span(parked_bytes_)));
+        if(rec.status==platform::FastIoStatus::would_block) { parked_bytes_.clear(); return {}; }
+        if(rec.status!=platform::FastIoStatus::ok) { parked_bytes_.clear(); close(); return std::unexpected(UdpDirectError{rec.error}); }
+        report.input=true;
+        if(rec.truncated) report.input_error=UdpDirectError{Status::too_large};
+        else if(auto source=from_socket_peer(rec.source); !source) report.input_error=UdpDirectError{Status::invalid_address};
         else {
-            parked_bytes_.resize(static_cast<std::size_t>(n));
+            parked_bytes_.resize(rec.bytes);
             auto packet=association_.admit(*source,parked_bytes_);
             if(!packet)report.input_error=UdpDirectError{packet.error()};
             else {

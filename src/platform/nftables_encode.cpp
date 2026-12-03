@@ -1,4 +1,5 @@
 module;
+#if defined(__linux__)
 #include <netinet/in.h>
 #include <linux/if_arp.h>
 #include <linux/netfilter.h>
@@ -6,11 +7,11 @@ module;
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netlink.h>
 #include <cstring>
-
+#endif
 module platform.nftables;
 import std;
 import platform.socket_options;
-
+#if defined(__linux__)
 namespace platform::nftables {
     namespace {
         constexpr auto reg=NFT_REG_1;
@@ -496,3 +497,4 @@ namespace platform::nftables {
         w.fence(NFNL_MSG_BATCH_END); return w.release();
     }
 }
+#endif

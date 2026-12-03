@@ -1,13 +1,9 @@
 // Direct UDP alias relay and reply delivery implementation for SOCKS datagram ingress.
-module;
-#include <cerrno>
-#include <cstring>
-#include <netinet/in.h>
-#include <sys/socket.h>
 module socks5.udp_ingress;
 import std;
 import net.principal_bytes;
 import platform.ip_address;
+import platform.socket_fast_io;
 import platform.socket_options;
 
 namespace socks5 {
@@ -41,19 +37,8 @@ namespace socks5 {
             scratch.in_use = true;
             return {scratch.data.get(), &scratch.in_use};
         }
-        struct ReplyAddr { sockaddr_storage data{}; socklen_t size=0; };
-        auto reply_address(UdpPeer const& peer) noexcept -> ReplyAddr {
-            ReplyAddr result;
-            if (peer.address_type==1) {
-                sockaddr_in addr{}; addr.sin_family=AF_INET; addr.sin_port=platform::host_to_net16(peer.port);
-                std::copy_n(peer.address.begin(),4,reinterpret_cast<std::uint8_t*>(&addr.sin_addr));
-                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
-            } else {
-                sockaddr_in6 addr{}; addr.sin6_family=AF_INET6; addr.sin6_port=platform::host_to_net16(peer.port);
-                std::ranges::copy(peer.address,addr.sin6_addr.s6_addr);
-                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
-            }
-            return result;
+        auto reply_peer(UdpPeer const& peer) noexcept -> platform::SocketPeer {
+            return {static_cast<std::uint8_t>(peer.address_type==1 ? 4 : 6),peer.address,peer.port};
         }
     }
     auto UdpIngress::send_alias(UdpDatagram const& domain,UdpPeer candidate,std::shared_ptr<void> lease,
@@ -143,16 +128,18 @@ namespace socks5 {
         auto send_reply=[&](UdpPeer const& client,std::span<std::uint8_t const> wire,std::size_t payload_size,bool from_pending) -> bool {
             auto credit=reserve_bytes(false,payload_size);
             if (!credit) { report.output_dropped=true; if (from_pending) pending_.reset(); return false; }
-            auto dest=reply_address(client);
-            auto sent=::sendto(fd_,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&dest.data),dest.size);
-            if (sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) {
+            auto const res=platform::send_raw_datagram(platform::to_socket_handle(fd_),reply_peer(client),std::as_bytes(wire));
+            auto const droppable = res.status==platform::FastIoStatus::error &&
+                (res.error==std::errc::message_size || res.error==std::errc::network_unreachable ||
+                 res.error==std::errc::host_unreachable || res.error==std::errc::connection_refused);
+            if (res.status==platform::FastIoStatus::would_block) {
                 if (!from_pending) pending_=UdpDirectReply{client,{wire.begin(),wire.end()},payload_size};
                 report.backpressured=true;
-            } else if (sent<0 && (errno==EMSGSIZE || errno==ENETUNREACH || errno==EHOSTUNREACH || errno==ECONNREFUSED)) {
+            } else if (droppable) {
                 report.output_dropped=true; if (from_pending) pending_.reset();
-            } else if (sent<0 || static_cast<std::size_t>(sent)!=wire.size()) {
-                report.output_error=UdpDirectError{sent<0 ? std::error_code{errno,std::generic_category()}
-                                                          : std::make_error_code(std::errc::io_error)};
+            } else if (res.status!=platform::FastIoStatus::ok || res.bytes!=wire.size()) {
+                report.output_error=UdpDirectError{res.status==platform::FastIoStatus::error
+                    ? res.error : std::make_error_code(std::errc::io_error)};
                 if (from_pending) pending_.reset();
             } else {
                 credit->complete(payload_size); delivery_(false,payload_size); report.delivered=true;

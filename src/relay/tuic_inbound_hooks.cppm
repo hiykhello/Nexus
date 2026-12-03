@@ -1,18 +1,4 @@
 // TUIC inbound session hooks and per-association UDP state.
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <cstring>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#else
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <cstring>
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#endif
 export module relay.tuic_host:hooks;
 import std;
 import containers.flat_id_map;
@@ -26,6 +12,7 @@ import tuic.transport_options;
 import tuic.server;
 import quic.cid_registry;
 import platform.ip_address;
+import platform.socket_fast_io;
 import platform.socket_options;
 import platform.udp_batch;
 import socks5;
@@ -55,28 +42,13 @@ export namespace relay::tuic_detail {
         return {corosio::ipv4_address(b), ep.port};
     }
 
-#if !defined(_WIN32)
-    inline auto udp_to_sockaddr(net::UdpEndpoint const& ep, sockaddr_storage& out) noexcept -> socklen_t {
-        if (ep.family == 6) {
-            sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_port = platform::host_to_net16(ep.port);
-            std::memcpy(&a.sin6_addr, ep.address.data(), 16); std::memcpy(&out, &a, sizeof(a)); return static_cast<socklen_t>(sizeof(a));
-        }
-        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = platform::host_to_net16(ep.port);
-        std::memcpy(&a.sin_addr, ep.address.data(), 4); std::memcpy(&out, &a, sizeof(a)); return static_cast<socklen_t>(sizeof(a));
+    inline auto to_socket_peer(net::UdpEndpoint const& ep) noexcept -> platform::SocketPeer {
+        return {ep.family, ep.address, ep.port};
     }
 
-    inline auto sockaddr_to_udp(sockaddr_storage const& s, socklen_t len) noexcept -> std::optional<net::UdpEndpoint> {
-        if (s.ss_family == AF_INET && len >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
-            sockaddr_in a{}; std::memcpy(&a, &s, sizeof(a)); net::UdpEndpoint ep{4, {}, platform::net_to_host16(a.sin_port)};
-            std::memcpy(ep.address.data(), &a.sin_addr, 4); return ep;
-        }
-        if (s.ss_family == AF_INET6 && len >= static_cast<socklen_t>(sizeof(sockaddr_in6))) {
-            sockaddr_in6 a{}; std::memcpy(&a, &s, sizeof(a)); if (a.sin6_scope_id != 0) return std::nullopt;
-            net::UdpEndpoint ep{6, {}, platform::net_to_host16(a.sin6_port)}; std::memcpy(ep.address.data(), &a.sin6_addr, 16); return ep;
-        }
-        return std::nullopt;
+    inline auto from_socket_peer(platform::SocketPeer const& p) noexcept -> net::UdpEndpoint {
+        return {p.family, p.address, p.port};
     }
-#endif
 
     inline auto to_socks5_request(tuic::TargetAddress const& t) -> socks5::Request {
         socks5::Request req{}; req.status = socks5::Status::accepted; req.port = t.port;
@@ -106,13 +78,11 @@ export namespace relay::tuic_detail {
             net::UdpAuthorization sources; TrafficRegistration traffic;
             std::shared_ptr<RouteSnapshot const> route; Clock::time_point touched = Clock::now();
             bool over_stream = false, closed = false;
-#if defined(_WIN32)
             static constexpr std::size_t kMaxPendingUplinks = 64;
             struct PendingUplink { std::size_t fam = 0; net::UdpEndpoint dst{}; std::vector<std::uint8_t> payload; bool over_stream = false; };
             std::deque<PendingUplink> tx_queue;
             capy::async_event tx_wake, auth_wake;
             bool writer_started = false, sent_any = false;
-#endif
             UdpEntry(quic::SessionHandle s, std::uint16_t assoc, SessionQuota::Lease lease,
                 TrafficRegistration reg, std::shared_ptr<RouteSnapshot const> snap,
                 std::optional<SessionQuota::Lease> pquota, PrincipalBudget const* budget)
@@ -139,9 +109,7 @@ export namespace relay::tuic_detail {
             }
             auto close() noexcept -> void {
                 if (!std::exchange(closed, true)) {
-#if defined(_WIN32)
                     tx_queue.clear(); tx_wake.set(); auth_wake.set();
-#endif
                     for (auto& s : sockets) if (s) s->close();
                 }
             }
@@ -150,9 +118,7 @@ export namespace relay::tuic_detail {
 
         struct PendingUdpReader { std::shared_ptr<UdpEntry> entry; std::size_t fam = 0; };
         std::deque<PendingUdpReader> pending_udp_readers;
-#if defined(_WIN32)
         std::deque<std::shared_ptr<UdpEntry>> pending_udp_writers;
-#endif
         containers::FlatIdMap<std::uint64_t, std::shared_ptr<UdpEntry>> udp_sockets;
         std::array<std::size_t, kTuicMaxSessions> active_tasks{};
         std::array<std::optional<SessionQuota::Lease>, kTuicMaxSessions> principals{};
@@ -231,63 +197,53 @@ export namespace relay::tuic_detail {
                 auto& entry = *entry_raw;
                 std::size_t const fam = dst.family == 4 ? 0u : 1u;
                 auto* sock = entry.ensure_socket(routing.executor_context(), fam); if (!sock) return;
-#if !defined(_WIN32)
-                auto credit = entry.reserve(true, pkt.payload.size(), now); if (!credit) return;
-                auto authorization = entry.sources.begin(dst); if (!authorization) return;
-                sockaddr_storage ss; auto const slen = udp_to_sockaddr(dst, ss);
-                static constexpr std::uint8_t kEmpty = 0;
-#if defined(MSG_NOSIGNAL)
-                constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-                constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
-                int const fd = static_cast<int>(sock->native_handle());
-                ssize_t sent = -1;
-                do {
-                    sent = ::sendto(fd, pkt.payload.empty() ? &kEmpty : pkt.payload.data(), pkt.payload.size(),
-                        kSendFlags, reinterpret_cast<sockaddr const*>(&ss), slen);
-                } while (sent < 0 && errno == EINTR);
-                bool const ok = sent == static_cast<ssize_t>(pkt.payload.size());
-                (void)entry.sources.finish(*authorization, ok);
-                if (created) { if (!ok) { entry.close(); return; } udp_sockets.emplace(key, created_entry); }
-                if (ok) {
-                    credit->complete(pkt.payload.size()); entry.touched = now;
-                    entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size());
-                    if (!entry.reader_started[fam]) {
-                        try {
-                            pending_udp_readers.push_back({created ? created_entry : it->second, fam});
-                            entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                            if (wake_ev) wake_ev->set();
-                        } catch (...) {
-                            if (created) { udp_sockets.erase(key); entry.close(); }
-                            throw;
+                if (platform::has_nonblock_udp_sendto()) {
+                    auto credit = entry.reserve(true, pkt.payload.size(), now); if (!credit) return;
+                    auto authorization = entry.sources.begin(dst); if (!authorization) return;
+                    auto const res = platform::try_sendto_nonblock(
+                        platform::to_socket_handle(sock->native_handle()),
+                        to_socket_peer(dst), std::as_bytes(std::span(pkt.payload)));
+                    bool const ok = res.status == platform::FastIoStatus::ok && res.bytes == pkt.payload.size();
+                    (void)entry.sources.finish(*authorization, ok);
+                    if (created) { if (!ok) { entry.close(); return; } udp_sockets.emplace(key, created_entry); }
+                    if (ok) {
+                        credit->complete(pkt.payload.size()); entry.touched = now;
+                        entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size());
+                        if (!entry.reader_started[fam]) {
+                            try {
+                                pending_udp_readers.push_back({created ? created_entry : it->second, fam});
+                                entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                                if (wake_ev) wake_ev->set();
+                            } catch (...) {
+                                if (created) { udp_sockets.erase(key); entry.close(); }
+                                throw;
+                            }
                         }
                     }
-                }
-#else
-                if (entry.tx_queue.size() >= UdpEntry::kMaxPendingUplinks) { if (created) entry.close(); return; }
-                auto entry_ptr = created ? created_entry : it->second;
-                bool inserted = false;
-                try {
-                    entry.tx_queue.push_back({fam, dst, std::move(pkt.payload), pkt.over_stream});
-                    if (created) { udp_sockets.emplace(key, entry_ptr); inserted = true; }
-                    entry.tx_wake.set();
-                    if (!entry.writer_started) {
-                        pending_udp_writers.push_back(entry_ptr);
-                        entry.writer_started = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                        if (wake_ev) wake_ev->set();
+                } else {
+                    if (entry.tx_queue.size() >= UdpEntry::kMaxPendingUplinks) { if (created) entry.close(); return; }
+                    auto entry_ptr = created ? created_entry : it->second;
+                    bool inserted = false;
+                    try {
+                        entry.tx_queue.push_back({fam, dst, std::move(pkt.payload), pkt.over_stream});
+                        if (created) { udp_sockets.emplace(key, entry_ptr); inserted = true; }
+                        entry.tx_wake.set();
+                        if (!entry.writer_started) {
+                            pending_udp_writers.push_back(entry_ptr);
+                            entry.writer_started = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                            if (wake_ev) wake_ev->set();
+                        }
+                        if (!entry.reader_started[fam]) {
+                            pending_udp_readers.push_back({entry_ptr, fam});
+                            entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                            if (wake_ev) wake_ev->set();
+                        }
+                    } catch (...) {
+                        if (inserted) udp_sockets.erase(key);
+                        if (created) entry.close();
+                        throw;
                     }
-                    if (!entry.reader_started[fam]) {
-                        pending_udp_readers.push_back({entry_ptr, fam});
-                        entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                        if (wake_ev) wake_ev->set();
-                    }
-                } catch (...) {
-                    if (inserted) udp_sockets.erase(key);
-                    if (created) entry.close();
-                    throw;
                 }
-#endif
             } catch (...) {}
         }
         auto udp_dissociate(quic::SessionHandle h, std::uint16_t assoc_id) noexcept -> void {
@@ -309,20 +265,14 @@ export namespace relay::tuic_detail {
                 finish_task(st.session);
             }
             while (!pending_udp_readers.empty()) { auto r = std::move(pending_udp_readers.front()); pending_udp_readers.pop_front(); r.entry->close(); finish_task(r.entry->session); }
-#if defined(_WIN32)
             while (!pending_udp_writers.empty()) { auto e = std::move(pending_udp_writers.front()); pending_udp_writers.pop_front(); e->close(); finish_task(e->session); }
-#endif
         }
         auto expire_udp(Clock::time_point now) noexcept -> void {
             for (auto it = udp_sockets.begin(); it != udp_sockets.end(); )
                 if (it->second->traffic.close_requested() || now - it->second->touched >= std::chrono::minutes(5)) { it->second->close(); it = udp_sockets.erase(it); } else ++it;
         }
         auto pending_empty() const noexcept -> bool {
-            return pending_streams.empty() && pending_udp_readers.empty()
-#if defined(_WIN32)
-                && pending_udp_writers.empty()
-#endif
-                ;
+            return pending_streams.empty() && pending_udp_readers.empty() && pending_udp_writers.empty();
         }
     };
 }

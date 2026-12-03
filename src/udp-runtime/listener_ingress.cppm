@@ -1,12 +1,4 @@
 // Shared by native UDP generations on the command's serialized control thread.
-module;
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 export module ss_udp.listener_ingress;
 import std;
 import capy;
@@ -18,6 +10,7 @@ import relay.session_quota;
 import shadowsocks.identity;
 import shadowsocks.key;
 import shadowsocks.udp_dispatch;
+import platform.socket_fast_io;
 import platform.udp_batch;
 
 export namespace shadowsocks::detail {
@@ -75,29 +68,15 @@ export namespace shadowsocks::detail {
         // submitted receive consuming from the transferred queue.
         [[nodiscard]] static auto read(int fd, std::span<std::uint8_t> buffer)
             -> std::expected<std::optional<Datagram>, std::error_code> {
-            sockaddr_storage from{};
-            socklen_t width = sizeof(from);
-            auto count = ::recvfrom(fd, buffer.data(), buffer.size(), MSG_DONTWAIT | MSG_TRUNC,
-                reinterpret_cast<sockaddr*>(&from), &width);
-            if (count < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return std::nullopt;
-                return std::unexpected(std::error_code(errno, std::generic_category()));
-            }
-            if (static_cast<std::size_t>(count) > buffer.size()) return std::nullopt;
+            auto res = platform::try_recvfrom_nonblock(platform::to_socket_handle(fd), std::as_writable_bytes(buffer));
+            if (res.status == platform::FastIoStatus::would_block) return std::nullopt;
+            if (res.status != platform::FastIoStatus::ok) return std::unexpected(res.error);
+            if (res.truncated || (res.source.family != 4 && res.source.family != 6)) return std::nullopt;
             UdpPeer source{};
-            if (from.ss_family == AF_INET && width >= sizeof(sockaddr_in)) {
-                auto const& address = reinterpret_cast<sockaddr_in const&>(from);
-                source.family = 4;
-                source.port = ntohs(address.sin_port);
-                std::memcpy(source.address.data(), &address.sin_addr, 4);
-            } else if (from.ss_family == AF_INET6 && width >= sizeof(sockaddr_in6)) {
-                auto const& address = reinterpret_cast<sockaddr_in6 const&>(from);
-                if (address.sin6_scope_id) return std::nullopt;
-                source.family = 6;
-                source.port = ntohs(address.sin6_port);
-                std::memcpy(source.address.data(), &address.sin6_addr, 16);
-            } else return std::nullopt;
-            return Datagram{source, static_cast<std::size_t>(count)};
+            source.family = res.source.family;
+            source.address = res.source.address;
+            source.port = res.source.port;
+            return Datagram{source, res.bytes};
         }
 
 #if defined(__linux__)
@@ -109,17 +88,12 @@ export namespace shadowsocks::detail {
                 out[i].reset();
                 auto const& s = slots[i];
                 if (s.truncated) continue;
+                auto peer = platform::decode_sockaddr_peer(&s.peer, static_cast<std::size_t>(s.peer_len));
+                if (!peer) continue;
                 UdpPeer source{};
-                if (s.peer.ss_family == AF_INET && s.peer_len >= sizeof(sockaddr_in)) {
-                    auto const& a = reinterpret_cast<sockaddr_in const&>(s.peer);
-                    source.family = 4; source.port = ntohs(a.sin_port);
-                    std::memcpy(source.address.data(), &a.sin_addr, 4);
-                } else if (s.peer.ss_family == AF_INET6 && s.peer_len >= sizeof(sockaddr_in6)) {
-                    auto const& a = reinterpret_cast<sockaddr_in6 const&>(s.peer);
-                    if (a.sin6_scope_id) continue;
-                    source.family = 6; source.port = ntohs(a.sin6_port);
-                    std::memcpy(source.address.data(), &a.sin6_addr, 16);
-                } else continue;
+                source.family = peer->family;
+                source.address = peer->address;
+                source.port = peer->port;
                 out[i] = Datagram{source, s.received};
             }
             return *n;
@@ -151,9 +125,9 @@ export namespace shadowsocks::detail {
             for (auto const& binding : bindings_ | std::views::reverse) {
                 if (binding.generation > next || binding.endpoint != endpoint ||
                     (binding.generation == next && (!share || !binding.identity))) continue;
-                auto fd = ::fcntl(binding.fd, F_DUPFD_CLOEXEC, 0);
-                if (fd < 0) return std::unexpected(std::error_code(errno, std::generic_category()));
-                return Socket{fd, binding.generation < next};
+                auto fd = platform::duplicate_socket_fd(platform::to_socket_handle(binding.fd));
+                if (!fd) return std::unexpected(fd.error());
+                return Socket{*fd, binding.generation < next};
             }
             return Socket{};
         }

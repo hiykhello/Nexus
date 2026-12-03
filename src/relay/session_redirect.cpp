@@ -1,49 +1,24 @@
 // Linux transparent TCP (REDIRECT/TPROXY) and fixed-TCP adapters.
-module;
-#include <cstring>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#if defined(__linux__)
-#include <linux/netfilter_ipv4.h>
-#endif
-
 module relay;
 import :session_internal;
 import std;
 import capy;
 import corosio;
 import platform.network_state;
+import platform.socket_fast_io;
 import rules;
 import socks5;
 
 namespace relay {
     namespace {
         auto redirected_target(io::tcp_socket const& client, io::endpoint bound, bool allow_scoped_dns) -> std::optional<io::endpoint> {
-#if defined(__linux__) && defined(SO_ORIGINAL_DST)
-            if (bound.address().is_v6()) {
-                sockaddr_in6 original{};
-                socklen_t size = sizeof(original);
-                if (::getsockopt(client.native_handle(), IPPROTO_IPV6, SO_ORIGINAL_DST, &original, &size) < 0 ||
-                    size != sizeof(original) || original.sin6_family != AF_INET6) return {};
-                auto port = ntohs(original.sin6_port);
-                if (original.sin6_scope_id && !(allow_scoped_dns && port == 53)) return {};
-                io::ipv6_address::bytes_type bytes;
-                std::ranges::copy(original.sin6_addr.s6_addr, bytes.begin());
-                return io::endpoint(io::ipv6_address(bytes, original.sin6_scope_id), port);
-            }
-            sockaddr_in original{};
-            socklen_t size = sizeof(original);
-            if (::getsockopt(client.native_handle(), IPPROTO_IP, SO_ORIGINAL_DST, &original, &size) < 0 ||
-                size != sizeof(original) || original.sin_family != AF_INET) return {};
-            io::ipv4_address::bytes_type bytes;
-            std::memcpy(bytes.data(), &original.sin_addr, bytes.size());
-            return io::endpoint(io::ipv4_address(bytes), ntohs(original.sin_port));
-#else
-            (void)client;
-            (void)bound;
-            (void)allow_scoped_dns;
-            return {};
-#endif
+            auto dst = platform::query_original_dst(
+                platform::to_socket_handle(client.native_handle()), bound.address().is_v6(), allow_scoped_dns);
+            if (!dst) return {};
+            if (dst->ipv6) return io::endpoint(io::ipv6_address(dst->address, dst->scope_id), dst->port);
+            io::ipv4_address::bytes_type bytes{};
+            std::copy_n(dst->address.begin(), bytes.size(), bytes.begin());
+            return io::endpoint(io::ipv4_address(bytes), dst->port);
         }
 
         auto forward_tcp_destination(Session& session, io::io_context& context, rules::RouteProgram const& policy,

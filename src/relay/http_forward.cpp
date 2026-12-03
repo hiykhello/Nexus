@@ -1,10 +1,4 @@
 module;
-#include <cerrno>
-#include <sys/socket.h>
-#if defined(__linux__)
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
@@ -19,6 +13,7 @@ module;
 module relay;
 import proxy.v4;
 import std;
+import platform.socket_fast_io;
 import socks5;
 import rules;
 import http.connect;
@@ -31,27 +26,18 @@ namespace relay {
         auto write(io::tcp_socket& socket, std::span<std::uint8_t const> data, Session& session,std::optional<bool> payload_direction) -> capy::task<bool> {
             if (payload_direction && session.meters_principal_bytes())
                 co_return co_await write_principal_payload(session,*payload_direction,data);
-#ifdef MSG_NOSIGNAL
-            constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-            constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
             std::size_t delivered = 0;
             while (!data.empty() && !session.closed) {
-                int const fd = socket.native_handle();
-                if (fd >= 0) {
-                    ssize_t const w = ::send(fd, data.data(), data.size(), kSendFlags);
-                    if (w > 0) {
-                        auto const n = static_cast<std::size_t>(w);
-                        delivered += n;
-                        data = data.subspan(n);
-                        continue;
-                    }
-                    if (w < 0 && errno == EINTR) continue;
-                    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                        if (payload_direction && delivered) session.count_traffic(*payload_direction, delivered);
-                        co_return false;
-                    }
+                auto const res = platform::try_send_nonblock(
+                    platform::to_socket_handle(socket.native_handle()), std::as_bytes(data));
+                if (res.status == platform::FastIoStatus::ok) {
+                    delivered += res.bytes;
+                    data = data.subspan(res.bytes);
+                    continue;
+                }
+                if (res.status != platform::FastIoStatus::would_block) {
+                    if (payload_direction && delivered) session.count_traffic(*payload_direction, delivered);
+                    co_return false;
                 }
                 if (delivered) {
                     if (payload_direction) session.count_traffic(*payload_direction, delivered);
@@ -74,20 +60,15 @@ namespace relay {
         auto read_nb_or_async(io::tcp_socket& socket, void* dst, std::size_t cap, Session& session)
             -> capy::task<std::pair<std::error_code, std::size_t>> {
             if (session.closed) co_return {std::make_error_code(std::errc::operation_canceled), std::size_t{0}};
-            int const fd = socket.native_handle();
-            if (fd >= 0) {
-                for (;;) {
-                    ssize_t const r = ::recv(fd, dst, cap, MSG_DONTWAIT);
-                    if (r > 0) {
-                        session.touched = Clock::now();
-                        co_return {std::error_code{}, static_cast<std::size_t>(r)};
-                    }
-                    if (r == 0) co_return {std::error_code{}, std::size_t{0}};
-                    if (errno == EINTR) continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                    co_return {std::error_code{errno, std::generic_category()}, std::size_t{0}};
-                }
+            auto const res = platform::try_recv_nonblock(
+                platform::to_socket_handle(socket.native_handle()),
+                std::span(static_cast<std::byte*>(dst), cap));
+            if (res.status == platform::FastIoStatus::ok) {
+                session.touched = Clock::now();
+                co_return {std::error_code{}, res.bytes};
             }
+            if (res.status == platform::FastIoStatus::eof) co_return {std::error_code{}, std::size_t{0}};
+            if (res.status == platform::FastIoStatus::error) co_return {res.error, std::size_t{0}};
             if (session.closed) co_return {std::make_error_code(std::errc::operation_canceled), std::size_t{0}};
             auto [error, n] = co_await socket.read_some(capy::mutable_buffer(dst, cap));
             if (!error && n) session.touched = Clock::now();
@@ -99,7 +80,7 @@ namespace relay {
             bool upstream, std::uint64_t remaining, bool stop_on_drain = false) -> capy::task<bool> {
             auto stop = [&]() noexcept { return session.closed || (stop_on_drain && session.http_draining); };
             constexpr std::size_t kYieldBurstBytes = 512 * 1024;
-#if defined(__linux__) && !BOOST_COROSIO_HAVE_LIBURING
+#if !BOOST_COROSIO_HAVE_LIBURING
             if (remaining >= 64 * 1024 && session.splice_pipes && session.splice_pipe_pool) {
                 if (auto lease = session.splice_pipes->try_acquire()) {
                     auto pipe = session.splice_pipe_pool->acquire();
@@ -110,45 +91,34 @@ namespace relay {
                             SplicePipePool* pool; SplicePipePool::Pipe pipe; std::size_t const& in_pipe; std::size_t max_cached;
                             ~Guard() { pool->release(pipe, in_pipe == 0, max_cached, Clock::now()); }
                         } guard{session.splice_pipe_pool, pipe, in_pipe, max_cached};
-                        constexpr auto flags = SPLICE_F_MOVE | SPLICE_F_NONBLOCK;
                         auto const chunk = std::min<std::size_t>(pipe.capacity, SplicePipePool::kTargetPipeSize);
                         auto flush = [&]() noexcept {
                             if (burst) { session.count_traffic(upstream, burst); session.touched = Clock::now(); burst = 0; }
                         };
                         while (remaining > 0 && !stop()) {
-                            int const in_fd = input.native_handle();
-                            if (in_fd < 0) { flush(); co_return false; }
                             auto const want = static_cast<std::size_t>(std::min<std::uint64_t>(chunk, remaining));
-                            auto r = ::splice(in_fd, nullptr, pipe.fd[1], nullptr, want, flags);
-                            if (r < 0) {
-                                int const e = errno;
-                                if (e == EINTR) continue;
-                                if (e == EAGAIN) {
-                                    flush();
-                                    since_yield = 0;
-                                    auto [we] = co_await input.wait(io::wait_type::read);
-                                    if (we || stop()) co_return false;
-                                    continue;
-                                }
+                            auto const r = platform::try_splice_nonblock(
+                                platform::to_socket_handle(input.native_handle()),
+                                platform::to_socket_handle(pipe.fd[1]), want);
+                            if (r.status == platform::FastIoStatus::would_block) {
                                 flush();
-                                if (e == EINVAL || e == ENOSYS || e == EOPNOTSUPP || e == EPERM || e == EACCES) break;
-                                co_return false;
+                                since_yield = 0;
+                                auto [we] = co_await input.wait(io::wait_type::read);
+                                if (we || stop()) co_return false;
+                                continue;
                             }
-                            if (r == 0) { flush(); co_return false; }
-                            in_pipe = static_cast<std::size_t>(r);
+                            if (r.status == platform::FastIoStatus::unsupported) { flush(); break; }
+                            if (r.status != platform::FastIoStatus::ok) { flush(); co_return false; }
+                            in_pipe = r.bytes;
                             remaining -= in_pipe;
                             while (in_pipe > 0 && !stop()) {
-                                int const out_fd = output.native_handle();
-                                if (out_fd < 0) { flush(); co_return false; }
-                                auto w = ::splice(pipe.fd[0], nullptr, out_fd, nullptr, in_pipe, flags);
-                                if (w > 0) {
-                                    auto const n = static_cast<std::size_t>(w);
-                                    in_pipe -= n; burst += n; since_yield += n; continue;
+                                auto const w = platform::try_splice_nonblock(
+                                    platform::to_socket_handle(pipe.fd[0]),
+                                    platform::to_socket_handle(output.native_handle()), in_pipe);
+                                if (w.status == platform::FastIoStatus::ok) {
+                                    in_pipe -= w.bytes; burst += w.bytes; since_yield += w.bytes; continue;
                                 }
-                                if (w == 0) { flush(); co_return false; }
-                                int const e = errno;
-                                if (e == EINTR) continue;
-                                if (e == EAGAIN) {
+                                if (w.status == platform::FastIoStatus::would_block) {
                                     flush();
                                     since_yield = 0;
                                     auto [we] = co_await output.wait(io::wait_type::write);

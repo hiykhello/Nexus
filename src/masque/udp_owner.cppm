@@ -1,6 +1,3 @@
-module;
-#include <netinet/in.h>
-#include <sys/socket.h>
 export module masque.udp_owner;
 import std;
 import masque.connect_udp;
@@ -8,6 +5,7 @@ import masque.target;
 import masque.udp_session;
 import masque.datagram;
 import net.udp_socket;
+import platform.socket_fast_io;
 import http.header;
 
 export namespace masque {
@@ -38,10 +36,7 @@ export namespace masque {
             return &*entries_[h.slot];
         }
         static auto no_fragment(net::UdpSocket& socket) noexcept -> bool {
-            int mode=IP_PMTUDISC_DO;
-            if(::setsockopt(socket.native_handle(),IPPROTO_IP,IP_MTU_DISCOVER,&mode,sizeof(mode))<0)return false;
-            mode=IPV6_PMTUDISC_DO;
-            return ::setsockopt(socket.native_handle(),IPPROTO_IPV6,IPV6_MTU_DISCOVER,&mode,sizeof(mode))==0;
+            return platform::disable_udp_fragmentation(platform::to_socket_handle(socket.native_handle()));
         }
     public:
         UdpOwner(Policy& policy,std::string authority):policy_(policy),authority_(std::move(authority)) {}

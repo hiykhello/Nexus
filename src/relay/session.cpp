@@ -1,12 +1,11 @@
 module;
-#include <cerrno>
-#include <sys/socket.h>
 #include <cstring>
 
 module relay;
 import :session_internal;
 import proxy.v4;
 import std;
+import platform.socket_fast_io;
 import rules;
 import socks5;
 import sniff.tcp;
@@ -77,20 +76,19 @@ namespace relay {
                 end = rem;
             }
             auto const space = buf.size() - end;
-            int const fd = nonblock_hint ? session.client.native_handle() : -1;
-            if (fd >= 0) {
-                for (;;) {
-                    ssize_t const r = ::recv(fd, buf.data() + end, space, MSG_DONTWAIT);
-                    if (r > 0) {
-                        auto const got = static_cast<std::size_t>(r);
-                        end += got;
-                        nonblock_hint = (got == space);
-                        session.touched = Clock::now();
-                        co_return true;
-                    }
-                    if (r == 0) co_return false;
-                    if (errno == EINTR) continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) { nonblock_hint = false; break; }
+            if (nonblock_hint) {
+                auto const res = platform::try_recv_nonblock(
+                    platform::to_socket_handle(session.client.native_handle()),
+                    std::as_writable_bytes(std::span(buf.data() + end, space)));
+                if (res.status == platform::FastIoStatus::ok) {
+                    end += res.bytes;
+                    nonblock_hint = (res.bytes == space);
+                    session.touched = Clock::now();
+                    co_return true;
+                }
+                if (res.status == platform::FastIoStatus::would_block) {
+                    nonblock_hint = false;
+                } else {
                     co_return false;
                 }
             }
@@ -124,18 +122,15 @@ namespace relay {
                         Session& session) -> capy::task<bool> {
             while (!buffer.empty()) {
                 if (session.closed) co_return false;
-                int const fd = socket.native_handle();
-                if (fd >= 0) {
-                    ssize_t const r = ::recv(fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
-                    if (r > 0) {
-                        session.touched = Clock::now();
-                        buffer = buffer.subspan(static_cast<std::size_t>(r));
-                        continue;
-                    }
-                    if (r == 0) co_return false;
-                    if (errno == EINTR) continue;
-                    if (errno != EAGAIN && errno != EWOULDBLOCK) co_return false;
+                auto const res = platform::try_recv_nonblock(
+                    platform::to_socket_handle(socket.native_handle()),
+                    std::as_writable_bytes(buffer));
+                if (res.status == platform::FastIoStatus::ok) {
+                    session.touched = Clock::now();
+                    buffer = buffer.subspan(res.bytes);
+                    continue;
                 }
+                if (res.status != platform::FastIoStatus::would_block) co_return false;
                 auto [error, n] = co_await socket.read_some(capy::mutable_buffer(buffer.data(), buffer.size()));
                 if (error || n == 0 || session.closed) co_return false;
                 session.touched = Clock::now();
@@ -146,26 +141,18 @@ namespace relay {
 
         auto write_all(io::tcp_socket& socket, std::span<std::uint8_t const> buffer,
                        Session& session,std::optional<bool> payload_direction) -> capy::task<bool> {
-#ifdef MSG_NOSIGNAL
-            constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-            constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
             while (!buffer.empty()) {
                 if (session.closed) co_return false;
-                int const fd = socket.native_handle();
-                if (fd >= 0) {
-                    ssize_t const w = ::send(fd, buffer.data(), buffer.size(), kSendFlags);
-                    if (w > 0) {
-                        auto const n = static_cast<std::size_t>(w);
-                        if (payload_direction) session.count_traffic(*payload_direction, n);
-                        session.touched = Clock::now();
-                        buffer = buffer.subspan(n);
-                        continue;
-                    }
-                    if (w < 0 && errno == EINTR) continue;
-                    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) co_return false;
+                auto const res = platform::try_send_nonblock(
+                    platform::to_socket_handle(socket.native_handle()),
+                    std::as_bytes(buffer));
+                if (res.status == platform::FastIoStatus::ok) {
+                    if (payload_direction) session.count_traffic(*payload_direction, res.bytes);
+                    session.touched = Clock::now();
+                    buffer = buffer.subspan(res.bytes);
+                    continue;
                 }
+                if (res.status != platform::FastIoStatus::would_block) co_return false;
                 auto [error, n] = co_await socket.write_some(capy::const_buffer(buffer.data(), buffer.size()));
                 if (payload_direction && n) session.count_traffic(*payload_direction,n);
                 if (error || n == 0 || session.closed) co_return false;
@@ -329,9 +316,8 @@ namespace relay {
                         (void)co_await write_all(session.client,bytes,session);
                     } else if (response==ConnectReply::socks5) {
                         (void)co_await reply(session.client,code,{},session);
-                    } else if (code==2 && session.client.native_handle()>=0) {
-                        ::linger rst{1,0};
-                        (void)::setsockopt(session.client.native_handle(),SOL_SOCKET,SO_LINGER,&rst,sizeof(rst));
+                    } else if (code==2 && session.client.is_open()) {
+                        (void)platform::enable_abortive_reset(platform::to_socket_handle(session.client.native_handle()));
                     }
                 }
                 fail();co_return;
