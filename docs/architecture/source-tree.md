@@ -63,5 +63,5 @@ Nexus/
 
 1. **依赖单向化**：叶子基础包（`containers`、`functional`、`utility`、`encoding`）仅向 `platform`、核心域包与测试单向输出；`crypto` 仅被 `tls` 和协议内部依赖，不向上泄漏底层头文件或宏定义。
 2. **禁止跨包直含内部源码**：各子包通过各自 `mcpp.toml` 声明的命名模块接口交互，禁止通过相对路径直接将其他目录的 `.cppm`/`.hpp` 加入 `sources` 或使用 `#include`。
-3. **平台条件编译隔离**：Windows/Darwin/iOS/Linux 专属实现通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/crypto/mcpp.toml` 与根 `mcpp.toml` 中分拆，避免平台 API 与链接选项污染其他端。
+3. **平台条件编译隔离（拒绝业务层 `#ifdef` 蔓延）**：Windows/Darwin/iOS/Linux 专属实现统一通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/crypto/mcpp.toml`、`src/relay/mcpp.toml` 与根 `mcpp.toml` 中按平台分拆源文件（`*_posix.cpp` / `*_linux.cpp` / `*_darwin.cpp` / `*_windows.cpp`），上层业务与转发模块只调用窄平台模块接口，禁止在业务逻辑中散落 `#ifdef _WIN32` / `#include <sys/socket.h>` 污染跨平台代码。
 4. **构建与依赖锁定守卫**：依赖变更后通过原生 `mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。

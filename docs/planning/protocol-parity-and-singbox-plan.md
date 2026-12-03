@@ -113,7 +113,7 @@
 - **HTTP 代理与 MASQUE**：对齐 `sing-box` v1.15 的 HTTP/1.1 + HTTP/2 + HTTP/3 与 `CONNECT-UDP` 统一模型（出站默认 H2 自动回退 H1、可选 H3），并将 L3 `CONNECT-IP` 收口至 `masque-client` / `masque-server` 端点。
 - **路由与 DNS 新特性对齐**：补齐 `dns_server_address` / `dns_search_domain` 路由与 DNS 规则匹配项、路由 `action="bypass"`、`route-options` 持续时间字符串 `fallback-delay`、以及 `cache_file.store_dns`（彻底移除 `store_rdrc` 与 `independent-cache`）。
 - **其他现代协议逐项核验**：VLESS（REALITY / Vision / XUDP / `packetaddr` / WS / HTTPUpgrade / gRPC / XHTTP H1-H3）、Trojan、AnyTLS、SS-2022（TCP/UDP/UoT/EIH/`ssmapi`）、Hysteria 2（端口跳跃 / Salamander / Brutal）、TUIC v5、NaiveProxy（H2/H3）、WireGuard/WARP、SSH、ShadowTLS v3、Tor、DERP 服务端、`certificate_providers`（`acme` / `tailscale`）、`http_clients`。
-- **Windows Core 编译守卫**：为 `src/relay/{session,session_direct_relay,session_http,session_redirect,http_forward,naive_inbound}.cpp` 与 `tuic_inbound_hooks.cppm` 中的 POSIX `<sys/socket.h>` / `<netinet/in.h>` / `MSG_DONTWAIT` 快路径补齐 `#if !defined(_WIN32)` 守卫，保证 `mcpp/windows-x64` 零错误编译。
+- **Windows Core 跨平台原语解耦（`mcpp` 原生分文件）**：在 `src/platform/` 下以 `[target.'cfg(...)'.build]` 提炼 `platform.socket_fast_io`（`socket_fast_io_posix.cpp` / `socket_fast_io_windows.cpp`），清理 `src/relay/{session,session_direct_relay,session_http,session_redirect,http_forward,naive_inbound}.cpp` 与 `tuic_inbound_hooks.cppm` 中的直接 `<sys/socket.h>` / `<netinet/in.h>` / `MSG_DONTWAIT` 依赖，保证业务层零 `#ifdef _WIN32` 且 `mcpp/windows-x64` 零错误编译。
 
 ---
 
