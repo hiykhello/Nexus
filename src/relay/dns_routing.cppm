@@ -3,6 +3,8 @@ import std;
 import functional;
 import dns.corosio_query;
 import dns.corosio_resolver;
+import dns.local_config;
+import rules;
 export import dns.policy;
 
 export namespace relay {
@@ -18,7 +20,24 @@ export namespace relay {
         std::optional<std::size_t> resolver;
         std::shared_ptr<dns::detail::ProtectedQuery const> protection{};
         bool proxy_detour=false;
+        std::string name{};
+        std::vector<std::string> search_domains{};
     };
+    struct ActiveDnsServerAddress {
+        std::string server{};
+        rules::ProgramAddress address{};
+    };
+    struct ActiveDnsSearchDomain {
+        std::string server{};
+        std::string domain{};
+    };
+    struct ActiveDnsContextSnapshot {
+        std::vector<ActiveDnsServerAddress> server_addresses{};
+        std::vector<ActiveDnsSearchDomain> search_domains{};
+    };
+    using ActiveDnsContextProvider = functional::copyable_function<
+        std::shared_ptr<ActiveDnsContextSnapshot const>() const>;
+
     using DnsRule=policy::DnsRule;
     enum class DnsStrategy { automatic, prefer_ipv4, prefer_ipv6, ipv4_only, ipv6_only };
     struct DnsRouting {
@@ -31,7 +50,95 @@ export namespace relay {
         std::uint32_t optimistic_cache_seconds=0;
         std::vector<std::size_t> view_finals;
         DnsExchangeFailureCallback on_exchange_failure{};
+        std::vector<ActiveDnsServerAddress> active_server_addresses{};
+        std::vector<ActiveDnsSearchDomain> active_search_domains{};
+        ActiveDnsContextProvider active_dns_context{};
         [[nodiscard]] auto resolver_count() const noexcept -> std::size_t { return servers.size()+view_finals.size(); }
+    };
+
+    // Stack-resident zero-allocation scratch for populating active DNS server addresses
+    // and search domains into DnsContext / MatchInput / ProgramInput on the hot path.
+    struct StackDnsContextScratch {
+        static constexpr std::size_t capacity = 64;
+        std::array<rules::DnsServerAddress, capacity> server_addrs{};
+        std::array<rules::DnsSearchDomain, capacity> search_doms{};
+        std::size_t server_count = 0;
+        std::size_t search_count = 0;
+        std::shared_ptr<ActiveDnsContextSnapshot const> dynamic_snapshot{};
+
+        auto push_server(std::string_view server, rules::ProgramAddress const& addr) noexcept -> void {
+            if (server_count >= capacity || (addr.size != 4 && addr.size != 16)) return;
+            server_addrs[server_count++] = rules::DnsServerAddress{server, addr};
+        }
+        auto push_search(std::string_view server, std::string_view domain) noexcept -> void {
+            if (search_count >= capacity || domain.empty()) return;
+            search_doms[search_count++] = rules::DnsSearchDomain{server, domain};
+        }
+        auto populate(policy::DnsContext& input, DnsRouting const& routing,
+                      dns::LocalConfig const* local = nullptr) noexcept -> void {
+            bool const need_addrs = !input.dns_server_addresses;
+            bool const need_search = !input.dns_search_domains;
+            if (!need_addrs && !need_search) return;
+            if (routing.active_dns_context && !dynamic_snapshot) {
+                try { dynamic_snapshot = routing.active_dns_context(); } catch (...) {}
+            }
+            if (need_addrs) {
+                for (auto const& srv : routing.servers) {
+                    if (!srv.port || !srv.host.empty()) continue;
+                    rules::ProgramAddress pa{};
+                    pa.size = srv.ipv6 ? std::uint8_t{16} : std::uint8_t{4};
+                    std::copy_n(srv.address.begin(), pa.size, pa.bytes.begin());
+                    push_server(srv.name, pa);
+                }
+                for (auto const& item : routing.active_server_addresses)
+                    push_server(item.server, item.address);
+                if (dynamic_snapshot) {
+                    for (auto const& item : dynamic_snapshot->server_addresses)
+                        push_server(item.server, item.address);
+                }
+                if (local) {
+                    for (auto const& ls : local->servers) {
+                        rules::ProgramAddress pa{};
+                        pa.size = ls.ipv6 ? std::uint8_t{16} : std::uint8_t{4};
+                        std::copy_n(ls.address.begin(), pa.size, pa.bytes.begin());
+                        push_server({}, pa);
+                    }
+                }
+                input.dns_server_addresses = std::span(server_addrs).first(server_count);
+            }
+            if (need_search) {
+                for (auto const& srv : routing.servers)
+                    for (auto const& dom : srv.search_domains) push_search(srv.name, dom);
+                for (auto const& item : routing.active_search_domains)
+                    push_search(item.server, item.domain);
+                if (dynamic_snapshot) {
+                    for (auto const& item : dynamic_snapshot->search_domains)
+                        push_search(item.server, item.domain);
+                }
+                if (local) {
+                    for (auto const& dom : local->search) push_search({}, dom);
+                }
+                input.dns_search_domains = std::span(search_doms).first(search_count);
+            }
+        }
+        auto populate_route(rules::MatchInput& input, DnsRouting const& routing,
+                            dns::LocalConfig const* local = nullptr) noexcept -> void {
+            policy::DnsContext tmp{};
+            tmp.dns_server_addresses = input.dns_server_addresses;
+            tmp.dns_search_domains = input.dns_search_domains;
+            populate(tmp, routing, local);
+            input.dns_server_addresses = tmp.dns_server_addresses;
+            input.dns_search_domains = tmp.dns_search_domains;
+        }
+        auto populate_program(rules::ProgramInput& input, DnsRouting const& routing,
+                              dns::LocalConfig const* local = nullptr) noexcept -> void {
+            policy::DnsContext tmp{};
+            tmp.dns_server_addresses = input.dns_server_addresses;
+            tmp.dns_search_domains = input.dns_search_domains;
+            populate(tmp, routing, local);
+            input.dns_server_addresses = tmp.dns_server_addresses;
+            input.dns_search_domains = tmp.dns_search_domains;
+        }
     };
 
     namespace dns_failure_hook_detail {

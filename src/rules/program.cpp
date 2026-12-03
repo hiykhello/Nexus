@@ -136,7 +136,7 @@ namespace rules {
         RouteProgram program;
         RuleSet flattened{.version = 2};
         program.instructions_.reserve(rules.size());
-        bool tail_proc = false, tail_uid = false;
+        bool tail_proc = false, tail_uid = false, tail_dns = false;
         for (auto const& rule : rules) {
             auto const& act = rule.action;
             auto kind = act.kind;
@@ -208,6 +208,7 @@ namespace rules {
                     if (!cm) return std::unexpected(std::move(cm.error()));
                     tail_proc |= cm->uses_process_;
                     tail_uid |= cm->uses_source_uid_;
+                    tail_dns |= cm->uses_dns_context_;
                     tail = std::make_shared<Matcher const>(std::move(*cm));
                 }
                 auto off = flattened.rules.size();
@@ -231,6 +232,7 @@ namespace rules {
         if (!compiled) return std::unexpected(std::move(compiled.error()));
         compiled->uses_process_ |= tail_proc;
         compiled->uses_source_uid_ |= tail_uid;
+        compiled->uses_dns_context_ |= tail_dns;
         program.matcher_ = std::move(*compiled);
         auto const& m = program.matcher_;
         std::size_t unidx_pos = 0;
@@ -263,7 +265,8 @@ namespace rules {
         auto run_eligible = [](Instruction const& inst) noexcept {
             return !inst.mmap && inst.first < inst.last && inst.local_any_index == no_index &&
                 !(inst.flags & flag_unindexed) &&
-                (inst.action.kind == ProgramActionKind::route || inst.action.kind == ProgramActionKind::reject);
+                (inst.action.kind == ProgramActionKind::route || inst.action.kind == ProgramActionKind::bypass ||
+                 inst.action.kind == ProgramActionKind::reject);
         };
         for (std::size_t i = 0; i < program.instructions_.size();) {
             if (!run_eligible(program.instructions_[i])) { ++i; continue; }

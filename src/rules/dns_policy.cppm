@@ -21,7 +21,7 @@ export namespace policy {
     }
 #endif
     struct DnsContextRequirements {
-        bool source=false, auth_user=false, source_uid=false, process=false, network_state=false;
+        bool source=false, auth_user=false, source_uid=false, process=false, network_state=false, dns_context=false;
     };
     inline constexpr std::size_t max_named_dns_responses=16;
 
@@ -74,6 +74,7 @@ export namespace policy {
             result.network_state |= type=="network-type" || type=="network-is-expensive" ||
                 type=="network-is-constrained" || type=="wifi-ssid" || type=="wifi-bssid" ||
                 type=="default-interface-address" || type=="network-interface-address";
+            result.dns_context |= type=="dns-server-address" || type=="dns-search-domain";
         };
         for (auto const& rule:entries) {
             for (auto const& field:rule.context) mark(field.type);
@@ -82,12 +83,13 @@ export namespace policy {
             result.source_uid |= rule.rule_set_needs_source_uid || rule.inline_needs_source_uid;
             result.process |= rule.rule_set_needs_process || rule.inline_needs_process;
             result.network_state |= rule.rule_set_needs_network || rule.inline_needs_network;
+            result.dns_context |= rule.rule_set_needs_dns_context || rule.inline_needs_dns_context;
         }
         return result;
     }
 
     struct DnsPredicateScan {
-        bool source=false, auth=false, response=false, uid=false, proc=false, net=false;
+        bool source=false, auth=false, response=false, uid=false, proc=false, net=false, dns_ctx=false;
         std::size_t nodes=0;
     };
 
@@ -108,6 +110,7 @@ export namespace policy {
         scan.net |= node.type=="network-type" || node.type=="network-is-expensive" || node.type=="network-is-constrained" ||
             node.type=="wifi-ssid" || node.type=="wifi-bssid" || node.type=="default-interface-address" ||
             node.type=="network-interface-address";
+        scan.dns_ctx |= node.type=="dns-server-address" || node.type=="dns-search-domain";
         bool is_ip = node.type=="ip-cidr" || node.type=="ip-is-private" || node.type=="ip-is-cgnat" ||
             node.type=="ip-accept-any" || node.type=="ip-version";
         scan.response |= is_ip;
@@ -134,6 +137,7 @@ export namespace policy {
         rule.rule_set_needs_source_uid=scan.uid;
         rule.rule_set_needs_process=scan.proc;
         rule.rule_set_needs_network=scan.net;
+        rule.rule_set_needs_dns_context=scan.dns_ctx;
         return true;
     }
 
@@ -236,7 +240,7 @@ export namespace policy {
         rule.context_matcher.reset();
         rule.inline_matcher.reset();
         rule.inline_needs_source=rule.inline_needs_auth_user=rule.inline_needs_response=false;
-        rule.inline_needs_source_uid=rule.inline_needs_process=rule.inline_needs_network=false;
+        rule.inline_needs_source_uid=rule.inline_needs_process=rule.inline_needs_network=rule.inline_needs_dns_context=false;
         rule.domain_regex.reset();
         for (auto& field:rule.context) {
             if (!field.children.empty() || !is_dns_context_predicate(field.type)) return false;
@@ -262,6 +266,7 @@ export namespace policy {
             rule.inline_needs_source_uid=scan.uid;
             rule.inline_needs_process=scan.proc;
             rule.inline_needs_network=scan.net;
+            rule.inline_needs_dns_context=scan.dns_ctx;
         }
         if (rule.query_subnet && ((rule.query_subnet->size!=4 && rule.query_subnet->size!=16) || rule.query_subnet->bits>rule.query_subnet->size*8)) return false;
         if (rule.match_all) return rule.domain.empty() && !rule.query_type && !rule.query_class && !rule.query_dnssec && !rule.query_checking_disabled && !rule.query_authenticated_data && !rule.query_subnet && rule.context.empty() && !rule.has_rule_set && !rule.inline_predicate && !rule.suffix && rule.pattern==DnsPattern::name;

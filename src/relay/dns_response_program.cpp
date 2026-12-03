@@ -163,6 +163,11 @@ namespace relay {
             auto default_disable_cache = ov.disable_cache.value_or(routing.disable_cache);
             std::shared_ptr<dns::LocalSnapshot const> snapshot;
             if (session.local_dns) snapshot = session.local_dns->source.acquire();
+            StackDnsContextScratch dns_ctx_scratch;
+            if (session.dns_requirements().dns_context && (!input.dns_server_addresses || !input.dns_search_domains)) {
+                session.fill_dns_context(input);
+                dns_ctx_scratch.populate(input, routing, snapshot ? &snapshot->config : nullptr);
+            }
             std::size_t rotation = (snapshot && snapshot->config.rotate && session.local_dns) ? session.local_dns->rotation++ : 0;
             auto types = dns::detail::address_types(family);
             auto count = dns::detail::address_type_count(family);

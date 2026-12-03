@@ -132,6 +132,10 @@ namespace rules {
                 if (item.type > NetworkType::other || (item.address.size != 4 && item.address.size != 16))
                     return std::unexpected(Error{ErrorCode::invalid_query, "invalid network interface address"});
         }
+        if (input.dns_server_addresses)
+            for (auto const& item : *input.dns_server_addresses)
+                if (item.address.size != 4 && item.address.size != 16)
+                    return std::unexpected(Error{ErrorCode::invalid_query, "invalid DNS server address"});
         if (input.source_port && !*input.source_port)
             return std::unexpected(Error{ErrorCode::invalid_query, "invalid source port"});
         if (input.port && !*input.port)
@@ -218,27 +222,13 @@ namespace rules {
             if (input.input.process_path && check_one(*input.input.process_path)) return Truth::yes;
             return (has_valid && !saw_oversized) ? Truth::no : Truth::unknown;
         }
-        case Kind::source_interface:
-            if (!input.input.source_interface) return Truth::unknown;
-            return *input.input.source_interface == entry.text ? Truth::yes : Truth::no;
-        case Kind::inbound:
-            if (!input.input.inbound) return Truth::unknown;
-            return *input.input.inbound == entry.text ? Truth::yes : Truth::no;
-        case Kind::auth_user:
-            if (!input.input.auth_user) return Truth::unknown;
-            return *input.input.auth_user == entry.text ? Truth::yes : Truth::no;
-        case Kind::wifi_ssid:
-            if (!input.input.wifi_ssid) return Truth::unknown;
-            return *input.input.wifi_ssid == entry.text ? Truth::yes : Truth::no;
-        case Kind::source_user:
-            if (!input.input.source_user) return Truth::unknown;
-            return *input.input.source_user == entry.text ? Truth::yes : Truth::no;
-        case Kind::package_name:
-            if (!input.input.package_name) return Truth::unknown;
-            return *input.input.package_name == entry.text ? Truth::yes : Truth::no;
-        case Kind::client:
-            if (!input.input.client) return Truth::unknown;
-            return iequals_ascii(*input.input.client, entry.text) ? Truth::yes : Truth::no;
+        case Kind::source_interface: return !input.input.source_interface ? Truth::unknown : (*input.input.source_interface == entry.text ? Truth::yes : Truth::no);
+        case Kind::inbound: return !input.input.inbound ? Truth::unknown : (*input.input.inbound == entry.text ? Truth::yes : Truth::no);
+        case Kind::auth_user: return !input.input.auth_user ? Truth::unknown : (*input.input.auth_user == entry.text ? Truth::yes : Truth::no);
+        case Kind::wifi_ssid: return !input.input.wifi_ssid ? Truth::unknown : (*input.input.wifi_ssid == entry.text ? Truth::yes : Truth::no);
+        case Kind::source_user: return !input.input.source_user ? Truth::unknown : (*input.input.source_user == entry.text ? Truth::yes : Truth::no);
+        case Kind::package_name: return !input.input.package_name ? Truth::unknown : (*input.input.package_name == entry.text ? Truth::yes : Truth::no);
+        case Kind::client: return !input.input.client ? Truth::unknown : (iequals_ascii(*input.input.client, entry.text) ? Truth::yes : Truth::no);
         case Kind::domain:
         case Kind::suffix:
         case Kind::keyword:
@@ -293,8 +283,10 @@ namespace rules {
             auto rs = eq == std::string_view::npos ? std::string_view{} : entry.text.substr(0, eq);
             auto rd = eq == std::string_view::npos ? entry.text : entry.text.substr(eq + 1);
             for (auto const& it : *input.input.dns_search_domains) {
-                auto d = it.domain; if (d.ends_with('.')) d.remove_suffix(1);
-                if ((rs.empty() || it.server == rs) && iequals_ascii(d, rd)) return Truth::yes;
+                auto d = it.domain;
+                if (d.ends_with('.')) d.remove_suffix(1);
+                if (d.starts_with('.')) d.remove_prefix(1);
+                if ((rs.empty() || it.server == rs) && domain_suffix_matches(d, rd)) return Truth::yes;
             }
             return Truth::no;
         }

@@ -28,7 +28,7 @@ namespace rules {
 
     Matcher::Matcher() = default;
     Matcher::Matcher(Matcher const& other)
-        : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_),
+        : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_), uses_dns_context_(other.uses_dns_context_),
           entries_(other.entries_), text_arena_(other.text_arena_), text_spans_(other.text_spans_),
           regexes_(other.regexes_), dns_server_addrs_(other.dns_server_addrs_), children_(other.children_), roots_(other.roots_),
           domains_(other.domains_), suffixes_(other.suffixes_), ipv4_(other.ipv4_), ipv6_(other.ipv6_),
@@ -37,7 +37,7 @@ namespace rules {
         rebind_text_views();
     }
     Matcher::Matcher(Matcher&& other) noexcept
-        : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_),
+        : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_), uses_dns_context_(other.uses_dns_context_),
           entries_(std::move(other.entries_)), text_arena_(std::move(other.text_arena_)),
           text_spans_(std::move(other.text_spans_)), regexes_(std::move(other.regexes_)),
           dns_server_addrs_(std::move(other.dns_server_addrs_)), children_(std::move(other.children_)), roots_(std::move(other.roots_)),
@@ -56,6 +56,7 @@ namespace rules {
         if (this != &other) {
             uses_source_uid_ = other.uses_source_uid_;
             uses_process_ = other.uses_process_;
+            uses_dns_context_ = other.uses_dns_context_;
             entries_ = std::move(other.entries_);
             text_arena_ = std::move(other.text_arena_);
             text_spans_ = std::move(other.text_spans_);
@@ -150,6 +151,7 @@ namespace rules {
                 result.uses_process_ |= entry.kind == Kind::process_name || entry.kind == Kind::process_path ||
                     entry.kind == Kind::package_name;
                 result.uses_source_uid_ |= entry.kind == Kind::source_user;
+                result.uses_dns_context_ |= entry.kind == Kind::dns_search_domain;
                 auto off = static_cast<std::uint32_t>(result.text_arena_.size());
                 auto len = static_cast<std::uint32_t>(rule.value.size());
                 result.text_arena_.append(rule.value);
@@ -169,6 +171,7 @@ namespace rules {
                 entry.net_if_ip = parse_net_if_cidr(rule.value);
             } else if (rule.type == "dns-server-address") {
                 entry.kind = Kind::dns_server_address;
+                result.uses_dns_context_ = true;
                 auto eq = rule.value.find('=');
                 std::string srv = eq == std::string::npos ? std::string{} : rule.value.substr(0, eq);
                 auto cidr = eq == std::string::npos ? std::string_view(rule.value) : std::string_view(rule.value).substr(eq + 1);

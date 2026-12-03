@@ -1,10 +1,10 @@
 module relay;
 import std;
 import proxy.v4;
+import config;
 import snell.record;
 import snell.cipher;
 import snell.owner;
-import snell.client_owner;
 import snell.client_owner;
 import snell.client_pool;
 import snell.client_start;
@@ -12,36 +12,35 @@ import snell.async_record;
 import snell.packet;
 import snell.async_packet;
 import snell.credential_file;
-import snell.http_obfs;
+import snell.tls_obfs;
+import net.datagram_frame;
 import net.stream_relay;
-import net.tcp_connect;
 import net.tcp_fast_open_stream;
 import net.unified_stream;
 import capy;
 import corosio;
+import :snell_common;
 
 namespace relay {
     namespace {
-        enum class SnellMode : std::uint8_t { physical, layered, fast_open };
+        using namespace snell_detail;
         struct SnellWorker;
         struct SnellProfile {
-            std::string host; std::uint16_t port; snell::ClientOwner owner; std::optional<std::size_t> bootstrap;
-            std::uint32_t timeout; TcpSocketOptions options; bool http_obfs; std::string obfs_host, obfs_uri;
+            SnellDialTarget target;
+            snell::ClientOwner owner;
+            std::uint32_t timeout;
+            TcpSocketOptions options;
+            snell::ObfsMode obfs_mode;
+            std::string obfs_host, obfs_uri;
             std::mutex mutex;
             std::vector<std::unique_ptr<SnellWorker>> physical;
             std::vector<std::unique_ptr<SnellWorker>> layered;
             std::vector<std::unique_ptr<SnellWorker>> fast;
             SnellProfile(std::string_view h, std::uint16_t p, snell::Credential credential, std::optional<std::size_t> b,
-                         std::uint32_t t, TcpSocketOptions o, bool obfs, std::string_view oh, std::string_view ou);
+                         std::uint32_t t, TcpSocketOptions o, snell::ObfsMode obfs, std::string_view oh, std::string_view ou);
             ~SnellProfile();
         };
-        struct SnellLower {
-            pro::proxy<TunnelFacade>& lower;
-            auto read(std::span<std::uint8_t> data) { return lower->read(data); }
-            auto send(std::span<std::uint8_t const> data) { return lower->send(data); }
-            auto close_output() { return lower->close_output(); }
-            auto cancel() noexcept -> void { if (lower) lower->cancel(); }
-        };
+
         template<class Socket> class SnellRelay {
             Session& session_; Socket& socket_; SnellProfile const& profile_; bool local_;
             std::optional<snell::ClientStream<Socket>> stream_;
@@ -78,16 +77,9 @@ namespace relay {
             }
             auto send(std::span<std::uint8_t const> data) -> capy::task<bool> {
                 if (packets_) {
-                    auto fed = packet_input_.feed(data);
-                    if (fed.status != net::DatagramStatus::accepted || fed.consumed != data.size()) { cancel(); co_return false; }
-                    auto p = packet_input_.packet(); if (!p) { cancel(); co_return false; }
-                    auto const& a = p->destination;
-                    snell::AddressKind kind = a.family == net::ProxyAddressFamily::ipv4 ? snell::AddressKind::ipv4
-                        : a.family == net::ProxyAddressFamily::ipv6 ? snell::AddressKind::ipv6 : snell::AddressKind::domain;
-                    snell::Packet packet{{kind, snell::Bytes(a.bytes.begin(), a.bytes.begin() + a.length), a.port},
-                                         snell::Bytes(p->payload.begin(), p->payload.end())};
-                    auto sent = co_await packets_->send(packet, {}, Clock::now() + std::chrono::seconds(300));
-                    (void)packet_input_.consume();
+                    auto packet = snell_frame_to_packet(packet_input_, data, true);
+                    if (!packet) { cancel(); co_return false; }
+                    auto sent = co_await packets_->send(*packet, {}, Clock::now() + std::chrono::seconds(300));
                     if (sent) session_.touched = Clock::now();
                     co_return bool(sent);
                 }
@@ -102,15 +94,8 @@ namespace relay {
                     if (packet_offset_ == packet_output_.size()) {
                         auto packet = co_await packets_->receive(Clock::now() + std::chrono::seconds(300));
                         if (!packet) co_return std::unexpected("Snell packet read failed");
-                        net::ProxyAddress a;
-                        a.family = packet->address.kind == snell::AddressKind::ipv4 ? net::ProxyAddressFamily::ipv4 : net::ProxyAddressFamily::ipv6;
-                        if (packet->address.kind == snell::AddressKind::domain || packet->address.value.size() > a.bytes.size()) {
-                            cancel(); co_return std::unexpected("invalid Snell packet source");
-                        }
-                        a.length = packet->address.value.size(); a.port = packet->address.port;
-                        std::ranges::copy(packet->address.value, a.bytes.begin());
-                        auto framed = net::encode_datagram({}, a, packet->payload);
-                        if (!framed) { cancel(); co_return std::unexpected("invalid Snell packet"); }
+                        auto framed = snell_packet_to_frame(*packet, false);
+                        if (!framed) { cancel(); co_return std::unexpected(framed.error()); }
                         packet_output_ = std::move(*framed); packet_offset_ = 0;
                     }
                     auto n = std::min(data.size(), packet_output_.size() - packet_offset_);
@@ -130,7 +115,10 @@ namespace relay {
                 if (*value) session_.touched = Clock::now();
                 co_return *value;
             }
-            auto close_output() -> capy::task<bool> { return !stream_ ? ([]() -> capy::task<bool> { co_return false; }()) : stream_->close_output(Clock::now() + std::chrono::seconds(300)); }
+            auto close_output() -> capy::task<bool> {
+                return !stream_ ? ([]() -> capy::task<bool> { co_return false; }())
+                    : stream_->close_output(Clock::now() + std::chrono::seconds(300));
+            }
             auto upload() -> capy::task<bool> {
                 if (upload_started_ || !stream_) co_return false;
                 upload_started_ = true;
@@ -143,57 +131,9 @@ namespace relay {
             }
         };
 
-        // Shared lower-connection helper across SnellTunnel and pooled SnellNode.
-        inline auto bind_snell_socket(
-            SnellMode mode, Session& state, corosio::io_context& ctx, SnellProfile const& profile,
-            TcpSocketOptions const& options, TunnelFactory const* detour, DnsSlot& dns,
-            std::unique_ptr<LowerConnector>& lower, std::unique_ptr<SnellLower>& lower_stream,
-            std::unique_ptr<corosio::tcp_socket>& tcp, std::unique_ptr<net::FastOpenStream>& fast,
-            net::UnifiedStreamSocket& socket, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-            if (mode == SnellMode::layered) {
-                if (!detour) co_return TunnelConnectResult::failed;
-                lower = std::unique_ptr<LowerConnector>(new LowerConnector{{}, &ctx, detour, profile.host, profile.port, profile.bootstrap});
-                LowerConnector::Candidates candidates;
-                auto result = co_await lower->connect(state, deadline, candidates);
-                if (state.closed) co_return TunnelConnectResult::failed;
-                if (result != TunnelConnectResult::connected) co_return result;
-                lower_stream = std::make_unique<SnellLower>(SnellLower{lower->tunnel});
-                socket.bind(*lower_stream);
-                co_return TunnelConnectResult::connected;
-            }
-            auto resolved = profile.bootstrap
-                ? co_await resolve_bootstrap_owned(state, ctx, dns, *profile.bootstrap, profile.host, profile.port, deadline)
-                : co_await resolve_local_owned(state, ctx, dns, profile.host, profile.port, deadline);
-            if (state.closed) co_return TunnelConnectResult::failed;
-            if (!resolved || resolved->empty() || resolved->size() > 64)
-                co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
-            if (mode == SnellMode::fast_open) {
-                fast = std::make_unique<net::FastOpenStream>(ctx, std::move(*resolved), deadline, options);
-                socket.bind(*fast);
-                co_return TunnelConnectResult::connected;
-            }
-            tcp = std::make_unique<corosio::tcp_socket>(ctx);
-            for (auto endpoint : *resolved) {
-                if (state.closed) co_return TunnelConnectResult::failed;
-                if (!valid_destination(endpoint)) continue;
-                if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
-                if (net::prepare_tcp_socket(*tcp, endpoint, options, deadline)) co_return TunnelConnectResult::failed;
-                auto [error] = co_await corosio::timeout(tcp->connect(endpoint), deadline);
-                if (state.closed) co_return TunnelConnectResult::failed;
-                if (error) {
-                    tcp->close();
-                    if (capy::is_timeout(error) || Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
-                    continue;
-                }
-                socket.bind(*tcp);
-                co_return TunnelConnectResult::connected;
-            }
-            co_return TunnelConnectResult::retryable;
-        }
-
         class SnellDirectTunnel {
             using Socket = net::UnifiedStreamSocket;
-            using Obfs = snell::HttpObfs<Socket>;
+            using Obfs = SnellObfsSocket<Socket>;
             SnellMode mode_; Session& session_; corosio::io_context& context_; SnellProfile const& profile_;
             TcpSocketOptions options_; TunnelFactory const* detour_;
             DnsSlot dns_; std::unique_ptr<LowerConnector> lower_; std::unique_ptr<SnellLower> lower_stream_;
@@ -204,7 +144,7 @@ namespace relay {
             SnellDirectTunnel(SnellMode mode, Session& s, corosio::io_context& c, SnellProfile const& p, bool local,
                               TcpSocketOptions options, TunnelFactory const* detour = nullptr)
                 : mode_(mode), session_(s), context_(c), profile_(p), options_(std::move(options)), detour_(detour),
-                  obfs_(socket_, p.http_obfs, false, p.obfs_host, p.obfs_uri), relay_(s, obfs_, p, local), local_(local) {}
+                  obfs_(socket_, p.obfs_mode, false, p.obfs_host, p.obfs_uri), relay_(s, obfs_, p, local), local_(local) {}
             auto cancel() noexcept -> void {
                 stop_.request_stop(); dns_.cancel(); relay_.cancel();
                 if (lower_) lower_->cancel(); if (fast_) fast_->cancel(); if (tcp_) tcp_->cancel();
@@ -217,7 +157,7 @@ namespace relay {
                 if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
                 starting_ = true;
                 struct Guard { SnellDirectTunnel& self; bool done = false; ~Guard() { self.starting_ = false; if (!done) self.cancel(); } } guard{*this};
-                auto bound = co_await bind_snell_socket(mode_, session_, context_, profile_, options_, detour_, dns_, lower_, lower_stream_, tcp_, fast_, socket_, deadline);
+                auto bound = co_await bind_snell_socket(mode_, session_, context_, profile_.target, options_, detour_, dns_, lower_, lower_stream_, tcp_, fast_, socket_, deadline);
                 if (stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 if (bound != TunnelConnectResult::connected) co_return bound;
                 TunnelConnectResult result = packets ? co_await relay_.start_packets(deadline) : co_await relay_.start(target, deadline, domain);
@@ -242,7 +182,7 @@ namespace relay {
 
         class SnellNode {
             using Socket = net::UnifiedStreamSocket;
-            using Obfs = snell::HttpObfs<Socket>;
+            using Obfs = SnellObfsSocket<Socket>;
             using Stream = snell::ClientStream<Obfs>;
             SnellMode mode_;
             Session state_; OutboundContext env_; SnellProfile const& profile_; TcpSocketOptions options_; TunnelFactory const* detour_;
@@ -271,11 +211,11 @@ namespace relay {
                 if (stopping_ || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 if (open_) co_return TunnelConnectResult::connected;
-                auto bound = co_await bind_snell_socket(mode_, state_, env_.context, profile_, options_, detour_,
+                auto bound = co_await bind_snell_socket(mode_, state_, env_.context, profile_.target, options_, detour_,
                     dns_, lower_, lower_stream_, tcp_, fast_, socket_, deadline);
                 if (stopping_ || state_.closed) co_return TunnelConnectResult::failed;
                 if (bound != TunnelConnectResult::connected) co_return bound;
-                obfs_ = std::make_unique<Obfs>(socket_, profile_.http_obfs, false, profile_.obfs_host, profile_.obfs_uri);
+                obfs_ = std::make_unique<Obfs>(socket_, profile_.obfs_mode, false, profile_.obfs_host, profile_.obfs_uri);
                 open_ = true;
                 co_return TunnelConnectResult::connected;
             }
@@ -314,8 +254,8 @@ namespace relay {
             auto create() -> std::unique_ptr<SnellNode> { return std::make_unique<SnellNode>(mode, env, profile, options, detour); }
         };
         SnellProfile::SnellProfile(std::string_view h, std::uint16_t p, snell::Credential credential, std::optional<std::size_t> b,
-            std::uint32_t t, TcpSocketOptions o, bool obfs, std::string_view oh, std::string_view ou)
-            : host(h), port(p), owner(std::move(credential)), bootstrap(b), timeout(t), options(o), http_obfs(obfs), obfs_host(oh), obfs_uri(ou) {}
+            std::uint32_t t, TcpSocketOptions o, snell::ObfsMode obfs, std::string_view oh, std::string_view ou)
+            : target{std::string(h), p, b}, owner(std::move(credential)), timeout(t), options(o), obfs_mode(obfs), obfs_host(oh), obfs_uri(ou) {}
         SnellProfile::~SnellProfile() = default;
 
         auto snell_slots(SnellProfile& profile, SnellMode mode) noexcept -> auto& {
@@ -362,7 +302,6 @@ namespace relay {
             using Worker = SnellWorker; using Node = SnellNode; using Pool = snell::ClientPool<Node>;
             Session& session_; Worker& worker_;
             bool local_, starting_ = false, ready_ = false, finished_ = false, upload_started_ = false, download_started_ = false;
-            // Non-pooled direct tunnel used for UDP packet mode (`connect_packets`).
             std::stop_source stop_; std::optional<typename Pool::Lease> lease_; pro::proxy<TunnelFacade> packet_tunnel_;
         public:
             SnellPooledTunnel(Session& session, Worker& worker, bool local) : session_(session), worker_(worker), local_(local) {}
@@ -373,8 +312,7 @@ namespace relay {
             }
             auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(worker_.profile.timeout)); }
             auto connect_domain(std::string_view d, std::uint16_t p, Clock::time_point dl) { return connect_until(corosio::endpoint(corosio::ipv4_address{}, p), dl, d); }
-            auto connect_until(corosio::endpoint endpoint, Clock::time_point deadline, std::string_view domain = {})
-                -> capy::task<TunnelConnectResult> {
+            auto connect_until(corosio::endpoint endpoint, Clock::time_point deadline, std::string_view domain = {}) -> capy::task<TunnelConnectResult> {
                 if (starting_ || ready_ || packet_tunnel_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
                 starting_ = true;
@@ -444,17 +382,30 @@ namespace relay {
         };
     }
 
-    auto make_snell_factory(std::string_view host, std::uint16_t port, std::string_view psk, std::optional<std::string_view> user,
-        std::optional<std::size_t> bootstrap, std::uint32_t timeout, TcpSocketOptions options, bool fast_open,
-        bool http_obfs, std::string_view obfs_host, std::string_view obfs_uri, bool reuse) -> std::expected<TunnelFactory, std::string> {
-        if (host.empty() || host.size() > 253 || !port || !timeout || timeout > 3600000 || !options.valid())
+    auto make_snell_factory(config::SnellOutbound const& cfg) -> std::expected<TunnelFactory, std::string> {
+        if (cfg.host.empty() || cfg.host.size() > 253 || !cfg.port ||
+            !cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || !cfg.tcp_options.valid())
             return std::unexpected("invalid Snell dial options");
-        auto visible = [](std::string_view value) { return std::ranges::all_of(value, [](unsigned char ch) { return ch > 32 && ch < 127; }); };
-        if ((!http_obfs && (!obfs_host.empty() || !obfs_uri.empty())) || obfs_host.size() > 253 || !visible(obfs_host) ||
-            obfs_uri.size() > 1024 || (!obfs_uri.empty() && obfs_uri.front() != '/') || !visible(obfs_uri))
-            return std::unexpected("invalid Snell HTTP obfs options");
-        auto credential = snell::load_credential(psk, user); if (!credential) return std::unexpected(credential.error());
-        auto profile = std::make_unique<SnellProfile>(host, port, std::move(*credential), bootstrap, timeout, options, http_obfs, obfs_host, obfs_uri);
+        if (cfg.version == 6) return make_snell_v6_factory(cfg);
+        if (cfg.version != 4) return std::unexpected("Snell outbound requires version 4 or 6");
+        auto obfs = effective_obfs(cfg.obfs_mode, cfg.http_obfs);
+        auto visible = [](std::string_view value) {
+            return std::ranges::all_of(value, [](unsigned char ch) { return ch > 32 && ch < 127; });
+        };
+        if ((obfs == snell::ObfsMode::none && (!cfg.obfs_host.empty() || !cfg.obfs_uri.empty())) ||
+            (obfs == snell::ObfsMode::tls && !cfg.obfs_uri.empty()) ||
+            cfg.obfs_host.size() > 253 || !visible(cfg.obfs_host) ||
+            cfg.obfs_uri.size() > 1024 || (!cfg.obfs_uri.empty() && cfg.obfs_uri.front() != '/') || !visible(cfg.obfs_uri))
+            return std::unexpected("invalid Snell obfs options");
+        std::optional<std::string_view> user;
+        if (cfg.user_file) user = *cfg.user_file;
+        auto credential = snell::load_credential(cfg.psk_file, user);
+        if (!credential) return std::unexpected(credential.error());
+        bool const fast_open = cfg.tcp_fast_open.value_or(false);
+        bool const reuse = cfg.reuse;
+        auto profile = std::make_unique<SnellProfile>(
+            cfg.host, cfg.port, std::move(*credential), cfg.bootstrap_index, cfg.connect_timeout_ms,
+            cfg.tcp_options, obfs, cfg.obfs_host, cfg.obfs_uri);
         auto* borrowed = profile.get();
         TunnelFactory factory{[profile = std::move(profile), fast_open, reuse](Session& s, corosio::io_context& c, bool local, TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
             if (reuse) {
@@ -465,14 +416,14 @@ namespace relay {
             }
             auto mode = (inherited ? inherited->tcp_fast_open.value_or(false) : fast_open) ? SnellMode::fast_open : SnellMode::physical;
             return pro::make_proxy<TunnelFacade, SnellDirectTunnel>(mode, s, c, *profile, local, inherited ? *inherited : profile->options);
-        }, timeout, [borrowed, reuse](Session& s, corosio::io_context& c, TunnelFactory const& detour, bool local) -> pro::proxy<TunnelFacade> {
+        }, cfg.connect_timeout_ms, [borrowed, reuse](Session& s, corosio::io_context& c, TunnelFactory const& detour, bool local) -> pro::proxy<TunnelFacade> {
             if (reuse) {
                 std::lock_guard lock(borrowed->mutex);
                 auto w = snell_find(*borrowed, SnellMode::layered, c);
                 return w ? pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local) : pro::proxy<TunnelFacade>{};
             }
             return pro::make_proxy<TunnelFacade, SnellDirectTunnel>(SnellMode::layered, s, c, *borrowed, local, borrowed->options, &detour);
-        }, std::nullopt, options.configured() || fast_open};
+        }, std::nullopt, cfg.tcp_options.configured() || fast_open};
         if (reuse) {
             factory.start_context = [borrowed, fast_open](OutboundContext const& env, TunnelFactory const* detour, bool direct) {
                 auto fast = direct && env.direct_options ? env.direct_options->tcp_fast_open.value_or(false) : fast_open;
@@ -488,5 +439,19 @@ namespace relay {
             factory.finish_context = [borrowed](corosio::io_context& c) noexcept { snell_finish(*borrowed, c); };
         }
         return factory;
+    }
+
+    auto make_snell_factory(std::string_view host, std::uint16_t port, std::string_view psk, std::optional<std::string_view> user,
+        std::optional<std::size_t> bootstrap, std::uint32_t timeout, TcpSocketOptions options, bool fast_open,
+        bool http_obfs, std::string_view obfs_host, std::string_view obfs_uri, bool reuse) -> std::expected<TunnelFactory, std::string> {
+        config::SnellOutbound cfg{};
+        cfg.host = std::string(host); cfg.port = port; cfg.psk_file = std::string(psk); cfg.version = 4;
+        if (user) cfg.user_file = std::string(*user);
+        cfg.bootstrap_index = bootstrap; cfg.connect_timeout_ms = timeout; cfg.tcp_options = std::move(options);
+        cfg.tcp_fast_open = fast_open;
+        cfg.obfs_mode = http_obfs ? config::SnellObfsMode::http : config::SnellObfsMode::none;
+        cfg.http_obfs = http_obfs; cfg.obfs_host = std::string(obfs_host); cfg.obfs_uri = std::string(obfs_uri);
+        cfg.reuse = reuse;
+        return make_snell_factory(cfg);
     }
 }

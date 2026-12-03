@@ -219,6 +219,7 @@ namespace rules {
                         return invalid("invalid dns-search-domain server tag");
                 }
                 if (dom.ends_with('.')) dom.pop_back();
+                if (dom.starts_with('.')) dom.erase(0, 1);
                 if (!normalize_domain(dom)) return invalid("invalid dns-search-domain");
                 rule.value = server.empty() ? std::move(dom) : (server + "=" + dom);
             } else if (rule.type=="network-interface-address") {

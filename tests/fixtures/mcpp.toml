@@ -1323,6 +1323,11 @@ kind = "bin"
 main = "../snell_client_pool.cpp"
 required_features = ["snell", "test-bins"]
 
+[targets.snell-v6-relay-unit]
+kind = "bin"
+main = "../snell_v6_relay_unit.cpp"
+required_features = ["snell", "shadowtls-proxy", "test-bins"]
+
 [targets.snell-client-reuse-lifetime]
 kind = "bin"
 main = "../snell_client_reuse_lifetime.cpp"

@@ -92,7 +92,7 @@ export namespace rules {
                 kind == Kind::wifi_ssid || kind == Kind::source_user || kind == Kind::package_name ||
                 kind == Kind::client || kind == Kind::dns_search_domain;
         }
-        bool uses_source_uid_ = false, uses_process_ = false;
+        bool uses_source_uid_ = false, uses_process_ = false, uses_dns_context_ = false;
         std::vector<Entry> entries_;
         std::string text_arena_;
         std::vector<std::pair<std::uint32_t, std::uint32_t>> text_spans_;
@@ -193,6 +193,7 @@ export namespace rules {
         std::size_t outbound;
         std::optional<std::size_t> rule;
         std::optional<std::size_t> predicate;
+        bool bypassed = false;
     };
 
     class RouteProgram {
@@ -296,6 +297,7 @@ export namespace rules {
         }
         [[nodiscard]] auto uses_source_uid() const noexcept -> bool { return matcher_.uses_source_uid_; }
         [[nodiscard]] auto uses_process() const noexcept -> bool { return matcher_.uses_process_; }
+        [[nodiscard]] auto uses_dns_context() const noexcept -> bool { return matcher_.uses_dns_context_; }
         [[nodiscard]] auto needs_source() const noexcept -> bool { return needs_source_; }
         [[nodiscard]] auto needs_auth_user() const noexcept -> bool { return needs_auth_user_; }
         [[nodiscard]] auto inbound() const noexcept -> std::optional<std::string_view> {

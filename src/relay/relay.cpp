@@ -273,10 +273,32 @@ namespace relay {
         }
         if (!policy::validate_dns_response_tags(routing.rules) || !policy::validate_dns_concurrency(routing.rules))
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        auto valid_dns_tag = [](std::string_view tag) noexcept {
+            return tag.size() <= 128 && std::ranges::all_of(tag, [](unsigned char c) {
+                return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+            });
+        };
+        auto valid_search_dom = [](std::string_view dom) {
+            if (dom.ends_with('.')) dom.remove_suffix(1);
+            if (dom.starts_with('.')) dom.remove_prefix(1);
+            return !dom.empty() && dom.size() <= 253 && rules::normalize_rule({"domain-suffix", std::string(dom)}).has_value();
+        };
+        if (routing.active_server_addresses.size() > StackDnsContextScratch::capacity ||
+            routing.active_search_domains.size() > StackDnsContextScratch::capacity)
+            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& item : routing.active_server_addresses)
+            if (!valid_dns_tag(item.server) || (item.address.size != 4 && item.address.size != 16))
+                return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& item : routing.active_search_domains)
+            if (!valid_dns_tag(item.server) || !valid_search_dom(item.domain))
+                return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         std::vector<policy::DependencyEdge> dependencies;
         dependencies.reserve(routing.servers.size());
         for (std::size_t i=0;i<routing.servers.size();++i) {
             auto const& server=routing.servers[i];
+            if (!valid_dns_tag(server.name) || server.search_domains.size() > StackDnsContextScratch::capacity ||
+                std::ranges::any_of(server.search_domains, [&](auto const& d) { return !valid_search_dom(d); }))
+                return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             if (server.host.empty()) {
                 if (server.resolver) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
                 continue;

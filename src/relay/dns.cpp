@@ -278,6 +278,12 @@ namespace relay {
         }
         session.fill_dns_context(input);
         auto const& routing=*routing_ptr;
+        StackDnsContextScratch dns_ctx_scratch;
+        std::shared_ptr<dns::LocalSnapshot const> ctx_local_snapshot;
+        if (session.dns_requirements().dns_context && (!input.dns_server_addresses || !input.dns_search_domains)) {
+            if (session.local_dns) ctx_local_snapshot=session.local_dns->source.acquire();
+            dns_ctx_scratch.populate(input,routing,ctx_local_snapshot ? &ctx_local_snapshot->config : nullptr);
+        }
         if (ov.server) {
             if (*ov.server>=routing.servers.size()) co_return std::unexpected(dns::detail::ResolveError::state);
             CachePolicy cache_policy;

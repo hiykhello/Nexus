@@ -32,6 +32,8 @@ namespace rules {
                 .wifi_bssid = in.wifi_bssid,
                 .default_interface_addresses = in.default_interface_addresses,
                 .network_interface_addresses = in.network_interface_addresses,
+                .dns_server_addresses = in.dns_server_addresses,
+                .dns_search_domains = in.dns_search_domains,
                 .source_gid = in.source_gid,
                 .source_user = in.source_user,
                 .package_name = in.package_name,
@@ -198,7 +200,8 @@ namespace rules {
             if (act.kind == ProgramActionKind::route || act.kind == ProgramActionKind::bypass ||
                 act.kind == ProgramActionKind::reject) {
                 auto out = action_outbound(act);
-                return MatchedRoute{choose_outbound(out, host), instructions_[(*step)->rule_index].source_index, 0};
+                return MatchedRoute{choose_outbound(out, host), instructions_[(*step)->rule_index].source_index, 0,
+                    act.kind == ProgramActionKind::bypass};
             }
             pos = (*step)->next_index;
         }
