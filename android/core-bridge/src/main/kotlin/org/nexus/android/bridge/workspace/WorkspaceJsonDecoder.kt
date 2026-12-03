@@ -9,7 +9,7 @@ import org.json.JSONObject
  */
 internal object WorkspaceJsonDecoder {
     fun decode(rawJson: String): WorkspaceDocument {
-        val root = JSONObject(rawJson)
+        val root = ExactJsonParser.parseObject(rawJson)
         val rawVersion = if (root.has("schema_version") && !root.isNull("schema_version")) {
             root.opt("schema_version")
         } else {
@@ -238,8 +238,8 @@ internal object WorkspaceJsonDecoder {
         ovpnMssFix = obj.optInt("ovpn_mss_fix", 0),
         ovpnRouteNoPull = obj.optBoolean("ovpn_route_no_pull", false),
         ovpnRenegSec = obj.optInt("ovpn_reneg_sec", 0),
-        ovpnRenegBytes = obj.optLong("ovpn_reneg_bytes", 0L).coerceAtLeast(0L),
-        ovpnRenegPkts = obj.optLong("ovpn_reneg_pkts", 0L).coerceAtLeast(0L),
+        ovpnRenegBytes = ExactJsonParser.decodeUint64(obj, "ovpn_reneg_bytes"),
+        ovpnRenegPkts = ExactJsonParser.decodeUint64(obj, "ovpn_reneg_pkts"),
         ovpnKeepaliveS = obj.optInt("ovpn_keepalive_s", 0),
         ovpnKeepaliveTimeoutS = obj.optInt("ovpn_keepalive_timeout_s", 0),
         ovpnExplicitExitNotify = obj.optInt("ovpn_explicit_exit_notify", 0),

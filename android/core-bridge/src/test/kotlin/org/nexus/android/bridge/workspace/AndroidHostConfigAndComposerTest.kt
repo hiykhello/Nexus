@@ -122,12 +122,16 @@ class AndroidHostConfigAndComposerTest {
             assertFalse(inbounds.getJSONObject(0).has("endpoint_independent_nat"))
             assertEquals("local-mixed", inbounds.getJSONObject(1).getString("tag"))
             assertEquals("mixed", inbounds.getJSONObject(1).getString("type"))
-            assertEquals("lanuser", inbounds.getJSONObject(1).getString("username"))
-            assertEquals("lan-secret", inbounds.getJSONObject(1).getString("password"))
+            assertFalse("Generated inbounds must never inherit legacy lanUsername", inbounds.getJSONObject(1).has("username"))
+            assertFalse("Generated inbounds must never inherit legacy lanPassword", inbounds.getJSONObject(1).has("password"))
             assertEquals("local-http", inbounds.getJSONObject(2).getString("tag"))
             assertEquals("http", inbounds.getJSONObject(2).getString("type"))
+            assertFalse(inbounds.getJSONObject(2).has("username"))
+            assertFalse(inbounds.getJSONObject(2).has("password"))
             assertEquals("local-socks", inbounds.getJSONObject(3).getString("tag"))
             assertEquals("socks5", inbounds.getJSONObject(3).getString("type"))
+            assertFalse(inbounds.getJSONObject(3).has("username"))
+            assertFalse(inbounds.getJSONObject(3).has("password"))
             assertEquals("/tmp/p.sock", coreRoot.getJSONObject("android").getString("protect_socket_path"))
         } finally {
             dir.deleteRecursively()
@@ -333,64 +337,78 @@ class AndroidHostConfigAndComposerTest {
             val db = NexusClientDatabase.inMemory(storage.dbFile)
             val store = AndroidHostConfigStore(storage.hostConfigFile, db, storage.syncSecretsFile)
 
-            // HIGH #3: save() -> writeCoreHostFile() MUST preserve lanPassword via 0600 secret store
-            val lanCfg = AndroidHostConfig(
+            // Explicit inbound credentials survive save() -> writeCoreHostFile() via 0600 secret store
+            val explicitLanCfg = AndroidHostConfig(
+                android = AndroidHostSection(
+                    runMode = AndroidRunMode.PROXY_ONLY,
+                    allowLan = true,
+                    lanUsername = "legacy-lanuser",
+                    lanPassword = "legacy-lan-password",
+                ),
+                inbounds = listOf(
+                    HostInboundConfig(
+                        tag = "lan-mixed",
+                        type = "mixed",
+                        enabled = true,
+                        listen = "0.0.0.0:10808",
+                        allowLan = true,
+                        username = "inb-user-1",
+                        password = "inb-secret-password-1",
+                    ),
+                    HostInboundConfig(
+                        tag = "local-http",
+                        type = "http",
+                        enabled = true,
+                        listen = "127.0.0.1:10809",
+                        allowLan = false,
+                    ),
+                ),
+            )
+            store.save(explicitLanCfg)
+            val storedKv = db.getHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG).orEmpty()
+            assertFalse("Inbound password must NEVER enter SQLite host_kv", storedKv.contains("inb-secret-password-1"))
+            assertFalse("lan_password must NEVER enter SQLite host_kv", storedKv.contains("legacy-lan-password"))
+            assertTrue("0600 secret store must hold inbound passwords", store.secretFile.isFile)
+            assertEquals("inb-secret-password-1", store.load(socketPaths).inbounds[0].password)
+
+            val coreFile = File(dir, "core-host.json")
+            store.writeCoreHostFile(coreFile, socketPaths)
+            val coreRoot = JSONObject(coreFile.readText(Charsets.UTF_8))
+            val explicitInbs = coreRoot.getJSONArray("inbounds")
+            assertEquals(2, explicitInbs.length())
+            assertTrue(explicitInbs.getJSONObject(0).getBoolean("allow_lan"))
+            assertEquals("inb-user-1", explicitInbs.getJSONObject(0).getString("username"))
+            assertEquals("inb-secret-password-1", explicitInbs.getJSONObject(0).getString("password"))
+            assertFalse(explicitInbs.getJSONObject(1).has("username"))
+            assertFalse(explicitInbs.getJSONObject(1).has("password"))
+
+            // M-6 zero-legacy LAN auth: generated inbounds NEVER inherit android.lanUsername/lanPassword
+            val generatedLanCfg = AndroidHostConfig(
                 android = AndroidHostSection(
                     runMode = AndroidRunMode.PROXY_ONLY,
                     enableLocalProxy = true,
-                    localListen = "127.0.0.1:10808",
+                    localListen = "0.0.0.0:10808",
                     enableHttp = true,
                     httpListen = "127.0.0.1:10809",
+                    enableSocks = true,
+                    socksListen = "[::1]:10806",
                     allowLan = true,
                     lanUsername = "lanuser",
                     lanPassword = "lan-secret-password",
                 ),
             )
-            store.save(lanCfg)
-            val storedKv = db.getHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG).orEmpty()
-            assertFalse("lan_password must NEVER enter SQLite host_kv", storedKv.contains("lan-secret-password"))
-            assertTrue("0600 secret store must hold lan_password", store.secretFile.isFile)
-            assertEquals("lan-secret-password", store.load(socketPaths).android.lanPassword)
-
-            val coreFile = File(dir, "core-host.json")
+            store.save(generatedLanCfg)
             store.writeCoreHostFile(coreFile, socketPaths)
-            val coreRoot = JSONObject(coreFile.readText(Charsets.UTF_8))
-            val lanInbs = coreRoot.getJSONArray("inbounds")
-            assertEquals(2, lanInbs.length())
-            for (i in 0 until lanInbs.length()) {
-                val inb = lanInbs.getJSONObject(i)
+            val generatedCoreText = coreFile.readText(Charsets.UTF_8)
+            assertFalse("Legacy lan_password must never be emitted into core-host.json", generatedCoreText.contains("lan-secret-password"))
+            val genInbs = JSONObject(generatedCoreText).getJSONArray("inbounds")
+            assertEquals(3, genInbs.length())
+            for (i in 0 until genInbs.length()) {
+                val inb = genInbs.getJSONObject(i)
                 assertTrue(inb.getBoolean("allow_lan"))
-                assertEquals("lanuser", inb.getString("username"))
-                assertEquals("lan-secret-password", inb.getString("password"))
+                assertFalse("Generated inbound must never inherit legacy lanUsername", inb.has("username"))
+                assertFalse("Generated inbound must never inherit legacy lanPassword", inb.has("password"))
             }
-
-            // P3A-M1: Loopback listeners MUST NOT carry username/password when allowLan == false
-            val loopbackCfg = lanCfg.copy(
-                android = lanCfg.android.copy(
-                    allowLan = false,
-                    enableSocks = true,
-                    socksListen = "[::1]:10806",
-                ),
-            )
-            store.save(loopbackCfg)
-            store.writeCoreHostFile(coreFile, socketPaths)
-            val loopInbs = JSONObject(coreFile.readText(Charsets.UTF_8)).getJSONArray("inbounds")
-            assertEquals(3, loopInbs.length())
-            for (i in 0 until loopInbs.length()) {
-                val inb = loopInbs.getJSONObject(i)
-                assertFalse(inb.getBoolean("allow_lan"))
-                assertFalse("Loopback inbound must not have username when allowLan=false", inb.has("username"))
-                assertFalse("Loopback inbound must not have password when allowLan=false", inb.has("password"))
-            }
-
-            // Non-loopback bind STILL receives LAN credentials even when allowLan == false
-            val wildcardCfg = loopbackCfg.copy(
-                android = loopbackCfg.android.copy(localListen = "0.0.0.0:10808"),
-            )
-            val wildInbs = JSONObject(wildcardCfg.toCoreJson()).getJSONArray("inbounds")
-            assertEquals("lanuser", wildInbs.getJSONObject(0).getString("username"))
-            assertEquals("lan-secret-password", wildInbs.getJSONObject(0).getString("password"))
-            assertFalse(wildInbs.getJSONObject(1).has("username"))
         } finally {
             dir.deleteRecursively()
         }

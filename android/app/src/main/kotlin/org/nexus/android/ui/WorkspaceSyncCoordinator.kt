@@ -24,8 +24,14 @@ class WorkspaceSyncCoordinator(
     private val coordinator: WorkspaceCoordinator,
     private val socketPaths: RuntimeSocketPaths,
     supervisor: CoreProcessSupervisor,
+    syncBridgeOverride: WorkspaceSyncBridge? = null,
 ) {
-    private val syncBridge = WorkspaceSyncBridge(supervisor, socketPaths.runtimeDir)
+    internal val managedSecretsDir: File = coordinator.storagePaths?.secretsDir ?: socketPaths.secretsDir
+    private val syncBridge = syncBridgeOverride ?: WorkspaceSyncBridge(
+        supervisor = supervisor,
+        tempDir = socketPaths.runtimeDir,
+        secretsDir = managedSecretsDir,
+    )
     private val webDavClient = WebDavSyncClient()
     private val udpProbeClient = UdpProbeClient(supervisor)
     private val backupDir = File(socketPaths.dataDir, "backups")
@@ -101,6 +107,7 @@ class WorkspaceSyncCoordinator(
                 passphrase = a.syncPassphrase,
                 deviceLabel = a.syncDeviceLabel.ifBlank { "Android" },
                 outEnvelopeFile = envFile,
+                secretsDir = managedSecretsDir,
             )
             if (!sealed.ok) {
                 return Triple(state, null, "加密失败: ${sealed.errors.firstOrNull() ?: "未知错误"}")
@@ -183,7 +190,12 @@ class WorkspaceSyncCoordinator(
                     withContext(Dispatchers.IO) {
                         SecretFileIO.atomicWriteSecret0600(envFile, outcome.envelopeJson)
                     }
-                    val opened = syncBridge.openSync(envFile, a.syncPassphrase, outWorkspaceFile = wsOut)
+                    val opened = syncBridge.openSync(
+                        envelopeFile = envFile,
+                        passphrase = a.syncPassphrase,
+                        outWorkspaceFile = wsOut,
+                        secretsDir = managedSecretsDir,
+                    )
                     if (!opened.ok) {
                         return Triple(state, null, "解密失败: ${opened.errors.firstOrNull() ?: "口令错误"}")
                     }

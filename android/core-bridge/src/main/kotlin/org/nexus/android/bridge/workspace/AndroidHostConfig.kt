@@ -208,7 +208,7 @@ data class AndroidHostConfig(
                 put("socks_listen", android.socksListen)
                 put("allow_lan", android.allowLan)
                 if (android.lanUsername.isNotEmpty()) put("lan_username", android.lanUsername)
-                if (includeInboundAuth && android.lanPassword.isNotEmpty()) put("lan_password", android.lanPassword)
+                if (includeSyncSecrets && android.lanPassword.isNotEmpty()) put("lan_password", android.lanPassword)
                 put("dynamic_local_port", android.dynamicLocalPort)
                 put("tun_mtu", android.tunMtu.coerceIn(1280, 9000))
                 put("tun_fd_from_env", android.tunFdFromEnv)

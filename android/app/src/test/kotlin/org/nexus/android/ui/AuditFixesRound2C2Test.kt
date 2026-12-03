@@ -110,8 +110,8 @@ class AuditFixesRound2C2Test {
                     port = 1194,
                     extra = NodeExtraConfig(
                         ovpnRemoteRandom = true,
-                        ovpnRenegBytes = 2_147_483_648L,
-                        ovpnRenegPkts = 9_999_999L,
+                        ovpnRenegBytes = 2_147_483_648uL,
+                        ovpnRenegPkts = 9_999_999uL,
                         ovpnPullFilters = listOf(
                             WorkspaceOvpnPullFilter("reject", "redirect-gateway"),
                             WorkspaceOvpnPullFilter("ignore", "dhcp-option DNS"),
@@ -179,8 +179,8 @@ class AuditFixesRound2C2Test {
             assertEquals("Corp OpenVPN Renamed", savedOvpn.name)
             assertEquals(1440, savedOvpn.node.extra.ovpnMtu)
             assertTrue(savedOvpn.node.extra.ovpnRemoteRandom)
-            assertEquals(2_147_483_648L, savedOvpn.node.extra.ovpnRenegBytes)
-            assertEquals(9_999_999L, savedOvpn.node.extra.ovpnRenegPkts)
+            assertEquals(2_147_483_648uL, savedOvpn.node.extra.ovpnRenegBytes)
+            assertEquals(9_999_999uL, savedOvpn.node.extra.ovpnRenegPkts)
             assertEquals(2, savedOvpn.node.extra.ovpnPullFilters.size)
 
             assertEquals("corp-http", reloaded.defaultHttpClient)

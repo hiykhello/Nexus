@@ -150,17 +150,6 @@ internal object AndroidHostInbounds {
     fun isLanExposed(tag: String, listen: String, allowLan: Boolean): Boolean =
         allowLan || tag == "lan-in" || !isLoopbackListen(listen)
 
-    fun shouldAttachLanAuth(
-        tag: String,
-        listen: String,
-        allowLan: Boolean,
-        username: String,
-        password: String,
-    ): Boolean {
-        if (username.isEmpty() && password.isEmpty()) return false
-        return isLanExposed(tag, listen, allowLan)
-    }
-
     fun clearStaleInboundsOnEdit(prev: AndroidHostConfig, next: AndroidHostConfig): AndroidHostConfig {
         if (next.inbounds.isEmpty() || next.inbounds != prev.inbounds) return next
         val pa = prev.android
@@ -290,13 +279,13 @@ internal object AndroidHostInbounds {
         val anyLocal = android.enableLocalProxy || android.enableHttp || android.enableSocks
         if (android.enableLocalProxy || (android.runMode == AndroidRunMode.PROXY_ONLY && !anyLocal)) {
             val listen = android.localListen.ifBlank { "127.0.0.1:10808" }
-            arr.put(buildProxyInbound("local-mixed", "mixed", listen, android, includeAuthPassword))
+            arr.put(buildProxyInbound("local-mixed", "mixed", listen, android))
         }
         if (android.enableHttp && android.httpListen.isNotBlank()) {
-            arr.put(buildProxyInbound("local-http", "http", android.httpListen, android, includeAuthPassword))
+            arr.put(buildProxyInbound("local-http", "http", android.httpListen, android))
         }
         if (android.enableSocks && android.socksListen.isNotBlank()) {
-            arr.put(buildProxyInbound("local-socks", "socks5", android.socksListen, android, includeAuthPassword))
+            arr.put(buildProxyInbound("local-socks", "socks5", android.socksListen, android))
         }
         return arr
     }
@@ -393,18 +382,11 @@ internal object AndroidHostInbounds {
         type: String,
         listen: String,
         android: AndroidHostSection,
-        includeAuthPassword: Boolean,
     ): JSONObject = JSONObject().apply {
         put("tag", tag)
         put("type", type)
         put("enabled", true)
         put("listen", listen)
         put("allow_lan", android.allowLan)
-        if (shouldAttachLanAuth(tag, listen, android.allowLan, android.lanUsername, android.lanPassword)) {
-            if (android.lanUsername.isNotEmpty()) put("username", android.lanUsername)
-            if (includeAuthPassword && android.lanPassword.isNotEmpty()) {
-                put("password", android.lanPassword)
-            }
-        }
     }
 }

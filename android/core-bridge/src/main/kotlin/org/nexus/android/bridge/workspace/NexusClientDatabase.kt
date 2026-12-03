@@ -48,7 +48,7 @@ class NexusClientDatabase internal constructor(
 
         val decodedSubs = subs.map { WorkspaceJsonCodec.decodeSubscription(JSONObject(it.payloadJson)) }
         val decodedOutbounds = outboundsWithPayloads.map { (idxRow, payloadJson) ->
-            val ob = WorkspaceJsonCodec.decodeOutbound(JSONObject(payloadJson))
+            val ob = WorkspaceJsonCodec.decodeOutbound(payloadJson)
             ob.copy(pinned = idxRow.pinned, sortOrder = idxRow.sortOrder)
         }
         val decodedGroups = groups.map { row ->

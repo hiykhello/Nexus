@@ -176,8 +176,8 @@ class WorkspaceCodecParityR2Test {
 
         val ovpn = decoded.outbounds[1].node.extra
         assertTrue(ovpn.ovpnRemoteRandom)
-        assertEquals(10_737_418_240L, ovpn.ovpnRenegBytes)
-        assertEquals(5_000_000_000L, ovpn.ovpnRenegPkts)
+        assertEquals(10_737_418_240uL, ovpn.ovpnRenegBytes)
+        assertEquals(5_000_000_000uL, ovpn.ovpnRenegPkts)
         assertEquals(
             listOf(
                 WorkspaceOvpnPullFilter("ignore", "redirect-gateway"),
@@ -270,8 +270,8 @@ class WorkspaceCodecParityR2Test {
                             port = 1194,
                             extra = NodeExtraConfig(
                                 ovpnRemoteRandom = true,
-                                ovpnRenegBytes = 4_294_967_296L,
-                                ovpnRenegPkts = 100_000_000L,
+                                ovpnRenegBytes = 4_294_967_296uL,
+                                ovpnRenegPkts = 100_000_000uL,
                                 ovpnPullFilters = listOf(
                                     WorkspaceOvpnPullFilter("reject", "redirect-gateway"),
                                     WorkspaceOvpnPullFilter("ignore", "route-ipv6"),
@@ -311,8 +311,8 @@ class WorkspaceCodecParityR2Test {
             assertEquals(51825, loaded?.outbounds?.get(0)?.node?.extra?.wgListenPort)
             assertEquals("pk-1", loaded?.outbounds?.get(0)?.node?.extra?.wgPeers?.single()?.publicKey)
             assertTrue(loaded?.outbounds?.get(1)?.node?.extra?.ovpnRemoteRandom == true)
-            assertEquals(4_294_967_296L, loaded?.outbounds?.get(1)?.node?.extra?.ovpnRenegBytes)
-            assertEquals(100_000_000L, loaded?.outbounds?.get(1)?.node?.extra?.ovpnRenegPkts)
+            assertEquals(4_294_967_296uL, loaded?.outbounds?.get(1)?.node?.extra?.ovpnRenegBytes)
+            assertEquals(100_000_000uL, loaded?.outbounds?.get(1)?.node?.extra?.ovpnRenegPkts)
             assertEquals(2, loaded?.outbounds?.get(1)?.node?.extra?.ovpnPullFilters?.size)
 
             val exportedJson = store.exportPortableJson(loaded!!)

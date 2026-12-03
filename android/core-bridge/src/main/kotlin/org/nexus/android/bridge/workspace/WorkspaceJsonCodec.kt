@@ -16,6 +16,8 @@ object WorkspaceJsonCodec {
 
     internal fun encodeOutbound(ob: WorkspaceOutbound): JSONObject = WorkspaceJsonEncoder.encodeOutbound(ob)
     internal fun decodeOutbound(obj: JSONObject): WorkspaceOutbound = WorkspaceJsonDecoder.decodeOutbound(obj)
+    internal fun decodeOutbound(rawJson: String): WorkspaceOutbound =
+        WorkspaceJsonDecoder.decodeOutbound(ExactJsonParser.parseObject(rawJson))
 
     internal fun encodeGroup(g: WorkspaceGroup): JSONObject = WorkspaceJsonEncoder.encodeGroup(g)
     internal fun decodeGroup(obj: JSONObject): WorkspaceGroup = WorkspaceJsonDecoder.decodeGroup(obj)

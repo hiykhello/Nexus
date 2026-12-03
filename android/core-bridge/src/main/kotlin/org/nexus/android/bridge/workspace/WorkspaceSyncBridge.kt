@@ -2,6 +2,7 @@ package org.nexus.android.bridge.workspace
 
 import org.json.JSONObject
 import org.nexus.android.bridge.core.CoreProcessSupervisor
+import org.nexus.android.bridge.core.CoreValidationResult
 import org.nexus.android.bridge.profile.SecretFileIO
 import java.io.File
 import java.io.RandomAccessFile
@@ -43,7 +44,12 @@ data class OpenSyncResult(
     val warnings: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
     val workspaceJson: String = "",
+    val restoredSecretFiles: List<String> = emptyList(),
 )
+
+fun interface CoreCommandRunner {
+    suspend fun run(args: List<String>, timeoutSeconds: Long): CoreValidationResult
+}
 
 /**
  * Core CLI bridge for `nexus://share/v1/...` portable Workspace v2 DAG share bundles and
@@ -51,9 +57,21 @@ data class OpenSyncResult(
  * Never passes passphrases on argv — uses transient `0600` files zeroed and deleted in `finally`.
  */
 class WorkspaceSyncBridge(
-    private val supervisor: CoreProcessSupervisor,
     private val tempDir: File,
+    private val secretsDir: File? = null,
+    private val commandRunner: CoreCommandRunner,
 ) {
+    constructor(
+        supervisor: CoreProcessSupervisor,
+        tempDir: File,
+        secretsDir: File? = null,
+    ) : this(
+        tempDir = tempDir,
+        secretsDir = secretsDir,
+        commandRunner = CoreCommandRunner { args, timeoutSeconds ->
+            supervisor.runCoreCommand(args, timeoutSeconds = timeoutSeconds)
+        },
+    )
     suspend fun exportShare(
         workspaceFile: File,
         targetIds: List<String>,
@@ -68,7 +86,7 @@ class WorkspaceSyncBridge(
             cleanIds.forEach { id -> add("--id"); add(id) }
             add("--json-result")
         }
-        val raw = supervisor.runCoreCommand(args, timeoutSeconds = 10L)
+        val raw = commandRunner.run(args, 10L)
         return parseExportShareJson(raw.output, fallbackOk = raw.ok)
     }
 
@@ -94,7 +112,7 @@ class WorkspaceSyncBridge(
             }
             add("--json-result")
         }
-        val raw = supervisor.runCoreCommand(args, timeoutSeconds = 10L)
+        val raw = commandRunner.run(args, 10L)
         return parseImportShareJson(raw.output, fallbackOk = raw.ok)
     }
 
@@ -103,25 +121,21 @@ class WorkspaceSyncBridge(
         passphrase: String,
         deviceLabel: String = "Android",
         outEnvelopeFile: File? = null,
+        secretsDir: File? = this.secretsDir,
     ): SealSyncResult {
         if (passphrase.isEmpty()) {
             return SealSyncResult(ok = false, errors = listOf("未设置同步口令"))
         }
         return withTransientPassphraseFile(tempDir, passphrase) { passFile ->
-            val args = buildList {
-                add("workspace"); add("seal-sync")
-                add("--workspace"); add(workspaceFile.absolutePath)
-                add("--passphrase-file"); add(passFile.absolutePath)
-                if (deviceLabel.isNotBlank()) {
-                    add("--device-label"); add(deviceLabel.trim().take(64))
-                }
-                if (outEnvelopeFile != null) {
-                    outEnvelopeFile.parentFile?.mkdirs()
-                    add("--out"); add(outEnvelopeFile.absolutePath)
-                }
-                add("--json-result")
-            }
-            val raw = supervisor.runCoreCommand(args, timeoutSeconds = 15L)
+            outEnvelopeFile?.parentFile?.mkdirs()
+            val args = buildSealSyncArgs(
+                workspaceFile = workspaceFile,
+                passphraseFile = passFile,
+                deviceLabel = deviceLabel,
+                outEnvelopeFile = outEnvelopeFile,
+                secretsDir = secretsDir,
+            )
+            val raw = commandRunner.run(args, 15L)
             parseSealSyncJson(raw.output, fallbackOk = raw.ok)
         }
     }
@@ -130,28 +144,70 @@ class WorkspaceSyncBridge(
         envelopeFile: File,
         passphrase: String,
         outWorkspaceFile: File? = null,
+        secretsDir: File? = this.secretsDir,
     ): OpenSyncResult {
         if (passphrase.isEmpty()) {
             return OpenSyncResult(ok = false, errors = listOf("未设置同步口令"))
         }
         return withTransientPassphraseFile(tempDir, passphrase) { passFile ->
-            val args = buildList {
-                add("workspace"); add("open-sync")
-                add("--envelope"); add(envelopeFile.absolutePath)
-                add("--passphrase-file"); add(passFile.absolutePath)
-                if (outWorkspaceFile != null) {
-                    outWorkspaceFile.parentFile?.mkdirs()
-                    add("--out-workspace"); add(outWorkspaceFile.absolutePath)
-                }
-                add("--json-result")
+            outWorkspaceFile?.parentFile?.mkdirs()
+            if (secretsDir != null && !secretsDir.exists()) {
+                secretsDir.mkdirs()
+                SecretFileIO.restrictDir0700(secretsDir)
             }
-            val raw = supervisor.runCoreCommand(args, timeoutSeconds = 15L)
+            val args = buildOpenSyncArgs(
+                envelopeFile = envelopeFile,
+                passphraseFile = passFile,
+                outWorkspaceFile = outWorkspaceFile,
+                secretsDir = secretsDir,
+            )
+            val raw = commandRunner.run(args, 15L)
             parseOpenSyncJson(raw.output, fallbackOk = raw.ok)
         }
     }
 
     companion object {
         const val SHARE_URI_PREFIX = "nexus://share/v1/"
+
+        fun buildSealSyncArgs(
+            workspaceFile: File,
+            passphraseFile: File,
+            deviceLabel: String = "Android",
+            outEnvelopeFile: File? = null,
+            secretsDir: File? = null,
+        ): List<String> = buildList {
+            add("workspace"); add("seal-sync")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            add("--passphrase-file"); add(passphraseFile.absolutePath)
+            if (secretsDir != null) {
+                add("--secrets-dir"); add(secretsDir.absolutePath)
+            }
+            if (deviceLabel.isNotBlank()) {
+                add("--device-label"); add(deviceLabel.trim().take(64))
+            }
+            if (outEnvelopeFile != null) {
+                add("--out"); add(outEnvelopeFile.absolutePath)
+            }
+            add("--json-result")
+        }
+
+        fun buildOpenSyncArgs(
+            envelopeFile: File,
+            passphraseFile: File,
+            outWorkspaceFile: File? = null,
+            secretsDir: File? = null,
+        ): List<String> = buildList {
+            add("workspace"); add("open-sync")
+            add("--envelope"); add(envelopeFile.absolutePath)
+            add("--passphrase-file"); add(passphraseFile.absolutePath)
+            if (secretsDir != null) {
+                add("--secrets-dir"); add(secretsDir.absolutePath)
+            }
+            if (outWorkspaceFile != null) {
+                add("--out-workspace"); add(outWorkspaceFile.absolutePath)
+            }
+            add("--json-result")
+        }
 
         suspend fun <T> withTransientPassphraseFile(
             dir: File,
@@ -244,6 +300,7 @@ class WorkspaceSyncBridge(
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
                 errors = if (!ok && errors.isEmpty()) listOf("解密失败") else errors,
                 workspaceJson = obj.optString("workspace_json", ""),
+                restoredSecretFiles = WorkspaceJsonCodec.readStringList(obj.optJSONArray("restored_secret_files")),
             )
         }
 
@@ -252,7 +309,7 @@ class WorkspaceSyncBridge(
             val start = trimmed.indexOf('{')
             val end = trimmed.lastIndexOf('}')
             if (start < 0 || end <= start) return null
-            return runCatching { JSONObject(trimmed.substring(start, end + 1)) }.getOrNull()
+            return runCatching { ExactJsonParser.parseObject(trimmed.substring(start, end + 1)) }.getOrNull()
         }
     }
 }

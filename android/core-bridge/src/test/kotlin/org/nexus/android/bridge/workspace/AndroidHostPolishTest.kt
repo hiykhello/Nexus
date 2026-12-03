@@ -31,14 +31,23 @@ class AndroidHostPolishTest {
                     enableLocalProxy = true,
                     localListen = "127.0.0.1:10808",
                     allowLan = true,
-                    lanUsername = "lan-admin",
-                    lanPassword = "super-secret-lan-password",
+                ),
+                inbounds = listOf(
+                    HostInboundConfig(
+                        tag = "lan-mixed",
+                        type = "mixed",
+                        enabled = true,
+                        listen = "127.0.0.1:10808",
+                        allowLan = true,
+                        username = "lan-admin",
+                        password = "super-secret-lan-password",
+                    ),
                 ),
             )
             store.save(lanCfg)
             assertTrue(store.secretFile.isFile)
 
-            // Simulate deleted .sync-secrets.json while lanUsername remains in SQLite host_kv.
+            // Simulate deleted .sync-secrets.json while explicit inbound username remains in SQLite host_kv.
             assertTrue(store.secretFile.delete())
             val coreFile = File(dir, "core-missing-secret.json")
             store.writeCoreHostFile(coreFile, sockets)
@@ -49,9 +58,11 @@ class AndroidHostPolishTest {
             assertEquals("lan-admin", inb0.getString("username"))
             assertFalse("Password must stay absent so Core rejects incomplete credentials fail-closed", inb0.has("password"))
 
-            // Simulate corrupt/unreadable .sync-secrets.json on non-loopback 0.0.0.0 with allowLan = false.
+            // Simulate corrupt/unreadable .sync-secrets.json on non-loopback 0.0.0.0 explicit inbound.
             val nonLoopCfg = lanCfg.copy(
-                android = lanCfg.android.copy(allowLan = false, localListen = "0.0.0.0:10808"),
+                inbounds = listOf(
+                    lanCfg.inbounds.single().copy(allowLan = false, listen = "0.0.0.0:10808"),
+                ),
             )
             store.save(nonLoopCfg)
             store.secretFile.writeText("{corrupt-json", Charsets.UTF_8)
