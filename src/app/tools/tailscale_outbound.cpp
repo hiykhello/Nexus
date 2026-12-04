@@ -1,3 +1,4 @@
+module;
 #include <proxy/proxy_macros.h>
 module cli.tailscale_outbound;
 import std;

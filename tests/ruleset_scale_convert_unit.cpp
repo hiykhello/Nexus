@@ -204,7 +204,7 @@ namespace {
         std::string reload_identity = ids1->full;
         std::shared_ptr<dns::ReverseCache> reverse_cache;
         cli::run_detail::RemoteRulesetManager remote_rulesets;
-        auto udp = std::make_shared<cli::UdpRuntime>();
+        auto udp = std::make_unique<cli::UdpRuntime>();
 
         cli::run_detail::ListenerReloadRuntime rt{
             listeners, running, dns_gen, dns_messages, route_snapshots, group_route_files, group_health,

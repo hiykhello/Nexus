@@ -72,7 +72,7 @@ authentication "password" username="alice" password-file="/absolute/path/to/pass
 
 ### Shadowsocks 2022（TCP / 原生 UDP / UoT）
 
-启用 `ss2022` 特性（或包含它的 `profile-embedded` / `profile-sidecar` / `profile-linux-uring`）后，支持 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm` 与 `2022-blake3-chacha20-poly1305` 的 TCP、原生 UDP 与 UoT v2 入出站：
+启用 `ss2022` 特性（或包含它的 `profile-embedded` / `profile-sidecar` / `profile-linux`）后，支持 `2022-blake3-aes-128-gcm`、`2022-blake3-aes-256-gcm` 与 `2022-blake3-chacha20-poly1305` 的 TCP、原生 UDP 与 UoT v2 入出站：
 
 ```kdl
 schema-version 1

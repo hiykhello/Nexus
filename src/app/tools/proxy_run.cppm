@@ -80,8 +80,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     bool traffic_stats = run_args.traffic_stats, config_is_dir = run_args.config_is_dir;
     unsigned workers = 1, host_parallelism = 1; std::optional<unsigned> workers_clamped_from;
     std::chrono::milliseconds shutdown_grace{}; logging::Runtime logs;
-    std::shared_ptr<corosio::io_context> shared_io; std::shared_ptr<relay::SharedDnsGeneration> dns_generation;
-    std::unique_ptr<relay::SharedDnsGeneration> dns_gen_compat; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
+    std::unique_ptr<corosio::io_context> shared_io;
+    utility::scope_exit retain_shared_io([&]() noexcept { if (shared_io && UdpRuntime::has_retained_shared_context(shared_io.get())) (void)shared_io.release(); });
+    std::unique_ptr<relay::SharedDnsGeneration> dns_generation; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
     std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
     std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id, masque_secrets_id;
     ListenerReload listener_reload; TunLiveReload tun_live_reload; AdHocOutboundProber outbound_prober;
@@ -99,8 +100,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     std::shared_ptr<::platform::network::Monitor> network; std::shared_ptr<relay::GroupRuntimeHooks> group_hooks;
     ::platform::network::EgressResetTracker network_reset; bool need_interrupt_traffic = false;
     std::string control_socket; std::optional<std::uint32_t> control_read_uid; ControlOperations control_operations; RuntimeRouteModeController route_mode;
-    auto udp=std::make_shared<UdpRuntime>(); Hy2Runtime hy2; TuicRuntime tuic; TunRuntime tun;
-    MasqueRuntime masque{corosio::should_use_uring()}; cli::OpenVpnServerRuntime openvpn_servers; cli::EndpointSystemTunRuntime system_endpoints;
+    auto udp = std::make_unique<UdpRuntime>();
+    utility::scope_exit retain_udp_owners([&]() noexcept { if (udp && udp->has_listeners() && !udp->drained() && !udp->stop()) { udp->retain_dns_owner(std::move(dns_generation)); for (auto& l : listeners) if (l.server) { l.server->set_detour_target(nullptr); udp->retain_server_owner(std::move(l.server)); } } });
+    Hy2Runtime hy2; TuicRuntime tuic; TunRuntime tun; MasqueRuntime masque{corosio::should_use_uring()}; cli::OpenVpnServerRuntime openvpn_servers; cli::EndpointSystemTunRuntime system_endpoints;
     {
         auto input = cli::read_config_source(run_args.config_path, config_is_dir, run_args.host_override_path);
         if (!input) { std::cerr << "configuration: " << input.error() << '\n'; return 1; }
@@ -203,18 +205,16 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             auto readers=listeners.size()*workers+native_udp_dns_readers(*config);
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
-                dns_generation=std::make_shared<relay::SharedDnsGeneration>(
+                dns_generation=std::make_unique<relay::SharedDnsGeneration>(
                     listeners.size()+has_udp,readers,optimistic_seconds,config->dns ? config->dns->cache_capacity.value_or(0) : 0,config->dns ? config->dns->cache_max_bytes : std::nullopt);
                 for (std::size_t i=0;i<listeners.size();++i) {
                     auto bound=listeners[i].server->bind_shared_dns(*dns_generation,i,i*workers);
                     if (!bound) { return log_failure(logs,logging::Domain::core,"DNS shared setup",bound.error().message()); }
-                    attach_listener_dns_owner(listeners[i].server, dns_generation);
                 }
                 if (has_udp && !udp->bind_shared_dns(*dns_generation,listeners.size(),listeners.size()*workers)) {
                     return log_failure(logs,logging::Domain::core,"DNS UDP shared setup failed");
                 }
                 dns_generation->seal();
-                if (has_udp) udp->attach_borrowed_owners(make_udp_borrowed_owners(shared_io, dns_generation, listeners));
             } catch (std::bad_alloc const&) { return log_failure(logs,logging::Domain::core,"DNS shared setup: out of memory"); } catch (std::logic_error const& e) { return log_failure(logs,logging::Domain::core,"DNS shared setup",e.what()); }
         }
         bool has_route_files=config->ordered_tcp && !config->ordered_tcp->sets.empty();
@@ -296,8 +296,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     using NetworkClock=::platform::network::Clock;
     NetworkClock::time_point retry_network{};
     auto refresh_network=[&] {
+        if (!network) return;
         auto now=NetworkClock::now();
-        if (!network || now<retry_network) return;
+        if (now<retry_network) return;
         try {
             if (!network->started()) { if (!network->start(now+std::chrono::milliseconds(20))) retry_network=now+std::chrono::seconds(1); }
             else if (!network->poll(now+std::chrono::milliseconds(5))) retry_network=now+std::chrono::milliseconds(100);
@@ -350,11 +351,11 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!staged_ovpn) return std::unexpected(std::move(staged_ovpn.error()));
         auto staged_secrets = outbound_secrets_id;
         auto res = dispatch_reload_routes(listener_reload, tun_live_reload,
-            {listeners, reload_config, dns_gen_compat, dns_messages, route_snapshots, group_route_files,
+            {listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
              group_health, snell_replay, network, reload_identity, logs, reverse_cache, remote_rulesets,
              route_mode.shared, host.memory_shed, ssmapi_users, shared_io.get(),
              host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders,
-             &dns_generation, shared_io, masque_secrets_id},
+             masque_secrets_id},
             run_args.config_path, input, std::move(requested), reload_source, staged_secrets, reload_unavailable,
             traffic_stats || control.active() || http_control.active() || need_interrupt_traffic,
             provider_sync_trigger || proxy_providers.has_providers() || (staged_providers && staged_providers->has_providers()),
@@ -473,15 +474,11 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 if (auto picked = group_health->poll([&](std::shared_ptr<relay::OutboundProbe> probe) { return queue_probe_on_listeners(listeners, tun, hy2, tuic, masque, std::move(probe)); }, *reload_config, net_gen)) publish_sel(*picked);
             } catch(std::bad_alloc const&) { logs.emit(logging::Level::error,logging::Domain::route,108,{},"outbound probe selection: out of memory"); }
         }
-        if (outbound_prober.has_pending()) outbound_prober.poll([&](std::shared_ptr<relay::OutboundProbe> probe) {
-            return queue_probe_on_listeners(listeners, tun, hy2, tuic, masque, std::move(probe));
-        });
-        auto wait = compute_host_poll_wait(shared_io != nullptr, control_wake.has_events(), !shared_io && workers == 1,
-            listeners.size(), control.next_poll_delay(), http_control.next_poll_delay(),
-            !listener_reload.retired_tcp.empty(), group_health.has_value() || outbound_prober.has_pending() || services_runtime.active_count() > 0);
+        if (outbound_prober.has_pending()) outbound_prober.poll([&](std::shared_ptr<relay::OutboundProbe> probe) { return queue_probe_on_listeners(listeners, tun, hy2, tuic, masque, std::move(probe)); });
+        auto wait = compute_host_poll_wait(shared_io != nullptr, control_wake.has_events(), !shared_io && workers == 1, listeners.size(),
+            control.next_poll_delay(), http_control.next_poll_delay(), !listener_reload.retired_tcp.empty(), group_health.has_value() || outbound_prober.has_pending() || services_runtime.active_count() > 0);
         host.poll(wait);
-        services_runtime.poll(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count()),logs);
+        if (services_runtime.active_count() > 0) services_runtime.poll(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()), logs);
     }
     control_wake.detach();
     proxy_providers.stop(); remote_rulesets.stop(); local_rulesets.stop();
@@ -494,7 +491,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (network) network->stop();
     failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy() || !system_endpoints.healthy() || host.udp_undrained();
     auto status=report_exit(logs,failed,udp_failed || host.udp_undrained(),listener_reload.listener_generation,listeners,masque,hy2,tuic,tun);
-    host.retain_undrained_if_needed();
+    host.retain_undrained_if_needed(dns_generation);
     logs.shutdown();
     return status;
 }

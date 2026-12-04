@@ -258,7 +258,7 @@ routing {{
         auto secrets_id = *cli::outbound_secrets_fingerprint(*cfg1);
         std::shared_ptr<dns::ReverseCache> rev;
         cli::run_detail::RemoteRulesetManager remote_rs;
-        auto udp = std::make_shared<cli::UdpRuntime>();
+        auto udp = std::make_unique<cli::UdpRuntime>();
         cli::SelectorState sel_state;
         cli::run_detail::RuntimeRouteModeController rm;
         rm.sync(*running);

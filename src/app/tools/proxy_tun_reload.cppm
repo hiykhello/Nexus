@@ -357,8 +357,8 @@ export namespace cli::run_detail {
             if ((running.dns ? running.dns->cache_max_bytes : std::nullopt) !=
                 (requested.dns ? requested.dns->cache_max_bytes : std::nullopt))
                 return std::unexpected("changing DNS cache-max-bytes requires restart");
-            if (!masque_endpoints_reload_compatible(running, requested))
-                return std::unexpected("MASQUE endpoint change requires restart");
+            if (!system_endpoints_reload_compatible(running, requested))
+                return std::unexpected("system endpoint change requires restart");
             if (!tun_reload_detail::outbound_bootstraps_match(running, requested))
                 return std::unexpected("changing outbound bootstrap resolver requires restart");
 

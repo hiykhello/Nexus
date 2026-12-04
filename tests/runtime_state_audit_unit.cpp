@@ -458,7 +458,7 @@ routing {{
         std::vector<cli::run_detail::Listener> act(2); act[0].server = std::move(*relay::Server::create()); act[1].server = std::move(*relay::Server::create());
         std::vector<std::unique_ptr<cli::run_detail::RetiredTcpGeneration>> ret;
         auto g = std::make_unique<cli::run_detail::RetiredTcpGeneration>();
-        for (int i = 0; i < 2; ++i) { auto s = std::shared_ptr<relay::Server>(std::move(*relay::Server::create())); check(s->enable_traffic_stats(0), "stats"); g->listeners.push_back({std::move(s), static_cast<std::uint16_t>(1080 + i), relay::Inbound::socks5}); }
+        for (int i = 0; i < 2; ++i) { auto s = std::move(*relay::Server::create()); check(s->enable_traffic_stats(0), "stats"); g->listeners.push_back({std::move(s), static_cast<std::uint16_t>(1080 + i), relay::Inbound::socks5}); }
         g->listeners[0].server->track_traffic(relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true).count(true, 100, false);
         g->bucket_cap = 2; g->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60); ret.push_back(std::move(g));
         cli::run_detail::ControlOperations ops; cli::LocalControl ctrl; std::optional<config::Config> rcfg; std::vector<relay::TrafficBytes> rec;

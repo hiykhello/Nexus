@@ -228,7 +228,7 @@ export namespace cli::run_detail {
             }
             (void)has_providers;
             std::string_view hint;
-            if (!masque_endpoints_reload_compatible(running, *candidate)) {
+            if (!system_endpoints_reload_compatible(running, *candidate)) {
                 hint = "system endpoint change requires restart";
             } else {
                 bool sys_sec_changed = false;

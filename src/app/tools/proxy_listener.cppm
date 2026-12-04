@@ -8,7 +8,6 @@ import cli.outbounds;
 import cli.proxy_run_state;
 import cli.proxy_services;
 import cli.route_files;
-import cli.udp;
 import cli.vpn_dns_bridge;
 import config;
 import corosio;
@@ -21,7 +20,7 @@ import rulefile;
 
 export namespace cli::run_detail {
     struct Listener {
-        std::shared_ptr<relay::Server> server;
+        std::unique_ptr<relay::Server> server;
         std::uint16_t port;
         relay::Inbound inbound;
         bool ipv6 = false, hy2 = false, masque = false, tuic = false, tun = false;
@@ -57,7 +56,7 @@ export namespace cli::run_detail {
     }
 
     inline auto make_listener(std::unique_ptr<relay::Server> server, config::InboundConfig const& entry) -> Listener {
-        Listener listener{std::shared_ptr<relay::Server>(std::move(server)), entry.port, convert_inbound(entry.type), entry.listen_ipv6};
+        Listener listener{std::move(server), entry.port, convert_inbound(entry.type), entry.listen_ipv6};
         listener.host = entry.listen_host;
         listener.address = entry.listen_address;
         listener.unix_path = entry.unix_path;
@@ -146,42 +145,18 @@ export namespace cli::run_detail {
         return first.address.value_or(loopback) == second.address.value_or(loopback);
     }
 
-    inline auto attach_listener_dns_owner(std::shared_ptr<relay::Server>& server,
-        std::shared_ptr<relay::SharedDnsGeneration> dns_gen) -> void {
-        if (!server || !dns_gen) return;
-        struct DnsOwnerBundle {
-            std::shared_ptr<relay::SharedDnsGeneration> dns;
-            std::shared_ptr<relay::Server> server;
-        };
-        auto bundle = std::make_shared<DnsOwnerBundle>(std::move(dns_gen), server);
-        server = std::shared_ptr<relay::Server>(bundle, bundle->server.get());
-    }
-
-    inline auto make_udp_borrowed_owners(
-        std::shared_ptr<corosio::io_context> shared_io,
-        std::shared_ptr<relay::SharedDnsGeneration> dns_gen,
-        std::vector<Listener> const& listeners) -> std::shared_ptr<cli::UdpBorrowedOwners> {
-        auto owners = std::make_shared<cli::UdpBorrowedOwners>();
-        owners->shared_io = std::move(shared_io);
-        owners->dns_generation = std::move(dns_gen);
-        owners->servers.reserve(listeners.size());
-        for (auto const& l : listeners) if (l.server) owners->servers.push_back(l.server);
-        return owners;
-    }
-
     struct TcpGeneration {
-        std::shared_ptr<relay::SharedDnsGeneration> dns;
+        std::unique_ptr<relay::SharedDnsGeneration> dns;
         std::vector<Listener> listeners;
         std::shared_ptr<relay::RouteSnapshots> routes;
         std::unique_ptr<DnsMessageRuntime> messages;
     };
 
     struct RetiredTcpGeneration {
-        std::shared_ptr<relay::SharedDnsGeneration> dns;
+        std::unique_ptr<relay::SharedDnsGeneration> dns;
         std::vector<Listener> listeners;
         std::unique_ptr<DnsMessageRuntime> messages;
-        functional::move_only_function<bool()> poll_udp;
-        functional::move_only_function<bool()> finalize_udp;
+        functional::move_only_function<bool(bool, std::unique_ptr<relay::SharedDnsGeneration>&, std::vector<Listener>&)> manage_udp;
         std::uint64_t vpn_dns_generation = 0;
         std::size_t bucket_cap = std::numeric_limits<std::size_t>::max();
         bool armed = false;
@@ -189,7 +164,7 @@ export namespace cli::run_detail {
         ~RetiredTcpGeneration() {
             for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
             if (armed) {
-                if (finalize_udp) { try { (void)finalize_udp(); } catch (...) {} }
+                if (manage_udp) { try { (void)manage_udp(true, dns, listeners); } catch (...) {} }
                 if (vpn_dns_generation != 0) cli::retire_vpn_dns_generation(vpn_dns_generation);
             }
         }
@@ -202,7 +177,7 @@ export namespace cli::run_detail {
                 complete &= listener.server->drained();
             }
             if (messages) complete &= messages->drained();
-            if (poll_udp) complete &= poll_udp();
+            if (manage_udp) complete &= manage_udp(false, dns, listeners);
             return complete;
         }
     };
@@ -325,6 +300,8 @@ export namespace cli::run_detail {
 #else
         if (entry.shadowtls) {
             std::vector<std::string> files, names;
+            files.reserve(entry.shadowtls->users.size());
+            names.reserve(entry.shadowtls->users.size());
             for (auto const& u : entry.shadowtls->users) { files.push_back(u.password_file); names.push_back(u.username); }
             auto prepared = server.prepare_shadowtls_inbound(entry.shadowtls->handshake_host, entry.shadowtls->handshake_port,
                 entry.shadowtls->target_host, entry.shadowtls->target_port, files, names, entry.shadowtls->strict_tls13,
@@ -339,17 +316,17 @@ export namespace cli::run_detail {
             auto size = inbound.method == "2022-blake3-aes-128-gcm" ? 16U : 32U;
             auto bytes = std::span(key.bytes).first(size);
             if (!decode_key(file->bytes(), bytes)) { return std::unexpected("shadowsocks inbound key: invalid base64 or key length"); }
-            std::vector<std::unique_ptr<SecretKey>> keys;
+            std::vector<SecretKey> keys(inbound.users.size());
             std::vector<relay::ShadowsocksUserKey> users;
-            for (auto const& user : inbound.users) {
-                auto file = ::rulefile::read_private_file(user.key_file);
-                auto secret = std::make_unique<SecretKey>();
-                auto key = std::span(secret->bytes).first(size);
-                if (!file || !decode_key(file->bytes(), key)) {
+            users.reserve(inbound.users.size());
+            for (std::size_t idx = 0; idx < inbound.users.size(); ++idx) {
+                auto const& user = inbound.users[idx];
+                auto user_file = ::rulefile::read_private_file(user.key_file);
+                auto user_key = std::span(keys[idx].bytes).first(size);
+                if (!user_file || !decode_key(user_file->bytes(), user_key)) {
                     return std::unexpected("shadowsocks user key: invalid private file, base64 or key length");
                 }
-                users.push_back({user.name, key});
-                keys.push_back(std::move(secret));
+                users.push_back({user.name, user_key});
             }
             auto result = server.prepare_shadowsocks_inbound(bytes, users,
                 inbound.method == "2022-blake3-chacha20-poly1305" ? relay::ShadowsocksCipher::chacha20 : relay::ShadowsocksCipher::aes,
@@ -363,8 +340,9 @@ export namespace cli::run_detail {
                     entry.vless->certificate_provider, entry.vless->alpn, entry.vless->ech_key_file,
                     entry.vless->cert_hot_reload, acme_credential, cert_reloaders, logs); !tls_ok)
                 return std::unexpected("VLESS inbound: " + tls_ok.error());
-            std::vector<std::string> users;
-            std::vector<std::string> names;
+            std::vector<std::string> users, names;
+            users.reserve(entry.vless->users.size());
+            names.reserve(entry.vless->users.size());
             for (auto const& user : entry.vless->users) { users.push_back(user.uuid_file); names.push_back(user.name); }
             std::optional<relay::RealityInbound> reality;
             if (entry.vless->reality) {
@@ -415,6 +393,8 @@ export namespace cli::run_detail {
                     entry.trojan->cert_hot_reload, acme_credential, cert_reloaders, logs); !tls_ok)
                 return std::unexpected("Trojan inbound: " + tls_ok.error());
             std::vector<std::string> users, names;
+            users.reserve(entry.trojan->users.size());
+            names.reserve(entry.trojan->users.size());
             for (auto const& user : entry.trojan->users) { users.push_back(user.password_file); names.push_back(user.name); }
             auto prepared = server.prepare_trojan_inbound(entry.trojan->certificate_file, entry.trojan->private_key_file, users, names,
                 entry.trojan->transport, entry.trojan->grpc, entry.trojan->multiplex, entry.trojan->fallback, entry.trojan->fallback_for_alpn);
@@ -426,6 +406,8 @@ export namespace cli::run_detail {
                     entry.anytls->cert_hot_reload, acme_credential, cert_reloaders, logs); !tls_ok)
                 return std::unexpected("AnyTLS inbound: " + tls_ok.error());
             std::vector<std::string> users, names;
+            users.reserve(entry.anytls->users.size());
+            names.reserve(entry.anytls->users.size());
             for (auto const& user : entry.anytls->users) { users.push_back(user.password_file); names.push_back(user.name); }
             auto prepared = server.prepare_anytls_inbound(entry.anytls->certificate_file, entry.anytls->private_key_file, users, names, entry.anytls->transport, entry.anytls->grpc);
             if (!prepared) { return std::unexpected("AnyTLS inbound: " + prepared.error()); }
@@ -458,7 +440,7 @@ export namespace cli::run_detail {
     }
 
     inline auto init_run_listeners(config::Config const& cfg, unsigned workers, std::vector<Listener>& listeners,
-        std::shared_ptr<corosio::io_context>& shared_io) -> std::expected<void, std::string> {
+        std::unique_ptr<corosio::io_context>& shared_io) -> std::expected<void, std::string> {
         auto is_ord = [](config::InboundConfig const& e) { return !e.hysteria2 && !e.masque && !e.tuic && !e.tun; };
         auto mk = [&](config::InboundConfig const& e) {
             return (workers == 1 && shared_io && is_ord(e)) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
@@ -466,7 +448,7 @@ export namespace cli::run_detail {
         if (workers == 1 && std::ranges::any_of(cfg.inbounds, is_ord)) {
             auto sio = relay::make_shared_io_context();
             if (!sio) return std::unexpected(sio.error().message());
-            shared_io = std::shared_ptr<corosio::io_context>(std::move(*sio));
+            shared_io = std::move(*sio);
         }
         listeners.clear();
         listeners.reserve(cfg.inbounds.size());

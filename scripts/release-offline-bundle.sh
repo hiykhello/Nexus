@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUNDLE_DIR="$ROOT/target/offline-bundle"
 OUT_DIR="$ROOT/target/release-packages"
-PROFILE="profile-linux-uring"
+PROFILE="profile-linux"
 OPT_PROFILE="size"
 VERSION="0.1.0"
 DRY_RUN=0

@@ -75,7 +75,7 @@ build() {
         else
             [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: Nexus checkout not found at $src_dir" >&2; return 1; }
             command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required (or set NEXUS_PREBUILT_BIN)" >&2; return 1; }
-            _mcpp_build_nexus "$src_dir" "${NEXUS_FEATURES:-profile-linux-uring}" "$srcdir/nexus"
+            _mcpp_build_nexus "$src_dir" "${NEXUS_FEATURES:-profile-linux}" "$srcdir/nexus"
         fi
     fi
 

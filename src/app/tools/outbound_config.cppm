@@ -24,10 +24,6 @@ export namespace cli {
     [[nodiscard]] auto outbound_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
     [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&, RuleFileInput* = nullptr,
         std::function<std::optional<std::string>(std::size_t)> const& = {}) -> std::expected<std::string,std::string>;
-    [[nodiscard]] inline auto masque_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input = nullptr)
-        -> std::expected<std::string,std::string> {
-        return system_endpoint_secrets_fingerprint(cfg, rule_input);
-    }
 
     namespace masque_reload_detail {
         constexpr auto same_opt = [](auto const& a, auto const& b, auto cmp) noexcept -> bool {
@@ -397,10 +393,5 @@ export namespace cli {
                                      running.certificate->system_store != candidate.certificate->system_store)))
             return false;
         return true;
-    }
-
-    [[nodiscard]] inline auto masque_endpoints_reload_compatible(
-        config::Config const& running, config::Config const& candidate) noexcept -> bool {
-        return system_endpoints_reload_compatible(running, candidate);
     }
 }

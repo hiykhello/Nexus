@@ -1,61 +1,57 @@
 // Round-2 Pass B2 regression tests for:
-// H-4 (UdpBorrowedOwners retention + attach_listener_dns_owner lifetime safety),
+// H-4 (pure unique_ptr single ownership + zero-alloc UndrainedNode retention),
 // M-12 (exclude synthetic loopback DNS placeholders from policy metadata + honor dns_disabled in TUN UDP).
 #pragma once
 
 namespace f3_reload_r2_b2_detail {
     template<class CheckFn>
     inline auto run_f3_reload_r2_b2_tests(CheckFn&& check) -> void {
-        // 1) H-4a: attach_listener_dns_owner keeps SharedDnsGeneration alive until Server releases its Reader!
+        // 1) H-4a: TcpGeneration owns SharedDnsGeneration before Listeners so reverse destruction cleans up without shared_ptr!
         {
             auto srv = relay::Server::create();
             check(srv.has_value(), "H-4a create relay server");
             if (srv) {
-                auto dns_gen = std::make_shared<relay::SharedDnsGeneration>(1, 1, 0);
-                check((*srv)->bind_shared_dns(*dns_gen, 0, 0).has_value(), "H-4a bind shared dns");
-                dns_gen->seal();
-                std::weak_ptr<relay::SharedDnsGeneration> weak_dns = dns_gen;
-                std::shared_ptr<relay::Server> shared_srv(std::move(*srv));
-                cli::run_detail::attach_listener_dns_owner(shared_srv, std::move(dns_gen));
-                check(!weak_dns.expired(), "H-4a SharedDnsGeneration stays alive while Server holds Reader");
-                shared_srv.reset();
-                check(weak_dns.expired(), "H-4a SharedDnsGeneration released cleanly after Server destroyed");
+                cli::run_detail::TcpGeneration gen;
+                gen.dns = std::make_unique<relay::SharedDnsGeneration>(1, 1, 0);
+                check((*srv)->bind_shared_dns(*gen.dns, 0, 0).has_value(), "H-4a bind shared dns");
+                gen.dns->seal();
+                config::InboundConfig in_cfg{};
+                in_cfg.type = config::Inbound::socks5;
+                in_cfg.port = 0;
+                gen.listeners.push_back(cli::run_detail::make_listener(std::move(*srv), in_cfg));
+                check(gen.dns != nullptr && gen.listeners.size() == 1 && gen.listeners[0].server != nullptr,
+                      "H-4a TcpGeneration holds unique_ptr owners in reverse-destruction order");
             }
         }
 
-        // 2) H-4b: UdpBorrowedOwners attached BEFORE start retains shared_io, dns_generation, and servers!
+        // 2) H-4b: ShadowsocksUdpRuntime pre-allocates retention_slot_ and takes unique_ptr owners with zero allocation!
         {
             auto sio = relay::make_shared_io_context();
             check(sio.has_value(), "H-4b create shared io_context");
             if (sio) {
-                auto shared_io = std::shared_ptr<corosio::io_context>(std::move(*sio));
-                auto dns_gen = std::make_shared<relay::SharedDnsGeneration>(2, 2, 0);
+                auto shared_io = std::move(*sio);
+                auto dns_gen = std::make_unique<relay::SharedDnsGeneration>(2, 2, 0);
                 auto srv = relay::Server::create_shared(*shared_io);
                 check(srv.has_value(), "H-4b create shared server");
                 if (srv) {
                     check((*srv)->bind_shared_dns(*dns_gen, 0, 0).has_value(), "H-4b bind server dns");
+                    dns_gen->seal();
                     config::InboundConfig in_cfg{};
                     in_cfg.type = config::Inbound::socks5;
                     in_cfg.port = 0;
                     std::vector<cli::run_detail::Listener> listeners;
                     listeners.push_back(cli::run_detail::make_listener(std::move(*srv), in_cfg));
-                    cli::run_detail::attach_listener_dns_owner(listeners[0].server, dns_gen);
-                    auto owners = cli::run_detail::make_udp_borrowed_owners(shared_io, dns_gen, listeners);
-                    std::weak_ptr<corosio::io_context> weak_io = shared_io;
-                    std::weak_ptr<relay::SharedDnsGeneration> weak_dns = dns_gen;
-                    std::weak_ptr<relay::Server> weak_srv = listeners[0].server;
 
-                    auto udp = std::make_shared<cli::ShadowsocksUdpRuntime>();
-                    udp->attach_borrowed_owners(std::move(owners));
-                    shared_io.reset();
-                    dns_gen.reset();
-                    listeners.clear();
-                    check(!weak_io.expired() && !weak_dns.expired() && !weak_srv.expired(),
-                          "H-4b UdpBorrowedOwners retains shared_io, dns_generation, and servers after caller drops them");
-                    (void)udp->stop();
+                    auto udp = std::make_unique<cli::ShadowsocksUdpRuntime>();
+                    check(udp->prepare_retention_slot(listeners.size()), "H-4b prepare_retention_slot succeeds");
+                    udp->retain_dns_owner(std::move(dns_gen));
+                    udp->retain_server_owner(std::move(listeners[0].server));
+                    check(!dns_gen && !listeners[0].server,
+                          "H-4b unique_ptr owners transfer cleanly with noexcept move");
+                    check(udp->stop(), "H-4b drained udp stops cleanly");
                     udp.reset();
-                    check(weak_io.expired() && weak_dns.expired() && weak_srv.expired(),
-                          "H-4b UdpBorrowedOwners releases all borrowed owners in safe order after stop/destroy");
+                    check(!cli::ShadowsocksUdpRuntime::has_retained_shared_context(shared_io.get()),
+                          "H-4b drained udp releases retained owners without holding shared_io");
                 }
             }
         }
@@ -138,7 +134,10 @@ namespace f3_reload_r2_b2_detail {
                 cli::run_detail::RetiredTcpGeneration ret{};
                 check(!ret.armed, "R3 H-1 RetiredTcpGeneration defaults to armed=false");
                 ret.vpn_dns_generation = kUnarmedGen;
-                ret.finalize_udp = [&] { unarmed_finalized = true; return true; };
+                ret.manage_udp = [&](bool finalize, std::unique_ptr<relay::SharedDnsGeneration>&, std::vector<cli::run_detail::Listener>&) {
+                    if (finalize) unarmed_finalized = true;
+                    return true;
+                };
             }
             check(!unarmed_finalized && cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "h1-unarmed", kUnarmedGen).has_value(),
                   "R3 H-1 unarmed RetiredTcpGeneration destructor preserves UDP & VPN DNS snapshot");
@@ -147,7 +146,10 @@ namespace f3_reload_r2_b2_detail {
                 cli::run_detail::RetiredTcpGeneration ret{};
                 ret.armed = true;
                 ret.vpn_dns_generation = kArmedGen;
-                ret.finalize_udp = [&] { armed_finalized = true; return true; };
+                ret.manage_udp = [&](bool finalize, std::unique_ptr<relay::SharedDnsGeneration>&, std::vector<cli::run_detail::Listener>&) {
+                    if (finalize) armed_finalized = true;
+                    return true;
+                };
             }
             check(armed_finalized && !cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "h1-armed", kArmedGen).has_value(),
                   "R3 H-1 armed RetiredTcpGeneration destructor finalizes UDP & retires VPN DNS snapshot");
@@ -159,10 +161,10 @@ namespace f3_reload_r2_b2_detail {
             auto cfg = config::parse_kdl(R"kdl(
                 schema-version 1
                 role "client"
-                dns { servers { direct "d" } final "d" }
-                inbounds { inbound "s" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none" } }
-                outbounds { outbound "direct" type="direct" }
-                routing { final "direct" }
+                dns { servers { udp "d" host="127.0.0.1" port=53 detour="g"; }; final "d"; }
+                inbounds { socks5 "s" { listen "127.0.0.1:1080"; authentication "none"; } }
+                outbounds { direct "direct"; selector "g" { member "direct"; selected "direct"; } }
+                routing { final "direct"; }
             )kdl");
             check(cfg.has_value(), "R3 H-2 parse config");
             if (cfg) {

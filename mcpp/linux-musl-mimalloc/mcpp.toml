@@ -18,7 +18,7 @@ nexus = { path = "../../3rdparty/mcpp-index" }
 [dependencies]
 mimalloc-dep = { path = "mimalloc-dep" }
 nexus = { path = "../..", default-features = false, features = [
-    # Full Linux epoll + SRS (static libz.a) + Tailscale feature set
+    # Full Linux + SRS (static libz.a) + Tailscale feature set (add --features io-uring for static liburing with runtime epoll auto-fallback)
     # (omits only tls-certificate-compression because Alpine brotli-static ships GCC slim-LTO).
     "http-connect-tls", "quic-sniff",
     "vless", "trojan", "ss2022", "anytls",

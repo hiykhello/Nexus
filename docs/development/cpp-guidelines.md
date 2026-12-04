@@ -130,6 +130,6 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 - **工具链**：Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules（`import std;`）。
 - **发布优化**：工作区默认发布档 `[profile.release]` 统一采用 `-Oz`（`opt = "z"`）+ `LTO`（`lto = true`）+ `strip = true`，发行构建配合两阶段 LLVM PGO（`scripts/build-core-pgo.sh` / `.ps1`）兼顾极致体积与热路径吞吐。
-- **Linux Profile**：Linux 旗舰全功能配置统一为单一 `profile-linux-uring`（运行期支持 `io_uring -> epoll` 自动回退），跨端精简配置为 `profile-sidecar`、`profile-embedded` 与 `profile-client-only`。
+- **Linux Profile**：Linux 旗舰全功能配置统一为单一 `profile-linux`（运行期支持 `io_uring -> epoll` 自动回退），跨端精简配置为 `profile-sidecar`、`profile-embedded` 与 `profile-client-only`。
 
 参见[决策 0003](../decisions/0003-cpp-error-handling.md)、[决策 0004](../decisions/0004-modern-cpp.md)、[Modules 组织](../architecture/modules.md)与[工作区构建](../build/mcpp-workspace.md)。

@@ -13,6 +13,9 @@ import ss_udp.shared_coordinator;
 import ss_udp.ordered_sender;
 
 namespace cli {
+    std::atomic<ShadowsocksUdpRuntime::UndrainedNode*> ShadowsocksUdpRuntime::undrained_head_{nullptr};
+    std::atomic<bool> ShadowsocksUdpRuntime::undrained_fallback_shared_io_{false};
+
     auto ShadowsocksUdpRuntime::resize(std::size_t count, bool has_shadowsocks) -> void {
         if (has_shadowsocks) keys_.resize(count);
     }
@@ -40,6 +43,7 @@ namespace cli {
         }
         if (!ingress_ && (dynamic_users_ || std::ranges::any_of(keys_, [](auto const& keys) { return keys && !keys->users.empty(); })))
             stage_admission(nullptr, 1);
+        borrowed_server_cap_ = std::max(traffic.size(), config.inbounds.size());
         auto native_outbound = std::ranges::any_of(config.shadowsocks_outbounds, [](auto const& entry) { return entry.config.udp_native; });
         if (config.ordered_tcp || native_outbound || uses_proxy_dns(config.dns)) {
             if (!parent) return std::unexpected("UDP routing parent is unavailable");
@@ -49,6 +53,7 @@ namespace cli {
         } else if (parent && parent->uses_shared_context()) {
             inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(parent->executor_context());
             shared_context_ = true;
+            shared_io_ptr_ = &parent->executor_context();
         } else inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>();
         if (config.ordered_tcp || native_outbound) {
             auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
@@ -126,52 +131,59 @@ namespace cli {
 
     ShadowsocksUdpRuntime::~ShadowsocksUdpRuntime() {
         if (stop() || !inbounds_ || inbounds_->drained()) return;
-        // H-4: Zero-allocation, lock-free intrusive retention using the UndrainedNode pre-allocated
-        // in start() and the UdpBorrowedOwners bundle attached BEFORE UDP ever started.
+        // Zero-allocation intrusive retention using pre-allocated UndrainedNode with reserved server capacity.
         if (auto* node = retention_slot_.release()) {
-            node->owners = std::move(borrowed_owners_);
-            node->legacy_io = std::move(retained_io_);
-            node->legacy_dns = std::move(retained_dns_);
-            node->legacy_servers = std::move(retained_servers_);
+            node->shared_io_ptr = shared_io_ptr_;
             node->ingress = std::move(ingress_);
             node->dns = std::move(dns_);
             node->dynamic_users = std::move(dynamic_users_);
             node->routing = std::move(routing_);
             node->inbounds = std::move(inbounds_);
-            static std::atomic<UndrainedNode*> head{nullptr};
-            auto* cur = head.load(std::memory_order_relaxed);
+            auto* cur = undrained_head_.load(std::memory_order_relaxed);
             do {
                 node->next = cur;
-            } while (!head.compare_exchange_weak(cur, node, std::memory_order_release, std::memory_order_relaxed));
+            } while (!undrained_head_.compare_exchange_weak(cur, node, std::memory_order_release, std::memory_order_relaxed));
             return;
         }
         (void)inbounds_.release(); (void)routing_.release();
-        (void)retained_dns_.release(); (void)retained_io_.release();
-        for (auto& s : retained_servers_) (void)s.release();
+        if (shared_io_ptr_) undrained_fallback_shared_io_.store(true, std::memory_order_release);
     }
 
-    auto ShadowsocksUdpRuntime::attach_borrowed_owners(std::shared_ptr<UdpBorrowedOwners> owners) noexcept -> void {
-        borrowed_owners_ = std::move(owners);
-    }
-
-    auto ShadowsocksUdpRuntime::retain_borrowed_owners(
-        std::unique_ptr<relay::SharedDnsGeneration> dns_gen,
-        std::unique_ptr<corosio::io_context> shared_io,
-        std::vector<std::unique_ptr<relay::Server>> servers) noexcept -> void {
-        if (dns_gen && !retained_dns_) retained_dns_ = std::move(dns_gen);
-        if (shared_io && !retained_io_) retained_io_ = std::move(shared_io);
-        for (auto& s : servers) {
-            if (!s) continue;
-            try { retained_servers_.push_back(std::move(s)); }
-            catch (...) { (void)s.release(); }
+    auto ShadowsocksUdpRuntime::prepare_retention_slot(std::size_t server_cap) -> bool {
+        try {
+            if (!retention_slot_) retention_slot_ = std::make_unique<UndrainedNode>();
+            if (retention_slot_->servers.capacity() < server_cap) retention_slot_->servers.reserve(server_cap);
+            return true;
+        } catch (std::bad_alloc const&) {
+            return false;
         }
+    }
+
+    auto ShadowsocksUdpRuntime::retain_dns_owner(std::unique_ptr<relay::SharedDnsGeneration> dns_gen) noexcept -> void {
+        if (!dns_gen) return;
+        if (retention_slot_ && !retention_slot_->dns_gen) retention_slot_->dns_gen = std::move(dns_gen);
+        else if (inbounds_ && !inbounds_->drained()) (void)dns_gen.release();
+    }
+
+    auto ShadowsocksUdpRuntime::retain_server_owner(std::unique_ptr<relay::Server> server) noexcept -> void {
+        if (!server) return;
+        if (retention_slot_ && retention_slot_->servers.size() < retention_slot_->servers.capacity())
+            retention_slot_->servers.push_back(std::move(server));
+        else if (inbounds_ && !inbounds_->drained())
+            (void)server.release();
+    }
+
+    auto ShadowsocksUdpRuntime::has_retained_shared_context(corosio::io_context const* ctx) noexcept -> bool {
+        if (!ctx) return false;
+        if (undrained_fallback_shared_io_.load(std::memory_order_acquire)) return true;
+        for (auto* n = undrained_head_.load(std::memory_order_acquire); n; n = n->next)
+            if (n->shared_io_ptr == ctx) return true;
+        return false;
     }
 
     auto ShadowsocksUdpRuntime::start() -> std::expected<void, std::string> {
-        if (inbounds_ && !retention_slot_) {
-            try { retention_slot_ = std::make_unique<UndrainedNode>(); }
-            catch (std::bad_alloc const&) { return std::unexpected("UDP runtime setup: out of memory"); }
-        }
+        if (inbounds_ && !prepare_retention_slot(borrowed_server_cap_))
+            return std::unexpected("UDP runtime setup: out of memory");
         if (routing_) {
             auto prepared = routing_->prepare_routing(1);
             if (!prepared) { routing_->stop(); return std::unexpected("UDP routing setup: " + prepared.error().message()); }

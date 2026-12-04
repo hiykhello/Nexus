@@ -80,6 +80,7 @@ export namespace cli::run_detail {
     inline auto reclaim_retired_generations(std::vector<std::unique_ptr<RetiredTcpGeneration>>& retired,
         bool shared_driven, std::vector<relay::TrafficBytes>& reclaimed, std::size_t active_count) -> bool {
         auto const keep = std::max<std::size_t>(active_count, 1);
+        if (retired.empty() && reclaimed.size() <= keep) return true;
         if (reclaimed.size() > keep) {
             for (std::size_t i = keep; i < reclaimed.size(); ++i) reclaimed[keep - 1] += reclaimed[i];
             reclaimed.resize(keep);
@@ -104,7 +105,7 @@ export namespace cli::run_detail {
     struct ProxyHost {
         Listeners& listeners;
         DnsMessageRuntime& dns;
-        std::shared_ptr<Udp>& udp;
+        std::unique_ptr<Udp>& udp;
         Hy2& hy2;
         Masque& masque;
         Tuic& tuic;
@@ -211,11 +212,12 @@ export namespace cli::run_detail {
             retired.clear();
         }
 
-        auto retain_undrained_if_needed() noexcept -> void {
+        auto retain_undrained_if_needed(std::unique_ptr<relay::SharedDnsGeneration>& dns_gen) noexcept -> void {
             if (!udp || !udp_undrained()) return;
             if (udp->stop()) { udp_drain_incomplete = false; return; }
             udp_drain_incomplete = true;
-            for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
+            udp->retain_dns_owner(std::move(dns_gen));
+            for (auto& l : listeners) if (l.server) { l.server->set_detour_target(nullptr); udp->retain_server_owner(std::move(l.server)); }
         }
 
     private:

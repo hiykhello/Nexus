@@ -44,7 +44,7 @@ export namespace cli::run_detail {
             err == "no traffic rule files configured";
     }
 
-    using cli::masque_endpoints_reload_compatible;
+    using cli::system_endpoints_reload_compatible;
 
     inline auto snell_same_psk(std::string const& a_path, std::string const& b_path) -> bool {
         if (std::filesystem::path(a_path).lexically_normal() == std::filesystem::path(b_path).lexically_normal())
@@ -173,7 +173,7 @@ export namespace cli::run_detail {
         if (!same_state(running.state, candidate.state)) add("state");
         if (!same_ntp(running.ntp, candidate.ntp)) add("ntp");
         if (running.services != candidate.services) add("services");
-        if (!masque_endpoints_reload_compatible(running, candidate)) add("masque-endpoints");
+        if (!system_endpoints_reload_compatible(running, candidate)) add("masque-endpoints");
         if (running.direct_network != candidate.direct_network) add("direct-network");
         if (running.shutdown_grace_ms != candidate.shutdown_grace_ms ||
             running.sessions_per_listener != candidate.sessions_per_listener ||

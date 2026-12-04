@@ -17,7 +17,7 @@ Corosio 的 `tcp_socket` 允许同一时刻最多一个读操作与一个写操�
 
 | 平台 | 运行时后端 | 关键行为 |
 | --- | --- | --- |
-| Linux | `io_uring` / `epoll` | `profile-linux-uring` 编译启用 `io_uring`，启动阶段执行一次轻量探测并在内核不支持或受 seccomp 限制时自动回退至 `epoll`；支持 `NEXUS_IO_BACKEND` 显式覆写 |
+| Linux | `io_uring` / `epoll` | `profile-linux` 编译启用 `io_uring`，启动阶段执行一次轻量探测并在内核不支持或受 seccomp 限制时自动回退至 `epoll`；支持 `NEXUS_IO_BACKEND` 显式覆写 |
 | macOS / iOS | `kqueue` | 单线程事件循环直驱原生 kqueue |
 | Windows | `IOCP`（`corosio::iocp`） | 每 worker 拥有独立 IOCP 完成端口与事件循环 |
 

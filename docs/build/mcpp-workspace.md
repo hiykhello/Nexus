@@ -37,7 +37,7 @@ Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与�
 | `profile-embedded` | 精简现代客户端（面向移动端扩展 / 低内存路由器） |
 | `profile-sidecar` | 跨端非 root 客户端侧车（Android / Darwin / Windows 默认消费） |
 | `profile-client-only` | 精简桌面侧车档（不含服务端入站、后台守护服务与嵌入式 Web 面板） |
-| `profile-linux-uring` | Linux 旗舰全功能配置（唯一 Linux 聚合 Profile，编译启用 `io_uring`，运行期自动探测 `io_uring -> epoll` 回退，支持 `NEXUS_IO_BACKEND=auto\|io_uring\|epoll` 覆写） |
+| `profile-linux` | Linux 旗舰全功能配置（唯一 Linux 聚合 Profile，编译启用 `io_uring`，运行期自动探测 `io_uring -> epoll` 回退，支持 `NEXUS_IO_BACKEND=auto\|io_uring\|epoll` 覆写） |
 
 各单项协议与子系统特性（`crypto`、`tls`、`ktls`、`vless`、`ss2022`、`trojan`、`anytls`、`http2`、`http2-tls`、`hy2-cli`、`tuic`、`masque-*`、`wireguard-*`、`tailscale-*`、`tun-inbound`、`dns-fakeip`、`srs`、`control-http`、`metrics-openmetrics`、`test-bins` 等）均可独立按需组合，完整支持范围见[代理内核支持矩阵](../planning/proxy-kernel-support-matrix.md)与[QUIC 依赖边界](quic-dependencies.md)。
 
@@ -59,11 +59,11 @@ Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与�
 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked build --target x86_64-linux-gnu --strict
 
 # Linux 旗舰全功能构建（生产产物与隔离测试夹具二进制）
-mcpp --offline --locked build --target x86_64-linux-gnu --features profile-linux-uring nexus
-mcpp --offline --locked build --target x86_64-linux-gnu -p nexus-fixtures --features profile-linux-uring,test-bins
+mcpp --offline --locked build --target x86_64-linux-gnu --features profile-linux nexus
+mcpp --offline --locked build --target x86_64-linux-gnu -p nexus-fixtures --features profile-linux,test-bins
 
 # 原生 Linux 发行包打包（deb / rpm / arch）
-mcpp --offline --locked pack --profile release --features profile-linux-uring --format deb
+mcpp --offline --locked pack --profile release --features profile-linux --format deb
 
 # 运行核心单元与子包测试
 mcpp --offline --locked test --target x86_64-linux-gnu --strict

@@ -137,7 +137,7 @@ if [ "$MODE" = "container" ] && [ "$ARCH" != "$HOST_ARCH" ]; then
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    PRESET_DESC="full (Linux epoll+srs+tailscale)"
+    PRESET_DESC="full (Linux+srs+tailscale)"
     [ "$CLIENT_ONLY" -eq 1 ] && PRESET_DESC="client-only (profile-client-only)"
     case "$PGO_MODE" in
         none) PGO_DESC="none" ;;

@@ -7,12 +7,6 @@ import relay;
 import rules;
 
 export namespace cli {
-    struct UdpBorrowedOwners {
-        std::shared_ptr<corosio::io_context> shared_io;
-        std::shared_ptr<relay::SharedDnsGeneration> dns_generation;
-        std::vector<std::shared_ptr<relay::Server>> servers;
-    };
-
     // A build without SS rejects explicitly configured SS UDP inbounds.
     class UdpRuntime {
     public:
@@ -45,9 +39,9 @@ export namespace cli {
         [[nodiscard]] auto wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds { return value; }
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void {}
         [[nodiscard]] auto stop() noexcept -> bool { return true; }
-        auto attach_borrowed_owners(std::shared_ptr<UdpBorrowedOwners>) noexcept -> void {}
-        auto retain_borrowed_owners(std::unique_ptr<relay::SharedDnsGeneration>,
-            std::unique_ptr<corosio::io_context>,
-            std::vector<std::unique_ptr<relay::Server>> = {}) noexcept -> void {}
+        [[nodiscard]] auto prepare_retention_slot(std::size_t) -> bool { return true; }
+        auto retain_dns_owner(std::unique_ptr<relay::SharedDnsGeneration>) noexcept -> void {}
+        auto retain_server_owner(std::unique_ptr<relay::Server>) noexcept -> void {}
+        [[nodiscard]] static auto has_retained_shared_context(corosio::io_context const*) noexcept -> bool { return false; }
     };
 }

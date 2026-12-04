@@ -336,7 +336,7 @@ routing {{ final "g"; }})kdl", port);
             cli::run_detail::RemoteRulesetManager remote_rs;
             cli::SelectorState sel_state;
             std::vector<std::string> ob_names;
-            auto udp = std::make_shared<cli::ShadowsocksUdpRuntime>();
+            auto udp = std::make_unique<cli::ShadowsocksUdpRuntime>();
             udp->stage_admission(nullptr, 1);
 
             write_file(cfg_path, kdl2);

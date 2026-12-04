@@ -66,58 +66,58 @@ namespace masque_r2_b2_detail {
         require(base_cfg.has_value(), base_cfg ? "" : "M-4 parse base_kdl: " + base_cfg.error());
 
         // Identical config -> compatible.
-        require(cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, *base_cfg),
+        require(cli::system_endpoints_reload_compatible(*base_cfg, *base_cfg),
                 "M-4 identical MASQUE config is reload-compatible");
 
         // Unrelated outbound change -> still compatible.
         auto cand_unrelated = *base_cfg;
         cand_unrelated.trojan_outbounds[1].config.port = 9999;
-        require(cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_unrelated),
+        require(cli::system_endpoints_reload_compatible(*base_cfg, cand_unrelated),
                 "M-4 unrelated outbound mutation stays reload-compatible");
 
         // Non-system masque_client change -> still compatible (regular reloadable outbound).
         auto cand_user = *base_cfg;
         std::get<config::MasqueClientEndpoint>(cand_user.endpoints[2].config).port = 18444;
-        require(cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_user),
+        require(cli::system_endpoints_reload_compatible(*base_cfg, cand_user),
                 "M-4 non-system masque_client change stays reload-compatible");
 
         // Running masque_server modified -> MUST reject (restart_required)!
         auto cand_srv_mod = *base_cfg;
         std::get<config::MasqueServerEndpoint>(cand_srv_mod.endpoints[0].config).listen_port = 18445;
-        require(!cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_srv_mod),
+        require(!cli::system_endpoints_reload_compatible(*base_cfg, cand_srv_mod),
                 "M-4 masque_server modification rejects reload");
 
         // Running masque_server removed -> MUST reject!
         auto cand_srv_rm = *base_cfg;
         cand_srv_rm.endpoints.erase(cand_srv_rm.endpoints.begin());
-        require(!cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_srv_rm),
+        require(!cli::system_endpoints_reload_compatible(*base_cfg, cand_srv_rm),
                 "M-4 masque_server removal rejects reload");
 
         // System masque_client modified -> MUST reject!
         auto cand_sys_mod = *base_cfg;
         std::get<config::MasqueClientEndpoint>(cand_sys_mod.endpoints[1].config).authority = "changed.test";
-        require(!cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_sys_mod),
+        require(!cli::system_endpoints_reload_compatible(*base_cfg, cand_sys_mod),
                 "M-4 system masque_client modification rejects reload");
 
         // Lower-hop detour outbound modified -> MUST reject!
         auto cand_hop_mod = *base_cfg;
         cand_hop_mod.trojan_outbounds[0].config.port = 4439;
-        require(!cli::run_detail::masque_endpoints_reload_compatible(*base_cfg, cand_hop_mod),
+        require(!cli::system_endpoints_reload_compatible(*base_cfg, cand_hop_mod),
                 "M-4 lower-hop detour outbound modification rejects reload");
 
-        // Secret file rotation on lower-hop detour -> masque_endpoint_secrets_fingerprint changes!
-        auto fp1 = cli::masque_endpoint_secrets_fingerprint(*base_cfg);
-        require(fp1.has_value(), "M-4 initial masque_endpoint_secrets_fingerprint");
+        // Secret file rotation on lower-hop detour -> system_endpoint_secrets_fingerprint changes!
+        auto fp1 = cli::system_endpoint_secrets_fingerprint(*base_cfg);
+        require(fp1.has_value(), "M-4 initial system_endpoint_secrets_fingerprint");
         {
             std::ofstream out(secret_path, std::ios::binary | std::ios::trunc);
             out << "hop-secret-v2";
         }
-        auto fp2 = cli::masque_endpoint_secrets_fingerprint(*base_cfg);
+        auto fp2 = cli::system_endpoint_secrets_fingerprint(*base_cfg);
         require(fp2.has_value() && *fp1 != *fp2,
-                "M-4 rotating lower-hop detour secret changes masque_endpoint_secrets_fingerprint");
+                "M-4 rotating lower-hop detour secret changes system_endpoint_secrets_fingerprint");
 
         // M-5: tun_enabled::Runtime::configure_endpoint rejects unsupported L3 lower-hop detours!
-        auto check_l3_reject = [&](std::string_view ep_decl, std::string_view label) {
+        auto check_l3_reject = [&](std::string_view ep_decl, std::string_view label, std::string_view extra_outbounds = {}) {
             auto wg_key = env.dir / "m5-wg.key";
             {
                 std::ofstream out(wg_key, std::ios::binary | std::ios::trunc);
@@ -127,7 +127,7 @@ namespace masque_r2_b2_detail {
                 schema-version 1
                 role "client"
                 inbounds {{ inbound "socks" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none" }} }}
-                outbounds {{ outbound "direct" type="direct" }}
+                outbounds {{ outbound "direct" type="direct"; {3} }}
                 endpoints {{
                     {0}
                     masque-client "mcli-bad" {{
@@ -141,7 +141,7 @@ namespace masque_r2_b2_detail {
                     }}
                 }}
                 routing {{ final "direct" }}
-            )kdl", ep_decl, env.cert_file, env.bearer_file);
+            )kdl", ep_decl, env.cert_file, env.bearer_file, extra_outbounds);
             auto parsed = config::parse_kdl(kdl);
             require(parsed.has_value(), parsed ? "" : std::string(label) + ": " + parsed.error());
             cli::tun_enabled::Runtime tun_rt;
@@ -181,8 +181,10 @@ namespace masque_r2_b2_detail {
         check_l3_reject(std::format(R"kdl(
             openconnect "bad-hop" {{
                 server host="127.0.0.1" port=18443
+                detour "hop-s"
                 tls {{ server-name "localhost"; ca-file "{0}" }}
+                authentication cookie-file="{1}"
             }}
-        )kdl", env.cert_file), "openconnect detour");
+        )kdl", env.cert_file, env.bearer_file), "chained openconnect detour", R"kdl(socks5 "hop-s" { server "127.0.0.1:1089"; })kdl");
     }
 }

@@ -48,7 +48,7 @@ Nexus 将指纹命名、浏览器线特征数据与握手编排彻底解耦为�
 
 1. **构建导出器**：
    ```bash
-   mcpp build -p nexus-fixtures --features profile-linux-uring,test-bins utls-dump
+   mcpp build -p nexus-fixtures --features profile-linux,test-bins utls-dump
    ```
 2. **运行上游对照或实机浏览器抓包审计**：
    ```bash

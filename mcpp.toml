@@ -46,7 +46,7 @@ default = ["io-uring"]
 # Named aggregate release profiles:
 # - profile-embedded: slim cross-platform client core (iOS NE / OpenWrt / minimal static lib).
 # - profile-sidecar: full cross-platform non-root client core (Android / macOS / Windows / desktop GUI).
-# - profile-linux-uring: full Linux flagship profile (server features, kTLS, TPROXY, host DNS, VPNs, services, io_uring with runtime epoll auto-fallback).
+# - profile-linux: full Linux flagship profile (server features, kTLS, TPROXY, host DNS, VPNs, services, io_uring with runtime epoll auto-fallback).
 profile-embedded = [
     "http-connect-tls", "quic-sniff",
     "vless", "trojan", "ss2022", "anytls",
@@ -62,7 +62,7 @@ profile-sidecar = [
     "snell", "shadowtls-proxy", "ssh", "naive",
     "control-http", "metrics-openmetrics", "ntp",
 ]
-profile-linux-uring = [
+profile-linux = [
     "profile-sidecar", "io-uring", "masque-ip-server", "log-journald", "tun-host-dns", "wireguard-host-dns",
     "tproxy-udp", "ktls", "memory-budget", "acme", "derp-server", "sni-demux",
     "ssmapi", "reverse-tunnel", "bridge", "tor", "dns-dhcp", "dns-mdns",
