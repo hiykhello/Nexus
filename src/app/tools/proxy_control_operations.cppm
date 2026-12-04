@@ -44,6 +44,24 @@ export namespace cli::run_detail {
 
     using cli::masque_endpoints_reload_compatible;
 
+    inline auto snell_replay_change_requires_restart(config::Config const& running, config::Config const& candidate) noexcept -> bool {
+        auto eff_cap = [](config::SnellInbound const& s) noexcept { return s.replay_cache_capacity.value_or(262144u); };
+        for (auto const& r : running.inbounds) {
+            if (!r.snell) continue;
+            bool matched_diff = false, cand_conflict = false;
+            std::optional<std::pair<std::uint32_t, std::size_t>> cand_val;
+            for (auto const& c : candidate.inbounds) {
+                if (!c.snell || c.snell->psk_file != r.snell->psk_file) continue;
+                auto cur = std::pair{c.snell->replay_window_seconds, eff_cap(*c.snell)};
+                if (!cand_val) cand_val = cur;
+                else if (*cand_val != cur) cand_conflict = true;
+                if (cur != std::pair{r.snell->replay_window_seconds, eff_cap(*r.snell)}) matched_diff = true;
+            }
+            if (matched_diff && !cand_conflict) return true;
+        }
+        return false;
+    }
+
     inline auto classify_reload_restart_reasons(
         config::Config const& running,
         config::Config const& candidate,
@@ -65,7 +83,7 @@ export namespace cli::run_detail {
         if (error_hint.contains("outbound bootstrap resolver")) add("outbound-bootstrap");
         if (error_hint.contains("outbound credentials") || error_hint.contains("system endpoint credential")) add("outbound-credentials");
         if (error_hint.contains("system endpoint change")) add("masque-endpoints");
-        if (error_hint.contains("listener change requires restart")) add("listeners");
+        if (error_hint.contains("listener change requires restart") || error_hint.contains("changing Snell replay")) add("listeners");
 
         auto same_state = [](std::optional<config::StateOptions> const& a, std::optional<config::StateOptions> const& b) noexcept {
             if (a.has_value() != b.has_value()) return false;
@@ -147,6 +165,7 @@ export namespace cli::run_detail {
                 if (!same_inbound_core(running.inbounds[i], candidate.inbounds[i])) { listeners_changed = true; break; }
         }
         if (!tcp_admission_reloadable && listeners_changed) add("listeners");
+        if (snell_replay_change_requires_restart(running, candidate)) add("listeners");
 
         if (!tcp_admission_reloadable) {
             bool had_dns = running.dns.has_value(), want_dns = candidate.dns.has_value();

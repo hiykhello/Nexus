@@ -148,6 +148,7 @@ export namespace cli::run_detail {
                 return std::unexpected("MASQUE endpoint change requires restart");
             config->direct_tcp_options.binding.network = reload_config->direct_tcp_options.binding.network;
             if (!reloadable_tcp(*config)) return std::unexpected("listener change requires restart");
+            if (snell_replay_change_requires_restart(*reload_config, *config)) return std::unexpected("changing Snell replay window or capacity requires restart");
             if (automatic_groups || !choices.empty()) {
                 *config = apply_selector_choices_safely(*config, choices, &log, pruned_out,
                     automatic_groups ? &*reload_config : nullptr);
@@ -198,13 +199,16 @@ export namespace cli::run_detail {
             auto native_readers = native_udp_dns_readers(*config);
             auto tcp_readers = config->inbounds.size() * workers;
             candidate.listeners.reserve(config->inbounds.size());
-            try {
-                candidate.dns = std::make_shared<relay::SharedDnsGeneration>(
-                    config->inbounds.size() + has_udp, tcp_readers + native_readers,
-                    config->dns ? config->dns->optimistic_cache_seconds : 0,
-                    config->dns ? config->dns->cache_capacity.value_or(0) : 0,
-                    config->dns ? config->dns->cache_max_bytes : std::nullopt);
-            } catch (std::out_of_range const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
+            if (config->inbounds.size() + has_udp > 0) {
+                try {
+                    candidate.dns = std::make_shared<relay::SharedDnsGeneration>(
+                        config->inbounds.size() + has_udp, tcp_readers + native_readers,
+                        config->dns ? config->dns->optimistic_cache_seconds : 0,
+                        config->dns ? config->dns->cache_capacity.value_or(0) : 0,
+                        config->dns ? config->dns->cache_max_bytes : std::nullopt);
+                } catch (std::bad_alloc const&) { return std::unexpected("DNS shared setup: out of memory"); }
+                  catch (std::logic_error const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
+            }
             if (!has_udp || route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
                 (config->dns && (!config->dns->rule_files.empty() || config->dns->fakeip))) {
                 candidate.routes = std::make_shared<relay::RouteSnapshots>();
@@ -284,7 +288,7 @@ export namespace cli::run_detail {
                 !result) return result;
             if (has_udp && !candidate_udp->bind_shared_dns(*candidate.dns, candidate.listeners.size(), tcp_readers))
                 return std::unexpected("DNS UDP shared setup failed");
-            candidate.dns->seal();
+            if (candidate.dns) candidate.dns->seal();
             if (candidate.routes) {
                 auto compiled = publish_group_routes(candidate.listeners, *candidate.routes, *config, *files,
                     dns_key != dns_policy_identity || (config->dns && !config->dns->rule_files.empty()), {},

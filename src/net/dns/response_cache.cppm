@@ -18,12 +18,12 @@ export namespace dns {
         std::size_t capacity_,byte_capacity_,max_pending_,total_bytes_=0;
         std::uint64_t generation_=1,next_=0,last_now_=0;
         std::atomic<std::uint64_t> visible_generation_{1};
+        std::array<std::uint64_t, 2> hash_key_{detail::init_siphash_key(this)};
         static auto same(CacheKey const& a,CacheKey const& b) noexcept -> bool {
             return a.view==b.view && a.type==b.type && a.name==b.name;
         }
-        static auto entry_hash(CacheKey const& k,bool sent_edns) noexcept -> std::size_t {
-            auto h=detail::SnapshotKeyHash{}(k);
-            return h^(std::size_t(sent_edns)*0x9e3779b97f4a7c15ull);
+        auto entry_hash(CacheKey const& k,bool sent_edns) const noexcept -> std::size_t {
+            return detail::siphash_cache_key(hash_key_,k,sent_edns);
         }
         static auto normalize(CacheKey& key) -> bool {
             return (key.type==1 || key.type==28) && canonicalize_name(key.name) && detail::compact_key_storage(key);

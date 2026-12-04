@@ -328,7 +328,7 @@ export namespace containers {
         [[nodiscard]] static constexpr auto min_capacity_for(std::size_t count) -> std::size_t {
             if (count == 0) return 0;
             if (count > max_load(kMaxCap)) throw std::bad_array_new_length();
-            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
+            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count - 1) / 7 + 1));
         }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
@@ -368,7 +368,7 @@ export namespace containers {
         auto insert(std::uint64_t hash, std::uint32_t slot, HashOfSlot&& hash_of_slot) -> void {
             if (growth_left_ == 0) {
                 if (capacity_ == 0) allocate_empty(kGroupWidth);
-                else if (size_ * 8 < capacity_ * 5) drop_deletes_without_resize(std::forward<HashOfSlot>(hash_of_slot));
+                else if (size_ < (capacity_ >> 3) * 5) drop_deletes_without_resize(std::forward<HashOfSlot>(hash_of_slot));
                 else { if (capacity_ >= kMaxCap) throw std::bad_array_new_length(); rehash_to(capacity_ * 2, std::forward<HashOfSlot>(hash_of_slot)); }
             }
             auto const h = fast_hash_u64(hash);

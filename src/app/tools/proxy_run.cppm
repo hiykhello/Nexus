@@ -199,7 +199,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (auto result=configure_native_udp(*udp,*config,*route_files,listeners,*dns_transports,
                 traffic_stats || !control_socket.empty() || control_http_config); !result)
             return log_failure(logs,logging::Domain::proxy,"Shadowsocks UDP configuration failed",result.error());
-        {
+        if (listeners.size()+has_udp>0) {
             auto readers=listeners.size()*workers+native_udp_dns_readers(*config);
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
@@ -215,7 +215,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 }
                 dns_generation->seal();
                 if (has_udp) udp->attach_borrowed_owners(make_udp_borrowed_owners(shared_io, dns_generation, listeners));
-            } catch (std::bad_alloc const&) { return log_failure(logs,logging::Domain::core,"DNS shared setup: out of memory"); } catch (std::out_of_range const& e) { return log_failure(logs,logging::Domain::core,"DNS shared setup",e.what()); }
+            } catch (std::bad_alloc const&) { return log_failure(logs,logging::Domain::core,"DNS shared setup: out of memory"); } catch (std::logic_error const& e) { return log_failure(logs,logging::Domain::core,"DNS shared setup",e.what()); }
         }
         bool has_route_files=config->ordered_tcp && !config->ordered_tcp->sets.empty();
         bool has_dns_rule_files=config->dns && !config->dns->rule_files.empty();

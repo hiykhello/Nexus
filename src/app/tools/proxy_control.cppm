@@ -63,7 +63,7 @@ export namespace cli::run_detail {
         dns::ReverseCache* reverse_cache = nullptr, RuntimeRouteModeController* route_mode = nullptr,
         AdHocOutboundProber* prober = nullptr, bool reload_supported = true,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        relay::TrafficBytes reclaimed_bytes = {},
+        std::span<relay::TrafficBytes const> reclaimed_bytes = {},
         std::optional<functional::function_ref<ReloadOutcome()>> reload_preflight = std::nullopt,
         bool include_reload_restart = false,
         CoreComponentHealthState const* component_health = nullptr,
@@ -327,7 +327,8 @@ export namespace cli::run_detail {
                 auto t = listener.server->traffic_totals();
                 totals.push_back({listener.port, t.active_sessions, t.bytes});
             }
-            if (totals.empty() && (endpoint_server || reclaimed_bytes.upload() || reclaimed_bytes.download() ||
+            bool has_recl = std::ranges::any_of(reclaimed_bytes, [](auto const& b) { return b.upload() || b.download(); });
+            if (totals.empty() && (endpoint_server || has_recl ||
                 std::ranges::any_of(retired_tcp, [](auto const& g) { return g && !g->listeners.empty(); })))
                 totals.push_back({0, 0, {}});
             if (!totals.empty()) {
@@ -340,7 +341,7 @@ export namespace cli::run_detail {
                     }
                 }
                 if (endpoint_server) { auto et = endpoint_server->traffic_totals(); totals.front().active += et.active_sessions; totals.front().bytes += et.bytes; }
-                totals.front().bytes += reclaimed_bytes;
+                for (std::size_t i = 0; i < reclaimed_bytes.size(); ++i) totals[std::min(i, totals.size() - 1)].bytes += reclaimed_bytes[i];
             }
             for (std::size_t index = 0; index < totals.size(); ++index) {
                 auto const& t = totals[index];
@@ -377,11 +378,13 @@ export namespace cli::run_detail {
         if ((command == "connections" && (args.size() == 2 || args.size() == 3)) ||
             (command == "close" && args.size() >= 3 && args.size() <= 5)) {
             auto index = control_number(args[1]);
-            bool ep_only = listeners.empty() && endpoint_server && index && *index == 0;
-            if (!index || (*index >= listeners.size() && !ep_only)) return std::unexpected("unknown-listener");
+            bool has_retired = std::ranges::any_of(retired_tcp, [](auto const& g) { return g && !g->listeners.empty(); });
+            bool has_recl = std::ranges::any_of(reclaimed_bytes, [](auto const& b) { return b.upload() || b.download(); });
+            bool virtual_zero = listeners.empty() && index && *index == 0 && (endpoint_server || has_retired || (command == "connections" && has_recl));
+            if (!index || (*index >= listeners.size() && !virtual_zero)) return std::unexpected("unknown-listener");
             auto cursor = args.size() >= 3 ? control_number(args[2]) : std::optional<std::uint64_t>{0};
             if (!cursor) return std::unexpected("invalid-id");
-            auto& server = ep_only ? *endpoint_server : *listeners[*index].server;
+            relay::Server* primary = !listeners.empty() ? listeners[*index].server.get() : endpoint_server;
             if (command == "close") {
                 bool unavailable = false;
                 auto try_close_one = [&](auto& srv) -> std::optional<std::string> {
@@ -390,14 +393,14 @@ export namespace cli::run_detail {
                     if (rc == relay::TrafficCloseRequest::unavailable) unavailable = true;
                     return std::nullopt;
                 };
-                if (auto r = try_close_one(server)) return *r;
+                if (primary) if (auto r = try_close_one(*primary)) return *r;
                 for (auto const& gen : retired_tcp) if (gen) for (auto& l : gen->listeners) if (auto r = try_close_one(*l.server)) return *r;
-                if (*index == 0 && endpoint_server && !ep_only) if (auto r = try_close_one(*endpoint_server)) return *r;
+                if (*index == 0 && endpoint_server && !listeners.empty()) if (auto r = try_close_one(*endpoint_server)) return *r;
                 return std::unexpected(unavailable ? "close-unavailable" : "unknown-connection");
             }
-            auto snapshot = server.traffic_snapshot();
-            auto& rows = snapshot.active;
-            if (*index == 0 && endpoint_server && !ep_only) {
+            std::vector<relay::ActiveConnection> rows;
+            if (primary) rows = primary->traffic_snapshot().active;
+            if (*index == 0 && endpoint_server && !listeners.empty()) {
                 auto es = endpoint_server->traffic_snapshot();
                 rows.insert(rows.end(), std::make_move_iterator(es.active.begin()), std::make_move_iterator(es.active.end()));
             }

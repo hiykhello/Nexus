@@ -344,5 +344,15 @@ auto main() -> int {
     auto old_refresh=refresh_evict.publish(key,answer,11000,*lost);
     if (old_refresh || old_refresh.error()!=d::CacheError::stale_query || !*refresh_evict.lookup(key,11000)) return 103;
     if (auto rc=pending_index_stress()) return rc;
+    {
+        d::CacheKey ck{1, "sip.example.test", 1};
+        auto k1 = d::detail::init_siphash_key(&ck);
+        auto k2 = d::detail::init_siphash_key(&k1);
+        if (k1 == k2) return 104;
+        if (d::detail::siphash_cache_key(k1, ck, false) == d::detail::siphash_cache_key(k1, ck, true)) return 104;
+        d::ResponseCache rc(4);
+        auto tok = rc.begin(ck, true);
+        if (!tok || !rc.lookup(ck, 0, 1, true) || !rc.clear()) return 105;
+    }
     std::println("DNS positive cache, view isolation, expiry and clear barrier passed");
 }

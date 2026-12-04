@@ -81,11 +81,29 @@ namespace state {
         if (!base) return failure(Stage::scan, ERROR_INVALID_HANDLE);
         std::vector<DirectoryEntry> result;
         std::error_code ec;
-        for (auto const& ent : std::filesystem::directory_iterator(*base, ec)) {
-            auto name = ent.path().filename().string();
+        std::filesystem::directory_iterator it(*base, ec), end;
+        if (ec) return std::unexpected(StateError{Stage::scan, ec, false});
+        for (; it != end; it.increment(ec)) {
+            std::string name;
+            try { name = it->path().filename().string(); }
+            catch (std::bad_alloc const&) { return std::unexpected(StateError{Stage::capacity}); }
             if (!accept(name)) continue;
-            bool ok_reg = ent.is_regular_file(ec) && !ent.is_symlink(ec);
-            std::uint64_t sz = ok_reg ? ent.file_size(ec) : 0;
+            std::error_code item_ec;
+            auto st = it->symlink_status(item_ec);
+            if (item_ec) {
+                if (item_ec == std::errc::no_such_file_or_directory) continue;
+                return std::unexpected(StateError{Stage::scan, item_ec, false});
+            }
+            bool ok_reg = std::filesystem::is_regular_file(st);
+            std::uint64_t sz = 0;
+            if (ok_reg) {
+                auto fsz = it->file_size(item_ec);
+                if (item_ec) {
+                    if (item_ec == std::errc::no_such_file_or_directory) continue;
+                    return std::unexpected(StateError{Stage::scan, item_ec, false});
+                }
+                sz = static_cast<std::uint64_t>(fsz);
+            }
             try { result.push_back({std::move(name), sz, ok_reg}); }
             catch (std::bad_alloc const&) { return std::unexpected(StateError{Stage::capacity}); }
         }

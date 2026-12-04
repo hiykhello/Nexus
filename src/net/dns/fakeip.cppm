@@ -65,9 +65,10 @@ export namespace dns {
         void* durable_store_=nullptr;
         std::optional<std::uint32_t> (*durable_assign_)(void*,std::string_view,std::uint64_t)=nullptr;
         std::chrono::seconds ttl_, grace_;
+        std::array<std::uint64_t,2> hash_key_{};
         FakeIpPool(std::uint32_t first,std::uint32_t capacity,std::chrono::seconds ttl,std::chrono::seconds grace);
         [[nodiscard]] auto advance(Clock::time_point now) noexcept -> bool;
-        [[nodiscard]] static auto forward_hash(std::uint64_t view,std::string_view domain) noexcept -> std::size_t;
+        [[nodiscard]] auto forward_hash(std::uint64_t view,std::string_view domain) const noexcept -> std::size_t;
         [[nodiscard]] static auto offset_hash(std::uint32_t offset) noexcept -> std::size_t;
         [[nodiscard]] auto domain_find(std::uint64_t view,std::string_view domain) const noexcept -> std::optional<std::uint32_t>;
         [[nodiscard]] auto offset_find(std::uint32_t offset) const noexcept -> std::optional<std::uint32_t>;

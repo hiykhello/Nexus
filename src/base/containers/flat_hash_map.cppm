@@ -67,7 +67,7 @@ export namespace containers {
         [[nodiscard]] static auto min_capacity_for(std::size_t count) -> std::size_t {
             if (count == 0) return 0;
             if (count > max_load(kMaxCap)) throw std::bad_array_new_length();
-            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
+            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count - 1) / 7 + 1));
         }
         [[nodiscard]] static constexpr auto ctrl_bytes(std::size_t cap) noexcept -> std::size_t { return (cap + kGroupWidth + kAllocAlign - 1) & ~(kAllocAlign - 1); }
         [[nodiscard]] static auto allocate_raw(std::size_t cap) -> std::pair<ctrl_t*, value_type*> {
@@ -194,7 +194,7 @@ export namespace containers {
         }
         auto prepare_rehash_for_insert() -> void {
             if (capacity_ == 0) { std::tie(ctrl_, slots_) = allocate_raw(kGroupWidth); capacity_ = kGroupWidth; growth_left_ = max_load(kGroupWidth); }
-            else if (size_ * 8 < capacity_ * 5) rehash_to(capacity_);
+            else if (size_ < (capacity_ >> 3) * 5) rehash_to(capacity_);
             else { if (capacity_ >= kMaxCap) throw std::bad_array_new_length(); rehash_to(capacity_ * 2); }
         }
 

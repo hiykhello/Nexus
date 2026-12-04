@@ -441,7 +441,7 @@ namespace control_api {
                                 } else {
                                     it->out = impl.handle_request(raw_req, snapshot, command);
                                     if (impl.max_peer_out > 0 && it->out.size() > impl.max_peer_out)
-                                        it->out = json_error(500, "Internal Server Error", "reply-too-large", "reply cap");
+                                        it->out = inject_cors_headers(json_error(500, "Internal Server Error", "reply-too-large", "reply cap"), it->cors_origin);
                                     it->writing = true;
                                 }
                                 }

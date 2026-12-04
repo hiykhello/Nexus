@@ -1,6 +1,6 @@
 module state.fakeip;
 import std;
-import containers.swiss_group;
+import crypto;
 import functional;
 import state.fakeip_disk;
 import state.lock;
@@ -47,10 +47,47 @@ namespace state {
             static constexpr std::uint32_t kEmpty=std::numeric_limits<std::uint32_t>::max();
             std::vector<std::uint32_t> slots_;
             std::size_t count_=0;
+            std::array<std::uint8_t,16> hash_key_{};
 
-            [[nodiscard]] static auto hash_key(std::uint64_t view, std::string_view domain) noexcept -> std::size_t {
-                return static_cast<std::size_t>(containers::mul_mix64(
-                    containers::fast_hash_u64(view),containers::fast_hash_bytes(domain)));
+            ForwardIndex() noexcept {
+                if (!crypto::random_bytes(hash_key_)) {
+                    auto mix64=[](std::uint64_t x) noexcept {
+                        x=(x^(x>>30))*0xbf58476d1ce4e5b9ull;
+                        x=(x^(x>>27))*0x94d049bb133111ebull;
+                        return x^(x>>31);
+                    };
+                    auto t=static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                    std::uint64_t k[2]{mix64(t^reinterpret_cast<std::uintptr_t>(this)),mix64(t^0x9e3779b97f4a7c15ull)};
+                    std::memcpy(hash_key_.data(),k,16);
+                }
+            }
+            ~ForwardIndex() { crypto::cleanse(hash_key_); }
+            ForwardIndex(ForwardIndex const&)=delete;
+            auto operator=(ForwardIndex const&) -> ForwardIndex& = delete;
+
+            [[nodiscard]] auto hash_key(std::uint64_t view, std::string_view domain) const noexcept -> std::size_t {
+                auto load64=[](void const* p) noexcept -> std::uint64_t {
+                    std::uint64_t v=0; std::memcpy(&v,p,8); return v;
+                };
+                auto const k0=load64(hash_key_.data()), k1=load64(hash_key_.data()+8);
+                auto v0=k0^0x736f6d6570736575ull, v1=k1^0x646f72616e646f6dull;
+                auto v2=k0^0x6c7967656e657261ull, v3=k1^0x7465646279746573ull;
+                auto round=[&] noexcept {
+                    v0+=v1; v1=std::rotl(v1,13); v1^=v0; v0=std::rotl(v0,32);
+                    v2+=v3; v3=std::rotl(v3,16); v3^=v2;
+                    v0+=v3; v3=std::rotl(v3,21); v3^=v0;
+                    v2+=v1; v1=std::rotl(v1,17); v1^=v2; v2=std::rotl(v2,32);
+                };
+                auto mix=[&](std::uint64_t m) noexcept { v3^=m; round(); round(); v0^=m; };
+                mix(view);
+                std::size_t off=0;
+                for (; off+8<=domain.size(); off+=8) mix(load64(domain.data()+off));
+                std::uint64_t tail=static_cast<std::uint64_t>(domain.size()&0xffu)<<56;
+                for (std::size_t i=0; off+i<domain.size(); ++i)
+                    tail|=static_cast<std::uint64_t>(static_cast<unsigned char>(domain[off+i]))<<(i*8);
+                mix(tail);
+                v2^=0xff; round(); round(); round(); round();
+                return static_cast<std::size_t>(v0^v1^v2^v3);
             }
 
             [[nodiscard]] auto find(StableRowStore const& rows, std::uint64_t view, std::string_view domain) const noexcept

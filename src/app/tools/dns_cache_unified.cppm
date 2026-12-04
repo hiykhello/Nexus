@@ -137,17 +137,17 @@ export namespace cli {
         }
 
         auto refresh_epoch() -> std::expected<void, std::string> {
-            bool has_epoch = false;
+            std::optional<std::uint64_t> prior;
             {
                 std::lock_guard lock(save_mutex_);
                 last_saved_.reset();
-                has_epoch = epoch_.has_value();
+                prior = epoch_;
             }
-            if (!has_epoch) return {};
+            if (!prior) return {};
             auto current = disk_.epoch();
             if (!current) return std::unexpected(std::string(::state::describe(current.error().stage)));
             std::lock_guard lock(save_mutex_);
-            if (epoch_ && *current >= *epoch_) epoch_ = *current;
+            if (epoch_ == prior) epoch_ = *current;
             last_saved_.reset();
             return {};
         }
@@ -202,7 +202,7 @@ export namespace cli {
             auto saved = disk_.store(fingerprint_, pending.epoch, pending.body);
             if (!saved && saved.error().stage != ::state::Stage::stale_epoch)
                 return std::unexpected(std::string(::state::describe(saved.error().stage)));
-            if (saved && (!last_saved_ || pending.epoch >= last_saved_->first))
+            if (saved && (!epoch_ || pending.epoch == *epoch_))
                 last_saved_ = {pending.epoch, pending.content_hash};
             return {};
         }

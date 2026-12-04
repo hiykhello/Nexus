@@ -2,6 +2,7 @@
 #include <unistd.h>
 import std;
 import state;
+import state.maintenance;
 
 using namespace std::chrono_literals;
 
@@ -182,6 +183,26 @@ namespace {
         auto leg_lu=legacy_dns.lookup(one);
         check(leg_lu && !leg_lu->payload && legacy_dns.store(one,leg_lu->epoch,body).has_value() &&
               legacy_dns.clear().has_value(),"DnsCache recovers from corrupt/legacy epoch.state");
+        {
+            Directory rec_root;
+            state::DnsCache rec(rec_root.path, 4096);
+            auto rec0 = rec.lookup(one);
+            check(rec0 && rec.store(one, rec0->epoch, body).has_value() && rec.clear().has_value(), "seed clear ep 1");
+            auto rec1 = rec.lookup(one);
+            check(rec1 && rec.store(two, rec1->epoch, body).has_value(), "store shard at ep 1");
+            {
+                std::ofstream bad_ep(rec_root.path/"dns"/"epoch.state",std::ios::binary|std::ios::trunc);
+                std::string junk(64,'Z'); bad_ep.write(junk.data(),64);
+            }
+            auto inv_bad = state::inspect_dns(rec_root.path);
+            check(inv_bad.health == "damaged", "inspect_dns flags corrupt epoch.state");
+            auto rec2 = rec.lookup(one);
+            check(rec2 && !rec.lookup(two)->payload, "recovery sweeps old shards");
+            check(rec.store(two, rec2->epoch, body).has_value(), "store after recovery succeeds");
+            fs::remove(rec_root.path/"dns"/"epoch.state");
+            auto rec3 = rec.lookup(one);
+            check(rec3 && rec3->epoch == 0 && rec.store(two, 0, body).has_value(), "store with missing epoch after prior epoch>0");
+        }
         std::cout << "PASS NXDN04 independent views, byte budget, persisted clear and stale-writer rejection\n";
     }
 }

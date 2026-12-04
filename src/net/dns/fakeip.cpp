@@ -51,9 +51,28 @@ namespace dns {
             }
         }
     }
-    auto FakeIpPool::forward_hash(std::uint64_t view,std::string_view domain) noexcept -> std::size_t {
-        return static_cast<std::size_t>(containers::mul_mix64(
-            containers::fast_hash_u64(view),containers::fast_hash_bytes(domain)));
+    auto FakeIpPool::forward_hash(std::uint64_t view,std::string_view domain) const noexcept -> std::size_t {
+        auto load64=[](char const* p) noexcept -> std::uint64_t {
+            std::uint64_t v=0; std::memcpy(&v,p,8); return v;
+        };
+        auto v0=hash_key_[0]^0x736f6d6570736575ull, v1=hash_key_[1]^0x646f72616e646f6dull;
+        auto v2=hash_key_[0]^0x6c7967656e657261ull, v3=hash_key_[1]^0x7465646279746573ull;
+        auto round=[&] noexcept {
+            v0+=v1; v1=std::rotl(v1,13); v1^=v0; v0=std::rotl(v0,32);
+            v2+=v3; v3=std::rotl(v3,16); v3^=v2;
+            v0+=v3; v3=std::rotl(v3,21); v3^=v0;
+            v2+=v1; v1=std::rotl(v1,17); v1^=v2; v2=std::rotl(v2,32);
+        };
+        auto mix=[&](std::uint64_t m) noexcept { v3^=m; round(); round(); v0^=m; };
+        mix(view);
+        std::size_t off=0;
+        for (; off+8<=domain.size(); off+=8) mix(load64(domain.data()+off));
+        std::uint64_t tail=static_cast<std::uint64_t>(domain.size()&0xffu)<<56;
+        for (std::size_t i=0; off+i<domain.size(); ++i)
+            tail|=static_cast<std::uint64_t>(static_cast<unsigned char>(domain[off+i]))<<(i*8);
+        mix(tail);
+        v2^=0xff; round(); round(); round(); round();
+        return static_cast<std::size_t>(v0^v1^v2^v3);
     }
     auto FakeIpPool::offset_hash(std::uint32_t offset) noexcept -> std::size_t {
         return static_cast<std::size_t>(containers::fast_hash_u64(offset));
@@ -132,7 +151,20 @@ namespace dns {
         return generation;
     }
     FakeIpPool::FakeIpPool(std::uint32_t first,std::uint32_t capacity,std::chrono::seconds ttl,std::chrono::seconds grace)
-        : first_(first),capacity_(capacity),ttl_(ttl),grace_(grace) {}
+        : first_(first),capacity_(capacity),ttl_(ttl),grace_(grace) {
+        auto mix64=[](std::uint64_t x) noexcept {
+            x=(x^(x>>30))*0xbf58476d1ce4e5b9ull;
+            x=(x^(x>>27))*0x94d049bb133111ebull;
+            return x^(x>>31);
+        };
+        auto t=static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());
+        hash_key_={mix64(t^reinterpret_cast<std::uintptr_t>(this)),mix64(t^0x9e3779b97f4a7c15ull)};
+        try {
+            std::random_device rd;
+            hash_key_[0]^=(static_cast<std::uint64_t>(rd())<<32)|rd();
+            hash_key_[1]^=(static_cast<std::uint64_t>(rd())<<32)|rd();
+        } catch (...) {}
+    }
     auto FakeIpPool::create(std::uint32_t first,std::uint32_t last,std::chrono::seconds ttl,std::chrono::seconds grace)
         -> std::expected<std::unique_ptr<FakeIpPool>,FakeIpError> {
         if (last<first || static_cast<std::uint64_t>(last)-first+1>(1ull<<24) || ttl.count()<=0 || grace.count()<0 ||

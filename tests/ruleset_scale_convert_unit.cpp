@@ -341,9 +341,9 @@ namespace {
 
         // Reclaim drained retired generation after deadline: bytes MUST be folded into reclaimed accumulators!
         retired_tcp.front()->deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        relay::TrafficBytes rec_bytes{};
-        bool drained = cli::run_detail::reclaim_retired_generations(retired_tcp, false, rec_bytes);
-        check(drained && retired_tcp.empty() && rec_bytes.direct_upload == 4096 && rec_bytes.direct_download == 8192,
+        std::vector<relay::TrafficBytes> rec_bytes;
+        bool drained = cli::run_detail::reclaim_retired_generations(retired_tcp, false, rec_bytes, active_listeners.size());
+        check(drained && retired_tcp.empty() && rec_bytes.size() == 1 && rec_bytes[0].direct_upload == 4096 && rec_bytes[0].direct_download == 8192,
             "R5 P2-5 reclaim_retired_generations folds drained bytes before erasing generation");
 
         auto after = cli::run_detail::build_control_api_snapshot(active_listeners, running, 1, names, nullptr, nullptr,

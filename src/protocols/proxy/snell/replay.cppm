@@ -12,6 +12,18 @@ export namespace snell {
         struct Entry {std::array<std::uint8_t,16> salt{};Clock::time_point expires{};Index next=none,previous=none,bucket=none;};
         std::vector<Entry> entries_;std::vector<Index> heads_;std::vector<Index> heap_;
         Index free_=none;std::size_t max_cap_ = Capacity > 0 ? Capacity : 262144;std::array<std::uint8_t,16> hash_key_{};std::mutex lock_;
+        auto init_hash_key() noexcept -> void {
+            if (!crypto::random_bytes(hash_key_)) {
+                auto mix64 = [](std::uint64_t x) noexcept {
+                    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+                    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+                    return x ^ (x >> 31);
+                };
+                auto t = static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());
+                std::uint64_t k[2]{mix64(t ^ reinterpret_cast<std::uintptr_t>(this)), mix64(t ^ 0x9e3779b97f4a7c15ull)};
+                std::memcpy(hash_key_.data(), k, 16);
+            }
+        }
         auto hash(std::span<std::uint8_t const,16> salt,std::size_t mask) const noexcept ->std::size_t {
             auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
                 std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
@@ -52,11 +64,11 @@ export namespace snell {
         static constexpr std::size_t kDefaultDynamicCap = 262144;
         static constexpr std::size_t kUnlimitedDynamicCap = std::numeric_limits<Index>::max() / 2;
         enum class Result { accepted,replay,full,invalid_lifetime };
-        ReplayCache() { crypto::random_bytes(hash_key_); }
+        ReplayCache() { init_hash_key(); }
         explicit ReplayCache(std::size_t dynamic_cap)
             : max_cap_(Capacity > 0 ? Capacity
                 : (dynamic_cap == 0 ? kUnlimitedDynamicCap : std::clamp<std::size_t>(dynamic_cap, 16, kUnlimitedDynamicCap))) {
-            crypto::random_bytes(hash_key_);
+            init_hash_key();
         }
         ~ReplayCache() { crypto::cleanse(hash_key_); }
         [[nodiscard]] auto capacity_limit() const noexcept -> std::size_t { return max_cap_; }

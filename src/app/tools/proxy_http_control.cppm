@@ -247,7 +247,7 @@ export namespace cli::run_detail {
         control_api::SnapshotFields fields = control_api::SnapshotFields::all,
         std::optional<std::uint64_t> target_connection_id = std::nullopt,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        relay::TrafficBytes reclaimed_bytes = {},
+        std::span<relay::TrafficBytes const> reclaimed_bytes = {},
         std::optional<control_api::RuntimeComponents> const& components = std::nullopt,
         cli::OpenVpnServerRuntime const* openvpn_servers = nullptr,
         EndpointRuntimeHealth const* endpoint_health = nullptr,
@@ -397,9 +397,11 @@ export namespace cli::run_detail {
                 }
             }
             if (need_listeners) {
-                if (!snap.listeners.empty()) add_listener(snap.listeners.front(), 0, reclaimed_bytes);
-                else if (snap.endpoint_traffic || reclaimed_bytes.upload() > 0 || reclaimed_bytes.download() > 0)
-                    add_orphan(0, reclaimed_bytes);
+                for (std::size_t i = 0; i < reclaimed_bytes.size(); ++i) {
+                    auto const& rb = reclaimed_bytes[i];
+                    if (!snap.listeners.empty()) add_listener(snap.listeners[std::min(i, snap.listeners.size() - 1)], 0, rb);
+                    else if (snap.endpoint_traffic || rb.upload() > 0 || rb.download() > 0) add_orphan(0, rb);
+                }
             }
         }
         if (need_groups && running) {

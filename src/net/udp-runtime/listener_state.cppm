@@ -83,9 +83,21 @@ export namespace shadowsocks::detail {
             while (buckets[pos] != kEmpty) pos = (pos + 1) & mask;
             buckets[pos] = idx;
         }
+        auto init_hash_key() noexcept -> void {
+            if (!crypto::random_bytes(hash_key_)) {
+                auto mix64 = [](std::uint64_t x) noexcept {
+                    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+                    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+                    return x ^ (x >> 31);
+                };
+                auto t = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                std::uint64_t k[2]{mix64(t ^ reinterpret_cast<std::uintptr_t>(this)), mix64(t ^ 0x9e3779b97f4a7c15ull)};
+                std::memcpy(hash_key_.data(), k, 16);
+            }
+        }
     public:
         explicit UdpListenerRegistry(std::size_t capacity) : capacity_(capacity) {
-            crypto::random_bytes(hash_key_);
+            init_hash_key();
         }
         ~UdpListenerRegistry() { crypto::cleanse(hash_key_); }
         UdpListenerRegistry(UdpListenerRegistry const&) = delete;

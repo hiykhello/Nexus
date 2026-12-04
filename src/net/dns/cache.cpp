@@ -12,9 +12,6 @@ namespace dns {
         auto same(CacheKey const& a, CacheKey const& b) -> bool {
             return a.view==b.view && a.type==b.type && a.name==b.name;
         }
-        auto key_hash(CacheKey const& key) noexcept -> std::size_t {
-            return detail::SnapshotKeyHash{}(key);
-        }
         auto valid_answer(AddressAnswer const& answer, std::uint16_t type) -> bool {
             if (answer.addresses.empty() || answer.addresses.size()>128 || answer.chain.size()>16 ||
                 answer.canonical_name.size()>254 || !answer.ttl) return false;

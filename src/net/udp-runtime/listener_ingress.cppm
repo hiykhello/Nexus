@@ -140,8 +140,20 @@ export namespace shadowsocks::detail {
                 }
             }
         }
+        auto init_replay_key() noexcept -> void {
+            if (!crypto::random_bytes(replay_hash_key_)) {
+                auto mix64 = [](std::uint64_t x) noexcept {
+                    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+                    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+                    return x ^ (x >> 31);
+                };
+                auto t = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                std::uint64_t k[2]{mix64(t ^ reinterpret_cast<std::uintptr_t>(this)), mix64(t ^ 0x9e3779b97f4a7c15ull)};
+                std::memcpy(replay_hash_key_.data(), k, 16);
+            }
+        }
     public:
-        explicit UdpListenerIngress(std::size_t max_replay_keys = 0) : max_replay_keys_(max_replay_keys) { crypto::random_bytes(replay_hash_key_); }
+        explicit UdpListenerIngress(std::size_t max_replay_keys = 0) : max_replay_keys_(max_replay_keys) { init_replay_key(); }
         ~UdpListenerIngress() { crypto::cleanse(replay_hash_key_); }
         UdpListenerIngress(UdpListenerIngress const&) = delete;
         auto operator=(UdpListenerIngress const&) -> UdpListenerIngress& = delete;

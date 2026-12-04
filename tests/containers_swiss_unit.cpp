@@ -490,6 +490,7 @@ auto main() -> int {
     if (containers::fast_hash_bytes(z_probe) == 0) { ++g_failures; std::cerr << "FAIL fast_hash_bytes zero collapse\n"; }
     try { (void)containers::SwissSlotIndex::min_capacity_for(std::numeric_limits<std::size_t>::max()); ++g_failures; }
     catch (std::bad_array_new_length const&) {}
+    check(containers::SwissSlotIndex::min_capacity_for(14) == 16 && containers::SwissSlotIndex::min_capacity_for(containers::SwissSlotIndex::max_load(containers::SwissSlotIndex::kMaxCap)) == containers::SwissSlotIndex::kMaxCap, "SwissSlotIndex exact boundary");
     if (g_failures != 0) {
         std::cerr << "containers_swiss_unit: " << g_failures << " failure(s)\n";
         return 1;

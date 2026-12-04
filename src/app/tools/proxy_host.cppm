@@ -78,12 +78,20 @@ export namespace cli::run_detail {
     }
 
     inline auto reclaim_retired_generations(std::vector<std::unique_ptr<RetiredTcpGeneration>>& retired,
-        bool shared_driven, relay::TrafficBytes& reclaimed) -> bool {
+        bool shared_driven, std::vector<relay::TrafficBytes>& reclaimed, std::size_t active_count) -> bool {
+        auto const keep = std::max<std::size_t>(active_count, 1);
+        if (reclaimed.size() > keep) {
+            for (std::size_t i = keep; i < reclaimed.size(); ++i) reclaimed[keep - 1] += reclaimed[i];
+            reclaimed.resize(keep);
+        }
         std::erase_if(retired, [&](auto const& generation) {
             if (!generation->poll(shared_driven)) return false;
-            for (auto const& l : generation->listeners) {
+            for (std::size_t r = 0; r < generation->listeners.size(); ++r) {
+                auto const& l = generation->listeners[r];
                 if (!l.server) continue;
-                reclaimed += l.server->traffic_totals().bytes;
+                auto const dst = active_count > 0 ? std::min(r, active_count - 1) : 0;
+                if (reclaimed.size() <= dst) reclaimed.resize(dst + 1);
+                reclaimed[dst] += l.server->traffic_totals().bytes;
             }
             return true;
         });
@@ -110,11 +118,11 @@ export namespace cli::run_detail {
         std::shared_ptr<relay::Server> endpoint_server{};
         dns::TlsQueryMaintenance shared_dns_maint{};
         std::optional<config::TorServiceConfig> tor_service{};
-        relay::TrafficBytes reclaimed_bytes{};
+        std::vector<relay::TrafficBytes> reclaimed_bytes{};
         bool udp_drain_incomplete = false;
 
         [[nodiscard]] auto udp_undrained() const noexcept -> bool { return udp_drain_incomplete || (udp && !udp->drained()); }
-        [[nodiscard]] auto reclaimed_traffic() const noexcept -> relay::TrafficBytes { return reclaimed_bytes; }
+        [[nodiscard]] auto reclaimed_traffic() const noexcept -> std::span<relay::TrafficBytes const> { return reclaimed_bytes; }
 
         auto attach_memory_shed(std::shared_ptr<std::atomic_bool> flag) noexcept -> void {
             memory_shed = std::move(flag);
@@ -336,7 +344,7 @@ export namespace cli::run_detail {
         }
 
         auto poll_retired() -> bool {
-            return reclaim_retired_generations(retired, shared_io != nullptr, reclaimed_bytes);
+            return reclaim_retired_generations(retired, shared_io != nullptr, reclaimed_bytes, listeners.size());
         }
 
         auto poll_drain() -> bool {

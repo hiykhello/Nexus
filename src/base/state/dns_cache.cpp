@@ -33,6 +33,12 @@ namespace state {
             return (value & (std::numeric_limits<std::uint64_t>::max()>>1)) | 1;
         }
 
+        auto owned(std::string_view name) -> bool {
+            return dns_shard_fingerprint(name).has_value() ||
+                (name.size()==70 && name.starts_with('.') && name.ends_with(".next") &&
+                 name.substr(1,64).find_first_not_of("0123456789abcdef")==name.npos);
+        }
+
         auto read_epoch(InstanceLock const& directory) -> std::expected<std::uint64_t,StateError> {
             auto marker=load_snapshot(directory,epoch_file);
             bool reset=!marker && (discardable(marker.error().stage) ||
@@ -51,13 +57,15 @@ namespace state {
             if (!fresh) return std::unexpected(fresh.error());
             auto saved=commit_snapshot(directory,epoch_file,*fresh,*fresh,{});
             if (!saved) return std::unexpected(saved.error());
+            if (saved->error) return std::unexpected(*saved->error);
+            auto entries=directory_entries(directory.directory(),owned);
+            if (!entries) return std::unexpected(entries.error());
+            for (auto const& item:*entries)
+                if (auto rm=unlink_dir_file(directory.directory(),item.name,Stage::remove_blob); !rm)
+                    return std::unexpected(rm.error());
+            if (auto synced=sync_handle(directory.directory(),Stage::sync_directory); !synced)
+                return std::unexpected(synced.error());
             return *fresh;
-        }
-
-        auto owned(std::string_view name) -> bool {
-            return dns_shard_fingerprint(name).has_value() ||
-                (name.size()==70 && name.starts_with('.') && name.ends_with(".next") &&
-                 name.substr(1,64).find_first_not_of("0123456789abcdef")==name.npos);
         }
     }
 
@@ -114,6 +122,10 @@ namespace state {
             if (!discardable(prior.error().stage)) return std::unexpected(prior.error());
             auto deleted=unlink_dir_file(lock->directory(),spec.name,Stage::remove_blob);
             if (!deleted) return deleted;
+        } else if (*prior && (**prior).header.clear_epoch!=*current) {
+            auto deleted=unlink_dir_file(lock->directory(),spec.name,Stage::remove_blob);
+            if (!deleted) return deleted;
+            prior->reset();
         }
         auto entries=directory_entries(lock->directory(),owned);
         if (!entries) return std::unexpected(entries.error());
