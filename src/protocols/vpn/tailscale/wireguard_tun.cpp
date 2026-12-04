@@ -148,7 +148,7 @@ namespace tailscale::wireguard_tun {
         auto in_advertised_route(packet_filter::Address const& address) const noexcept -> bool { return longest_cidr_match(advertise_routes_owned_, address).has_value(); }
         auto has_more_specific_peer_route(packet_filter::Address const& address, std::uint8_t min_bits) const noexcept -> bool {
             packet::TunCidr host{address.family, address.bytes, static_cast<std::uint8_t>(wireguard_routes::detail::ip_bytes(address.family) * 8u)};
-            for (auto const& peer : peers_) for (auto const& r : peer.config.settings.allowed_ips) if (r.family == address.family && r.prefix > min_bits && packet::tun_cidr_covers({r.family, r.address, r.prefix}, host)) return true;
+            for (auto const& peer : peers_) for (auto const& r : peer.config.settings.allowed_ips) if (r.family == address.family && r.bits > min_bits && packet::tun_cidr_covers({r.family, r.address, r.bits}, host)) return true;
             return false;
         }
         auto permits(Flow const& flow, bool inbound, Clock::time_point now) const noexcept -> bool {
