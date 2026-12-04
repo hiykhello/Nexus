@@ -1,4 +1,10 @@
 module;
+#if defined(_MSC_VER)
+#include <BaseTsd.h>
+#ifndef ssize_t
+using ssize_t = SSIZE_T;
+#endif
+#endif
 #include <nghttp2/nghttp2.h>
 
 export module nghttp2;

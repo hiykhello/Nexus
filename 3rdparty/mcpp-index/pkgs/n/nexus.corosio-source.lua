@@ -2,7 +2,11 @@
 package = {
   spec = "1", namespace = "nexus", name = "corosio-source", licenses = { "BSL-1.0" },
   description = "Pinned upstream source for Nexus", repo = "https://github.com/cppalliance/corosio", type = "package",
-  xpm = { linux = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } } },
+  xpm = {
+    linux = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
+    macosx = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
+    windows = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
+  },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*/src/corosio" },
     private_include_dirs = { "*/src/corosio" },
@@ -37,7 +41,9 @@ package = {
       "*/src/corosio/src/win_stream_handle.cpp",
     },
     defines = { "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK" },
-    cxxflags = { "-DBOOST_COROSIO_SOURCE", "-fno-modules" }, ldflags = { "-lpthread" },
+    cxxflags = { "-DBOOST_COROSIO_SOURCE", "-fno-modules" },
+    linux = { ldflags = { "-lpthread" } },
+    windows = { cxxflags = { "-D_WIN32_WINNT=0x0A00", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX" }, ldflags = { "-lws2_32", "-lcrypt32" } },
     features = { ["uring"] = { defines = { "BOOST_COROSIO_HAVE_LIBURING=1" }, requires = { "nexus-system-liburing" } } },
     targets = { ["corosio"] = { kind = "lib" } }, deps = {},
   },

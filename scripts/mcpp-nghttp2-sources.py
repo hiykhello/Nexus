@@ -68,6 +68,12 @@ def descriptor(archive: Path) -> str:
     defines = "\n".join([
         "#define NOTHREADS 1",
         "#if defined(_WIN32)",
+        "#if defined(_MSC_VER)",
+        "#include <BaseTsd.h>",
+        "#ifndef ssize_t",
+        "#define ssize_t SSIZE_T",
+        "#endif",
+        "#endif",
         "#define NGHTTP2_NORETURN __declspec(noreturn)",
         "#define HAVE_WINDOWS_H 1",
         "#define HAVE_GETTICKCOUNT64 1",
@@ -103,10 +109,20 @@ package = {{
   description = "Pinned nghttp2 HTTP/2 core", licenses = {{ "MIT" }},
   repo = "https://github.com/nghttp2/nghttp2", type = "package",
   archs = {{ "x86_64", "arm64", "aarch64" }},
-  xpm = {{ linux = {{ ["{VERSION}"] = {{
-    url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
-    sha256 = "{SHA256}",
-  }} }} }},
+  xpm = {{
+    linux = {{ ["{VERSION}"] = {{
+      url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
+      sha256 = "{SHA256}",
+    }} }},
+    macosx = {{ ["{VERSION}"] = {{
+      url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
+      sha256 = "{SHA256}",
+    }} }},
+    windows = {{ ["{VERSION}"] = {{
+      url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
+      sha256 = "{SHA256}",
+    }} }},
+  }},
   mcpp = {{ language = "c++23", c_standard = "gnu23", import_std = false,
     generated_files = {{ ["mcpp_generated/config.h"] = [==[
 #ifndef NEXUS_NGHTTP2_MCPP_CONFIG_H
@@ -117,7 +133,7 @@ package = {{
     include_dirs = {{ "mcpp_generated", "*/lib/includes" }},
     private_include_dirs = {{ "mcpp_generated" }},
     defines = {{ "HAVE_CONFIG_H", "BUILDING_NGHTTP2", "NGHTTP2_STATICLIB" }},
-    ldflags = {{ "-lpthread" }},
+    linux = {{ ldflags = {{ "-lpthread" }} }},
     sources = {{
 {entries}
     }},

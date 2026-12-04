@@ -23,8 +23,14 @@ defines = [
     "BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
     "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK",
 ]
-ldflags = ["-lpthread"]
 sources = []
+
+[target.'cfg(os = "linux")'.build]
+ldflags = ["-lpthread"]
+
+[target.'cfg(os = "windows")'.build]
+defines = ["_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX"]
+ldflags = ["-lws2_32", "-lcrypt32"]
 
 [targets.capy-corosio]
 kind = "lib"

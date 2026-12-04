@@ -55,12 +55,12 @@ internal enum NexusDatabaseVaultLock {
         defer { _ = Darwin.close(fd) }
         _ = Darwin.fchmod(fd, mode_t(0o600))
         while true {
-            if Darwin.flock(fd, LOCK_EX) == 0 { break }
+            if flock(fd, LOCK_EX) == 0 { break }
             if errno == EINTR { continue }
             throw NexusDatabaseError.sqlite(code: errno, message: "failed to acquire database vault flock")
         }
         defer {
-            while Darwin.flock(fd, LOCK_UN) != 0 && errno == EINTR {}
+            while flock(fd, LOCK_UN) != 0 && errno == EINTR {}
         }
         return try body()
         #elseif canImport(Glibc)
@@ -75,12 +75,12 @@ internal enum NexusDatabaseVaultLock {
         defer { _ = Glibc.close(fd) }
         _ = Glibc.fchmod(fd, mode_t(0o600))
         while true {
-            if Glibc.flock(fd, LOCK_EX) == 0 { break }
+            if flock(fd, LOCK_EX) == 0 { break }
             if errno == EINTR { continue }
             throw NexusDatabaseError.sqlite(code: errno, message: "failed to acquire database vault flock")
         }
         defer {
-            while Glibc.flock(fd, LOCK_UN) != 0 && errno == EINTR {}
+            while flock(fd, LOCK_UN) != 0 && errno == EINTR {}
         }
         return try body()
         #else

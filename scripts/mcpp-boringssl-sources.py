@@ -55,16 +55,31 @@ package = {{
   description = "Pinned BoringSSL non-FIPS libcrypto sources", licenses = {{ "Apache-2.0" }},
   repo = "https://boringssl.googlesource.com/boringssl/", type = "package",
   archs = {{ "x86_64", "arm64", "aarch64" }},
-  xpm = {{ linux = {{ ["{VERSION}"] = {{
-    url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
-    sha256 = "{SHA256}",
-  }} }} }},
+  xpm = {{
+    linux = {{ ["{VERSION}"] = {{
+      url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
+      sha256 = "{SHA256}",
+    }} }},
+    macosx = {{ ["{VERSION}"] = {{
+      url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
+      sha256 = "{SHA256}",
+    }} }},
+    windows = {{ ["{VERSION}"] = {{
+      url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
+      sha256 = "{SHA256}",
+    }} }},
+  }},
   mcpp = {{ language = "c++23", import_std = false,
     include_dirs = {{ "*/include", "*/crypto/x509" }},
     private_include_dirs = {{ "*/crypto/x509" }},
     defines = {{ "BORINGSSL_IMPLEMENTATION" }},
     cxxflags = {{ "-fno-modules", "-fno-exceptions", "-fno-rtti" }},
-    ldflags = {{ "-lpthread" }},
+    linux = {{ ldflags = {{ "-lpthread" }} }},
+    windows = {{
+      cxxflags = {{ "-DOPENSSL_NO_ASM", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-D_CRT_SECURE_NO_WARNINGS" }},
+      cflags = {{ "-DOPENSSL_NO_ASM" }},
+      ldflags = {{ "-lws2_32", "-lbcrypt" }},
+    }},
     sources = {{
 {entries}
     }},

@@ -158,9 +158,14 @@ nexus.argon2-source = { version = "=20190702-nexus.2", embed = true }
 [feature-deps.tls]
 crypto = { path = "base/crypto", features = ["ecdh", "hpke"] }
 
-[feature-deps.tls-certificate-compression]
+[target.'cfg(not(os = "windows"))'.feature-deps.tls-certificate-compression]
 zlib-system = { path = "../3rdparty/mcpp-zlib" }
 tls-cert-compression-system = { path = "../3rdparty/mcpp-cert-compression" }
+
+[target.'cfg(os = "windows")'.feature-deps.tls-certificate-compression]
+compat.zlib = "=1.3.2"
+compat.brotli = "=1.2.1"
+compat.zstd = "=1.5.7"
 
 [target.'cfg(os = "linux")'.feature-deps.wireguard-tun]
 tun = { path = "net/tun" }
@@ -206,7 +211,6 @@ nexus.blake3-source = { version = "=1.8.9", embed = true }
 
 [build]
 c_standard = "gnu23"
-ldflags = ["-lpthread"]
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
 sources = [
@@ -247,6 +251,7 @@ sources = [
 ]
 
 [target.'cfg(os = "windows")'.build]
+ldflags = ["-lws2_32", "-liphlpapi", "-ladvapi32", "-lcrypt32", "-lbcrypt", "-lpsapi"]
 sources = [
     "net/socket/udp_socket_windows.cpp", "net/socket/tcp_connect_windows.cpp",
     "!net/tls/certificate_trust_os_posix.cpp",
@@ -259,6 +264,7 @@ sources = [
 ]
 
 [target.'cfg(os = "linux")'.build]
+ldflags = ["-lpthread"]
 sources = [
     "!net/tls/ktls/ktls_stub.cpp",
 ]

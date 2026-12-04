@@ -5,16 +5,31 @@ package = {
   description = "Pinned BoringSSL non-FIPS libcrypto sources", licenses = { "Apache-2.0" },
   repo = "https://boringssl.googlesource.com/boringssl/", type = "package",
   archs = { "x86_64", "arm64", "aarch64" },
-  xpm = { linux = { ["0.1.4"] = {
-    url = "https://github.com/google/boringssl/archive/18d1ab4f10edab007a1d297deadef93d38e659b8.tar.gz",
-    sha256 = "59ff158768e5bbc188f1448644f3120a01a2319e6d5b4a6c81fb4372afdd5b48",
-  } } },
+  xpm = {
+    linux = { ["0.1.4"] = {
+      url = "https://github.com/google/boringssl/archive/18d1ab4f10edab007a1d297deadef93d38e659b8.tar.gz",
+      sha256 = "59ff158768e5bbc188f1448644f3120a01a2319e6d5b4a6c81fb4372afdd5b48",
+    } },
+    macosx = { ["0.1.4"] = {
+      url = "https://github.com/google/boringssl/archive/18d1ab4f10edab007a1d297deadef93d38e659b8.tar.gz",
+      sha256 = "59ff158768e5bbc188f1448644f3120a01a2319e6d5b4a6c81fb4372afdd5b48",
+    } },
+    windows = { ["0.1.4"] = {
+      url = "https://github.com/google/boringssl/archive/18d1ab4f10edab007a1d297deadef93d38e659b8.tar.gz",
+      sha256 = "59ff158768e5bbc188f1448644f3120a01a2319e6d5b4a6c81fb4372afdd5b48",
+    } },
+  },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*/crypto/x509" },
     private_include_dirs = { "*/crypto/x509" },
     defines = { "BORINGSSL_IMPLEMENTATION" },
     cxxflags = { "-fno-modules", "-fno-exceptions", "-fno-rtti" },
-    ldflags = { "-lpthread" },
+    linux = { ldflags = { "-lpthread" } },
+    windows = {
+      cxxflags = { "-DOPENSSL_NO_ASM", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN", "-D_CRT_SECURE_NO_WARNINGS" },
+      cflags = { "-DOPENSSL_NO_ASM" },
+      ldflags = { "-lws2_32", "-lbcrypt" },
+    },
     sources = {
       "*/crypto/fipsmodule/bcm.cc",
       "*/gen/bcm/aes-gcm-avx2-x86_64-apple.S",

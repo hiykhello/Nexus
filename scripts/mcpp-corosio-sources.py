@@ -39,7 +39,11 @@ def descriptor(archive: Path) -> str:
 package = {{
   spec = "1", namespace = "nexus", name = "corosio-source", licenses = {{ "BSL-1.0" }},
   description = "Pinned upstream source for Nexus", repo = "https://github.com/cppalliance/corosio", type = "package",
-  xpm = {{ linux = {{ ["{VERSION}"] = {{ url = "https://github.com/cppalliance/corosio/archive/{REVISION}.tar.gz", sha256 = "{SHA256}" }} }} }},
+  xpm = {{
+    linux = {{ ["{VERSION}"] = {{ url = "https://github.com/cppalliance/corosio/archive/{REVISION}.tar.gz", sha256 = "{SHA256}" }} }},
+    macosx = {{ ["{VERSION}"] = {{ url = "https://github.com/cppalliance/corosio/archive/{REVISION}.tar.gz", sha256 = "{SHA256}" }} }},
+    windows = {{ ["{VERSION}"] = {{ url = "https://github.com/cppalliance/corosio/archive/{REVISION}.tar.gz", sha256 = "{SHA256}" }} }},
+  }},
   mcpp = {{ language = "c++23", import_std = false,
     include_dirs = {{ "*/include", "*/src/corosio" }},
     private_include_dirs = {{ "*/src/corosio" }},
@@ -47,7 +51,9 @@ package = {{
 {entries}
     }},
     defines = {{ "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK" }},
-    cxxflags = {{ "-DBOOST_COROSIO_SOURCE", "-fno-modules" }}, ldflags = {{ "-lpthread" }},
+    cxxflags = {{ "-DBOOST_COROSIO_SOURCE", "-fno-modules" }},
+    linux = {{ ldflags = {{ "-lpthread" }} }},
+    windows = {{ cxxflags = {{ "-D_WIN32_WINNT=0x0A00", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX" }}, ldflags = {{ "-lws2_32", "-lcrypt32" }} }},
     features = {{ ["uring"] = {{ defines = {{ "BOOST_COROSIO_HAVE_LIBURING=1" }}, requires = {{ "nexus-system-liburing" }} }} }},
     targets = {{ ["corosio"] = {{ kind = "lib" }} }}, deps = {{}},
   }},

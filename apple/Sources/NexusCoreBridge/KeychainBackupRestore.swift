@@ -120,11 +120,12 @@ public extension WorkspaceSecretVault {
             if let local = existingOutboundsByID[candidate.id],
                Self.isVerifiedLocalProfileMatch(incoming: candidate, local: local) {
                 let localRefMap = verifiedLocalFieldRefs(for: local)
+                let candidateID = candidate.id
                 Self.visitCredentialFields(in: &candidate) { field, val in
                     guard !field.hasPrefix("extra.wg_peers."), val.isEmpty, let localRef = localRefMap[field] else { return }
                     val = localRef
                     preservedAnyForOutbound = true
-                    restoredRecordKeys.insert("outbound:\(candidate.id):\(field)")
+                    restoredRecordKeys.insert("outbound:\(candidateID):\(field)")
                 }
                 for peerIdx in candidate.node.extra.wgPeers.indices {
                     guard candidate.node.extra.wgPeers[peerIdx].presharedKey.isEmpty else { continue }

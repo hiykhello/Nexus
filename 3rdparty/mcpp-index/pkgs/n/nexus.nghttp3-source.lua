@@ -5,15 +5,32 @@ package = {
   description = "Pinned nghttp3 C core", licenses = { "MIT" },
   repo = "https://github.com/ngtcp2/nghttp3", type = "package",
   archs = { "x86_64", "arm64", "aarch64" },
-  xpm = { linux = { ["1.19.0-nexus.1"] = {
-    url = "https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz",
-    sha256 = "228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155",
-  } } },
+  xpm = {
+    linux = { ["1.19.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz",
+      sha256 = "228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155",
+    } },
+    macosx = { ["1.19.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz",
+      sha256 = "228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155",
+    } },
+    windows = { ["1.19.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/nghttp3/releases/download/v1.19.0/nghttp3-1.19.0.tar.xz",
+      sha256 = "228e17f5cc3d4de7bfced9912bd09de30e7f45741cc47503cf88d3fa9209e155",
+    } },
+  },
   mcpp = { language = "c++23", c_standard = "gnu11", import_std = false,
     generated_files = { ["mcpp_generated/config.h"] = [==[
 #ifndef NEXUS_NGHTTP3_MCPP_CONFIG_H
 #define NEXUS_NGHTTP3_MCPP_CONFIG_H
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#if defined(_MSC_VER)
+#include <BaseTsd.h>
+#ifndef ssize_t
+#define ssize_t SSIZE_T
+#endif
+#endif
+#else
 #define HAVE_ARPA_INET_H 1
 #define HAVE_UNISTD_H 1
 #endif

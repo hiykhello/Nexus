@@ -5,15 +5,32 @@ package = {
   description = "Pinned ngtcp2 C core", licenses = { "MIT" },
   repo = "https://github.com/ngtcp2/ngtcp2", type = "package",
   archs = { "x86_64", "arm64", "aarch64" },
-  xpm = { linux = { ["1.26.0-nexus.1"] = {
-    url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
-    sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
-  } } },
+  xpm = {
+    linux = { ["1.26.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
+      sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
+    } },
+    macosx = { ["1.26.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
+      sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
+    } },
+    windows = { ["1.26.0-nexus.1"] = {
+      url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
+      sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
+    } },
+  },
   mcpp = { language = "c++23", c_standard = "gnu11", import_std = false,
     generated_files = { ["mcpp_generated/config.h"] = [==[
 #ifndef NEXUS_NGTCP2_MCPP_CONFIG_H
 #define NEXUS_NGTCP2_MCPP_CONFIG_H
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#if defined(_MSC_VER)
+#include <BaseTsd.h>
+#ifndef ssize_t
+#define ssize_t SSIZE_T
+#endif
+#endif
+#else
 #define HAVE_ARPA_INET_H 1
 #define HAVE_NETINET_IN_H 1
 #define HAVE_NETINET_IP_H 1
@@ -85,5 +102,6 @@ package = {
       "*/lib/ngtcp2_fmt.c",
     },
     targets = { ["ngtcp2-source"] = { kind = "lib" } }, deps = {},
+    windows = { ldflags = { "-lws2_32" } },
   },
 }

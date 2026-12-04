@@ -271,6 +271,7 @@ sources = ["!src/app/tools/tun_device_runtime.cppm", "!src/app/tools/tun_network
 sources = ["!src/app/tools/tun_device_runtime_windows.cppm", "!src/app/tools/tun_device_runtime_other.cppm"]
 
 [target.'cfg(os = "windows")'.build]
+ldflags = ["-lws2_32", "-liphlpapi", "-ladvapi32", "-lcrypt32", "-lbcrypt", "-lpsapi"]
 sources = ["src/app/tools/control_windows.cpp", "src/app/tools/proxy_control_wake_windows.cpp", "!src/app/control_api/http_socket_posix.cpp", "!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_other.cppm", "!src/app/tools/tailscale_identity_posix.cpp", "!src/app/tools/tailscale_pkt_wait_posix.cpp", "!src/app/tools/tun_event_wait_posix.cpp", "!src/app/tools/rule_watch_client_posix.cpp", "!src/app/tools/svc_bridge_posix.cpp"]
 
 [target.'cfg(all(not(os = "linux"), not(os = "macos"), not(os = "ios"), not(os = "windows")))'.build]

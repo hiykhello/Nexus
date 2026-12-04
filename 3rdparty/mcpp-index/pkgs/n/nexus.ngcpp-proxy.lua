@@ -6,10 +6,20 @@ package = {
     spec = "1", namespace = "nexus", name = "ngcpp-proxy",
     description = "Nexus pinned ngcpp proxy", licenses = { "MIT" },
     repo = "https://github.com/ngcpp/proxy", type = "package",
-    xpm = { linux = { ["0.1.0"] = {
-        url = "https://github.com/ngcpp/proxy/archive/9d9749d63766cdd9affb5ea7953237e38ce5ab63.tar.gz",
-        sha256 = "21eecb3fef4d36055e030600c939465c4239516f8629051e7ea9ee68dd42dd3b",
-    } } },
+    xpm = {
+        linux = { ["0.1.0"] = {
+            url = "https://github.com/ngcpp/proxy/archive/9d9749d63766cdd9affb5ea7953237e38ce5ab63.tar.gz",
+            sha256 = "21eecb3fef4d36055e030600c939465c4239516f8629051e7ea9ee68dd42dd3b",
+        } },
+        macosx = { ["0.1.0"] = {
+            url = "https://github.com/ngcpp/proxy/archive/9d9749d63766cdd9affb5ea7953237e38ce5ab63.tar.gz",
+            sha256 = "21eecb3fef4d36055e030600c939465c4239516f8629051e7ea9ee68dd42dd3b",
+        } },
+        windows = { ["0.1.0"] = {
+            url = "https://github.com/ngcpp/proxy/archive/9d9749d63766cdd9affb5ea7953237e38ce5ab63.tar.gz",
+            sha256 = "21eecb3fef4d36055e030600c939465c4239516f8629051e7ea9ee68dd42dd3b",
+        } },
+    },
     mcpp = {
         language = "c++23", import_std = false,
         include_dirs = { "*/include" },

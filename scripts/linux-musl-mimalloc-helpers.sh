@@ -140,24 +140,10 @@ prepare_client_only_musl_pkg() {
         echo "error: failed to rewrite [dependencies].nexus in $src_pkg/mcpp.toml" >&2
         return 1
     }
-    awk '
-        BEGIN { skip = 0; removed = 0; skipped_lines = 0 }
-        /^\[package\."nexus\.argon2-source"\]$/ {
-            skip = 1
-            removed++
-            next
-        }
-        /^\[/ { skip = 0 }
-        skip {
-            if ($0 !~ /^[[:space:]]*$/) skipped_lines++
-            next
-        }
-        { print }
-        END {
-            if (removed != 1 || skipped_lines == 0) exit 44
-        }
-    ' "$src_pkg/mcpp.lock" > "$stage_pkg/mcpp.lock" || {
-        echo "error: failed to filter [package.\"nexus.argon2-source\"] from $src_pkg/mcpp.lock" >&2
+    # profile-client-only enables snell (which embeds nexus.argon2-source), so it resolves the same
+    # 12 pinned packages as the full Linux musl profile.
+    cp "$src_pkg/mcpp.lock" "$stage_pkg/mcpp.lock" || {
+        echo "error: failed to copy $src_pkg/mcpp.lock to $stage_pkg/mcpp.lock" >&2
         return 1
     }
 }
