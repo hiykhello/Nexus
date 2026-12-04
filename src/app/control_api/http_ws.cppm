@@ -442,11 +442,16 @@ export namespace control_api::http_detail {
         while (peer.out_offset < peer.out.size()) {
             std::size_t n = 0;
             auto st = send_nonblocking(peer.fd, std::span<char const>(peer.out.data() + peer.out_offset, peer.out.size() - peer.out_offset), n);
-            if (st == SocketIoStatus::ok) peer.out_offset += n; else return st != SocketIoStatus::closed;
+            if (st == SocketIoStatus::ok) peer.out_offset += n;
+            else if (st == SocketIoStatus::closed) return false; else break;
         }
-        if (peer.out_offset >= peer.out.size()) { peer.out.clear(); peer.out_offset = 0; if (peer.out.capacity() > 256u * 1024u) peer.out.shrink_to_fit(); }
-        else if (peer.out_offset >= 65536u && peer.out_offset * 2 >= peer.out.size()) { peer.out.erase(0, peer.out_offset); peer.out_offset = 0; }
-        return !peer.closing;
+        if (peer.out_offset >= peer.out.size()) {
+            peer.out.clear(); peer.out_offset = 0;
+            if (peer.out.capacity() > 256u * 1024u) peer.out.shrink_to_fit();
+            return !peer.closing;
+        }
+        if (peer.out_offset >= 65536u && peer.out_offset >= peer.out.size() - peer.out_offset) { peer.out.erase(0, peer.out_offset); peer.out_offset = 0; }
+        return true;
     }
 
     inline auto poll_ws_peers(std::vector<WsPeer>& peers, std::span<std::uint8_t const> expected_token,

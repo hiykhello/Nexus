@@ -20,7 +20,6 @@ namespace control_api {
     namespace {
         constexpr std::size_t kMaxPeers = 128;
         constexpr std::size_t kMaxRequestBytes = 64 * 1024;
-        constexpr std::size_t kMaxWriteBytes = std::max<std::size_t>(kMaxDashboardFileBytes + 8192, 32u * 1024u * 1024u);
         constexpr std::size_t kMaxTotalOutBytes = 256ull * 1024u * 1024u;
         constexpr auto kPeerTimeout = std::chrono::seconds(2);
     }
@@ -142,16 +141,19 @@ namespace control_api {
             if (method == "GET" && path == "/v1/dns/query")
                 return with_cors(handle_direct_dns_query(query, command));
             if (method == "GET" && path == "/v1/connections") {
-                auto parse_u = [](std::optional<std::string_view> s, auto& out, bool nz = false) -> bool {
-                    if (!s) return true;
+                auto parse_u = [&](std::string_view key, auto& out, bool nz = false) -> int {
+                    auto raw = find_query_param_raw(query, key);
+                    if (!raw) return 0;
+                    auto s = url_decode_once(*raw);
+                    if (!s || s->empty()) return -1;
                     auto [e, ec] = std::from_chars(s->data(), s->data() + s->size(), out);
-                    return !s->empty() && ec == std::errc{} && e == s->data() + s->size() && (!nz || out > 0);
+                    return (ec == std::errc{} && e == s->data() + s->size() && (!nz || out > 0)) ? 1 : -1;
                 };
-                std::optional<std::uint64_t> cursor;
-                std::optional<std::size_t> limit;
-                std::uint64_t cv = 0; std::size_t lv = 0;
-                if (auto s = parse_query_param(query, "cursor")) { if (!parse_u(s, cv)) return with_cors(json_error(400, "Bad Request", "invalid-query", "malformed cursor")); cursor = cv; }
-                if (auto s = parse_query_param(query, "limit")) { if (!parse_u(s, lv, true)) return with_cors(json_error(400, "Bad Request", "invalid-query", "malformed limit")); limit = lv; }
+                std::optional<std::uint64_t> cursor; std::optional<std::size_t> limit; std::uint64_t cv = 0; std::size_t lv = 0;
+                int rc = parse_u("cursor", cv), rl = parse_u("limit", lv, true);
+                if (rc < 0 || rl < 0) return with_cors(json_error(400, "Bad Request", "invalid-query", rc < 0 ? "malformed cursor" : "malformed limit"));
+                if (rc > 0) cursor = cv;
+                if (rl > 0) limit = lv;
                 return with_cors(build_http_response(200, "OK", "application/json", render_connections_json(fetch(SnapshotFields::connections), cursor, limit, max_page)));
             }
             if (method == "GET" && path.starts_with("/v1/connections/")) {
@@ -438,7 +440,7 @@ namespace control_api {
                                     } else start_deferred_dns_query(*it, req.query, now, command);
                                 } else {
                                     it->out = impl.handle_request(raw_req, snapshot, command);
-                                    if (auto cap = impl.max_peer_out == 0 ? std::numeric_limits<std::size_t>::max() : std::max(kMaxWriteBytes, impl.max_peer_out); it->out.size() > cap)
+                                    if (impl.max_peer_out > 0 && it->out.size() > impl.max_peer_out)
                                         it->out = json_error(500, "Internal Server Error", "reply-too-large", "reply cap");
                                     it->writing = true;
                                 }

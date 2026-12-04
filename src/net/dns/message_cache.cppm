@@ -80,6 +80,24 @@ export namespace dns {
         std::size_t max_pending_ = default_max_pending;
         std::chrono::seconds stale_window_;
         std::stop_source refresh_stop_;
+        std::array<std::uint64_t, 2> hash_key_{};
+
+        static auto init_hash_key(void const* self) noexcept -> std::array<std::uint64_t, 2> {
+            auto mix64 = [](std::uint64_t x) noexcept {
+                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+                x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+                return x ^ (x >> 31);
+            };
+            auto t = static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());
+            std::array<std::uint64_t, 2> k{mix64(t ^ reinterpret_cast<std::uintptr_t>(self)),
+                                           mix64(t ^ 0x9e3779b97f4a7c15ull)};
+            try {
+                std::random_device rd;
+                k[0] ^= (static_cast<std::uint64_t>(rd()) << 32) | rd();
+                k[1] ^= (static_cast<std::uint64_t>(rd()) << 32) | rd();
+            } catch (...) {}
+            return k;
+        }
 
         auto stale_until(Entry const& entry) const noexcept -> Clock::time_point {
             return entry.expires+stale_window_;
@@ -87,15 +105,34 @@ export namespace dns {
         static auto same(Key const& a,Key const& b) noexcept -> bool {
             return a.view.matches(b.view) && a.query==b.query;
         }
-        static auto hash_key(Key const& k) noexcept -> std::size_t {
-            auto h=containers::mul_mix64(
-                containers::fast_hash_u64(k.view.upstream),containers::fast_hash_u64(k.view.policy_view));
-            h=containers::mul_mix64(h,containers::fast_hash_u64((static_cast<std::uint64_t>(k.view.scope)<<32) |
-                (static_cast<std::uint64_t>(k.view.port)<<3) | (static_cast<std::uint64_t>(k.view.ipv6)<<2) |
-                (static_cast<std::uint64_t>(k.view.tcp)<<1) | static_cast<std::uint64_t>(k.view.local)));
-            h=containers::mul_mix64(h,containers::fast_hash_bytes(std::span<std::uint8_t const>(k.view.address)));
-            return static_cast<std::size_t>(containers::mul_mix64(
-                h,containers::fast_hash_bytes(std::span<std::uint8_t const>(k.query))));
+        auto hash_key(Key const& k) const noexcept -> std::size_t {
+            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
+                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
+            };
+            auto v0 = hash_key_[0] ^ 0x736f6d6570736575ull, v1 = hash_key_[1] ^ 0x646f72616e646f6dull;
+            auto v2 = hash_key_[0] ^ 0x6c7967656e657261ull, v3 = hash_key_[1] ^ 0x7465646279746573ull;
+            auto round = [&] noexcept {
+                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+            };
+            auto mix = [&](std::uint64_t m) noexcept { v3 ^= m; round(); round(); v0 ^= m; };
+            mix(static_cast<std::uint64_t>(k.view.upstream));
+            mix(k.view.policy_view);
+            mix((static_cast<std::uint64_t>(k.view.scope) << 32) | (static_cast<std::uint64_t>(k.view.port) << 3) |
+                (static_cast<std::uint64_t>(k.view.ipv6) << 2) | (static_cast<std::uint64_t>(k.view.tcp) << 1) |
+                static_cast<std::uint64_t>(k.view.local));
+            mix(load64(k.view.address.data()));
+            mix(load64(k.view.address.data() + 8));
+            std::size_t off = 0;
+            for (; off + 8 <= k.query.size(); off += 8) mix(load64(k.query.data() + off));
+            std::uint64_t tail = static_cast<std::uint64_t>(k.query.size() & 0xffu) << 56;
+            for (std::size_t rem = k.query.size() - off, i = 0; i < rem; ++i)
+                tail |= static_cast<std::uint64_t>(k.query[off + i]) << (i * 8);
+            mix(tail);
+            v2 ^= 0xff; round(); round(); round(); round();
+            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
         }
         static auto size(Entry const& entry) noexcept -> std::size_t {
             auto const& r=entry.response;
@@ -130,7 +167,8 @@ export namespace dns {
               byte_capacity_(std::max<std::size_t>(byte_capacity, 4096)),
               max_pending_(std::clamp<std::size_t>(max_pending, 1, max_pending_limit)),
               stale_window_(std::clamp(stale_window, std::chrono::seconds::zero(), std::chrono::seconds(3600))),
-              refresh_stop_(stale_window_.count() > 0 ? std::stop_source{} : std::stop_source{std::nostopstate}) {}
+              refresh_stop_(stale_window_.count() > 0 ? std::stop_source{} : std::stop_source{std::nostopstate}),
+              hash_key_(init_hash_key(this)) {}
         [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }
         [[nodiscard]] auto byte_capacity() const noexcept -> std::size_t { return byte_capacity_; }
         [[nodiscard]] auto max_pending() const noexcept -> std::size_t { return max_pending_; }

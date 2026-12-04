@@ -28,7 +28,12 @@ export namespace relay {
             auto memberships=cache_capacity ? std::clamp<std::size_t>(cache_capacity,groups,dns_shared::GroupSnapshot::entries_max)
                 : std::min<std::size_t>(std::max<std::size_t>(groups*1024,16384),dns_shared::GroupSnapshot::entries_max);
             auto fixed_est=(readers+2)*(64+64+groups*sizeof(void*));
-            auto budget=std::max<std::size_t>(128ull*1024*1024,fixed_est*2);
+            auto scaled=memberships > (std::numeric_limits<std::size_t>::max()/1024u)
+                ? std::numeric_limits<std::size_t>::max() : memberships*1024u;
+            auto budget=cache_max_bytes_
+                ? (*cache_max_bytes_==0 ? std::numeric_limits<std::size_t>::max()
+                    : std::max<std::size_t>(*cache_max_bytes_, fixed_est*2))
+                : std::max({std::size_t{128}*1024*1024, fixed_est*2, scaled});
             cache_=std::make_unique<dns_shared::GroupSnapshot>(capacities,
                 dns_shared::GroupSnapshot::SharedCapacity{memberships},readers,std::uint64_t{optimistic_seconds}*1000,budget,1000);
         }

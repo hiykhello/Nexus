@@ -242,9 +242,8 @@ export namespace relay::udp_runtime {
                     built_active = true;
                 } else active_ptrs.clear();
                 for (auto const& a : g.dynamic_active)
-                    if (a.group->endpoints[0] == base.listen) active_ptrs.insert(a.entry.get());
+                    if (std::ranges::contains(a.group->endpoints, base.listen)) active_ptrs.insert(a.entry.get());
                 auto snap = base.users->snapshot();
-                auto const* principals = base.traffic ? base.traffic->principal_policy() : nullptr;
                 bool complete = true;
                 for (auto const& entry : *snap) {
                     if (entry->key_len != base.key_len || !entry->admits() || active_ptrs.contains(entry.get())) continue;
@@ -259,15 +258,19 @@ export namespace relay::udp_runtime {
                         if (!created) { complete = false; continue; }
                         st = *created;
                     }
-                    if (st->attached()) { complete = false; continue; }
+                    if (st->attached()) {
+                        if (std::ranges::any_of(g.retired_dynamic, [st](auto const& r) { return r.second->state == st; })) complete = false;
+                        continue;
+                    }
                     auto grp = std::make_unique<Group>();
                     grp->state = st;
-                    grp->endpoints.push_back(base.listen);
-                    grp->policies.push_back(base.policy);
-                    grp->traffic_listeners.push_back(base.traffic);
-                    grp->identities.push_back(shadowsocks::detail::UdpIdentityRoute{
-                        base.secret, entry->identity_hash, entry->username,
-                        principals ? principals->find(entry->username) : nullptr, entry, false});
+                    for (auto const& b : g.dynamic_bases) {
+                        if (b.users != base.users || b.key_len != entry->key_len) continue;
+                        auto const* bp = b.traffic ? b.traffic->principal_policy() : nullptr;
+                        grp->endpoints.push_back(b.listen); grp->policies.push_back(b.policy); grp->traffic_listeners.push_back(b.traffic);
+                        grp->identities.push_back(shadowsocks::detail::UdpIdentityRoute{b.secret, entry->identity_hash,
+                            entry->username, bp ? bp->find(entry->username) : nullptr, entry, false});
+                    }
                     auto unused = udp_io::endpoint(udp_io::ipv4_address::loopback(), 0);
                     auto lst = std::make_unique<Listener>(context_, *st, unused, 64, std::chrono::milliseconds(5),
                         g.started_dns_config->options, g.started_dns_config->routing, &g.setup.cache(), g.setup.reader(),
@@ -455,7 +458,7 @@ export namespace relay::udp_runtime {
         [[nodiscard]] auto stop(std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 400) noexcept -> bool {
             if (!gen_) return true;
             auto& g = *gen_;
-            g.started_dns_config.reset();
+            g.started_dns_config.reset(); g.dynamic_revisions.clear();
             for (auto& listener:g.listeners) listener->stop();
             for (auto& item:g.dynamic_active) item.listener->stop();
             for (auto& item:g.retired_dynamic) item.first->stop();

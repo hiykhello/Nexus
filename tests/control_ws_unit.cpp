@@ -464,17 +464,19 @@ namespace {
 #if defined(__linux__) && defined(SOCK_NONBLOCK)
         int sv[2]{-1, -1};
         if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0) {
-            int small_buf = 16384;
+            int small_buf = 4096;
             (void)::setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof(small_buf));
             WsPeer p{}; p.fd = decltype(p.fd){static_cast<std::uintptr_t>(sv[0])};
-            for (int i = 0; i < 6; ++i) require(append_ws_frame(p, chunk), "queue WS write batch");
+            for (int i = 0; i < 12; ++i) require(append_ws_frame(p, chunk), "queue WS write batch");
+            std::size_t const initial_sz = p.out.size();
             (void)flush_ws_peer_writes(p);
-            char drain[8192];
-            for (int r = 0; r < 64 && !p.out.empty(); ++r) {
+            char drain[8192]; bool compacted = false;
+            for (int r = 0; r < 256 && !p.out.empty(); ++r) {
                 while (::recv(sv[1], drain, sizeof(drain), 0) > 0) {}
                 (void)flush_ws_peer_writes(p);
+                if (!p.out.empty() && p.out_offset == 0 && p.out.size() < initial_sz) compacted = true;
             }
-            require(p.out.empty() && p.out_offset == 0, "WS partial-write compaction drains cleanly");
+            require(compacted && p.out.empty() && p.out_offset == 0, "WS partial-write compaction drains cleanly");
             ::close(sv[1]);
         }
 #endif

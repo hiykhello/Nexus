@@ -484,6 +484,12 @@ auto main() -> int {
     test_flat_hash_map_collisions_churn_and_transparent();
     test_swiss_slot_index_and_flat_id_map();
     test_clock_lru_and_slab();
+    std::array<std::uint8_t, 16> z_probe{};
+    constexpr std::uint64_t kS1 = 0xe7037ed1a0b428dbull;
+    std::memcpy(z_probe.data(), &kS1, 8);
+    if (containers::fast_hash_bytes(z_probe) == 0) { ++g_failures; std::cerr << "FAIL fast_hash_bytes zero collapse\n"; }
+    try { (void)containers::SwissSlotIndex::min_capacity_for(std::numeric_limits<std::size_t>::max()); ++g_failures; }
+    catch (std::bad_array_new_length const&) {}
     if (g_failures != 0) {
         std::cerr << "containers_swiss_unit: " << g_failures << " failure(s)\n";
         return 1;

@@ -195,22 +195,24 @@ namespace dns {
                 entry.reusable=std::max(entry.reusable,until);
                 return FakeIpLease{*address,entry.generation,this};
             }
+            if (generation_exhausted_) return std::unexpected(FakeIpError::exhausted);
+            auto generation=next_gen();
             std::string owned(*canonical);
             ensure_index_capacity(active_count_+1);
             std::uint32_t slot=0;
             if (free_head_!=empty_slot) {
                 slot=free_head_;
                 free_head_=entries_[slot].next_free;
-                entries_[slot]=Entry{std::move(owned),view,1,until,0,offset,empty_slot};
+                entries_[slot]=Entry{std::move(owned),view,generation,until,0,offset,empty_slot};
             } else {
                 grow_entries();
                 slot=static_cast<std::uint32_t>(entries_.size());
-                entries_.push_back(Entry{std::move(owned),view,1,until,0,offset,empty_slot});
+                entries_.push_back(Entry{std::move(owned),view,generation,until,0,offset,empty_slot});
             }
             domain_insert(slot);
             offset_insert(slot);
             ++active_count_;
-            return FakeIpLease{*address,1,this};
+            return FakeIpLease{*address,generation,this};
         }
         if (auto found=domain_find(view,*canonical)) {
             auto& e=entries_[*found];

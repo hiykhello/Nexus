@@ -217,6 +217,19 @@ namespace {
             check(l.has_value(), "10k sparse insert");
         }
         check(pool.lookup(base + 9999, t).has_value(), "10k sparse reverse lookup");
+        auto dur_exp = dns::FakeIpPool::create(0xc6120400u, 0xc6120403u, 1s, 0s);
+        check(dur_exp.has_value(), "create durable pool");
+        std::uint32_t fixed_ip = 0xc6120401u;
+        (*dur_exp)->attach(&fixed_ip, [](void* ctx, std::string_view, std::uint64_t) -> std::optional<std::uint32_t> {
+            return *static_cast<std::uint32_t*>(ctx);
+        });
+        auto d1 = (*dur_exp)->publish("dur.test", 1, t);
+        check(d1.has_value() && (*dur_exp)->flush_unpinned() == 1, "durable publish and flush");
+        auto d2 = (*dur_exp)->publish("dur.test", 1, t);
+        check(d2 && d2->generation > d1->generation, "durable post-flush generation increments");
+        auto pin_d2 = (*dur_exp)->pin(*d2, t);
+        auto unpin_d1 = (*dur_exp)->unpin(*d1, t);
+        check(pin_d2.has_value() && !unpin_d1 && unpin_d1.error() == dns::FakeIpError::stale, "stale durable lease rejected");
     }
 }
 

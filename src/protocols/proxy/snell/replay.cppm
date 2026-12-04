@@ -1,6 +1,6 @@
 export module snell.replay;
 import std;
-import containers.swiss_group;
+import crypto;
 export namespace snell {
     // Lazy hash+min-heap replay cache per credential epoch. Capacity == 0 grows
     // dynamically with 0 upfront allocation; Capacity > 0 bounds active salts
@@ -11,9 +11,24 @@ export namespace snell {
         static constexpr Index none=std::numeric_limits<Index>::max();
         struct Entry {std::array<std::uint8_t,16> salt{};Clock::time_point expires{};Index next=none,previous=none,bucket=none;};
         std::vector<Entry> entries_;std::vector<Index> heads_;std::vector<Index> heap_;
-        Index free_=none;std::size_t max_cap_ = Capacity > 0 ? Capacity : 262144;std::mutex lock_;
-        static auto hash(std::span<std::uint8_t const,16> salt,std::size_t mask) noexcept ->std::size_t {
-            return static_cast<std::size_t>(containers::fast_hash_bytes(salt))&mask;
+        Index free_=none;std::size_t max_cap_ = Capacity > 0 ? Capacity : 262144;std::array<std::uint8_t,16> hash_key_{};std::mutex lock_;
+        auto hash(std::span<std::uint8_t const,16> salt,std::size_t mask) const noexcept ->std::size_t {
+            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
+                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
+            };
+            auto k0 = load64(hash_key_.data()), k1 = load64(hash_key_.data() + 8);
+            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+            auto round = [&] noexcept {
+                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+            };
+            auto mix = [&](std::uint64_t m) noexcept { v3 ^= m; round(); round(); v0 ^= m; };
+            mix(load64(salt.data())); mix(load64(salt.data() + 8)); mix(std::uint64_t{16} << 56);
+            v2 ^= 0xff; round(); round(); round(); round();
+            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3) & mask;
         }
         auto less(Index a,Index b) const noexcept ->bool {return entries_[a].expires<entries_[b].expires;}
         auto push(Index index) noexcept ->void {
@@ -37,10 +52,13 @@ export namespace snell {
         static constexpr std::size_t kDefaultDynamicCap = 262144;
         static constexpr std::size_t kUnlimitedDynamicCap = std::numeric_limits<Index>::max() / 2;
         enum class Result { accepted,replay,full,invalid_lifetime };
-        ReplayCache() noexcept = default;
-        explicit ReplayCache(std::size_t dynamic_cap) noexcept
+        ReplayCache() { crypto::random_bytes(hash_key_); }
+        explicit ReplayCache(std::size_t dynamic_cap)
             : max_cap_(Capacity > 0 ? Capacity
-                : (dynamic_cap == 0 ? kUnlimitedDynamicCap : std::clamp<std::size_t>(dynamic_cap, 16, kUnlimitedDynamicCap))) {}
+                : (dynamic_cap == 0 ? kUnlimitedDynamicCap : std::clamp<std::size_t>(dynamic_cap, 16, kUnlimitedDynamicCap))) {
+            crypto::random_bytes(hash_key_);
+        }
+        ~ReplayCache() { crypto::cleanse(hash_key_); }
         [[nodiscard]] auto capacity_limit() const noexcept -> std::size_t { return max_cap_; }
         ReplayCache(ReplayCache const&)=delete;auto operator=(ReplayCache const&) -> ReplayCache& =delete;
         [[nodiscard]] auto publish(std::span<std::uint8_t const,16> salt,Clock::time_point now,Clock::duration lifetime)->Result {

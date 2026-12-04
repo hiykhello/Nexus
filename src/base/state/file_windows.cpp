@@ -86,8 +86,8 @@ namespace state {
             if (!accept(name)) continue;
             bool ok_reg = ent.is_regular_file(ec) && !ent.is_symlink(ec);
             std::uint64_t sz = ok_reg ? ent.file_size(ec) : 0;
-            if (result.size() == 4096) return std::unexpected(StateError{Stage::capacity});
-            result.push_back({std::move(name), sz, ok_reg});
+            try { result.push_back({std::move(name), sz, ok_reg}); }
+            catch (std::bad_alloc const&) { return std::unexpected(StateError{Stage::capacity}); }
         }
         if (ec) return std::unexpected(StateError{Stage::scan, ec, false});
         return result;

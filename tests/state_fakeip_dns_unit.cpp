@@ -171,6 +171,17 @@ namespace {
         check(big_init && big_cache.store(one,big_init->epoch,big_body).has_value(),"store 1.5 MiB shard > old 1 MiB cap");
         auto big_got=big_cache.lookup(one);
         check(big_got && big_got->payload==big_body,"restore 1.5 MiB shard");
+        Directory legacy_root;
+        {
+            state::DnsCache seed_dns(legacy_root.path,4096);
+            check(seed_dns.clear().has_value(),"seed legacy dns epoch dir");
+            std::ofstream bad_ep(legacy_root.path/"dns"/"epoch.state",std::ios::binary|std::ios::trunc);
+            std::string junk(64,'X'); bad_ep.write(junk.data(),64);
+        }
+        state::DnsCache legacy_dns(legacy_root.path,4096);
+        auto leg_lu=legacy_dns.lookup(one);
+        check(leg_lu && !leg_lu->payload && legacy_dns.store(one,leg_lu->epoch,body).has_value() &&
+              legacy_dns.clear().has_value(),"DnsCache recovers from corrupt/legacy epoch.state");
         std::cout << "PASS NXDN04 independent views, byte budget, persisted clear and stale-writer rejection\n";
     }
 }

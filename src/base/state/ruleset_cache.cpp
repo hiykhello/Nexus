@@ -18,13 +18,20 @@ namespace state {
             }
         };
 
-        auto trim(RulesetIndex& index, RulesetCacheLimits limits, RulesetMetadata const* incoming = nullptr) -> bool {
+        auto row_bytes(RulesetKey const& k, RulesetMetadata const& m) noexcept -> std::size_t {
+            return 133u + k.canonical_url.size() + m.etag.size() + m.last_modified.size() + m.response_target.size();
+        }
+
+        auto trim(RulesetIndex& index, RulesetCacheLimits limits, RulesetKey const* in_key = nullptr,
+                  RulesetMetadata const* incoming = nullptr) -> bool {
             struct Ref { std::uint32_t count = 0; std::uint64_t charged = 0; };
             std::unordered_map<Fingerprint, Ref, FingerprintHash> refs;
             refs.reserve(index.rows.size());
             std::uint64_t total_bytes = incoming ? incoming->size_bytes : 0;
+            std::size_t index_bytes = 4u + (in_key && incoming ? row_bytes(*in_key, *incoming) : 0);
             for (auto const& row : index.rows) {
                 auto const& v = row.metadata;
+                index_bytes += row_bytes(row.key, v);
                 auto& r = refs[v.content_blake3];
                 if (++r.count == 1 && (!incoming || v.content_blake3 != incoming->content_blake3)) {
                     r.charged = v.size_bytes;
@@ -34,8 +41,9 @@ namespace state {
             std::size_t drop = 0;
             while (drop < index.rows.size() &&
                    ((index.rows.size() - drop) + (incoming ? 1 : 0) > limits.max_entries ||
-                    total_bytes > limits.max_bytes)) {
+                    total_bytes > limits.max_bytes || index_bytes > max_rule_index_payload)) {
                 auto const& v = index.rows[drop].metadata;
+                index_bytes -= row_bytes(index.rows[drop].key, v);
                 if (auto it = refs.find(v.content_blake3); it != refs.end() && --it->second.count == 0)
                     total_bytes -= it->second.charged;
                 ++drop;
@@ -136,7 +144,7 @@ namespace state {
         bool changed = existing != index->rows.end() &&
             existing->metadata.content_blake3 != metadata.content_blake3;
         if (existing != index->rows.end()) index->rows.erase(existing);
-        changed |= trim(*index, self.limits_, &metadata);
+        changed |= trim(*index, self.limits_, &key, &metadata);
         if (changed) {
             auto saved = save_rulesets(*lock, *index);
             if (!saved) return saved;

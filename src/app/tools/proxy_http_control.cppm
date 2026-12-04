@@ -359,17 +359,24 @@ export namespace cli::run_detail {
                     if (collect_rows(index, traffic.active)) return snap;
                 }
             }
+            auto add_orphan = [&](std::size_t active, relay::TrafficBytes const& b) {
+                if (!need_listeners) return;
+                if (!snap.endpoint_traffic) snap.endpoint_traffic = control_api::ListenerMetric{0, 0};
+                add_listener(*snap.endpoint_traffic, active, b);
+            };
             for (auto const& gen : retired_tcp) {
                 if (!gen) continue;
                 for (std::size_t index = 0; index < gen->listeners.size(); ++index) {
                     if (!need_connections) {
                         auto t = gen->listeners[index].server->traffic_totals();
-                        if (!snap.listeners.empty())
-                            add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], t.active_sessions, t.bytes);
+                        if (!snap.listeners.empty()) add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], t.active_sessions, t.bytes);
+                        else add_orphan(t.active_sessions, t.bytes);
                     } else {
                         auto traffic = gen->listeners[index].server->traffic_snapshot();
-                        if (need_listeners && !snap.listeners.empty())
-                            add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], traffic.active.size(), traffic.bytes);
+                        if (need_listeners) {
+                            if (!snap.listeners.empty()) add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], traffic.active.size(), traffic.bytes);
+                            else add_orphan(traffic.active.size(), traffic.bytes);
+                        }
                         if (collect_rows(index, traffic.active)) return snap;
                     }
                 }
@@ -378,8 +385,7 @@ export namespace cli::run_detail {
                 auto add_endpoint = [&](std::size_t active, relay::TrafficBytes const& b) {
                     if (!need_listeners) return;
                     if (!snap.listeners.empty()) { add_listener(snap.listeners.front(), active, b); return; }
-                    if (!snap.endpoint_traffic) snap.endpoint_traffic = control_api::ListenerMetric{0, 0};
-                    add_listener(*snap.endpoint_traffic, active, b);
+                    add_orphan(active, b);
                 };
                 if (!need_connections) {
                     auto t = endpoint_server->traffic_totals();
@@ -392,7 +398,8 @@ export namespace cli::run_detail {
             }
             if (need_listeners) {
                 if (!snap.listeners.empty()) add_listener(snap.listeners.front(), 0, reclaimed_bytes);
-                else if (snap.endpoint_traffic) add_listener(*snap.endpoint_traffic, 0, reclaimed_bytes);
+                else if (snap.endpoint_traffic || reclaimed_bytes.upload() > 0 || reclaimed_bytes.download() > 0)
+                    add_orphan(0, reclaimed_bytes);
             }
         }
         if (need_groups && running) {

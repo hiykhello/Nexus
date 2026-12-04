@@ -8,6 +8,7 @@ import state.ruleset_cache;
 export namespace state {
     inline constexpr std::uint64_t max_rule_blob = 256ull * 1024u * 1024u;
     inline constexpr std::size_t max_rule_entries = 65536;
+    inline constexpr std::size_t max_rule_index_payload = 64ull * 1024u * 1024u;
 
     struct RulesetRow {
         RulesetKey key;

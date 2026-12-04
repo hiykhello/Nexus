@@ -72,8 +72,8 @@ namespace state {
                 if (errno == ENOENT) continue;
                 return failure(Stage::scan, errno);
             }
-            if (result.size() == 4096) return std::unexpected(StateError{Stage::capacity});
-            result.push_back({row->d_name, static_cast<std::uint64_t>(info.st_size), private_regular(info)});
+            try { result.push_back({row->d_name, static_cast<std::uint64_t>(info.st_size), private_regular(info)}); }
+            catch (std::bad_alloc const&) { return std::unexpected(StateError{Stage::capacity}); }
         }
     }
 

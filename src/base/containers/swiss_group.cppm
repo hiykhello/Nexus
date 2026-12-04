@@ -59,12 +59,15 @@ export namespace containers {
             }
         } else {
             auto const* cur = p;
-            for (std::size_t rem = n; rem > 16; cur += 16, rem -= 16)
-                seed = mul_mix64(read8(cur) ^ kS1, read8(cur + 8) ^ seed);
+            for (std::size_t rem = n; rem > 16; cur += 16, rem -= 16) {
+                auto const w0 = read8(cur), w1 = read8(cur + 8);
+                seed = mul_mix64(w0 ^ kS1, w1 ^ seed) ^ w0 ^ w1 ^ seed;
+            }
             a = read8(p + n - 16);
             b = read8(p + n - 8);
         }
-        return mul_mix64(kS1 ^ static_cast<std::uint64_t>(n), mul_mix64(a ^ kS1, b ^ seed ^ kS2));
+        auto const lo = mul_mix64(a ^ kS1, b ^ seed ^ kS2) ^ a ^ b ^ seed;
+        return fast_hash_u64(lo ^ static_cast<std::uint64_t>(n));
     }
 
     [[nodiscard]] inline auto fast_hash_bytes(std::string_view sv) noexcept -> std::uint64_t {
@@ -320,9 +323,12 @@ export namespace containers {
             return *this;
         }
 
+        static constexpr std::size_t kMaxCap = std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 1);
         [[nodiscard]] static constexpr auto max_load(std::size_t cap) noexcept -> std::size_t { return cap - (cap >> 3); }
-        [[nodiscard]] static constexpr auto min_capacity_for(std::size_t count) noexcept -> std::size_t {
-            return count == 0 ? 0 : std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
+        [[nodiscard]] static constexpr auto min_capacity_for(std::size_t count) -> std::size_t {
+            if (count == 0) return 0;
+            if (count > max_load(kMaxCap)) throw std::bad_array_new_length();
+            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
         }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
@@ -363,7 +369,7 @@ export namespace containers {
             if (growth_left_ == 0) {
                 if (capacity_ == 0) allocate_empty(kGroupWidth);
                 else if (size_ * 8 < capacity_ * 5) drop_deletes_without_resize(std::forward<HashOfSlot>(hash_of_slot));
-                else rehash_to(capacity_ * 2, std::forward<HashOfSlot>(hash_of_slot));
+                else { if (capacity_ >= kMaxCap) throw std::bad_array_new_length(); rehash_to(capacity_ * 2, std::forward<HashOfSlot>(hash_of_slot)); }
             }
             auto const h = fast_hash_u64(hash);
             auto const pos = find_first_non_full(h1(h)).first;

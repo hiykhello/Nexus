@@ -327,6 +327,9 @@ export namespace cli::run_detail {
                 auto t = listener.server->traffic_totals();
                 totals.push_back({listener.port, t.active_sessions, t.bytes});
             }
+            if (totals.empty() && (endpoint_server || reclaimed_bytes.upload() || reclaimed_bytes.download() ||
+                std::ranges::any_of(retired_tcp, [](auto const& g) { return g && !g->listeners.empty(); })))
+                totals.push_back({0, 0, {}});
             if (!totals.empty()) {
                 for (auto const& gen : retired_tcp) {
                     if (!gen) continue;
@@ -338,9 +341,6 @@ export namespace cli::run_detail {
                 }
                 if (endpoint_server) { auto et = endpoint_server->traffic_totals(); totals.front().active += et.active_sessions; totals.front().bytes += et.bytes; }
                 totals.front().bytes += reclaimed_bytes;
-            } else if (endpoint_server) {
-                auto et = endpoint_server->traffic_totals(); et.bytes += reclaimed_bytes;
-                totals.push_back({0, et.active_sessions, et.bytes});
             }
             for (std::size_t index = 0; index < totals.size(); ++index) {
                 auto const& t = totals[index];
@@ -402,9 +402,9 @@ export namespace cli::run_detail {
                 rows.insert(rows.end(), std::make_move_iterator(es.active.begin()), std::make_move_iterator(es.active.end()));
             }
             for (auto const& gen : retired_tcp) {
-                if (!gen || listeners.empty()) continue;
+                if (!gen || (listeners.empty() && *index != 0)) continue;
                 for (std::size_t r = 0; r < gen->listeners.size(); ++r) {
-                    if (std::min(r, listeners.size() - 1) != *index) continue;
+                    if (!listeners.empty() && std::min(r, listeners.size() - 1) != *index) continue;
                     auto rs = gen->listeners[r].server->traffic_snapshot();
                     rows.insert(rows.end(), std::make_move_iterator(rs.active.begin()), std::make_move_iterator(rs.active.end()));
                 }

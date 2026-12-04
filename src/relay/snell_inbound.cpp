@@ -44,7 +44,8 @@ namespace relay {
             std::size_t main_cap = snell::ReplayCache<0>::kDefaultDynamicCap;
             std::size_t ping_cap = 65536;
             if (replay_cap) {
-                main_cap = *replay_cap;
+                main_cap = *replay_cap == 0 ? 0
+                    : std::clamp<std::size_t>(*replay_cap, 16, snell::ReplayCache<0>::kUnlimitedDynamicCap);
                 ping_cap = main_cap == 0 ? 0 : std::clamp<std::size_t>(main_cap / 4, 16, main_cap);
             }
             std::lock_guard lock(mutex);
@@ -327,6 +328,9 @@ namespace relay {
         -> std::expected<InboundFactory, std::string> {
         if (!cfg.replay_window_seconds || cfg.replay_window_seconds > 86400)
             return std::unexpected("invalid Snell replay window");
+        if (cfg.replay_cache_capacity && ((*cfg.replay_cache_capacity > 0 && *cfg.replay_cache_capacity < 16) ||
+            *cfg.replay_cache_capacity > snell::ReplayCache<0>::kUnlimitedDynamicCap))
+            return std::unexpected("invalid Snell replay cache capacity");
         if (!registry) return std::unexpected("Snell replay registry is required");
         if (cfg.version == 6) return snell_detail::make_snell_v6_inbound_factory(cfg, std::move(registry));
         if (cfg.version != 5) return std::unexpected("unsupported Snell inbound version (expected 5 or 6)");

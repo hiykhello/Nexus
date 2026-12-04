@@ -8,7 +8,7 @@ import state.serde;
 namespace state {
     namespace {
         const SnapshotSpec index_file{"index.state", ".index.next",
-            {.magic={'N','X','R','S','0','2'}, .tier=Tier::cache, .max_payload=64ull * 1024u * 1024u}};
+            {.magic={'N','X','R','S','0','2'}, .tier=Tier::cache, .max_payload=max_rule_index_payload}};
 
         auto safe_text(std::string_view value) noexcept -> bool {
             return std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });

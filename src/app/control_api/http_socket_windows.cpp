@@ -89,7 +89,8 @@ namespace control_api {
 
     auto recv_nonblocking(Fd const& fd, std::span<char> out, std::size_t& received) noexcept -> SocketIoStatus {
         received = 0;
-        int n = ::recv(to_socket(fd), out.data(), static_cast<int>(out.size()), 0);
+        auto const len = static_cast<int>(std::min<std::size_t>(out.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        int n = ::recv(to_socket(fd), out.data(), len, 0);
         if (n > 0) {
             received = static_cast<std::size_t>(n);
             return SocketIoStatus::ok;
@@ -101,7 +102,8 @@ namespace control_api {
 
     auto send_nonblocking(Fd const& fd, std::span<char const> in, std::size_t& sent) noexcept -> SocketIoStatus {
         sent = 0;
-        int n = ::send(to_socket(fd), in.data(), static_cast<int>(in.size()), 0);
+        auto const len = static_cast<int>(std::min<std::size_t>(in.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+        int n = ::send(to_socket(fd), in.data(), len, 0);
         if (n > 0) {
             sent = static_cast<std::size_t>(n);
             return SocketIoStatus::ok;

@@ -85,10 +85,11 @@ routing {{
         stream_request(front, origin.port, "127.0.0.1")
         assert snapshot.read_bytes() != saved
     config.write_text(source)
-    unsupported = saved[:6] + b"\x02\x00" + saved[8:]
-    snapshot.write_bytes(unsupported)
-    failed_start(binary, config, "selector state has an unsupported or damaged format")
-    assert snapshot.read_bytes() == unsupported
+    for ver in (b"\x03\x00", b"\x01\x00"):
+        unsupported = saved[:6] + ver + saved[8:]
+        snapshot.write_bytes(unsupported)
+        failed_start(binary, config, "selector state has an unsupported or damaged format")
+        assert snapshot.read_bytes() == unsupported
     snapshot.write_bytes(saved[:-1])
     failed_start(binary, config, "selector state has an unsupported or damaged format")
     assert snapshot.read_bytes() == saved[:-1]

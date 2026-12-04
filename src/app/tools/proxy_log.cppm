@@ -263,6 +263,10 @@ export namespace cli::run_detail {
                     else if (has_strict && strict_tun_hijack_tuple(running) != strict_tun_hijack_tuple(*candidate))
                         hint = "changing TUN strict-route DNS hijack requires restart";
                     else if (had_rev != want_rev) hint = "changing DNS reverse-mapping requires restart";
+                    else if ((running.dns ? running.dns->cache_capacity : std::nullopt) != (candidate->dns ? candidate->dns->cache_capacity : std::nullopt))
+                        hint = "changing DNS cache-capacity requires restart";
+                    else if ((running.dns ? running.dns->cache_max_bytes : std::nullopt) != (candidate->dns ? candidate->dns->cache_max_bytes : std::nullopt))
+                        hint = "changing DNS cache-max-bytes requires restart";
                     else if (dl_changed) hint = "changing DNS listen endpoint requires restart";
                 } else {
                     if (secrets_changed) hint = "changing outbound credentials requires restart";

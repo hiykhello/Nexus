@@ -59,6 +59,7 @@ export namespace cli::run_detail {
         if (error_hint.contains("TUN strict-route DNS hijack")) add("tun-strict-route-dns-hijack");
         if (error_hint.contains("TUN kernel route address sets")) add("tun-route-sets");
         if (error_hint.contains("DNS reverse-mapping")) add("dns-reverse-mapping");
+        if (error_hint.contains("DNS cache-")) add("dns-root");
         if (error_hint.contains("DNS listen endpoint")) add("dns-listen");
         if (error_hint.contains("response-phase DNS rules")) add("dns-response-rules");
         if (error_hint.contains("outbound bootstrap resolver")) add("outbound-bootstrap");
@@ -155,12 +156,13 @@ export namespace cli::run_detail {
                 if (!same_dns_listen(running.dns->listen, candidate.dns->listen)) add("dns-listen");
                 if (!same_fakeip(running.dns->fakeip, candidate.dns->fakeip)) add("dns-fakeip");
                 if (running.dns->reverse_mapping != candidate.dns->reverse_mapping) add("dns-reverse-mapping");
+                if (running.dns->cache_capacity != candidate.dns->cache_capacity ||
+                    running.dns->cache_max_bytes != candidate.dns->cache_max_bytes)
+                    add("dns-root");
                 if (!has_routed_tun && (running.dns->servers != candidate.dns->servers ||
                     running.dns->final != candidate.dns->final || running.dns->strategy != candidate.dns->strategy ||
                     running.dns->disable_cache != candidate.dns->disable_cache ||
-                    running.dns->edns != candidate.dns->edns ||
-                    running.dns->cache_capacity != candidate.dns->cache_capacity ||
-                    running.dns->cache_max_bytes != candidate.dns->cache_max_bytes))
+                    running.dns->edns != candidate.dns->edns))
                     add("dns-root");
             }
             if (secrets_changed) add("outbound-credentials");

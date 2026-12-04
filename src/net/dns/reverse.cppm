@@ -35,7 +35,7 @@ export namespace dns {
         std::vector<EchSlot> ech_slots_;
         std::vector<EchEntry> ech_entries_;
         std::uint32_t free_name_=no_name, free_ech_=no_name;
-        std::size_t capacity_, ech_capacity_=0, count_=0, ech_count_=0;
+        std::size_t capacity_, ech_capacity_=0, count_=0, ech_count_=0, ech_cursor_=0;
         std::atomic<std::size_t> storage_bytes_{0};
         std::uint64_t generation_, epoch_=1, watermark_=0, suspended_until_=0;
         // Conservative lower bound on every occupied expiry. It may lag after
@@ -188,14 +188,19 @@ export namespace dns {
                 [this](std::size_t pos) noexcept { ech_erase_at(pos); });
         }
         auto ech_evict_one() noexcept -> void {
-            std::size_t oldest=ech_slots_.size(); std::uint64_t min_exp=std::numeric_limits<std::uint64_t>::max();
-            for (std::size_t i=0;i<ech_slots_.size();++i) {
-                auto const& s=ech_slots_[i];
+            if (ech_slots_.empty() || ech_count_==0) return;
+            std::size_t const n=ech_slots_.size(), target=std::min<std::size_t>(ech_count_,16);
+            std::size_t oldest=n, sampled=0, cur=ech_cursor_%n;
+            std::uint64_t min_exp=std::numeric_limits<std::uint64_t>::max();
+            for (std::size_t step=0;step<n && sampled<target;++step,cur=(cur+1==n ? 0 : cur+1)) {
+                auto const& s=ech_slots_[cur];
                 if (s.state!=State::occupied) continue;
-                if (s.expires<=watermark_) { ech_erase_at(i); return; }
-                if (oldest==ech_slots_.size() || s.expires<min_exp) { min_exp=s.expires; oldest=i; }
+                if (s.expires<=watermark_) { ech_cursor_=cur+1==n ? 0 : cur+1; ech_erase_at(cur); return; }
+                if (oldest==n || s.expires<min_exp) { min_exp=s.expires; oldest=cur; }
+                ++sampled;
             }
-            if (oldest<ech_slots_.size()) ech_erase_at(oldest);
+            ech_cursor_=cur;
+            if (oldest<n) ech_erase_at(oldest);
         }
         auto record_ech_key(std::uint64_t view,std::uint8_t kind,std::span<std::uint8_t const> key_bytes,
                             std::string_view public_name,std::uint32_t ttl,std::uint64_t now,ReverseToken token) noexcept -> ReverseRecord {
@@ -292,7 +297,7 @@ export namespace dns {
         auto clear() -> bool {
             std::lock_guard lock(mutex_);
             if (epoch_==std::numeric_limits<std::uint64_t>::max()) { disabled_=true; return false; }
-            ++epoch_; count_=0; ech_count_=0; suspended_until_=0;
+            ++epoch_; count_=0; ech_count_=0; ech_cursor_=0; suspended_until_=0;
             earliest_expiry_=std::numeric_limits<std::uint64_t>::max();
             std::fill(slots_.begin(),slots_.end(),Slot{});
             std::fill(ech_slots_.begin(),ech_slots_.end(),EchSlot{});

@@ -213,13 +213,17 @@ export namespace utility {
                 }
             } else {
                 auto const* cur = p;
-                for (std::size_t rem = n; rem > 16; cur += 16, rem -= 16)
-                    seed = mul_mix64(read8(cur) ^ kS1, read8(cur + 8) ^ seed);
+                for (std::size_t rem = n; rem > 16; cur += 16, rem -= 16) {
+                    auto const w0 = read8(cur), w1 = read8(cur + 8);
+                    seed = mul_mix64(w0 ^ kS1, w1 ^ seed) ^ w0 ^ w1 ^ seed;
+                }
                 a = read8(p + n - 16);
                 b = read8(p + n - 8);
             }
-            return static_cast<std::size_t>(
-                mul_mix64(kS1 ^ static_cast<std::uint64_t>(n), mul_mix64(a ^ kS1, b ^ seed ^ kS2)));
+            auto x = (mul_mix64(a ^ kS1, b ^ seed ^ kS2) ^ a ^ b ^ seed ^ static_cast<std::uint64_t>(n)) + 0x9e3779b97f4a7c15ull;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+            return static_cast<std::size_t>(x ^ (x >> 31));
         }
 
         [[nodiscard]] auto operator()(std::string_view sv) const noexcept -> std::size_t { return hash_bytes(sv); }

@@ -1,5 +1,6 @@
 module state.dns_cache;
 import std;
+import crypto;
 import state.file;
 import state.snapshot;
 
@@ -20,23 +21,43 @@ namespace state {
                 {.magic=dns_cache_magic,.tier=Tier::cache,.max_payload=max_payload,.fingerprint=view}};
         }
 
+        auto discardable(Stage stage) noexcept -> bool {
+            return stage==Stage::format || stage==Stage::version || stage==Stage::checksum;
+        }
+
+        auto fresh_epoch() noexcept -> std::expected<std::uint64_t,StateError> {
+            std::array<std::uint8_t,8> raw{};
+            if (!crypto::random_bytes(raw)) return std::unexpected(StateError{Stage::read,std::make_error_code(std::errc::io_error)});
+            std::uint64_t value=0;
+            for (auto b:raw) value=(value<<8)|b;
+            return (value & (std::numeric_limits<std::uint64_t>::max()>>1)) | 1;
+        }
+
         auto read_epoch(InstanceLock const& directory) -> std::expected<std::uint64_t,StateError> {
             auto marker=load_snapshot(directory,epoch_file);
-            if (!marker) return std::unexpected(marker.error());
-            if (!*marker) return 0;
-            if (!(**marker).header.clear_epoch || (**marker).header.clear_epoch!=(**marker).header.revision)
-                return std::unexpected(StateError{Stage::format});
-            return (**marker).header.clear_epoch;
+            bool reset=!marker && (discardable(marker.error().stage) ||
+                (marker.error().stage==Stage::open && marker.error().os==std::errc::too_many_symbolic_link_levels));
+            if (!marker && !reset) return std::unexpected(marker.error());
+            if (marker) {
+                if (!*marker) return 0;
+                if ((**marker).header.clear_epoch && (**marker).header.clear_epoch==(**marker).header.revision)
+                    return (**marker).header.clear_epoch;
+                reset=true;
+            }
+            if (!reset) return 0;
+            auto deleted=unlink_dir_file(directory.directory(),epoch_file.name,Stage::remove_blob);
+            if (!deleted) return std::unexpected(deleted.error());
+            auto fresh=fresh_epoch();
+            if (!fresh) return std::unexpected(fresh.error());
+            auto saved=commit_snapshot(directory,epoch_file,*fresh,*fresh,{});
+            if (!saved) return std::unexpected(saved.error());
+            return *fresh;
         }
 
         auto owned(std::string_view name) -> bool {
             return dns_shard_fingerprint(name).has_value() ||
                 (name.size()==70 && name.starts_with('.') && name.ends_with(".next") &&
                  name.substr(1,64).find_first_not_of("0123456789abcdef")==name.npos);
-        }
-
-        auto discardable(Stage stage) noexcept -> bool {
-            return stage==Stage::format || stage==Stage::version || stage==Stage::checksum;
         }
     }
 
