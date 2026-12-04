@@ -166,8 +166,8 @@ namespace f3_reload_r2_b2_detail {
             )kdl");
             check(cfg.has_value(), "R3 H-2 parse config");
             if (cfg) {
-                auto ob1 = cli::build_shared_outbounds(*cfg, {}, 101);
-                auto ob2 = cli::build_shared_outbounds(*cfg, {}, 102);
+                auto ob1 = cli::build_shared_outbounds(*cfg, {}, nullptr, 101);
+                auto ob2 = cli::build_shared_outbounds(*cfg, {}, nullptr, 102);
                 check(ob1 && ob2 && cli::outbounds_config_generation(*ob1) == 101 && cli::outbounds_config_generation(*ob2) == 102,
                       "R3 H-2 outbounds_config_generation tracks SharedOutbounds instance");
                 if (ob1 && ob2) {

@@ -14,6 +14,7 @@ namespace control_r2_b2_detail {
         [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t { return ep_ok.size(); }
         [[nodiscard]] auto endpoint_healthy(std::size_t i) const noexcept -> bool { return i < ep_ok.size() ? ep_ok[i] : ok; }
         [[nodiscard]] auto endpoint_bound_port(std::size_t i) const noexcept -> std::uint16_t { return i < ep_ports.size() ? ep_ports[i] : 0; }
+        [[nodiscard]] auto endpoint_device_name(std::size_t) const -> std::string { return {}; }
     };
     struct MockTunHealthRuntime {
         bool ok = true;
@@ -21,6 +22,7 @@ namespace control_r2_b2_detail {
         [[nodiscard]] auto healthy() const noexcept -> bool { return ok; }
         [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t { return ep_ok.size(); }
         [[nodiscard]] auto endpoint_healthy(std::size_t i) const noexcept -> bool { return i < ep_ok.size() ? ep_ok[i] : ok; }
+        [[nodiscard]] auto endpoint_device_name(std::size_t) const -> std::string { return {}; }
     };
 
     inline auto run_control_r2_b2_tests() -> void {
