@@ -154,7 +154,7 @@ namespace relay::session_udp_detail {
                         slot.xudp_session = *id;
                     }
                     credit->complete(packet->packet.data.size());
-                    session.count_traffic(true, packet->packet.data.size());
+                    session.count_traffic(true, packet->packet.data.size(), true);
                     if (session.closed || Clock::now() >= *state.active_deadline) { session.close(); break; }
                     session.touched = Clock::now(); ingress.complete_tunnel(true); continue;
                 }
@@ -170,7 +170,7 @@ namespace relay::session_udp_detail {
                 auto sent = co_await slot.tunnel->send(*frame);
                 if (sent) {
                     credit->complete(packet->packet.data.size());
-                    session.count_traffic(true, packet->packet.data.size());
+                    session.count_traffic(true, packet->packet.data.size(), true);
                 }
                 sent = sent && !session.closed && Clock::now() < *state.active_deadline;
                 (void)slot.authorization.finish(*token, sent);

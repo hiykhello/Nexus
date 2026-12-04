@@ -208,7 +208,7 @@ export namespace relay::tuic_detail {
                     if (created) { if (!ok) { entry.close(); return; } udp_sockets.emplace(key, created_entry); }
                     if (ok) {
                         credit->complete(pkt.payload.size()); entry.touched = now;
-                        entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size());
+                        entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size(), false);
                         if (!entry.reader_started[fam]) {
                             try {
                                 pending_udp_readers.push_back({created ? created_entry : it->second, fam});

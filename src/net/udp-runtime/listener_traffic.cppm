@@ -32,9 +32,9 @@ export namespace shadowsocks::detail {
             if (dynamic_user_) dynamic_user_->udp_sessions.fetch_add(1, std::memory_order_relaxed);
             flows_.push_back({handle, std::move(traffic)});
         }
-        auto deliver(UdpSessionHandle handle, bool upstream, std::size_t bytes) noexcept -> void {
+        auto deliver(UdpSessionHandle handle, bool upstream, std::size_t bytes, bool is_proxy) noexcept -> void {
             auto flow = find(handle);
-            if (flow != flows_.end()) flow->traffic.count(upstream, bytes);
+            if (flow != flows_.end()) flow->traffic.count(upstream, bytes, is_proxy);
             if (dynamic_user_) dynamic_user_->record_datagram(upstream, bytes);
         }
     public:
@@ -46,8 +46,8 @@ export namespace shadowsocks::detail {
                 [](void* self, UdpSessionHandle handle, UdpPeer peer) noexcept {
                     static_cast<UdpListenerTraffic*>(self)->admit(handle, peer);
                 },
-                [](void* self, UdpSessionHandle handle, bool upstream, std::size_t bytes) noexcept {
-                    static_cast<UdpListenerTraffic*>(self)->deliver(handle, upstream, bytes);
+                [](void* self, UdpSessionHandle handle, bool upstream, std::size_t bytes, bool is_proxy) noexcept {
+                    static_cast<UdpListenerTraffic*>(self)->deliver(handle, upstream, bytes, is_proxy);
                 }});
         }
         ~UdpListenerTraffic() {

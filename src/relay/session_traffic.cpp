@@ -89,40 +89,79 @@ namespace relay {
     }
 
     auto TrafficRegistry::Slot::bytes() const noexcept -> TrafficBytes {
-        return {upload.load(std::memory_order_relaxed), download.load(std::memory_order_relaxed)};
+        return {
+            direct_upload.load(std::memory_order_relaxed),
+            direct_download.load(std::memory_order_relaxed),
+            proxy_upload.load(std::memory_order_relaxed),
+            proxy_download.load(std::memory_order_relaxed)
+        };
     }
 
-    TrafficRegistry::TrafficRegistry(std::size_t limit) : slots_(limit) {
-        free_.reserve(limit);
-        active_.reserve(limit);
-        for (auto& slot : slots_) free_.push_back(&slot);
-    }
+    TrafficRegistry::TrafficRegistry(std::size_t) {}
 
     auto TrafficRegistry::add(ActiveConnection connection) -> Slot* {
         std::lock_guard lock(mutex_);
-        if (free_.empty()) return nullptr;
+        if (free_.empty()) {
+            try {
+                auto chunk = std::make_unique<SlotChunk>();
+                chunks_.reserve(chunks_.size() + 1);
+                free_.reserve(free_.size() + kSlotChunkSize);
+                for (std::size_t i = kSlotChunkSize; i > 0; --i) free_.push_back(&chunk->slots[i - 1]);
+                chunks_.push_back(std::move(chunk));
+            } catch (std::bad_alloc const&) {
+                return nullptr;
+            }
+        }
         auto* slot = free_.back();
         free_.pop_back();
-        slot->active_index = active_.size();
-        active_.push_back(slot);
+        try {
+            active_.push_back(slot);
+        } catch (std::bad_alloc const&) {
+            free_.push_back(slot);
+            return nullptr;
+        }
+        slot->active_index = active_.size() - 1;
         connection.id = next_traffic_id();
         next_id_ = connection.id + 1;
         slot->connection = std::move(connection);
         slot->path.store(ConnectPath::dialing, std::memory_order_relaxed);
         slot->close_requested.store(false, std::memory_order_relaxed);
-        slot->upload.store(0, std::memory_order_relaxed);
-        slot->download.store(0, std::memory_order_relaxed);
+        slot->direct_upload.store(0, std::memory_order_relaxed);
+        slot->direct_download.store(0, std::memory_order_relaxed);
+        slot->proxy_upload.store(0, std::memory_order_relaxed);
+        slot->proxy_download.store(0, std::memory_order_relaxed);
         return slot;
     }
 
+    GroupRuntimeHooks::~GroupRuntimeHooks() {
+        for (auto& chunk : chunks_) delete chunk.load(std::memory_order_relaxed);
+    }
+
     auto GroupRuntimeHooks::mark_active(std::size_t group_index) noexcept -> void {
-        if (group_index >= kMaxGroups) return;
+        auto const chunk_idx = group_index >> kGroupChunkShift;
+        if (chunk_idx >= kMaxGroupChunks) return;
+        auto* chunk = chunks_[chunk_idx].load(std::memory_order_acquire);
+        if (!chunk) {
+            auto* fresh = new (std::nothrow) GroupChunk{};
+            if (!fresh) return;
+            GroupChunk* expected = nullptr;
+            if (!chunks_[chunk_idx].compare_exchange_strong(expected, fresh,
+                    std::memory_order_acq_rel, std::memory_order_acquire)) {
+                delete fresh;
+                chunk = expected;
+            } else {
+                chunk = fresh;
+            }
+        }
         auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
-        last_active_ms_[group_index].store(now, std::memory_order_relaxed);
+        chunk->ts[group_index & (kGroupChunkSize - 1)].store(now, std::memory_order_relaxed);
     }
 
     auto GroupRuntimeHooks::last_active_ms(std::size_t group_index) const noexcept -> std::int64_t {
-        return group_index < kMaxGroups ? last_active_ms_[group_index].load(std::memory_order_relaxed) : 0;
+        auto const chunk_idx = group_index >> kGroupChunkShift;
+        if (chunk_idx >= kMaxGroupChunks) return 0;
+        auto const* chunk = chunks_[chunk_idx].load(std::memory_order_acquire);
+        return chunk ? chunk->ts[group_index & (kGroupChunkSize - 1)].load(std::memory_order_relaxed) : 0;
     }
 
     auto GroupRuntimeHooks::record_dial_failure(std::string_view group_tag, std::size_t outbound) noexcept -> void {
@@ -146,10 +185,9 @@ namespace relay {
 
     auto TrafficRegistry::remove(Slot& slot) noexcept -> void {
         std::lock_guard lock(mutex_);
-        auto bytes = slot.bytes();
-        finished_.upload += bytes.upload;
-        finished_.download += bytes.download;
+        finished_ += slot.bytes();
         slot.connection.process_path = std::string{};
+        slot.connection.inbound_name = std::string{};
         slot.connection.group_tag = std::string{};
         auto* last = active_.back();
         active_[slot.active_index] = last;
@@ -195,11 +233,34 @@ namespace relay {
             removed = *it;
             {
                 std::lock_guard child_lock(removed->mutex_);
-                auto folded = std::exchange(removed->finished_, {});
-                finished_.upload += folded.upload; finished_.download += folded.download;
+                finished_ += std::exchange(removed->finished_, {});
             }
             children_.erase(it);
             ++topology_epoch_;
+        }
+    }
+
+    auto TrafficRegistry::totals_snapshot() const -> TrafficTotals {
+        for (;;) {
+            TrafficTotals result;
+            std::vector<std::shared_ptr<TrafficRegistry>> children;
+            std::uint64_t epoch = 0;
+            {
+                std::lock_guard lock(mutex_);
+                epoch = topology_epoch_;
+                result.bytes = finished_;
+                result.active_sessions = active_.size();
+                for (auto const* slot : active_) result.bytes += slot->bytes();
+                children = children_;
+            }
+            if (children.empty()) return result;
+            for (auto const& child : children) {
+                auto part = child->totals_snapshot();
+                result.bytes += part.bytes;
+                result.active_sessions += part.active_sessions;
+            }
+            std::lock_guard lock(mutex_);
+            if (topology_epoch_ == epoch) return result;
         }
     }
 
@@ -217,7 +278,7 @@ namespace relay {
                     auto row = slot->connection;
                     row.path = slot->path.load(std::memory_order_relaxed);
                     row.bytes = slot->bytes();
-                    result.bytes.upload += row.bytes.upload; result.bytes.download += row.bytes.download;
+                    result.bytes += row.bytes;
                     result.active.push_back(std::move(row));
                 }
                 children = children_;
@@ -225,7 +286,7 @@ namespace relay {
             if (children.empty()) return result;
             for (auto const& child : children) {
                 auto part = child->snapshot();
-                result.bytes.upload += part.bytes.upload; result.bytes.download += part.bytes.download;
+                result.bytes += part.bytes;
                 result.active.insert(result.active.end(),
                     std::make_move_iterator(part.active.begin()), std::make_move_iterator(part.active.end()));
             }
@@ -421,6 +482,10 @@ namespace relay {
 
     auto Server::request_traffic_close(std::uint64_t id) -> TrafficCloseRequest {
         return traffic ? traffic->request_close(id) : TrafficCloseRequest::missing;
+    }
+
+    auto Server::traffic_totals() const -> TrafficTotals {
+        return traffic ? traffic->totals_snapshot() : TrafficTotals{};
     }
 
     auto Server::traffic_snapshot() const -> TrafficSnapshot {

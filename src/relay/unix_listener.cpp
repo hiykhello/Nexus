@@ -116,6 +116,7 @@ namespace relay {
             } else {
                 io::local_stream_socket local(context);
                 if (!co_await open_local(local,context,target,session->handshake_deadline)) co_return;
+                session->select_traffic_path(ConnectPath::direct);
                 co_await local_relay(source,local,*session);
             }
         }
@@ -126,6 +127,7 @@ namespace relay {
         io::local_stream_socket target(context);
         if (!co_await open_local(target,context,path,session.handshake_deadline)) co_return;
         session.begin_traffic(TrafficProtocol::fixed_tcp,0);
+        session.select_traffic_path(ConnectPath::direct);
         co_await local_relay(session.client,target,session);
     }
 

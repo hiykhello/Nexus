@@ -429,7 +429,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                         ? std::optional(capture_endpoint_runtime_health(masque, tun, &openvpn_servers, &system_endpoints)) : std::nullopt;
                     return build_control_api_snapshot(listeners, reload_config, workers, route_outbound_names, snapshot.get(),
                         group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp,
-                        host.reclaimed_traffic(), comp, &openvpn_servers, ep_health ? &*ep_health : nullptr);
+                        host.reclaimed_traffic(), comp, &openvpn_servers, ep_health ? &*ep_health : nullptr, host.endpoint_server.get());
                 },
                 [&](std::span<std::string_view const> args) { return manage(cli::ControlRole::administrator, args, true); });
         }

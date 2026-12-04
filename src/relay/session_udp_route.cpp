@@ -390,7 +390,9 @@ namespace relay {
             session.select_traffic_path(ConnectPath::datagrams);
             socks5::UdpIngress ingress(*association, policy, true, true, session.auth_user,
                 session.direct_tcp_options ? &session.direct_tcp_options->binding : nullptr,
-                true, session.traffic_delivery(),
+                true, socks5::UdpTrafficDelivery{&session, [](void* owner, bool upstream, std::size_t size, bool is_proxy) noexcept {
+                    static_cast<Session*>(owner)->count_traffic(upstream, size, is_proxy);
+                }},
                 {&session, [](void* owner, bool, socks5::UdpSelection const& route) noexcept {
                     auto& current = *static_cast<Session*>(owner);
                     current.record_datagram_route(bool(current.ordered_tcp),

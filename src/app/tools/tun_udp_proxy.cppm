@@ -36,7 +36,7 @@ export namespace cli::tun_enabled {
                 st->tx_queue.pop_front();
                 if (Clock::now() >= pkt.deadline) continue;
                 if (!co_await st->tunnel->send(pkt.wire)) break;
-                st->session.count_traffic(true, pkt.payload_size);
+                st->session.count_traffic(true, pkt.payload_size, true);
             }
             st->failed = true;
             co_return capy::results<>{};

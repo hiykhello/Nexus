@@ -44,7 +44,7 @@ export namespace relay::vless_mux {
             if (auto it=flows_.find(token.id); it!=flows_.end() && it->second.token==token) flows_.erase(it);
         }
         auto delivered(xudp::ServerToken token,bool upstream,std::size_t size) noexcept -> void {
-            if (auto it=flows_.find(token.id); it!=flows_.end() && it->second.token==token) it->second.traffic.count(upstream,size);
+            if (auto it=flows_.find(token.id); it!=flows_.end() && it->second.token==token) it->second.traffic.count(upstream,size,false);
         }
         auto reserve(bool upstream,std::size_t size) {
             return owner_.reserve_principal_datagram(upstream,size);

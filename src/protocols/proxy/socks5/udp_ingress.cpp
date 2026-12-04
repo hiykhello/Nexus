@@ -131,7 +131,7 @@ namespace socks5 {
                         auto sent=send_target(*packet,selected->target,input_metadata_.deadline);
                         if (sent) {
                             route_delivery_(false,*selected);
-                            delivery_(true,packet->data.size());
+                            delivery_(true,packet->data.size(),false);
                             report.forwarded=true;
                         }
                         else if (auto error=std::get_if<std::error_code>(&sent.error()); error &&
@@ -309,7 +309,7 @@ namespace socks5 {
         auto sent=send_target(*packet,target,input_metadata_.deadline);
         if (sent) {
             route_delivery_(external_route_,{target,outbound,rule});
-            delivery_(true,packet->data.size());
+            delivery_(true,packet->data.size(),false);
             discard_route();
         }
         return sent;
@@ -368,7 +368,7 @@ namespace socks5 {
             tunnel_=*selected; domain_pending_=false; wake(); return {};
         }
         auto sent=send_target(*packet,selected->target,input_metadata_.deadline);
-        if (sent) { route_delivery_(false,*selected); delivery_(true,packet->data.size()); discard_domain(); }
+        if (sent) { route_delivery_(false,*selected); delivery_(true,packet->data.size(),false); discard_domain(); }
         return sent;
     }
     auto UdpIngress::discard_domain() noexcept -> void {
@@ -388,17 +388,17 @@ namespace socks5 {
     auto UdpIngress::reply_route(std::span<std::uint8_t const> payload) -> std::expected<UdpReplyStatus,UdpDirectError> {
         auto packet=pending_route();
         if(!packet)return std::unexpected(UdpDirectError{std::make_error_code(std::errc::operation_not_permitted)});
-        packet->data=payload; return queue_reply(*packet);
+        packet->data=payload; return queue_reply(*packet,false);
     }
-    auto UdpIngress::queue_tunnel_reply(UdpPeer source, std::span<std::uint8_t const> payload) -> std::expected<UdpReplyStatus,UdpDirectError> {
+    auto UdpIngress::queue_tunnel_reply(UdpPeer source, std::span<std::uint8_t const> payload, bool is_proxy) -> std::expected<UdpReplyStatus,UdpDirectError> {
         if ((source.address_type!=1 && source.address_type!=4) || !source.port ||
             (source.address_type==1 && std::ranges::any_of(std::span(source.address).subspan(4),[](auto b){ return b!=0; })))
             return std::unexpected(UdpDirectError{Status::invalid_address});
         UdpDatagram packet; packet.address_type=source.address_type; packet.address_length=source.address_type==1 ? 4 : 16;
         packet.port=source.port; std::copy_n(source.address.begin(),packet.address_length,packet.address.begin()); packet.data=payload;
-        return queue_reply(packet);
+        return queue_reply(packet,is_proxy);
     }
-    auto UdpIngress::queue_reply(UdpDatagram packet) -> std::expected<UdpReplyStatus,UdpDirectError> {
+    auto UdpIngress::queue_reply(UdpDatagram packet, bool is_proxy) -> std::expected<UdpReplyStatus,UdpDirectError> {
         if (closed_ || association_.closed()) { close(); return std::unexpected(UdpDirectError{Status::association_closed}); }
         if (fd_<0) return std::unexpected(UdpDirectError{std::make_error_code(std::errc::bad_file_descriptor)});
         if (pending_) return UdpReplyStatus::busy;
@@ -408,6 +408,6 @@ namespace socks5 {
         if (packet.data.size()+6+packet.address_length+(packet.address_type==3)>limit) return UdpReplyStatus::dropped;
         auto wire=encode_udp_datagram(packet);
         if (!wire) return std::unexpected(UdpDirectError{wire.error()});
-        pending_=UdpDirectReply{*client,std::move(*wire),packet.data.size()}; work_.set(); return UdpReplyStatus::queued;
+        pending_=UdpDirectReply{*client,std::move(*wire),packet.data.size(),is_proxy}; work_.set(); return UdpReplyStatus::queued;
     }
 }

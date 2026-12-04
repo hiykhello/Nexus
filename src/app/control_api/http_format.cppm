@@ -239,15 +239,23 @@ export namespace control_api::http_detail {
     }
 
     inline auto render_status_json(control_api::ControlSnapshot const& snap) -> std::string {
-        std::uint64_t up = 0, down = 0; std::size_t active = 0;
-        for (auto const& l : snap.listeners) { up += l.upload_bytes; down += l.download_bytes; active += l.active_sessions; }
+        std::uint64_t up = 0, down = 0, dup = 0, ddown = 0, pup = 0, pdown = 0;
+        std::size_t active = 0;
+        for (auto const& l : snap.listeners) {
+            up += l.upload_bytes; down += l.download_bytes;
+            dup += l.direct_upload_bytes; ddown += l.direct_download_bytes;
+            pup += l.proxy_upload_bytes; pdown += l.proxy_download_bytes;
+            active += l.active_sessions;
+        }
         return std::format(
             "{{\"instance\":{},\"state\":\"running\",\"workers\":{},\"listeners\":{},\"control_generation\":\"{}\","
             "\"active_sessions\":{},\"upload_bytes_total\":\"{}\",\"download_bytes_total\":\"{}\","
+            "\"direct_upload_bytes_total\":\"{}\",\"direct_download_bytes_total\":\"{}\","
+            "\"proxy_upload_bytes_total\":\"{}\",\"proxy_download_bytes_total\":\"{}\","
             "\"restart_required\":{},\"restart_reasons\":{},\"components\":{}}}\n",
             json_escape(snap.instance), snap.workers, snap.listeners.size(), snap.control_generation, active, up, down,
-            snap.reload.restart_required ? "true" : "false", render_string_array_json(snap.reload.restart_reasons),
-            render_components_json(snap));
+            dup, ddown, pup, pdown, snap.reload.restart_required ? "true" : "false",
+            render_string_array_json(snap.reload.restart_reasons), render_components_json(snap));
     }
 
     inline auto render_mode_json(control_api::ControlSnapshot const& snap) -> std::string {
@@ -259,10 +267,13 @@ export namespace control_api::http_detail {
     inline auto render_connection_object(control_api::ConnectionMetric const& c) -> std::string {
         std::string out = std::format(
             "{{\"id\":\"{}\",\"listener\":{},\"protocol\":{},\"path\":{},\"destination_port\":{},"
-            "\"upload_bytes\":\"{}\",\"download_bytes\":\"{}\",\"duration_ms\":{},\"can_close\":{}",
+            "\"upload_bytes\":\"{}\",\"download_bytes\":\"{}\",\"direct_upload_bytes\":\"{}\","
+            "\"direct_download_bytes\":\"{}\",\"proxy_upload_bytes\":\"{}\",\"proxy_download_bytes\":\"{}\","
+            "\"duration_ms\":{},\"can_close\":{}",
             c.id, c.listener, json_escape(c.protocol), json_escape(c.path),
-            c.destination_port, c.upload_bytes, c.download_bytes, c.duration_ms,
-            c.can_close ? "true" : "false");
+            c.destination_port, c.upload_bytes, c.download_bytes, c.direct_upload_bytes,
+            c.direct_download_bytes, c.proxy_upload_bytes, c.proxy_download_bytes,
+            c.duration_ms, c.can_close ? "true" : "false");
         if (!c.inbound.empty()) out += std::format(",\"inbound\":{}", json_escape(c.inbound));
         if (!c.source.empty()) out += std::format(",\"source\":{}", json_escape(c.source));
         if (!c.target.empty()) out += std::format(",\"target\":{}", json_escape(c.target));
@@ -433,11 +444,13 @@ export namespace control_api::http_detail {
     }
 
     inline auto render_diagnostics_json(control_api::ControlSnapshot const& snap) -> std::string {
+        std::size_t active = 0;
+        for (auto const& l : snap.listeners) active += l.active_sessions;
         return std::format(
             "{{\"instance\":{},\"control_generation\":\"{}\",\"authorized_requests\":{},\"unauthorized_requests\":{},"
             "\"expired_requests\":{},\"reply_failed\":{},\"listeners\":{},\"active_connections\":{}}}\n",
             json_escape(snap.instance), snap.control_generation, snap.authorized_requests, snap.unauthorized_requests,
-            snap.expired_requests, snap.reply_failed, snap.listeners.size(), snap.connections.size());
+            snap.expired_requests, snap.reply_failed, snap.listeners.size(), active);
     }
 
     inline auto render_events_json(std::string_view wire) -> std::string {

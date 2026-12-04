@@ -107,7 +107,7 @@ export namespace cli::tun_enabled {
                     flow->session.relaying = true;
                     flow->session.touched = Clock::now();
                     host.events.watch_udp(flow->socket.native_handles(), {flow->alias.family == 6, true, id});
-                    flow->session.count_traffic(true, payload.size());
+                    flow->session.count_traffic(true, payload.size(), false);
                     co_return;
                 }
             }
@@ -136,7 +136,7 @@ export namespace cli::tun_enabled {
                     if (sent) host.events.watch_udp(flow.socket.native_handles(), {flow.alias.family == 6, true, id});
                     if (bridge.complete(id, token, sent, now_ms()) && sent) {
                         flow.session.touched = Clock::now();
-                        flow.session.count_traffic(true, payload.size());
+                        flow.session.count_traffic(true, payload.size(), false);
                     }
                     return;
                 }
@@ -190,7 +190,7 @@ export namespace cli::tun_enabled {
                 }();
                 if (wire && host.queue_udp_reply(std::move(*wire))) {
                     flow.session.touched = Clock::now();
-                    flow.session.count_traffic(false, payload.size());
+                    flow.session.count_traffic(false, payload.size(), false);
                 }
             }
             return progress;

@@ -225,12 +225,15 @@ namespace relay {
         std::string_view group_tag;
         GroupRuntimeHooks* group_hooks = nullptr;
         bool find_process = false;
-        auto count_traffic(bool upstream, std::size_t bytes) noexcept -> void {
-            traffic.count(upstream, bytes);
+        auto count_traffic(bool upstream, std::size_t bytes, bool is_proxy) noexcept -> void {
+            traffic.count(upstream, bytes, is_proxy);
             if (user_accounting) {
                 user_accounting->record_bytes(upstream, bytes);
                 if (!user_accounting->admits()) close();
             }
+        }
+        auto count_traffic(bool upstream, std::size_t bytes) noexcept -> void {
+            count_traffic(upstream, bytes, tunnel != nullptr);
         }
         // Multiplexed children borrow the physical owner through their join.
         Session* transport_owner = nullptr;

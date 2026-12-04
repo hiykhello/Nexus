@@ -405,7 +405,7 @@ namespace {
                 std::array<std::uint8_t, 32> b{};
                 auto r = co_await (*ch)->read(b); require(!r || *r == 0, "closed tuic tcp reaches EOF/reset");
                 for (int i = 0; i < 40 && !parent.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(std::chrono::milliseconds(20));
-                closed_ok = parent.traffic_snapshot().active.empty() && parent.traffic_snapshot().bytes.upload > 0;
+                closed_ok = parent.traffic_snapshot().active.empty() && parent.traffic_snapshot().bytes.upload() > 0;
                 co_return capy::results<>{};
             };
             capy::run_async(ctx.get_executor())(run_tuic_pair(client, ops()));

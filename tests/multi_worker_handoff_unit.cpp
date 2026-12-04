@@ -233,11 +233,11 @@ namespace {
         require(sum == kTotal + 8, "total dispatched sessions exact across 4 workers");
 
         auto snap_before = server.traffic_snapshot();
-        require(snap_before.bytes.upload >= kTotal * kPayloadBytes && snap_before.bytes.download >= kTotal * kPayloadBytes, "handoff byte totals");
+        require(snap_before.bytes.upload() >= kTotal * kPayloadBytes && snap_before.bytes.download() >= kTotal * kPayloadBytes, "handoff byte totals");
         server.stop();
         auto snap_after = server.traffic_snapshot();
         require(!server.healthy() && snap_after.active.empty() &&
-            snap_after.bytes.upload == snap_before.bytes.upload && snap_after.bytes.download == snap_before.bytes.download,
+            snap_after.bytes.upload() == snap_before.bytes.upload() && snap_after.bytes.download() == snap_before.bytes.download(),
             "post-stop detach_child folded upload & download bytes preserved");
         std::println("  [tcp-handoff-120] 4-worker single-acceptor ({}/{}/{}/{}) + TrafficRegistry fold PASSED",
             counts[0], counts[1], counts[2], counts[3]);
@@ -417,7 +417,7 @@ namespace {
                 require(parent.close_group_sessions("", std::size_t{0}) == 1, "tuic close_group_sessions closed second stream");
                 for (int i = 0; i < 60 && !parent.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(20ms);
                 auto done_snap = parent.traffic_snapshot();
-                up_before = done_snap.bytes.upload; down_before = done_snap.bytes.download;
+                up_before = done_snap.bytes.upload(); down_before = done_snap.bytes.download();
                 ok = done_snap.active.empty() && up_before >= msg.size() && down_before >= msg.size();
                 co_return capy::results<>{};
             };
@@ -426,7 +426,7 @@ namespace {
             ctx.run(); host.stop();
             auto post_stop = parent.traffic_snapshot();
             require(ok && host.healthy() && post_stop.active.empty() &&
-                post_stop.bytes.upload >= up_before && post_stop.bytes.download >= down_before,
+                post_stop.bytes.upload() >= up_before && post_stop.bytes.download() >= down_before,
                 "tuic multi-worker child TrafficRegistry detach_child fold");
         }
         {
@@ -456,7 +456,7 @@ namespace {
                 require(parent.traffic_snapshot().active.size() == 1, "hy2 close id closed first stream");
                 require(parent.close_group_sessions("", std::size_t{0}) == 1, "hy2 close_group_sessions closed second stream");
                 for (int i = 0; i < 60 && !parent.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(20ms);
-                auto done_snap = parent.traffic_snapshot(); up_before = done_snap.bytes.upload;
+                auto done_snap = parent.traffic_snapshot(); up_before = done_snap.bytes.upload();
                 ok = done_snap.active.empty() && up_before >= 28;
                 co_return capy::results<>{};
             };
@@ -464,7 +464,7 @@ namespace {
             capy::run_async(ctx.get_executor())(run_h(client, ops()));
             ctx.run(); host.stop();
             auto post_stop = parent.traffic_snapshot();
-            require(ok && host.healthy() && post_stop.active.empty() && post_stop.bytes.upload >= up_before,
+            require(ok && host.healthy() && post_stop.active.empty() && post_stop.bytes.upload() >= up_before,
                 "hy2 multi-worker child TrafficRegistry detach_child fold");
         }
         std::println("  [quic-child-traffic] {}-worker TuicHost & Hysteria2Host child TrafficRegistry + group close + fold PASSED", kQuicWorkers);

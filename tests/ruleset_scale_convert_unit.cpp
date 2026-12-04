@@ -326,43 +326,47 @@ namespace {
         {
             auto reg = retired_tcp.front()->listeners.front().server->track_traffic(
                 relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true);
-            reg.count(true, 4096);
-            reg.count(false, 8192);
+            reg.count(true, 4096, false);
+            reg.count(false, 8192, false);
             auto during = cli::run_detail::build_control_api_snapshot(active_listeners, running, 1, names, nullptr, nullptr,
-                ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, {0, 0});
-            check(during.listeners.size() == 1 && during.listeners[0].upload_bytes == 4096 && during.listeners[0].download_bytes == 8192,
+                ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, {});
+            check(during.listeners.size() == 1 && during.listeners[0].upload_bytes == 4096 && during.listeners[0].download_bytes == 8192 &&
+                during.listeners[0].direct_upload_bytes == 4096 && during.listeners[0].direct_download_bytes == 8192,
                 "R5 P2-5 snapshot includes retired generation bytes while draining");
             auto st = cli::run_detail::control_request(active_listeners, running, 1, names, cmd_status, nop_pub, std::nullopt,
-                nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, {0, 0});
-            check(st && st->contains("active=1 upload=4096 download=8192"), "R5 P2-5 UDS status includes draining retired bytes");
+                nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, {});
+            check(st && st->contains("active=1 upload=4096 download=8192 direct-upload=4096 direct-download=8192"),
+                "R5 P2-5 UDS status includes draining retired bytes");
         }
 
         // Reclaim drained retired generation after deadline: bytes MUST be folded into reclaimed accumulators!
         retired_tcp.front()->deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-        std::uint64_t rec_up = 0, rec_down = 0;
-        bool drained = cli::run_detail::reclaim_retired_generations(retired_tcp, false, rec_up, rec_down);
-        check(drained && retired_tcp.empty() && rec_up == 4096 && rec_down == 8192,
+        relay::TrafficBytes rec_bytes{};
+        bool drained = cli::run_detail::reclaim_retired_generations(retired_tcp, false, rec_bytes);
+        check(drained && retired_tcp.empty() && rec_bytes.direct_upload == 4096 && rec_bytes.direct_download == 8192,
             "R5 P2-5 reclaim_retired_generations folds drained bytes before erasing generation");
 
         auto after = cli::run_detail::build_control_api_snapshot(active_listeners, running, 1, names, nullptr, nullptr,
-            ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, {rec_up, rec_down});
+            ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, rec_bytes);
         check(after.listeners.size() == 1 && after.listeners[0].upload_bytes == 4096 && after.listeners[0].download_bytes == 8192,
             "R5 P2-5 cumulative traffic does not regress to 0 after retired generation eviction");
         auto st_after = cli::run_detail::control_request(active_listeners, running, 1, names, cmd_status, nop_pub, std::nullopt,
-            nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, {rec_up, rec_down});
+            nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, rec_bytes);
         check(st_after && st_after->contains("active=0 upload=4096 download=8192"), "R5 P2-5 UDS status preserves reclaimed bytes");
 
         {
             auto reg2 = active_listeners.front().server->track_traffic(
-                relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true);
-            reg2.count(true, 1024);
-            reg2.count(false, 2048);
+                relay::TrafficProtocol::socks5, relay::ConnectPath::tunnel, std::nullopt, 443, true);
+            reg2.count(true, 1024, true);
+            reg2.count(false, 2048, true);
             auto combined = cli::run_detail::build_control_api_snapshot(active_listeners, running, 1, names, nullptr, nullptr,
-                ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, {rec_up, rec_down});
-            check(combined.listeners.size() == 1 && combined.listeners[0].upload_bytes == 5120 && combined.listeners[0].download_bytes == 10240,
-                "R5 P2-5 reclaimed bytes add cleanly with active generation bytes");
+                ops, ctrl, nullptr, control_api::SnapshotFields::listeners, std::nullopt, retired_tcp, rec_bytes);
+            check(combined.listeners.size() == 1 && combined.listeners[0].upload_bytes == 5120 && combined.listeners[0].download_bytes == 10240 &&
+                combined.listeners[0].direct_upload_bytes == 4096 && combined.listeners[0].proxy_upload_bytes == 1024 &&
+                combined.listeners[0].direct_download_bytes == 8192 && combined.listeners[0].proxy_download_bytes == 2048,
+                "R5 P2-5 reclaimed bytes add cleanly with active generation direct+proxy bytes");
             auto st_comb = cli::run_detail::control_request(active_listeners, running, 1, names, cmd_status, nop_pub, std::nullopt,
-                nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, {rec_up, rec_down});
+                nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, retired_tcp, rec_bytes);
             check(st_comb && st_comb->contains("active=1 upload=5120 download=10240"), "R5 P2-5 UDS status adds reclaimed + active bytes");
         }
         std::cout << "  [PASS] R5 P2-5 retired generation traffic preserved across generation reclamation\n";

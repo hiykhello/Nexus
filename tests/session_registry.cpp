@@ -103,13 +103,19 @@ auto test_traffic_registry_children_and_ids() -> bool {
     auto* a_slot = child_a->add({.destination_port = 443, .protocol = p::TrafficProtocol::hysteria2, .can_close = true, .group_tag = "grp"});
     auto* b_slot = child_b->add({.destination_port = 8443, .protocol = p::TrafficProtocol::tuic, .can_close = false, .group_tag = "other"});
     if (!p_slot || !a_slot || !b_slot) return false;
-    p_slot->upload.store(100, std::memory_order_relaxed);
-    a_slot->upload.store(200, std::memory_order_relaxed);
-    a_slot->download.store(300, std::memory_order_relaxed);
-    b_slot->download.store(400, std::memory_order_relaxed);
+    p_slot->direct_upload.store(100, std::memory_order_relaxed);
+    a_slot->proxy_upload.store(200, std::memory_order_relaxed);
+    a_slot->proxy_download.store(300, std::memory_order_relaxed);
+    b_slot->direct_download.store(400, std::memory_order_relaxed);
 
     auto snap = parent->snapshot();
-    if (snap.active.size() != 3 || snap.bytes.upload != 300 || snap.bytes.download != 700) return false;
+    auto totals = parent->totals_snapshot();
+    if (snap.active.size() != 3 || snap.bytes.upload() != 300 || snap.bytes.download() != 700 ||
+        snap.bytes.direct_upload != 100 || snap.bytes.proxy_upload != 200 ||
+        snap.bytes.direct_download != 400 || snap.bytes.proxy_download != 300 ||
+        totals.active_sessions != 3 || totals.bytes.upload() != 300 || totals.bytes.download() != 700 ||
+        totals.bytes.direct_upload != 100 || totals.bytes.proxy_upload != 200 ||
+        totals.bytes.direct_download != 400 || totals.bytes.proxy_download != 300) return false;
 
     // Close by ID propagates to attached children and respects can_close.
     if (parent->request_close(a_slot->connection.id) != p::TrafficCloseRequest::queued) return false;
@@ -126,7 +132,9 @@ auto test_traffic_registry_children_and_ids() -> bool {
     parent->detach_child(child_a.get());
     parent->detach_child(child_a.get()); // idempotent detach
     auto snap2 = parent->snapshot();
-    if (snap2.active.size() != 2 || snap2.bytes.upload != 300 || snap2.bytes.download != 700) return false;
+    auto totals2 = parent->totals_snapshot();
+    if (snap2.active.size() != 2 || snap2.bytes.upload() != 300 || snap2.bytes.download() != 700 ||
+        totals2.active_sessions != 2 || totals2.bytes.proxy_upload != 200 || totals2.bytes.proxy_download != 300) return false;
 
     // Batched thread-local traffic ID allocator: 8 threads x 600 adds (>2 blocks each) must produce
     // strictly unique, nonzero, monotonic-per-thread IDs.
@@ -192,12 +200,14 @@ auto test_concurrent_detach_child_snapshot_monotonic() -> bool {
                 std::uint64_t prev_up = 0, prev_down = 0;
                 while (!workers_done.load(std::memory_order_acquire)) {
                     auto snap = parent->snapshot();
-                    if (snap.bytes.upload < prev_up || snap.bytes.download < prev_down) {
+                    auto totals = parent->totals_snapshot();
+                    if (snap.bytes.upload() < prev_up || snap.bytes.download() < prev_down ||
+                        totals.bytes.upload() < prev_up || totals.bytes.download() < prev_down) {
                         mono_ok.store(false, std::memory_order_relaxed);
                         return;
                     }
-                    prev_up = snap.bytes.upload;
-                    prev_down = snap.bytes.download;
+                    prev_up = std::min(snap.bytes.upload(), totals.bytes.upload());
+                    prev_down = std::min(snap.bytes.download(), totals.bytes.download());
                 }
             });
         }
@@ -208,8 +218,8 @@ auto test_concurrent_detach_child_snapshot_monotonic() -> bool {
                 for (int s = 0; s < kSessionsPerChild; ++s) {
                     auto* slot = c->add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
                     if (!slot) { mono_ok.store(false, std::memory_order_relaxed); return; }
-                    slot->upload.fetch_add(kUp, std::memory_order_relaxed);
-                    slot->download.fetch_add(kDown, std::memory_order_relaxed);
+                    slot->direct_upload.fetch_add(kUp, std::memory_order_relaxed);
+                    slot->proxy_download.fetch_add(kDown, std::memory_order_relaxed);
                     c->remove(*slot);
                 }
                 parent->detach_child(c.get());
@@ -220,12 +230,26 @@ auto test_concurrent_detach_child_snapshot_monotonic() -> bool {
         for (auto& rd : readers) rd.join();
         if (!mono_ok.load()) return false;
         auto final_snap = parent->snapshot();
+        auto final_totals = parent->totals_snapshot();
         auto const expected_up = static_cast<std::uint64_t>(kChildren) * kSessionsPerChild * kUp;
         auto const expected_down = static_cast<std::uint64_t>(kChildren) * kSessionsPerChild * kDown;
-        if (!final_snap.active.empty() || final_snap.bytes.upload != expected_up ||
-            final_snap.bytes.download != expected_down) return false;
+        if (!final_snap.active.empty() || final_snap.bytes.upload() != expected_up ||
+            final_snap.bytes.download() != expected_down || final_snap.bytes.direct_upload != expected_up ||
+            final_snap.bytes.proxy_download != expected_down || final_totals.active_sessions != 0 ||
+            final_totals.bytes.upload() != expected_up || final_totals.bytes.download() != expected_down) return false;
     }
-    return true;
+    // Dynamic uncapped chunked growth (> 4096 concurrent slots).
+    p::TrafficRegistry uncapped;
+    std::vector<p::TrafficRegistry::Slot*> held;
+    held.reserve(5000);
+    for (int i = 0; i < 5000; ++i) {
+        auto* s = uncapped.add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
+        if (!s) return false;
+        held.push_back(s);
+    }
+    if (uncapped.totals_snapshot().active_sessions != 5000) return false;
+    for (auto* s : held) uncapped.remove(*s);
+    return uncapped.totals_snapshot().active_sessions == 0;
 }
 
 auto main() -> int {

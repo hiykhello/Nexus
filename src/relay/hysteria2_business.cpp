@@ -43,7 +43,7 @@ namespace relay {
             struct Incoming {
                 Slot& slot;
                 static constexpr bool accounts_download=true;
-                auto send_packet(net::ProxyAddress const& address,std::span<std::uint8_t const> payload)->capy::task<bool> {
+                auto send_packet(net::ProxyAddress const& address,std::span<std::uint8_t const> payload,bool is_proxy=false)->capy::task<bool> {
                     if(address.family!=net::ProxyAddressFamily::ipv4 && address.family!=net::ProxyAddressFamily::ipv6) co_return false;
                     auto& owner=slot.owner;
                     auto deadline=Clock::now()+std::chrono::seconds(10);
@@ -82,7 +82,7 @@ namespace relay {
                         if (*done) {
                             guard.done=true;
                             credit->complete(payload.size());
-                            slot.session.count_traffic(false,payload.size());
+                            slot.session.count_traffic(false,payload.size(),is_proxy);
                             co_return true;
                         }
                         auto [error]=co_await io::timeout(owner.outgoing_changed.wait(),deadline);
@@ -185,7 +185,7 @@ namespace relay {
                             if(sent){
                                 credit->complete(packet->payload.size());
                                 slot->session.record_datagram_route(false,*selected);
-                                slot->session.count_traffic(true,packet->payload.size());
+                                slot->session.count_traffic(true,packet->payload.size(),false);
                                 slot->session.touched=now;
                                 (void)receiver.consume();return 0;
                             }

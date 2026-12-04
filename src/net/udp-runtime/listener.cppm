@@ -238,7 +238,7 @@ export namespace shadowsocks::detail {
                     udp_capy::const_buffer(response.wire.data(),response.wire.size()),target);
                 if (!error && size==response.wire.size()) {
                     credit->complete(response.payload_size);
-                    state_.dispatcher().delivered(response.session,false,response.payload_size);
+                    state_.dispatcher().delivered(response.session,false,response.payload_size,response.is_proxy);
                 }
             }
         }
@@ -271,6 +271,7 @@ export namespace shadowsocks::detail {
             auto response=state_.dispatcher().tunnel_response(state_.key(),session,source,payload,Clock::now(),*seconds);
             if(!response)return UdpTunnelReplyResult::error;
             if(!*response)return UdpTunnelReplyResult::dropped;
+            (**response).is_proxy=true;
             auto index=(**response).peer.ingress;
             if(index>=senders_.size())return UdpTunnelReplyResult::error;
             auto& sender=senders_[index];sender.push(std::move(**response));++send_pending_;

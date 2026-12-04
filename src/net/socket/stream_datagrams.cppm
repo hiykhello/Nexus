@@ -228,7 +228,7 @@ export namespace net::stream_datagrams {
         auto delivered=[&](auto& credit,bool ordered,UdpSelection const& selection) {
             credit.complete(frame.payload.size());
             state.session.record_datagram_route(ordered,selection);
-            state.session.count_traffic(true,frame.payload.size());
+            state.session.count_traffic(true,frame.payload.size(),selection.outbound>=2);
             state.session.touched=Clock::now();
         };
         if(state.ordered) {
@@ -241,7 +241,7 @@ export namespace net::stream_datagrams {
             state.resolving=false;
             if (!choice || state.canceled || state.session.closed || Clock::now()>=deadline || choice->outbound==1) co_return;
             if (choice->dns_reply) {
-                if (!co_await send_reply(state,frame.destination,*choice->dns_reply,deadline)) state.session.close();
+                if (!co_await send_reply(state,frame.destination,*choice->dns_reply,deadline,false)) state.session.close();
                 co_return;
             }
             for(auto candidate:choice->candidates) while(!state.session.closed && Clock::now()<deadline) {
@@ -378,7 +378,7 @@ export namespace net::stream_datagrams {
                 if (!result) { state.session.close(); break; }
                 if (*result) {
                     auto const& reply=**result;
-                    if (!co_await send_reply(state,peer_address(reply.source),std::span(bytes).first(reply.size))) {
+                    if (!co_await send_reply(state,peer_address(reply.source),std::span(bytes).first(reply.size),Clock::now()+300s,false)) {
                         state.session.close(); break;
                     }
                     continue;
@@ -409,7 +409,7 @@ export namespace net::stream_datagrams {
                         ProxyAddress source; source.family=reply->source->family==xudp::Family::ipv4 ? ProxyAddressFamily::ipv4 : ProxyAddressFamily::ipv6;
                         source.length=reply->source->length; source.port=reply->source->port;
                         std::copy_n(reply->source->bytes.begin(),source.length,source.bytes.begin());
-                        if (!co_await send_reply(state,source,reply->payload)) { state.session.close(); break; }
+                        if (!co_await send_reply(state,source,reply->payload,Clock::now()+300s,true)) { state.session.close(); break; }
                     }
                 } else {
                     auto peer=index<state.routed.soft_cap() ? ProxyAddress{} : peer_address(state.fixed.peer(index-state.routed.soft_cap()));
@@ -434,7 +434,7 @@ export namespace net::stream_datagrams {
                                 if (error && state.session.closed) break;
                             }
                             if (!state.session.closed && !slot.rotating && slot.authorization.accepts(source)) {
-                                if (!co_await send_reply(state,packet->destination,packet->payload)) { state.session.close(); break; }
+                                if (!co_await send_reply(state,packet->destination,packet->payload,Clock::now()+300s,true)) { state.session.close(); break; }
                             }
                             (void)decoder.consume();
                         }

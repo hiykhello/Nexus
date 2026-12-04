@@ -292,7 +292,7 @@ namespace {
         void (*cancel_dns)(void*) noexcept = nullptr;
         auto close() noexcept -> void { closed = true; stop.request_stop(); }
         auto record_datagram_route(bool, net::UdpSelection const&) noexcept -> void {}
-        auto count_traffic(bool, std::size_t) noexcept -> void {}
+        auto count_traffic(bool, std::size_t, bool) noexcept -> void {}
         std::chrono::steady_clock::time_point touched{};
     };
 

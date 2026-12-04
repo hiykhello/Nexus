@@ -7,7 +7,21 @@ import :types;
 
 namespace relay {
     export struct TrafficBytes {
-        std::uint64_t upload = 0, download = 0;
+        std::uint64_t direct_upload = 0, direct_download = 0;
+        std::uint64_t proxy_upload = 0, proxy_download = 0;
+        [[nodiscard]] constexpr auto upload() const noexcept -> std::uint64_t { return direct_upload + proxy_upload; }
+        [[nodiscard]] constexpr auto download() const noexcept -> std::uint64_t { return direct_download + proxy_download; }
+        constexpr auto operator+=(TrafficBytes const& o) noexcept -> TrafficBytes& {
+            direct_upload += o.direct_upload;
+            direct_download += o.direct_download;
+            proxy_upload += o.proxy_upload;
+            proxy_download += o.proxy_download;
+            return *this;
+        }
+    };
+    export struct TrafficTotals {
+        TrafficBytes bytes;
+        std::size_t active_sessions = 0;
     };
     export enum class TrafficProtocol {
         socks5, http_connect, http_forward, socks_udp, trojan, shadowsocks, vless,
@@ -36,14 +50,20 @@ namespace relay {
         std::size_t outbound = 0;
     };
     export class GroupRuntimeHooks {
-        static constexpr std::size_t kMaxGroups = 128;
-        static constexpr std::size_t kMaxFailures = 64;
-        std::array<std::atomic<std::int64_t>, kMaxGroups> last_active_ms_{};
+        static constexpr std::size_t kGroupChunkShift = 7;
+        static constexpr std::size_t kGroupChunkSize = std::size_t{1} << kGroupChunkShift;
+        static constexpr std::size_t kMaxGroupChunks = 512;
+        static constexpr std::size_t kMaxFailures = 4096;
+        struct GroupChunk { std::array<std::atomic<std::int64_t>, kGroupChunkSize> ts{}; };
+        std::array<std::atomic<GroupChunk*>, kMaxGroupChunks> chunks_{};
         mutable std::mutex mutex_;
         std::deque<GroupDialFailure> failures_;
         void (*wake_)() noexcept = nullptr;
     public:
         explicit GroupRuntimeHooks(void (*wake)() noexcept = nullptr) noexcept : wake_(wake) {}
+        GroupRuntimeHooks(GroupRuntimeHooks const&) = delete;
+        auto operator=(GroupRuntimeHooks const&) -> GroupRuntimeHooks& = delete;
+        ~GroupRuntimeHooks();
         auto mark_active(std::size_t group_index) noexcept -> void;
         [[nodiscard]] auto last_active_ms(std::size_t group_index) const noexcept -> std::int64_t;
         auto record_dial_failure(std::string_view group_tag, std::size_t outbound) noexcept -> void;
@@ -77,22 +97,25 @@ namespace relay {
             std::size_t active_index = 0;
             std::atomic<ConnectPath> path{ConnectPath::dialing};
             std::atomic_bool close_requested{false};
-            std::atomic<std::uint64_t> upload{0}, download{0};
+            std::atomic<std::uint64_t> direct_upload{0}, direct_download{0}, proxy_upload{0}, proxy_download{0};
             auto bytes() const noexcept -> TrafficBytes;
         };
-        explicit TrafficRegistry(std::size_t);
+        explicit TrafficRegistry(std::size_t = 0);
         auto add(ActiveConnection) -> Slot*;
         auto remove(Slot&) noexcept -> void;
         auto record_route(Slot&, TrafficRoute, ConnectPath, std::string_view group_tag = {}) noexcept -> void;
         auto record_group(Slot&, std::string_view group_tag) noexcept -> void;
         auto attach_child(std::shared_ptr<TrafficRegistry> child) -> void;
         auto detach_child(TrafficRegistry const* child) noexcept -> void;
+        auto totals_snapshot() const -> TrafficTotals;
         auto snapshot() const -> TrafficSnapshot;
         auto request_close(std::uint64_t id) -> TrafficCloseRequest;
         auto close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound = {}) -> std::size_t;
     private:
+        static constexpr std::size_t kSlotChunkSize = 64;
+        struct SlotChunk { std::array<Slot, kSlotChunkSize> slots; };
         mutable std::mutex mutex_;
-        std::vector<Slot> slots_;
+        std::vector<std::unique_ptr<SlotChunk>> chunks_;
         std::vector<Slot*> free_, active_;
         std::vector<std::shared_ptr<TrafficRegistry>> children_;
         TrafficBytes finished_;
@@ -124,9 +147,11 @@ namespace relay {
         auto select_path(ConnectPath path) noexcept -> void {
             if (slot_) slot_->path.store(path, std::memory_order_relaxed);
         }
-        auto count(bool upstream, std::size_t bytes) noexcept -> void {
+        auto count(bool upstream, std::size_t bytes, bool is_proxy) noexcept -> void {
             if (slot_) {
-                auto& counter = upstream ? slot_->upload : slot_->download;
+                auto& counter = is_proxy
+                    ? (upstream ? slot_->proxy_upload : slot_->proxy_download)
+                    : (upstream ? slot_->direct_upload : slot_->direct_download);
                 counter.fetch_add(bytes, std::memory_order_relaxed);
             }
         }

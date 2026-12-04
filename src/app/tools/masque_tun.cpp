@@ -226,7 +226,7 @@ namespace cli::tun_enabled {
                 if (tun_port) {
                     if (link.mtu_report_size && client.send(std::span(link.mtu_report).first(link.mtu_report_size))) { link.mtu_report_size = 0; moved = true; }
                     if (!pending_tun_tx.empty()) {
-                        if (client.send(pending_tun_tx)) { traffic.count(true, pending_tun_tx.size()); pending_tun_tx.clear(); moved = true; }
+                        if (client.send(pending_tun_tx)) { traffic.count(true, pending_tun_tx.size(), true); pending_tun_tx.clear(); moved = true; }
                     }
                     if (pending_tun_tx.empty()) {
                         for (unsigned i = 0; i < 16; ++i) {
@@ -235,13 +235,13 @@ namespace cli::tun_enabled {
                             if (!*rd) break;
                             auto pkt = std::span<std::uint8_t const>(scratch).first(**rd);
                             if (!link.permits(pkt, false)) continue;
-                            if (client.send(pkt)) { traffic.count(true, pkt.size()); moved = true; }
+                            if (client.send(pkt)) { traffic.count(true, pkt.size(), true); moved = true; }
                             else { pending_tun_tx.assign(pkt.begin(), pkt.end()); moved = false; break; }
                         }
                     }
                     if (!pending_tun_rx.empty()) {
                         auto wr = tun_port->write_packet(pending_tun_rx);
-                        if (wr) { traffic.count(false, pending_tun_rx.size()); pending_tun_rx.clear(); moved = true; }
+                        if (wr) { traffic.count(false, pending_tun_rx.size(), true); pending_tun_rx.clear(); moved = true; }
                         else if (!is_again(wr.error())) { fail("CONNECT-IP TUN write failed: " + wr.error().message()); co_return capy::results<>{}; }
                     }
                     if (pending_tun_rx.empty()) {
@@ -250,7 +250,7 @@ namespace cli::tun_enabled {
                             moved = true;
                             if (link.permits(*pkt, true)) {
                                 auto wr = tun_port->write_packet(*pkt);
-                                if (wr) traffic.count(false, pkt->size());
+                                if (wr) traffic.count(false, pkt->size(), true);
                                 else if (is_again(wr.error())) { pending_tun_rx = std::move(*pkt); break; }
                                 else { fail("CONNECT-IP TUN write failed: " + wr.error().message()); co_return capy::results<>{}; }
                             } else if (link.snap && pkt->size() > link.snap->config.mtu && !link.mtu_report_size && Clock::now() >= link.next_mtu_report) {

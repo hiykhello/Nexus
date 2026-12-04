@@ -234,6 +234,7 @@ namespace relay {
                 }
                 flow->resolved_target = dst; flow->upstream.emplace(ctx);
                 if (net::prepare_udp_socket(*flow->upstream, dst, flow->session.direct_tcp_options ? &flow->session.direct_tcp_options->binding : nullptr, deadline)) co_return;
+                flow->session.select_traffic_path(ConnectPath::direct);
                 flow->connected = true;
                 auto writer = [&]() -> capy::task<capy::results<>> {
                     while (!stopping_ && flow->active) {
@@ -250,7 +251,7 @@ namespace relay {
                                 for (std::size_t i = 0; i < *sent; ++i) {
                                     total += flow->tx_queue.front().size(); buf_pool_.release(std::move(flow->tx_queue.front())); flow->tx_queue.pop_front();
                                 }
-                                flow->session.touched = flow->last_active = Clock::now(); if (total) flow->session.count_traffic(true, total); continue;
+                                flow->session.touched = flow->last_active = Clock::now(); if (total) flow->session.count_traffic(true, total, false); continue;
                             }
                             if (!sent) {
                                 if (sent.error() != std::errc::message_size) break;
@@ -261,7 +262,7 @@ namespace relay {
                         auto [ec, n] = co_await flow->upstream->send_to(capy::const_buffer(raw_bytes_ptr(pkt), pkt.size()), flow->resolved_target);
                         buf_pool_.release(std::move(pkt));
                         if (ec) { if (ec == std::errc::message_size) continue; break; }
-                        flow->session.touched = flow->last_active = Clock::now(); if (n) flow->session.count_traffic(true, n);
+                        flow->session.touched = flow->last_active = Clock::now(); if (n) flow->session.count_traffic(true, n, false);
                     }
                     flow->cancel(); co_return capy::results<>{};
                 };
@@ -277,7 +278,7 @@ namespace relay {
                         };
                         on_reply(peer, std::span(buf.data(), n));
                         drain_udp_recv_batch(platform::to_socket_handle(flow->upstream->native_handle()), 1, [&] { return !stopping_ && flow->active; }, on_reply);
-                        if (saw_reply) { flow->session.touched = flow->last_active = now; if (batch_bytes) flow->session.count_traffic(false, batch_bytes); }
+                        if (saw_reply) { flow->session.touched = flow->last_active = now; if (batch_bytes) flow->session.count_traffic(false, batch_bytes, false); }
                     }
                     flow->cancel();
                     co_return capy::results<>{};
@@ -309,7 +310,7 @@ namespace relay {
                     auto const pkt_len = pkt.size();
                     buf_pool_.release(std::move(pkt));
                     if (!wire || !co_await flow->tunnel->send(*wire)) break;
-                    flow->session.touched = flow->last_active = Clock::now(); flow->session.count_traffic(true, pkt_len);
+                    flow->session.touched = flow->last_active = Clock::now(); flow->session.count_traffic(true, pkt_len, true);
                 }
                 flow->cancel();
                 co_return capy::results<>{};
@@ -327,7 +328,7 @@ namespace relay {
                         if (step.status == net::DatagramStatus::accepted) {
                             if (auto dg = dec.packet()) {
                                 flow->session.touched = flow->last_active = Clock::now();
-                                flow->session.count_traffic(false, dg->payload.size());
+                                flow->session.count_traffic(false, dg->payload.size(), true);
                                 enqueue_reply(flow->client, dg->payload);
                             }
                             (void)dec.consume();

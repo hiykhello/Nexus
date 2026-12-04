@@ -166,7 +166,7 @@ namespace control_api {
             }
             if (method == "GET" && path == "/v1/diagnostics")
                 return with_cors(build_http_response(200, "OK", "application/json",
-                    render_diagnostics_json(fetch(SnapshotFields::meta | SnapshotFields::listeners | SnapshotFields::connections))));
+                    render_diagnostics_json(fetch(SnapshotFields::meta | SnapshotFields::listeners))));
             if (method == "GET" && path == "/v1/events") {
                 std::string_view cursor = "0";
                 if (query.starts_with("cursor=")) {

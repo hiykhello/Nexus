@@ -247,10 +247,11 @@ export namespace cli::run_detail {
         control_api::SnapshotFields fields = control_api::SnapshotFields::all,
         std::optional<std::uint64_t> target_connection_id = std::nullopt,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0},
+        relay::TrafficBytes reclaimed_bytes = {},
         std::optional<control_api::RuntimeComponents> const& components = std::nullopt,
         cli::OpenVpnServerRuntime const* openvpn_servers = nullptr,
-        EndpointRuntimeHealth const* endpoint_health = nullptr) -> control_api::ControlSnapshot {
+        EndpointRuntimeHealth const* endpoint_health = nullptr,
+        relay::Server const* endpoint_server = nullptr) -> control_api::ControlSnapshot {
         control_api::ControlSnapshot snap{};
         bool need_meta = control_api::has_field(fields, control_api::SnapshotFields::meta);
         bool need_listeners = control_api::has_field(fields, control_api::SnapshotFields::listeners);
@@ -297,17 +298,19 @@ export namespace cli::run_detail {
             auto collect_rows = [&](std::size_t index, std::span<relay::ActiveConnection const> active_rows) -> bool {
                 if (!need_connections) return false;
                 for (auto const& row : active_rows) {
-                    if (target_connection_id) {
-                        if (row.id != *target_connection_id) continue;
-                    } else if (snap.connections.size() >= 1024) break;
+                    if (target_connection_id && row.id != *target_connection_id) continue;
                     control_api::ConnectionMetric cm{};
                     cm.id = row.id;
                     cm.listener = index;
                     cm.protocol = std::string(relay::traffic_protocol_name(row.protocol));
                     cm.path = std::string(control_path(row.path));
                     cm.destination_port = row.destination_port;
-                    cm.upload_bytes = row.bytes.upload;
-                    cm.download_bytes = row.bytes.download;
+                    cm.upload_bytes = row.bytes.upload();
+                    cm.download_bytes = row.bytes.download();
+                    cm.direct_upload_bytes = row.bytes.direct_upload;
+                    cm.direct_download_bytes = row.bytes.direct_download;
+                    cm.proxy_upload_bytes = row.bytes.proxy_upload;
+                    cm.proxy_download_bytes = row.bytes.proxy_download;
                     cm.inbound = row.inbound_name;
                     if (row.source) cm.source = control_endpoint(*row.source);
                     cm.process_path = row.process_path;
@@ -330,31 +333,73 @@ export namespace cli::run_detail {
                 }
                 return false;
             };
+            auto add_listener = [](control_api::ListenerMetric& dst, std::size_t active, relay::TrafficBytes const& b) {
+                dst.active_sessions += active;
+                dst.upload_bytes += b.upload();
+                dst.download_bytes += b.download();
+                dst.direct_upload_bytes += b.direct_upload;
+                dst.direct_download_bytes += b.direct_download;
+                dst.proxy_upload_bytes += b.proxy_upload;
+                dst.proxy_download_bytes += b.proxy_download;
+            };
             for (std::size_t index = 0; index < listeners.size(); ++index) {
                 auto const& listener = listeners[index];
-                auto traffic = listener.server->traffic_snapshot();
-                if (need_listeners)
-                    snap.listeners.push_back({index, listener.port, traffic.active.size(),
-                        traffic.bytes.upload, traffic.bytes.download});
-                if (collect_rows(index, traffic.active)) return snap;
-            }
-            for (auto const& gen : retired_tcp) {
-                if (!gen) continue;
-                for (std::size_t index = 0; index < gen->listeners.size(); ++index) {
-                    auto traffic = gen->listeners[index].server->traffic_snapshot();
-                    if (need_listeners && !snap.listeners.empty()) {
-                        auto& slot = snap.listeners[std::min(index, snap.listeners.size() - 1)];
-                        slot.active_sessions += traffic.active.size();
-                        slot.upload_bytes += traffic.bytes.upload;
-                        slot.download_bytes += traffic.bytes.download;
+                if (!need_connections) {
+                    auto t = listener.server->traffic_totals();
+                    control_api::ListenerMetric lm{index, listener.port};
+                    add_listener(lm, t.active_sessions, t.bytes);
+                    snap.listeners.push_back(lm);
+                } else {
+                    auto traffic = listener.server->traffic_snapshot();
+                    if (need_listeners) {
+                        control_api::ListenerMetric lm{index, listener.port};
+                        add_listener(lm, traffic.active.size(), traffic.bytes);
+                        snap.listeners.push_back(lm);
                     }
                     if (collect_rows(index, traffic.active)) return snap;
                 }
             }
-            if (need_listeners && !snap.listeners.empty()) {
-                snap.listeners.front().upload_bytes += reclaimed_bytes.first;
-                snap.listeners.front().download_bytes += reclaimed_bytes.second;
+            for (auto const& gen : retired_tcp) {
+                if (!gen) continue;
+                for (std::size_t index = 0; index < gen->listeners.size(); ++index) {
+                    if (!need_connections) {
+                        auto t = gen->listeners[index].server->traffic_totals();
+                        if (!snap.listeners.empty())
+                            add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], t.active_sessions, t.bytes);
+                    } else {
+                        auto traffic = gen->listeners[index].server->traffic_snapshot();
+                        if (need_listeners && !snap.listeners.empty())
+                            add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], traffic.active.size(), traffic.bytes);
+                        if (collect_rows(index, traffic.active)) return snap;
+                    }
+                }
             }
+            if (endpoint_server) {
+                if (!need_connections) {
+                    auto t = endpoint_server->traffic_totals();
+                    if (snap.listeners.empty()) {
+                        control_api::ListenerMetric lm{0, 0};
+                        add_listener(lm, t.active_sessions, t.bytes);
+                        snap.listeners.push_back(lm);
+                    } else {
+                        add_listener(snap.listeners.front(), t.active_sessions, t.bytes);
+                    }
+                } else {
+                    auto traffic = endpoint_server->traffic_snapshot();
+                    if (need_listeners) {
+                        if (snap.listeners.empty()) {
+                            control_api::ListenerMetric lm{0, 0};
+                            add_listener(lm, traffic.active.size(), traffic.bytes);
+                            snap.listeners.push_back(lm);
+                        } else {
+                            add_listener(snap.listeners.front(), traffic.active.size(), traffic.bytes);
+                        }
+                    }
+                    if (collect_rows(0, traffic.active)) return snap;
+                }
+            }
+            if (need_listeners && !snap.listeners.empty())
+                add_listener(snap.listeners.front(), 0, reclaimed_bytes);
         }
         if (need_groups && running) {
             auto generation = network ? std::optional(network->generation) : std::nullopt;

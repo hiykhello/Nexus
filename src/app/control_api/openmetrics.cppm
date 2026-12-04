@@ -49,6 +49,30 @@ export namespace metrics {
             out += std::format("nexus_traffic_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.download_bytes);
         }
 
+        out += "# HELP nexus_traffic_direct_upload_bytes Cumulative direct-routed uploaded payload bytes per listener.\n";
+        out += "# TYPE nexus_traffic_direct_upload_bytes counter\n";
+        for (auto const& l : snap.listeners) {
+            out += std::format("nexus_traffic_direct_upload_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.direct_upload_bytes);
+        }
+
+        out += "# HELP nexus_traffic_direct_download_bytes Cumulative direct-routed downloaded payload bytes per listener.\n";
+        out += "# TYPE nexus_traffic_direct_download_bytes counter\n";
+        for (auto const& l : snap.listeners) {
+            out += std::format("nexus_traffic_direct_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.direct_download_bytes);
+        }
+
+        out += "# HELP nexus_traffic_proxy_upload_bytes Cumulative proxy-routed uploaded payload bytes per listener.\n";
+        out += "# TYPE nexus_traffic_proxy_upload_bytes counter\n";
+        for (auto const& l : snap.listeners) {
+            out += std::format("nexus_traffic_proxy_upload_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.proxy_upload_bytes);
+        }
+
+        out += "# HELP nexus_traffic_proxy_download_bytes Cumulative proxy-routed downloaded payload bytes per listener.\n";
+        out += "# TYPE nexus_traffic_proxy_download_bytes counter\n";
+        for (auto const& l : snap.listeners) {
+            out += std::format("nexus_traffic_proxy_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.proxy_download_bytes);
+        }
+
         out += "# HELP nexus_outbound_group_members_up Number of healthy members in each outbound group.\n";
         out += "# TYPE nexus_outbound_group_members_up gauge\n";
         out += "# HELP nexus_outbound_group_override Whether an automatic group is manually overridden.\n";

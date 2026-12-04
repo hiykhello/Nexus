@@ -169,10 +169,11 @@ namespace {
             ControlSnapshot s{};
             s.instance = "ws-test";
             s.workers = 2;
-            s.listeners.push_back({.upload_bytes = 123, .download_bytes = 456, .active_sessions = 1});
+            s.listeners.push_back({.active_sessions = 1, .upload_bytes = 123, .download_bytes = 456, .direct_upload_bytes = 100,
+                .direct_download_bytes = 400, .proxy_upload_bytes = 23, .proxy_download_bytes = 56});
             s.connections.push_back({.id = 7, .listener = 0, .protocol = "socks5", .path = "direct",
-                .destination_port = 443, .upload_bytes = 10, .download_bytes = 20, .duration_ms = 50, .can_close = true,
-                .target = "example.com:443", .outbound = "direct"});
+                .destination_port = 443, .upload_bytes = 10, .download_bytes = 20, .direct_upload_bytes = 10, .direct_download_bytes = 20,
+                .target = "example.com:443", .outbound = "direct", .duration_ms = 50, .can_close = true});
             return s;
         };
         int log_calls = 0;
@@ -249,8 +250,10 @@ namespace {
             require(frames[2].payload == R"({"type":"subscribed","channels":["logs","connections","metrics"]})", "frame 2 subscribed");
             require(frames[3].payload.contains(R"("type":"log")") && frames[3].payload.contains(R"("message":"boot")"), "frame 3 log 1");
             require(frames[4].payload.contains(R"("type":"log")") && frames[4].payload.contains(R"("message":"matched")"), "frame 4 log 2");
-            require(frames[5].payload.contains(R"("type":"connections")") && frames[5].payload.contains("example.com:443"), "frame 5 connections");
-            require(frames[6].payload.contains(R"("type":"metrics")") && frames[6].payload.contains(R"("upload_bytes_total":"123")"), "frame 6 metrics");
+            require(frames[5].payload.contains(R"("type":"connections")") && frames[5].payload.contains("example.com:443") &&
+                frames[5].payload.contains(R"("direct_upload_bytes":"10")"), "frame 5 connections");
+            require(frames[6].payload.contains(R"("type":"metrics")") && frames[6].payload.contains(R"("upload_bytes_total":"123")") &&
+                frames[6].payload.contains(R"("direct_upload_bytes_total":"100")") && frames[6].payload.contains(R"("proxy_upload_bytes_total":"23")"), "frame 6 metrics");
             require(frames[7].payload == R"({"type":"pong"})", "frame 7 app pong");
 
             // Reject invalid non-numeric "since" without corrupting log_cursor.

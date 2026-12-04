@@ -198,7 +198,7 @@ namespace relay::session_udp_detail {
                 if (sent == Send::forwarded) credit->complete(packet.packet.data.size());
                 else if (sent == Send::retry) credit->complete(0);
                 if (sent == Send::forwarded && active()) {
-                    session.count_traffic(true, packet.packet.data.size());
+                    session.count_traffic(true, packet.packet.data.size(), true);
                     relay.touched = Clock::now();
                     co_return sent;
                 }
@@ -214,7 +214,7 @@ namespace relay::session_udp_detail {
             auto sent = co_await relay.tunnel->send(*frame);
             if (sent) {
                 credit->complete(packet.packet.data.size());
-                session.count_traffic(true, packet.packet.data.size());
+                session.count_traffic(true, packet.packet.data.size(), true);
             }
             sent = sent && active();
             (void)relay.authorization.finish(*token, sent);

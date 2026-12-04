@@ -129,7 +129,7 @@ namespace relay {
                 tuic::TargetAddress src{peer.family == 4 ? tuic::AddressType::ipv4 : tuic::AddressType::ipv6, {}, peer.address, peer.port};
                 if (entry.over_stream) credit->submit();
                 if (app->send_udp(entry.assoc_id, src, payload, entry.over_stream)) {
-                    credit->complete(payload.size()); entry.touched = now; entry.traffic.count(false, payload.size());
+                    credit->complete(payload.size()); entry.touched = now; entry.traffic.count(false, payload.size(), false);
                     return true;
                 }
             } catch (...) {}
@@ -175,7 +175,7 @@ namespace relay {
                 if (ok) {
                     entry->sent_any = true;
                     credit->complete(item.payload.size()); entry->touched = Clock::now();
-                    entry->over_stream = item.over_stream; entry->traffic.count(true, item.payload.size());
+                    entry->over_stream = item.over_stream; entry->traffic.count(true, item.payload.size(), false);
                 }
                 entry->auth_wake.set();
                 if (!ok && drop_uninitialized()) break;

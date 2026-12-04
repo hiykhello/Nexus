@@ -28,6 +28,10 @@ export namespace control_api {
         std::size_t active_sessions = 0;
         std::uint64_t upload_bytes = 0;
         std::uint64_t download_bytes = 0;
+        std::uint64_t direct_upload_bytes = 0;
+        std::uint64_t direct_download_bytes = 0;
+        std::uint64_t proxy_upload_bytes = 0;
+        std::uint64_t proxy_download_bytes = 0;
     };
 
     struct GroupMemberMetric {
@@ -78,6 +82,10 @@ export namespace control_api {
         std::uint16_t destination_port = 0;
         std::uint64_t upload_bytes = 0;
         std::uint64_t download_bytes = 0;
+        std::uint64_t direct_upload_bytes = 0;
+        std::uint64_t direct_download_bytes = 0;
+        std::uint64_t proxy_upload_bytes = 0;
+        std::uint64_t proxy_download_bytes = 0;
         std::string inbound;
         std::string source;
         std::string target;

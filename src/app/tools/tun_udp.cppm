@@ -74,12 +74,12 @@ export namespace cli::tun_enabled {
         static auto answer_tun_dns(Impl& host, auto& bridge, auto remote, udp::FlowId flow, net::UdpEndpoint source,
             std::unique_ptr<relay::Session> session, dns::Bytes query, Clock::time_point deadline)
             -> capy::task<> {
-            if (!session->closed) session->count_traffic(true, query.size());
+            if (!session->closed) session->count_traffic(true, query.size(), false);
             auto answer = co_await relay::hijack_dns_query(*session, host.routing.executor_context(), query, source, deadline);
             if (!answer || session->closed) co_return;
             auto packet = bridge.reply(flow, remote, *answer, now_ms());
             if (packet && host.queue_udp_reply(std::move(*packet)))
-                session->count_traffic(false, answer->size());
+                session->count_traffic(false, answer->size(), false);
         }
 
         template<class Impl>
@@ -364,7 +364,7 @@ export namespace cli::tun_enabled {
                     bool ok = it->second->socket.send(dial_ep, payload).has_value();
                     if (ok) {
                         host.events.watch_udp(it->second->socket.native_handles(), {is_v6, false, flow});
-                        it->second->traffic.count(true, payload.size());
+                        it->second->traffic.count(true, payload.size(), false);
                     }
                     (void)bridge.complete(flow, tok, ok, now);
                 };
@@ -420,7 +420,7 @@ export namespace cli::tun_enabled {
                             built = bridge->reply(flow, rep, buf.first((**pkt).size), now);
                         }
                         if (built && host.queue_udp_reply(std::move(*built)))
-                            sock.traffic.count(false, (**pkt).size);
+                            sock.traffic.count(false, (**pkt).size, false);
                     }
                 };
                 if (host.events.has_udp_epoll()) {
@@ -477,7 +477,7 @@ export namespace cli::tun_enabled {
                 }
                 if (built && host.queue_udp_reply(std::move(*built)) && rep.owner) {
                     rep.owner->session.touched = std::chrono::steady_clock::now();
-                    rep.owner->session.count_traffic(false, rep.payload.size());
+                    rep.owner->session.count_traffic(false, rep.payload.size(), true);
                 }
             }
             return moved;

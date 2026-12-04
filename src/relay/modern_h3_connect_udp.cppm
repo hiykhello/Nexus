@@ -60,6 +60,7 @@ namespace relay::naive_in_detail {
         st_raw->is_datagram = true;
         std::array<nghttp3::nghttp3_nv, 2> ok_hdrs{naive::h3_nv(":status", "200"), naive::h3_nv("capsule-protocol", "?1")};
         if (!h.respond(ok_hdrs, true)) co_return;
+        child.select_traffic_path(ConnectPath::direct);
         child.relaying = true;
         auto up = [&]() -> capy::task<capy::results<>> {
             while (!child.closed && !parent.closed) {
@@ -68,7 +69,7 @@ namespace relay::naive_in_detail {
                 auto [ec, n] = co_await udp.send_to(capy::const_buffer(pkt->data(), pkt->size()), peer);
                 if (ec) break;
                 child.touched = parent.touched = Clock::now();
-                child.count_traffic(true, n);
+                child.count_traffic(true, n, false);
             }
             child.close();
             co_return capy::results<>{};
@@ -82,7 +83,7 @@ namespace relay::naive_in_detail {
                 if (from != peer) continue;
                 if (!h.send_datagram(std::span(buf).first(n))) break;
                 child.touched = parent.touched = Clock::now();
-                child.count_traffic(false, n);
+                child.count_traffic(false, n, false);
             }
             child.close();
             co_return capy::results<>{};
@@ -145,7 +146,7 @@ namespace relay::naive_in_detail {
                 auto wire = net::encode_datagram(framing, pa, *pkt);
                 if (!wire || !co_await child.tunnel->send(*wire)) break;
                 child.touched = parent.touched = Clock::now();
-                child.count_traffic(true, pkt->size());
+                child.count_traffic(true, pkt->size(), true);
             }
             child.close();
             co_return capy::results<>{};
@@ -163,7 +164,7 @@ namespace relay::naive_in_detail {
                     if (step.status == net::DatagramStatus::accepted) {
                         if (auto dg = dec.packet()) {
                             if (!h.send_datagram(dg->payload)) break;
-                            child.count_traffic(false, dg->payload.size());
+                            child.count_traffic(false, dg->payload.size(), true);
                         }
                         (void)dec.consume();
                     } else if (step.status != net::DatagramStatus::incomplete) break;

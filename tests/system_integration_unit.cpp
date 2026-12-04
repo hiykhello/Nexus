@@ -430,8 +430,9 @@ routing { final "g"; }
         // 4. Dial-failure instant failover (url-test + load-balance + GroupRuntimeHooks wake)
         static std::atomic<int> wake_count{0};
         relay::GroupRuntimeHooks hooks(+[]() noexcept { wake_count.fetch_add(1, std::memory_order_relaxed); });
-        hooks.mark_active(1);
-        require(hooks.last_active_ms(1) > 0, "30B GroupRuntimeHooks records active timestamp");
+        hooks.mark_active(1); hooks.mark_active(500); hooks.mark_active(5000);
+        require(hooks.last_active_ms(1) > 0 && hooks.last_active_ms(500) > 0 && hooks.last_active_ms(5000) > 0,
+            "30B GroupRuntimeHooks records dynamic >128 group active timestamps");
         hooks.record_dial_failure("auto", 2);
         std::vector<relay::GroupDialFailure> drained;
         hooks.drain_dial_failures(drained);

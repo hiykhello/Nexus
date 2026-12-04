@@ -44,6 +44,14 @@ export namespace socks5 {
             if (record) record(context,ordered,route);
         }
     };
+    struct UdpTrafficDelivery {
+        void* owner=nullptr;
+        void (*record)(void*,bool,std::size_t,bool) noexcept=nullptr;
+        explicit operator bool() const noexcept { return record != nullptr; }
+        auto operator()(bool upstream,std::size_t size,bool is_proxy=false) const noexcept -> void {
+            if (record) record(owner,upstream,size,is_proxy);
+        }
+    };
     // Single-owner driver. The policy and association outlive it.
     // Domain resolution is opt-in. The caller must drive step, enforce timeouts,
     // complete or discard a pending domain, and close it with the TCP session.
@@ -52,7 +60,7 @@ export namespace socks5 {
         rules::RouteProgram const& policy_;
         std::optional<std::string_view> auth_user_;
         UdpDirect direct_;
-        net::stream_relay::Delivery delivery_;
+        UdpTrafficDelivery delivery_;
         UdpRouteDelivery route_delivery_;
         net::PrincipalBytes const* byte_budget_=nullptr;
         auto reserve_bytes(bool upstream,std::size_t size) const -> std::optional<net::PrincipalBytes::Reservation>;
@@ -90,7 +98,7 @@ export namespace socks5 {
         bool parked_=false,replaying_=false,collecting_=false;
         auto poll_aliases(UdpIngressStep&) -> void;
         auto step_replies(UdpIngressStep&) -> void;
-        auto queue_reply(UdpDatagram) -> std::expected<UdpReplyStatus,UdpDirectError>;
+        auto queue_reply(UdpDatagram,bool is_proxy=false) -> std::expected<UdpReplyStatus,UdpDirectError>;
         auto promote_parked() -> void;
         auto read_lookahead(UdpIngressStep&) -> std::expected<void,UdpDirectError>;
         std::optional<UdpSelection> tunnel_;
@@ -103,7 +111,7 @@ export namespace socks5 {
         // auth_user is borrowed until this driver and its pending work are destroyed.
         UdpIngress(UdpAssociation& association, rules::RouteProgram const& policy, bool allow_domains=false, bool allow_tunnels=false,
                    std::optional<std::string_view> auth_user={},platform::SocketBinding const* binding=nullptr,bool external_route=false,
-                   net::stream_relay::Delivery delivery={},UdpRouteDelivery route_delivery={}) noexcept
+                   UdpTrafficDelivery delivery={},UdpRouteDelivery route_delivery={}) noexcept
             : association_(association),policy_(policy),auth_user_(auth_user),direct_(association,policy,auth_user,binding),
               delivery_(delivery),route_delivery_(route_delivery),allow_domains_(allow_domains),allow_tunnels_(allow_tunnels),
               external_route_(external_route),binding_(binding) {}
@@ -196,7 +204,7 @@ export namespace socks5 {
         auto complete_tunnel(bool delivered=false) noexcept -> void;
         // Caller verifies source against the particular tunnel's successful sends.
         // A busy result consumes nothing; queued data is owned until delivered.
-        [[nodiscard]] auto queue_tunnel_reply(UdpPeer source, std::span<std::uint8_t const> payload)
+        [[nodiscard]] auto queue_tunnel_reply(UdpPeer source, std::span<std::uint8_t const> payload, bool is_proxy=true)
             -> std::expected<UdpReplyStatus,UdpDirectError>;
         auto close() noexcept -> void;
     };

@@ -34,16 +34,19 @@ export namespace cli::run_detail {
     }
     inline auto print_traffic(relay::TrafficSnapshot const& snapshot, std::size_t listener, std::uint16_t port) -> void {
         using relay::ConnectPath;
-        std::cerr << std::format("traffic listener={} listen-port={} active={} upload={} download={}\n",
-            listener, port, snapshot.active.size(), snapshot.bytes.upload, snapshot.bytes.download);
+        std::cerr << std::format(
+            "traffic listener={} listen-port={} active={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}\n",
+            listener, port, snapshot.active.size(), snapshot.bytes.upload(), snapshot.bytes.download(),
+            snapshot.bytes.direct_upload, snapshot.bytes.direct_download, snapshot.bytes.proxy_upload, snapshot.bytes.proxy_download);
         for (auto const& row : snapshot.active) {
             auto path = row.path == ConnectPath::direct ? "direct" : row.path == ConnectPath::tunnel ? "tunnel" :
                 row.path == ConnectPath::datagrams ? "datagrams" : "dialing";
             std::cerr << std::format("connection listener={} listen-port={} id={} protocol={} path={}"
-                " source-port={} destination-port={} can-close={} upload={} download={}\n",
+                " source-port={} destination-port={} can-close={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}\n",
                 listener, port, row.id, relay::traffic_protocol_name(row.protocol), path,
                 row.source ? row.source->port : 0, row.destination_port, row.can_close ? 1 : 0,
-                row.bytes.upload, row.bytes.download);
+                row.bytes.upload(), row.bytes.download(),
+                row.bytes.direct_upload, row.bytes.direct_download, row.bytes.proxy_upload, row.bytes.proxy_download);
         }
     }
 
@@ -55,10 +58,10 @@ export namespace cli::run_detail {
             auto snapshot = listener.server->traffic_snapshot();
             print_traffic(snapshot, index, listener.port);
             active += snapshot.active.size();
-            total.upload += snapshot.bytes.upload;
-            total.download += snapshot.bytes.download;
+            total += snapshot.bytes;
         }
-        std::cerr << std::format("traffic-total active={} upload={} download={}\n", active, total.upload, total.download);
+        std::cerr << std::format("traffic-total active={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}\n",
+            active, total.upload(), total.download(), total.direct_upload, total.direct_download, total.proxy_upload, total.proxy_download);
     }
 
     inline auto report_ready(logging::Runtime& logs, std::vector<Listener> const& listeners, unsigned workers, bool traffic_stats,

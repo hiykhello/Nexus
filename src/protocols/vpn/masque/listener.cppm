@@ -79,7 +79,7 @@ export namespace masque {
                     [](void* data,std::int64_t stream,bool upstream,std::size_t bytes) noexcept {
                         auto& self=*static_cast<Bundle*>(data);
                         auto flow=self.find_flow(stream);
-                        if (flow!=self.flows.end()) (*flow)->traffic.count(upstream,bytes);
+                        if (flow!=self.flows.end()) (*flow)->traffic.count(upstream,bytes,false);
                     },
                     [](void* data,std::int64_t stream) noexcept {
                         auto& self=*static_cast<Bundle*>(data);

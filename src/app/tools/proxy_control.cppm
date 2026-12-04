@@ -63,7 +63,7 @@ export namespace cli::run_detail {
         dns::ReverseCache* reverse_cache = nullptr, RuntimeRouteModeController* route_mode = nullptr,
         AdHocOutboundProber* prober = nullptr, bool reload_supported = true,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0},
+        relay::TrafficBytes reclaimed_bytes = {},
         std::optional<functional::function_ref<ReloadOutcome()>> reload_preflight = std::nullopt,
         bool include_reload_restart = false,
         CoreComponentHealthState const* component_health = nullptr)
@@ -81,9 +81,10 @@ export namespace cli::run_detail {
             auto now = std::chrono::steady_clock::now();
             auto format_row = [&](std::size_t idx, relay::ActiveConnection const& row) -> std::string {
                 auto dur = now >= row.started ? std::chrono::duration_cast<std::chrono::milliseconds>(now - row.started).count() : 0;
-                auto out = std::format("id={} listener={} protocol={} path={} destination-port={} duration-ms={} can-close={} upload={} download={}",
+                auto out = std::format("id={} listener={} protocol={} path={} destination-port={} duration-ms={} can-close={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}",
                     row.id, idx, relay::traffic_protocol_name(row.protocol), control_path(row.path),
-                    row.destination_port, dur, row.can_close ? 1 : 0, row.bytes.upload, row.bytes.download);
+                    row.destination_port, dur, row.can_close ? 1 : 0, row.bytes.upload(), row.bytes.download(),
+                    row.bytes.direct_upload, row.bytes.direct_download, row.bytes.proxy_upload, row.bytes.proxy_download);
                 if (!row.inbound_name.empty()) out += std::format(" inbound={}", control_name(row.inbound_name));
                 if (row.source) out += std::format(" source={}", control_endpoint(*row.source));
                 if (!row.process_path.empty()) out += std::format(" process-path={:?}", row.process_path);
@@ -319,31 +320,29 @@ export namespace cli::run_detail {
                 result += std::format("network-generation={} links={} addresses={} default-ipv4-routes={} default-ipv6-routes={}\n",
                     network->generation, network->links.size(), network->addresses.size(), ipv4_defaults, ipv6_defaults);
             } else result += "network-generation=unknown\n";
-            struct ListenerTotals { std::uint16_t port; std::size_t active; std::uint64_t upload, download; };
+            struct ListenerTotals { std::uint16_t port; std::size_t active; relay::TrafficBytes bytes; };
             std::vector<ListenerTotals> totals;
             totals.reserve(listeners.size());
             for (auto const& listener : listeners) {
-                auto snapshot = listener.server->traffic_snapshot();
-                totals.push_back({listener.port, snapshot.active.size(), snapshot.bytes.upload, snapshot.bytes.download});
+                auto t = listener.server->traffic_totals();
+                totals.push_back({listener.port, t.active_sessions, t.bytes});
             }
             if (!totals.empty()) {
                 for (auto const& gen : retired_tcp) {
                     if (!gen) continue;
                     for (std::size_t r = 0; r < gen->listeners.size(); ++r) {
-                        auto rs = gen->listeners[r].server->traffic_snapshot();
+                        auto rt = gen->listeners[r].server->traffic_totals();
                         auto& slot = totals[std::min(r, totals.size() - 1)];
-                        slot.active += rs.active.size();
-                        slot.upload += rs.bytes.upload;
-                        slot.download += rs.bytes.download;
+                        slot.active += rt.active_sessions; slot.bytes += rt.bytes;
                     }
                 }
-                totals.front().upload += reclaimed_bytes.first;
-                totals.front().download += reclaimed_bytes.second;
+                totals.front().bytes += reclaimed_bytes;
             }
             for (std::size_t index = 0; index < totals.size(); ++index) {
                 auto const& t = totals[index];
-                result += std::format("listener={} port={} active={} upload={} download={}\n",
-                    index, t.port, t.active, t.upload, t.download);
+                result += std::format("listener={} port={} active={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}\n",
+                    index, t.port, t.active, t.bytes.upload(), t.bytes.download(),
+                    t.bytes.direct_upload, t.bytes.direct_download, t.bytes.proxy_upload, t.bytes.proxy_download);
             }
             if (component_health) {
                 result += std::format("component=listeners state={} healthy={} count={}\n"
@@ -413,7 +412,7 @@ export namespace cli::run_detail {
                 auto line = std::format("id={} protocol={} path={} source-port={} destination-port={} can-close={} upload={} download={}",
                     row.id, relay::traffic_protocol_name(row.protocol), control_path(row.path),
                     row.source ? row.source->port : 0, row.destination_port, row.can_close ? 1 : 0,
-                    row.bytes.upload, row.bytes.download);
+                    row.bytes.upload(), row.bytes.download());
                 if (!row.process_path.empty()) line += std::format(" process-path={:?}", row.process_path);
                 if (row.source_uid) line += std::format(" source-uid={}", *row.source_uid);
                 if (row.transparent_datagram) {
