@@ -32,9 +32,14 @@ namespace packet::endpoint_tun_detail {
 
         public:
             DarwinEndpointTunBackend(DarwinTun tun, DarwinTunNetwork net, TunRoutePlan plan,
-                                     std::string dev_name, int wake_rd, int wake_wr) noexcept
+                                     std::string dev_name) noexcept
                 : tun_(std::move(tun)), network_(std::move(net)), current_plan_(std::move(plan)),
-                  dev_name_(std::move(dev_name)), wake_rd_(wake_rd), wake_wr_(wake_wr) {}
+                  dev_name_(std::move(dev_name)) {}
+
+            auto attach_wake(std::pair<int, int> wake_fds) noexcept -> void {
+                wake_rd_ = wake_fds.first;
+                wake_wr_ = wake_fds.second;
+            }
 
             ~DarwinEndpointTunBackend() override { close(); }
 
@@ -144,8 +149,9 @@ namespace packet::endpoint_tun_detail {
             tun->close();
             return std::unexpected("cannot configure macOS utun routes: " + st.error().message());
         }
-        auto [rd_fd, wr_fd] = pipe_guard.release();
-        return std::make_unique<DarwinEndpointTunBackend>(
-            std::move(*tun), std::move(network), plan, std::move(dev_name), rd_fd, wr_fd);
+        auto backend = std::make_unique<DarwinEndpointTunBackend>(
+            std::move(*tun), std::move(network), plan, std::move(dev_name));
+        backend->attach_wake(pipe_guard.release());
+        return backend;
     }
 }

@@ -109,7 +109,7 @@ namespace relay {
                     detour_session->tunnel_factories = s.tunnel_factories;
                     detour_session->direct_tcp_options = s.direct_tcp_options;
                     detour_session->physical_peer = &detour_peer;
-                    detour_tunnel = via->create(*detour_session, context, false, nullptr);
+                    detour_tunnel = (*via)(*detour_session, context, false);
                     auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
                     detour_session->physical_peer = nullptr;
                     if (connected != TunnelConnectResult::connected)
@@ -311,7 +311,7 @@ namespace relay {
                     endpoints::RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = ep_l3.mtu};
                     if (!resolved_outer_cidr.empty()) spec.exclude_routes.push_back(resolved_outer_cidr);
                     if (ep_l3.has_v4) {
-                        std::uint8_t v4_pfx = 32;
+                        std::uint8_t v4_pfx = pushed->local_v4 ? std::uint8_t{32} : cfg.local_v4_prefix;
                         if (pushed->topology_subnet && pushed->netmask_v4) {
                             std::uint32_t const m = (std::uint32_t((*pushed->netmask_v4)[0]) << 24) |
                                 (std::uint32_t((*pushed->netmask_v4)[1]) << 16) |
@@ -321,7 +321,11 @@ namespace relay {
                         }
                         spec.addresses.push_back(raw_l3_detail::format_ip_cidr(4, ep_l3.local_v4, v4_pfx));
                     }
-                    if (ep_l3.has_v6) spec.addresses.push_back(raw_l3_detail::format_ip_cidr(6, ep_l3.local_v6, pushed->prefix_v6 ? pushed->prefix_v6 : 64));
+                    if (ep_l3.has_v6) {
+                        auto const v6_pfx = pushed->prefix_v6 ? pushed->prefix_v6
+                            : (pushed->local_v6 ? std::uint8_t{64} : cfg.local_v6_prefix);
+                        spec.addresses.push_back(raw_l3_detail::format_ip_cidr(6, ep_l3.local_v6, v6_pfx));
+                    }
                     if (pushed->redirect_gateway) spec.include_routes.emplace_back("0.0.0.0/0");
                     if (pushed->redirect_gateway_v6) spec.include_routes.emplace_back("::/0");
                     for (auto const& r4 : pushed->routes_v4) {

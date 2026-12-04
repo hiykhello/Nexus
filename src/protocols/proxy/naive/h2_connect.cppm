@@ -269,6 +269,7 @@ export namespace naive {
         auto usable() const noexcept -> bool {
             return !canceled_ && !stopped_ && channel_ && !channel_->failure() && !channel_->goaway();
         }
+        auto leased_count() const noexcept -> std::uint16_t { return leased_; }
         auto available() const noexcept -> bool { return usable() && leased_ < kH2StreamCapacity; }
         auto drained() const noexcept -> bool { return !starting_ && !running_ && !leased_ && !active_calls_; }
         auto connector() noexcept -> Connector* { return connector_.get(); }

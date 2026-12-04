@@ -325,7 +325,8 @@ namespace relay::naive_out_detail {
                 bool const retry = !st && attempt == 0 && res.reused &&
                     (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
-                if (retry) lease_->connection().stop();
+                if (retry && (!lease_->connection().usable() || lease_->connection().leased_count() <= 1))
+                    lease_->connection().stop();
                 lease_.reset();
                 if (retry) continue;
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;

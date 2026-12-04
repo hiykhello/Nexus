@@ -468,14 +468,17 @@ extern "C" {
             write_c_buf({}, err_buf, err_cap);
             if (!envelope_json || !passphrase) { write_c_buf("envelope_json and passphrase must not be null", err_buf, err_cap); return -1; }
             std::string_view const sec_dir = secrets_dir ? std::string_view(secrets_dir) : std::string_view{};
-            auto dry = provider::open_workspace_sync(envelope_json, passphrase, sec_dir, true);
-            auto dry_json = provider::serialize_sync_open_result_json(dry);
-            if (!out_buf || out_cap <= dry_json.size() || !dry.ok || sec_dir.empty() || dry.restored_secret_files.empty()) {
-                return write_json_result(dry.ok, dry.errors, std::move(dry_json),
+            auto staged = provider::open_workspace_sync_staged(envelope_json, passphrase, sec_dir);
+            if (!out_buf || out_cap <= staged.result_json.size() || !staged.result.ok || !staged.has_pending_secrets()) {
+                return write_json_result(staged.result.ok, staged.result.errors, staged.result_json,
                     out_buf, out_cap, out_len, err_buf, err_cap);
             }
-            auto res = provider::open_workspace_sync(envelope_json, passphrase, sec_dir, false);
-            return write_json_result(res.ok, res.errors, provider::serialize_sync_open_result_json(res),
+            if (auto committed = staged.commit_secrets(); !committed) {
+                provider::WorkspaceSyncOpenResult fail{}; fail.errors.push_back(committed.error());
+                return write_json_result(false, fail.errors, provider::serialize_sync_open_result_json(fail),
+                    out_buf, out_cap, out_len, err_buf, err_cap);
+            }
+            return write_json_result(staged.result.ok, staged.result.errors, staged.result_json,
                 out_buf, out_cap, out_len, err_buf, err_cap);
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }

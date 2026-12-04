@@ -46,7 +46,10 @@ export namespace packet {
             return {value.data(), std::char_traits<char>::length(value.data())};
         }
         auto same_device(Link const &link, bool claimed) const noexcept -> bool {
-            bool alias = claimed ? std::string_view(link.alias.data()) == marker() : !link.alias[0];
+            bool alias = claimed
+                ? (!link.alias_truncated && link.alias_len == marker().size() &&
+                   std::string_view(link.alias.data(), link.alias_len) == marker())
+                : !link.alias_present;
             return link.index == status_.ifindex && link.name == token_.identity().name && link.type == platform::netlink_abi::ARPHRD_NONE && alias;
         }
         auto identity(Clock::time_point deadline, bool claimed = true) -> std::expected<Link, TunNetworkFailure> {

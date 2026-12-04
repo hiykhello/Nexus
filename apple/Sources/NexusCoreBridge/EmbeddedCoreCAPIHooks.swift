@@ -126,8 +126,8 @@ public extension EmbeddedCoreHooks {
     }
     #endif
 
-    /// Default resolver checking statically linked `NexusCoreC` symbols first, then `RTLD_DEFAULT`
-    /// (`dlsym`) for dynamically or statically exported `include/nexus/core_c_api.h` symbols.
+    /// Default resolver checking linked `NexusCoreC` (self-contained XCFramework) symbols first,
+    /// then `RTLD_DEFAULT` (`dlsym`) for dynamically or statically exported `include/nexus/core_c_api.h` symbols.
     static func defaultCAPISymbolResolver(_ symbolName: String) -> UnsafeMutableRawPointer? {
         #if canImport(NexusCoreC)
         if let direct = staticLinkedCAPISymbol(symbolName) {

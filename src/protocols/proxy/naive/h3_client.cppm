@@ -77,6 +77,9 @@ export namespace naive {
         bool starting_ = false, running_ = false, stopped_ = false, canceled_ = false;
         std::uint16_t leased_ = 0;
         unsigned active_calls_ = 0;
+        std::unique_ptr<OwnedH3ConnectClient> retired_self_;
+        void (*on_retired_)(void*) noexcept = nullptr;
+        void* on_retired_ctx_ = nullptr;
 
         auto clear() noexcept -> void {
             if (active_calls_ > 1 || starting_ || running_ || leased_ || !canceled_) return;
@@ -99,10 +102,20 @@ export namespace naive {
             RootGuard(RootGuard&& o) noexcept : owner(std::exchange(o.owner, nullptr)) {}
             ~RootGuard() {
                 if (owner) {
-                    Call call(*owner);
-                    owner->stop();
-                    owner->running_ = false;
-                    owner->driver_.changed().set();
+                    std::unique_ptr<OwnedH3ConnectClient> retired;
+                    void (*on_done)(void*) noexcept = nullptr;
+                    void* done_ctx = nullptr;
+                    {
+                        Call call(*owner);
+                        owner->stop();
+                        owner->running_ = false;
+                        owner->driver_.changed().set();
+                        retired = std::move(owner->retired_self_);
+                        on_done = std::exchange(owner->on_retired_, nullptr);
+                        done_ctx = std::exchange(owner->on_retired_ctx_, nullptr);
+                    }
+                    if (retired) { retired->clear(); retired.reset(); }
+                    if (on_done) on_done(done_ctx);
                 }
             }
         };
@@ -138,37 +151,20 @@ export namespace naive {
         auto acquired() noexcept -> void { ++leased_; }
         auto released() noexcept -> void { Call call(*this); --leased_; }
         auto cancel() noexcept -> void { stop(); }
-        template<class OnDone>
-        static auto retire(corosio::io_context& ctx, std::unique_ptr<OwnedH3ConnectClient> conn, OnDone on_done) noexcept -> void {
-            if (!conn) { on_done(); return; }
+        static auto retire(std::unique_ptr<OwnedH3ConnectClient> conn, void (*on_done)(void*) noexcept,
+                           void* done_ctx) noexcept -> void {
+            if (!conn) { if (on_done) on_done(done_ctx); return; }
             conn->stop();
-            if (!conn->running_) { conn->clear(); on_done(); return; }
-            struct State {
-                std::unique_ptr<OwnedH3ConnectClient> conn;
-                OnDone done;
-                bool completed = false;
-                ~State() { finish(); }
-                auto finish() noexcept -> void {
-                    if (completed) return;
-                    completed = true;
-                    conn->clear();
-                    conn.reset();
-                    done();
-                }
-            };
-            auto st = std::make_shared<State>(State{std::move(conn), std::move(on_done), false});
-            auto drain = [st]() -> capy::task<> {
-                while (st->conn && st->conn->running_) {
-                    st->conn->driver_.changed().clear();
-                    if (!st->conn->running_) break;
-                    auto [ec] = co_await st->conn->driver_.changed().wait();
-                    if (ec) break;
-                }
-            };
-            try {
-                capy::run_async(ctx.get_executor(), [st]() noexcept { st->finish(); },
-                    [st](std::exception_ptr) noexcept { st->finish(); })(drain());
-            } catch (...) { st->finish(); }
+            if (!conn->running_) {
+                conn->clear();
+                conn.reset();
+                if (on_done) on_done(done_ctx);
+                return;
+            }
+            conn->on_retired_ = on_done;
+            conn->on_retired_ctx_ = done_ctx;
+            auto* raw = conn.get();
+            raw->retired_self_ = std::move(conn);
         }
         auto stop() noexcept -> void {
             Call call(*this);
@@ -186,6 +182,7 @@ export namespace naive {
                    factory_.bundle->app.can_request() && !factory_.bundle->hooks.dead &&
                    !factory_.bundle->hooks.goaway;
         }
+        auto leased_count() const noexcept -> std::uint16_t { return leased_; }
         auto available() const noexcept -> bool {
             return usable() && leased_ < kH3StreamCapacity;
         }
@@ -251,7 +248,7 @@ export namespace naive {
             running_ = true;
             bool launch_failed = false;
             try {
-                capy::run_async(ctx.get_executor(), [] {}, [this](std::exception_ptr) noexcept { stop(); })(
+                capy::run_async(ctx.get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
                     root(RootGuard(*this)));
             } catch (...) {
                 running_ = false;

@@ -191,6 +191,23 @@ namespace cli::tailscale_outbound {
             auto failure() const -> std::optional<std::string> override { return inner_ ? inner_->failure() : std::nullopt; }
             auto stop() noexcept -> void override { if (inner_) inner_->stop(); }
         };
+
+        auto finalize_dns_plan(DnsQueryPlan plan, std::shared_ptr<tailscale_endpoint::EndpointServices> const& svc)
+            -> DnsQueryPlan {
+            if (!plan.system_mode || plan.action != DnsAction::forward) return plan;
+            if (!svc->is_system_tun_ready()) return DnsQueryPlan{.action = DnsAction::not_ready, .system_mode = true};
+            auto dev = svc->system_tun_device();
+            if (dev.empty()) return DnsQueryPlan{.action = DnsAction::not_ready, .system_mode = true};
+            for (auto& step : plan.forwards) {
+                std::erase_if(step.upstreams, [&](DnsUpstreamEndpoint const& u) {
+                    return !svc->system_tun_routes_ip(u.address);
+                });
+            }
+            std::erase_if(plan.forwards, [](DnsForwardStep const& s) { return s.upstreams.empty(); });
+            if (plan.forwards.empty()) return DnsQueryPlan{.action = DnsAction::not_ready, .system_mode = true};
+            plan.system_tun_interface = std::move(dev);
+            return plan;
+        }
     }
 
     auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
@@ -264,11 +281,11 @@ namespace cli::tailscale_outbound {
                     }
                 }
             }
-            return combined;
+            return finalize_dns_plan(std::move(combined), svc);
         }
         auto out = convert_decision(engine->resolve_exact(norm, qtype, accept_default_resolvers));
         out.system_mode = is_sys;
-        return out;
+        return finalize_dns_plan(std::move(out), svc);
     }
 
     auto dns_metadata(std::string_view endpoint_tag, std::uint64_t config_generation) -> DnsMetadata {

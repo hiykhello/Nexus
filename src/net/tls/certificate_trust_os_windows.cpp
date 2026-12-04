@@ -229,6 +229,96 @@ namespace tls {
             if (result.empty()) return std::unexpected(TrustBundleError::io_error);
             return result;
         }
+
+        auto os_delegated_trust_fingerprint() -> std::optional<std::array<std::uint8_t, 32>> {
+            struct Entry {
+                std::uint8_t tag = 0;
+                std::array<std::uint8_t, 32> der_sha{};
+                std::array<std::uint8_t, 32> eku_sha{};
+                auto operator<=>(Entry const&) const = default;
+            };
+            auto eku_prop_digest = [](PCCERT_CONTEXT cert) -> std::optional<std::array<std::uint8_t, 32>> {
+                auto ctx = crypto::DigestContext::create(crypto::Hash::sha256);
+                if (!ctx) return std::nullopt;
+                DWORD cb = 0;
+                if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, nullptr, &cb)) {
+                    std::uint8_t mode = (::GetLastError() == CRYPT_E_NOT_FOUND) ? 0u : 1u;
+                    if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                } else if (cb == 0) {
+                    std::uint8_t mode = 2u;
+                    if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                } else {
+                    std::vector<std::uint8_t> buf(cb);
+                    auto* usage = reinterpret_cast<PCERT_ENHKEY_USAGE>(buf.data());
+                    if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, usage, &cb)) {
+                        std::uint8_t mode = 3u;
+                        if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                    } else {
+                        std::uint8_t mode = 4u;
+                        std::vector<std::string_view> oids;
+                        oids.reserve(usage->cUsageIdentifier);
+                        for (DWORD i = 0; i < usage->cUsageIdentifier; ++i)
+                            oids.emplace_back(usage->rgpszUsageIdentifier[i] ? usage->rgpszUsageIdentifier[i] : "");
+                        std::sort(oids.begin(), oids.end());
+                        if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                        for (auto oid : oids) {
+                            std::uint32_t const n = static_cast<std::uint32_t>(oid.size());
+                            std::array<std::uint8_t, 4> lb{
+                                static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(n >> 8),
+                                static_cast<std::uint8_t>(n >> 16), static_cast<std::uint8_t>(n >> 24)};
+                            if (!ctx->update(lb) || (!oid.empty() && !ctx->update(std::as_bytes(std::span(oid)))))
+                                return std::nullopt;
+                        }
+                    }
+                }
+                auto d = ctx->snapshot();
+                if (!d || d->size() != 32) return std::nullopt;
+                std::array<std::uint8_t, 32> out{};
+                std::ranges::copy(*d, out.begin());
+                return out;
+            };
+
+            std::vector<Entry> entries;
+            std::array<std::pair<std::uint8_t, wchar_t const*>, 3> stores{{{'R', L"ROOT"}, {'A', L"AuthRoot"}, {'D', L"Disallowed"}}};
+            std::array<std::uint8_t, 3> store_present{};
+            for (std::size_t si = 0; si < stores.size(); ++si) {
+                StoreGuard store{::CertOpenSystemStoreW(0, stores[si].second)};
+                if (!store.s) {
+                    if (si == 0) return std::nullopt;
+                    continue;
+                }
+                store_present[si] = 1u;
+                CtxGuard ctx;
+                while (true) {
+                    ctx.reset(::CertEnumCertificatesInStore(store.s, ctx.release()));
+                    if (!ctx.c) break;
+                    if (!ctx.c->pbCertEncoded || !ctx.c->cbCertEncoded || ctx.c->cbCertEncoded > 1048576) continue;
+                    auto dh = crypto::digest(crypto::Hash::sha256,
+                        std::span<std::uint8_t const>(ctx.c->pbCertEncoded, ctx.c->cbCertEncoded));
+                    auto eh = eku_prop_digest(ctx.c);
+                    if (!dh || dh->size() != 32 || !eh) return std::nullopt;
+                    Entry e{};
+                    e.tag = stores[si].first;
+                    std::ranges::copy(*dh, e.der_sha.begin());
+                    e.eku_sha = *eh;
+                    entries.push_back(e);
+                }
+            }
+            std::sort(entries.begin(), entries.end());
+            auto out_ctx = crypto::DigestContext::create(crypto::Hash::sha256);
+            if (!out_ctx) return std::nullopt;
+            constexpr std::array<std::uint8_t, 12> hdr{'n','x','-','w','i','n','-','t','r','s','t','1'};
+            if (!out_ctx->update(hdr) || !out_ctx->update(store_present)) return std::nullopt;
+            for (auto const& e : entries) {
+                if (!out_ctx->update(std::span(&e.tag, 1)) || !out_ctx->update(e.der_sha) || !out_ctx->update(e.eku_sha))
+                    return std::nullopt;
+            }
+            auto sum = out_ctx->snapshot();
+            if (!sum || sum->size() != 32) return std::nullopt;
+            std::array<std::uint8_t, 32> fp{};
+            std::ranges::copy(*sum, fp.begin());
+            return fp;
+        }
     }
 
     auto load_shared_trust_bundle(std::string_view path) -> std::expected<SharedTrustAnchors, TrustBundleError> {

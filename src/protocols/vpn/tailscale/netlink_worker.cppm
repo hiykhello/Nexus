@@ -42,7 +42,11 @@ export namespace tailscale::wireguard_tun_detail {
             wait_thread_ = {};
         }
         auto start_waiter_if_needed(packet::EndpointTunPort* p) noexcept -> void {
+#if defined(__linux__)
             if (!p || p->native_fd() >= 0 || wait_thread_.joinable()) return;
+#else
+            if (!p || wait_thread_.joinable()) return;
+#endif
             try {
                 wait_thread_ = std::jthread([this, p](std::stop_token st) noexcept {
                     while (!st.stop_requested()) {
@@ -200,17 +204,29 @@ export namespace tailscale::wireguard_tun_detail {
             return port_->write_packet(pkt);
         }
         auto native_fd() const noexcept -> int {
+#if defined(__linux__)
             std::lock_guard io_lk(io_mutex_);
             return port_ ? port_->native_fd() : -1;
+#else
+            return -1;
+#endif
         }
         auto native_fd_with_gen() const noexcept -> std::pair<int, std::uint64_t> {
+#if defined(__linux__)
             std::lock_guard io_lk(io_mutex_);
             return {port_ ? port_->native_fd() : -1, fd_gen_};
+#else
+            std::lock_guard io_lk(io_mutex_);
+            return {-1, fd_gen_};
+#endif
         }
-        auto flush_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> void {
-            if (!worker_.joinable()) return;
+        auto flush_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
+            if (!worker_.joinable()) return !failed();
             std::unique_lock lock(mutex_);
-            done_cv_.wait_for(lock, timeout, [&] { return shutdown_ || failed_ || (!busy_ && desired_gen_ == completed_gen_); });
+            bool const done = done_cv_.wait_for(lock, timeout, [&] {
+                return shutdown_ || failed_ || (!busy_ && desired_gen_ == completed_gen_);
+            });
+            return done && !shutdown_ && !failed_ && !busy_ && desired_gen_ == completed_gen_;
         }
         auto device_name() const -> std::string {
             std::lock_guard io_lk(io_mutex_);

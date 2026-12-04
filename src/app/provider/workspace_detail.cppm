@@ -357,12 +357,40 @@ namespace provider::ws_detail {
         Workspace& ws, std::string_view secrets_dir,
         std::map<std::string, std::string>& bundled_secrets,
         std::vector<std::string>& warnings) -> std::expected<void, std::string>;
+    struct PendingSyncSecretBatch {
+        struct Item { std::string filename, raw, display_path; };
+        std::filesystem::path dir;
+        std::vector<Item> items;
+        PendingSyncSecretBatch() = default;
+        PendingSyncSecretBatch(PendingSyncSecretBatch const&) = delete;
+        auto operator=(PendingSyncSecretBatch const&) -> PendingSyncSecretBatch& = delete;
+        PendingSyncSecretBatch(PendingSyncSecretBatch&&) noexcept = default;
+        auto operator=(PendingSyncSecretBatch&&) noexcept -> PendingSyncSecretBatch& = default;
+        ~PendingSyncSecretBatch() { cleanse(); }
+        auto cleanse() noexcept -> void {
+            for (auto& it : items)
+                if (!it.raw.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(it.raw.data()), it.raw.size()});
+        }
+        [[nodiscard]] auto empty() const noexcept -> bool { return items.empty(); }
+        [[nodiscard]] auto commit() -> std::expected<void, std::string> {
+            if (items.empty()) return {};
+            std::vector<SecretFileWrite> writes;
+            writes.reserve(items.size());
+            for (auto const& it : items) writes.push_back({it.filename, it.raw, it.display_path});
+            auto r = write_secret_files_batch(dir, writes);
+            cleanse();
+            items.clear();
+            return r;
+        }
+    };
+
     auto restore_custom_kdl_secrets(
         Workspace& ws,
         std::map<std::string, std::string> const& bundled_secrets,
         std::string_view secrets_dir,
         std::vector<std::string>& restored_paths,
-        bool dry_run = false) -> std::expected<void, std::string>;
+        bool dry_run = false,
+        PendingSyncSecretBatch* deferred = nullptr) -> std::expected<void, std::string>;
 
     struct DomainAtom { std::string kind, value; };
     auto parse_domain_expr(std::string_view raw) -> std::optional<DomainAtom>;

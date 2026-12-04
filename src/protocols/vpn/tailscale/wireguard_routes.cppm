@@ -165,7 +165,7 @@ export namespace tailscale::wireguard_routes {
                     cfg.exclude_routes.push_back(std::move(s));
         }
         for (auto const& lb : plan.lan_bypass_routes)
-            if (auto s = detail::format_prefix(lb); !s.empty()) cfg.exclude_routes.push_back(std::move(s));
+            if (auto s = detail::format_prefix(lb); !s.empty()) cfg.lan_bypass_routes.push_back(std::move(s));
         return cfg;
     }
 

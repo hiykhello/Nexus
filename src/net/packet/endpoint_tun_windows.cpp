@@ -23,9 +23,11 @@ namespace packet::endpoint_tun_detail {
 
         public:
             WindowsEndpointTunBackend(WindowsTun tun, WindowsTunNetwork net, TunRoutePlan plan,
-                                      std::string dev_name, HANDLE wake_event) noexcept
+                                      std::string dev_name) noexcept
                 : tun_(std::move(tun)), network_(std::move(net)), current_plan_(std::move(plan)),
-                  dev_name_(std::move(dev_name)), wake_event_(wake_event) {}
+                  dev_name_(std::move(dev_name)) {}
+
+            auto attach_wake(HANDLE wake_ev) noexcept -> void { wake_event_ = wake_ev; }
 
             ~WindowsEndpointTunBackend() override { close(); }
 
@@ -128,7 +130,9 @@ namespace packet::endpoint_tun_detail {
             tun->close();
             return std::unexpected("cannot configure Windows Wintun routes: " + st.error().message());
         }
-        return std::make_unique<WindowsEndpointTunBackend>(
-            std::move(*tun), std::move(network), plan, std::move(dev_name), ev_guard.release());
+        auto backend = std::make_unique<WindowsEndpointTunBackend>(
+            std::move(*tun), std::move(network), plan, std::move(dev_name));
+        backend->attach_wake(ev_guard.release());
+        return backend;
     }
 }

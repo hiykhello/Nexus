@@ -311,7 +311,9 @@ namespace openvpn {
             out += std::format(",ifconfig-ipv6 {}/{}", format_v6(*cfg.local_v6), cfg.prefix_v6);
             if (cfg.gateway_v6) out += std::format(" {}", format_v6(*cfg.gateway_v6));
         }
-        if (cfg.redirect_gateway) out += cfg.redirect_gateway_v6 ? ",redirect-gateway def1 ipv6" : ",redirect-gateway def1";
+        if (cfg.redirect_gateway && cfg.redirect_gateway_v6) out += ",redirect-gateway def1 ipv6";
+        else if (cfg.redirect_gateway) out += ",redirect-gateway def1";
+        else if (cfg.redirect_gateway_v6) out += ",redirect-gateway !ipv4 ipv6";
         for (auto const& r : cfg.routes_v4) {
             out += std::format(",route {} {}", format_v4(r.network), format_v4(r.netmask));
             if (r.gateway) out += std::format(" {}", format_v4(*r.gateway));

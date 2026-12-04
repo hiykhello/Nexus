@@ -5,6 +5,7 @@ import functional;
 import cli.dns_transports;
 import config;
 import corosio;
+import crypto;
 import dns.message_cache;
 import dns.message_exchange;
 import rulefile;
@@ -96,10 +97,19 @@ export namespace cli {
                 }
                 if (!server.upstream || !server.upstream->tls) continue;
                 if (server.upstream->tls->ca_file.empty()) {
-                    identity.append("|system-ca:");
                     auto sys_id = dns_system_trust_identity();
                     if (!sys_id) throw std::runtime_error(sys_id.error());
-                    identity.append(*sys_id);
+                    if (sys_id->empty()) {
+                        persistent_.back() = false;
+                        std::array<std::uint8_t, 32> nonce{};
+                        if (!crypto::random_bytes(nonce))
+                            throw std::runtime_error("cannot generate DNS cache uncacheable nonce");
+                        identity.append("|uncacheable:");
+                        identity.append(reinterpret_cast<char const*>(nonce.data()), nonce.size());
+                    } else {
+                        identity.append("|system-ca:");
+                        identity.append(*sys_id);
+                    }
                 } else {
                     identity.append("|ca-file:");
                     auto trust = ::rulefile::read_regular_file(server.upstream->tls->ca_file);

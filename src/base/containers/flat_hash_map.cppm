@@ -69,31 +69,20 @@ export namespace containers {
             if (count > max_load(kMaxCap)) throw std::bad_array_new_length();
             return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
         }
-        [[nodiscard]] static constexpr auto ctrl_bytes(std::size_t cap) noexcept -> std::size_t {
-            return (cap + kGroupWidth + kAllocAlign - 1) & ~(kAllocAlign - 1);
-        }
+        [[nodiscard]] static constexpr auto ctrl_bytes(std::size_t cap) noexcept -> std::size_t { return (cap + kGroupWidth + kAllocAlign - 1) & ~(kAllocAlign - 1); }
         [[nodiscard]] static auto allocate_raw(std::size_t cap) -> std::pair<ctrl_t*, value_type*> {
-            if (cap == 0 || cap > kMaxCap) throw std::bad_array_new_length();
-            auto const cbytes = ctrl_bytes(cap);
-            if (cap > (std::numeric_limits<std::size_t>::max() - cbytes) / sizeof(value_type))
+            if (cap == 0 || cap > kMaxCap || cap > (std::numeric_limits<std::size_t>::max() - ctrl_bytes(cap)) / sizeof(value_type))
                 throw std::bad_array_new_length();
-            auto const total = cbytes + cap * sizeof(value_type);
-            auto* mem = static_cast<std::byte*>(::operator new(total, std::align_val_t{kAllocAlign}));
+            auto const cbytes = ctrl_bytes(cap);
+            auto* mem = static_cast<std::byte*>(::operator new(cbytes + cap * sizeof(value_type), std::align_val_t{kAllocAlign}));
             auto* c = reinterpret_cast<ctrl_t*>(mem);
             std::memset(c, static_cast<unsigned char>(kEmpty), cap + kGroupWidth);
             return {c, reinterpret_cast<value_type*>(mem + cbytes)};
         }
-        static auto deallocate_raw(ctrl_t* c) noexcept -> void {
-            if (c) ::operator delete(static_cast<void*>(c), std::align_val_t{kAllocAlign});
-        }
-
+        static auto deallocate_raw(ctrl_t* c) noexcept -> void { if (c) ::operator delete(static_cast<void*>(c), std::align_val_t{kAllocAlign}); }
         [[nodiscard]] auto slot_at(std::size_t pos) noexcept -> value_type& { return *std::launder(slots_ + pos); }
         [[nodiscard]] auto slot_at(std::size_t pos) const noexcept -> value_type const& { return *std::launder(slots_ + pos); }
-
-        static auto set_ctrl_buf(ctrl_t* c, std::size_t cap, std::size_t pos, ctrl_t v) noexcept -> void {
-            c[pos] = v;
-            if (pos < kGroupWidth) c[cap + pos] = v;
-        }
+        static auto set_ctrl_buf(ctrl_t* c, std::size_t cap, std::size_t pos, ctrl_t v) noexcept -> void { c[pos] = v; if (pos < kGroupWidth) c[cap + pos] = v; }
         auto set_ctrl(std::size_t pos, ctrl_t v) noexcept -> void { set_ctrl_buf(ctrl_, capacity_, pos, v); }
 
         template<class K>
@@ -131,52 +120,66 @@ export namespace containers {
         auto destroy_all_slots() noexcept -> void {
             if (!size_) return;
             if constexpr (!std::is_trivially_destructible_v<value_type>) {
-                for (std::size_t i = 0; i < capacity_; i += kGroupWidth) {
+                for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
                     for (auto m = SwissGroup(ctrl_ + i).match_full(); m; m.clear_lowest())
                         std::destroy_at(std::launder(slots_ + i + m.lowest_bit()));
-                }
             }
         }
-
         auto destroy_and_deallocate() noexcept -> void {
-            destroy_all_slots();
-            deallocate_raw(ctrl_);
+            destroy_all_slots(); deallocate_raw(ctrl_);
             ctrl_ = nullptr; slots_ = nullptr; capacity_ = size_ = growth_left_ = 0;
         }
-
         auto rehash_to(std::size_t new_cap) -> void {
             constexpr bool kNothrowMove = std::is_nothrow_copy_constructible_v<Key> &&
                 std::is_nothrow_move_constructible_v<Value> && noexcept(hash_key(std::declval<Key const&>()));
             constexpr bool kCopyFallback = !kNothrowMove && std::is_copy_constructible_v<Value>;
             std::vector<std::pair<std::size_t, std::size_t>> moved_pairs;
-            if constexpr (!kNothrowMove && !kCopyFallback) moved_pairs.reserve(size_);
-            auto [new_ctrl, new_slots] = allocate_raw(new_cap);
-            std::size_t moved = 0;
-            try {
-                for (std::size_t i = 0; i < capacity_; i += kGroupWidth) {
+            std::vector<std::pair<std::size_t, std::uint64_t>> items;
+            if constexpr (!kNothrowMove && !kCopyFallback) {
+                moved_pairs.reserve(size_); items.reserve(size_);
+                for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
                     for (auto m = SwissGroup(ctrl_ + i).match_full(); m; m.clear_lowest()) {
-                        auto const old_idx = i + m.lowest_bit();
-                        auto& kv = slot_at(old_idx);
-                        auto const h = hash_key(kv.first);
-                        auto const pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
-                        if constexpr (kNothrowMove || !kCopyFallback) {
-                            std::construct_at(new_slots + pos, std::piecewise_construct,
-                                std::forward_as_tuple(kv.first), std::forward_as_tuple(std::move(kv.second)));
-                        } else {
-                            std::construct_at(new_slots + pos, std::piecewise_construct,
-                                std::forward_as_tuple(kv.first), std::forward_as_tuple(kv.second));
-                        }
-                        if constexpr (!kNothrowMove && !kCopyFallback) moved_pairs.emplace_back(old_idx, pos);
-                        set_ctrl_buf(new_ctrl, new_cap, pos, h2(h));
-                        ++moved;
+                        auto const idx = i + m.lowest_bit();
+                        items.emplace_back(idx, hash_key(slot_at(idx).first));
                     }
+            }
+            auto [new_ctrl, new_slots] = allocate_raw(new_cap);
+            std::size_t moved = 0, cur_old = capacity_;
+            try {
+                if constexpr (!kNothrowMove && !kCopyFallback) {
+                    for (auto const& [old_idx, h] : items) {
+                        auto& kv = slot_at(old_idx);
+                        auto const pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
+                        Key key_copy(kv.first); cur_old = old_idx;
+                        std::construct_at(new_slots + pos, std::piecewise_construct,
+                            std::forward_as_tuple(std::move(key_copy)), std::forward_as_tuple(std::move(kv.second)));
+                        moved_pairs.emplace_back(old_idx, pos); cur_old = capacity_;
+                        set_ctrl_buf(new_ctrl, new_cap, pos, h2(h)); ++moved;
+                    }
+                } else {
+                    for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
+                        for (auto m = SwissGroup(ctrl_ + i).match_full(); m; m.clear_lowest()) {
+                            auto& kv = slot_at(i + m.lowest_bit());
+                            auto const h = hash_key(kv.first), pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
+                            if constexpr (kNothrowMove)
+                                std::construct_at(new_slots + pos, std::piecewise_construct, std::forward_as_tuple(kv.first), std::forward_as_tuple(std::move(kv.second)));
+                            else
+                                std::construct_at(new_slots + pos, std::piecewise_construct, std::forward_as_tuple(kv.first), std::forward_as_tuple(kv.second));
+                            set_ctrl_buf(new_ctrl, new_cap, pos, h2(h)); ++moved;
+                        }
                 }
             } catch (...) {
                 if constexpr (!kNothrowMove && !kCopyFallback) {
-                    for (auto it = moved_pairs.rbegin(); it != moved_pairs.rend(); ++it) {
-                        if constexpr (std::is_nothrow_move_assignable_v<Value>)
+                    if constexpr (std::is_nothrow_move_assignable_v<Value>) {
+                        for (auto it = moved_pairs.rbegin(); it != moved_pairs.rend(); ++it) {
                             slot_at(it->first).second = std::move(std::launder(new_slots + it->second)->second);
-                        std::destroy_at(std::launder(new_slots + it->second));
+                            std::destroy_at(std::launder(new_slots + it->second));
+                        }
+                        if (cur_old < capacity_) erase_at_pos(cur_old);
+                        deallocate_raw(new_ctrl); throw;
+                    } else {
+                        for (auto const& p : moved_pairs) std::destroy_at(std::launder(new_slots + p.second));
+                        deallocate_raw(new_ctrl); destroy_and_deallocate(); throw;
                     }
                 } else if constexpr (!std::is_trivially_destructible_v<value_type>) {
                     for (std::size_t i = 0; i < new_cap && moved > 0; i += kGroupWidth)
@@ -188,18 +191,10 @@ export namespace containers {
             destroy_all_slots(); deallocate_raw(ctrl_);
             ctrl_ = new_ctrl; slots_ = new_slots; capacity_ = new_cap; growth_left_ = max_load(new_cap) - size_;
         }
-
         auto prepare_rehash_for_insert() -> void {
-            if (capacity_ == 0) {
-                std::tie(ctrl_, slots_) = allocate_raw(kGroupWidth);
-                capacity_ = kGroupWidth;
-                growth_left_ = max_load(kGroupWidth);
-            } else if (size_ * 8 < capacity_ * 5) {
-                rehash_to(capacity_);
-            } else {
-                if (capacity_ >= kMaxCap) throw std::bad_array_new_length();
-                rehash_to(capacity_ * 2);
-            }
+            if (capacity_ == 0) { std::tie(ctrl_, slots_) = allocate_raw(kGroupWidth); capacity_ = kGroupWidth; growth_left_ = max_load(kGroupWidth); }
+            else if (size_ * 8 < capacity_ * 5) rehash_to(capacity_);
+            else { if (capacity_ >= kMaxCap) throw std::bad_array_new_length(); rehash_to(capacity_ * 2); }
         }
 
         struct ProbeResult { std::size_t pos; ctrl_t tag; bool inserted; bool needs_rehash; };
@@ -279,17 +274,12 @@ export namespace containers {
         public:
 
             Iter() noexcept = default;
-            template<bool C> requires (IsConst && !C)
-            Iter(Iter<C> const& o) noexcept
-                : ctrl_(o.ctrl_), slots_(o.slots_), idx_(o.idx_), cap_(o.cap_) {}
-
+            template<bool C> requires (IsConst && !C) Iter(Iter<C> const& o) noexcept : ctrl_(o.ctrl_), slots_(o.slots_), idx_(o.idx_), cap_(o.cap_) {}
             [[nodiscard]] auto operator*() const noexcept -> reference { return *std::launder(slots_ + idx_); }
             [[nodiscard]] auto operator->() const noexcept -> pointer { return std::launder(slots_ + idx_); }
             auto operator++() noexcept -> Iter& { ++idx_; skip_empty(); return *this; }
             auto operator++(int) noexcept -> Iter { auto copy = *this; ++(*this); return copy; }
-            [[nodiscard]] friend auto operator==(Iter const& a, Iter const& b) noexcept -> bool {
-                return a.ctrl_ == b.ctrl_ && a.idx_ == b.idx_;
-            }
+            [[nodiscard]] friend auto operator==(Iter const& a, Iter const& b) noexcept -> bool { return a.ctrl_ == b.ctrl_ && a.idx_ == b.idx_; }
         };
 
         using iterator = Iter<false>;
@@ -382,10 +372,10 @@ export namespace containers {
             return *this;
         }
         FlatHashMap(FlatHashMap&& o) noexcept(std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<Eq>)
-            : hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {
+        try : hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {
             ctrl_ = std::exchange(o.ctrl_, nullptr); slots_ = std::exchange(o.slots_, nullptr);
             capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0); growth_left_ = std::exchange(o.growth_left_, 0);
-        }
+        } catch (...) { o.destroy_and_deallocate(); throw; }
         auto operator=(FlatHashMap&& o) noexcept(std::is_nothrow_move_assignable_v<Hash> && std::is_nothrow_move_assignable_v<Eq>) -> FlatHashMap& {
             if (this != &o) {
                 destroy_and_deallocate();

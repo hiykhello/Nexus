@@ -16,15 +16,15 @@ namespace e=endpoint;
 namespace p = ::packet;
 namespace n = ::platform::netlink;
 using Default=e::Owner<n::NoHooks,wireguard::PortNoHooks,p::TunDefaultPolicy<>>;
-static_assert(sizeof(e::Owner<>)==464632);
-static_assert(sizeof(p::TunNetworkLease<>)==72632);
+static_assert(sizeof(e::Owner<>)==464640);
+static_assert(sizeof(p::TunNetworkLease<>)==72640);
 static_assert(sizeof(p::TunNetworkOptions)==1472);
 static_assert(sizeof(p::tun_network_detail::RouteRecord)==60);
 auto main()->int {
     using namespace wireguard;
     using Dns=e::Owner<n::NoHooks,wireguard::PortNoHooks,e::SplitRoutePolicy,wireguard::PortStandardWire,e::ResolvedHostDns<>>;
     using DefaultDns=e::Owner<n::NoHooks,wireguard::PortNoHooks,p::TunDefaultPolicy<>,wireguard::PortStandardWire,e::ResolvedHostDns<>>;
-    static_assert(sizeof(e::Owner<>)==464632 && sizeof(Default)>sizeof(e::Owner<>) && sizeof(Default)<=655360);
+    static_assert(sizeof(e::Owner<>)==464640 && sizeof(Default)>sizeof(e::Owner<>) && sizeof(Default)<=655360);
     std::println("host DNS static policy: disabledOwner={} enabledOwner={} disabledDefault={} enabledDefault={} necessaryPolicy={} config={} options={}",sizeof(e::Owner<>),sizeof(Dns),sizeof(Default),sizeof(DefaultDns),sizeof(e::ResolvedHostDns<>),sizeof(e::Wireguard),sizeof(e::HostDnsOptions));
     using Warp=e::Owner<n::NoHooks,PortNoHooks,e::SplitRoutePolicy,ReservedProfile>;
     using WarpDefault=e::Owner<n::NoHooks,PortNoHooks,p::TunDefaultPolicy<>,ReservedProfile>;

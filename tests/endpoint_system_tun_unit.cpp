@@ -45,6 +45,15 @@ namespace {
         require(ok.has_value(), ok ? "" : ok.error());
     }
 
+    auto kdl_path(fs::path const& p) -> std::string {
+        std::string out;
+        for (char ch : p.string()) {
+            if (ch == '\\' || ch == '"') out.push_back('\\');
+            out.push_back(ch);
+        }
+        return out;
+    }
+
     auto generate_pki(fs::path const& dir, fs::path& ca_crt, fs::path& srv_crt,
                       fs::path& srv_key, fs::path& cli_crt, fs::path& cli_key) -> void {
         ca_crt = dir / "ca.crt"; srv_crt = dir / "srv.crt"; srv_key = dir / "srv.key";
@@ -170,7 +179,7 @@ namespace {
             "tls {{ certificate-file \"{}\"; private-key-file \"{}\"; client-ca-file \"{}\"; verify-client-certificate \"require\"; }}\n"
             "push {{ route \"10.55.0.0/24\"; ping 10; ping-restart 60; }} }} }}\n"
             "routing {{ final \"direct\"; }}\n",
-            pw_file.generic_string(), srv_crt.generic_string(), srv_key.generic_string(), ca_crt.generic_string()));
+            kdl_path(pw_file), kdl_path(srv_crt), kdl_path(srv_key), kdl_path(ca_crt)));
         require(srv_cfg_res.has_value(), srv_cfg_res ? "" : srv_cfg_res.error());
         auto srv_ep = std::get<config::OpenVpnServerEndpoint>(srv_cfg_res->endpoints[0].config);
         srv_ep.listen_port = 0;
@@ -190,7 +199,7 @@ namespace {
             "tls {{ server-name \"localhost\"; ca-file \"{}\"; client-cert-file \"{}\"; client-key-file \"{}\"; }}\n"
             "authentication username=\"alice\" password-file=\"{}\"; connect-timeout-ms 4000; }} }}\n"
             "routing {{ final \"ovpn-c\"; }}\n",
-            (*ports)[0], ca_crt.generic_string(), cli_crt.generic_string(), cli_key.generic_string(), pw_file.generic_string()));
+            (*ports)[0], kdl_path(ca_crt), kdl_path(cli_crt), kdl_path(cli_key), kdl_path(pw_file)));
         require(cli_cfg.has_value(), cli_cfg ? "" : cli_cfg.error());
 
         cli::EndpointSystemTunRuntime sys_rt;
@@ -259,9 +268,9 @@ endpoints {{
 }}
 routing {{ final "direct"; }}
 )kdl",
-            pub.generic_string(), key.generic_string(), pub.generic_string(), crt.generic_string(), crt.generic_string(),
-            crt.generic_string(), key.generic_string(), crt.generic_string(), crt.generic_string(), crt.generic_string(),
-            crt.generic_string(), crt.generic_string(), crt.generic_string(), key.generic_string());
+            kdl_path(pub), kdl_path(key), kdl_path(pub), kdl_path(crt), kdl_path(crt),
+            kdl_path(crt), kdl_path(key), kdl_path(crt), kdl_path(crt), kdl_path(crt),
+            kdl_path(crt), kdl_path(crt), kdl_path(crt), kdl_path(key));
 
         auto base = config::parse_kdl(kdl);
         require(base.has_value(), base ? "" : "parse 7-endpoint KDL: " + base.error());

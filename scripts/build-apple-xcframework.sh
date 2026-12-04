@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages macOS arm64 + iOS arm64 Nexus static C-ABI libraries into NexusCore.xcframework.
+# Packages macOS arm64 + iOS arm64 self-contained Nexus C-ABI dynamic frameworks into NexusCore.xcframework.
 # Usage:
 #   ./scripts/build-apple-xcframework.sh [--dry-run] [--out-dir <dir>]
 
@@ -35,10 +35,11 @@ for manifest in "$ROOT/mcpp/darwin-arm64/mcpp.toml" "$ROOT/mcpp/ios-arm64/mcpp.t
 done
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --release --strict)"
-    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --release --strict)"
-    echo "[dry-run] step 3: stage $HEADER + module.modulemap (NexusCoreC)"
-    echo "[dry-run] step 4: xcodebuild -create-xcframework -> $OUT_DIR/NexusCore.xcframework"
+    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --release --strict nexus-core-apple)"
+    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --release --strict nexus-core-ios)"
+    echo "[dry-run] step 3: verify exported nexus_core_* C ABI symbols and system-only dylib install names"
+    echo "[dry-run] step 4: stage macOS (Versions/A) & iOS NexusCoreC.framework bundles with $HEADER"
+    echo "[dry-run] step 5: xcodebuild -create-xcframework -> $OUT_DIR/NexusCore.xcframework"
     exit 0
 fi
 
@@ -51,31 +52,110 @@ if ! command -v mcpp >/dev/null 2>&1; then
     exit 1
 fi
 
-(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --release --strict)
-(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --release --strict)
+(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --release --strict nexus-core-apple)
+(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --release --strict nexus-core-ios)
 
-MACOS_LIB="$(find "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" -name 'libnexus-core*.a' -path '*aarch64-macos*' 2>/dev/null | head -n 1)"
-IOS_LIB="$(find "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" -name 'libnexus-core*.a' -path '*aarch64-ios*' 2>/dev/null | head -n 1)"
-if [ -z "$MACOS_LIB" ] || [ -z "$IOS_LIB" ]; then
-    echo "error: failed to locate built static libraries for macOS ($MACOS_LIB) or iOS ($IOS_LIB)" >&2
+MACOS_DYLIB="$(find "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" -name 'libnexus-core-apple*.dylib' -path '*aarch64-macos*' 2>/dev/null | head -n 1)"
+IOS_DYLIB="$(find "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" -name 'libnexus-core-ios*.dylib' -path '*aarch64-ios*' 2>/dev/null | head -n 1)"
+if [ -z "$MACOS_DYLIB" ] || [ -z "$IOS_DYLIB" ]; then
+    echo "error: failed to locate built dynamic libraries for macOS ($MACOS_DYLIB) or iOS ($IOS_DYLIB)" >&2
     exit 1
 fi
 
-STAGE="$OUT_DIR/stage"
-HDR_DIR="$STAGE/headers/NexusCoreC"
-rm -rf "$STAGE" "$OUT_DIR/NexusCore.xcframework"
-mkdir -p "$HDR_DIR"
-cp "$HEADER" "$HDR_DIR/core_c_api.h"
-cat > "$HDR_DIR/module.modulemap" <<'EOF'
-module NexusCoreC {
+verify_dylib() {
+    local dylib="$1"
+    local exports deps bad_dep
+    exports="$(nm -gU "$dylib")"
+    for sym in \
+        _nexus_core_version \
+        _nexus_core_run_args \
+        _nexus_core_compose_workspace \
+        _nexus_core_workspace_open_sync_v2 \
+        _nexus_core_tun_bridge_enable; do
+        if ! grep -Eq "(^| )$sym\$" <<<"$exports"; then
+            echo "error: $dylib is missing exported symbol $sym" >&2
+            exit 1
+        fi
+    done
+    deps="$(otool -L "$dylib" | tail -n +2 | awk '{print $1}')"
+    bad_dep="$(grep -Ev '^(/System/Library/|/usr/lib/|@rpath/|@loader_path/)' <<<"$deps" || true)"
+    if [ -n "$bad_dep" ]; then
+        # Allow the dylib's own install name entry printed first before rewriting with install_name_tool.
+        local self_id
+        self_id="$(otool -D "$dylib" | sed -n '2p')"
+        bad_dep="$(grep -vxF "$self_id" <<<"$bad_dep" || true)"
+        if [ -n "$bad_dep" ]; then
+            echo "error: $dylib references non-system dependency: $bad_dep" >&2
+            exit 1
+        fi
+    fi
+}
+
+verify_dylib "$MACOS_DYLIB"
+verify_dylib "$IOS_DYLIB"
+
+write_info_plist() {
+    local dest="$1" min_os_key="$2" min_os_ver="$3" platform_name="$4"
+    cat > "$dest" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>NexusCoreC</string>
+    <key>CFBundleIdentifier</key><string>org.nexus.NexusCoreC</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>NexusCoreC</string>
+    <key>CFBundlePackageType</key><string>FMWK</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>$min_os_key</key><string>$min_os_ver</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>$platform_name</string></array>
+</dict>
+</plist>
+EOF
+}
+
+write_modulemap() {
+    cat > "$1" <<'EOF'
+framework module NexusCoreC {
     header "core_c_api.h"
     export *
 }
 EOF
+}
+
+STAGE="$OUT_DIR/stage"
+rm -rf "$STAGE" "$OUT_DIR/NexusCore.xcframework"
+MACOS_FW="$STAGE/macos/NexusCoreC.framework"
+IOS_FW="$STAGE/ios/NexusCoreC.framework"
+
+# macOS framework uses versioned Versions/A layout required by Apple codesign/xcodebuild.
+mkdir -p "$MACOS_FW/Versions/A/Headers" "$MACOS_FW/Versions/A/Modules" "$MACOS_FW/Versions/A/Resources"
+cp "$MACOS_DYLIB" "$MACOS_FW/Versions/A/NexusCoreC"
+chmod 755 "$MACOS_FW/Versions/A/NexusCoreC"
+install_name_tool -id "@rpath/NexusCoreC.framework/Versions/A/NexusCoreC" "$MACOS_FW/Versions/A/NexusCoreC"
+cp "$HEADER" "$MACOS_FW/Versions/A/Headers/core_c_api.h"
+write_modulemap "$MACOS_FW/Versions/A/Modules/module.modulemap"
+write_info_plist "$MACOS_FW/Versions/A/Resources/Info.plist" "LSMinimumSystemVersion" "14.0" "MacOSX"
+ln -s A "$MACOS_FW/Versions/Current"
+ln -s Versions/Current/NexusCoreC "$MACOS_FW/NexusCoreC"
+ln -s Versions/Current/Headers "$MACOS_FW/Headers"
+ln -s Versions/Current/Modules "$MACOS_FW/Modules"
+ln -s Versions/Current/Resources "$MACOS_FW/Resources"
+
+# iOS framework uses flat bundle layout.
+mkdir -p "$IOS_FW/Headers" "$IOS_FW/Modules"
+cp "$IOS_DYLIB" "$IOS_FW/NexusCoreC"
+chmod 755 "$IOS_FW/NexusCoreC"
+install_name_tool -id "@rpath/NexusCoreC.framework/NexusCoreC" "$IOS_FW/NexusCoreC"
+cp "$HEADER" "$IOS_FW/Headers/core_c_api.h"
+write_modulemap "$IOS_FW/Modules/module.modulemap"
+write_info_plist "$IOS_FW/Info.plist" "MinimumOSVersion" "17.0" "iPhoneOS"
 
 xcodebuild -create-xcframework \
-    -library "$MACOS_LIB" -headers "$STAGE/headers" \
-    -library "$IOS_LIB" -headers "$STAGE/headers" \
+    -framework "$MACOS_FW" \
+    -framework "$IOS_FW" \
     -output "$OUT_DIR/NexusCore.xcframework"
 
 echo "Packaged Apple XCFramework: $OUT_DIR/NexusCore.xcframework"

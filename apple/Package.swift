@@ -13,6 +13,7 @@ var coreBridgeDeps: [Target.Dependency] = []
 var targets: [Target] = []
 
 if hasNativeXCFramework {
+    // Self-contained dynamic NexusCoreC.framework slices already link all transitive C++/crypto dependencies.
     coreBridgeDeps.append("NexusCoreC")
     targets.append(.binaryTarget(name: "NexusCoreC", path: xcframeworkRel))
 }

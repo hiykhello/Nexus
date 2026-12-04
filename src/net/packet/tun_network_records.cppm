@@ -15,6 +15,9 @@ export namespace packet::tun_network_detail {
         std::uint32_t flags = 0, mtu = 0;
         std::array<char, 16> name{};
         std::array<char, 64> alias{};
+        std::uint8_t alias_len = 0;
+        bool alias_present = false;
+        bool alias_truncated = false;
         std::optional<std::uint8_t> ipv6_generation;
     };
     struct AddressRecord {
@@ -54,7 +57,16 @@ export namespace packet::tun_network_detail {
             } else if (attribute.type == abi::IFLA_IFALIAS) {
                 auto value = nl::text(attribute, 255);
                 if (alias || !value) return nl::fail(nl::Error::protocol);
-                if (value->size() <= result.alias.size()) std::ranges::copy(*value, result.alias.begin());
+                if (!value->empty()) {
+                    result.alias_present = true;
+                    if (value->size() < result.alias.size()) {
+                        std::ranges::copy(*value, result.alias.begin());
+                        result.alias[value->size()] = '\0';
+                        result.alias_len = static_cast<std::uint8_t>(value->size());
+                    } else {
+                        result.alias_truncated = true;
+                    }
+                }
                 alias = true;
             } else if (attribute.type == abi::IFLA_AF_SPEC) {
                 if (af || (attribute.flags && attribute.flags != abi::NLA_F_NESTED)) return nl::fail(nl::Error::protocol);

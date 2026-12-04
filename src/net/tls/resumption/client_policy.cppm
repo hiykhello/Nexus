@@ -25,13 +25,26 @@ export namespace tls {
         std::array<std::uint8_t,1> encoded_kind{static_cast<std::uint8_t>(kind)};
         auto* sni=hello.extension(0);auto sni_bytes=sni ? std::span<std::uint8_t const>(sni->data) : std::span<std::uint8_t const>{};
         if (!add(domain) || !add(encoded_kind) || !add(name) || !add(sni_bytes) || !add(application_scope)) return std::unexpected(PskError::crypto_error);
-        std::size_t total=0;
-        for (auto anchor:anchors) {
-            if (anchor.empty() || anchor.size()>1048576 || anchor.size()>4194304-total) return std::unexpected(PskError::invalid_input);
-            total+=anchor.size();if (!add(anchor)) return std::unexpected(PskError::crypto_error);
+        bool const os_delegated = anchors.size() == 1 && detail::is_os_delegated_anchor(anchors[0]);
+        bool cacheable = true;
+        if (os_delegated) {
+            if (auto fp = detail::os_delegated_trust_fingerprint()) {
+                constexpr std::array<std::uint8_t, 14> tag{'o','s','-','t','r','u','s','t','-','f','p','-','v','1'};
+                if (!add(tag) || !add(*fp)) return std::unexpected(PskError::crypto_error);
+            } else {
+                constexpr std::array<std::uint8_t, 20> tag{'o','s','-','t','r','u','s','t','-','u','n','c','a','c','h','e','a','b','l','e'};
+                if (!add(tag) || !add(anchors[0])) return std::unexpected(PskError::crypto_error);
+                cacheable = false;
+            }
+        } else {
+            std::size_t total=0;
+            for (auto anchor:anchors) {
+                if (anchor.empty() || anchor.size()>1048576 || anchor.size()>4194304-total) return std::unexpected(PskError::invalid_input);
+                total+=anchor.size();if (!add(anchor)) return std::unexpected(PskError::crypto_error);
+            }
         }
         auto hash=digest->snapshot();if (!hash || hash->size()!=32)return std::unexpected(PskError::crypto_error);
-        TicketBinding result{std::string(reinterpret_cast<char const*>(name.data()),name.size()),crypto::Bytes(alpn.begin(),alpn.end()),{}};
+        TicketBinding result{std::string(reinterpret_cast<char const*>(name.data()),name.size()),crypto::Bytes(alpn.begin(),alpn.end()),{}, {}, cacheable};
         std::ranges::copy(*hash,result.authentication_context.begin());result.server_name_extension.assign(sni_bytes.begin(),sni_bytes.end());return result;
     }
     class ResumptionReceiver {

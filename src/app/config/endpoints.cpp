@@ -55,7 +55,8 @@ namespace config {
 
     auto parse_ep_ip_or_cidr(std::string_view text, std::array<std::uint8_t, 4>& v4, bool& has_v4,
                              std::array<std::uint8_t, 16>& v6, bool& has_v6,
-                             bool& explicit_v4, bool& explicit_v6) -> std::expected<void, std::string> {
+                             bool& explicit_v4, bool& explicit_v6,
+                             std::uint8_t* pfx_v4 = nullptr, std::uint8_t* pfx_v6 = nullptr) -> std::expected<void, std::string> {
         auto slash = text.find('/');
         auto host = slash == text.npos ? text : text.substr(0, slash);
         if (slash != text.npos) {
@@ -67,22 +68,30 @@ namespace config {
             if (auto a4 = dns_ipv4(host)) {
                 if (bits > 32) return error("invalid IPv4 prefix length");
                 if (explicit_v4) return error("duplicate IPv4 local-address");
-                v4 = *a4; has_v4 = explicit_v4 = true; return {};
+                v4 = *a4; has_v4 = explicit_v4 = true;
+                if (pfx_v4) *pfx_v4 = static_cast<std::uint8_t>(bits);
+                return {};
             }
             if (auto a6 = dns_ipv6(host)) {
                 if (bits > 128) return error("invalid IPv6 prefix length");
                 if (explicit_v6) return error("duplicate IPv6 local-address");
-                v6 = *a6; has_v6 = explicit_v6 = true; return {};
+                v6 = *a6; has_v6 = explicit_v6 = true;
+                if (pfx_v6) *pfx_v6 = static_cast<std::uint8_t>(bits);
+                return {};
             }
             return error("invalid local-address CIDR");
         }
         if (auto a4 = dns_ipv4(host)) {
             if (explicit_v4) return error("duplicate IPv4 local-address");
-            v4 = *a4; has_v4 = explicit_v4 = true; return {};
+            v4 = *a4; has_v4 = explicit_v4 = true;
+            if (pfx_v4) *pfx_v4 = 32;
+            return {};
         }
         if (auto a6 = dns_ipv6(host)) {
             if (explicit_v6) return error("duplicate IPv6 local-address");
-            v6 = *a6; has_v6 = explicit_v6 = true; return {};
+            v6 = *a6; has_v6 = explicit_v6 = true;
+            if (pfx_v6) *pfx_v6 = 128;
+            return {};
         }
         return error("invalid local-address IP");
     }

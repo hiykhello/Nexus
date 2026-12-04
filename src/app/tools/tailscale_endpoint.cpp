@@ -119,9 +119,11 @@ namespace cli::tailscale_endpoint {
                 r.host = config.control_host.empty() ? parsed_url.host : config.control_host;
                 r.port = config.control_port ? config.control_port : parsed_url.port;
                 r.bootstrap_server = config.bootstrap_server; r.custom_lookup = config.bootstrap_dns;
-                if (config.control) { r.static_ep = to_corosio_endpoint(*config.control); device.add_protected_endpoint(*config.control); }
-                r.on_resolved = [this](std::vector<io::endpoint> const& eps) {
-                    for (auto const& ep : eps) device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep));
+                if (config.control) r.static_ep = to_corosio_endpoint(*config.control);
+                r.on_resolved = [this](std::vector<io::endpoint> const& eps) -> bool {
+                    for (auto const& ep : eps)
+                        if (!device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep))) return false;
+                    return true;
                 };
                 return r;
             }
@@ -205,6 +207,7 @@ namespace cli::tailscale_endpoint {
                 } complete{*this};
                 auto deadline = Clock::now() + std::chrono::seconds(10);
                 platform::TcpSocketOptions binding;
+                if (config.control && !device.add_protected_endpoint(*config.control)) co_return;
                 std::optional<noise::ControlPublic> control_pin = static_pin;
                 if (!control_pin) {
                     Connector key_conn(context, make_control_resolver(), tls_profile, binding);
@@ -216,6 +219,7 @@ namespace cli::tailscale_endpoint {
                     }
                     control_pin = fetched->public_key;
                     if (services) services->set_control_key_discovered(true);
+                    if (config.control && !device.add_protected_endpoint(*config.control)) co_return;
                 }
                 auto budget = std::make_shared<memory::Budget>(16u << 20);
                 http2::ClientLimits limits; limits.shared_bytes = budget->limit();
@@ -414,11 +418,11 @@ namespace cli::tailscale_endpoint {
                 services = std::make_shared<EndpointServices>(tag, config.state_dir);
                 local_reg = EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation);
             }
-            services->mark_startup_ready();
             Runtime runtime{*prepared->config, prepared->tls_profile, *prepared->machine, *prepared->public_node,
                             prepared->static_pin, prepared->parsed_url, *prepared->device, prepared->auth.value,
                             prepared->bound, prepared->relays, *prepared->node_identity, stop, userspace, services};
             runtime.relay_state.selector.set_options({.allow_insecure_for_tests = config.allow_insecure_derp_for_tests});
+            services->mark_startup_ready();
             if (!runtime.run()) return reject("control or data plane failed");
 #ifdef SIGHUP
             if (!userspace && g_standalone_sig.load(std::memory_order_acquire) == SIGHUP) return reject("SIGHUP reload is unsupported");
@@ -436,13 +440,14 @@ namespace cli::tailscale_endpoint {
         Impl(PreparedEndpoint p, std::shared_ptr<EndpointServices> s, EndpointRegistry::Registration r)
             : prepared(std::move(p)), services(std::move(s)), reg(std::move(r)),
               thread([this](std::stop_token stop) {
-                  Runtime runtime{*prepared.config, prepared.tls_profile, *prepared.machine, *prepared.public_node,
-                                  prepared.static_pin, prepared.parsed_url, *prepared.device, prepared.auth.value,
-                                  prepared.bound, prepared.relays, *prepared.node_identity, stop, nullptr, services};
-                  runtime.relay_state.selector.set_options({.allow_insecure_for_tests = prepared.config->allow_insecure_derp_for_tests});
                   auto fail_svc = [&](char const* msg) { std::lock_guard lk(err_mu); err = msg; ok.store(false, std::memory_order_release); };
-                  try { if (!runtime.run() && !stop.stop_requested()) fail_svc("Tailscale system TUN control or data plane failed"); }
-                  catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
+                  try {
+                      Runtime runtime{*prepared.config, prepared.tls_profile, *prepared.machine, *prepared.public_node,
+                                      prepared.static_pin, prepared.parsed_url, *prepared.device, prepared.auth.value,
+                                      prepared.bound, prepared.relays, *prepared.node_identity, stop, nullptr, services};
+                      runtime.relay_state.selector.set_options({.allow_insecure_for_tests = prepared.config->allow_insecure_derp_for_tests});
+                      if (!runtime.run() && !stop.stop_requested()) fail_svc("Tailscale system TUN control or data plane failed");
+                  } catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
               }) {}
         ~Impl() { thread.request_stop(); if (thread.joinable()) thread.join(); if (prepared.device) prepared.device->revoke(); }
     };
@@ -457,16 +462,25 @@ namespace cli::tailscale_endpoint {
 
     auto make_userspace(Config config) -> relay::MeshLink {
         auto tag = config.tag.empty() ? config.name : config.tag;
+        auto fp = config.config_generation != 0 ? bootstrap_detail::userspace_config_fingerprint(config) : std::string{};
+        if (config.config_generation != 0 && !fp.empty()) {
+            if (auto [reused, reused_svc] = LiveUserspaceTable::instance().find_reusable(tag, fp); reused && reused_svc) {
+                auto alias_reg = EndpointRegistry::instance().alias_generation(tag, config.config_generation);
+                if (alias_reg.generation() != 0 && alias_reg.services() == reused_svc)
+                    return pro::make_proxy_shared<relay::MeshLinkFacade, AliasedOutboundLink>(std::move(reused), std::move(alias_reg));
+            }
+        }
         auto services = std::make_shared<EndpointServices>(tag, config.state_dir);
         services->expect_startup();
         auto reg = std::make_shared<EndpointRegistry::Registration>(
             EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation));
-        return pro::make_proxy_shared<relay::MeshLinkFacade, OutboundLink>(
-            [config = std::move(config), services = std::move(services), reg = std::move(reg)](
-                std::stop_token stop, UserspaceLink& link) mutable {
+        auto owned = std::make_shared<OutboundLink>(
+            [config = std::move(config), services, reg = std::move(reg)](std::stop_token stop, UserspaceLink& link) mutable {
                 try { return run_impl(config, false, stop, &link, services); }
                 catch (...) { services->mark_startup_failed("Tailscale endpoint worker threw during startup"); throw; }
             });
+        if (config.config_generation != 0 && !fp.empty()) LiveUserspaceTable::instance().record(tag, std::move(fp), owned, services);
+        return pro::make_proxy_shared<relay::MeshLinkFacade, AliasedOutboundLink>(std::move(owned));
     }
 
     auto make_system_service(Config config) -> std::expected<std::unique_ptr<SystemService>, std::string> {

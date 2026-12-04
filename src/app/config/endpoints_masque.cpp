@@ -173,7 +173,7 @@ namespace config {
                     if (!s) return error("invalid MASQUE local-address");
                     auto slash = s->find('/');
                     auto ip_part = slash == s->npos ? std::string_view(*s) : std::string_view(*s).substr(0, slash);
-                    if (slash != s->npos && !valid_ep_cidr(*s, false)) return error("invalid MASQUE local-address CIDR");
+                    if (slash != s->npos && !valid_ep_cidr(*s, false, false)) return error("invalid MASQUE local-address CIDR");
                     if (auto a4 = dns_ipv4(ip_part)) {
                         if (out.local_v4) return error("duplicate MASQUE IPv4 local-address");
                         out.local_v4 = *a4;

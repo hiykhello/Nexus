@@ -117,10 +117,9 @@ export namespace relay::raw_l3_detail {
             auto k = trim(line.substr(0, col));
             auto v = trim(line.substr(col + 1));
             if (ieq(k, "x-cstp-split-include") || ieq(k, "x-cstp-split-include-ip6") || ieq(k, "x-cstp-split-include-ipv6")) {
-                if (auto cidr = parse_net_mask(v); !cidr.empty()) {
+                saw_include = true;
+                if (auto cidr = parse_net_mask(v); !cidr.empty())
                     spec.include_routes.push_back(std::move(cidr));
-                    saw_include = true;
-                }
             } else if (ieq(k, "x-cstp-split-exclude") || ieq(k, "x-cstp-split-exclude-ip6") || ieq(k, "x-cstp-split-exclude-ipv6")) {
                 if (auto cidr = parse_net_mask(v); !cidr.empty()) spec.exclude_routes.push_back(std::move(cidr));
             }
@@ -213,8 +212,10 @@ export namespace relay::raw_l3_detail {
         }
 
         auto run_on_context() -> void {
+            bool all_hosts_drained = true;
             struct DrainGuard {
                 RawL3SessionImpl& self;
+                bool& all_drained;
                 ~DrainGuard() {
                     self.context_active_.store(false, std::memory_order_release);
                     if (self.profile_ && self.ctx_) {
@@ -223,12 +224,14 @@ export namespace relay::raw_l3_detail {
                             self.profile_->stopped_contexts.insert(self.ctx_);
                         else if constexpr (requires { self.profile_->stopping; })
                             self.profile_->stopping.emplace(self.ctx_, 1);
-                        self.profile_->hosts.erase(self.ctx_);
-                        std::erase_if(self.profile_->retired, [&](auto const& e) { return e.first == self.ctx_; });
+                        if (all_drained) {
+                            self.profile_->hosts.erase(self.ctx_);
+                            std::erase_if(self.profile_->retired, [&](auto const& e) { return e.first == self.ctx_; });
+                        }
                     }
-                    self.drained_.store(true, std::memory_order_release);
+                    self.drained_.store(all_drained, std::memory_order_release);
                 }
-            } drain_guard{*this};
+            } drain_guard{*this, all_hosts_drained};
             context_active_.store(true, std::memory_order_release);
 
             auto backoff = std::chrono::milliseconds(250);
@@ -240,8 +243,28 @@ export namespace relay::raw_l3_detail {
                 if (srv) {
                     lease = srv->acquire_session();
                     if (lease) srv->attach_session(*sess, std::move(*lease));
-                    if (detour_index_ && sess->tunnel_factories && *detour_index_ < sess->tunnel_factories->size())
-                        lower = &(*sess->tunnel_factories)[*detour_index_];
+                }
+                if (detour_index_) {
+                    if (*detour_index_ == 1) {
+                        failed_.store(true, std::memory_order_release);
+                        { std::lock_guard lk(mu_); err_ = "detour points to block"; }
+                        if (callbacks_.on_health) callbacks_.on_health(false, "detour points to block");
+                        break;
+                    }
+                    if (*detour_index_ >= 2) {
+                        std::size_t const phys = *detour_index_ - 2;
+                        if (!srv || !lease || !sess->tunnel_factories || phys >= sess->tunnel_factories->size()) {
+                            if (callbacks_.on_health) callbacks_.on_health(false, "detour unavailable");
+                            bool waited = false;
+                            auto delay_done = [&]() noexcept { waited = true; ctx_->stop(); };
+                            capy::run_async(ctx_->get_executor(), stop_src_.get_token(), delay_done,
+                                [&](std::exception_ptr) noexcept { delay_done(); })(reconnect_delay_task(backoff));
+                            while (!waited) { ctx_->restart(); ctx_->run(); }
+                            backoff = std::min(backoff * 2, std::chrono::milliseconds(2000));
+                            continue;
+                        }
+                        lower = &(*sess->tunnel_factories)[phys];
+                    }
                 }
                 auto host = profile_->get_host(*ctx_, default_dial_opts_, lower);
                 if (!host) {
@@ -295,6 +318,13 @@ export namespace relay::raw_l3_detail {
                     while (!drained_host) { ctx_->restart(); ctx_->run(); }
                 }
                 { std::lock_guard lk(mu_); active_host_.reset(); }
+                if (host->loop_active || host->connecting) {
+                    all_hosts_drained = false;
+                    failed_.store(true, std::memory_order_release);
+                    { std::lock_guard lk(mu_); err_ = "protocol host failed to drain"; }
+                    if (callbacks_.on_health) callbacks_.on_health(false, "host drain timeout");
+                    break;
+                }
                 if (stopped_.load(std::memory_order_acquire) || stop_src_.stop_requested()) break;
                 if (callbacks_.on_health) callbacks_.on_health(false, "reconnecting");
                 bool waited = false;

@@ -33,6 +33,7 @@ export namespace tls {
         crypto::Bytes alpn;
         std::array<std::uint8_t,32> authentication_context{};
         crypto::Bytes server_name_extension;
+        bool cacheable = true;
         auto operator==(TicketBinding const&) const -> bool = default;
     };
     [[nodiscard]] auto psk_hash_size(crypto::Hash hash) noexcept -> std::size_t;
@@ -118,7 +119,7 @@ export namespace tls {
         auto clear() noexcept -> void { tickets_.clear(); }
         auto insert(Entry&& ticket,std::uint64_t now_ms) -> void {
             containers::erase_if(tickets_,[&](auto const& entry) { return !entry.usable(now_ms); });
-            if (!ticket.usable(now_ms)) return;
+            if (!ticket.binding().cacheable || !ticket.usable(now_ms)) return;
             if (tickets_.size()==Capacity) tickets_.erase(tickets_.begin());
             tickets_.push_back(std::move(ticket));
         }
@@ -133,10 +134,12 @@ export namespace tls {
                 if (ticket.error()==PskError::expired) return false;
                 return std::unexpected(ticket.error());
             }
+            if (!binding.cacheable) return false;
             insert(std::move(*ticket),now_ms);return true;
         }
         [[nodiscard]] auto take(TicketBinding const& binding,std::span<std::uint16_t const> offered_suites,std::uint64_t now_ms)
             -> std::optional<Entry> {
+            if (!binding.cacheable) return {};
             containers::erase_if(tickets_,[&](auto const& entry) { return !entry.usable(now_ms); });
             for (std::size_t i=tickets_.size();i>0;--i) {
                 auto& entry=tickets_[i-1];

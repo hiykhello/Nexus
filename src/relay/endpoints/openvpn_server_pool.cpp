@@ -54,7 +54,7 @@ namespace relay::endpoints::ovpn_srv_detail {
         sc.push_config.routes_v6 = shared.push_routes_v6;
         sc.push_config.dns_servers = shared.cfg.push.dns;
         sc.push_config.search_domains = shared.cfg.push.search_domains;
-        sc.push_config.redirect_gateway = shared.cfg.push.redirect_gateway;
+        sc.push_config.redirect_gateway = shared.cfg.push.redirect_gateway && (!lease || lease->v4.has_value());
         sc.push_config.ping_s = shared.cfg.push.ping_s;
         sc.push_config.ping_restart_s = shared.cfg.push.ping_restart_s;
         sc.push_config.mtu = shared.cfg.l3.mtu;

@@ -135,6 +135,10 @@ namespace {
         {
             auto u_missing = platform::resolve_launchd_unit("nexus", false, tmp.string());
             require(!u_missing.installed && u_missing.label == "org.nexus.core.daemon", "resolve detects absent canonical plist");
+            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << "<plist/>";
+            auto u_leg = platform::resolve_launchd_unit("nexus", false, tmp.string());
+            require(u_leg.installed && u_leg.label == "org.nexus.apple.daemon" &&
+                platform::legacy_launchd_service_label("org.nexus.apple.daemon").empty(), "resolve falls back to legacy plist");
             std::ofstream(tmp / "org.nexus.core.daemon.plist") << "<plist/>";
             auto u_can = platform::resolve_launchd_unit("nexus", false, tmp.string());
             require(u_can.installed && u_can.label == "org.nexus.core.daemon", "resolve detects canonical plist");

@@ -99,8 +99,8 @@ namespace cli {
                     host.reset();
                 }
                 if (tun_bridge) {
-                    if (!tun_bridge->healthy()) failed.store(true, std::memory_order_release);
                     tun_bridge->close();
+                    if (!tun_bridge->healthy()) failed.store(true, std::memory_order_release);
                     tun_bridge.reset();
                 }
                 io.reset();

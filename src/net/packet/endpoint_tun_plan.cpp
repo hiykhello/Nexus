@@ -72,9 +72,20 @@ namespace packet {
                 if (family_enabled(exc.family)) push_exc(exc);
         }
 
-        TunPrefixIndex const exc_index(plan.excludes);
-        auto emit_route = [&](TunCidr const& candidate) {
-            if (!exc_index.covers(candidate) && seen_rt.insert(candidate).second)
+        TunPrefixIndex const hard_exc_index(plan.excludes);
+        for (auto const& raw : cfg.lan_bypass_routes) {
+            auto parsed = parse_endpoint_address_cidr(raw);
+            if (!parsed) return std::unexpected("invalid endpoint LAN bypass route CIDR: " + raw);
+            if (family_enabled(parsed->family)) push_exc(mask_tun_cidr(*parsed));
+        }
+
+        TunPrefixIndex const all_exc_index(plan.excludes);
+        auto emit_include = [&](TunCidr const& candidate) {
+            if (!hard_exc_index.covers(candidate) && !seen_exc.contains(candidate) && seen_rt.insert(candidate).second)
+                plan.routes.push_back(candidate);
+        };
+        auto emit_auto = [&](TunCidr const& candidate) {
+            if (!all_exc_index.covers(candidate) && seen_rt.insert(candidate).second)
                 plan.routes.push_back(candidate);
         };
         for (auto const& raw : cfg.include_routes) {
@@ -82,20 +93,20 @@ namespace packet {
             if (!parsed) return std::unexpected("invalid endpoint include route CIDR: " + raw);
             if (!family_enabled(parsed->family)) continue;
             if (parsed->prefix == 0) {
-                emit_route(TunCidr{parsed->family, {0}, 1});
-                emit_route(TunCidr{parsed->family, {0x80}, 1});
+                emit_include(TunCidr{parsed->family, {0}, 1});
+                emit_include(TunCidr{parsed->family, {0x80}, 1});
             } else {
-                emit_route(mask_tun_cidr(*parsed));
+                emit_include(mask_tun_cidr(*parsed));
             }
         }
         if (cfg.auto_route) {
             if (has_v4) {
-                emit_route(TunCidr{4, {0}, 1});
-                emit_route(TunCidr{4, {0x80}, 1});
+                emit_auto(TunCidr{4, {0}, 1});
+                emit_auto(TunCidr{4, {0x80}, 1});
             }
             if (has_v6) {
-                emit_route(TunCidr{6, {0}, 1});
-                emit_route(TunCidr{6, {0x80}, 1});
+                emit_auto(TunCidr{6, {0}, 1});
+                emit_auto(TunCidr{6, {0x80}, 1});
             }
         }
         return plan;

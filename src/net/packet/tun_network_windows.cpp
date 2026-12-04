@@ -55,12 +55,13 @@ namespace packet {
             }
         }
         struct SavedIfaceState {
-            ADDRESS_FAMILY family = 0;
             bool valid = false;
-            ULONG nl_mtu = 0;
-            BOOLEAN auto_metric = TRUE;
-            ULONG metric = 0;
-            UINT8 site_prefix = 0;
+            MIB_IPINTERFACE_ROW row{};
+        };
+
+        struct ForwardRecord {
+            MIB_IPFORWARD_ROW2 row{};
+            bool is_capture = false;
         };
 
         auto same_sockaddr_inet(SOCKADDR_INET const& a, SOCKADDR_INET const& b) noexcept -> bool {
@@ -74,7 +75,7 @@ namespace packet {
     struct WindowsTunNetwork::Impl {
         HMODULE iphlp = nullptr;
         std::vector<MIB_UNICASTIPADDRESS_ROW> addresses;
-        std::vector<MIB_IPFORWARD_ROW2> routes;
+        std::vector<ForwardRecord> routes;
         std::array<SavedIfaceState, 2> saved_iface{};
         SetIpIfaceFn set_if = nullptr;
         DeleteUnicastFn del_unicast = nullptr;
@@ -82,13 +83,21 @@ namespace packet {
         std::uint64_t adapter_luid = 0;
         bool active = false;
 
-        ~Impl() { shutdown(); }
-        auto shutdown() noexcept -> void {
+        ~Impl() { shutdown(true); }
+        auto shutdown(bool final_destroy = false) noexcept -> void {
             if (del_forward) {
                 for (auto it = routes.end(); it != routes.begin();) {
                     --it;
-                    auto st = del_forward(&*it);
+                    if (!it->is_capture) continue;
+                    auto st = del_forward(&it->row);
                     if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes.erase(it);
+                }
+                if (std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
+                    for (auto it = routes.end(); it != routes.begin();) {
+                        --it;
+                        auto st = del_forward(&it->row);
+                        if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes.erase(it);
+                    }
                 }
             }
             if (del_unicast) {
@@ -101,18 +110,15 @@ namespace packet {
             if (set_if && adapter_luid != 0) {
                 for (auto& s : saved_iface) {
                     if (!s.valid) continue;
-                    MIB_IPINTERFACE_ROW row{};
-                    row.Family = s.family;
-                    row.InterfaceLuid.Value = adapter_luid;
-                    row.NlMtu = s.nl_mtu;
-                    row.UseAutomaticMetric = s.auto_metric;
-                    row.Metric = s.metric;
-                    if (s.family == AF_INET) row.SitePrefixLength = s.site_prefix;
-                    (void)set_if(&row);
-                    s.valid = false;
+                    auto st = set_if(&s.row);
+                    if (st == NO_ERROR || st == ERROR_NOT_FOUND ||
+                        st == ERROR_INVALID_PARAMETER || st == ERROR_DEV_NOT_EXIST)
+                        s.valid = false;
                 }
             }
-            if (addresses.empty() && routes.empty() && iphlp) {
+            bool const clean = addresses.empty() && routes.empty() &&
+                std::ranges::none_of(saved_iface, [](auto const& s) { return s.valid; });
+            if ((final_destroy || clean) && iphlp) {
                 ::FreeLibrary(iphlp);
                 iphlp = nullptr;
                 set_if = nullptr;
@@ -134,6 +140,7 @@ namespace packet {
     auto WindowsTunNetwork::start(std::uint64_t adapter_luid, TunRoutePlan const& plan)
         -> std::expected<void, std::error_code> {
         stop();
+        if (!drained()) return std::unexpected(std::make_error_code(std::errc::device_or_resource_busy));
         if (!adapter_luid) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         HMODULE iphlp = impl_ ? impl_->iphlp : nullptr;
         if (!iphlp) iphlp = ::LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -193,8 +200,7 @@ namespace packet {
                     if (required) return {static_cast<int>(gst), std::system_category()};
                     continue;
                 }
-                impl_->saved_iface[idx] = {fam, true, ifrow.NlMtu, ifrow.UseAutomaticMetric, ifrow.Metric,
-                    fam == AF_INET ? ifrow.SitePrefixLength : UINT8{0}};
+                impl_->saved_iface[idx] = {true, ifrow};
                 ifrow.NlMtu = plan.mtu;
                 ifrow.UseAutomaticMetric = FALSE;
                 ifrow.Metric = 0;
@@ -229,7 +235,7 @@ namespace packet {
             row.DestinationPrefix.PrefixLength = exc.prefix;
             row.Metric = 0;
             auto st = add_f(&row);
-            if (st == NO_ERROR) impl_->routes.push_back(row);
+            if (st == NO_ERROR) impl_->routes.push_back({row, false});
             else if (st == ERROR_OBJECT_ALREADY_EXISTS) {
                 MIB_IPFORWARD_ROW2 existing = row;
                 if (get_f(&existing) != NO_ERROR || existing.InterfaceLuid.Value != row.InterfaceLuid.Value ||
@@ -247,7 +253,7 @@ namespace packet {
             row.DestinationPrefix.PrefixLength = rt.prefix;
             row.Metric = 0;
             auto st = add_f(&row);
-            if (st == NO_ERROR) impl_->routes.push_back(row);
+            if (st == NO_ERROR) impl_->routes.push_back({row, true});
             else if (st == ERROR_OBJECT_ALREADY_EXISTS) {
                 MIB_IPFORWARD_ROW2 existing = row;
                 if (get_f(&existing) != NO_ERROR || existing.InterfaceLuid.Value != adapter_luid ||
@@ -272,7 +278,8 @@ namespace packet {
     }
 
     auto WindowsTunNetwork::drained() const noexcept -> bool {
-        return !impl_ || (impl_->routes.empty() && impl_->addresses.empty());
+        return !impl_ || (impl_->routes.empty() && impl_->addresses.empty() &&
+            std::ranges::none_of(impl_->saved_iface, [](auto const& s) { return s.valid; }));
     }
 #else
     struct WindowsTunNetwork::Impl { bool active = false; };

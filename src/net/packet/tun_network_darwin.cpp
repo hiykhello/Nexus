@@ -54,6 +54,7 @@ namespace packet {
         struct RouteRecord {
             TunCidr dst;
             GatewayAddr gw;
+            bool is_capture = false;
         };
 
         auto mask_from_prefix(std::uint8_t prefix, sockaddr_in& out) noexcept -> void {
@@ -254,8 +255,10 @@ namespace packet {
             TunCidr probe = dst;
             auto got = query_route_for(rtm_fd, probe, &got_idx, seq++);
             if (!got.valid) return false;
-            if ((gw.flags & RTF_GATEWAY) == 0) return got_idx == expected_ifindex;
-            return got.len == gw.len && std::memcmp(&got.ss, &gw.ss, gw.len) == 0;
+            if ((gw.flags & RTF_GATEWAY) == 0)
+                return (got.flags & RTF_GATEWAY) == 0 && got_idx == expected_ifindex;
+            return (got.flags & RTF_GATEWAY) != 0 && (expected_ifindex == 0 || got_idx == expected_ifindex) &&
+                   got.len == gw.len && std::memcmp(&got.ss, &gw.ss, gw.len) == 0;
         }
 
         auto query_default_gateway(int rtm_fd, std::uint8_t family, unsigned int tun_ifindex, int seq) noexcept -> GatewayAddr {
@@ -302,6 +305,7 @@ namespace packet {
     auto DarwinTunNetwork::start(std::string_view ifname, TunRoutePlan const& plan)
         -> std::expected<void, std::error_code> {
         stop();
+        if (!drained()) return std::unexpected(std::make_error_code(std::errc::device_or_resource_busy));
         if (ifname.empty() || ifname.size() >= IFNAMSIZ || plan.mtu < 68 || plan.mtu > 65535)
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         for (auto const& a : plan.addresses) if (!validate_cidr(a, false)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
@@ -391,14 +395,14 @@ namespace packet {
         };
         auto install_exclude = [&](TunCidr const& exc, GatewayAddr const& gw) -> std::error_code {
             auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
-            if (!err) impl_->installed_routes.push_back({exc, gw});
+            if (!err) impl_->installed_routes.push_back({exc, gw, false});
             else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, gw.ifindex, seq)) return err;
             return {};
         };
         auto tun_gw = make_iface_gateway(impl_->ifindex);
         auto install_capture = [&](TunCidr const& rt) -> std::error_code {
             auto err = route_msg(rtm, RTM_ADD, rt, tun_gw, seq++);
-            if (!err) impl_->installed_routes.push_back({rt, tun_gw});
+            if (!err) impl_->installed_routes.push_back({rt, tun_gw, true});
             else if (err != std::errc::file_exists || !route_matches(rtm, rt, tun_gw, impl_->ifindex, seq)) return err;
             return {};
         };
@@ -414,11 +418,15 @@ namespace packet {
         if (!impl_->installed_routes.empty()) {
             if (int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
                 int seq = 100;
-                for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
-                    --it;
-                    if (!route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
-                        it = impl_->installed_routes.erase(it);
-                }
+                auto del_phase = [&](bool cap) {
+                    for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
+                        --it;
+                        if (it->is_capture == cap && !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
+                            it = impl_->installed_routes.erase(it);
+                    }
+                };
+                del_phase(true);
+                if (std::ranges::none_of(impl_->installed_routes, [](auto const& r) { return r.is_capture; })) del_phase(false);
                 ::close(rtm);
             }
         }
@@ -453,15 +461,13 @@ namespace packet {
                     ifreq mtu_req{};
                     std::strncpy(mtu_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
                     mtu_req.ifr_mtu = impl_->saved_mtu;
-                    (void)::ioctl(s4, SIOCSIFMTU, &mtu_req);
-                    impl_->has_saved_mtu = false;
+                    if (::ioctl(s4, SIOCSIFMTU, &mtu_req) == 0 || errno == ENXIO || errno == ENODEV) impl_->has_saved_mtu = false;
                 }
                 if (impl_->has_saved_flags) {
                     ifreq flags_req{};
                     std::strncpy(flags_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
                     flags_req.ifr_flags = impl_->saved_flags;
-                    (void)::ioctl(s4, SIOCSIFFLAGS, &flags_req);
-                    impl_->has_saved_flags = false;
+                    if (::ioctl(s4, SIOCSIFFLAGS, &flags_req) == 0 || errno == ENXIO || errno == ENODEV) impl_->has_saved_flags = false;
                 }
                 ::close(s4);
             }
@@ -471,7 +477,8 @@ namespace packet {
 
     auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
     auto DarwinTunNetwork::drained() const noexcept -> bool {
-        return !impl_ || (impl_->installed_routes.empty() && impl_->installed_v6.empty() && impl_->installed_v4.empty());
+        return !impl_ || (impl_->installed_routes.empty() && impl_->installed_v6.empty() &&
+            impl_->installed_v4.empty() && !impl_->has_saved_mtu && !impl_->has_saved_flags);
     }
 #else
     struct DarwinTunNetwork::Impl { bool active = false; };

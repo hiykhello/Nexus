@@ -5,6 +5,7 @@ import tailscale.control;
 import tailscale.control_messages;
 import tailscale.magic_dns;
 import tailscale.map_session;
+import packet.endpoint_tun;
 import wireguard;
 
 export namespace tailscale::wireguard_tun {
@@ -59,7 +60,9 @@ export namespace tailscale::wireguard_tun {
         auto relay_ready(bool) noexcept -> void;
         auto set_relay_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
         auto set_tun_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
-        auto add_protected_endpoint(net::UdpEndpoint ep) -> void;
+        auto add_protected_endpoint(net::UdpEndpoint ep) -> bool;
+        [[nodiscard]] auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool;
+        [[nodiscard]] auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig>;
         [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
         [[nodiscard]] auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t>;
         [[nodiscard]] auto device_name() const -> std::string;

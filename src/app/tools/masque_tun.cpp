@@ -156,7 +156,7 @@ namespace cli::tun_enabled {
                 ~Cleanup() {
                     watcher.stop();
                     if (tun) {
-                        bool ok = tun->healthy(); tun->close();
+                        bool ok = tun->healthy(); tun->close(); ok = ok && tun->drained();
                         if (!ok) owner.fail("CONNECT-IP TUN removal could not be verified");
                     }
                     { std::lock_guard lk(owner.mutex); owner.live_device_name.clear(); }
@@ -191,7 +191,8 @@ namespace cli::tun_enabled {
                     if (merged.empty()) {
                         watcher.stop();
                         if (tun_port) {
-                            bool ok = tun_port->healthy(); tun_port->close(); tun_port.reset();
+                            bool ok = tun_port->healthy(); tun_port->close(); ok = ok && tun_port->drained();
+                            tun_port.reset();
                             if (!ok) { fail("CONNECT-IP TUN removal could not be verified"); break; }
                         }
                         { std::lock_guard lk(mutex); live_device_name.clear(); }
@@ -261,16 +262,18 @@ namespace cli::tun_enabled {
                         }
                     }
                 }
+                watcher.wake->set_paused(!pending_tun_tx.empty());
                 if (moved && ++burst < 4) continue;
                 burst = 0;
                 if (moved) {
-                    (void)co_await corosio::delay(std::chrono::milliseconds(0));
+                    co_await masque_tun::DeferOnExecutor{};
                     continue;
                 }
                 client.rx_event().clear(); watcher.wake->ev.clear();
-                if (watcher.wake->pending.exchange(false, std::memory_order_acq_rel) || std::pair{client.address_epoch(), client.route_epoch()} != epoch) continue;
+                if ((pending_tun_tx.empty() && watcher.wake->pending.exchange(false, std::memory_order_acq_rel)) ||
+                    std::pair{client.address_epoch(), client.route_epoch()} != epoch) continue;
                 auto next_dl = !tun_port ? deadline : ((!pending_tun_rx.empty() || !pending_tun_tx.empty()) ? Clock::now() + std::chrono::milliseconds(5) : Clock::now() + std::chrono::milliseconds(250));
-                co_await masque_tun::await_bridge_events(client.rx_event(), tun_port ? &watcher : nullptr, next_dl);
+                co_await masque_tun::await_bridge_events(client.rx_event(), (tun_port && pending_tun_tx.empty()) ? &watcher : nullptr, next_dl);
                 if (stopped.load(std::memory_order_acquire)) break;
             }
             co_return capy::results<>{};

@@ -21,34 +21,26 @@ namespace tls {
             std::int64_t mtime_sec = 0, mtime_nsec = 0, ctime_sec = 0, ctime_nsec = 0;
             auto operator==(StatKey const&) const -> bool = default;
         };
-
         struct StatKeyHash {
             auto operator()(StatKey const& k) const noexcept -> std::size_t {
                 std::size_t h = std::hash<std::uint64_t>{}(k.dev);
                 auto mix = [&](std::uint64_t v) noexcept { h ^= std::hash<std::uint64_t>{}(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2); };
-                mix(k.ino); mix(k.size);
-                mix(static_cast<std::uint64_t>(k.mtime_sec)); mix(static_cast<std::uint64_t>(k.mtime_nsec));
+                mix(k.ino); mix(k.size); mix(static_cast<std::uint64_t>(k.mtime_sec)); mix(static_cast<std::uint64_t>(k.mtime_nsec));
                 mix(static_cast<std::uint64_t>(k.ctime_sec)); mix(static_cast<std::uint64_t>(k.ctime_nsec));
                 return h;
             }
         };
-
         struct DigestHash {
             auto operator()(std::array<std::uint8_t, 32> const& d) const noexcept -> std::size_t {
                 std::size_t v = 0; std::memcpy(&v, d.data(), sizeof(v)); return v;
             }
         };
-
         struct StatEntry { std::weak_ptr<TrustAnchors const> anchors; std::array<std::uint8_t, 32> sha256{}; bool had_duplicates = false; };
         struct ContentEntry { std::weak_ptr<TrustAnchors const> anchors; bool had_duplicates = false; };
-
         struct DirCacheStamp {
-            std::string dir, rem_dir;
-            StatKey dir_st{}, rem_st{};
-            bool has_dir = false, has_rem = false;
+            std::string dir, rem_dir; StatKey dir_st{}, rem_st{}; bool has_dir = false, has_rem = false;
             auto operator==(DirCacheStamp const&) const -> bool = default;
         };
-
         struct TrustBundleCache {
             static constexpr std::size_t kPinnedSlots = 4;
             std::mutex mutex;
@@ -57,7 +49,6 @@ namespace tls {
             std::array<SharedTrustAnchors, kPinnedSlots> recent_pins{};
             SharedTrustAnchors os_system_pin;
             DirCacheStamp os_dir_stamp{};
-
             auto pin_recent(SharedTrustAnchors const& value) noexcept -> void {
                 if (!value) return;
                 std::size_t pos = kPinnedSlots - 1;
@@ -65,7 +56,6 @@ namespace tls {
                 for (std::size_t i = pos; i > 0; --i) recent_pins[i] = std::move(recent_pins[i - 1]);
                 recent_pins[0] = value;
             }
-
             auto prune_if_needed() -> void {
                 if (by_stat.size() > 64) std::erase_if(by_stat, [](auto const& kv) { return kv.second.anchors.expired(); });
                 if (by_content.size() > 64) std::erase_if(by_content, [](auto const& kv) { return kv.second.anchors.expired(); });
@@ -98,14 +88,12 @@ namespace tls {
 #endif
             return key;
         }
-
         auto is_small_and_recent(StatKey const& key, bool ignore_size = false) noexcept -> bool {
             if (!ignore_size && key.size > 16384) return false;
             auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             auto diff = [](std::int64_t a, std::int64_t b) noexcept -> std::int64_t { return a >= b ? (a - b) : (b - a); };
             return diff(now_sec, key.mtime_sec) <= 2 || diff(now_sec, key.ctime_sec) <= 2;
         }
-
         auto load_shared_file(std::string_view path, bool skip_duplicates) -> std::expected<SharedTrustAnchors, TrustBundleError> {
             if (path.empty() || path.find('\0') != std::string_view::npos) return std::unexpected(TrustBundleError::invalid_input);
             std::string name(path);
@@ -119,31 +107,27 @@ namespace tls {
             SharedTrustAnchors stat_hit; std::array<std::uint8_t, 32> stat_sha256{}; bool stat_matched = false;
             {
                 std::lock_guard lock(cache.mutex);
-                if (auto it = cache.by_stat.find(skey); it != cache.by_stat.end()) {
+                if (auto it = cache.by_stat.find(skey); it != cache.by_stat.end())
                     if (auto locked = it->second.anchors.lock(); locked && (!it->second.had_duplicates || skip_duplicates)) {
                         stat_hit = std::move(locked); stat_sha256 = it->second.sha256; stat_matched = true; cache.pin_recent(stat_hit);
                     }
-                }
             }
             if (stat_matched && !is_small_and_recent(skey)) return stat_hit;
-            auto bytes = read_regular_fd(fd);
-            if (!bytes) return std::unexpected(bytes.error());
+            auto bytes = read_regular_fd(fd); if (!bytes) return std::unexpected(bytes.error());
             auto digest = crypto::digest(crypto::Hash::sha256, std::span(reinterpret_cast<std::uint8_t const*>(bytes->data()), bytes->size()));
             if (!digest || digest->size() != 32) return std::unexpected(TrustBundleError::io_error);
             std::array<std::uint8_t, 32> sha256{}; std::ranges::copy(*digest, sha256.begin());
             if (stat_matched && sha256 == stat_sha256) return stat_hit;
             auto lookup_content = [&]() -> SharedTrustAnchors {
-                if (auto it = cache.by_content.find(sha256); it != cache.by_content.end()) {
+                if (auto it = cache.by_content.find(sha256); it != cache.by_content.end())
                     if (auto locked = it->second.anchors.lock(); locked && (!it->second.had_duplicates || skip_duplicates)) {
                         cache.by_stat[skey] = StatEntry{locked, sha256, it->second.had_duplicates};
                         cache.pin_recent(locked); cache.prune_if_needed(); return locked;
                     }
-                }
                 return {};
             };
             { std::lock_guard lock(cache.mutex); if (auto hit = lookup_content()) return hit; }
-            auto parsed = detail::parse_trust_bundle_raw(*bytes, skip_duplicates);
-            if (!parsed) return std::unexpected(parsed.error());
+            auto parsed = detail::parse_trust_bundle_raw(*bytes, skip_duplicates); if (!parsed) return std::unexpected(parsed.error());
             auto created = make_shared_trust_anchors(std::move(parsed->certificates));
             bool const had_dups = parsed->had_duplicates;
             std::lock_guard lock(cache.mutex);
@@ -154,13 +138,16 @@ namespace tls {
     }
 
     namespace detail {
+#if defined(__APPLE__)
+        struct CfRefDeleter { auto operator()(CFTypeRef r) const noexcept -> void { if (r) CFRelease(r); } };
+        using CfRef = std::unique_ptr<void const, CfRefDeleter>;
+        using CfArray = std::unique_ptr<std::remove_pointer_t<CFArrayRef>, CfRefDeleter>;
+        using CfData = std::unique_ptr<std::remove_pointer_t<CFDataRef>, CfRefDeleter>;
+        using CfDict = std::unique_ptr<std::remove_pointer_t<CFDictionaryRef>, CfRefDeleter>;
+#endif
         auto load_os_system_trust_bundle_raw() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
 #if defined(__APPLE__) && TARGET_OS_OSX
             constexpr std::size_t max_bytes = 4194304, max_count = 1024;
-            struct CfDeleter { auto operator()(CFTypeRef ref) const noexcept -> void { if (ref) CFRelease(ref); } };
-            using CfArray = std::unique_ptr<std::remove_pointer_t<CFArrayRef>, CfDeleter>;
-            using CfData = std::unique_ptr<std::remove_pointer_t<CFDataRef>, CfDeleter>;
-            using CfDict = std::unique_ptr<std::remove_pointer_t<CFDictionaryRef>, CfDeleter>;
             enum class TrustDecision : std::uint8_t { none, trusted, denied, restricted };
             auto domain_decision = [](SecCertificateRef cert, SecTrustSettingsDomain domain) noexcept -> TrustDecision {
                 CFArrayRef raw_settings = nullptr;
@@ -174,12 +161,10 @@ namespace tls {
                     auto const* entry = CFArrayGetValueAtIndex(settings.get(), i);
                     if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) continue;
                     auto dict = static_cast<CFDictionaryRef>(entry);
-                    bool policy_matches_ssl = true;
-                    bool policy_scoped = false;
+                    bool policy_matches_ssl = true, policy_scoped = false;
                     if (auto const* policy_val = CFDictionaryGetValue(dict, kSecTrustSettingsPolicy)) {
                         if (CFGetTypeID(policy_val) != SecPolicyGetTypeID()) continue;
-                        auto policy = static_cast<SecPolicyRef>(const_cast<void*>(policy_val));
-                        CfDict props(SecPolicyCopyProperties(policy));
+                        CfDict props(SecPolicyCopyProperties(static_cast<SecPolicyRef>(const_cast<void*>(policy_val))));
                         if (!props) continue;
                         if (CFDictionaryGetValue(props.get(), kSecPolicyName) != nullptr) policy_scoped = true;
                         if (auto const* client = CFDictionaryGetValue(props.get(), kSecPolicyClient); client && CFEqual(client, kCFBooleanTrue)) policy_scoped = true;
@@ -194,28 +179,22 @@ namespace tls {
                         if (!CFNumberGetValue(static_cast<CFNumberRef>(val), kCFNumberSInt32Type, &res) || res < 0) continue;
                         if (static_cast<std::uint32_t>(res) == kSecTrustSettingsResultDeny) return TrustDecision::denied;
                     }
-                    if (policy_scoped ||
-                        CFDictionaryGetValue(dict, kSecTrustSettingsPolicyString) != nullptr ||
+                    if (policy_scoped || CFDictionaryGetValue(dict, kSecTrustSettingsPolicyString) != nullptr ||
                         CFDictionaryGetValue(dict, kSecTrustSettingsAllowedError) != nullptr ||
                         CFDictionaryGetValue(dict, kSecTrustSettingsApplication) != nullptr ||
-                        CFDictionaryGetValue(dict, kSecTrustSettingsKeyUsage) != nullptr)
-                        continue;
+                        CFDictionaryGetValue(dict, kSecTrustSettingsKeyUsage) != nullptr) continue;
                     if (!val) { trusted = true; continue; }
                     std::int32_t res = 0;
                     if (!CFNumberGetValue(static_cast<CFNumberRef>(val), kCFNumberSInt32Type, &res) || res < 0) continue;
-                    auto const ures = static_cast<std::uint32_t>(res);
-                    if (ures == kSecTrustSettingsResultTrustRoot || ures == kSecTrustSettingsResultTrustAsRoot) trusted = true;
+                    if (auto ures = static_cast<std::uint32_t>(res); ures == kSecTrustSettingsResultTrustRoot || ures == kSecTrustSettingsResultTrustAsRoot) trusted = true;
                 }
                 return trusted ? TrustDecision::trusted : TrustDecision::restricted;
             };
-            std::vector<std::vector<std::uint8_t>> result;
-            std::size_t total = 0;
+            std::vector<std::vector<std::uint8_t>> result; std::size_t total = 0;
             auto append_cert = [&](SecCertificateRef cert) {
                 if (!cert || result.size() >= max_count) return;
-                CfData data(SecCertificateCopyData(cert));
-                if (!data) return;
-                auto const len = CFDataGetLength(data.get());
-                auto const* ptr = reinterpret_cast<std::uint8_t const*>(CFDataGetBytePtr(data.get()));
+                CfData data(SecCertificateCopyData(cert)); if (!data) return;
+                auto const len = CFDataGetLength(data.get()); auto const* ptr = reinterpret_cast<std::uint8_t const*>(CFDataGetBytePtr(data.get()));
                 if (!ptr || len <= 0 || static_cast<std::size_t>(len) > max_bytes - total) return;
                 std::vector<std::uint8_t> der(ptr, ptr + static_cast<std::size_t>(len));
                 if (std::ranges::find(result, der) == result.end()) { total += der.size(); result.push_back(std::move(der)); }
@@ -224,12 +203,10 @@ namespace tls {
                 return (item && CFGetTypeID(item) == SecCertificateGetTypeID()) ? static_cast<SecCertificateRef>(const_cast<void*>(item)) : nullptr;
             };
             for (SecTrustSettingsDomain domain : {kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin}) {
-                CFArrayRef raw_certs = nullptr;
-                if (SecTrustSettingsCopyCertificates(domain, &raw_certs) != errSecSuccess || !raw_certs) continue;
+                CFArrayRef raw_certs = nullptr; if (SecTrustSettingsCopyCertificates(domain, &raw_certs) != errSecSuccess || !raw_certs) continue;
                 CfArray certs(raw_certs);
                 for (CFIndex i = 0, count = CFArrayGetCount(certs.get()); i < count; ++i) {
-                    auto cert = as_cert(CFArrayGetValueAtIndex(certs.get(), i));
-                    if (!cert) continue;
+                    auto cert = as_cert(CFArrayGetValueAtIndex(certs.get(), i)); if (!cert) continue;
                     if (domain == kSecTrustSettingsDomainAdmin && domain_decision(cert, kSecTrustSettingsDomainUser) == TrustDecision::denied) continue;
                     if (domain_decision(cert, domain) == TrustDecision::trusted) append_cert(cert);
                 }
@@ -238,16 +215,12 @@ namespace tls {
             if (SecTrustCopyAnchorCertificates(&raw_anchors) == errSecSuccess && raw_anchors) {
                 CfArray anchors(raw_anchors);
                 for (CFIndex i = 0, count = CFArrayGetCount(anchors.get()); i < count; ++i) {
-                    auto cert = as_cert(CFArrayGetValueAtIndex(anchors.get(), i));
-                    if (!cert) continue;
-                    auto const user = domain_decision(cert, kSecTrustSettingsDomainUser);
-                    if (user == TrustDecision::denied) continue;
-                    if (user == TrustDecision::trusted) { append_cert(cert); continue; }
-                    auto const admin = domain_decision(cert, kSecTrustSettingsDomainAdmin);
-                    if (admin == TrustDecision::denied) continue;
-                    if (admin == TrustDecision::trusted) { append_cert(cert); continue; }
-                    auto const sys = domain_decision(cert, kSecTrustSettingsDomainSystem);
-                    if (sys == TrustDecision::denied || sys == TrustDecision::restricted) continue;
+                    auto cert = as_cert(CFArrayGetValueAtIndex(anchors.get(), i)); if (!cert) continue;
+                    if (auto u = domain_decision(cert, kSecTrustSettingsDomainUser); u == TrustDecision::denied) continue;
+                    else if (u == TrustDecision::trusted) { append_cert(cert); continue; }
+                    if (auto a = domain_decision(cert, kSecTrustSettingsDomainAdmin); a == TrustDecision::denied) continue;
+                    else if (a == TrustDecision::trusted) { append_cert(cert); continue; }
+                    if (auto s = domain_decision(cert, kSecTrustSettingsDomainSystem); s == TrustDecision::denied || s == TrustDecision::restricted) continue;
                     append_cert(cert);
                 }
             }
@@ -256,13 +229,94 @@ namespace tls {
             return std::unexpected(TrustBundleError::io_error);
         }
 
-        auto verify_server_certificate_chain_os(
-            std::span<std::span<std::uint8_t const> const> chain,
-            PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t now)
+        auto os_delegated_trust_fingerprint() -> std::optional<std::array<std::uint8_t, 32>> {
+#if defined(__APPLE__) && TARGET_OS_OSX
+            struct Entry { std::uint8_t tag = 0; std::array<std::uint8_t, 32> der_sha{}, set_sha{}; auto operator<=>(Entry const&) const = default; };
+            auto feed_cf = [](crypto::DigestContext& d, CFTypeRef v) -> bool {
+                std::uint8_t kind = v ? 1u : 0u; if (!d.update(std::span(&kind, 1))) return false;
+                if (!v) return true;
+                auto tid = CFGetTypeID(v);
+                if (tid == CFStringGetTypeID()) {
+                    CfRef utf8(CFStringCreateExternalRepresentation(kCFAllocatorDefault, static_cast<CFStringRef>(v), kCFStringEncodingUTF8, 0));
+                    if (!utf8) return false;
+                    auto* cd = static_cast<CFDataRef>(utf8.get());
+                    return d.update(std::span<std::uint8_t const>(CFDataGetBytePtr(cd), static_cast<std::size_t>(CFDataGetLength(cd))));
+                }
+                if (tid == CFDataGetTypeID()) { auto* cd = static_cast<CFDataRef>(v); return d.update(std::span<std::uint8_t const>(CFDataGetBytePtr(cd), static_cast<std::size_t>(CFDataGetLength(cd)))); }
+                if (tid == CFNumberGetTypeID()) { std::int64_t n = 0; (void)CFNumberGetValue(static_cast<CFNumberRef>(v), kCFNumberSInt64Type, &n); return d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&n), sizeof(n))); }
+                if (tid == CFBooleanGetTypeID()) { std::uint8_t b = CFBooleanGetValue(static_cast<CFBooleanRef>(v)) ? 1u : 0u; return d.update(std::span(&b, 1)); }
+                std::uint8_t fallback = 2u; return d.update(std::span(&fallback, 1));
+            };
+            auto settings_hash = [&](SecCertificateRef cert, SecTrustSettingsDomain dom, bool has_dom) -> std::optional<std::array<std::uint8_t, 32>> {
+                auto ctx = crypto::DigestContext::create(crypto::Hash::sha256);
+                if (!ctx) return std::nullopt;
+                if (has_dom) {
+                    CFArrayRef raw = nullptr;
+                    OSStatus st = SecTrustSettingsCopyTrustSettings(cert, dom, &raw);
+                    CfRef arr(raw);
+                    std::int64_t st_i = st, cnt = (st == errSecSuccess && raw) ? CFArrayGetCount(raw) : -1;
+                    if (!ctx->update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&st_i), sizeof(st_i))) ||
+                        !ctx->update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&cnt), sizeof(cnt)))) return std::nullopt;
+                    for (CFIndex i = 0; i < cnt; ++i) {
+                        auto* it = CFArrayGetValueAtIndex(raw, i);
+                        if (!it || CFGetTypeID(it) != CFDictionaryGetTypeID()) continue;
+                        auto dict = static_cast<CFDictionaryRef>(it);
+                        for (CFStringRef k : {kSecTrustSettingsResult, kSecTrustSettingsPolicyString, kSecTrustSettingsAllowedError, kSecTrustSettingsKeyUsage, kSecTrustSettingsApplication})
+                            if (!feed_cf(*ctx, CFDictionaryGetValue(dict, k))) return std::nullopt;
+                        if (auto* pol = CFDictionaryGetValue(dict, kSecTrustSettingsPolicy); pol && CFGetTypeID(pol) == SecPolicyGetTypeID()) {
+                            CfRef props(SecPolicyCopyProperties(static_cast<SecPolicyRef>(const_cast<void*>(pol))));
+                            if (props) for (CFStringRef k : {kSecPolicyOid, kSecPolicyName, kSecPolicyClient})
+                                if (!feed_cf(*ctx, CFDictionaryGetValue(static_cast<CFDictionaryRef>(props.get()), k))) return std::nullopt;
+                        }
+                    }
+                }
+                auto s = ctx->snapshot();
+                if (!s || s->size() != 32) return std::nullopt;
+                std::array<std::uint8_t, 32> out{}; std::ranges::copy(*s, out.begin()); return out;
+            };
+            std::vector<Entry> entries;
+            auto add_cert = [&](std::uint8_t tag, void const* item, SecTrustSettingsDomain dom, bool has_dom) -> bool {
+                if (!item || CFGetTypeID(item) != SecCertificateGetTypeID()) return true;
+                auto cert = static_cast<SecCertificateRef>(const_cast<void*>(item));
+                CfRef data(SecCertificateCopyData(cert));
+                if (!data) return false;
+                auto* cd = static_cast<CFDataRef>(data.get()); auto len = CFDataGetLength(cd); auto* ptr = CFDataGetBytePtr(cd);
+                if (!ptr || len <= 0 || static_cast<std::size_t>(len) > 1048576) return true;
+                auto dh = crypto::digest(crypto::Hash::sha256, std::span<std::uint8_t const>(ptr, static_cast<std::size_t>(len)));
+                auto sh = settings_hash(cert, dom, has_dom);
+                if (!dh || dh->size() != 32 || !sh) return false;
+                Entry e{tag, {}, *sh}; std::ranges::copy(*dh, e.der_sha.begin()); entries.push_back(e); return true;
+            };
+            CFArrayRef anchors_raw = nullptr;
+            if (SecTrustCopyAnchorCertificates(&anchors_raw) != errSecSuccess || !anchors_raw) return std::nullopt;
+            CfRef anchors_ref(anchors_raw);
+            for (CFIndex i = 0, n = CFArrayGetCount(anchors_raw); i < n; ++i)
+                if (!add_cert('A', CFArrayGetValueAtIndex(anchors_raw, i), kSecTrustSettingsDomainSystem, false)) return std::nullopt;
+            for (auto [tag, dom] : std::array<std::pair<std::uint8_t, SecTrustSettingsDomain>, 3>{{{'U', kSecTrustSettingsDomainUser}, {'M', kSecTrustSettingsDomainAdmin}, {'S', kSecTrustSettingsDomainSystem}}}) {
+                CFArrayRef certs_raw = nullptr;
+                if (SecTrustSettingsCopyCertificates(dom, &certs_raw) != errSecSuccess || !certs_raw) continue;
+                CfRef certs_ref(certs_raw);
+                for (CFIndex i = 0, n = CFArrayGetCount(certs_raw); i < n; ++i)
+                    if (!add_cert(tag, CFArrayGetValueAtIndex(certs_raw, i), dom, true)) return std::nullopt;
+            }
+            std::sort(entries.begin(), entries.end());
+            auto out = crypto::DigestContext::create(crypto::Hash::sha256);
+            constexpr std::array<std::uint8_t, 12> hdr{'n','x','-','m','a','c','-','t','r','s','t','1'};
+            if (!out || !out->update(hdr)) return std::nullopt;
+            for (auto const& e : entries)
+                if (!out->update(std::span(&e.tag, 1)) || !out->update(e.der_sha) || !out->update(e.set_sha)) return std::nullopt;
+            auto sum = out->snapshot();
+            if (!sum || sum->size() != 32) return std::nullopt;
+            std::array<std::uint8_t, 32> fp{}; std::ranges::copy(*sum, fp.begin()); return fp;
+#else
+            return std::nullopt;
+#endif
+        }
+
+        auto verify_server_certificate_chain_os(std::span<std::span<std::uint8_t const> const> chain, PeerNameKind kind,
+                                                std::span<std::uint8_t const> name, std::int64_t now)
             -> std::expected<std::vector<std::vector<std::uint8_t>>, CertificateTrustError> {
 #if defined(__APPLE__)
-            struct CfRefDeleter { auto operator()(CFTypeRef r) const noexcept -> void { if (r) CFRelease(r); } };
-            using CfRef = std::unique_ptr<void const, CfRefDeleter>;
             std::string host_s;
             if (kind == PeerNameKind::dns) host_s.assign(reinterpret_cast<char const*>(name.data()), name.size());
             else if (kind == PeerNameKind::ip && name.size() == 4) { std::array<std::uint8_t, 4> a{}; std::copy_n(name.data(), 4, a.begin()); host_s = platform::format_ipv4(a); }
@@ -296,19 +350,15 @@ namespace tls {
             auto chain_arr = static_cast<CFArrayRef>(verified_chain.get());
             CFIndex const n = CFArrayGetCount(chain_arr);
             if (n <= 0 || n > 32) return std::unexpected(CertificateTrustError::verification_failed);
-            std::vector<std::vector<std::uint8_t>> verified_ders;
-            verified_ders.reserve(static_cast<std::size_t>(n));
+            std::vector<std::vector<std::uint8_t>> verified_ders; verified_ders.reserve(static_cast<std::size_t>(n));
             for (CFIndex i = 0; i < n; ++i) {
                 auto const* item = CFArrayGetValueAtIndex(chain_arr, i);
-                if (!item || CFGetTypeID(item) != SecCertificateGetTypeID())
-                    return std::unexpected(CertificateTrustError::crypto_error);
+                if (!item || CFGetTypeID(item) != SecCertificateGetTypeID()) return std::unexpected(CertificateTrustError::crypto_error);
                 CfRef der_ref(SecCertificateCopyData(static_cast<SecCertificateRef>(const_cast<void*>(item))));
                 if (!der_ref) return std::unexpected(CertificateTrustError::crypto_error);
                 auto cf_data = static_cast<CFDataRef>(der_ref.get());
-                auto const len = CFDataGetLength(cf_data);
-                auto const* ptr = CFDataGetBytePtr(cf_data);
-                if (!ptr || len <= 0 || static_cast<std::size_t>(len) > 1048576)
-                    return std::unexpected(CertificateTrustError::invalid_certificate);
+                auto const len = CFDataGetLength(cf_data); auto const* ptr = CFDataGetBytePtr(cf_data);
+                if (!ptr || len <= 0 || static_cast<std::size_t>(len) > 1048576) return std::unexpected(CertificateTrustError::invalid_certificate);
                 verified_ders.emplace_back(ptr, ptr + static_cast<std::size_t>(len));
             }
             return verified_ders;
@@ -318,72 +368,55 @@ namespace tls {
 #endif
         }
     }
-
     auto load_shared_trust_bundle(std::string_view path) -> std::expected<SharedTrustAnchors, TrustBundleError> { return load_shared_file(path, false); }
-
     namespace {
         auto stat_dir_key(std::string_view dir, StatKey& out) noexcept -> bool {
             if (dir.empty()) return false;
-            struct stat st{};
-            std::string p(dir);
+            struct stat st{}; std::string p(dir);
             if (::stat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
-            out = stat_key_from(st);
-            return true;
+            out = stat_key_from(st); return true;
         }
-
         auto android_removed_certs_dir(std::string_view dir) -> std::string {
-                if (dir != "/apex/com.android.conscrypt/cacerts" && dir != "/system/etc/security/cacerts") return {};
-                auto const user_id = static_cast<unsigned long>(::getuid() / 100000u);
-                std::string p = "/data/misc/user/" + std::to_string(user_id) + "/cacerts-removed", fb = "/data/misc/keychain/cacerts-removed";
-                std::error_code ec;
-                return (!std::filesystem::is_directory(p, ec) && std::filesystem::is_directory(fb, ec)) ? fb : p;
+            if (dir != "/apex/com.android.conscrypt/cacerts" && dir != "/system/etc/security/cacerts") return {};
+            auto const user_id = static_cast<unsigned long>(::getuid() / 100000u);
+            std::string p = "/data/misc/user/" + std::to_string(user_id) + "/cacerts-removed", fb = "/data/misc/keychain/cacerts-removed";
+            std::error_code ec;
+            return (!std::filesystem::is_directory(p, ec) && std::filesystem::is_directory(fb, ec)) ? fb : p;
         }
-
-        auto extract_certs_from_bytes(std::string_view sv, std::vector<std::vector<std::uint8_t>>& out,
-                                          std::size_t& total, std::size_t max_count, std::size_t max_bytes,
-                                          std::vector<std::vector<std::uint8_t>> const* blocked) -> void {
+        auto extract_certs_from_bytes(std::string_view sv, std::vector<std::vector<std::uint8_t>>& out, std::size_t& total,
+                                      std::size_t max_count, std::size_t max_bytes, std::vector<std::vector<std::uint8_t>> const* blocked) -> void {
             constexpr std::string_view begin = "-----BEGIN CERTIFICATE-----", end = "-----END CERTIFICATE-----";
             for (std::size_t bpos = 0; !sv.empty() && out.size() < max_count; sv.remove_prefix(bpos)) {
-                bpos = sv.find(begin);
-                if (bpos == std::string_view::npos) break;
-                auto epos = sv.find(end, bpos + begin.size());
-                if (epos == std::string_view::npos) break;
-                if (auto parsed = detail::parse_trust_bundle_raw(sv.substr(bpos, epos + end.size() - bpos), true)) {
+                bpos = sv.find(begin); if (bpos == std::string_view::npos) break;
+                auto epos = sv.find(end, bpos + begin.size()); if (epos == std::string_view::npos) break;
+                if (auto parsed = detail::parse_trust_bundle_raw(sv.substr(bpos, epos + end.size() - bpos), true))
                     for (auto& der : parsed->certificates) {
                         if (out.size() >= max_count || der.size() > max_bytes - total) break;
                         if (blocked && std::ranges::find(*blocked, der) != blocked->end()) continue;
                         if (std::ranges::find(out, der) == out.end()) { total += der.size(); out.push_back(std::move(der)); }
                     }
-                }
                 bpos = epos + end.size();
             }
         }
-
         auto read_dir_regular_file(std::filesystem::path const& p) -> std::optional<std::string> {
             std::string fname = p.string();
             int fd = ::open(fname.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
             if (fd < 0) return std::nullopt;
             struct Fd { int v; ~Fd() { ::close(v); } } guard{fd};
-            struct stat st{};
-            if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
-            auto bytes = read_regular_fd(fd);
-            return bytes ? std::optional(std::move(*bytes)) : std::nullopt;
+            struct stat st{}; if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
+            auto bytes = read_regular_fd(fd); return bytes ? std::optional(std::move(*bytes)) : std::nullopt;
         }
-
-        auto load_shared_cert_dir(std::string_view dir, std::string_view removed_dir)
-            -> std::expected<SharedTrustAnchors, TrustBundleError> {
+        auto load_shared_cert_dir(std::string_view dir, std::string_view removed_dir) -> std::expected<SharedTrustAnchors, TrustBundleError> {
             constexpr std::size_t max_bytes = 4194304, max_count = 1024;
             std::error_code ec;
             if (dir.empty() || !std::filesystem::is_directory(std::filesystem::path(dir), ec)) return std::unexpected(TrustBundleError::io_error);
-            std::vector<std::string> removed_names;
-            std::vector<std::vector<std::uint8_t>> removed_ders;
+            std::vector<std::string> removed_names; std::vector<std::vector<std::uint8_t>> removed_ders;
             if (!removed_dir.empty() && std::filesystem::is_directory(std::filesystem::path(removed_dir), ec)) {
                 std::size_t rtotal = 0, rscanned = 0;
                 for (std::filesystem::directory_iterator it(std::filesystem::path(removed_dir), ec), end_it; !ec && it != end_it && rscanned < 2048 && removed_ders.size() < max_count; it.increment(ec)) {
                     if (!it->is_regular_file(ec)) continue;
                     ++rscanned; removed_names.push_back(it->path().filename().string());
-                    auto bytes = read_dir_regular_file(it->path());
-                    if (!bytes || bytes->empty()) continue;
+                    auto bytes = read_dir_regular_file(it->path()); if (!bytes || bytes->empty()) continue;
                     std::size_t before = removed_ders.size();
                     extract_certs_from_bytes(*bytes, removed_ders, rtotal, max_count, max_bytes, nullptr);
                     if (removed_ders.size() == before && bytes->size() <= 1048576 && bytes->size() <= max_bytes - rtotal) {
@@ -392,8 +425,7 @@ namespace tls {
                     }
                 }
             }
-            std::vector<std::vector<std::uint8_t>> result;
-            std::size_t total = 0, files_scanned = 0;
+            std::vector<std::vector<std::uint8_t>> result; std::size_t total = 0, files_scanned = 0;
             for (std::filesystem::directory_iterator it(std::filesystem::path(dir), ec), end_it; !ec && it != end_it && files_scanned < 2048 && result.size() < max_count; it.increment(ec)) {
                 if (!it->is_regular_file(ec)) continue;
                 ++files_scanned;
@@ -409,8 +441,7 @@ namespace tls {
 #if defined(__APPLE__)
         if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/')
             if (auto loaded = load_shared_file(env, true); loaded && !(*loaded)->certificates.empty()) return loaded;
-        auto& cache = trust_cache();
-        std::lock_guard lock(cache.mutex);
+        auto& cache = trust_cache(); std::lock_guard lock(cache.mutex);
         if (!cache.os_system_pin) cache.os_system_pin = detail::make_os_delegated_trust_anchors();
         return cache.os_system_pin;
 #else
@@ -419,27 +450,18 @@ namespace tls {
         auto load_dirs = [&]() -> std::expected<SharedTrustAnchors, TrustBundleError> {
             auto make_stamp = [&](std::string_view d) {
                 DirCacheStamp st{std::string(d), android_removed_certs_dir(d)};
-                st.has_dir = stat_dir_key(st.dir, st.dir_st);
-                st.has_rem = stat_dir_key(st.rem_dir, st.rem_st);
-                return st;
+                st.has_dir = stat_dir_key(st.dir, st.dir_st); st.has_rem = stat_dir_key(st.rem_dir, st.rem_st); return st;
             };
             auto try_dir = [&](std::string_view d) -> std::optional<SharedTrustAnchors> {
-                auto stamp = make_stamp(d);
-                if (!stamp.has_dir) return std::nullopt;
+                auto stamp = make_stamp(d); if (!stamp.has_dir) return std::nullopt;
                 auto& cache = trust_cache();
                 {
                     std::lock_guard lock(cache.mutex);
-                    if (cache.os_system_pin && cache.os_dir_stamp == stamp &&
-                        !is_small_and_recent(stamp.dir_st, true) &&
-                        (!stamp.has_rem || !is_small_and_recent(stamp.rem_st, true)))
-                        return cache.os_system_pin;
+                    if (cache.os_system_pin && cache.os_dir_stamp == stamp && !is_small_and_recent(stamp.dir_st, true) &&
+                        (!stamp.has_rem || !is_small_and_recent(stamp.rem_st, true))) return cache.os_system_pin;
                 }
-                auto loaded = load_shared_cert_dir(stamp.dir, stamp.rem_dir);
-                if (!loaded) return std::nullopt;
-                std::lock_guard lock(cache.mutex);
-                cache.os_dir_stamp = std::move(stamp);
-                cache.os_system_pin = *loaded;
-                return cache.os_system_pin;
+                auto loaded = load_shared_cert_dir(stamp.dir, stamp.rem_dir); if (!loaded) return std::nullopt;
+                std::lock_guard lock(cache.mutex); cache.os_dir_stamp = std::move(stamp); cache.os_system_pin = *loaded; return cache.os_system_pin;
             };
             if (char const* env_dir = std::getenv("SSL_CERT_DIR"); env_dir && env_dir[0] == '/')
                 if (auto hit = try_dir(env_dir)) return *hit;
@@ -451,22 +473,19 @@ namespace tls {
         if (auto loaded = load_dirs()) return loaded;
 #endif
         for (std::string_view path : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"}) {
+                "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"})
             if (auto loaded = load_shared_file(path, true); loaded && !(*loaded)->certificates.empty()) return loaded;
-        }
 #if !defined(__ANDROID__) && !defined(NEXUS_ANDROID_SIDECAR)
         if (auto loaded = load_dirs()) return loaded;
 #endif
         return std::unexpected(TrustBundleError::io_error);
 #endif
     }
-
     auto load_trust_bundle(std::string_view path) -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
         auto loaded = load_shared_trust_bundle(path);
-        if (!loaded) return std::unexpected(loaded.error());
-        return (*loaded)->certificates;
+        return loaded ? std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError>((*loaded)->certificates)
+                      : std::unexpected(loaded.error());
     }
-
     auto load_system_trust_bundle() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
         auto loaded = load_shared_system_trust_bundle();
         if (!loaded) return std::unexpected(loaded.error());

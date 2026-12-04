@@ -348,8 +348,10 @@ namespace openconnect {
                     unsigned p = 128;
                     auto pstr = val.substr(slash + 1);
                     auto [pend, ec] = std::from_chars(pstr.data(), pstr.data() + pstr.size(), p);
-                    if (ec == std::errc{} && pend == pstr.data() + pstr.size() && p <= 128)
+                    if (ec == std::errc{} && pend == pstr.data() + pstr.size() && p <= 128) {
                         res.ipv6_prefix = static_cast<std::uint8_t>(p);
+                        res.has_ipv6_prefix = true;
+                    }
                     val = val.substr(0, slash);
                 }
                 res.ipv6_address = std::string(val);
@@ -373,7 +375,7 @@ namespace openconnect {
             } else if (eq_icase(key, "X-DTLS-Keepalive")) {
                 if (auto k = parse_timer_s(val)) res.dtls_keepalive_s = *k;
             } else if (eq_icase(key, "X-CSTP-MTU")) {
-                if (auto m = parse_u16(val, 576, 9000)) res.mtu = *m;
+                if (auto m = parse_u16(val, 576, 9000)) { res.mtu = *m; res.has_mtu = true; }
             } else if (eq_icase(key, "X-CSTP-DPD")) {
                 if (auto d = parse_timer_s(val)) res.dpd_s = *d;
             } else if (eq_icase(key, "X-CSTP-Keepalive")) {

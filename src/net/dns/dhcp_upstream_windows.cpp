@@ -98,6 +98,15 @@ namespace dns::detail {
                 if (attempt == 0) std::this_thread::yield();
                 continue;
             }
+            HandleGuard check_h{::CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, nullptr)};
+            WinSnap s3{};
+            if (check_h.h == INVALID_HANDLE_VALUE || !stat_handle(check_h.h, s3) || !(s1 == s3)) {
+                out.saw_retryable = true;
+                if (attempt == 0) std::this_thread::yield();
+                continue;
+            }
             auto const mt = ticks_to_unix(s1.mtime);
             if (got == 0) {
                 auto const d = monotonic_utc_s >= mt.first ? (monotonic_utc_s - mt.first) : (mt.first - monotonic_utc_s);

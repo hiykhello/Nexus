@@ -28,6 +28,11 @@ namespace cli::tailscale_endpoint {
         start_cv_.notify_all();
     }
 
+    auto EndpointServices::startup_ready() const noexcept -> bool {
+        std::lock_guard lock(start_mu_);
+        return startup_state_ == StartupState::ready;
+    }
+
     auto EndpointServices::wait_startup_ready(std::chrono::milliseconds timeout) -> std::expected<void, std::string> {
         std::unique_lock lock(start_mu_);
         if (startup_state_ == StartupState::none || startup_state_ == StartupState::ready) return {};
@@ -57,10 +62,44 @@ namespace cli::tailscale_endpoint {
         if (changed) registry_epoch_detail::notify_metadata_change();
     }
 
+    auto EndpointServices::set_system_tun_state(bool ready, std::string device_name,
+                                                std::vector<packet::TunCidr> routes,
+                                                std::vector<packet::TunCidr> excludes) -> void {
+        std::lock_guard lk(tun_meta_mu_);
+        tun_ready_ = ready;
+        tun_device_name_ = ready ? std::move(device_name) : std::string{};
+        tun_routes_ = ready ? std::move(routes) : std::vector<packet::TunCidr>{};
+        tun_excludes_ = ready ? std::move(excludes) : std::vector<packet::TunCidr>{};
+    }
+
+    auto EndpointServices::is_system_tun_ready() const noexcept -> bool {
+        std::lock_guard lk(tun_meta_mu_);
+        return tun_ready_ && !tun_device_name_.empty();
+    }
+
+    auto EndpointServices::system_tun_device() const -> std::string {
+        std::lock_guard lk(tun_meta_mu_);
+        return tun_device_name_;
+    }
+
+    auto EndpointServices::system_tun_routes_ip(platform::IpAddress const& ip) const noexcept -> bool {
+        std::lock_guard lk(tun_meta_mu_);
+        if (!tun_ready_ || (ip.size != 4 && ip.size != 16)) return false;
+        packet::TunCidr target{static_cast<std::uint8_t>(ip.size == 4 ? 4 : 6), ip.bytes,
+                               static_cast<std::uint8_t>(ip.size == 4 ? 32 : 128)};
+        int best_inc = -1, best_exc = -1;
+        for (auto const& r : tun_routes_)
+            if (packet::tun_cidr_covers(r, target) && static_cast<int>(r.prefix) > best_inc) best_inc = r.prefix;
+        for (auto const& e : tun_excludes_)
+            if (packet::tun_cidr_covers(e, target) && static_cast<int>(e.prefix) > best_exc) best_exc = e.prefix;
+        return best_inc >= 0 && best_inc > best_exc;
+    }
+
     auto EndpointServices::revoke_state() noexcept -> void {
         dns_->clear();
         cert_->clear();
         home_derp_.store(0, std::memory_order_release);
+        set_system_tun_state(false, {}, {}, {});
         bool changed = false;
         {
             std::lock_guard lk(dns_meta_mu_);

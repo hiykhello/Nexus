@@ -168,8 +168,10 @@ export namespace config {
         std::uint8_t explicit_exit_notify = 0;
         bool has_v4 = true;
         std::array<std::uint8_t, 4> local_v4{10, 8, 0, 2};
+        std::uint8_t local_v4_prefix = 32;
         bool has_v6 = false;
         std::array<std::uint8_t, 16> local_v6{};
+        std::uint8_t local_v6_prefix = 64;
         std::uint16_t keepalive_s = 10, keepalive_timeout_s = 60;
         std::uint32_t connect_timeout_ms = 10000;
         std::optional<std::string> bootstrap_resolver, detour;
@@ -225,8 +227,10 @@ export namespace config {
         bool dtls = true, dtls_fallback = true;
         bool has_v4 = true;
         std::array<std::uint8_t, 4> local_v4{10, 99, 0, 2};
+        std::uint8_t local_v4_prefix = 32;
         bool has_v6 = false;
         std::array<std::uint8_t, 16> local_v6{};
+        std::uint8_t local_v6_prefix = 128;
         std::uint16_t dpd_s = 30, keepalive_s = 20;
         std::uint32_t connect_timeout_ms = 10000;
         std::optional<std::string> bootstrap_resolver, detour;

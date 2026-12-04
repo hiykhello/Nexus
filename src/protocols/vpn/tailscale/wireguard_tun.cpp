@@ -33,17 +33,10 @@ namespace tailscale::wireguard_tun {
     private:
         struct Outer {
             Impl* owner;
-            auto allows(net::UdpEndpoint const& endpoint) const noexcept -> bool { return owner->outer_allowed(endpoint); }
-            auto allows_peer(wireguard::routing::PeerHandle peer, net::UdpEndpoint const& endpoint) const noexcept -> bool {
-                return owner->outer_peer_allowed(peer, endpoint);
-            }
-            auto receive_auxiliary(net::UdpEndpoint const& source, std::span<const std::uint8_t> bytes, Clock::time_point now) const -> bool {
-                return owner->receive_auxiliary(source, bytes, now);
-            }
-            auto send_relay(wireguard::routing::PeerHandle peer, std::span<const std::uint8_t> bytes) const
-                -> std::expected<void, std::error_code> {
-                return owner->send_relay(peer, bytes);
-            }
+            auto allows(net::UdpEndpoint const& ep) const noexcept -> bool { return owner->outer_allowed(ep); }
+            auto allows_peer(wireguard::routing::PeerHandle p, net::UdpEndpoint const& ep) const noexcept -> bool { return owner->outer_peer_allowed(p, ep); }
+            auto receive_auxiliary(net::UdpEndpoint const& src, std::span<const std::uint8_t> b, Clock::time_point now) const -> bool { return owner->receive_auxiliary(src, b, now); }
+            auto send_relay(wireguard::routing::PeerHandle p, std::span<const std::uint8_t> b) const -> std::expected<void, std::error_code> { return owner->send_relay(p, b); }
         };
         using Port = wireguard::UdpPort<64, 32, 2048, 64, wireguard::PortNoHooks, Outer>;
         using Bytes = std::span<const std::uint8_t>;
@@ -392,18 +385,28 @@ namespace tailscale::wireguard_tun {
             if (std::exchange(options_.relay_region, region) != region) { ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; relay_dirty_ = true; }
         }
         auto set_relay_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { std::lock_guard lock(mutex_); relay_wake_fn_ = fn; relay_wake_ctx_ = ctx; }
-        auto add_protected_endpoint(net::UdpEndpoint ep) -> void {
+        auto add_protected_endpoint(net::UdpEndpoint ep) -> bool {
             std::size_t w = ep.family == 4 ? 4u : ep.family == 6 ? 16u : 0u;
-            if (!w || std::ranges::all_of(std::span(ep.address).first(w), [](auto b) { return b == 0; })) return;
+            if (!w || std::ranges::all_of(std::span(ep.address).first(w), [](auto b) { return b == 0; })) return true;
             bool need_flush = false;
             {
                 std::lock_guard lock(mutex_); ep.port = 0;
-                if (std::ranges::any_of(protected_endpoints_owned_, [&](auto const& x) { return x.family == ep.family && x.address == ep.address; })) return;
-                protected_endpoints_owned_.push_back(ep);
-                if (state_ && install_locked(*state_, true) && !options_.interface.empty()) need_flush = true;
+                if (std::ranges::any_of(protected_endpoints_owned_, [&](auto const& x) { return x.family == ep.family && x.address == ep.address; }))
+                    need_flush = state_ && !options_.interface.empty();
+                else {
+                    protected_endpoints_owned_.push_back(ep);
+                    if (state_) { if (!install_locked(*state_, true)) return false; need_flush = !options_.interface.empty(); }
+                }
             }
-            if (need_flush) netlink_.flush_sync();
+            return !need_flush || netlink_.flush_sync();
         }
+        auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
+            if (options_.interface.empty()) return true;
+            if (!netlink_.flush_sync(timeout)) return false;
+            std::lock_guard lock(mutex_);
+            return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
+        }
+        auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { std::lock_guard lock(mutex_); return applied_tun_cfg_; }
         auto set_tun_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { netlink_.set_notify_cb(fn, ctx); }
         auto watch_fds() const noexcept -> std::array<int, 2> { std::lock_guard lock(mutex_); return {port_ ? port_->native_handle() : -1, netlink_.native_fd()}; }
         auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { std::lock_guard lock(mutex_); auto [fd, gen] = netlink_.native_fd_with_gen(); return {{port_ ? port_->native_handle() : -1, fd}, gen}; }
@@ -462,7 +465,6 @@ namespace tailscale::wireguard_tun {
             if (!pump_tun_locked()) return fail_locked();
             return true;
         }
-        Device(std::span<const std::uint8_t> key, Options options);
     };
     Device::Device(std::span<const std::uint8_t> key, Options options) : impl_(std::make_unique<Impl>(key, options)) {}
     Device::~Device() = default;
@@ -481,7 +483,9 @@ namespace tailscale::wireguard_tun {
     auto Device::relay_ready(bool ready) noexcept -> void { impl_->relay_ready(ready); }
     auto Device::set_relay_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_relay_wake(fn, ctx); }
     auto Device::set_tun_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_tun_wake(fn, ctx); }
-    auto Device::add_protected_endpoint(net::UdpEndpoint ep) -> void { impl_->add_protected_endpoint(ep); }
+    auto Device::add_protected_endpoint(net::UdpEndpoint ep) -> bool { return impl_->add_protected_endpoint(ep); }
+    auto Device::flush_tun_sync(std::chrono::milliseconds timeout) noexcept -> bool { return impl_->flush_tun_sync(timeout); }
+    auto Device::applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { return impl_->applied_tun_config(); }
     auto Device::watch_fds() const noexcept -> std::array<int, 2> { return impl_->watch_fds(); }
     auto Device::watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { return impl_->watch_fds_with_gen(); }
     auto Device::device_name() const -> std::string { return impl_->device_name(); }

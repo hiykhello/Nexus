@@ -80,11 +80,10 @@ namespace platform {
         std::error_code ec;
         auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::current_path(ec);
         if (ec || parent.empty()) return std::unexpected("invalid file path: " + path.string());
+        bool created = false;
         if (canonicalize_parent) {
-            bool const existed = std::filesystem::exists(parent, ec);
-            std::filesystem::create_directories(parent, ec);
+            created = std::filesystem::create_directories(parent, ec);
             if (ec) return std::unexpected("cannot create output directory: " + ec.message());
-            if (!existed) { std::error_code pec; std::filesystem::permissions(parent, std::filesystem::perms::owner_all, pec); }
             parent = std::filesystem::weakly_canonical(parent, ec);
             if (ec) return std::unexpected("cannot canonicalize output directory: " + ec.message());
         }
@@ -94,8 +93,11 @@ namespace platform {
         if (dfd < 0) return std::unexpected("cannot open parent directory: " + parent.string());
         struct DirFd { int fd; ~DirFd() { if (fd >= 0) ::close(fd); } } d{dfd};
         struct stat dst{};
-        if (::fstat(dfd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid() ||
-            (dst.st_mode & (S_IWGRP | S_IWOTH)) != 0)
+        if (::fstat(dfd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid())
+            return std::unexpected("unsafe parent directory: " + parent.string());
+        if (canonicalize_parent && created && (::fchmod(dfd, 0700) != 0 || ::fstat(dfd, &dst) != 0))
+            return std::unexpected("cannot secure parent directory permissions: " + parent.string());
+        if ((dst.st_mode & (S_IWGRP | S_IWOTH)) != 0)
             return std::unexpected("unsafe parent directory: " + parent.string());
         auto const tmp = std::format(".{}.tmp.{}.{}", base, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
         int const fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);

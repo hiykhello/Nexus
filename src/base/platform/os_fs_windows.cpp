@@ -5,6 +5,7 @@ module;
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <cstddef>
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -65,17 +66,19 @@ namespace platform {
                                      nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
         }
 
-        auto copy_existing_dacl_to_handle(std::filesystem::path const& dst_path, HANDLE dst_tmp_h) -> std::expected<void, std::string> {
+        auto copy_existing_dacl_to_handle(std::filesystem::path const& dst_path, std::filesystem::path const& pinned_parent, HANDLE dst_tmp_h) -> std::expected<void, std::string> {
             WinHandleGuard dst_h{::CreateFileW(dst_path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
             if (dst_h.h == INVALID_HANDLE_VALUE) {
                 if (::GetLastError() == ERROR_FILE_NOT_FOUND) return {};
                 return std::unexpected("cannot inspect destination permissions: " + dst_path.string());
             }
             BY_HANDLE_FILE_INFORMATION dinfo{};
+            std::filesystem::path dst_final;
             if (!::GetFileInformationByHandle(dst_h.h, &dinfo) ||
-                (dinfo.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+                (dinfo.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+                !final_dir_path(dst_h.h, dst_final) || dst_final.parent_path() != pinned_parent)
                 return std::unexpected("unsafe destination file: " + dst_path.string());
             PACL existing_dacl = nullptr;
             PSECURITY_DESCRIPTOR raw_sd = nullptr;
@@ -189,7 +192,7 @@ namespace platform {
             return std::unexpected("unsafe parent directory: " + parent.string());
         }
         WinHandleGuard dir_h{::CreateFileW(parent.c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
         BY_HANDLE_FILE_INFORMATION pinfo{};
         std::filesystem::path pinned_parent;
@@ -198,8 +201,11 @@ namespace platform {
             (pinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
             !final_dir_path(dir_h.h, pinned_parent))
             return std::unexpected("unsafe parent directory: " + parent.string());
+        auto const target_name = path.filename().native();
         auto const base = path.filename().string();
-        if (base.empty() || base == "." || base == "..") return std::unexpected("invalid file path: " + path.string());
+        if (base.empty() || base == "." || base == ".." || target_name.empty() ||
+            target_name.find(L'\\') != std::wstring::npos || target_name.find(L'/') != std::wstring::npos)
+            return std::unexpected("invalid file path: " + path.string());
 
         PSECURITY_DESCRIPTOR sd = nullptr;
         SECURITY_ATTRIBUTES sa{};
@@ -213,12 +219,20 @@ namespace platform {
         }
         auto const tmp = pinned_parent / std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
         auto const dst = pinned_parent / path.filename();
-        WinHandleGuard h{::CreateFileW(tmp.c_str(), GENERIC_WRITE | WRITE_DAC, 0, psa, CREATE_NEW,
+        WinHandleGuard h{::CreateFileW(tmp.c_str(), GENERIC_WRITE | WRITE_DAC | DELETE, 0, psa, CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
         if (h.h == INVALID_HANDLE_VALUE) return std::unexpected("cannot create temporary file: " + path.string());
-        auto cleanup_tmp = [&]() noexcept { h.reset(); ::DeleteFileW(tmp.c_str()); };
+        auto cleanup_tmp = [&]() noexcept {
+            if (h.h != INVALID_HANDLE_VALUE && h.h != nullptr) {
+                FILE_DISPOSITION_INFO disp{TRUE};
+                (void)::SetFileInformationByHandle(h.h, FileDispositionInfo, &disp, sizeof(disp));
+                h.reset();
+            }
+        };
         BY_HANDLE_FILE_INFORMATION tinfo{};
-        if (!::GetFileInformationByHandle(h.h, &tinfo) || (tinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        std::filesystem::path tmp_final;
+        if (!::GetFileInformationByHandle(h.h, &tinfo) || (tinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            !final_dir_path(h.h, tmp_final) || tmp_final.parent_path() != pinned_parent) {
             cleanup_tmp();
             return std::unexpected("unsafe temporary file: " + path.string());
         }
@@ -240,15 +254,42 @@ namespace platform {
                 cleanup_tmp();
                 return std::unexpected("cannot apply private ACL to file: " + path.string());
             }
-        } else if (auto preserved = copy_existing_dacl_to_handle(dst, h.h); !preserved) {
+        } else if (auto preserved = copy_existing_dacl_to_handle(dst, pinned_parent, h.h); !preserved) {
             cleanup_tmp();
             return std::unexpected(preserved.error());
         }
-        h.reset();
-        if (!::MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            ::DeleteFileW(tmp.c_str());
+        std::vector<std::byte> rename_buf(offsetof(FILE_RENAME_INFO, FileName) + (target_name.size() + 1) * sizeof(wchar_t), std::byte{0});
+        auto* rinfo = reinterpret_cast<FILE_RENAME_INFO*>(rename_buf.data());
+        rinfo->RootDirectory = nullptr;
+        rinfo->FileNameLength = static_cast<DWORD>(target_name.size() * sizeof(wchar_t));
+        std::ranges::copy(target_name, rinfo->FileName);
+        DWORD const rename_bytes = static_cast<DWORD>(rename_buf.size());
+        bool renamed = false;
+#if defined(FILE_RENAME_FLAG_REPLACE_IF_EXISTS) && defined(FILE_RENAME_FLAG_POSIX_SEMANTICS)
+        if constexpr (requires { FileRenameInfoEx; rinfo->Flags; }) {
+            rinfo->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+            renamed = ::SetFileInformationByHandle(h.h, FileRenameInfoEx, rinfo, rename_bytes) != 0;
+            if (!renamed) {
+                DWORD const err = ::GetLastError();
+                if (err == ERROR_INVALID_PARAMETER || err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION) {
+                    rinfo->Flags = 0;
+                    rinfo->ReplaceIfExists = TRUE;
+                    renamed = ::SetFileInformationByHandle(h.h, FileRenameInfo, rinfo, rename_bytes) != 0;
+                }
+            }
+        } else {
+            rinfo->ReplaceIfExists = TRUE;
+            renamed = ::SetFileInformationByHandle(h.h, FileRenameInfo, rinfo, rename_bytes) != 0;
+        }
+#else
+        rinfo->ReplaceIfExists = TRUE;
+        renamed = ::SetFileInformationByHandle(h.h, FileRenameInfo, rinfo, rename_bytes) != 0;
+#endif
+        if (!renamed) {
+            cleanup_tmp();
             return std::unexpected("failed replacing file: " + path.string());
         }
+        h.reset();
         return {};
     }
 

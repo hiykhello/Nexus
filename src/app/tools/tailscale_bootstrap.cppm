@@ -7,8 +7,11 @@ import crypto;
 import cli.tailscale_endpoint;
 import dns.corosio_local;
 import dns.local_config;
+import encoding.hex;
 import net.udp_socket;
 import platform.ip_address;
+import platform.os_fs;
+import rulefile;
 import tailscale.derp_selector;
 import tailscale.stun;
 import tls.profiles;
@@ -136,7 +139,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         std::uint16_t port = 443;
         std::optional<BootstrapDnsServer> bootstrap_server;
         std::shared_ptr<BootstrapLookupFn> custom_lookup;
-        functional::copyable_function<void(std::vector<io::endpoint> const&)> on_resolved;
+        functional::copyable_function<bool(std::vector<io::endpoint> const&)> on_resolved;
         bool stopped = false;
 
         auto cancel() noexcept -> void { stopped = true; }
@@ -146,13 +149,13 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
             if (stopped || Clock::now() >= deadline) co_return std::unexpected(1);
             if (static_ep) {
                 std::vector<io::endpoint> v{*static_ep};
-                if (on_resolved) on_resolved(v);
+                if (on_resolved && !on_resolved(v)) co_return std::unexpected(1);
                 co_return v;
             }
             if (!context) co_return std::unexpected(1);
             auto res = co_await resolve_host_endpoints(
                 *context, host, port, bootstrap_server, custom_lookup, deadline, stopped);
-            if (res && on_resolved) on_resolved(*res);
+            if (res && on_resolved && !on_resolved(*res)) co_return std::unexpected(1);
             co_return res;
         }
     };
@@ -199,7 +202,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         std::shared_ptr<BootstrapLookupFn> const& custom_lookup,
         bool const& stopped,
         Clock::time_point deadline,
-        functional::copyable_function<void(io::endpoint const&)> on_endpoint = {}) -> capy::task<void> {
+        functional::copyable_function<bool(io::endpoint const&)> on_endpoint = {}) -> capy::task<void> {
         auto targets = selector.probe_targets();
         if (targets.size() < 2) co_return;
         for (auto const& t : targets) {
@@ -218,7 +221,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
                 if (resolved && !resolved->empty()) ep = resolved->front();
             }
             if (!ep || stopped) continue;
-            if (on_endpoint) on_endpoint(*ep);
+            if (on_endpoint && !on_endpoint(*ep)) continue;
             tailscale::stun::Transaction tx{};
             if (!crypto::random_bytes(tx)) continue;
             auto req = tailscale::stun::encode_request(tx);
@@ -239,5 +242,81 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
                 selector.record_probe_rtt(t.region_id, t.node_name, std::max(rtt, std::chrono::microseconds(1)));
             }
         }
+    }
+
+    inline auto userspace_config_fingerprint(Config const& cfg) -> std::string {
+        auto ctx = crypto::DigestContext::create(crypto::Hash::sha256);
+        if (!ctx) return {};
+        auto feed_bytes = [&](std::span<std::uint8_t const> b) -> bool {
+            std::array<std::uint8_t, 8> len_buf{};
+            std::uint64_t n = b.size();
+            for (int i = 0; i < 8; ++i) len_buf[i] = static_cast<std::uint8_t>(n >> (i * 8));
+            return ctx->update(len_buf).has_value() && (b.empty() || ctx->update(b).has_value());
+        };
+        auto feed_str = [&](std::string_view s) -> bool {
+            return feed_bytes({reinterpret_cast<std::uint8_t const*>(s.data()), s.size()});
+        };
+        auto feed_u64 = [&](std::uint64_t v) -> bool {
+            std::array<std::uint8_t, 8> b{};
+            for (int i = 0; i < 8; ++i) b[i] = static_cast<std::uint8_t>(v >> (i * 8));
+            return ctx->update(b).has_value();
+        };
+        auto feed_i64 = [&](std::int64_t v) -> bool { return feed_u64(static_cast<std::uint64_t>(v)); };
+        auto feed_ep = [&](net::UdpEndpoint const& ep) -> bool {
+            return feed_u64(ep.family) && feed_bytes(ep.address) && feed_u64(ep.port);
+        };
+        auto feed_opt_ep = [&](std::optional<net::UdpEndpoint> const& ep) -> bool {
+            return feed_u64(ep.has_value() ? 1u : 0u) && (!ep || feed_ep(*ep));
+        };
+        auto feed_relay = [&](RelayConfig const& r) -> bool {
+            return feed_str(r.authority) && feed_str(r.server_name) && feed_str(r.ca_file) && feed_str(r.host) &&
+                   feed_u64(r.port) && feed_opt_ep(r.server) &&
+                   feed_u64(r.pin.has_value() ? 1u : 0u) && (!r.pin || feed_bytes(*r.pin)) && feed_u64(r.region);
+        };
+        auto feed_file = [&](std::string_view path) -> bool {
+            if (path.empty()) return feed_u64(0);
+            auto st = platform::stat_file(path, true);
+            if (!feed_u64(1) || !feed_u64(st.exists ? 1u : 0u) || !feed_u64(st.is_regular ? 1u : 0u) ||
+                !feed_u64(st.dev) || !feed_u64(st.ino) || !feed_u64(st.size) ||
+                !feed_i64(st.mtime_sec) || !feed_i64(st.mtime_nsec) ||
+                !feed_i64(st.ctime_sec) || !feed_i64(st.ctime_nsec))
+                return false;
+            auto content = rulefile::read_regular_file(path, 4u * 1024u * 1024u);
+            if (!content) return feed_u64(0);
+            struct Wipe { std::string& s; ~Wipe() { if (!s.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.data()), s.size()}); } } w{*content};
+            return feed_u64(1) && feed_str(*content);
+        };
+        bool ok = feed_str(cfg.tag) && feed_str(cfg.name) && feed_str(cfg.interface) &&
+                  feed_str(cfg.authority) && feed_str(cfg.server_name) && feed_str(cfg.ca_file) &&
+                  feed_str(cfg.auth_key_file) && feed_str(cfg.state_dir) && feed_str(cfg.control_url) &&
+                  feed_str(cfg.control_host) && feed_u64(cfg.control_port) && feed_opt_ep(cfg.control) &&
+                  feed_ep(cfg.listen) &&
+                  feed_u64(cfg.pin.has_value() ? 1u : 0u) && (!cfg.pin || feed_bytes(*cfg.pin)) &&
+                  feed_u64(cfg.mtu) && feed_u64(cfg.system ? 1u : 0u) &&
+                  feed_u64(cfg.ephemeral ? 1u : 0u) && feed_u64(cfg.accept_routes ? 1u : 0u) &&
+                  feed_u64(cfg.discover_paths ? 1u : 0u) &&
+                  feed_u64(cfg.allow_insecure_derp_for_tests ? 1u : 0u) &&
+                  feed_str(cfg.exit_node_name) && feed_u64(cfg.exit_node_allow_lan_access ? 1u : 0u) &&
+                  feed_u64(cfg.advertise_routes.size());
+        for (auto const& r : cfg.advertise_routes) ok = ok && feed_str(r);
+        ok = ok && feed_opt_ep(cfg.stun_server) && feed_str(cfg.stun_host) && feed_u64(cfg.stun_port) &&
+             feed_u64(cfg.relay.has_value() ? 1u : 0u) && (!cfg.relay || feed_relay(*cfg.relay)) &&
+             feed_u64(cfg.relay_candidates.size());
+        for (auto const& r : cfg.relay_candidates) ok = ok && feed_relay(r);
+        ok = ok && feed_u64(cfg.bootstrap_server.has_value() ? 1u : 0u);
+        if (cfg.bootstrap_server) {
+            ok = ok && feed_bytes(cfg.bootstrap_server->address) &&
+                 feed_u64(cfg.bootstrap_server->ipv6 ? 1u : 0u) &&
+                 feed_u64(cfg.bootstrap_server->port) &&
+                 feed_u64(cfg.bootstrap_server->tcp ? 1u : 0u);
+        }
+        ok = ok && feed_u64(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(cfg.bootstrap_dns.get()))) &&
+             feed_file(cfg.auth_key_file) && feed_file(cfg.ca_file);
+        if (cfg.relay) ok = ok && feed_file(cfg.relay->ca_file);
+        for (auto const& r : cfg.relay_candidates) ok = ok && feed_file(r.ca_file);
+        if (!ok) return {};
+        auto sum = ctx->snapshot();
+        if (!sum || sum->empty()) return {};
+        return encoding::hex_encode(*sum);
     }
 }

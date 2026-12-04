@@ -174,11 +174,29 @@ export namespace cli::masque_tun {
         return bytes;
     }
 
+    struct DeferOnExecutor {
+        capy::continuation cont{};
+        auto await_ready() const noexcept -> bool { return false; }
+        template<class Ctx>
+        auto await_suspend(std::coroutine_handle<> h, Ctx const* ctx) noexcept -> std::coroutine_handle<> {
+            cont.h = h;
+            ctx->executor.post(cont);
+            return std::noop_coroutine();
+        }
+        auto await_resume() const noexcept -> void {}
+    };
+
     struct TunWakeState : std::enable_shared_from_this<TunWakeState> {
         std::mutex mu;
+        std::condition_variable pause_cv;
         corosio::io_context* ctx = nullptr;
         capy::async_event ev;
-        std::atomic_bool pending{false}, queued{false}, open{true};
+        std::atomic_bool pending{false}, queued{false}, open{true}, paused{false};
+        auto set_paused(bool value) noexcept -> void {
+            if (paused.exchange(value, std::memory_order_acq_rel) == value) return;
+            std::lock_guard lk(mu);
+            pause_cv.notify_all();
+        }
         auto notify() noexcept -> void {
             pending.store(true, std::memory_order_release);
             corosio::io_context* target = nullptr;
@@ -196,7 +214,7 @@ export namespace cli::masque_tun {
                     }(std::move(weak)));
             } catch (...) { queued.store(false, std::memory_order_release); }
         }
-        auto close() noexcept -> void { std::lock_guard lk(mu); open = false; ctx = nullptr; ev.set(); }
+        auto close() noexcept -> void { std::lock_guard lk(mu); open = false; ctx = nullptr; ev.set(); pause_cv.notify_all(); }
     };
 
     struct TunWatcher {
@@ -205,18 +223,31 @@ export namespace cli::masque_tun {
         packet::EndpointTunPort* port = nullptr;
         auto start(corosio::io_context& c, packet::EndpointTunPort& tun) -> void {
             stop();
-            { std::lock_guard lk(wake->mu); wake->ctx = &c; wake->open = true; }
+            { std::lock_guard lk(wake->mu); wake->ctx = &c; wake->open = true; wake->paused = false; }
             port = &tun;
             thread = std::jthread([w = wake, p = &tun](std::stop_token st) noexcept {
                 while (!st.stop_requested()) {
+                    {
+                        std::unique_lock lk(w->mu);
+                        w->pause_cv.wait(lk, [&] {
+                            return st.stop_requested() || !w->open.load(std::memory_order_acquire) ||
+                                   !w->paused.load(std::memory_order_acquire);
+                        });
+                    }
+                    if (st.stop_requested() || !w->open.load(std::memory_order_acquire)) break;
                     auto r = p->wait_readable(std::chrono::milliseconds(250));
-                    if (r == packet::EndpointTunWaitResult::readable) w->notify();
+                    if (r == packet::EndpointTunWaitResult::readable && !w->paused.load(std::memory_order_acquire)) w->notify();
                     else if (r == packet::EndpointTunWaitResult::error) break;
                 }
             });
         }
         auto stop() noexcept -> void {
-            if (thread.joinable()) { thread.request_stop(); if (port) port->wake(); thread.join(); }
+            if (thread.joinable()) {
+                thread.request_stop();
+                { std::lock_guard lk(wake->mu); wake->paused.store(false, std::memory_order_release); wake->pause_cv.notify_all(); }
+                if (port) port->wake();
+                thread.join();
+            }
             thread = {}; port = nullptr;
         }
         ~TunWatcher() { stop(); if (wake) wake->close(); }

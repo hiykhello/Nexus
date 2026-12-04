@@ -35,6 +35,16 @@ export namespace platform {
         return std::format("{}.{}", default_launchd_label, name);
     }
 
+    [[nodiscard]] inline auto legacy_launchd_service_label(std::string_view name) -> std::string {
+        if (name.empty() || name == "nexus" || name == default_launchd_label)
+            return std::string(apple_launchd_label);
+        if (name == apple_launchd_label || name.starts_with("org.nexus.apple.daemon."))
+            return {};
+        if (name.starts_with("org.nexus.core.daemon."))
+            return std::format("{}.{}", apple_launchd_label, name.substr(default_launchd_label.size() + 1));
+        return std::format("{}.{}", apple_launchd_label, name);
+    }
+
     [[nodiscard]] inline auto launchd_plist_path(std::string_view label, bool user_scope,
         std::string_view dir_override = {}) -> std::string {
         if (!dir_override.empty())
@@ -58,8 +68,14 @@ export namespace platform {
         auto canonical = launchd_service_label(name);
         auto canonical_path = launchd_plist_path(canonical, user_scope, dir_override);
         std::error_code ec;
-        bool installed = std::filesystem::exists(canonical_path, ec);
-        return {std::move(canonical), std::move(canonical_path), installed};
+        if (std::filesystem::exists(canonical_path, ec))
+            return {std::move(canonical), std::move(canonical_path), true};
+        if (auto legacy = legacy_launchd_service_label(name); !legacy.empty()) {
+            auto legacy_path = launchd_plist_path(legacy, user_scope, dir_override);
+            if (std::filesystem::exists(legacy_path, ec))
+                return {std::move(legacy), std::move(legacy_path), true};
+        }
+        return {std::move(canonical), std::move(canonical_path), false};
     }
 
     [[nodiscard]] inline auto validate_service_spec(ServiceSpec const& spec, bool require_paths = true)

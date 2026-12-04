@@ -20,7 +20,7 @@ nexus = { path = "../..", default-features = false, features = ["profile-embedde
 
 [build]
 cxxflags = ["-fvisibility=hidden", "-fmerge-all-constants"]
-sources = []
+sources = ["c_api_anchor.cpp"]
 
 [profile.release]
 opt = "z"
@@ -38,4 +38,4 @@ lto = true
 strip = true
 
 [targets.nexus-core-ios]
-kind = "lib"
+kind = "shared"

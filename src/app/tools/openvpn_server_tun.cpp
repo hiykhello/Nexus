@@ -112,8 +112,9 @@ namespace cli::openvpn_server_detail {
         stop_reader();
         std::lock_guard lk(write_mu_);
         if (tun_) {
-            if (!tun_->healthy()) reader_failed_.store(true, std::memory_order_release);
+            bool ok = tun_->healthy();
             tun_->close();
+            if (!ok || !tun_->drained()) reader_failed_.store(true, std::memory_order_release);
             tun_.reset();
         }
     }

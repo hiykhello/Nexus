@@ -10,6 +10,7 @@ import dns.message;
 import functional;
 import net.datagram_frame;
 import platform.ip_address;
+import platform.socket_options;
 import relay;
 import rules;
 
@@ -242,13 +243,14 @@ namespace cli {
         auto forward_to_endpoints(corosio::io_context& context, EndpointDnsBinding const& binding,
                                   std::span<corosio::endpoint const> endpoints, dns::QueryMessage const& query,
                                   std::uint16_t id, std::chrono::steady_clock::time_point deadline,
-                                  dns::InputBudget& budget, std::stop_token stop, bool direct_os = false)
+                                  dns::InputBudget& budget, std::stop_token stop, bool direct_os = false,
+                                  std::string_view bind_iface = {})
             -> capy::task<std::expected<dns::Response, dns::detail::UdpError>> {
             using Error = dns::detail::UdpError;
             if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
             if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
             relay::Server* server = direct_os ? nullptr : resolve_bound_server(context, binding);
-            if (endpoints.empty() || (!direct_os && (!server || !binding.outbound_index || *binding.outbound_index < 2)))
+            if (endpoints.empty() || (direct_os ? bind_iface.empty() : (!server || !binding.outbound_index || *binding.outbound_index < 2)))
                 co_return std::unexpected(Error::transport);
             Error last = Error::transport;
             for (auto const& ep : endpoints) {
@@ -256,7 +258,8 @@ namespace cli {
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
                 std::expected<dns::Response, Error> res = std::unexpected(Error::transport);
                 if (direct_os) {
-                    dns::detail::FallbackQuery fq(context, false, &budget);
+                    platform::SocketBinding sb{}; sb.interface_name = std::string(bind_iface);
+                    dns::detail::FallbackQuery fq(context, false, &budget, &sb);
                     std::stop_callback sc(stop, [&]() noexcept { fq.cancel(); });
                     res = co_await fq.query_borrowed(ep, query, deadline, id);
                 } else {
@@ -303,7 +306,7 @@ namespace cli {
                             if (eps.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = step.query_name;
-                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop, plan.system_mode);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop, plan.system_mode, plan.system_tun_interface);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());
@@ -376,7 +379,7 @@ namespace cli {
                             if (sd_norm.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = orig_norm + "." + sd_norm;
-                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop, plan.system_mode);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());

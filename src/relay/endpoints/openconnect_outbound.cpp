@@ -367,7 +367,7 @@ namespace relay {
                         if (auto ip4 = platform::parse_ip_address(parsed->ipv4_address); ip4 && ip4->size == 4) { ep_l3.has_v4 = true; std::ranges::copy(ip4->view(), ep_l3.local_v4.begin()); }
                     if (!parsed->ipv6_address.empty())
                         if (auto ip6 = platform::parse_ip_address(parsed->ipv6_address); ip6 && ip6->size == 16) { ep_l3.has_v6 = true; std::ranges::copy(ip6->view(), ep_l3.local_v6.begin()); }
-                    ep_l3.mtu = parsed->mtu;
+                    if (parsed->has_mtu) ep_l3.mtu = parsed->mtu;
                     auto search_domains = oc_detail::extract_cstp_search_domains(raw_hdrs);
 
                     bool dtls_started = false;
@@ -384,7 +384,7 @@ namespace relay {
                     if (raw_l3.on_network_update) {
                         endpoints::RawIpNetworkSpec spec{.interface_name = profile.cfg.l3.interface_name, .mtu = ep_l3.mtu};
                         if (auto outer = raw_l3_detail::udp_host_cidr(connected_peer); !outer.empty()) spec.exclude_routes.push_back(outer);
-                        std::uint8_t v4_pfx = 32;
+                        std::uint8_t v4_pfx = !parsed->ipv4_address.empty() ? std::uint8_t{32} : profile.cfg.local_v4_prefix;
                         if (!parsed->ipv4_netmask.empty()) {
                             if (auto nm = platform::parse_ip_address(parsed->ipv4_netmask); nm && nm->size == 4) {
                                 auto mb = nm->view();
@@ -394,8 +394,10 @@ namespace relay {
                                 if ((inv & (inv + 1u)) == 0u) v4_pfx = static_cast<std::uint8_t>(std::popcount(m));
                             }
                         }
+                        std::uint8_t const v6_pfx = parsed->has_ipv6_prefix ? parsed->ipv6_prefix
+                            : (!parsed->ipv6_address.empty() ? std::uint8_t{128} : profile.cfg.local_v6_prefix);
                         std::string v4, v6;
-                        raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6, v4_pfx, parsed->ipv6_prefix);
+                        raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6, v4_pfx, v6_pfx);
                         if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
                         raw_l3_detail::extract_cstp_split_routes(raw_hdrs, spec);
                         if (!spec.addresses.empty()) raw_l3.on_network_update(spec);

@@ -67,9 +67,13 @@ namespace packet {
             return std::unexpected(WintunFailure{WintunError::invalid_name});
         HMODULE dll = ::LoadLibraryExW(L"wintun.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!dll) return std::unexpected(WintunFailure{WintunError::dll_missing});
+        struct DllGuard {
+            HMODULE h = nullptr;
+            ~DllGuard() { if (h) (void)::FreeLibrary(h); }
+        } dll_guard{dll};
 
         auto impl = std::make_unique<Impl>();
-        impl->dll = dll;
+        impl->dll = std::exchange(dll_guard.h, nullptr);
         impl->name = cfg.name;
         auto create_adapter = reinterpret_cast<CreateAdapterFn>(::GetProcAddress(dll, "WintunCreateAdapter"));
         impl->close_adapter = reinterpret_cast<CloseAdapterFn>(::GetProcAddress(dll, "WintunCloseAdapter"));

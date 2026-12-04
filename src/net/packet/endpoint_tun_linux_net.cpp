@@ -106,12 +106,31 @@ namespace packet::endpoint_tun_detail {
             return **fallback;
         }
 
-        auto delete_routes_retain_failed(nl::Socket<>& sock, std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
+        struct BypassRefEntry {
+            RouteRec route;
+            std::size_t refs = 0;
+            bool owned = false;
+        };
+        auto bypass_registry() -> std::pair<std::mutex, std::vector<BypassRefEntry>>& {
+            static std::pair<std::mutex, std::vector<BypassRefEntry>> reg;
+            return reg;
+        }
+
+        auto release_bypass_shared(nl::Socket<>& sock, std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
+            auto& [mu, entries] = bypass_registry();
+            std::lock_guard lk(mu);
             for (auto it = routes.begin(); it != routes.end();) {
+                auto eit = std::ranges::find(entries, *it, &BypassRefEntry::route);
+                if (eit == entries.end()) { it = routes.erase(it); continue; }
+                if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
+                if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
                 auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
-                if (ack || (!ack && ack.error().system == std::errc::no_such_process))
+                if (ack || (!ack && ack.error().system == std::errc::no_such_process)) {
+                    entries.erase(eit);
                     it = routes.erase(it);
-                else ++it;
+                } else {
+                    ++it;
+                }
             }
         }
 
@@ -119,7 +138,7 @@ namespace packet::endpoint_tun_detail {
             if (routes.empty()) return true;
             nl::Socket<> sock;
             if (!sock.open()) return false;
-            delete_routes_retain_failed(sock, routes, dl);
+            release_bypass_shared(sock, routes, dl);
             return routes.empty();
         }
 
@@ -155,18 +174,41 @@ namespace packet::endpoint_tun_detail {
                               std::vector<RouteRec> const& existing, std::vector<RouteRec>& added,
                               Clock::time_point dl) -> std::expected<void, std::string> {
             added.reserve(desired.size());
-            for (auto const& r : desired) {
-                if (std::ranges::contains(existing, r)) continue;
-                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
-                if (!ack) {
-                    if (ack.error().system == std::errc::file_exists && route_matches_egress(sock, r, dl)) continue;
-                    if (ack.error().system != std::errc::file_exists) added.push_back(r);
-                    delete_routes_retain_failed(sock, added, Clock::now() + std::chrono::seconds(1));
-                    return std::unexpected(ack.error().system == std::errc::file_exists
-                        ? "conflicting existing route blocks Linux underlay bypass route"
-                        : "failed to install Linux underlay bypass route");
+            auto& [mu, entries] = bypass_registry();
+            std::optional<std::string> fail_msg;
+            {
+                std::lock_guard lk(mu);
+                for (auto const& r : desired) {
+                    if (std::ranges::contains(existing, r)) continue;
+                    if (auto eit = std::ranges::find(entries, r, &BypassRefEntry::route); eit != entries.end()) {
+                        ++eit->refs;
+                        added.push_back(r);
+                        continue;
+                    }
+                    auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
+                    if (!ack) {
+                        if (ack.error().system == std::errc::file_exists && route_matches_egress(sock, r, dl)) {
+                            entries.push_back({r, 1, false});
+                            added.push_back(r);
+                            continue;
+                        }
+                        if (ack.error().system != std::errc::file_exists &&
+                            ack.error().may_have_changed && !ack.error().rejected) {
+                            entries.push_back({r, 1, true});
+                            added.push_back(r);
+                        }
+                        fail_msg = ack.error().system == std::errc::file_exists
+                            ? "conflicting existing route blocks Linux underlay bypass route"
+                            : "failed to install Linux underlay bypass route";
+                        break;
+                    }
+                    entries.push_back({r, 1, true});
+                    added.push_back(r);
                 }
-                added.push_back(r);
+            }
+            if (fail_msg) {
+                release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
+                return std::unexpected(std::move(*fail_msg));
             }
             return {};
         }
@@ -186,7 +228,8 @@ namespace packet::endpoint_tun_detail {
             bool failed_ = false;
             bool lease_drained_ = true;
 
-            auto pause_waiters_and_run(functional::function_ref<void()> fn) -> void {
+            template <class Fn>
+            auto pause_waiters_and_run(Fn&& fn) -> void {
                 {
                     std::unique_lock lk(fd_mu_);
                     fd_closing_ = true;
@@ -342,28 +385,28 @@ namespace packet::endpoint_tun_detail {
                 }
                 if (*next != lease_->network_options()) {
                     std::expected<void, TunNetworkFailure> res;
+                    int post_fd = -1;
                     pause_waiters_and_run([&]() {
                         res = lease_->replace(*next, apply, apply + std::chrono::seconds(1));
+                        post_fd = (!res && lease_->status().stopped) ? -1 : lease_->native_handle();
+                        raw_fd_.store(post_fd, std::memory_order_release);
                     });
                     if (!res) {
                         if (!added.empty()) {
-                            delete_routes_retain_failed(sock, added, Clock::now() + std::chrono::seconds(1));
+                            release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
                             if (!added.empty()) {
                                 bypass_routes_.insert(bypass_routes_.end(), added.begin(), added.end());
                                 failed_ = true;
                             }
                         }
-                        int const post_fd = lease_->status().stopped ? -1 : lease_->native_handle();
-                        raw_fd_.store(post_fd, std::memory_order_release);
                         if (post_fd < 0) failed_ = true;
                         return std::unexpected(describe_failure(res.error()));
                     }
-                    raw_fd_.store(lease_->native_handle(), std::memory_order_release);
                 }
                 std::vector<RouteRec> obsolete;
                 for (auto const& r : bypass_routes_)
                     if (!std::ranges::contains(*desired, r)) obsolete.push_back(r);
-                if (!obsolete.empty()) delete_routes_retain_failed(sock, obsolete, Clock::now() + std::chrono::seconds(1));
+                if (!obsolete.empty()) release_bypass_shared(sock, obsolete, Clock::now() + std::chrono::seconds(1));
                 std::vector<RouteRec> remaining_active;
                 remaining_active.reserve(bypass_routes_.size() + added.size());
                 for (auto const& r : bypass_routes_)
@@ -371,7 +414,10 @@ namespace packet::endpoint_tun_detail {
                 remaining_active.insert(remaining_active.end(), added.begin(), added.end());
                 remaining_active.insert(remaining_active.end(), obsolete.begin(), obsolete.end());
                 bypass_routes_ = std::move(remaining_active);
-                if (!obsolete.empty()) failed_ = true;
+                if (!obsolete.empty()) {
+                    failed_ = true;
+                    return std::unexpected("failed to remove obsolete Linux underlay bypass route");
+                }
                 return {};
             }
 

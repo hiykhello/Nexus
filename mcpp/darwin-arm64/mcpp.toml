@@ -19,7 +19,9 @@ nexus = { path = "../../3rdparty/mcpp-index" }
 nexus = { path = "../..", default-features = false, features = ["profile-sidecar"] }
 
 [build]
-sources = []
+cxxflags = ["-fvisibility=hidden"]
+cxx_runtime = { shared = "self-contained" }
+sources = ["c_api_anchor.cpp"]
 
 [profile.release]
 opt = "z"
@@ -42,7 +44,7 @@ lto = false
 strip = false
 
 [targets.nexus-core-apple]
-kind = "lib"
+kind = "shared"
 
 [targets.nexus]
 kind = "bin"

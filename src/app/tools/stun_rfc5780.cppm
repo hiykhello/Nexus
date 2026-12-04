@@ -204,17 +204,22 @@ export namespace cli::stun {
             return Endpoint{p.family == 6, p.address, p.port, p.scope_id};
         }
 
+        struct ExchangeOutcome {
+            enum class Status : std::uint8_t { replied, timeout, error } status = Status::timeout;
+            std::optional<BindingResponse> response;
+        };
+
         inline auto exchange_once(std::uintptr_t fd, Endpoint const& dest, Endpoint const& expected_src,
             std::uint32_t timeout_ms, bool change_ip, bool change_port, double* rtt_ms = nullptr)
-            -> std::optional<BindingResponse> {
+            -> ExchangeOutcome {
             std::array<std::uint8_t, 12> tx{};
-            if (!crypto::random_bytes(tx)) return std::nullopt;
+            if (!crypto::random_bytes(tx)) return {ExchangeOutcome::Status::error, std::nullopt};
             auto req = build_binding_request(tx, change_ip, change_port);
             auto const peer = to_peer(dest);
             auto const per_try = std::max<std::uint32_t>(250u, timeout_ms / 2u);
             for (int attempt = 0; attempt < 2; ++attempt) {
                 auto const t0 = std::chrono::steady_clock::now();
-                if (!platform::socket_sendto_peer(fd, peer, req)) return std::nullopt;
+                if (!platform::socket_sendto_peer(fd, peer, req)) return {ExchangeOutcome::Status::error, std::nullopt};
                 auto const deadline = t0 + std::chrono::milliseconds(per_try);
                 while (std::chrono::steady_clock::now() < deadline) {
                     auto const rem = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -229,11 +234,11 @@ export namespace cli::stun {
                     if (!src_ep || !src_ep->same_peer(expected_src)) continue;
                     if (auto parsed = parse_binding_response(std::span(rx).first(static_cast<std::size_t>(n)), tx)) {
                         if (rtt_ms) *rtt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                        return parsed;
+                        return {ExchangeOutcome::Status::replied, parsed};
                     }
                 }
             }
-            return std::nullopt;
+            return {ExchangeOutcome::Status::timeout, std::nullopt};
         }
     }
 
@@ -249,13 +254,15 @@ export namespace cli::stun {
             if (!sock) continue;
             auto const fd = sock.get();
             double rtt = 0.0;
-            auto t1 = detail::exchange_once(fd, *primary, *primary, timeout_ms, false, false, &rtt);
-            if (!t1 || !t1->mapped) continue;
+            auto t1_out = detail::exchange_once(fd, *primary, *primary, timeout_ms, false, false, &rtt);
+            if (t1_out.status != detail::ExchangeOutcome::Status::replied || !t1_out.response || !t1_out.response->mapped)
+                continue;
+            auto const& t1 = *t1_out.response;
 
             NatBehaviorReport report{};
             report.server = std::format("{}:{}", host, port);
-            report.mapped_address = t1->mapped;
-            report.other_address = t1->other;
+            report.mapped_address = t1.mapped;
+            report.other_address = t1.other;
             report.rtt_ms = rtt;
 
             std::optional<Endpoint> local_ep;
@@ -277,16 +284,16 @@ export namespace cli::stun {
                 }
             }
 
-            if (!t1->other || t1->other->ipv6 != primary->ipv6 || t1->other->same_ip(*primary) ||
-                t1->other->port == 0 || t1->other->port == primary->port) {
+            if (!t1.other || t1.other->ipv6 != primary->ipv6 || t1.other->same_ip(*primary) ||
+                t1.other->port == 0 || t1.other->port == primary->port) {
                 report.other_address_supported = false;
-                report.mapping = (local_ep && *local_ep == *t1->mapped) ? NatMapping::direct : NatMapping::unknown;
+                report.mapping = (local_ep && *local_ep == *t1.mapped) ? NatMapping::direct : NatMapping::unknown;
                 report.filtering = NatFiltering::unknown;
                 return report;
             }
             report.other_address_supported = true;
 
-            Endpoint other_ep = *t1->other;
+            Endpoint other_ep = *t1.other;
             if (other_ep.ipv6 && other_ep.scope_id == 0) other_ep.scope_id = primary->scope_id;
             Endpoint alt_ip_pri_port = other_ep;
             alt_ip_pri_port.port = primary->port;
@@ -295,25 +302,38 @@ export namespace cli::stun {
 
             // Mapping Test II: alternate IP, primary port
             auto m2 = detail::exchange_once(fd, alt_ip_pri_port, alt_ip_pri_port, timeout_ms, false, false);
-            std::optional<Endpoint> m2_mapped = m2 ? m2->mapped : std::nullopt;
+            std::optional<Endpoint> m2_mapped = (m2.status == detail::ExchangeOutcome::Status::replied && m2.response)
+                ? m2.response->mapped : std::nullopt;
             std::optional<Endpoint> m3_mapped;
-            if (m2_mapped && !(*m2_mapped == *t1->mapped)) {
+            if (m2_mapped && !(*m2_mapped == *t1.mapped)) {
                 // Mapping Test III: alternate IP, alternate port
                 auto m3 = detail::exchange_once(fd, other_ep, other_ep, timeout_ms, false, false);
-                if (m3) m3_mapped = m3->mapped;
+                if (m3.status == detail::ExchangeOutcome::Status::replied && m3.response) m3_mapped = m3.response->mapped;
             }
-            report.mapping = classify_nat_mapping(local_ep, *t1->mapped, m2_mapped, m3_mapped);
+            report.mapping = classify_nat_mapping(local_ep, *t1.mapped, m2_mapped, m3_mapped);
 
-            // Filtering Test II & III use fresh unbound sockets so mapping traffic does not pre-open NAT filters.
-            bool f2_ok = false;
-            if (auto f2_sock = platform::open_udp_probe_socket(ep.family))
-                f2_ok = detail::exchange_once(f2_sock.get(), *primary, other_ep, timeout_ms, true, true).has_value();
-            bool f3_ok = false;
-            if (!f2_ok) {
-                if (auto f3_sock = platform::open_udp_probe_socket(ep.family))
-                    f3_ok = detail::exchange_once(f3_sock.get(), *primary, pri_ip_alt_port, timeout_ms, false, true).has_value();
+            // Filtering Test II & III use fresh unbound sockets with a baseline Test I check so send/socket errors yield unknown.
+            auto run_filter_probe = [&](bool change_ip, bool change_port, Endpoint const& expected_src)
+                -> detail::ExchangeOutcome::Status {
+                auto fsock = platform::open_udp_probe_socket(ep.family);
+                if (!fsock) return detail::ExchangeOutcome::Status::error;
+                auto base = detail::exchange_once(fsock.get(), *primary, *primary, timeout_ms, false, false);
+                if (base.status != detail::ExchangeOutcome::Status::replied || !base.response || !base.response->mapped)
+                    return detail::ExchangeOutcome::Status::error;
+                return detail::exchange_once(fsock.get(), *primary, expected_src, timeout_ms, change_ip, change_port).status;
+            };
+            using Status = detail::ExchangeOutcome::Status;
+            auto const f2 = run_filter_probe(true, true, other_ep);
+            if (f2 == Status::replied) {
+                report.filtering = NatFiltering::endpoint_independent;
+            } else if (f2 == Status::error) {
+                report.filtering = NatFiltering::unknown;
+            } else {
+                auto const f3 = run_filter_probe(false, true, pri_ip_alt_port);
+                if (f3 == Status::replied) report.filtering = NatFiltering::address_dependent;
+                else if (f3 == Status::error) report.filtering = NatFiltering::unknown;
+                else report.filtering = NatFiltering::address_and_port_dependent;
             }
-            report.filtering = classify_nat_filtering(f2_ok, f3_ok);
             return report;
         }
         return std::unexpected("STUN RFC 5780 probe failed or timed out");

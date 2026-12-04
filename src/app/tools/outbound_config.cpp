@@ -421,7 +421,7 @@ namespace cli {
                 } else if constexpr (std::same_as<T, config::MasqueClientEndpoint>) {
                     add(v.bearer_file); add(v.ca_file); add(v.ech.config_file); add(v.basic_password_file);
                 } else if constexpr (std::same_as<T, config::MasqueServerEndpoint>) {
-                    add(v.bearer_file); add(v.basic_password_file); add(v.certificate_file); add(v.private_key_file);
+                    add(v.bearer_file); add(v.basic_password_file); add(v.certificate_file); add(v.private_key_file); add(v.ech_key_file);
                 }
             }, ep.config);
         }

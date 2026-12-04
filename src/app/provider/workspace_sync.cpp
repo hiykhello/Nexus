@@ -212,131 +212,173 @@ namespace provider {
         return res;
     }
 
+        auto open_workspace_sync_core(
+            std::string_view envelope_json,
+            std::string_view passphrase,
+            std::string_view secrets_dir,
+            bool dry_run,
+            PendingSyncSecretBatch* pending) -> WorkspaceSyncOpenResult {
+            WorkspaceSyncOpenResult res{};
+            if (envelope_json.size() > kMaxEnvelopeBytes) {
+                res.errors.push_back("sync envelope exceeds 16 MiB limit");
+                return res;
+            }
+            if (passphrase.empty() || passphrase.size() > kMaxPassphraseBytes) {
+                res.errors.push_back("sync passphrase must be 1..4096 bytes");
+                return res;
+            }
+            SyncEnvelope env{};
+            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(env, envelope_json)) {
+                res.errors.push_back("invalid sync envelope JSON: " + format_json_error(
+                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, envelope_json));
+                return res;
+            }
+            if (env.format != "nexus-sync-v1") { res.errors.push_back("unsupported sync envelope format"); return res; }
+            if (env.kdf != "scrypt" || env.kdf_n < 16384u || env.kdf_n > 131072u ||
+                (env.kdf_n & (env.kdf_n - 1u)) != 0u || env.kdf_r < 1u || env.kdf_r > 16u ||
+                env.kdf_p < 1u || env.kdf_p > 4u) {
+                res.errors.push_back("unsupported or out-of-range scrypt parameters");
+                return res;
+            }
+            if (env.aead != "xchacha20-poly1305") { res.errors.push_back("unsupported sync AEAD algorithm"); return res; }
+            auto expected_sha = decode_hex_32(env.plaintext_sha256);
+            if (!expected_sha) { res.errors.push_back("invalid plaintext_sha256 in sync envelope"); return res; }
+
+            std::vector<std::uint8_t> salt, nonce, ct;
+            if (!encoding::decode_base64_strict(env.salt_b64, salt) || salt.size() < 16u || salt.size() > 64u) {
+                res.errors.push_back("invalid salt_b64 in sync envelope"); return res;
+            }
+            if (!encoding::decode_base64_strict(env.nonce_b64, nonce) || nonce.size() != 24u) {
+                res.errors.push_back("invalid nonce_b64 in sync envelope"); return res;
+            }
+            if (!encoding::decode_base64_strict(env.ciphertext_b64, ct) || ct.size() < 16u) {
+                res.errors.push_back("invalid ciphertext_b64 in sync envelope"); return res;
+            }
+
+            auto key_res = crypto::scrypt_derive_key(
+                passphrase, salt, env.kdf_n, env.kdf_r, env.kdf_p, 32u, kScryptMaxMem);
+            if (!key_res) { res.errors.push_back("scrypt key derivation failed"); return res; }
+            BytesCleaner clean_key{*key_res};
+
+            auto aad = make_sync_aad(env);
+            auto aad_span = std::span<std::uint8_t const>(
+                reinterpret_cast<std::uint8_t const*>(aad.data()), aad.size());
+            auto pt = crypto::open(crypto::Aead::xchacha20_poly1305, *key_res, nonce, ct, aad_span);
+            if (!pt) {
+                res.errors.push_back("authentication failed: wrong passphrase or tampered envelope");
+                return res;
+            }
+            BytesCleaner clean_pt{*pt};
+
+            std::string_view pt_view(reinterpret_cast<char const*>(pt->data()), pt->size());
+            auto actual_sha = sha256_bytes(pt_view);
+            if (!actual_sha || !crypto::constant_time_equal(*actual_sha, *expected_sha)) {
+                res.errors.push_back("plaintext_sha256 integrity mismatch");
+                return res;
+            }
+            if (!is_valid_utf8(pt_view)) {
+                res.errors.push_back("decrypted workspace payload is not valid UTF-8");
+                return res;
+            }
+
+            SyncBundleProbe probe{};
+            (void)glaze::read<glaze::opts{.error_on_unknown_keys = false}>(probe, pt_view);
+            Workspace ws{};
+            if (probe.sync_bundle_version == 0) {
+                auto loaded = load_workspace_v2(pt_view);
+                if (!loaded) {
+                    res.errors.push_back("decrypted payload is not valid Workspace v2 JSON: " + loaded.error());
+                    return res;
+                }
+                ws = std::move(*loaded);
+                if (auto ok = restore_custom_kdl_secrets(ws, {}, secrets_dir, res.restored_secret_files, dry_run, pending); !ok) {
+                    res.errors.push_back(ok.error());
+                    return res;
+                }
+            } else if (probe.sync_bundle_version == 1) {
+                SyncPlaintextBundle bundle{};
+                struct BundleCleaner {
+                    SyncPlaintextBundle& b;
+                    ~BundleCleaner() {
+                        for (auto& [_, v] : b.bundled_secrets)
+                            if (!v.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(v.data()), v.size()});
+                    }
+                } clean_bundle{bundle};
+                if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(bundle, pt_view)) {
+                    res.errors.push_back("decrypted sync bundle JSON is invalid: " + format_json_error(
+                        static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, pt_view));
+                    return res;
+                }
+                auto ws_tmp = glaze::write_json(bundle.workspace);
+                if (!ws_tmp) { res.errors.push_back("failed to validate bundled workspace.json"); return res; }
+                auto loaded = load_workspace_v2(*ws_tmp);
+                if (!loaded) {
+                    res.errors.push_back("decrypted bundle workspace is not valid Workspace v2 JSON: " + loaded.error());
+                    return res;
+                }
+                ws = std::move(*loaded);
+                if (auto ok = restore_custom_kdl_secrets(ws, bundle.bundled_secrets, secrets_dir, res.restored_secret_files, dry_run, pending); !ok) {
+                    res.errors.push_back(ok.error());
+                    return res;
+                }
+            } else {
+                res.errors.push_back("unsupported sync bundle version");
+                return res;
+            }
+
+            res.source_schema_version = 2;
+            ws.schema_version = 2;
+            auto sanitized = glaze::write_json(ws);
+            if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
+            *sanitized = sanitize_json_payload(*sanitized);
+
+            res.ok = true;
+            res.revision = env.revision;
+            res.updated_at_ms = env.updated_at_ms;
+            res.device_label = sanitize_device_label(env.device_label);
+            res.workspace_json = std::move(*sanitized);
+            return res;
+        }
+    }
+
     auto open_workspace_sync(
         std::string_view envelope_json,
         std::string_view passphrase,
         std::string_view secrets_dir,
         bool dry_run) -> WorkspaceSyncOpenResult {
-        WorkspaceSyncOpenResult res{};
-        if (envelope_json.size() > kMaxEnvelopeBytes) {
-            res.errors.push_back("sync envelope exceeds 16 MiB limit");
-            return res;
-        }
-        if (passphrase.empty() || passphrase.size() > kMaxPassphraseBytes) {
-            res.errors.push_back("sync passphrase must be 1..4096 bytes");
-            return res;
-        }
-        SyncEnvelope env{};
-        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(env, envelope_json)) {
-            res.errors.push_back("invalid sync envelope JSON: " + format_json_error(
-                static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, envelope_json));
-            return res;
-        }
-        if (env.format != "nexus-sync-v1") { res.errors.push_back("unsupported sync envelope format"); return res; }
-        if (env.kdf != "scrypt" || env.kdf_n < 16384u || env.kdf_n > 131072u ||
-            (env.kdf_n & (env.kdf_n - 1u)) != 0u || env.kdf_r < 1u || env.kdf_r > 16u ||
-            env.kdf_p < 1u || env.kdf_p > 4u) {
-            res.errors.push_back("unsupported or out-of-range scrypt parameters");
-            return res;
-        }
-        if (env.aead != "xchacha20-poly1305") { res.errors.push_back("unsupported sync AEAD algorithm"); return res; }
-        auto expected_sha = decode_hex_32(env.plaintext_sha256);
-        if (!expected_sha) { res.errors.push_back("invalid plaintext_sha256 in sync envelope"); return res; }
-
-        std::vector<std::uint8_t> salt, nonce, ct;
-        if (!encoding::decode_base64_strict(env.salt_b64, salt) || salt.size() < 16u || salt.size() > 64u) {
-            res.errors.push_back("invalid salt_b64 in sync envelope"); return res;
-        }
-        if (!encoding::decode_base64_strict(env.nonce_b64, nonce) || nonce.size() != 24u) {
-            res.errors.push_back("invalid nonce_b64 in sync envelope"); return res;
-        }
-        if (!encoding::decode_base64_strict(env.ciphertext_b64, ct) || ct.size() < 16u) {
-            res.errors.push_back("invalid ciphertext_b64 in sync envelope"); return res;
-        }
-
-        auto key_res = crypto::scrypt_derive_key(
-            passphrase, salt, env.kdf_n, env.kdf_r, env.kdf_p, 32u, kScryptMaxMem);
-        if (!key_res) { res.errors.push_back("scrypt key derivation failed"); return res; }
-        BytesCleaner clean_key{*key_res};
-
-        auto aad = make_sync_aad(env);
-        auto aad_span = std::span<std::uint8_t const>(
-            reinterpret_cast<std::uint8_t const*>(aad.data()), aad.size());
-        auto pt = crypto::open(crypto::Aead::xchacha20_poly1305, *key_res, nonce, ct, aad_span);
-        if (!pt) {
-            res.errors.push_back("authentication failed: wrong passphrase or tampered envelope");
-            return res;
-        }
-        BytesCleaner clean_pt{*pt};
-
-        std::string_view pt_view(reinterpret_cast<char const*>(pt->data()), pt->size());
-        auto actual_sha = sha256_bytes(pt_view);
-        if (!actual_sha || !crypto::constant_time_equal(*actual_sha, *expected_sha)) {
-            res.errors.push_back("plaintext_sha256 integrity mismatch");
-            return res;
-        }
-        if (!is_valid_utf8(pt_view)) {
-            res.errors.push_back("decrypted workspace payload is not valid UTF-8");
-            return res;
-        }
-
-        SyncBundleProbe probe{};
-        (void)glaze::read<glaze::opts{.error_on_unknown_keys = false}>(probe, pt_view);
-        Workspace ws{};
-        if (probe.sync_bundle_version == 0) {
-            auto loaded = load_workspace_v2(pt_view);
-            if (!loaded) {
-                res.errors.push_back("decrypted payload is not valid Workspace v2 JSON: " + loaded.error());
-                return res;
+        PendingSyncSecretBatch pending;
+        auto res = open_workspace_sync_core(envelope_json, passphrase, secrets_dir, dry_run, &pending);
+        if (res.ok && !dry_run && !pending.empty()) {
+            if (auto committed = pending.commit(); !committed) {
+                WorkspaceSyncOpenResult fail{};
+                fail.errors.push_back(committed.error());
+                return fail;
             }
-            ws = std::move(*loaded);
-            if (auto ok = restore_custom_kdl_secrets(ws, {}, secrets_dir, res.restored_secret_files, dry_run); !ok) {
-                res.errors.push_back(ok.error());
-                return res;
-            }
-        } else if (probe.sync_bundle_version == 1) {
-            SyncPlaintextBundle bundle{};
-            struct BundleCleaner {
-                SyncPlaintextBundle& b;
-                ~BundleCleaner() {
-                    for (auto& [_, v] : b.bundled_secrets)
-                        if (!v.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(v.data()), v.size()});
-                }
-            } clean_bundle{bundle};
-            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(bundle, pt_view)) {
-                res.errors.push_back("decrypted sync bundle JSON is invalid: " + format_json_error(
-                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, pt_view));
-                return res;
-            }
-            auto ws_tmp = glaze::write_json(bundle.workspace);
-            if (!ws_tmp) { res.errors.push_back("failed to validate bundled workspace.json"); return res; }
-            auto loaded = load_workspace_v2(*ws_tmp);
-            if (!loaded) {
-                res.errors.push_back("decrypted bundle workspace is not valid Workspace v2 JSON: " + loaded.error());
-                return res;
-            }
-            ws = std::move(*loaded);
-            if (auto ok = restore_custom_kdl_secrets(ws, bundle.bundled_secrets, secrets_dir, res.restored_secret_files, dry_run); !ok) {
-                res.errors.push_back(ok.error());
-                return res;
-            }
-        } else {
-            res.errors.push_back("unsupported sync bundle version");
-            return res;
         }
-
-        res.source_schema_version = 2;
-        ws.schema_version = 2;
-        auto sanitized = glaze::write_json(ws);
-        if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
-        *sanitized = sanitize_json_payload(*sanitized);
-
-        res.ok = true;
-        res.revision = env.revision;
-        res.updated_at_ms = env.updated_at_ms;
-        res.device_label = sanitize_device_label(env.device_label);
-        res.workspace_json = std::move(*sanitized);
         return res;
+    }
+
+    auto StagedWorkspaceSyncOpen::has_pending_secrets() const noexcept -> bool {
+        auto* p = static_cast<PendingSyncSecretBatch const*>(pending_secrets.get());
+        return p != nullptr && !p->empty();
+    }
+
+    auto StagedWorkspaceSyncOpen::commit_secrets() -> std::expected<void, std::string> {
+        auto* p = static_cast<PendingSyncSecretBatch*>(pending_secrets.get());
+        if (!p) return {};
+        return p->commit();
+    }
+
+    auto open_workspace_sync_staged(
+        std::string_view envelope_json,
+        std::string_view passphrase,
+        std::string_view secrets_dir) -> StagedWorkspaceSyncOpen {
+        auto pending = std::make_shared<PendingSyncSecretBatch>();
+        StagedWorkspaceSyncOpen staged{};
+        staged.result = open_workspace_sync_core(envelope_json, passphrase, secrets_dir, false, pending.get());
+        staged.result_json = serialize_sync_open_result_json(staged.result);
+        if (staged.result.ok && !pending->empty()) staged.pending_secrets = std::move(pending);
+        return staged;
     }
 
     auto serialize_sync_seal_result_json(WorkspaceSyncSealResult const& r) -> std::string {

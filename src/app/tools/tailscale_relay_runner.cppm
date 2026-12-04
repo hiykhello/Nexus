@@ -8,6 +8,7 @@ import cli.tailscale_bootstrap;
 import cli.tailscale_endpoint;
 import cli.tailscale_mesh_link;
 import cli.tailscale_registry;
+import packet.endpoint_tun;
 import platform.ip_address;
 import platform.socket_options;
 import tailscale.cert_client;
@@ -68,30 +69,22 @@ export namespace cli::tailscale_endpoint::runner_detail {
 
         auto attach(io::io_context& context, capy::async_event& event) noexcept -> void {
             std::lock_guard lk(mu);
-            ctx = &context;
-            ev = &event;
-            wake_scheduled = false;
+            ctx = &context; ev = &event; wake_scheduled = false;
             alive.store(true, std::memory_order_release);
         }
-
         auto detach() noexcept -> void {
             std::unique_lock lk(mu);
             alive.store(false, std::memory_order_release);
             cv.wait(lk, [this] { return in_flight_posts == 0; });
-            ctx = nullptr;
-            ev = nullptr;
-            wake_scheduled = false;
+            ctx = nullptr; ev = nullptr; wake_scheduled = false;
         }
-
         auto notify() noexcept -> void override {
             if (!alive.load(std::memory_order_acquire)) return;
             io::io_context* target_ctx = nullptr;
             {
                 std::lock_guard lk(mu);
                 if (!alive.load(std::memory_order_relaxed) || !ctx || !ev || wake_scheduled) return;
-                wake_scheduled = true;
-                ++in_flight_posts;
-                target_ctx = ctx;
+                wake_scheduled = true; ++in_flight_posts; target_ctx = ctx;
             }
             struct PostDone {
                 std::shared_ptr<Dns01WakeBridge> br;
@@ -116,10 +109,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                         if (target_ev) target_ev->set();
                         co_return;
                     }(std::move(self)));
-            } catch (...) {
-                std::lock_guard lk(mu);
-                wake_scheduled = false;
-            }
+            } catch (...) { std::lock_guard lk(mu); wake_scheduled = false; }
         }
     };
 
@@ -211,6 +201,25 @@ export namespace cli::tailscale_endpoint::runner_detail {
 
         auto install(tailscale::map_session::State const& state) -> bool {
             if (!state.self()) return false;
+            if (!relay.device.install(state)) {
+                std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
+                return false;
+            }
+            if (!userspace) {
+                if (!relay.device.flush_tun_sync()) {
+                    if (relay.services) relay.services->set_system_tun_state(false, {}, {}, {});
+                    return false;
+                }
+                if (relay.services) {
+                    auto applied = relay.device.applied_tun_config();
+                    auto dev = relay.device.device_name();
+                    if (applied && !dev.empty()) {
+                        auto plan = packet::build_endpoint_tun_plan(*applied);
+                        if (!plan) { relay.services->set_system_tun_state(false, {}, {}, {}); return false; }
+                        relay.services->set_system_tun_state(true, std::move(dev), std::move(plan->routes), std::move(plan->excludes));
+                    } else relay.services->set_system_tun_state(false, {}, {}, {});
+                }
+            }
             if (relay.services) relay.services->sync_state(state);
             if (!relay.relays.empty()) {
                 set_static_relay(select_static(state));
@@ -226,14 +235,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                     }
                 }
                 set_dynamic_relay(std::move(target));
-                if (map_changed) {
-                    relay.probe_wake.set();
-                    relay.sel_wake.set();
-                }
-            }
-            if (!relay.device.install(state)) {
-                std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
-                return false;
+                if (map_changed) { relay.probe_wake.set(); relay.sel_wake.set(); }
             }
             if (userspace) userspace->synchronize(relay.device);
             if (!ready) {
@@ -308,8 +310,10 @@ export namespace cli::tailscale_endpoint::runner_detail {
         co_return capy::results<>{};
     }
 
-    inline auto capy_on_resolved(RelayState& st, std::vector<io::endpoint> const& eps) -> void {
-        for (auto const& ep : eps) st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep));
+    inline auto capy_on_resolved(RelayState& st, std::vector<io::endpoint> const& eps) -> bool {
+        for (auto const& ep : eps)
+            if (!st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep))) return false;
+        return true;
     }
 
     template<class StoppingFn>
@@ -321,7 +325,9 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 co_await bootstrap_detail::probe_derp_stun(
                     st.context, st.selector, st.config.bootstrap_server, st.config.bootstrap_dns,
                     finished, Clock::now() + std::chrono::seconds(2),
-                    [&st](io::endpoint const& ep) { st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep)); });
+                    [&st](io::endpoint const& ep) -> bool {
+                        return st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep));
+                    });
                 if (auto best = st.selector.select_home(); best && !same_dynamic_target(st.selected_dynamic, best)) {
                     st.selected_dynamic = std::move(best);
                     st.device.select_relay(st.selected_dynamic->region_id);
@@ -359,17 +365,18 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 auto const& opt = *selected->config;
                 DynamicResolver rr{&st.context, opt.server ? std::optional(to_corosio_endpoint(*opt.server)) : std::nullopt,
                                    opt.host, opt.port, st.config.bootstrap_server, st.config.bootstrap_dns,
-                                   [&st](std::vector<io::endpoint> const& eps) { capy_on_resolved(st, eps); }};
-                if (rr.static_ep) capy_on_resolved(st, {*rr.static_ep});
-                platform::TcpSocketOptions binding;
-                Relay conn(opt.authority, st.node_identity, opt.pin, st.context, std::move(rr), selected->tls, binding);
-                struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
-                st.active_relay = &conn;
-                if (co_await conn.start(Clock::now() + std::chrono::seconds(10)) && !finished && !stopping() && st.selected_static == selected) {
-                    st.stop_wake.clear(); st.device.relay_ready(true);
-                    (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
+                                   [&st](std::vector<io::endpoint> const& eps) -> bool { return capy_on_resolved(st, eps); }};
+                if (!rr.static_ep || capy_on_resolved(st, {*rr.static_ep})) {
+                    platform::TcpSocketOptions binding;
+                    Relay conn(opt.authority, st.node_identity, opt.pin, st.context, std::move(rr), selected->tls, binding);
+                    struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
+                    st.active_relay = &conn;
+                    if (co_await conn.start(Clock::now() + std::chrono::seconds(10)) && !finished && !stopping() && st.selected_static == selected) {
+                        st.stop_wake.clear(); st.device.relay_ready(true);
+                        (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
+                    }
+                    st.device.relay_ready(false);
                 }
-                st.device.relay_ready(false);
                 auto retry = Clock::now() + std::chrono::seconds(1);
                 while (!finished && !st.fatal && selected == st.selected_static && !stopping() && Clock::now() < retry) {
                     st.sel_wake.clear();
@@ -413,21 +420,26 @@ export namespace cli::tailscale_endpoint::runner_detail {
             consecutive_tls_failures = 0;
             tls_backoff = std::chrono::milliseconds(250);
             auto rr = bootstrap_detail::make_derp_resolver(st.context, *target, st.config.bootstrap_server, st.config.bootstrap_dns);
-            rr.on_resolved = [&st](std::vector<io::endpoint> const& eps) { capy_on_resolved(st, eps); };
-            if (rr.static_ep) capy_on_resolved(st, {*rr.static_ep});
-            platform::TcpSocketOptions binding;
-            Relay conn(target->authority, st.node_identity, std::nullopt, st.context, std::move(rr), *derp_tls, binding);
-            struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
-            st.active_relay = &conn;
-            auto t0 = Clock::now();
-            if (co_await conn.start(t0 + std::chrono::seconds(10)) && !finished && !stopping() &&
-                same_dynamic_target(st.selected_dynamic, target)) {
-                auto rtt = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0);
-                st.selector.record_probe_rtt(target->region_id, target->node_name, std::max(rtt, std::chrono::microseconds(1)));
-                st.selector.record_success(target->region_id, target->node_name);
-                st.stop_wake.clear(); st.device.relay_ready(true);
-                (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
-            } else if (!finished && !stopping()) {
+            rr.on_resolved = [&st](std::vector<io::endpoint> const& eps) -> bool { return capy_on_resolved(st, eps); };
+            bool const protected_ok = !rr.static_ep || capy_on_resolved(st, {*rr.static_ep});
+            bool relay_started = false;
+            if (protected_ok) {
+                platform::TcpSocketOptions binding;
+                Relay conn(target->authority, st.node_identity, std::nullopt, st.context, std::move(rr), *derp_tls, binding);
+                struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
+                st.active_relay = &conn;
+                auto t0 = Clock::now();
+                if (co_await conn.start(t0 + std::chrono::seconds(10)) && !finished && !stopping() &&
+                    same_dynamic_target(st.selected_dynamic, target)) {
+                    relay_started = true;
+                    auto rtt = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0);
+                    st.selector.record_probe_rtt(target->region_id, target->node_name, std::max(rtt, std::chrono::microseconds(1)));
+                    st.selector.record_success(target->region_id, target->node_name);
+                    st.stop_wake.clear(); st.device.relay_ready(true);
+                    (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
+                }
+            }
+            if (!relay_started && !finished && !stopping()) {
                 st.selector.record_failure(target->region_id, target->node_name);
                 auto next = st.selector.select_home();
                 if (next && !same_dynamic_target(st.selected_dynamic, next)) {
@@ -460,10 +472,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
         struct Detach {
             std::shared_ptr<EndpointServices> const& svc;
             std::shared_ptr<Dns01WakeBridge> const& br;
-            ~Detach() {
-                svc->attach_dns01_wake({});
-                br->detach();
-            }
+            ~Detach() { svc->attach_dns01_wake({}); br->detach(); }
         } detach{services, bridge};
         while (!finished && !fatal && !stopping()) {
             wake.clear();
@@ -474,10 +483,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                     break;
                 }
                 auto prepared = services->cert_coordinator()->prepare_dns01_request(req->domain, req->txt_value, node);
-                if (!prepared) {
-                    if (req->done) req->done(std::unexpected(prepared.error()));
-                    continue;
-                }
+                if (!prepared) { if (req->done) req->done(std::unexpected(prepared.error())); continue; }
                 auto res = co_await cc::post_set_dns(*ch, authority, *prepared, req->deadline);
                 if (req->done) req->done(std::move(res));
             }

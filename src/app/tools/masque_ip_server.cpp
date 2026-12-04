@@ -146,6 +146,7 @@ namespace cli::masque_enabled {
                 if (tun_) {
                     bool ok = tun_->healthy();
                     tun_->close();
+                    ok = ok && tun_->drained();
                     cleanup_failed_ |= !ok;
                     tun_.reset();
                 }

@@ -14,7 +14,11 @@ namespace {
 
 auto main() -> int {
     auto const base = std::filesystem::temp_directory_path() / "nexus_cfg_ep_test";
-    auto np = [&](std::string_view rel) { return (base / rel).generic_string(); };
+    auto np = [&](std::string_view rel) {
+        std::string out;
+        for (char ch : (base / rel).string()) { if (ch == '\\' || ch == '"') out.push_back('\\'); out.push_back(ch); }
+        return out;
+    };
 
     // 1. All 7 endpoint types under top-level endpoints {}, unified namespace, VPN DNS & Tailscale cert provider.
     auto full = config::parse_kdl(std::format(R"kdl(

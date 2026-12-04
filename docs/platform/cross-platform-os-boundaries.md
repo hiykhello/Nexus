@@ -85,7 +85,7 @@ Standalone Core (`nexus` CLI / system service) and GUI clients (`nexus-desktop` 
 ### 3.4 macOS (`Nexus.app` + Optional Privileged TUN Daemon)
 
 - **Namespace Separation & Security Constraints**:
-  - Standalone Core CLI/service uses `/Library/Application Support/Nexus` and `~/.config/nexus` (`/var/run/nexus/c.sock`).
+  - Standalone Core CLI/service uses `/usr/local/etc/nexus/config.kdl`, `/usr/local/var/lib/nexus`, `/usr/local/var/log/nexus/daemon.log`, `~/.config/nexus`, and `/var/run/nexus/c.sock`.
   - `Nexus.app` uses `NexusDesktop` directories (or App Group `group.org.nexus.apple` when sharing with `NEPacketTunnelProvider`) and `/var/run/nexus-desktop/c.sock` for its optional privileged TUN helper daemon.
 - **Core Binary Resolution**:
   - Bundled core: `Nexus.app/Contents/Helpers/nexus` (code-signed inside the bundle).

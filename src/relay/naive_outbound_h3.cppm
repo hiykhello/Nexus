@@ -204,7 +204,7 @@ namespace relay::naive_out_detail {
         }
         auto retire_conn(std::unique_ptr<Conn> conn) noexcept -> void {
             ++retiring_;
-            Conn::retire(environment.context, std::move(conn), [this]() noexcept { --retiring_; });
+            Conn::retire(std::move(conn), [](void* p) noexcept { --static_cast<H3Worker*>(p)->retiring_; }, this);
         }
         auto drained() const noexcept -> bool { return !reaper_active_ && !starting_conn && !retiring_ && pool.drained(); }
         ~H3Worker() { stop(); if (!drained()) std::terminate(); }
@@ -341,7 +341,8 @@ namespace relay::naive_out_detail {
                 bool const retry = !st && attempt == 0 && res.reused &&
                     (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
-                if (retry) lease_->connection().stop();
+                if (retry && (!lease_->connection().usable() || lease_->connection().leased_count() <= 1))
+                    lease_->connection().stop();
                 lease_.reset();
                 if (retry) continue;
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
@@ -411,7 +412,8 @@ namespace relay::naive_out_detail {
                     auto st = co_await LocalOpToken(std::move(open_op), stop_);
                     if (!st && !canceled_ && !session_.closed && lease_reused_ &&
                         (!lease_->connection().usable() || Clock::now() >= open_dl) && Clock::now() < open_deadline) {
-                        lease_->connection().stop();
+                        if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1)
+                            lease_->connection().stop();
                         lease_.reset();
                         lease_reused_ = false;
                         auto fresh = co_await worker_.acquire(stop_, open_deadline, false);

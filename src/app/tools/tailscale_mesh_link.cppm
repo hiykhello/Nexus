@@ -2,6 +2,7 @@
 export module cli.tailscale_mesh_link;
 import std;
 import relay;
+import cli.tailscale_registry;
 import tailscale.multi_worker;
 import tailscale.wireguard_tun;
 
@@ -101,6 +102,75 @@ export namespace cli::tailscale_endpoint {
         }
         auto receive(std::size_t worker_id, std::uint64_t generation) -> std::optional<std::vector<std::uint8_t>> {
             return link_.receive(worker_id, generation);
+        }
+    };
+
+    class AliasedOutboundLink {
+        using Network = relay::MeshNetwork;
+        std::shared_ptr<OutboundLink> target_;
+        EndpointRegistry::Registration alias_reg_;
+    public:
+        AliasedOutboundLink(std::shared_ptr<OutboundLink> target, EndpointRegistry::Registration alias_reg = {}) noexcept
+            : target_(std::move(target)), alias_reg_(std::move(alias_reg)) {}
+        auto network() const -> std::optional<Network> { return target_->network(); }
+        auto failed() const noexcept -> bool { return target_->failed(); }
+        auto bind_worker() -> std::optional<relay::MeshWorkerBinding> { return target_->bind_worker(); }
+        auto unbind_worker(std::size_t worker_id) noexcept -> void { target_->unbind_worker(worker_id); }
+        auto send(std::size_t worker_id, std::uint64_t generation, std::span<std::uint8_t const> packet) -> bool {
+            return target_->send(worker_id, generation, packet);
+        }
+        auto receive(std::size_t worker_id, std::uint64_t generation) -> std::optional<std::vector<std::uint8_t>> {
+            return target_->receive(worker_id, generation);
+        }
+    };
+
+    struct LiveUserspaceEntry {
+        std::string fingerprint;
+        std::weak_ptr<OutboundLink> link;
+        std::weak_ptr<EndpointServices> services;
+    };
+
+    struct LiveUserspaceTable {
+        std::mutex mu;
+        std::map<std::string, std::vector<LiveUserspaceEntry>, std::less<>> entries;
+
+        static auto instance() -> LiveUserspaceTable& {
+            static LiveUserspaceTable table;
+            return table;
+        }
+        auto find_reusable(std::string_view tag, std::string_view fp)
+            -> std::pair<std::shared_ptr<OutboundLink>, std::shared_ptr<EndpointServices>> {
+            std::shared_ptr<OutboundLink> link;
+            std::shared_ptr<EndpointServices> svc;
+            {
+                std::lock_guard lk(mu);
+                auto it = entries.find(tag);
+                if (it == entries.end()) return {};
+                std::erase_if(it->second, [](auto const& e) { return e.link.expired() || e.services.expired(); });
+                for (auto cur = it->second.rbegin(); cur != it->second.rend(); ++cur) {
+                    if (cur->fingerprint != fp) continue;
+                    auto l = cur->link.lock();
+                    auto s = cur->services.lock();
+                    if (!l || !s || l->failed()) continue;
+                    link = std::move(l);
+                    svc = std::move(s);
+                    break;
+                }
+                if (it->second.empty()) entries.erase(it);
+            }
+            if (!link || !svc) return {};
+            if (!svc->startup_ready()) (void)svc->wait_startup_ready(std::chrono::seconds(5));
+            if (link->failed() || !svc->startup_ready()) return {};
+            return {std::move(link), std::move(svc)};
+        }
+        auto record(std::string tag, std::string fp, std::shared_ptr<OutboundLink> const& link,
+                    std::shared_ptr<EndpointServices> const& svc) -> void {
+            std::lock_guard lk(mu);
+            for (auto it = entries.begin(); it != entries.end();) {
+                std::erase_if(it->second, [](auto const& e) { return e.link.expired() || e.services.expired(); });
+                it = it->second.empty() ? entries.erase(it) : std::next(it);
+            }
+            entries[std::move(tag)].push_back(LiveUserspaceEntry{std::move(fp), link, svc});
         }
     };
 }

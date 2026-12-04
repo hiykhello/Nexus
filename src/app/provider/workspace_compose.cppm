@@ -67,6 +67,19 @@ export namespace provider {
         std::string_view secrets_dir = {},
         bool dry_run = false) -> WorkspaceSyncOpenResult;
 
+    struct StagedWorkspaceSyncOpen {
+        WorkspaceSyncOpenResult result;
+        std::string result_json;
+        std::shared_ptr<void> pending_secrets;
+        [[nodiscard]] auto has_pending_secrets() const noexcept -> bool;
+        [[nodiscard]] auto commit_secrets() -> std::expected<void, std::string>;
+    };
+
+    [[nodiscard]] auto open_workspace_sync_staged(
+        std::string_view envelope_json,
+        std::string_view passphrase,
+        std::string_view secrets_dir = {}) -> StagedWorkspaceSyncOpen;
+
     [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
     [[nodiscard]] auto serialize_refresh_result_json(WorkspaceRefreshResult const& result) -> std::string;
     [[nodiscard]] auto serialize_share_export_result_json(WorkspaceShareExportResult const& result) -> std::string;

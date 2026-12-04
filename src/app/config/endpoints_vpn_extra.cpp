@@ -11,7 +11,8 @@ namespace config {
     auto parse_tcp_dial_option(g::KdlNode const&, TcpSocketOptions&) -> std::expected<bool, std::string>;
     auto valid_ep_cidr(std::string_view, bool = false, bool = true) -> bool;
     auto parse_ep_ip_or_cidr(std::string_view, std::array<std::uint8_t, 4>&, bool&,
-                             std::array<std::uint8_t, 16>&, bool&, bool&, bool&) -> std::expected<void, std::string>;
+                             std::array<std::uint8_t, 16>&, bool&, bool&, bool&,
+                             std::uint8_t* = nullptr, std::uint8_t* = nullptr) -> std::expected<void, std::string>;
     auto parse_endpoint_l3_field(Node const&, EndpointL3Options&, std::uint16_t&, std::uint16_t = 68, std::uint16_t = 65535)
         -> std::expected<bool, std::string>;
     auto parse_ovpn_cipher(std::string_view) noexcept -> std::optional<OpenVpnCipher>;
@@ -311,7 +312,8 @@ namespace config {
                 for (auto const& a : c.arguments) {
                     auto s = string(a);
                     if (!s) return error("invalid OpenConnect local-address");
-                    if (auto ok = parse_ep_ip_or_cidr(*s, out.local_v4, out.has_v4, out.local_v6, out.has_v6, v4_set, v6_set); !ok)
+                    if (auto ok = parse_ep_ip_or_cidr(*s, out.local_v4, out.has_v4, out.local_v6, out.has_v6,
+                            v4_set, v6_set, &out.local_v4_prefix, &out.local_v6_prefix); !ok)
                         return std::unexpected(ok.error());
                 }
             } else if (c.name == "connect-timeout-ms") {

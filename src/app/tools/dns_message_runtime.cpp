@@ -201,7 +201,8 @@ namespace cli {
                 }
             }
             if (snapshot.rules && policy::dns_context_requirements(*snapshot.rules).dns_context) {
-                if (endpoint_dns_metadata_epoch() != program->published_dns_epoch.load(std::memory_order_acquire))
+                auto const ep = endpoint_dns_metadata_epoch();
+                if (ep == 0 || ep != program->published_dns_epoch.load(std::memory_order_acquire))
                     program->refresh_dns_ctx();
                 snapshot.dns_context = program->published_dns_ctx.load(std::memory_order_acquire);
             }

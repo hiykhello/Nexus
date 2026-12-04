@@ -65,18 +65,59 @@ namespace cli {
             return frame;
         }
 
-        auto unwrap_socks5_udp_packet(std::span<std::uint8_t const> frame) -> std::optional<std::span<std::uint8_t const>> {
+        struct Socks5UdpPacket {
+            std::uint8_t atyp = 0;
+            std::array<std::uint8_t, 16> addr{};
+            std::string domain;
+            std::uint16_t port = 0;
+            std::span<std::uint8_t const> payload;
+        };
+
+        auto unwrap_socks5_udp_packet(std::span<std::uint8_t const> frame) -> std::optional<Socks5UdpPacket> {
             if (frame.size() < 4u || frame[0] != 0x00 || frame[1] != 0x00 || frame[2] != 0x00) return std::nullopt;
+            Socks5UdpPacket out{};
+            out.atyp = frame[3];
             std::size_t off = 4u;
-            if (frame[3] == 0x01) off += 4u;
-            else if (frame[3] == 0x04) off += 16u;
-            else if (frame[3] == 0x03) {
+            if (out.atyp == 0x01) {
+                if (off + 4u > frame.size()) return std::nullopt;
+                std::copy_n(frame.begin() + static_cast<std::ptrdiff_t>(off), 4, out.addr.begin());
+                off += 4u;
+            } else if (out.atyp == 0x04) {
+                if (off + 16u > frame.size()) return std::nullopt;
+                std::copy_n(frame.begin() + static_cast<std::ptrdiff_t>(off), 16, out.addr.begin());
+                off += 16u;
+            } else if (out.atyp == 0x03) {
                 if (off >= frame.size()) return std::nullopt;
-                off += 1u + frame[off];
+                std::size_t const dlen = frame[off++];
+                if (off + dlen > frame.size()) return std::nullopt;
+                out.domain.assign(reinterpret_cast<char const*>(frame.data() + off), dlen);
+                off += dlen;
             } else return std::nullopt;
+            if (off + 2u > frame.size()) return std::nullopt;
+            out.port = static_cast<std::uint16_t>((frame[off] << 8u) | frame[off + 1u]);
             off += 2u;
-            if (off > frame.size()) return std::nullopt;
-            return frame.subspan(off);
+            out.payload = frame.subspan(off);
+            return out;
+        }
+
+        auto matches_socks5_source(Socks5UdpPacket const& pkt, std::optional<platform::IpAddress> const& target_ip,
+                                   std::string_view target_host_l, std::uint16_t target_port) -> bool {
+            if (pkt.port != target_port) return false;
+            if (target_ip) {
+                std::uint8_t const exp_atyp = target_ip->size == 4 ? 0x01u : 0x04u;
+                return pkt.atyp == exp_atyp &&
+                    std::ranges::equal(std::span(pkt.addr).first(target_ip->size), target_ip->view());
+            }
+            if (pkt.atyp == 0x03u) {
+                auto src_l = lower_ascii(pkt.domain);
+                if (!src_l.empty() && src_l.back() == '.') src_l.pop_back();
+                return src_l == target_host_l;
+            }
+            if (pkt.atyp == 0x01u || pkt.atyp == 0x04u) {
+                std::size_t const w = pkt.atyp == 0x01u ? 4u : 16u;
+                return std::ranges::any_of(std::span(pkt.addr).first(w), [](std::uint8_t b) { return b != 0u; });
+            }
+            return false;
         }
 
         auto build_probe_request(std::string_view kind, std::vector<std::uint8_t>& req) -> std::expected<void, std::string> {
@@ -193,7 +234,8 @@ namespace cli {
             }
             if (kind == "dns") {
                 if (rx.size() < 12u || rx[0] != req[0] || rx[1] != req[1]) return std::nullopt;
-                if ((rx[2] & 0x80u) == 0u || (rx[2] & 0x02u) != 0u || (rx[3] & 0x0fu) != 0u) return std::nullopt;
+                if ((rx[2] & 0x80u) == 0u || (rx[2] & 0x78u) != 0u || (rx[2] & 0x02u) != 0u || (rx[3] & 0x0fu) != 0u)
+                    return std::nullopt;
                 std::uint16_t const qdcount = static_cast<std::uint16_t>((rx[4] << 8) | rx[5]);
                 std::uint16_t const ancount = static_cast<std::uint16_t>((rx[6] << 8) | rx[7]);
                 if (qdcount != 1u || ancount == 0u) return std::nullopt;
@@ -204,13 +246,40 @@ namespace cli {
                 if (rx[off] != 0x00 || rx[off + 1] != 0x01 || rx[off + 2] != 0x00 || rx[off + 3] != 0x01)
                     return std::nullopt;
                 off += 4u;
+                std::vector<std::pair<std::string, std::string>> cnames;
+                std::vector<std::string> a_owners;
                 for (std::uint16_t i = 0; i < ancount; ++i) {
-                    if (!read_dns_name(rx, off) || off + 10u > rx.size()) return std::nullopt;
-                    std::uint16_t const rdlen = static_cast<std::uint16_t>((rx[off + 8u] << 8) | rx[off + 9u]);
+                    std::string owner;
+                    if (!read_dns_name(rx, off, &owner) || off + 10u > rx.size()) return std::nullopt;
+                    std::uint16_t const rtype = static_cast<std::uint16_t>((rx[off] << 8u) | rx[off + 1u]);
+                    std::uint16_t const rclass = static_cast<std::uint16_t>((rx[off + 2u] << 8u) | rx[off + 3u]);
+                    std::uint16_t const rdlen = static_cast<std::uint16_t>((rx[off + 8u] << 8u) | rx[off + 9u]);
                     off += 10u;
                     if (off + rdlen > rx.size()) return std::nullopt;
-                    off += rdlen;
+                    std::size_t const rdata_end = off + rdlen;
+                    if (rclass == 1u && rtype == 1u && rdlen == 4u) {
+                        a_owners.push_back(std::move(owner));
+                    } else if (rclass == 1u && rtype == 5u) {
+                        std::size_t cname_off = off;
+                        std::string target_name;
+                        if (!read_dns_name(rx.first(rdata_end), cname_off, &target_name) || cname_off != rdata_end)
+                            return std::nullopt;
+                        cnames.emplace_back(std::move(owner), std::move(target_name));
+                    }
+                    off = rdata_end;
                 }
+                std::string cur = "example.com";
+                std::vector<std::string> seen{cur};
+                bool resolved_a = false;
+                for (unsigned hop = 0; hop <= 8u; ++hop) {
+                    if (std::ranges::contains(a_owners, cur)) { resolved_a = true; break; }
+                    if (hop == 8u) break;
+                    auto it = std::ranges::find_if(cnames, [&](auto const& p) { return p.first == cur; });
+                    if (it == cnames.end() || std::ranges::contains(seen, it->second)) break;
+                    cur = it->second;
+                    seen.push_back(cur);
+                }
+                if (!resolved_a) return std::nullopt;
                 return std::format("rc=0 answers={}", ancount);
             }
             if (kind == "stun") {
@@ -305,6 +374,9 @@ namespace cli {
         auto udp = platform::open_udp_probe_socket(send_peer.family, true);
         if (!udp) { res.error = "UDP socket creation failed"; return res; }
 
+        auto target_ip = platform::parse_ip_address(target_hp->host);
+        auto target_host_l = lower_ascii(target_hp->host);
+        if (!target_host_l.empty() && target_host_l.back() == '.') target_host_l.pop_back();
         for (std::uint32_t att = 1; att <= attempts; ++att) {
             res.attempts = att;
             std::vector<std::uint8_t> req, wire;
@@ -329,7 +401,11 @@ namespace cli {
                                         std::span(send_peer.address).first(send_peer.family == 6 ? 16 : 4)))
                     continue;
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
-                if (res.via_socks5) { auto inner = unwrap_socks5_udp_packet(span); if (!inner) continue; span = *inner; }
+                if (res.via_socks5) {
+                    auto inner = unwrap_socks5_udp_packet(span);
+                    if (!inner || !matches_socks5_source(*inner, target_ip, target_host_l, target_hp->port)) continue;
+                    span = inner->payload;
+                }
                 if (auto detail = verify_probe_response(res.kind, req, span)) {
                     auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
                     res.ok = true; res.rtt_ms = static_cast<std::uint64_t>(rtt < 0 ? 0 : rtt);

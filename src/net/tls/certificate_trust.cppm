@@ -103,6 +103,7 @@ namespace tls::detail {
     [[nodiscard]] auto os_delegated_anchor_view() noexcept -> std::span<std::uint8_t const>;
     [[nodiscard]] auto is_os_delegated_anchor(std::span<std::uint8_t const> anchor) noexcept -> bool;
     [[nodiscard]] auto make_os_delegated_trust_anchors() -> SharedTrustAnchors;
+    [[nodiscard]] auto os_delegated_trust_fingerprint() -> std::optional<std::array<std::uint8_t, 32>>;
     [[nodiscard]] auto verify_server_certificate_chain_os(
         std::span<std::span<std::uint8_t const> const> chain,
         PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t now)

@@ -2,6 +2,8 @@
 export module cli.tailscale_registry;
 import std;
 import functional;
+import packet.tun_network_plan;
+import platform.ip_address;
 import tailscale.cert_client;
 import tailscale.dns_transport;
 import tailscale.map_session;
@@ -69,6 +71,12 @@ export namespace cli::tailscale_endpoint {
         std::vector<std::string> last_dns_servers_;
         std::vector<std::string> last_dns_search_;
 
+        mutable std::mutex tun_meta_mu_;
+        bool tun_ready_ = false;
+        std::string tun_device_name_;
+        std::vector<packet::TunCidr> tun_routes_;
+        std::vector<packet::TunCidr> tun_excludes_;
+
         mutable std::mutex dns01_mu_;
         std::deque<PendingSetDns> dns01_queue_;
         std::shared_ptr<WakeBridge> wake_bridge_;
@@ -102,7 +110,14 @@ export namespace cli::tailscale_endpoint {
         auto expect_startup() noexcept -> void;
         auto mark_startup_ready() noexcept -> void;
         auto mark_startup_failed(std::string reason) noexcept -> void;
+        [[nodiscard]] auto startup_ready() const noexcept -> bool;
         [[nodiscard]] auto wait_startup_ready(std::chrono::milliseconds timeout) -> std::expected<void, std::string>;
+
+        auto set_system_tun_state(bool ready, std::string device_name, std::vector<packet::TunCidr> routes,
+                                  std::vector<packet::TunCidr> excludes) -> void;
+        [[nodiscard]] auto is_system_tun_ready() const noexcept -> bool;
+        [[nodiscard]] auto system_tun_device() const -> std::string;
+        [[nodiscard]] auto system_tun_routes_ip(platform::IpAddress const& ip) const noexcept -> bool;
 
         auto sync_state(tailscale::map_session::State const& state) -> void;
         auto revoke_state() noexcept -> void;

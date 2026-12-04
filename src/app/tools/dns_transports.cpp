@@ -18,6 +18,17 @@ namespace cli {
         auto anchors = tls::load_shared_system_trust_bundle();
         if (!anchors) return std::unexpected("cannot read DNS cache system trust identity");
         if ((*anchors)->views.empty()) return std::unexpected("empty DNS cache system trust identity");
+        if ((*anchors)->views.size() == 1 && tls::detail::is_os_delegated_anchor((*anchors)->views[0])) {
+            auto fp = tls::detail::os_delegated_trust_fingerprint();
+            if (!fp) return std::string{};
+            ::state::Bytes tagged;
+            constexpr std::string_view prefix = "nx-os-trust-v1:";
+            tagged.reserve(prefix.size() + fp->size());
+            tagged.append_range(std::as_bytes(std::span(prefix)));
+            tagged.append_range(std::as_bytes(std::span(*fp)));
+            auto hash = ::state::fingerprint(tagged);
+            return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());
+        }
         ::state::Bytes combined;
         std::size_t total = 0;
         for (auto const& v : (*anchors)->views) total += 4 + v.size();

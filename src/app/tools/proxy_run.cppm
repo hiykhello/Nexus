@@ -336,7 +336,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         bool const secrets_changed = (*next_sec != outbound_secrets_id);
         if (reload_config && !system_endpoints_reload_compatible(*reload_config, requested))
             return std::unexpected("system endpoint change requires restart");
-        if (secrets_changed) {
+        if (secrets_changed || !masque_secrets_id.empty()) {
             auto next_msec = cli::system_endpoint_secrets_fingerprint(requested);
             if (!next_msec) return std::unexpected(std::move(next_msec.error()));
             if (*next_msec != masque_secrets_id) return std::unexpected("system endpoint credential change requires restart");

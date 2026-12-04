@@ -181,6 +181,13 @@ namespace tls {
             return {};
         };
         if (os_delegated) {
+            int const san_ok = (kind == PeerNameKind::dns)
+                ? X509_check_host(certs[0].get(), reinterpret_cast<char const*>(name.data()), name.size(),
+                                  X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, nullptr)
+                : X509_check_ip(certs[0].get(), name.data(), name.size(), 0);
+            if (san_ok != 1)
+                return std::unexpected(san_ok < 0 ? CertificateTrustError::crypto_error
+                                                  : CertificateTrustError::verification_failed);
             auto os_res = detail::verify_server_certificate_chain_os(chain, kind, name, now);
             if (!os_res) return std::unexpected(os_res.error());
             if (pins.empty()) return {};
