@@ -469,7 +469,9 @@ namespace relay {
     namespace endpoints {
         auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
             -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
-            if ((cfg.peers.size() > 1 || cfg.l3.on_demand) && (cfg.detour || cfg.detour_index))
+            bool const has_tunnel_detour = (cfg.detour_index && *cfg.detour_index >= 2) ||
+                (!cfg.detour_index && cfg.detour && *cfg.detour != "direct");
+            if ((cfg.peers.size() > 1 || cfg.l3.on_demand) && has_tunnel_detour)
                 return std::unexpected("WireGuard detoured system TUN supports only a single non-on-demand peer");
             auto built = build_wg_profile(cfg);
             if (!built) return std::unexpected(built.error());

@@ -44,6 +44,7 @@ export namespace tailscale::wireguard_routes {
         std::optional<std::int64_t> exit_node_peer_id;
         std::vector<cm::Prefix> advertised_routes;
         std::vector<net::UdpEndpoint> bypass_endpoints;
+        std::vector<net::UdpEndpoint> optional_bypass_endpoints;
         std::vector<cm::Prefix> lan_bypass_routes;
     };
 
@@ -164,6 +165,11 @@ export namespace tailscale::wireguard_routes {
                 if (auto s = detail::format_cidr({ep.family, ep.address, static_cast<std::uint8_t>(w * 8u)}); !s.empty())
                     cfg.exclude_routes.push_back(std::move(s));
         }
+        for (auto const& ep : plan.optional_bypass_endpoints) {
+            if (auto w = detail::ip_bytes(ep.family); w != 0)
+                if (auto s = detail::format_cidr({ep.family, ep.address, static_cast<std::uint8_t>(w * 8u)}); !s.empty())
+                    cfg.optional_exclude_routes.push_back(std::move(s));
+        }
         for (auto const& lb : plan.lan_bypass_routes)
             if (auto s = detail::format_prefix(lb); !s.empty()) cfg.lan_bypass_routes.push_back(std::move(s));
         return cfg;
@@ -199,23 +205,25 @@ export namespace tailscale::wireguard_routes {
             result.advertised_routes.push_back(adv);
         }
         std::vector<net::UdpEndpoint> outer(protected_endpoints.begin(), protected_endpoints.end());
+        result.bypass_endpoints = outer;
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
             for (auto const& address : remote.endpoints) {
                 auto candidate = net::UdpEndpoint{address.family, address.address, address.port};
                 outer.push_back(candidate);
+                result.optional_bypass_endpoints.push_back(candidate);
                 if (std::ranges::any_of(result.network.addresses, [&](auto const& entry) { return detail::covers(entry, candidate); }))
                     return std::unexpected(Error::conflict);
             }
         }
-        result.bypass_endpoints = outer;
         bool wants_exit = policy.exit_node.has_value() || !policy.exit_node_name.empty() || policy.exit_node_ip.has_value();
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
             std::optional<net::UdpEndpoint> direct;
             if (discovery) direct = (*discovery)(remote.key);
             else if (!remote.endpoints.empty()) {
-                auto const& endpoint = remote.endpoints.front();
+                auto ep_it = std::ranges::find_if(remote.endpoints, [](auto const& ep) { return ep.family == 4; });
+                auto const& endpoint = (ep_it != remote.endpoints.end()) ? *ep_it : remote.endpoints.front();
                 direct = net::UdpEndpoint{endpoint.family, endpoint.address, endpoint.port};
             }
             bool relay = !direct && relay_region && remote.home_derp == relay_region;

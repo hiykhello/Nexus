@@ -8,6 +8,7 @@ module;
 #include <windows.h>
 #include <wincrypt.h>
 #ifdef _MSC_VER
+#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "crypt32.lib")
 #endif
 
@@ -244,23 +245,19 @@ namespace tls {
 
         auto os_delegated_trust_fingerprint() -> std::optional<std::array<std::uint8_t, 32>> {
             struct Entry {
-                std::uint8_t tag = 0;
-                std::array<std::uint8_t, 32> der_sha{};
-                std::array<std::uint8_t, 32> prop_sha{};
+                std::uint8_t tag = 0; std::array<std::uint8_t, 32> der_sha{}, prop_sha{};
                 auto operator<=>(Entry const&) const = default;
             };
             auto feed_u32 = [](crypto::DigestContext& d, std::uint32_t v) -> bool {
-                std::array<std::uint8_t, 4> b{
-                    static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8),
+                std::array<std::uint8_t, 4> b{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8),
                     static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 24)};
-                return d.update(b);
+                return d.update(b).has_value();
             };
             auto feed_prop = [&](crypto::DigestContext& d, PCCERT_CONTEXT cert, DWORD prop_id) -> bool {
                 DWORD cb = 0;
                 if (!::CertGetCertificateContextProperty(cert, prop_id, nullptr, &cb)) {
                     if (::GetLastError() != CRYPT_E_NOT_FOUND) return false;
-                    std::uint8_t absent = 0u;
-                    return d.update(std::span(&absent, 1));
+                    std::uint8_t absent = 0u; return d.update(std::span(&absent, 1)).has_value();
                 }
                 if (cb > 1048576u) return false;
                 std::uint8_t present = 1u;
@@ -268,37 +265,27 @@ namespace tls {
                 if (cb == 0) return true;
                 std::vector<std::uint8_t> buf(cb);
                 if (!::CertGetCertificateContextProperty(cert, prop_id, buf.data(), &cb)) return false;
-                return d.update(std::span(buf).first(cb));
+                return d.update(std::span(buf).first(cb)).has_value();
             };
             auto cert_prop_digest = [&](PCCERT_CONTEXT cert) -> std::optional<std::array<std::uint8_t, 32>> {
-                auto ctx = crypto::DigestContext::create(crypto::Hash::sha256);
-                if (!ctx) return std::nullopt;
+                auto ctx = crypto::DigestContext::create(crypto::Hash::sha256); if (!ctx) return std::nullopt;
                 DWORD cb = 0;
                 if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, nullptr, &cb)) {
                     if (::GetLastError() != CRYPT_E_NOT_FOUND) return std::nullopt;
-                    std::uint8_t mode = 0u;
-                    if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                    std::uint8_t mode = 0u; if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
                 } else if (cb == 0) {
-                    std::uint8_t mode = 2u;
-                    if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
+                    std::uint8_t mode = 2u; if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
                 } else {
-                    std::vector<std::uint8_t> buf(cb);
-                    auto* usage = reinterpret_cast<PCERT_ENHKEY_USAGE>(buf.data());
-                    if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, usage, &cb))
-                        return std::nullopt;
-                    std::uint8_t mode = 4u;
-                    std::vector<std::string_view> oids;
-                    oids.reserve(usage->cUsageIdentifier);
-                    for (DWORD i = 0; i < usage->cUsageIdentifier; ++i)
-                        oids.emplace_back(usage->rgpszUsageIdentifier[i] ? usage->rgpszUsageIdentifier[i] : "");
+                    std::vector<std::uint8_t> buf(cb); auto* usage = reinterpret_cast<PCERT_ENHKEY_USAGE>(buf.data());
+                    if (!::CertGetEnhancedKeyUsage(cert, CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, usage, &cb)) return std::nullopt;
+                    std::uint8_t mode = 4u; std::vector<std::string_view> oids; oids.reserve(usage->cUsageIdentifier);
+                    for (DWORD i = 0; i < usage->cUsageIdentifier; ++i) oids.emplace_back(usage->rgpszUsageIdentifier[i] ? usage->rgpszUsageIdentifier[i] : "");
                     std::sort(oids.begin(), oids.end());
                     if (!ctx->update(std::span(&mode, 1))) return std::nullopt;
-                    for (auto oid : oids) {
+                    for (auto oid : oids)
                         if (!feed_u32(*ctx, static_cast<std::uint32_t>(oid.size())) ||
-                            (!oid.empty() && !ctx->update(std::span<std::uint8_t const>(
-                                reinterpret_cast<std::uint8_t const*>(oid.data()), oid.size()))))
+                            (!oid.empty() && !ctx->update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(oid.data()), oid.size()))))
                             return std::nullopt;
-                    }
                 }
                 constexpr std::array<DWORD, 5> kTrustProps{
                     CERT_DISALLOWED_FILETIME_PROP_ID,
@@ -324,13 +311,9 @@ namespace tls {
 #endif
                 };
                 for (DWORD pid : kTrustProps) if (!feed_prop(*ctx, cert, pid)) return std::nullopt;
-                auto d = ctx->snapshot();
-                if (!d || d->size() != 32) return std::nullopt;
-                std::array<std::uint8_t, 32> out{};
-                std::ranges::copy(*d, out.begin());
-                return out;
+                auto d = ctx->snapshot(); if (!d || d->size() != 32) return std::nullopt;
+                std::array<std::uint8_t, 32> out{}; std::ranges::copy(*d, out.begin()); return out;
             };
-
             auto hash_der = [](void const* ptr, DWORD len) -> std::optional<std::array<std::uint8_t, 32>> {
                 if (!ptr || !len || len > 4194304u) return std::nullopt;
                 auto d = crypto::digest(crypto::Hash::sha256, std::span<std::uint8_t const>(static_cast<std::uint8_t const*>(ptr), len));
@@ -343,43 +326,71 @@ namespace tls {
             auto enum_done_ok = []() noexcept -> bool { DWORD err = ::GetLastError(); return err == CRYPT_E_NOT_FOUND || err == ERROR_NO_MORE_ITEMS; };
             for (std::size_t si = 0; si < stores.size(); ++si) {
                 StoreGuard store{::CertOpenSystemStoreW(0, stores[si].second)};
-                if (!store.s) {
-                    if (si == 0 || ::GetLastError() != ERROR_FILE_NOT_FOUND) return std::nullopt;
-                    continue;
-                }
+                if (!store.s) { if (si == 0 || ::GetLastError() != ERROR_FILE_NOT_FOUND) return std::nullopt; continue; }
                 store_present[si] = 1u;
                 for (CtxGuard ctx;;) {
                     ctx.reset(::CertEnumCertificatesInStore(store.s, ctx.release()));
                     if (!ctx.c) { if (!enum_done_ok()) return std::nullopt; break; }
                     if (ctx.c->cbCertEncoded > 1048576u) return std::nullopt;
-                    auto dh = hash_der(ctx.c->pbCertEncoded, ctx.c->cbCertEncoded);
-                    auto ph = cert_prop_digest(ctx.c);
+                    auto dh = hash_der(ctx.c->pbCertEncoded, ctx.c->cbCertEncoded); auto ph = cert_prop_digest(ctx.c);
                     if (!dh || !ph) return std::nullopt;
                     entries.push_back({stores[si].first, *dh, *ph});
                 }
                 for (CtlGuard ctl;;) {
                     ctl.reset(::CertEnumCTLsInStore(store.s, ctl.release()));
                     if (!ctl.c) { if (!enum_done_ok()) return std::nullopt; break; }
-                    auto ch = hash_der(ctl.c->pbCtlEncoded, ctl.c->cbCtlEncoded);
-                    if (!ch) return std::nullopt;
+                    auto ch = hash_der(ctl.c->pbCtlEncoded, ctl.c->cbCtlEncoded); if (!ch) return std::nullopt;
                     entries.push_back({static_cast<std::uint8_t>(stores[si].first + 32u), *ch, {}});
                 }
                 for (CrlGuard crl;;) {
                     crl.reset(::CertEnumCRLsInStore(store.s, crl.release()));
                     if (!crl.c) { if (!enum_done_ok()) return std::nullopt; break; }
-                    auto lh = hash_der(crl.c->pbCrlEncoded, crl.c->cbCrlEncoded);
-                    if (!lh) return std::nullopt;
+                    auto lh = hash_der(crl.c->pbCrlEncoded, crl.c->cbCrlEncoded); if (!lh) return std::nullopt;
                     entries.push_back({static_cast<std::uint8_t>(0x80u + si), *lh, {}});
                 }
             }
+            struct RegKeyGuard { HKEY k = nullptr; ~RegKeyGuard() { if (k) ::RegCloseKey(k); } };
+            auto feed_reg_key = [&](crypto::DigestContext& out, wchar_t const* subkey) -> bool {
+                RegKeyGuard hk;
+                LSTATUS os = ::RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &hk.k);
+                if (os == ERROR_FILE_NOT_FOUND || os == ERROR_PATH_NOT_FOUND) { std::uint8_t p = 0u; return out.update(std::span(&p, 1)).has_value(); }
+                if (os != ERROR_SUCCESS || !hk.k) return false;
+                DWORD nvals = 0, max_name = 0, max_data = 0;
+                if (::RegQueryInfoKeyW(hk.k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &nvals, &max_name, &max_data, nullptr, nullptr) != ERROR_SUCCESS ||
+                    max_data > 4194304u || max_name > 32768u) return false;
+                struct RegVal { std::wstring name; DWORD type = 0; std::vector<std::uint8_t> data; };
+                std::vector<RegVal> vals; vals.reserve(nvals);
+                for (DWORD i = 0; i < nvals; ++i) {
+                    std::wstring nm(max_name + 16u, L'\0'); std::vector<std::uint8_t> dt(max_data + 16u);
+                    DWORD nl = static_cast<DWORD>(nm.size()), dl = static_cast<DWORD>(dt.size()), tp = 0;
+                    LSTATUS es = ::RegEnumValueW(hk.k, i, nm.data(), &nl, nullptr, &tp, dt.data(), &dl);
+                    if (es == ERROR_NO_MORE_ITEMS) break;
+                    if (es != ERROR_SUCCESS || dl > 4194304u) return false;
+                    nm.resize(nl); dt.resize(dl);
+                    vals.push_back({std::move(nm), tp, std::move(dt)});
+                }
+                std::sort(vals.begin(), vals.end(), [](RegVal const& a, RegVal const& b) { return a.name < b.name; });
+                std::uint8_t p = 1u;
+                if (!out.update(std::span(&p, 1)) || !feed_u32(out, static_cast<std::uint32_t>(vals.size()))) return false;
+                for (auto const& v : vals) {
+                    auto nb = static_cast<std::uint32_t>(v.name.size() * sizeof(wchar_t));
+                    if (!feed_u32(out, nb) || (nb && !out.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(v.name.data()), nb))) ||
+                        !feed_u32(out, v.type) || !feed_u32(out, static_cast<std::uint32_t>(v.data.size())) ||
+                        (!v.data.empty() && !out.update(v.data)))
+                        return false;
+                }
+                return true;
+            };
             std::sort(entries.begin(), entries.end());
             auto out_ctx = crypto::DigestContext::create(crypto::Hash::sha256);
-            constexpr std::array<std::uint8_t, 12> hdr{'n','x','-','w','i','n','-','t','r','s','t','2'};
+            constexpr std::array<std::uint8_t, 12> hdr{'n','x','-','w','i','n','-','t','r','s','t','3'};
             if (!out_ctx || !out_ctx->update(hdr) || !out_ctx->update(store_present)) return std::nullopt;
             for (auto const& e : entries)
                 if (!out_ctx->update(std::span(&e.tag, 1)) || !out_ctx->update(e.der_sha) || !out_ctx->update(e.prop_sha)) return std::nullopt;
-            auto sum = out_ctx->snapshot();
-            if (!sum || sum->size() != 32) return std::nullopt;
+            if (!feed_reg_key(*out_ctx, L"SOFTWARE\\Microsoft\\SystemCertificates\\AuthRoot\\AutoUpdate") ||
+                !feed_reg_key(*out_ctx, L"SOFTWARE\\Policies\\Microsoft\\SystemCertificates\\AuthRoot"))
+                return std::nullopt;
+            auto sum = out_ctx->snapshot(); if (!sum || sum->size() != 32) return std::nullopt;
             std::array<std::uint8_t, 32> fp{}; std::ranges::copy(*sum, fp.begin()); return fp;
         }
     }

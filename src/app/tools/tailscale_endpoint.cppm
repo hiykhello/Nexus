@@ -57,6 +57,7 @@ export namespace cli::tailscale_endpoint {
     class SystemService {
         class Impl;
         std::unique_ptr<Impl> impl_;
+        bool drained_ = true;
         friend auto make_system_service(Config) -> std::expected<std::unique_ptr<SystemService>, std::string>;
     public:
         explicit SystemService(std::unique_ptr<Impl> impl) noexcept;
@@ -64,6 +65,7 @@ export namespace cli::tailscale_endpoint {
         SystemService(SystemService const&) = delete;
         auto operator=(SystemService const&) -> SystemService& = delete;
         [[nodiscard]] auto healthy() const noexcept -> bool;
+        [[nodiscard]] auto drained() const noexcept -> bool;
         [[nodiscard]] auto device_name() const -> std::string;
         [[nodiscard]] auto failure() const -> std::optional<std::string>;
         auto stop() noexcept -> void;

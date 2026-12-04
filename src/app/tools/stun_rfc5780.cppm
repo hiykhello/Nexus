@@ -232,7 +232,8 @@ export namespace cli::stun {
                     platform::SocketPeer src_peer{};
                     auto const rr = platform::socket_recvfrom_peer_status(fd, rx, &src_peer);
                     if (rr.status == platform::RecvFromResult::Status::error) return {ExchangeOutcome::Status::error, std::nullopt};
-                    if (rr.status == platform::RecvFromResult::Status::would_block || rr.bytes < 20) continue;
+                    if (rr.status == platform::RecvFromResult::Status::would_block ||
+                        rr.status == platform::RecvFromResult::Status::oversized || rr.bytes < 20) continue;
                     auto src_ep = from_peer(src_peer);
                     if (!src_ep || !src_ep->same_peer(expected_src)) continue;
                     if (auto parsed = parse_binding_response(std::span(rx).first(rr.bytes), tx)) {

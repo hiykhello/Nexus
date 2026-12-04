@@ -55,8 +55,19 @@ fi
 (cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --target aarch64-macos --release --strict nexus-core-apple)
 (cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --target aarch64-ios --release --strict nexus-core-ios)
 
-MACOS_DYLIB="$(find "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" -name 'libnexus-core-apple*.dylib' -path '*aarch64-macos*' 2>/dev/null | head -n 1)"
-IOS_DYLIB="$(find "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" -name 'libnexus-core-ios*.dylib' -path '*aarch64-ios*' 2>/dev/null | head -n 1)"
+find_first_dylib() {
+    local pattern="$1" path_glob="$2"; shift 2
+    local d found
+    for d in "$@"; do
+        [ -d "$d" ] || continue
+        found="$(find "$d" -name "$pattern" -path "$path_glob" -print -quit 2>/dev/null || true)"
+        if [ -n "$found" ]; then echo "$found"; return 0; fi
+    done
+    return 1
+}
+
+MACOS_DYLIB="$(find_first_dylib 'libnexus-core-apple*.dylib' '*aarch64-macos*' "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" || true)"
+IOS_DYLIB="$(find_first_dylib 'libnexus-core-ios*.dylib' '*aarch64-ios*' "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" || true)"
 if [ -z "$MACOS_DYLIB" ] || [ -z "$IOS_DYLIB" ]; then
     echo "error: failed to locate built dynamic libraries for macOS ($MACOS_DYLIB) or iOS ($IOS_DYLIB)" >&2
     exit 1

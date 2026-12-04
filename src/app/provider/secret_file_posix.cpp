@@ -261,46 +261,10 @@ namespace provider {
         };
         std::vector<PendingInstall> pending;
         pending.reserve(items.size());
-        std::unordered_map<std::string, std::string_view> seen_batch;
-
-        auto cleanup_temps = [&](std::size_t from = 0) noexcept {
-            for (std::size_t i = from; i < pending.size(); ++i)
-                (void)::unlinkat(dfd.fd, pending[i].tmp_name.c_str(), 0);
-        };
-
-        for (auto const& item : items) {
-            if (!valid_secret_leaf_name(item.filename)) {
-                cleanup_temps();
-                return std::unexpected("invalid secret filename: " + item.display_path);
-            }
-            if (auto it = seen_batch.find(item.filename); it != seen_batch.end()) {
-                if (it->second == item.content) continue;
-                cleanup_temps();
-                return std::unexpected("conflicting duplicate secret filename in batch: " + item.display_path);
-            }
-            seen_batch.emplace(item.filename, item.content);
-
-            if (existing_secret_matches(dfd.fd, item.filename, item.content))
-                continue;
-
-            struct stat target_st{};
-            if (::fstatat(dfd.fd, item.filename.c_str(), &target_st, AT_SYMLINK_NOFOLLOW) == 0) {
-                cleanup_temps();
-                if (!S_ISREG(target_st.st_mode))
-                    return std::unexpected("refusing to replace non-regular secret path: " + item.display_path);
-                return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
-            }
-            auto tmp = write_temp_secret_at(dfd.fd, item.filename, item.content, item.display_path);
-            if (!tmp) {
-                cleanup_temps();
-                return std::unexpected(tmp.error());
-            }
-            pending.push_back({std::move(tmp->name), item.filename, item.content, item.display_path});
-        }
-
-        std::vector<std::uint8_t> temp_live(pending.size(), 1u);
+        std::vector<std::uint8_t> temp_live;
+        temp_live.reserve(items.size());
         std::vector<std::size_t> newly_installed_idx;
-        newly_installed_idx.reserve(pending.size());
+        newly_installed_idx.reserve(items.size());
         struct PublishGuard {
             int dfd;
             std::vector<PendingInstall> const& pending;
@@ -315,6 +279,31 @@ namespace provider {
                     (void)::unlinkat(dfd, pending[idx].final_name.c_str(), 0);
             }
         } publish_guard{dfd.fd, pending, temp_live, newly_installed_idx};
+        std::unordered_map<std::string, std::string_view> seen_batch;
+
+        for (auto const& item : items) {
+            if (!valid_secret_leaf_name(item.filename))
+                return std::unexpected("invalid secret filename: " + item.display_path);
+            if (auto it = seen_batch.find(item.filename); it != seen_batch.end()) {
+                if (it->second == item.content) continue;
+                return std::unexpected("conflicting duplicate secret filename in batch: " + item.display_path);
+            }
+            seen_batch.emplace(item.filename, item.content);
+
+            if (existing_secret_matches(dfd.fd, item.filename, item.content))
+                continue;
+
+            struct stat target_st{};
+            if (::fstatat(dfd.fd, item.filename.c_str(), &target_st, AT_SYMLINK_NOFOLLOW) == 0) {
+                if (!S_ISREG(target_st.st_mode))
+                    return std::unexpected("refusing to replace non-regular secret path: " + item.display_path);
+                return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
+            }
+            auto tmp = write_temp_secret_at(dfd.fd, item.filename, item.content, item.display_path);
+            if (!tmp) return std::unexpected(tmp.error());
+            pending.push_back({std::move(tmp->name), item.filename, item.content, item.display_path});
+            temp_live.push_back(1u);
+        }
 
         for (std::size_t i = 0; i < pending.size(); ++i) {
             auto const& p = pending[i];

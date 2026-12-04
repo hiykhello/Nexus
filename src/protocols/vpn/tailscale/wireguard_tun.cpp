@@ -97,7 +97,6 @@ namespace tailscale::wireguard_tun {
         void* relay_wake_ctx_ = nullptr;
 
         auto receive_auxiliary(net::UdpEndpoint source, Bytes bytes, Clock::time_point now) -> bool { return paths_.receive(source, bytes, now, [this](auto target, auto wire) { return port_->send_auxiliary(target, wire); }); }
-        }
         auto outer_peer_allowed(wireguard::routing::PeerHandle peer, net::UdpEndpoint const& source) const noexcept -> bool {
             auto found = std::ranges::find(peers_, peer, &ActivePeer::handle);
             return found != peers_.end() && (!found->config.managed_path || paths_.verified(found->config.settings.peer_public) == source);
@@ -212,7 +211,7 @@ namespace tailscale::wireguard_tun {
                 desired_tun_cfg_ = std::move(next_cfg);
                 return true;
             }
-            tun_ready_ = false; pending_tun_tx_.clear(); pending_tun_rx_.clear();
+            tun_ready_ = false; ++applied_tun_version_; pending_tun_tx_.clear(); pending_tun_rx_.clear();
             desired_tun_cfg_ = next_cfg;
             desired_network_ = network;
             return netlink_.request_apply(std::move(next_cfg));
@@ -237,14 +236,11 @@ namespace tailscale::wireguard_tun {
             if (!tun_ready_) return true;
             auto is_again = [](std::error_code ec) noexcept {
                 return ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again ||
-                       ec == std::errc::no_buffer_space || ec == std::errc::not_enough_memory ||
-                       ec == std::errc::interrupted;
+                       ec == std::errc::no_buffer_space || ec == std::errc::not_enough_memory || ec == std::errc::interrupted;
             };
             if (!pending_tun_tx_.empty()) {
                 auto s = link_.send(pending_tun_tx_);
-                if (!s) {
-                    if (s.error().code == wireguard::PortError::queue_full) return true;
-                }
+                if (!s && s.error().code == wireguard::PortError::queue_full) return true;
                 pending_tun_tx_.clear();
             }
             for (unsigned i = 0; i < 32; ++i) {
@@ -253,17 +249,11 @@ namespace tailscale::wireguard_tun {
                 if (!*rd) break;
                 auto pkt = std::span<std::uint8_t const>(tun_scratch_.data(), **rd);
                 auto s = link_.send(pkt);
-                if (!s && s.error().code == wireguard::PortError::queue_full) {
-                    pending_tun_tx_.assign(pkt.begin(), pkt.end());
-                    break;
-                }
+                if (!s && s.error().code == wireguard::PortError::queue_full) { pending_tun_tx_.assign(pkt.begin(), pkt.end()); break; }
             }
             if (!pending_tun_rx_.empty()) {
                 auto wr = netlink_.write_packet(pending_tun_rx_);
-                if (!wr) {
-                    if (is_again(wr.error())) return true;
-                    return false;
-                }
+                if (!wr) return is_again(wr.error());
                 pending_tun_rx_.clear();
             }
             for (unsigned i = 0; i < 32; ++i) {
@@ -272,10 +262,7 @@ namespace tailscale::wireguard_tun {
                 auto bytes = link_.packet_bytes(**pkt);
                 auto wr = netlink_.write_packet(bytes);
                 if (!wr) {
-                    if (is_again(wr.error())) {
-                        pending_tun_rx_.assign(bytes.begin(), bytes.end());
-                        break;
-                    }
+                    if (is_again(wr.error())) { pending_tun_rx_.assign(bytes.begin(), bytes.end()); break; }
                     return false;
                 }
             }
@@ -404,7 +391,9 @@ namespace tailscale::wireguard_tun {
             return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
         }
         auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { std::lock_guard lock(mutex_); return applied_tun_cfg_; }
-        auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { std::lock_guard lock(mutex_); return {applied_tun_version_, applied_tun_cfg_}; }
+        auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { std::lock_guard lock(mutex_); return {applied_tun_version_, tun_ready_ ? applied_tun_cfg_ : std::nullopt}; }
+        auto drained() const noexcept -> bool { return netlink_.drained(); }
+        auto shutdown_tun() noexcept -> bool { { std::lock_guard lock(mutex_); revoke_locked(); } netlink_.shutdown_and_join(); return netlink_.drained(); }
         auto set_tun_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { netlink_.set_notify_cb(fn, ctx); }
         auto watch_fds() const noexcept -> std::array<int, 2> { std::lock_guard lock(mutex_); return {port_ ? port_->native_handle() : -1, netlink_.native_fd()}; }
         auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { std::lock_guard lock(mutex_); auto [fd, gen] = netlink_.native_fd_with_gen(); return {{port_ ? port_->native_handle() : -1, fd}, gen}; }
@@ -475,6 +464,8 @@ namespace tailscale::wireguard_tun {
     auto Device::open() -> bool { return impl_->open(); }
     auto Device::local_endpoint() const -> std::optional<net::UdpEndpoint> { return impl_->local_endpoint(); }
     auto Device::healthy() const noexcept -> bool { return impl_->healthy(); }
+    auto Device::drained() const noexcept -> bool { return impl_->drained(); }
+    auto Device::shutdown_tun() noexcept -> bool { return impl_->shutdown_tun(); }
     auto Device::install(map_session::State const& state) -> bool { return impl_->install(state); }
     auto Device::revoke() noexcept -> void { impl_->revoke(); }
     auto Device::poll() -> bool { return impl_->poll(); }

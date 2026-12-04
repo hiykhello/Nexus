@@ -69,7 +69,7 @@ namespace relay {
             }
             struct Host : std::enable_shared_from_this<Host> {
                 io::io_context& context; OpenConnectProfile const& profile; platform::TcpSocketOptions options; TunnelFactory const* via;
-                net::UdpEndpoint connected_peer{}; std::vector<net::UdpEndpoint> connected_peers;
+                net::UdpEndpoint connected_peer{}; std::vector<net::UdpEndpoint> connected_peers, resolved_peers;
                 std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
                 DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux; endpoints::RawL3Callbacks raw_l3;
                 std::uint16_t dpd_s = 30, keepalive_s = 20; std::deque<std::vector<std::uint8_t>> tx_queue;
@@ -293,7 +293,7 @@ namespace relay {
                     } fin{*this};
 
                     std::string cookie = profile.initial_cookie, cstp_req, dtls_secret_hex;
-                    connected_peers.clear();
+                    connected_peers.clear(); resolved_peers.clear();
                     std::array<std::uint8_t, 48> dtls_secret{};
                     StrWipe w1{cookie}, w2{cstp_req}, w3{dtls_secret_hex};
                     struct SecWipe {
@@ -334,6 +334,8 @@ namespace relay {
                     }
 
                     if (!co_await open_tls(s, conn_session, conn, tls_stream, deadline)) co_return false;
+                    resolved_peers = connected_peers;
+                    if (connected_peer.port != 0 && !std::ranges::contains(resolved_peers, connected_peer)) resolved_peers.push_back(connected_peer);
                     bool const try_dtls = profile.cfg.dtls && !via;
                     if (try_dtls) {
                         if (!platform::secure_random(std::as_writable_bytes(std::span{dtls_secret}))) co_return false;

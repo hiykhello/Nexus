@@ -131,25 +131,27 @@ namespace relay {
         TunnelFactory factory{
             [profile](Session& session,io::io_context& context,bool relay,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
                 std::lock_guard lock(profile->mutex);
-                auto& slot = profile->hosts[&context];
-                if (!slot || !slot->usable()) {
+                std::shared_ptr<MeshHost> host;
+                if (auto found = profile->hosts.find(&context); found != profile->hosts.end()) host = found->second;
+                if (!host || !host->usable()) {
                     auto candidate = std::make_shared<MeshHost>(profile->link, context, profile->mtu);
                     if (!candidate->usable())
                         return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, std::move(candidate), 10000, relay);
-                    slot = std::move(candidate);
+                    profile->hosts.insert_or_assign(&context, candidate);
+                    host = std::move(candidate);
                 }
-                return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, slot, 10000, relay);
+                return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, std::move(host), 10000, relay);
             },
             10000
         };
         factory.stop_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);
-            if(auto found=profile->hosts.find(&context);found!=profile->hosts.end())found->second->stop();
+            if(auto found=profile->hosts.find(&context);found!=profile->hosts.end()&&found->second)found->second->stop();
         };
         factory.quiesced_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);
             auto found=profile->hosts.find(&context);
-            return found==profile->hosts.end() || !found->second->active;
+            return found==profile->hosts.end() || !found->second || !found->second->active;
         };
         factory.finish_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);

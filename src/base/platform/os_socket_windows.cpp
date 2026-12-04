@@ -229,6 +229,7 @@ namespace platform {
                 int const err = ::WSAGetLastError();
                 if (err == WSAEINTR) continue;
                 if (err == WSAEWOULDBLOCK) return {RecvFromResult::Status::would_block, 0};
+                if (err == WSAEMSGSIZE) return {RecvFromResult::Status::oversized, 0};
                 return {RecvFromResult::Status::error, 0};
             }
             if (src) {

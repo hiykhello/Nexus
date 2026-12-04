@@ -350,7 +350,7 @@ namespace cli {
         }
         if (auto ok = validate_reload(cfg, true); !ok) return std::unexpected(std::move(ok.error()));
         staged.impl->entries.reserve(next.size());
-        std::vector<std::size_t> colliding_next;
+        std::vector<std::size_t> colliding_next, colliding_old;
         auto contains_ptr = [](auto const& vec, EndpointEntry const* p) {
             return std::ranges::any_of(vec, [p](auto const& x) { return x.get() == p; });
         };
@@ -372,7 +372,7 @@ namespace cli {
                 for (std::size_t j = 0; j < impl_->entries.size(); ++j) {
                     if (impl_->entries[j] && same_bind_tuple(next[i].second, impl_->entries[j]->cfg)) {
                         collides = true;
-                        if (!std::ranges::contains(staged.impl->paused_indices, j)) staged.impl->paused_indices.push_back(j);
+                        if (!std::ranges::contains(colliding_old, j)) colliding_old.push_back(j);
                     }
                 }
             }
@@ -384,13 +384,14 @@ namespace cli {
             if (auto port = start_entry(*staged.impl->entries[i], true); !port) return std::unexpected(std::move(port.error()));
         }
         if (!colliding_next.empty()) {
-            for (auto j : staged.impl->paused_indices) if (impl_->entries[j]) {
+            for (auto j : colliding_old) if (impl_->entries[j]) {
                 impl_->entries[j]->stop();
                 if (!impl_->entries[j]->is_drained()) {
                     impl_->cleanup_failed.store(true, std::memory_order_release);
                     rollback_reload(std::move(staged));
                     return std::unexpected("failed to cleanly tear down previous OpenVPN server TUN");
                 }
+                staged.impl->paused_indices.push_back(j);
             }
             for (auto i : colliding_next) {
                 if (auto port = start_entry(*staged.impl->entries[i], true); !port) {
@@ -404,10 +405,8 @@ namespace cli {
     auto OpenVpnServerRuntime::commit_reload(StagedReload&& staged) noexcept -> void {
         if (!impl_ || !staged.impl || staged.impl->unchanged || staged.impl->committed) return;
         for (auto& e : staged.impl->entries) if (e && e->host) e->host->set_admitting(true);
-        auto prev = std::move(impl_->entries);
-        impl_->entries = std::move(staged.impl->entries);
-        impl_->started = !impl_->entries.empty();
-        staged.impl->committed = true;
+        auto prev = std::move(impl_->entries); impl_->entries = std::move(staged.impl->entries);
+        impl_->started = !impl_->entries.empty(); staged.impl->committed = true;
         for (auto& e : prev) if (e && std::ranges::none_of(impl_->entries, [&](auto const& x) { return x.get() == e.get(); })) {
             e->stop();
             if (!e->is_drained()) impl_->cleanup_failed.store(true, std::memory_order_release);
@@ -419,15 +418,15 @@ namespace cli {
         for (auto& e : staged.impl->entries) if (e && std::ranges::none_of(impl_->entries, [&](auto const& x) { return x.get() == e.get(); })) e->stop();
         staged.impl->entries.clear();
         for (auto j : staged.impl->paused_indices) if (j < impl_->entries.size() && impl_->entries[j]) { try { (void)start_entry(*impl_->entries[j], false); } catch (...) {} }
-        staged.impl->paused_indices.clear();
-        staged.impl->committed = true;
+        staged.impl->paused_indices.clear(); staged.impl->committed = true;
     }
 
-    auto OpenVpnServerRuntime::reload(config::Config const& cfg, logging::Runtime const* logs,
-                                      bool force_restart) -> std::expected<void, std::string> {
+    auto OpenVpnServerRuntime::reload(config::Config const& cfg, logging::Runtime const* logs, bool force_restart) -> std::expected<void, std::string> {
         auto staged = prepare_reload(cfg, logs, force_restart);
         if (!staged) return std::unexpected(std::move(staged.error()));
         commit_reload(std::move(*staged));
+        if (impl_ && impl_->cleanup_failed.load(std::memory_order_acquire))
+            return std::unexpected("failed to cleanly tear down superseded OpenVPN server TUN");
         return {};
     }
 

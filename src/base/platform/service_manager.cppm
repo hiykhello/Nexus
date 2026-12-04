@@ -29,43 +29,67 @@ export namespace platform {
     [[nodiscard]] inline auto launchd_service_label(std::string_view name) -> std::string {
         if (name.empty() || name == "nexus" || name == default_launchd_label)
             return std::string(default_launchd_label);
-        if (name == apple_launchd_label || name.starts_with("org.nexus.core.daemon.") ||
-            name.starts_with("org.nexus.apple.daemon."))
-            return std::string(name);
+        if (name.starts_with("org.nexus.core.daemon.")) return std::string(name);
         return std::format("{}.{}", default_launchd_label, name);
     }
 
+    [[nodiscard]] inline auto launchd_plist_section(std::string_view plist_xml, std::string_view key,
+        std::string_view open_tag, std::string_view close_tag) noexcept -> std::string_view {
+        std::size_t pos = 0;
+        std::string needle = std::format("<key>{}</key>", key);
+        while ((pos = plist_xml.find(needle, pos)) != std::string_view::npos) {
+            auto rest = plist_xml.substr(pos + needle.size());
+            auto next_key = rest.find("<key>");
+            auto o = rest.find(open_tag);
+            if (o == std::string_view::npos || (next_key != std::string_view::npos && o > next_key)) { pos += needle.size(); continue; }
+            auto after = rest.substr(o + open_tag.size());
+            auto c = after.find(close_tag);
+            if (c != std::string_view::npos) return after.substr(0, c);
+            return {};
+        }
+        return {};
+    }
+
     [[nodiscard]] inline auto is_gui_helper_launchd_plist(std::string_view plist_xml) noexcept -> bool {
-        return plist_xml.contains("NexusDesktop") || plist_xml.contains("Nexus.app");
+        auto has_gui = [](std::string_view s) noexcept { return s.contains("NexusDesktop") || s.contains("Nexus.app"); };
+        return has_gui(launchd_plist_section(plist_xml, "ProgramArguments", "<array>", "</array>")) ||
+               has_gui(launchd_plist_section(plist_xml, "Program", "<string>", "</string>")) ||
+               has_gui(launchd_plist_section(plist_xml, "WorkingDirectory", "<string>", "</string>"));
+    }
+
+    [[nodiscard]] inline auto is_gui_helper_launchctl_output(std::string_view out) noexcept -> bool {
+        for (std::size_t pos = 0; pos < out.size();) {
+            auto nl = out.find('\n', pos);
+            auto line = (nl == std::string_view::npos) ? out.substr(pos) : out.substr(pos, nl - pos);
+            while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+            if ((line.starts_with("program = ") || line.starts_with("path = ")) &&
+                (line.contains("NexusDesktop") || line.contains("Nexus.app")))
+                return true;
+            if (nl == std::string_view::npos) break;
+            pos = nl + 1;
+        }
+        return false;
     }
 
     [[nodiscard]] inline auto is_standalone_core_legacy_plist(std::string_view plist_xml, std::string_view expected_label) noexcept -> bool {
         if (plist_xml.empty() || expected_label.empty() || is_gui_helper_launchd_plist(plist_xml)) return false;
-        auto pos = plist_xml.find("<key>Label</key>");
-        if (pos == std::string_view::npos) return false;
-        auto rest = plist_xml.substr(pos + std::string_view("<key>Label</key>").size());
-        auto next_key = rest.find("<key>");
-        auto str_open = rest.find("<string>");
-        if (str_open == std::string_view::npos || (next_key != std::string_view::npos && str_open > next_key)) return false;
-        auto after_open = rest.substr(str_open + std::string_view("<string>").size());
-        auto str_close = after_open.find("</string>");
-        return str_close != std::string_view::npos && after_open.substr(0, str_close) == expected_label;
+        return launchd_plist_section(plist_xml, "Label", "<string>", "</string>") == expected_label;
     }
 
     [[nodiscard]] inline auto legacy_launchd_service_labels(std::string_view name) -> std::vector<std::string> {
         auto const canonical = launchd_service_label(name);
         std::vector<std::string> out;
         auto push = [&](std::string lbl) {
-            if (!lbl.empty() && lbl != canonical && !std::ranges::contains(out, lbl))
-                out.push_back(std::move(lbl));
+            if (!lbl.empty() && lbl != canonical && !std::ranges::contains(out, lbl)) out.push_back(std::move(lbl));
         };
-        if (name.empty() || name == "nexus" || name == default_launchd_label) {
+        if (name.empty() || name == "nexus") {
             push(std::string(apple_launchd_label));
-        } else if (name == apple_launchd_label) {
-            push(std::format("{}.{}", apple_launchd_label, name));
+        } else if (name == default_launchd_label) {
+            push(std::format("{}.{}", apple_launchd_label, default_launchd_label));
+            push(std::string(apple_launchd_label));
         } else if (name.starts_with("org.nexus.core.daemon.")) {
-            push(std::format("{}.{}", apple_launchd_label, name.substr(default_launchd_label.size() + 1)));
             push(std::format("{}.{}", apple_launchd_label, name));
+            push(std::format("{}.{}", apple_launchd_label, name.substr(default_launchd_label.size() + 1)));
         } else {
             push(std::format("{}.{}", apple_launchd_label, name));
         }
@@ -97,20 +121,23 @@ export namespace platform {
 
     [[nodiscard]] inline auto resolve_launchd_unit(std::string_view name, bool user_scope,
         std::string_view dir_override = {}) -> LaunchdUnit {
+        auto read_prefix = [](std::string const& p) {
+            std::ifstream in(p, std::ios::binary);
+            if (!in) return std::string{};
+            std::string buf(65536, '\0');
+            in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            buf.resize(static_cast<std::size_t>(in.gcount()));
+            return buf;
+        };
         auto canonical = launchd_service_label(name);
         auto canonical_path = launchd_plist_path(canonical, user_scope, dir_override);
         std::error_code ec;
-        if (std::filesystem::exists(canonical_path, ec))
+        if (std::filesystem::exists(canonical_path, ec) && !is_gui_helper_launchd_plist(read_prefix(canonical_path)))
             return {std::move(canonical), std::move(canonical_path), true};
         for (auto const& legacy : legacy_launchd_service_labels(name)) {
             auto legacy_path = launchd_plist_path(legacy, user_scope, dir_override);
             if (!std::filesystem::exists(legacy_path, ec)) continue;
-            std::ifstream in(legacy_path, std::ios::binary);
-            if (!in) continue;
-            std::string buf(65536, '\0');
-            in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-            buf.resize(static_cast<std::size_t>(in.gcount()));
-            if (is_standalone_core_legacy_plist(buf, legacy))
+            if (is_standalone_core_legacy_plist(read_prefix(legacy_path), legacy))
                 return {legacy, std::move(legacy_path), true};
         }
         return {std::move(canonical), std::move(canonical_path), false};

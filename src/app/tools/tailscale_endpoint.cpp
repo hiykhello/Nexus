@@ -380,11 +380,9 @@ namespace cli::tailscale_endpoint {
             auto fail_err = [&](std::string_view msg) -> std::expected<PreparedEndpoint, std::string> { return std::unexpected(std::string(msg)); };
             out.machine.emplace(std::move(*mach));
             if (out.static_pin && !out.machine->agree(*out.static_pin)) return fail_err("invalid identity or control pin");
-            auto pub_node = node_priv->public_key();
-            if (!pub_node) return fail_err("cannot derive node identity");
+            auto pub_node = node_priv->public_key(); if (!pub_node) return fail_err("cannot derive node identity");
             out.public_node = *pub_node;
-            auto nid = crypto::X25519Private::from_bytes(keys->node.view());
-            if (!nid) return fail_err("invalid DERP node key");
+            auto nid = crypto::X25519Private::from_bytes(keys->node.view()); if (!nid) return fail_err("invalid DERP node key");
             out.node_identity.emplace(std::move(*nid));
             std::vector<net::UdpEndpoint> protected_endpoints{out.config->listen};
             if (out.config->control) protected_endpoints.push_back(*out.config->control);
@@ -429,34 +427,39 @@ namespace cli::tailscale_endpoint {
             return 0;
         }
     }
-    struct SystemService::Impl {
-        PreparedEndpoint prepared;
-        std::shared_ptr<EndpointServices> services;
-        EndpointRegistry::Registration reg;
-        std::atomic_bool ok{true};
-        std::mutex err_mu; std::string err;
-        std::jthread thread;
-        Impl(PreparedEndpoint p, std::shared_ptr<EndpointServices> s, EndpointRegistry::Registration r)
-            : prepared(std::move(p)), services(std::move(s)), reg(std::move(r)),
-              thread([this](std::stop_token stop) {
-                  auto fail_svc = [&](char const* msg) { std::lock_guard lk(err_mu); err = msg; ok.store(false, std::memory_order_release); };
-                  try {
-                      Runtime runtime{*prepared.config, prepared.tls_profile, *prepared.machine, *prepared.public_node,
-                                      prepared.static_pin, prepared.parsed_url, *prepared.device, prepared.auth.value,
-                                      prepared.bound, prepared.relays, *prepared.node_identity, stop, nullptr, services};
-                      runtime.relay_state.selector.set_options({.allow_insecure_for_tests = prepared.config->allow_insecure_derp_for_tests});
-                      if (!runtime.run() && !stop.stop_requested()) fail_svc("Tailscale system TUN control or data plane failed");
-                  } catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
-              }) {}
-        ~Impl() { thread.request_stop(); if (thread.joinable()) thread.join(); if (prepared.device) prepared.device->revoke(); }
-    };
-
+        struct Impl {
+            PreparedEndpoint prepared;
+            std::shared_ptr<EndpointServices> services;
+            EndpointRegistry::Registration reg;
+            std::atomic_bool ok{true};
+            bool drained_flag = true;
+            std::mutex err_mu; std::string err;
+            std::jthread thread;
+            Impl(PreparedEndpoint p, std::shared_ptr<EndpointServices> s, EndpointRegistry::Registration r)
+                : prepared(std::move(p)), services(std::move(s)), reg(std::move(r)),
+                  thread([this](std::stop_token stop) {
+                      auto fail_svc = [&](char const* msg) { std::lock_guard lk(err_mu); err = msg; ok.store(false, std::memory_order_release); };
+                      try {
+                          Runtime runtime{*prepared.config, prepared.tls_profile, *prepared.machine, *prepared.public_node,
+                                          prepared.static_pin, prepared.parsed_url, *prepared.device, prepared.auth.value,
+                                          prepared.bound, prepared.relays, *prepared.node_identity, stop, nullptr, services};
+                          runtime.relay_state.selector.set_options({.allow_insecure_for_tests = prepared.config->allow_insecure_derp_for_tests});
+                          if (!runtime.run() && !stop.stop_requested()) fail_svc("Tailscale system TUN control or data plane failed");
+                      } catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
+                  }) {}
+            ~Impl() { stop_worker(); }
+            auto stop_worker() noexcept -> void {
+                thread.request_stop(); if (thread.joinable()) thread.join();
+                if (prepared.device) drained_flag = prepared.device->shutdown_tun();
+            }
+        };
     SystemService::SystemService(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
     SystemService::~SystemService() { stop(); }
     auto SystemService::healthy() const noexcept -> bool { return impl_ && impl_->ok.load(std::memory_order_acquire) && (!impl_->prepared.device || impl_->prepared.device->healthy()); }
+    auto SystemService::drained() const noexcept -> bool { return drained_ && (!impl_ || !impl_->prepared.device || impl_->prepared.device->drained()); }
     auto SystemService::device_name() const -> std::string { return (impl_ && impl_->prepared.device) ? impl_->prepared.device->device_name() : std::string{}; }
     auto SystemService::failure() const -> std::optional<std::string> { if (!impl_) return std::nullopt; std::lock_guard lk(impl_->err_mu); return impl_->err.empty() ? std::nullopt : std::optional(impl_->err); }
-    auto SystemService::stop() noexcept -> void { impl_.reset(); }
+    auto SystemService::stop() noexcept -> void { if (impl_) { impl_->stop_worker(); drained_ = drained_ && impl_->drained_flag; impl_.reset(); } }
     auto run(Config const& config, bool check, bool) -> int { return run_impl(config, check, {}, nullptr, {}); }
 
     auto make_userspace(Config config) -> relay::MeshLink {

@@ -63,11 +63,29 @@ namespace packet {
 
         struct DarwinBypassEntry { TunCidr dst; GatewayAddr gw; std::size_t refs = 0; bool owned = false; };
         auto darwin_bypass_registry() -> std::pair<std::mutex, std::vector<DarwinBypassEntry>>& {
-            static std::pair<std::mutex, std::vector<DarwinBypassEntry>> reg;
-            return reg;
+            static std::pair<std::mutex, std::vector<DarwinBypassEntry>> reg; return reg;
         }
         auto find_darwin_bypass(std::vector<DarwinBypassEntry>& entries, TunCidr const& dst, GatewayAddr const& gw) {
             return std::ranges::find_if(entries, [&](auto const& e) { return e.dst == dst && e.gw.same_key(gw); });
+        }
+        auto active_darwin_tun_registry() -> std::pair<std::mutex, std::vector<unsigned int>>& {
+            static std::pair<std::mutex, std::vector<unsigned int>> reg; return reg;
+        }
+        auto register_darwin_tun(unsigned int idx) -> void {
+            if (idx == 0) return;
+            auto& [mu, list] = active_darwin_tun_registry(); std::lock_guard lk(mu);
+            if (!std::ranges::contains(list, idx)) list.push_back(idx);
+        }
+        auto unregister_darwin_tun(unsigned int idx) noexcept -> void {
+            if (idx == 0) return;
+            auto& [mu, list] = active_darwin_tun_registry(); std::lock_guard lk(mu);
+            std::erase(list, idx);
+        }
+        auto is_active_darwin_tun(unsigned int idx, unsigned int self_idx) noexcept -> bool {
+            if (idx == 0) return false;
+            if (idx == self_idx) return true;
+            auto& [mu, list] = active_darwin_tun_registry(); std::lock_guard lk(mu);
+            return std::ranges::contains(list, idx);
         }
 
         auto mask_from_prefix(std::uint8_t prefix, sockaddr_in& out) noexcept -> void {
@@ -165,26 +183,31 @@ namespace packet {
             return false;
         }
 
-        auto query_route_for(int rtm_fd, TunCidr const& dst, unsigned int* out_ifindex, int seq) noexcept -> GatewayAddr {
-            std::array<std::uint8_t, 512> req{};
-            rt_msghdr hdr{}; pid_t const pid = ::getpid();
+        auto query_route_for(int rtm_fd, TunCidr const& dst, unsigned int* out_ifindex, int seq) noexcept
+            -> std::expected<GatewayAddr, std::error_code> {
+            std::array<std::uint8_t, 512> req{}; rt_msghdr hdr{}; pid_t const pid = ::getpid();
             hdr.rtm_type = RTM_GET; hdr.rtm_version = RTM_VERSION; hdr.rtm_flags = RTF_UP;
             hdr.rtm_seq = seq; hdr.rtm_pid = pid; hdr.rtm_addrs = RTA_DST | RTA_NETMASK;
             std::size_t off = sizeof(rt_msghdr);
-            if (!append_route_addrs(req, off, dst, nullptr)) return {};
-            hdr.rtm_msglen = static_cast<u_short>(off);
-            std::memcpy(req.data(), &hdr, sizeof(hdr));
+            if (!append_route_addrs(req, off, dst, nullptr)) return std::unexpected(std::make_error_code(std::errc::message_size));
+            hdr.rtm_msglen = static_cast<u_short>(off); std::memcpy(req.data(), &hdr, sizeof(hdr));
             timeval tv{.tv_sec = 1, .tv_usec = 0};
             (void)::setsockopt(rtm_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            if (::write(rtm_fd, req.data(), off) < 0) return {};
+            if (::write(rtm_fd, req.data(), off) < 0) {
+                if (errno == ESRCH || errno == ENETUNREACH || errno == EHOSTUNREACH) return GatewayAddr{};
+                return std::unexpected(std::error_code{errno, std::generic_category()});
+            }
             std::array<std::uint8_t, 2048> rep{};
             for (int tries = 0; tries < 16; ++tries) {
                 ssize_t n = ::read(rtm_fd, rep.data(), rep.size());
-                if (n < static_cast<ssize_t>(sizeof(rt_msghdr))) break;
-                rt_msghdr rh{};
-                std::memcpy(&rh, rep.data(), sizeof(rh));
+                if (n < 0) { if (errno == EINTR) continue; return std::unexpected(std::error_code{errno, std::generic_category()}); }
+                if (n < static_cast<ssize_t>(sizeof(rt_msghdr))) return std::unexpected(std::make_error_code(std::errc::io_error));
+                rt_msghdr rh{}; std::memcpy(&rh, rep.data(), sizeof(rh));
                 if (rh.rtm_type != RTM_GET || rh.rtm_pid != pid || rh.rtm_seq != seq) continue;
-                if (rh.rtm_errno != 0) return {};
+                if (rh.rtm_errno != 0) {
+                    if (rh.rtm_errno == ESRCH || rh.rtm_errno == ENETUNREACH || rh.rtm_errno == EHOSTUNREACH) return GatewayAddr{};
+                    return std::unexpected(std::error_code{rh.rtm_errno, std::generic_category()});
+                }
                 if (out_ifindex) *out_ifindex = rh.rtm_index;
                 std::size_t pos = sizeof(rt_msghdr), end = std::min<std::size_t>(static_cast<std::size_t>(n), rh.rtm_msglen);
                 for (int bit = 1; bit <= RTA_NETMASK && pos < end; bit <<= 1) {
@@ -194,70 +217,59 @@ namespace packet {
                     std::memcpy(&sa, rep.data() + pos, std::min<std::size_t>(sizeof(sa), end - pos));
                     std::size_t salen = sa.sa_len, step = roundup_sa(salen);
                     if (bit == RTA_GATEWAY && salen > 0 && salen <= sizeof(sockaddr_storage) && pos + salen <= end) {
-                        GatewayAddr gw{};
-                        std::memcpy(&gw.ss, rep.data() + pos, salen);
-                        gw.len = salen;
-                        gw.flags = (rh.rtm_flags & RTF_GATEWAY) ? RTF_GATEWAY : 0;
-                        gw.valid = true;
-                        return gw;
+                        GatewayAddr gw{}; std::memcpy(&gw.ss, rep.data() + pos, salen);
+                        gw.len = salen; gw.flags = (rh.rtm_flags & RTF_GATEWAY) ? RTF_GATEWAY : 0; gw.valid = true; return gw;
                     }
                     if (step > end - pos) break;
                     pos += step;
                 }
-                return {};
+                return GatewayAddr{};
             }
-            return {};
+            return std::unexpected(std::make_error_code(std::errc::timed_out));
         }
 
         auto route_matches(int rtm_fd, TunCidr const& dst, GatewayAddr const& gw, unsigned int expected_ifindex, int& seq) noexcept -> bool {
             unsigned int got_idx = 0;
-            TunCidr probe = dst;
-            auto got = query_route_for(rtm_fd, probe, &got_idx, seq++);
-            if (!got.valid) return false;
-            if ((gw.flags & RTF_GATEWAY) == 0)
-                return (got.flags & RTF_GATEWAY) == 0 && got_idx == expected_ifindex;
-            return (got.flags & RTF_GATEWAY) != 0 && (expected_ifindex == 0 || got_idx == expected_ifindex) &&
-                   got.len == gw.len && std::memcmp(&got.ss, &gw.ss, gw.len) == 0;
+            auto got = query_route_for(rtm_fd, dst, &got_idx, seq++);
+            if (!got || !got->valid) return false;
+            if ((gw.flags & RTF_GATEWAY) == 0) return (got->flags & RTF_GATEWAY) == 0 && got_idx == expected_ifindex;
+            return (got->flags & RTF_GATEWAY) != 0 && (expected_ifindex == 0 || got_idx == expected_ifindex) &&
+                   got->len == gw.len && std::memcmp(&got->ss, &gw.ss, gw.len) == 0;
         }
 
-        auto query_default_gateway(int rtm_fd, std::uint8_t family, unsigned int tun_ifindex, int seq) noexcept -> GatewayAddr {
-            TunCidr zero{.family = family, .prefix = 0};
-            unsigned int idx = 0;
+        auto query_default_gateway(int rtm_fd, std::uint8_t family, unsigned int tun_ifindex, int seq) noexcept
+            -> std::expected<GatewayAddr, std::error_code> {
+            TunCidr zero{.family = family, .prefix = 0}; unsigned int idx = 0;
             auto gw = query_route_for(rtm_fd, zero, &idx, seq);
-            if (!gw.valid || idx == tun_ifindex) return {};
-            gw.ifindex = idx;
-            return gw;
+            if (!gw) return std::unexpected(gw.error());
+            if (!gw->valid || is_active_darwin_tun(idx, tun_ifindex)) return GatewayAddr{};
+            gw->ifindex = idx; return *gw;
         }
 
-        auto resolve_egress_gateway(int rtm_fd, TunCidr const& exc, unsigned int tun_ifindex, int& seq) noexcept -> GatewayAddr {
+        auto resolve_egress_gateway(int rtm_fd, TunCidr const& exc, unsigned int tun_ifindex, int& seq) noexcept
+            -> std::expected<GatewayAddr, std::error_code> {
             unsigned int idx = 0;
             auto specific = query_route_for(rtm_fd, exc, &idx, seq++);
-            if (specific.valid && idx != 0 && idx != tun_ifindex) {
-                specific.ifindex = idx;
-                return specific;
-            }
+            if (!specific) return std::unexpected(specific.error());
+            if (specific->valid && idx != 0 && !is_active_darwin_tun(idx, tun_ifindex)) { specific->ifindex = idx; return *specific; }
             return query_default_gateway(rtm_fd, exc.family, tun_ifindex, seq++);
         }
     }
 
     struct DarwinTunNetwork::Impl {
-        std::string ifname;
-        unsigned int ifindex = 0;
-        std::vector<TunCidr> installed_v4;
-        std::vector<TunCidr> installed_v6;
+        std::string ifname; unsigned int ifindex = 0;
+        std::vector<TunCidr> installed_v4, installed_v6;
         std::vector<RouteRecord> installed_routes;
-        bool has_saved_mtu = false;
-        int saved_mtu = 0;
-        bool has_saved_flags = false;
-        short saved_flags = 0;
-        bool active = false;
+        bool has_saved_mtu = false, has_saved_flags = false, active = false;
+        int saved_mtu = 0; short saved_flags = 0;
+        auto shutdown(bool final_destroy) noexcept -> void;
     };
 
     DarwinTunNetwork::DarwinTunNetwork() : impl_(std::make_unique<Impl>()) {}
-    DarwinTunNetwork::~DarwinTunNetwork() { stop(); }
+    DarwinTunNetwork::~DarwinTunNetwork() { if (impl_) impl_->shutdown(true); }
     DarwinTunNetwork::DarwinTunNetwork(DarwinTunNetwork&&) noexcept = default;
     auto DarwinTunNetwork::operator=(DarwinTunNetwork&& other) noexcept -> DarwinTunNetwork& {
-        if (this != &other) { stop(); impl_ = std::move(other.impl_); }
+        if (this != &other) { if (impl_) impl_->shutdown(true); impl_ = std::move(other.impl_); }
         return *this;
     }
 
@@ -270,13 +282,14 @@ namespace packet {
         for (auto const& a : plan.addresses) if (!validate_cidr(a, false)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         for (auto const& r : plan.routes) if (!validate_cidr(r, true)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         for (auto const& e : plan.excludes) if (!validate_cidr(e, true)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& e : plan.optional_excludes) if (!validate_cidr(e, true)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         if (!impl_) impl_ = std::make_unique<Impl>();
         impl_->ifname = std::string(ifname);
         impl_->ifindex = ::if_nametoindex(impl_->ifname.c_str());
         if (!impl_->ifindex) return std::unexpected(std::make_error_code(std::errc::no_such_device));
 
         int rtm = -1;
-        if (!plan.routes.empty()) {
+        if (!plan.routes.empty() || !plan.excludes.empty() || !plan.optional_excludes.empty()) {
             rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0);
             if (rtm < 0) return std::unexpected(std::error_code{errno, std::generic_category()});
         }
@@ -289,8 +302,9 @@ namespace packet {
         impl_->installed_routes.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<GatewayAddr, std::error_code> {
             auto gw = resolve_egress_gateway(rtm, exc, impl_->ifindex, seq);
-            if (!gw.valid) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            return gw;
+            if (!gw) return std::unexpected(gw.error());
+            if (!gw->valid) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
+            return *gw;
         };
         auto configure_interface = [&]() -> std::error_code {
             int s4 = open_cloexec_socket(AF_INET, SOCK_DGRAM, 0);
@@ -378,6 +392,7 @@ namespace packet {
             else if (err != std::errc::file_exists || !route_matches(rtm, rt, tun_gw, impl_->ifindex, seq)) return err;
             return {};
         };
+        register_darwin_tun(impl_->ifindex);
         auto applied = apply_tun_route_plan(
             plan, resolve_exclude, configure_interface, install_exclude, install_capture, [&]() noexcept { stop(); });
         if (!applied) return std::unexpected(applied.error());
@@ -385,83 +400,71 @@ namespace packet {
         return {};
     }
 
-    auto DarwinTunNetwork::stop() noexcept -> void {
-        if (!impl_) return;
-        if (!impl_->installed_routes.empty()) {
+    auto DarwinTunNetwork::Impl::shutdown(bool final_destroy) noexcept -> void {
+        auto drop_bypass_refs = [&] {
+            auto& [mu, entries] = darwin_bypass_registry();
+            std::lock_guard lk(mu);
+            for (auto const& r : installed_routes) if (!r.is_capture)
+                if (auto eit = find_darwin_bypass(entries, r.dst, r.gw); eit != entries.end())
+                    if (eit->refs > 1) --eit->refs; else if (!eit->owned) entries.erase(eit); else eit->refs = 0;
+        };
+        if (!installed_routes.empty()) {
             if (int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
                 int seq = 100;
-                for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
+                for (auto it = installed_routes.end(); it != installed_routes.begin();) {
                     --it;
-                    if (it->is_capture && !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
-                        it = impl_->installed_routes.erase(it);
+                    if (it->is_capture && !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++)) it = installed_routes.erase(it);
                 }
-                if (std::ranges::none_of(impl_->installed_routes, [](auto const& r) { return r.is_capture; })) {
+                if (std::ranges::none_of(installed_routes, [](auto const& r) { return r.is_capture; })) {
+                    unregister_darwin_tun(ifindex);
                     auto& [mu, entries] = darwin_bypass_registry();
                     std::lock_guard lk(mu);
-                    for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
+                    for (auto it = installed_routes.end(); it != installed_routes.begin();) {
                         --it;
                         auto eit = find_darwin_bypass(entries, it->dst, it->gw);
-                        if (eit == entries.end()) { it = impl_->installed_routes.erase(it); continue; }
-                        if (eit->refs > 1) { --eit->refs; it = impl_->installed_routes.erase(it); continue; }
-                        if (!eit->owned || !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++)) {
-                            entries.erase(eit); it = impl_->installed_routes.erase(it);
-                        }
+                        if (eit == entries.end()) { it = installed_routes.erase(it); continue; }
+                        if (eit->refs > 1) { --eit->refs; it = installed_routes.erase(it); continue; }
+                        if (!eit->owned || !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++)) { entries.erase(eit); it = installed_routes.erase(it); }
+                        else if (final_destroy) eit->refs = 0;
                     }
-                }
+                } else if (final_destroy) drop_bypass_refs();
                 ::close(rtm);
-            }
+            } else if (final_destroy) drop_bypass_refs();
         }
-        unsigned int const cur_idx = impl_->ifname.empty() ? 0 : ::if_nametoindex(impl_->ifname.c_str());
-        if (cur_idx == 0 || cur_idx != impl_->ifindex) {
-            impl_->installed_v6.clear(); impl_->installed_v4.clear();
-            impl_->has_saved_mtu = false; impl_->has_saved_flags = false;
-            impl_->active = false;
-            return;
+        if (std::ranges::none_of(installed_routes, [](auto const& r) { return r.is_capture; })) unregister_darwin_tun(ifindex);
+        unsigned int const cur_idx = ifname.empty() ? 0 : ::if_nametoindex(ifname.c_str());
+        if (cur_idx == 0 || cur_idx != ifindex) {
+            unregister_darwin_tun(ifindex);
+            installed_v6.clear(); installed_v4.clear(); has_saved_mtu = false; has_saved_flags = false; active = false; return;
         }
-        if (!impl_->installed_v6.empty()) {
+        if (!installed_v6.empty()) {
             if (int s6 = open_cloexec_socket(AF_INET6, SOCK_DGRAM, 0); s6 >= 0) {
-                for (auto it = impl_->installed_v6.begin(); it != impl_->installed_v6.end();) {
-                    in6_ifreq a6{};
-                    std::strncpy(a6.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
+                for (auto it = installed_v6.begin(); it != installed_v6.end();) {
+                    in6_ifreq a6{}; std::strncpy(a6.ifr_name, ifname.c_str(), IFNAMSIZ - 1);
                     a6.ifr_addr.sin6_len = sizeof(sockaddr_in6); a6.ifr_addr.sin6_family = AF_INET6;
                     std::memcpy(&a6.ifr_addr.sin6_addr, it->address.data(), 16);
-                    if (::ioctl(s6, SIOCDIFADDR_IN6, &a6) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO)
-                        it = impl_->installed_v6.erase(it);
-                    else ++it;
+                    if (::ioctl(s6, SIOCDIFADDR_IN6, &a6) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO) it = installed_v6.erase(it); else ++it;
                 }
                 ::close(s6);
             }
         }
-        if (!impl_->installed_v4.empty() || impl_->has_saved_mtu || impl_->has_saved_flags) {
+        if (!installed_v4.empty() || has_saved_mtu || has_saved_flags) {
             if (int s4 = open_cloexec_socket(AF_INET, SOCK_DGRAM, 0); s4 >= 0) {
-                for (auto it = impl_->installed_v4.begin(); it != impl_->installed_v4.end();) {
-                    ifreq a4{};
-                    std::strncpy(a4.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-                    sockaddr_in sin{};
-                    sin.sin_len = sizeof(sin); sin.sin_family = AF_INET;
-                    std::memcpy(&sin.sin_addr, it->address.data(), 4);
-                    std::memcpy(&a4.ifr_addr, &sin, sizeof(sin));
-                    if (::ioctl(s4, SIOCDIFADDR, &a4) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO)
-                        it = impl_->installed_v4.erase(it);
-                    else ++it;
+                for (auto it = installed_v4.begin(); it != installed_v4.end();) {
+                    ifreq a4{}; std::strncpy(a4.ifr_name, ifname.c_str(), IFNAMSIZ - 1);
+                    sockaddr_in sin{}; sin.sin_len = sizeof(sin); sin.sin_family = AF_INET;
+                    std::memcpy(&sin.sin_addr, it->address.data(), 4); std::memcpy(&a4.ifr_addr, &sin, sizeof(sin));
+                    if (::ioctl(s4, SIOCDIFADDR, &a4) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO) it = installed_v4.erase(it); else ++it;
                 }
-                if (impl_->has_saved_mtu) {
-                    ifreq mtu_req{};
-                    std::strncpy(mtu_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-                    mtu_req.ifr_mtu = impl_->saved_mtu;
-                    if (::ioctl(s4, SIOCSIFMTU, &mtu_req) == 0 || errno == ENXIO || errno == ENODEV) impl_->has_saved_mtu = false;
-                }
-                if (impl_->has_saved_flags) {
-                    ifreq flags_req{};
-                    std::strncpy(flags_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-                    flags_req.ifr_flags = impl_->saved_flags;
-                    if (::ioctl(s4, SIOCSIFFLAGS, &flags_req) == 0 || errno == ENXIO || errno == ENODEV) impl_->has_saved_flags = false;
-                }
+                if (has_saved_mtu) { ifreq m{}; std::strncpy(m.ifr_name, ifname.c_str(), IFNAMSIZ - 1); m.ifr_mtu = saved_mtu; if (::ioctl(s4, SIOCSIFMTU, &m) == 0 || errno == ENXIO || errno == ENODEV) has_saved_mtu = false; }
+                if (has_saved_flags) { ifreq f{}; std::strncpy(f.ifr_name, ifname.c_str(), IFNAMSIZ - 1); f.ifr_flags = saved_flags; if (::ioctl(s4, SIOCSIFFLAGS, &f) == 0 || errno == ENXIO || errno == ENODEV) has_saved_flags = false; }
                 ::close(s4);
             }
         }
-        impl_->active = false;
+        active = false;
     }
+
+    auto DarwinTunNetwork::stop() noexcept -> void { if (impl_) impl_->shutdown(false); }
 
     auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
     auto DarwinTunNetwork::drained() const noexcept -> bool {

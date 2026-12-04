@@ -19,6 +19,7 @@ namespace tls {
         struct StatKey {
             std::uint64_t dev = 0, ino = 0, size = 0;
             std::int64_t mtime_sec = 0, mtime_nsec = 0, ctime_sec = 0, ctime_nsec = 0;
+            auto operator<=>(StatKey const&) const = default;
             auto operator==(StatKey const&) const -> bool = default;
         };
         struct StatKeyHash {
@@ -204,7 +205,7 @@ namespace tls {
         auto os_delegated_trust_fingerprint() -> std::optional<std::array<std::uint8_t, 32>> {
 #if defined(__APPLE__) && TARGET_OS_OSX
             struct Entry { std::uint8_t tag = 0; std::array<std::uint8_t, 32> der_sha{}, set_sha{}; auto operator<=>(Entry const&) const = default; };
-            auto feed_u32 = [](crypto::DigestContext& d, std::uint32_t v) -> bool { std::array<std::uint8_t, 4> b{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 24)}; return d.update(b); };
+            auto feed_u32 = [](crypto::DigestContext& d, std::uint32_t v) -> bool { std::array<std::uint8_t, 4> b{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 24)}; return d.update(b).has_value(); };
             auto cf_utf8 = [](CFStringRef s, std::string& out) -> bool {
                 CfRef utf8(CFStringCreateExternalRepresentation(kCFAllocatorDefault, s, kCFStringEncodingUTF8, 0)); if (!utf8) return false;
                 auto* cd = static_cast<CFDataRef>(utf8.get()); auto len = CFDataGetLength(cd); auto* ptr = CFDataGetBytePtr(cd);
@@ -215,17 +216,17 @@ namespace tls {
                 if (depth > 16) return false;
                 std::uint8_t kind = v ? 1u : 0u; if (!d.update(std::span(&kind, 1))) return false;
                 if (!v) return true;
-                auto tid = CFGetTypeID(v); auto tag_u8 = [&](std::uint8_t t) { return d.update(std::span(&t, 1)); };
-                auto feed_bytes = [&](std::uint8_t t, void const* p, std::size_t n) { return tag_u8(t) && feed_u32(d, static_cast<std::uint32_t>(n)) && (!n || d.update(std::span<std::uint8_t const>(static_cast<std::uint8_t const*>(p), n))); };
+                auto tid = CFGetTypeID(v); auto tag_u8 = [&](std::uint8_t t) { return d.update(std::span(&t, 1)).has_value(); };
+                auto feed_bytes = [&](std::uint8_t t, void const* p, std::size_t n) { return tag_u8(t) && feed_u32(d, static_cast<std::uint32_t>(n)) && (!n || d.update(std::span<std::uint8_t const>(static_cast<std::uint8_t const*>(p), n)).has_value()); };
                 if (tid == CFStringGetTypeID()) { std::string s; return cf_utf8(static_cast<CFStringRef>(v), s) && feed_bytes(1, s.data(), s.size()); }
                 if (tid == CFDataGetTypeID()) { auto* cd = static_cast<CFDataRef>(v); auto n = CFDataGetLength(cd); auto* p = CFDataGetBytePtr(cd); return n >= 0 && (p || !n) && feed_bytes(2, p, static_cast<std::size_t>(n)); }
                 if (tid == CFNumberGetTypeID()) {
                     auto num = static_cast<CFNumberRef>(v);
-                    if (CFNumberIsFloatType(num)) { double f = 0; return CFNumberGetValue(num, kCFNumberFloat64Type, &f) && tag_u8(3) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&f), sizeof(f))); }
-                    std::int64_t n = 0; return CFNumberGetValue(num, kCFNumberSInt64Type, &n) && tag_u8(4) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&n), sizeof(n)));
+                    if (CFNumberIsFloatType(num)) { double f = 0; return CFNumberGetValue(num, kCFNumberFloat64Type, &f) && tag_u8(3) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&f), sizeof(f))).has_value(); }
+                    std::int64_t n = 0; return CFNumberGetValue(num, kCFNumberSInt64Type, &n) && tag_u8(4) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&n), sizeof(n))).has_value();
                 }
-                if (tid == CFBooleanGetTypeID()) { std::uint8_t b = CFBooleanGetValue(static_cast<CFBooleanRef>(v)) ? 1u : 0u; return tag_u8(5) && d.update(std::span(&b, 1)); }
-                if (tid == CFDateGetTypeID()) { CFAbsoluteTime t = CFDateGetAbsoluteTime(static_cast<CFDateRef>(v)); return tag_u8(6) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&t), sizeof(t))); }
+                if (tid == CFBooleanGetTypeID()) { std::uint8_t b = CFBooleanGetValue(static_cast<CFBooleanRef>(v)) ? 1u : 0u; return tag_u8(5) && d.update(std::span(&b, 1)).has_value(); }
+                if (tid == CFDateGetTypeID()) { CFAbsoluteTime t = CFDateGetAbsoluteTime(static_cast<CFDateRef>(v)); return tag_u8(6) && d.update(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(&t), sizeof(t))).has_value(); }
                 if (tid == CFArrayGetTypeID()) {
                     auto arr = static_cast<CFArrayRef>(v); auto n = CFArrayGetCount(arr);
                     if (n < 0 || !tag_u8(7) || !feed_u32(d, static_cast<std::uint32_t>(n))) return false;

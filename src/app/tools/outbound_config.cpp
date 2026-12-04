@@ -370,6 +370,7 @@ namespace cli {
             }
             auto master = ::state::fingerprint(std::as_bytes(std::span(summary)));
             return std::string(reinterpret_cast<char const*>(master.data()), master.size());
+        }
         auto collect_endpoint_secret_paths(config::NamedEndpoint const& ep, std::vector<std::string>& paths) -> void {
             auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); };
             auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
@@ -458,29 +459,37 @@ namespace cli {
                 ++base;
             }
         };
-        auto walk_chain = [&](auto& self_ref, std::optional<std::size_t> det, std::optional<std::size_t> boot, unsigned depth) -> void {
-            if (depth >= 16) return;
-            for (unsigned bd = 0; boot && bd < 8 && cfg.dns && *boot < cfg.dns->servers.size(); ++bd) {
+        std::unordered_set<std::size_t> seen_out, seen_dns;
+        auto visit_dns = [&](auto& self_dns, auto& self_out, std::optional<std::size_t> boot) -> void {
+            if (!boot || !cfg.dns || !seen_dns.insert(*boot).second) return;
+            if (*boot < cfg.dns->servers.size()) {
                 auto const& srv = cfg.dns->servers[*boot];
-                if (!srv.upstream) break;
+                if (!srv.upstream) return;
                 if (srv.upstream->tls) add(srv.upstream->tls->ca_file);
                 if (srv.upstream->detour_index && *srv.upstream->detour_index >= 2)
-                    self_ref(self_ref, srv.upstream->detour_index, std::nullopt, depth + 1);
-                boot = srv.upstream->resolver;
+                    self_out(self_out, self_dns, *srv.upstream->detour_index);
+                self_dns(self_dns, self_out, srv.upstream->resolver);
+            } else if (std::size_t vi = *boot - cfg.dns->servers.size(); vi < cfg.dns->views.size()) {
+                self_dns(self_dns, self_out, cfg.dns->views[vi].final);
+                for (auto const& rule : cfg.dns->rules)
+                    if (rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate)
+                        self_dns(self_dns, self_out, rule.server);
             }
-            for (auto cur = det; cur && *cur >= 2 && depth < 16; ++depth) {
-                std::optional<std::size_t> next_det, hop_boot;
-                add_slot(*cur, next_det, hop_boot);
-                if (hop_boot) self_ref(self_ref, std::nullopt, hop_boot, depth + 1);
-                cur = next_det;
-            }
+        };
+        auto visit_out = [&](auto& self_out, auto& self_dns, std::size_t cur) -> void {
+            if (cur < 2 || !seen_out.insert(cur).second) return;
+            std::optional<std::size_t> next_det, hop_boot;
+            add_slot(cur, next_det, hop_boot);
+            self_dns(self_dns, self_out, hop_boot);
+            if (next_det) self_out(self_out, self_dns, *next_det);
         };
         bool has_sys_client = false;
         for (auto const& ep : cfg.endpoints) {
             if (ep.kind != config::EndpointKind::masque_server && !ep.is_system()) continue;
             if (ep.is_system()) has_sys_client = true;
             collect_endpoint_secret_paths(ep, paths);
-            walk_chain(walk_chain, ep.detour_index(), ep.bootstrap_index(), 0);
+            visit_dns(visit_dns, visit_out, ep.bootstrap_index());
+            if (ep.detour_index()) visit_out(visit_out, visit_dns, *ep.detour_index());
         }
         if (has_sys_client && cfg.certificate) add(cfg.certificate->ca_file);
         return hash_secret_paths(paths);

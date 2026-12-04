@@ -187,6 +187,7 @@ namespace cli::tailscale_outbound {
                 : inner_(std::move(inner)) {}
             ~TailscaleSystemServiceAdapter() override { stop(); }
             auto healthy() const noexcept -> bool override { return inner_ && inner_->healthy(); }
+            auto drained() const noexcept -> bool override { return !inner_ || inner_->drained(); }
             auto device_name() const -> std::string override { return inner_ ? inner_->device_name() : std::string{}; }
             auto failure() const -> std::optional<std::string> override { return inner_ ? inner_->failure() : std::nullopt; }
             auto stop() noexcept -> void override { if (inner_) inner_->stop(); }

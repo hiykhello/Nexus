@@ -143,14 +143,16 @@ namespace provider {
         }
 
         auto rename_rel(HANDLE h, HANDLE dir_h, std::wstring const& target, bool replace) noexcept -> bool {
+            if (target.size() >= 1024u) return false;
             std::size_t bytes = target.size() * sizeof(wchar_t);
-            std::vector<std::byte> buf(sizeof(FILE_RENAME_INFO) + bytes + sizeof(wchar_t));
+            alignas(FILE_RENAME_INFO) std::array<std::byte, sizeof(FILE_RENAME_INFO) + 1024u * sizeof(wchar_t)> buf{};
             auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buf.data());
             info->ReplaceIfExists = static_cast<BOOLEAN>(replace ? TRUE : FALSE);
             info->RootDirectory = dir_h;
             info->FileNameLength = static_cast<DWORD>(bytes);
             std::memcpy(info->FileName, target.data(), bytes);
-            return ::SetFileInformationByHandle(h, FileRenameInfo, info, static_cast<DWORD>(buf.size())) != 0;
+            DWORD const total = static_cast<DWORD>(sizeof(FILE_RENAME_INFO) + bytes + sizeof(wchar_t));
+            return ::SetFileInformationByHandle(h, FileRenameInfo, info, total) != 0;
         }
 
         auto is_private_owned(HANDLE h, PSID cur_user, SecretFileIdentity* id_out = nullptr) noexcept -> bool {

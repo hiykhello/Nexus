@@ -258,7 +258,9 @@ namespace cli {
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
                 std::expected<dns::Response, Error> res = std::unexpected(Error::transport);
                 if (direct_os) {
-                    platform::SocketBinding sb{}; sb.bind_interface = std::string(bind_iface);
+                    platform::SocketBinding sb{};
+                    if (bind_iface.size() >= sb.bind_interface.size()) co_return std::unexpected(Error::transport);
+                    std::copy_n(bind_iface.data(), bind_iface.size(), sb.bind_interface.data());
                     dns::detail::FallbackQuery fq(context, false, &budget, nullptr, &sb);
                     std::stop_callback sc(stop, [&]() noexcept { fq.cancel(); });
                     res = co_await fq.query_borrowed(ep, query, deadline, id);

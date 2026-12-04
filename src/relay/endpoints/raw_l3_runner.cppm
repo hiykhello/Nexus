@@ -247,7 +247,8 @@ export namespace relay::raw_l3_detail {
                 auto dial_opts = default_dial_opts_;
                 if (detour_index_) {
                     if (*detour_index_ == 0 && sess->direct_tcp_options) {
-                        dial_opts = *sess->direct_tcp_options;
+                        if constexpr (std::same_as<DefaultDialOptsT, platform::TcpSocketOptions>) dial_opts = *sess->direct_tcp_options;
+                        else dial_opts = sess->direct_tcp_options->binding;
                     } else if (*detour_index_ == 1) {
                         failed_.store(true, std::memory_order_release);
                         { std::lock_guard lk(mu_); err_ = "detour points to block"; }

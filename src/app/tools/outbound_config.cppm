@@ -343,31 +343,60 @@ export namespace cli {
             default: return false;
             }
         }
+        inline auto same_dns_rule_shallow(policy::DnsRule const& a, policy::DnsRule const& b) noexcept -> bool {
+            return a.domain == b.domain && a.suffix == b.suffix && a.server == b.server &&
+                a.query_type == b.query_type && a.query_class == b.query_class && a.pattern == b.pattern &&
+                a.action == b.action && a.match_all == b.match_all && a.invert == b.invert &&
+                a.reject_drop == b.reject_drop && a.disable_cache == b.disable_cache && a.strategy == b.strategy &&
+                a.reject_rcode == b.reject_rcode;
+        }
         inline auto same_chain(config::Config const& running, config::Config const& candidate,
-                               std::optional<std::size_t> start_det, std::optional<std::size_t> start_boot,
-                               unsigned depth = 0) noexcept -> bool {
-            if (depth >= 16) return true;
-            auto check_boot = [&](std::optional<std::size_t> bidx) noexcept -> bool {
-                for (unsigned bd = 0; bidx && bd < 8; ++bd) {
-                    if (!running.dns || !candidate.dns || *bidx >= running.dns->servers.size() ||
-                        *bidx >= candidate.dns->servers.size()) return false;
-                    auto const &rs = running.dns->servers[*bidx], &cs = candidate.dns->servers[*bidx];
-                    if (rs != cs) return false;
-                    if (rs.upstream && rs.upstream->detour_index && *rs.upstream->detour_index >= 2) {
-                        if (!same_chain(running, candidate, rs.upstream->detour_index, std::nullopt, depth + 1)) return false;
+                               std::optional<std::size_t> start_det, std::optional<std::size_t> start_boot) noexcept -> bool {
+            try {
+                std::unordered_set<std::size_t> seen_out, seen_dns;
+                auto check_dns = [&](auto& self_dns, auto& self_out, std::optional<std::size_t> bidx) -> bool {
+                    if (!bidx) return true;
+                    if (!seen_dns.insert(*bidx).second) return true;
+                    if (!running.dns || !candidate.dns) return false;
+                    if (*bidx < running.dns->servers.size()) {
+                        if (*bidx >= candidate.dns->servers.size()) return false;
+                        auto const &rs = running.dns->servers[*bidx], &cs = candidate.dns->servers[*bidx];
+                        if (rs != cs) return false;
+                        if (rs.upstream) {
+                            if (rs.upstream->detour_index && *rs.upstream->detour_index >= 2 &&
+                                !self_out(self_out, self_dns, *rs.upstream->detour_index)) return false;
+                            if (!self_dns(self_dns, self_out, rs.upstream->resolver)) return false;
+                        }
+                        return true;
                     }
-                    bidx = rs.upstream ? rs.upstream->resolver : std::nullopt;
-                }
-                return true;
-            };
-            if (!check_boot(start_boot)) return false;
-            for (auto cur = start_det; cur && *cur >= 2 && depth < 16; ++depth) {
-                std::optional<std::size_t> next_det, hop_boot;
-                if (!same_hop(running, candidate, *cur, next_det, hop_boot)) return false;
-                if (!check_boot(hop_boot)) return false;
-                cur = next_det;
-            }
-            return true;
+                    if (*bidx < candidate.dns->servers.size()) return false;
+                    std::size_t const rvi = *bidx - running.dns->servers.size();
+                    std::size_t const cvi = *bidx - candidate.dns->servers.size();
+                    if (rvi >= running.dns->views.size() || cvi >= candidate.dns->views.size()) return false;
+                    auto const &rv = running.dns->views[rvi], &cv = candidate.dns->views[cvi];
+                    if (rv.name != cv.name || rv.final != cv.final) return false;
+                    if (running.dns->strategy != candidate.dns->strategy || running.dns->edns != candidate.dns->edns ||
+                        running.dns->message_cache_policy != candidate.dns->message_cache_policy ||
+                        running.dns->cache_rule_fingerprints != candidate.dns->cache_rule_fingerprints ||
+                        running.dns->rules.size() != candidate.dns->rules.size()) return false;
+                    for (std::size_t i = 0; i < running.dns->rules.size(); ++i)
+                        if (!same_dns_rule_shallow(running.dns->rules[i], candidate.dns->rules[i])) return false;
+                    if (!self_dns(self_dns, self_out, rv.final)) return false;
+                    for (auto const& rule : running.dns->rules)
+                        if ((rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) &&
+                            !self_dns(self_dns, self_out, rule.server)) return false;
+                    return true;
+                };
+                auto check_out = [&](auto& self_out, auto& self_dns, std::size_t cur) -> bool {
+                    if (cur < 2 || !seen_out.insert(cur).second) return true;
+                    std::optional<std::size_t> next_det, hop_boot;
+                    if (!same_hop(running, candidate, cur, next_det, hop_boot)) return false;
+                    if (!self_dns(self_dns, self_out, hop_boot)) return false;
+                    return !next_det || self_out(self_out, self_dns, *next_det);
+                };
+                return check_dns(check_dns, check_out, start_boot) &&
+                    (!start_det || check_out(check_out, check_dns, *start_det));
+            } catch (...) { return false; }
         }
     }
 

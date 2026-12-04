@@ -124,18 +124,21 @@ namespace {
         require(platform::launchd_service_label("") == "org.nexus.core.daemon" &&
             platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
             platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon" &&
-            platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.apple.daemon" &&
+            platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.core.daemon.org.nexus.apple.daemon" &&
             platform::launchd_service_label("proxy") == "org.nexus.core.daemon.proxy" &&
             platform::launchd_service_label("NexusEdge") == "org.nexus.core.daemon.NexusEdge" &&
             platform::launchd_service_label("com.example.agent") == "org.nexus.core.daemon.com.example.agent" &&
             platform::launchd_service_label("org.nexus.core.daemon.edge") == "org.nexus.core.daemon.edge" &&
-            platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.apple.daemon.edge" &&
-            platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge",
+            platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.core.daemon.org.nexus.apple.daemon.edge" &&
+            platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge" &&
+            std::ranges::contains(platform::legacy_launchd_service_labels("org.nexus.core.daemon"), std::string("org.nexus.apple.daemon.org.nexus.core.daemon")),
             "canonical launchd label mapping");
         {
             auto make_plist = [](std::string_view lbl, std::string_view bin) {
                 return std::format("<plist><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string></array></dict></plist>", lbl, bin);
             };
+            require(!platform::is_gui_helper_launchd_plist(make_plist("org.nexus.apple.daemon.NexusDesktop", "/usr/local/bin/nexus")),
+                "standalone service named NexusDesktop is not misclassified as GUI helper");
             auto u_missing = platform::resolve_launchd_unit("nexus", false, tmp.string());
             require(!u_missing.installed && u_missing.label == "org.nexus.core.daemon", "resolve detects absent canonical plist");
             std::ofstream(tmp / "org.nexus.apple.daemon.plist") << make_plist("org.nexus.apple.daemon", "/Library/Application Support/NexusDesktop/bin/nexus");

@@ -42,7 +42,7 @@ export namespace platform {
         SocketPeer* connected_peer = nullptr, double* connect_ms = nullptr) -> std::expected<OwnedSocket, std::string>;
     enum class SocketWaitStatus : std::uint8_t { ready, timeout, error };
     struct RecvFromResult {
-        enum class Status : std::uint8_t { ok, would_block, error };
+        enum class Status : std::uint8_t { ok, would_block, oversized, error };
         Status status = Status::error;
         std::size_t bytes = 0;
     };

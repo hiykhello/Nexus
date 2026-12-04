@@ -302,7 +302,7 @@ namespace config {
                 if (c.tag || !c.properties.empty() || !c.children.empty() || c.arguments.empty())
                     return error("invalid MASQUE server " + c.name);
                 bool allow_zero = c.name == "advertise-routes" || c.name == "advertise-route" || c.name == "allow-ip";
-                bool strict_net = c.name != "address";
+                bool strict_net = c.name != "address" && c.name != "client-address";
                 auto& dst = c.name == "address" ? out.addresses :
                             c.name == "client-address" ? out.client_addresses :
                             c.name == "allow-ip" ? out.allow_ips : out.advertise_routes;
@@ -320,6 +320,7 @@ namespace config {
             }
         }
         if (!ls || !tls_s) return error("MASQUE server endpoint requires listen and tls");
+        if (out.l3.system) for (auto const& ca : out.client_addresses) if (!valid_ep_cidr(ca, false, true)) return error("invalid MASQUE server CIDR in client-address");
         if (out.l3.system && out.l3.interface_name.empty()) out.l3.interface_name = "masques0";
         return out;
     }

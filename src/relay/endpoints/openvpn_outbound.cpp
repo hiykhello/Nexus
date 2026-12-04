@@ -76,6 +76,7 @@ namespace relay {
                 if (detour_session) { detour_session->close(); detour_session.reset(); }
                 if (tcp) { tcp->close(); tcp.reset(); }
                 if (udp) { udp->close(); udp.reset(); }
+                resolved_peers.clear(); resolved_outer_excludes.clear();
                 tcp_rx_buf.clear();
                 tcp_rx_head = 0;
                 ctrl.reset();
@@ -93,38 +94,37 @@ namespace relay {
                     : co_await resolve_local_owned(s, context, dns, remote.host, remote.port, deadline);
                 if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
                 auto const& ep = eps->front();
-                resolved_outer_excludes.clear();
+                resolved_outer_excludes.clear(); resolved_peers.clear();
+                auto record_peer = [&](net::UdpEndpoint const& u) {
+                    if (u.port == 0) return;
+                    if (!std::ranges::contains(resolved_peers, u)) resolved_peers.push_back(u);
+                    if (auto c = raw_l3_detail::udp_host_cidr(u); !c.empty() && !std::ranges::contains(resolved_outer_excludes, c))
+                        resolved_outer_excludes.push_back(std::move(c));
+                };
                 resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep);
                 if (!use_tcp) {
                     udp.emplace(context);
-                    if (net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) {
-                        udp.reset();
-                        co_return false;
-                    }
-                    udp_target = ep;
+                    if (net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) { udp.reset(); co_return false; }
+                    udp_target = ep; record_peer(traffic_endpoint(ep));
                 } else if (via) {
                     net::UdpEndpoint detour_peer{}; std::vector<net::UdpEndpoint> detour_peers;
                     detour_session = std::make_unique<Session>(context);
-                    detour_session->dns = s.dns; detour_session->local_dns = s.local_dns;
-                    detour_session->route_snapshot = s.route_snapshot;
-                    detour_session->tunnel_factories = s.tunnel_factories;
-                    detour_session->direct_tcp_options = s.direct_tcp_options;
+                    detour_session->dns = s.dns; detour_session->local_dns = s.local_dns; detour_session->route_snapshot = s.route_snapshot;
+                    detour_session->tunnel_factories = s.tunnel_factories; detour_session->direct_tcp_options = s.direct_tcp_options;
                     detour_session->physical_peer = &detour_peer; detour_session->physical_peers = &detour_peers;
                     detour_tunnel = (*via)(*detour_session, context, false);
                     auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
                     detour_session->physical_peer = nullptr; detour_session->physical_peers = nullptr;
                     if (connected != TunnelConnectResult::connected) co_return false;
-                    for (auto const& dp : detour_peers)
-                        if (auto c = raw_l3_detail::udp_host_cidr(dp); !c.empty() && !std::ranges::contains(resolved_outer_excludes, c))
-                            resolved_outer_excludes.push_back(std::move(c));
+                    for (auto const& dp : detour_peers) record_peer(dp);
+                    if (detour_peers.empty() && detour_peer.port != 0) record_peer(detour_peer);
                     if (detour_peer.port != 0) resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
                 } else {
                     tcp.emplace(context); bool prep_failed = false;
                     platform::TcpSocketOptions opts = cfg.tcp_options; opts.binding = binding;
-                    auto [ec, selected] = co_await net::connect_tcp_candidates(
-                        *tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
+                    auto [ec, selected] = co_await net::connect_tcp_candidates(*tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
                     if (ec || prep_failed) co_return false;
-                    resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(selected);
+                    resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(selected); record_peer(traffic_endpoint(selected));
                 }
 
                 if (!platform::secure_random(std::as_writable_bytes(std::span(&local_sid, 1))) || local_sid == 0)

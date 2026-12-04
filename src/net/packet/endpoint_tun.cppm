@@ -11,6 +11,7 @@ export namespace packet {
         std::vector<std::string> addresses;
         std::vector<std::string> include_routes;
         std::vector<std::string> exclude_routes;
+        std::vector<std::string> optional_exclude_routes;
         std::vector<std::string> lan_bypass_routes;
         bool auto_route = false;
         bool exclude_private = false;

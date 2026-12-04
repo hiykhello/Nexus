@@ -100,40 +100,19 @@ namespace cli {
             return out;
         }
 
-        auto matches_socks5_source(Socks5UdpPacket const& pkt, std::optional<platform::IpAddress> const& target_ip,
-                                   std::vector<platform::SocketPeer> const& allowed_target_ips,
-                                   std::string_view target_host_l, std::uint16_t target_port) -> bool {
-            if (pkt.port != target_port) return false;
-            auto matches_ip_bytes = [](platform::IpAddress const& a, platform::SocketPeer const& b) -> bool {
-                static constexpr std::array<std::uint8_t, 12> kV4Mapped{0,0,0,0,0,0,0,0,0,0,0xff,0xff};
-                if ((a.size == 4 && b.family == 4) || (a.size == 16 && b.family == 6))
-                    return std::ranges::equal(std::span(b.address).first(a.size), a.view());
-                if (a.size == 4 && b.family == 6)
-                    return std::ranges::equal(std::span(b.address).first(12), kV4Mapped) &&
-                           std::ranges::equal(std::span(b.address).subspan(12, 4), a.view());
-                if (a.size == 16 && b.family == 4)
-                    return std::ranges::equal(a.view().first(12), kV4Mapped) &&
-                           std::ranges::equal(a.view().subspan(12, 4), std::span(b.address).first(4));
-                return false;
-            };
-            if (target_ip) {
-                std::uint8_t const exp_atyp = target_ip->size == 4 ? 0x01u : 0x04u;
-                return pkt.atyp == exp_atyp &&
-                    std::ranges::equal(std::span(pkt.addr).first(target_ip->size), target_ip->view());
-            }
-            if (pkt.atyp == 0x03u) {
-                auto src_l = lower_ascii(pkt.domain);
-                if (!src_l.empty() && src_l.back() == '.') src_l.pop_back();
-                return src_l == target_host_l;
-            }
-            if (pkt.atyp == 0x01u || pkt.atyp == 0x04u) {
-                platform::IpAddress pkt_ip{};
-                pkt_ip.size = pkt.atyp == 0x01u ? 4u : 16u;
-                std::ranges::copy_n(pkt.addr.begin(), pkt_ip.size, pkt_ip.address.begin());
-                return std::ranges::any_of(allowed_target_ips, [&](platform::SocketPeer const& p) {
-                    return matches_ip_bytes(pkt_ip, p);
-                });
-            }
+        auto matches_socks5_source(Socks5UdpPacket const& pkt, platform::IpAddress const& target_ip,
+                                   std::uint16_t target_port) -> bool {
+            if (pkt.port != target_port || (pkt.atyp != 0x01u && pkt.atyp != 0x04u)) return false;
+            static constexpr std::array<std::uint8_t, 12> kV4Mapped{0,0,0,0,0,0,0,0,0,0,0xff,0xff};
+            std::size_t const psz = pkt.atyp == 0x01u ? 4u : 16u;
+            if (target_ip.size == psz)
+                return std::ranges::equal(std::span(pkt.addr).first(psz), target_ip.view());
+            if (target_ip.size == 4 && psz == 16)
+                return std::ranges::equal(std::span(pkt.addr).first(12), kV4Mapped) &&
+                       std::ranges::equal(std::span(pkt.addr).subspan(12, 4), target_ip.view());
+            if (target_ip.size == 16 && psz == 4)
+                return std::ranges::equal(target_ip.view().first(12), kV4Mapped) &&
+                       std::ranges::equal(target_ip.view().subspan(12, 4), std::span(pkt.addr).first(4));
             return false;
         }
 
@@ -329,9 +308,14 @@ namespace cli {
         res.via_socks5 = !opts.socks5_proxy.empty();
         if (res.kind != "ntp" && res.kind != "dns" && res.kind != "stun") { res.error = "unsupported --kind (expected ntp, dns, or stun)"; return res; }
         std::string target_spec = opts.target;
-        if (target_spec.empty()) target_spec = (res.kind == "ntp") ? "time.cloudflare.com:123" : (res.kind == "dns" ? "1.1.1.1:53" : "stun.cloudflare.com:3478");
+        if (target_spec.empty()) {
+            if (res.via_socks5) target_spec = (res.kind == "ntp") ? "162.159.200.1:123" : (res.kind == "dns" ? "1.1.1.1:53" : "162.159.135.42:3478");
+            else target_spec = (res.kind == "ntp") ? "time.cloudflare.com:123" : (res.kind == "dns" ? "1.1.1.1:53" : "stun.cloudflare.com:3478");
+        }
         auto target_hp = platform::split_host_port(target_spec, true);
         if (!target_hp) { res.error = "invalid --target host:port"; return res; }
+        auto target_ip = platform::parse_ip_address(target_hp->host);
+        if (res.via_socks5 && !target_ip) { res.error = "SOCKS5 UDP probe requires a numeric IP --target"; return res; }
         std::uint32_t timeout_ms = std::clamp<std::uint32_t>(opts.timeout_ms ? opts.timeout_ms : 3000u, 100u, 30000u);
         std::uint32_t attempts = std::clamp<std::uint32_t>(opts.attempts ? opts.attempts : 2u, 1u, 10u);
 
@@ -395,13 +379,6 @@ namespace cli {
 
         auto udp = platform::open_udp_probe_socket(send_peer.family, true);
         if (!udp) { res.error = "UDP socket creation failed"; return res; }
-
-        auto target_ip = platform::parse_ip_address(target_hp->host);
-        std::vector<platform::SocketPeer> allowed_target_ips;
-        if (res.via_socks5 && !target_ip)
-            allowed_target_ips = platform::resolve_socket_endpoints(target_hp->host, target_hp->port, true);
-        auto target_host_l = lower_ascii(target_hp->host);
-        if (!target_host_l.empty() && target_host_l.back() == '.') target_host_l.pop_back();
         for (std::uint32_t att = 1; att <= attempts; ++att) {
             res.attempts = att;
             std::vector<std::uint8_t> req, wire;
@@ -428,7 +405,7 @@ namespace cli {
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
                 if (res.via_socks5) {
                     auto inner = unwrap_socks5_udp_packet(span);
-                    if (!inner || !matches_socks5_source(*inner, target_ip, allowed_target_ips, target_host_l, target_hp->port)) continue;
+                    if (!inner || !target_ip || !matches_socks5_source(*inner, *target_ip, target_hp->port)) continue;
                     span = inner->payload;
                 }
                 if (auto detail = verify_probe_response(res.kind, req, span)) {

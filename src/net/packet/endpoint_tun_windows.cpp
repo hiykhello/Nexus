@@ -26,17 +26,32 @@ namespace packet::endpoint_tun_detail {
 
             struct IoGuard {
                 WindowsEndpointTunBackend* self = nullptr;
-                ~IoGuard() {
-                    if (!self) return;
-                    std::lock_guard lk(self->io_mu_);
-                    if (--self->io_inflight_ == 0) self->io_cv_.notify_all();
+                IoGuard() = default;
+                explicit IoGuard(WindowsEndpointTunBackend* s) noexcept : self(s) {}
+                IoGuard(IoGuard const&) = delete;
+                auto operator=(IoGuard const&) -> IoGuard& = delete;
+                IoGuard(IoGuard&& o) noexcept : self(std::exchange(o.self, nullptr)) {}
+                auto operator=(IoGuard&& o) noexcept -> IoGuard& {
+                    if (this != &o) { reset(); self = std::exchange(o.self, nullptr); }
+                    return *this;
+                }
+                ~IoGuard() { reset(); }
+                auto reset() noexcept -> void {
+                    if (auto* s = std::exchange(self, nullptr)) {
+                        std::lock_guard lk(s->io_mu_);
+                        if (--s->io_inflight_ == 0) s->io_cv_.notify_all();
+                    }
                 }
             };
             auto enter_io() noexcept -> std::optional<IoGuard> {
-                std::lock_guard lk(io_mu_);
-                if (closed_.load(std::memory_order_acquire)) return std::nullopt;
-                ++io_inflight_;
-                return IoGuard{this};
+                std::optional<IoGuard> g;
+                {
+                    std::lock_guard lk(io_mu_);
+                    if (closed_.load(std::memory_order_acquire)) return g;
+                    ++io_inflight_;
+                    g.emplace(this);
+                }
+                return g;
             }
             auto wake_locked() noexcept -> void {
                 if (wake_event_) (void)::SetEvent(wake_event_);
@@ -82,13 +97,16 @@ namespace packet::endpoint_tun_detail {
                     ++io_inflight_;
                 }
                 IoGuard guard{this};
-                DWORD const ms = timeout.count() >= std::chrono::milliseconds::max().count()
+                DWORD const ms = timeout.count() >= static_cast<std::chrono::milliseconds::rep>(INFINITE - 1)
                     ? INFINITE
                     : static_cast<DWORD>(std::max<std::chrono::milliseconds::rep>(0, timeout.count()));
                 HANDLE handles[2]{wake_ev, read_ev};
                 DWORD rc = ::WaitForMultipleObjects(2, handles, FALSE, ms);
                 if (rc == WAIT_OBJECT_0) {
-                    ::ResetEvent(wake_ev);
+                    {
+                        std::lock_guard lk(io_mu_);
+                        if (!closed_.load(std::memory_order_acquire) && wake_event_) ::ResetEvent(wake_event_);
+                    }
                     return EndpointTunWaitResult::woken;
                 }
                 if (rc == WAIT_OBJECT_0 + 1) return EndpointTunWaitResult::readable;
@@ -98,6 +116,7 @@ namespace packet::endpoint_tun_detail {
 
             auto wake() noexcept -> void override {
                 std::lock_guard lk(io_mu_);
+                if (closed_.load(std::memory_order_acquire)) return;
                 wake_locked();
             }
 
@@ -123,15 +142,17 @@ namespace packet::endpoint_tun_detail {
             auto drained() const noexcept -> bool override { return network_.drained(); }
 
             auto close() noexcept -> void override {
+                HANDLE wake_to_close = nullptr;
                 {
                     std::unique_lock lk(io_mu_);
                     if (closed_.exchange(true, std::memory_order_acq_rel)) return;
                     wake_locked();
                     io_cv_.wait(lk, [&] { return io_inflight_ == 0; });
+                    wake_to_close = std::exchange(wake_event_, nullptr);
                 }
                 network_.stop();
                 tun_.close();
-                if (wake_event_) { ::CloseHandle(wake_event_); wake_event_ = nullptr; }
+                if (wake_to_close) (void)::CloseHandle(wake_to_close);
             }
         };
     }

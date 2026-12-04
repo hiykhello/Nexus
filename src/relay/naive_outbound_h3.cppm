@@ -216,19 +216,19 @@ namespace relay::naive_out_detail {
         };
 
         auto acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse = true,
-            Conn const* exclude = nullptr) -> capy::task<AcquireResult> {
+            std::uint64_t exclude_seq = 0) -> capy::task<AcquireResult> {
             if (stopped || caller_stop.stop_requested()) co_return AcquireResult{.error = TunnelConnectResult::failed};
             if (Clock::now() >= deadline) co_return AcquireResult{.error = TunnelConnectResult::timeout};
             pool.reap(Clock::now());
             if (allow_reuse) {
-                if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+                if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
             }
             auto wait = corosio::timeout(starting.scoped_lock(), deadline);
             auto [lock_ec, lock] = co_await LocalOpToken(std::move(wait), caller_stop);
             if (lock_ec || caller_stop.stop_requested() || stopped || Clock::now() >= deadline)
                 co_return AcquireResult{.error = Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
             if (allow_reuse) {
-                if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+                if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
             }
             pool.reap(Clock::now());
             auto slot = pool.reserve();
@@ -324,12 +324,12 @@ namespace relay::naive_out_detail {
 
         auto connect_auth(std::string authority, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (ready_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
-            Conn const* skip = nullptr;
+            std::uint64_t skip_seq = 0;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                auto res = co_await worker_.acquire(stop_, deadline, true, skip);
+                auto res = co_await worker_.acquire(stop_, deadline, true, skip_seq);
                 if (!res.lease) co_return res.error;
                 lease_.emplace(std::move(*res.lease));
-                auto open_dl = res.reused ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
+                auto open_dl = (attempt == 0 && res.reused) ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
                 auto open_op = lease_->connection().open_connect(
                     authority, profile_.auth_header, profile_.extra_headers, profile_.padding, open_dl);
                 auto st = co_await LocalOpToken(std::move(open_op), stop_);
@@ -337,10 +337,10 @@ namespace relay::naive_out_detail {
                 if (st) (*st)->release();
                 bool const retry = !st && attempt == 0 && res.reused &&
                     (!lease_->connection().usable() || Clock::now() >= open_dl) && !canceled_ && !session_.closed && Clock::now() < deadline;
-                skip = nullptr;
+                skip_seq = 0;
                 if (retry) {
                     if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1) lease_->connection().stop();
-                    else skip = &lease_->connection();
+                    else skip_seq = lease_->sequence();
                 }
                 lease_.reset();
                 if (retry) continue;
@@ -410,12 +410,12 @@ namespace relay::naive_out_detail {
                         profile_.auth_header, open_dl);
                     auto st = co_await LocalOpToken(std::move(open_op), stop_);
                     if (!st && !canceled_ && !session_.closed && (!lease_->connection().usable() || (lease_reused_ && Clock::now() >= open_dl)) && Clock::now() < open_deadline) {
-                        Conn const* skip = nullptr;
+                        std::uint64_t skip_seq = 0;
                         if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1) lease_->connection().stop();
-                        else skip = &lease_->connection();
+                        else skip_seq = lease_->sequence();
                         lease_.reset();
                         lease_reused_ = false;
-                        auto fresh = co_await worker_.acquire(stop_, open_deadline, true, skip);
+                        auto fresh = co_await worker_.acquire(stop_, open_deadline, true, skip_seq);
                         if (fresh.lease && !canceled_ && !session_.closed) {
                             lease_.emplace(std::move(*fresh.lease));
                             auto retry_op = lease_->connection().open_connect_udp(

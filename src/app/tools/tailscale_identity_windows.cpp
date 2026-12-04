@@ -74,6 +74,12 @@ namespace cli::tailscale_identity {
             }
             return false;
         }
+        auto is_owner_rights_sid(PSID sid) -> bool {
+            PSID raw = nullptr;
+            if (!::ConvertStringSidToSidW(L"S-1-3-4", &raw) || !raw) return false;
+            LocalMem guard{raw};
+            return ::EqualSid(sid, raw) != 0;
+        }
 
         auto verify_private_acl(HANDLE handle) -> bool {
             std::vector<std::uint8_t> tok_buf;
@@ -100,7 +106,7 @@ namespace cli::tailscale_identity {
                 auto const* allow = static_cast<ACCESS_ALLOWED_ACE const*>(ace_ptr);
                 PSID sid = const_cast<PSID>(reinterpret_cast<void const*>(&allow->SidStart));
                 if (!::IsValidSid(sid)) return false;
-                if (!::EqualSid(sid, user_sid) && !::EqualSid(sid, owner_sid) && !is_privileged_system_sid(sid))
+                if (!::EqualSid(sid, user_sid) && !::EqualSid(sid, owner_sid) && !is_privileged_system_sid(sid) && !is_owner_rights_sid(sid))
                     return false;
             }
             return true;
@@ -127,8 +133,15 @@ namespace cli::tailscale_identity {
         }
 
         auto store_record(std::wstring const& dir, std::wstring const& final_path, Record const& record) -> bool {
+            std::vector<std::uint8_t> tok_buf;
+            PSID user_sid = nullptr;
+            if (!current_user_sid(tok_buf, user_sid)) return false;
+            LPWSTR sid_str = nullptr;
+            if (!::ConvertSidToStringSidW(user_sid, &sid_str) || !sid_str) return false;
+            LocalMem sid_str_guard{sid_str};
+            std::wstring sddl = L"D:P(A;;FA;;;" + std::wstring(sid_str) + L")";
             PSECURITY_DESCRIPTOR sd = nullptr;
-            if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &sd, nullptr))
+            if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr))
                 return false;
             LocalMem sd_guard{sd};
             SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};

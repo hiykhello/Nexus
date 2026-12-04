@@ -71,9 +71,19 @@ namespace cli {
                 try {
                     reader = std::jthread([self = std::move(self)](std::stop_token st) noexcept {
                         struct AliveGuard {
-                            std::atomic_bool& flag;
-                            ~AliveGuard() { flag.store(false, std::memory_order_release); }
-                        } alive_guard{self->reader_alive};
+                            RawSlot& slot;
+                            ~AliveGuard() {
+                                std::lock_guard lk(slot.tun_mu);
+                                slot.reader_alive.store(false, std::memory_order_release);
+                            }
+                        } alive_guard{*self};
+                        auto fail_reader = [&](std::string msg) {
+                            std::lock_guard lk(self->tun_mu);
+                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                                self->reader_failed.store(true, std::memory_order_release);
+                                self->set_error(std::move(msg));
+                            }
+                        };
                         try {
                             std::vector<std::uint8_t> scratch(65536);
                         while (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
@@ -90,10 +100,7 @@ namespace cli {
                                 continue;
                             }
                             if (wr == packet::EndpointTunWaitResult::error) {
-                                if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
-                                    self->reader_failed.store(true, std::memory_order_release);
-                                    self->set_error("system TUN wait error");
-                                }
+                                fail_reader("system TUN wait error");
                                 break;
                             }
                             while (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
@@ -108,10 +115,7 @@ namespace cli {
                                     if (ec == std::errc::operation_would_block ||
                                         ec == std::errc::resource_unavailable_try_again)
                                         break;
-                                    if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
-                                        self->reader_failed.store(true, std::memory_order_release);
-                                        self->set_error("system TUN read failed: " + ec.message());
-                                    }
+                                    fail_reader("system TUN read failed: " + ec.message());
                                     return;
                                 }
                                 if (!*rd) break;
@@ -121,15 +125,9 @@ namespace cli {
                             }
                         }
                         } catch (std::exception const& ex) {
-                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
-                                self->reader_failed.store(true, std::memory_order_release);
-                                self->set_error(std::string("system TUN reader error: ") + ex.what());
-                            }
+                            fail_reader(std::string("system TUN reader error: ") + ex.what());
                         } catch (...) {
-                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
-                                self->reader_failed.store(true, std::memory_order_release);
-                                self->set_error("system TUN reader unknown failure");
-                            }
+                            fail_reader("system TUN reader unknown failure");
                         }
                     });
                 } catch (...) {
@@ -309,7 +307,9 @@ namespace cli {
 
             auto status() const -> EndpointSystemTunStatus {
                 std::lock_guard lk(status_mu);
-                bool const healthy = ok.load(std::memory_order_acquire) && ready.load(std::memory_order_acquire);
+                bool const healthy = ok.load(std::memory_order_acquire) &&
+                                     ready.load(std::memory_order_acquire) &&
+                                     all_drained.load(std::memory_order_acquire);
                 std::string msg = detail;
                 if (healthy == false && ok.load(std::memory_order_acquire) && msg.empty())
                     msg = "connecting";
@@ -328,16 +328,21 @@ namespace cli {
             std::optional<config::DnsRouting> dns;
             std::uint64_t config_generation = 0;
             std::unique_ptr<tailscale_outbound::SystemService> svc;
+            bool all_drained = true;
 
             auto start() -> std::expected<void, std::string> {
+                all_drained = true;
                 auto built = tailscale_outbound::make_system_service(
                     cfg, name, dns ? &*dns : nullptr, config_generation);
                 if (!built) return std::unexpected(built.error());
                 svc = std::move(*built);
                 return {};
             }
-            auto stop() noexcept -> void { if (svc) svc->stop(); svc.reset(); }
-            auto healthy() const noexcept -> bool { return !svc || svc->healthy(); }
+            auto stop() noexcept -> void {
+                if (svc) { svc->stop(); if (!svc->drained()) all_drained = false; svc.reset(); }
+            }
+            auto drained() const noexcept -> bool { return all_drained && (!svc || svc->drained()); }
+            auto healthy() const noexcept -> bool { return all_drained && (!svc || (svc->healthy() && svc->drained())); }
             auto status() const -> EndpointSystemTunStatus {
                 EndpointSystemTunStatus out{.healthy = healthy(), .interface_name = configured_iface};
                 if (svc) {
@@ -419,7 +424,8 @@ namespace cli {
         if (!impl_ || index >= impl_->order.size()) return false;
         auto [is_ts, slot_idx] = impl_->order[index];
         return is_ts ? impl_->ts_slots[slot_idx]->healthy()
-                     : impl_->raw_slots[slot_idx]->ok.load(std::memory_order_acquire);
+                     : (impl_->raw_slots[slot_idx]->ok.load(std::memory_order_acquire) &&
+                        impl_->raw_slots[slot_idx]->all_drained.load(std::memory_order_acquire));
     }
     auto EndpointSystemTunRuntime::endpoint_status(std::string_view name) const
         -> std::optional<EndpointSystemTunStatus> {
@@ -433,7 +439,8 @@ namespace cli {
     auto EndpointSystemTunRuntime::healthy() const noexcept -> bool {
         if (!impl_) return true;
         for (auto const& ts : impl_->ts_slots) if (!ts->healthy()) return false;
-        for (auto const& raw : impl_->raw_slots) if (!raw->ok.load(std::memory_order_acquire)) return false;
+        for (auto const& raw : impl_->raw_slots)
+            if (!raw->ok.load(std::memory_order_acquire) || !raw->all_drained.load(std::memory_order_acquire)) return false;
         return true;
     }
     auto EndpointSystemTunRuntime::failure() const -> std::optional<std::string> {
@@ -441,13 +448,19 @@ namespace cli {
         for (auto const& ts : impl_->ts_slots) {
             if (!ts->healthy()) {
                 auto st = ts->status();
-                return st.detail.empty() ? "Tailscale system TUN failed" : st.detail;
+                if (!st.detail.empty()) return st.detail;
+                return !ts->drained() ? "Tailscale system TUN failed to drain routes/interface"
+                                      : "Tailscale system TUN failed";
             }
         }
         for (auto const& raw : impl_->raw_slots) {
-            if (!raw->ok.load(std::memory_order_acquire)) {
+            bool const ok = raw->ok.load(std::memory_order_acquire);
+            bool const d = raw->all_drained.load(std::memory_order_acquire);
+            if (!ok || !d) {
                 auto st = raw->status();
-                return st.detail.empty() ? "system TUN endpoint failed" : st.detail;
+                if (!st.detail.empty()) return st.detail;
+                return !d ? "system TUN endpoint failed to drain routes/interface"
+                          : "system TUN endpoint failed";
             }
         }
         return std::nullopt;
@@ -458,6 +471,9 @@ namespace cli {
     }
     auto EndpointSystemTunRuntime::drained() const noexcept -> bool {
         if (!impl_) return true;
+        for (auto const& ts : impl_->ts_slots) {
+            if (ts && !ts->drained()) return false;
+        }
         for (auto const& raw : impl_->raw_slots) {
             if (!raw) continue;
             if (!raw->all_drained.load(std::memory_order_acquire)) return false;

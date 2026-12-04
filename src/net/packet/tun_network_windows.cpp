@@ -30,6 +30,8 @@ namespace packet {
         using GetForwardFn = decltype(&::GetIpForwardEntry2);
         using DeleteForwardFn = decltype(&::DeleteIpForwardEntry2);
         using GetBestRoute2Fn = decltype(&::GetBestRoute2);
+        using GetIpForwardTable2Fn = decltype(&::GetIpForwardTable2);
+        using FreeMibTableFn = decltype(&::FreeMibTable);
         using InitIpIfaceFn = decltype(&::InitializeIpInterfaceEntry);
         using GetIpIfaceFn = decltype(&::GetIpInterfaceEntry);
         using SetIpIfaceFn = decltype(&::SetIpInterfaceEntry);
@@ -79,6 +81,30 @@ namespace packet {
             static std::pair<std::mutex, std::vector<WindowsBypassEntry>> reg;
             return reg;
         }
+        auto active_windows_tun_luids() -> std::pair<std::mutex, std::vector<std::uint64_t>>& {
+            static std::pair<std::mutex, std::vector<std::uint64_t>> reg;
+            return reg;
+        }
+        auto is_windows_tun_luid(std::uint64_t luid, std::uint64_t self_luid) noexcept -> bool {
+            if (!luid || luid == self_luid) return true;
+            auto& [mu, list] = active_windows_tun_luids();
+            std::lock_guard lk(mu);
+            return std::ranges::contains(list, luid);
+        }
+        auto win_prefix_covers(IP_ADDRESS_PREFIX const& pfx, TunCidr const& exc) noexcept -> bool {
+            if (pfx.PrefixLength > exc.prefix) return false;
+            if (exc.family == 4 && pfx.Prefix.si_family == AF_INET) {
+                std::array<std::uint8_t, 16> a{};
+                std::memcpy(a.data(), &pfx.Prefix.Ipv4.sin_addr, 4);
+                return tun_cidr_covers({4, a, static_cast<std::uint8_t>(pfx.PrefixLength)}, exc);
+            }
+            if (exc.family == 6 && pfx.Prefix.si_family == AF_INET6) {
+                std::array<std::uint8_t, 16> a{};
+                std::memcpy(a.data(), &pfx.Prefix.Ipv6.sin6_addr, 16);
+                return tun_cidr_covers({6, a, static_cast<std::uint8_t>(pfx.PrefixLength)}, exc);
+            }
+            return false;
+        }
         auto same_bypass_row(MIB_IPFORWARD_ROW2 const& a, MIB_IPFORWARD_ROW2 const& b) noexcept -> bool {
             return a.InterfaceLuid.Value == b.InterfaceLuid.Value &&
                 a.DestinationPrefix.PrefixLength == b.DestinationPrefix.PrefixLength &&
@@ -98,7 +124,7 @@ namespace packet {
         DeleteUnicastFn del_unicast = nullptr;
         DeleteForwardFn del_forward = nullptr;
         std::uint64_t adapter_luid = 0;
-        bool active = false;
+        bool active = false, registered_luid = false;
 
         ~Impl() { shutdown(true); }
         auto shutdown(bool final_destroy = false) noexcept -> void {
@@ -120,8 +146,24 @@ namespace packet {
                         if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
                         auto st = del_forward(&it->row);
                         if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes.erase(it); }
+                        else if (final_destroy) { eit->refs = 0; it = routes.erase(it); }
                     }
                 }
+            } else if (final_destroy) {
+                auto& [mu, entries] = windows_bypass_registry();
+                std::lock_guard lk(mu);
+                for (auto const& r : routes) if (!r.is_capture)
+                    if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, r.row); });
+                        eit != entries.end()) {
+                        if (eit->refs > 1) --eit->refs;
+                        else if (!eit->owned) entries.erase(eit);
+                        else eit->refs = 0;
+                    }
+                routes.clear();
+            }
+            if (registered_luid && std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
+                auto& [mu, list] = active_windows_tun_luids();
+                std::lock_guard lk(mu); std::erase(list, adapter_luid); registered_luid = false;
             }
             if (del_unicast) {
                 for (auto it = addresses.end(); it != addresses.begin();) {
@@ -175,6 +217,12 @@ namespace packet {
         if (!impl_) impl_ = std::make_unique<Impl>();
         impl_->iphlp = iphlp;
         impl_->adapter_luid = adapter_luid;
+        {
+            auto& [mu, list] = active_windows_tun_luids();
+            std::lock_guard lk(mu);
+            if (!std::ranges::contains(list, adapter_luid)) list.push_back(adapter_luid);
+            impl_->registered_luid = true;
+        }
 
         auto init_u = reinterpret_cast<InitUnicastFn>(::GetProcAddress(iphlp, "InitializeUnicastIpAddressEntry"));
         auto add_u = reinterpret_cast<CreateUnicastFn>(::GetProcAddress(iphlp, "CreateUnicastIpAddressEntry"));
@@ -185,6 +233,8 @@ namespace packet {
         auto get_f = reinterpret_cast<GetForwardFn>(::GetProcAddress(iphlp, "GetIpForwardEntry2"));
         impl_->del_forward = reinterpret_cast<DeleteForwardFn>(::GetProcAddress(iphlp, "DeleteIpForwardEntry2"));
         auto get_best = reinterpret_cast<GetBestRoute2Fn>(::GetProcAddress(iphlp, "GetBestRoute2"));
+        auto get_fwd_table = reinterpret_cast<GetIpForwardTable2Fn>(::GetProcAddress(iphlp, "GetIpForwardTable2"));
+        auto free_mib = reinterpret_cast<FreeMibTableFn>(::GetProcAddress(iphlp, "FreeMibTable"));
         auto init_if = reinterpret_cast<InitIpIfaceFn>(::GetProcAddress(iphlp, "InitializeIpInterfaceEntry"));
         auto get_if = reinterpret_cast<GetIpIfaceFn>(::GetProcAddress(iphlp, "GetIpInterfaceEntry"));
         auto set_if = reinterpret_cast<SetIpIfaceFn>(::GetProcAddress(iphlp, "SetIpInterfaceEntry"));
@@ -208,12 +258,28 @@ namespace packet {
             MIB_IPFORWARD_ROW2 best{};
             init_f(&best);
             auto st = get_best(nullptr, 0, nullptr, &dst, 0, &best, &best_src);
-            if (st == ERROR_NOT_FOUND || st == ERROR_NETWORK_UNREACHABLE || st == ERROR_HOST_UNREACHABLE)
+            if (st == NO_ERROR && !is_windows_tun_luid(best.InterfaceLuid.Value, adapter_luid))
+                return ResolvedExclude{best.InterfaceLuid, best.NextHop};
+            if (st != NO_ERROR && st != ERROR_NOT_FOUND && st != ERROR_NETWORK_UNREACHABLE && st != ERROR_HOST_UNREACHABLE)
+                return std::unexpected(std::error_code{static_cast<int>(st), std::system_category()});
+            if (!get_fwd_table || !free_mib)
                 return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            if (st != NO_ERROR) return std::unexpected(std::error_code{static_cast<int>(st), std::system_category()});
-            if (best.InterfaceLuid.Value == 0 || best.InterfaceLuid.Value == adapter_luid)
-                return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            return ResolvedExclude{best.InterfaceLuid, best.NextHop};
+            PMIB_IPFORWARD_TABLE2 tbl = nullptr;
+            auto tst = get_fwd_table(exc.family == 6 ? AF_INET6 : AF_INET, &tbl);
+            if (tst != NO_ERROR || !tbl)
+                return std::unexpected(std::error_code{static_cast<int>(tst ? tst : ERROR_NOT_FOUND), std::system_category()});
+            struct TblGuard { PMIB_IPFORWARD_TABLE2 p; FreeMibTableFn fn; ~TblGuard() { if (p && fn) fn(p); } } tguard{tbl, free_mib};
+            std::optional<MIB_IPFORWARD_ROW2> chosen;
+            for (ULONG i = 0; i < tbl->NumEntries; ++i) {
+                auto const& r = tbl->Table[i];
+                if (r.Loopback || is_windows_tun_luid(r.InterfaceLuid.Value, adapter_luid)) continue;
+                if (!win_prefix_covers(r.DestinationPrefix, exc)) continue;
+                if (!chosen || r.DestinationPrefix.PrefixLength > chosen->DestinationPrefix.PrefixLength ||
+                    (r.DestinationPrefix.PrefixLength == chosen->DestinationPrefix.PrefixLength && r.Metric < chosen->Metric))
+                    chosen = r;
+            }
+            if (!chosen) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
+            return ResolvedExclude{chosen->InterfaceLuid, chosen->NextHop};
         };
         auto configure_interface = [&]() -> std::error_code {
             bool const need_v4 = std::ranges::any_of(plan.addresses, [](auto const& a) { return a.family == 4; }) ||

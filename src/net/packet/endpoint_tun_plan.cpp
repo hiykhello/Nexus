@@ -74,19 +74,25 @@ namespace packet {
 
         TunPrefixIndex const hard_exc_index(plan.excludes);
         std::unordered_set<TunCidr, TunCidrHash> seen_opt;
-        for (auto const& raw : cfg.lan_bypass_routes) {
+        auto push_opt = [&](std::string_view raw, std::string_view err_prefix) -> std::expected<void, std::string> {
             auto parsed = parse_endpoint_address_cidr(raw);
-            if (!parsed) return std::unexpected("invalid endpoint LAN bypass route CIDR: " + raw);
+            if (!parsed) return std::unexpected(std::string(err_prefix) + std::string(raw));
             auto masked = mask_tun_cidr(*parsed);
             if (family_enabled(masked.family) && !seen_exc.contains(masked) && seen_opt.insert(masked).second)
                 plan.optional_excludes.push_back(masked);
-        }
+            return {};
+        };
+        for (auto const& raw : cfg.optional_exclude_routes)
+            if (auto r = push_opt(raw, "invalid endpoint optional exclude route CIDR: "); !r) return std::unexpected(r.error());
+        for (auto const& raw : cfg.lan_bypass_routes)
+            if (auto r = push_opt(raw, "invalid endpoint LAN bypass route CIDR: "); !r) return std::unexpected(r.error());
 
         std::vector<TunCidr> combined_exc = plan.excludes;
         combined_exc.insert(combined_exc.end(), plan.optional_excludes.begin(), plan.optional_excludes.end());
         TunPrefixIndex const all_exc_index(combined_exc);
         auto emit_include = [&](TunCidr const& candidate) {
-            if (!hard_exc_index.covers(candidate) && !seen_exc.contains(candidate) && seen_rt.insert(candidate).second)
+            if (!hard_exc_index.covers(candidate) && !seen_exc.contains(candidate) &&
+                !seen_opt.contains(candidate) && seen_rt.insert(candidate).second)
                 plan.routes.push_back(candidate);
         };
         auto emit_auto = [&](TunCidr const& candidate) {

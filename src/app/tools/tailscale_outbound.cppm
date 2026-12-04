@@ -10,6 +10,7 @@ export namespace cli::tailscale_outbound {
     struct SystemService {
         virtual ~SystemService() = default;
         [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
+        [[nodiscard]] virtual auto drained() const noexcept -> bool = 0;
         [[nodiscard]] virtual auto device_name() const -> std::string = 0;
         [[nodiscard]] virtual auto failure() const -> std::optional<std::string> = 0;
         virtual auto stop() noexcept -> void = 0;

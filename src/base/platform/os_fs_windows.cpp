@@ -27,7 +27,16 @@ namespace platform {
         struct LocalFreeGuard { HLOCAL ptr = nullptr; ~LocalFreeGuard() { if (ptr) ::LocalFree(ptr); } };
         struct WinHandleGuard {
             HANDLE h = INVALID_HANDLE_VALUE;
-            ~WinHandleGuard() { if (h != INVALID_HANDLE_VALUE && h != nullptr) ::CloseHandle(h); }
+            WinHandleGuard() = default;
+            explicit WinHandleGuard(HANDLE hh) noexcept : h(hh) {}
+            ~WinHandleGuard() { reset(); }
+            WinHandleGuard(WinHandleGuard const&) = delete;
+            auto operator=(WinHandleGuard const&) -> WinHandleGuard& = delete;
+            WinHandleGuard(WinHandleGuard&& o) noexcept : h(std::exchange(o.h, INVALID_HANDLE_VALUE)) {}
+            auto operator=(WinHandleGuard&& o) noexcept -> WinHandleGuard& {
+                if (this != &o) { reset(); h = std::exchange(o.h, INVALID_HANDLE_VALUE); }
+                return *this;
+            }
             auto reset() noexcept -> void { if (h != INVALID_HANDLE_VALUE && h != nullptr) { ::CloseHandle(h); h = INVALID_HANDLE_VALUE; } }
         };
 
@@ -36,6 +45,7 @@ namespace platform {
         constexpr ULONG kFileOpts = 0x00000040u | 0x00200000u | 0x00000020u; // NON_DIR | OPEN_REPARSE_POINT | SYNC
         constexpr ULONG kAnyOpts = 0x00200000u | 0x00000020u;
         constexpr ULONG kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        constexpr NTSTATUS kStatusAccessDenied = static_cast<NTSTATUS>(0xC0000022u);
         constexpr NTSTATUS kStatusNotFound = static_cast<NTSTATUS>(0xC0000034u);
         constexpr NTSTATUS kStatusCollision = static_cast<NTSTATUS>(0xC0000035u);
         constexpr NTSTATUS kStatusPathNotFound = static_cast<NTSTATUS>(0xC000003Au);
@@ -65,21 +75,66 @@ namespace platform {
                    (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
                    (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
         }
+        auto split_win_abs_root(std::wstring_view raw, std::wstring& root_out, std::vector<std::wstring>& parts_out) -> bool {
+            root_out.clear(); parts_out.clear();
+            auto is_alpha = [](wchar_t c) noexcept { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); };
+            std::wstring_view rem;
+            bool ext = false;
+            auto ieq_unc = [](std::wstring_view s) noexcept {
+                return s.size() >= 4 && (s[0] == L'U' || s[0] == L'u') && (s[1] == L'N' || s[1] == L'n') &&
+                    (s[2] == L'C' || s[2] == L'c') && s[3] == L'\\';
+            };
+            if (raw.starts_with(L"\\\\?\\") || raw.starts_with(L"\\\\.\\")) {
+                ext = true;
+                auto tail = raw.substr(4);
+                if (tail.size() >= 3 && is_alpha(tail[0]) && tail[1] == L':' && tail[2] == L'\\') {
+                    root_out.assign(raw.substr(0, 7)); rem = tail.substr(3);
+                } else if (ieq_unc(tail)) {
+                    auto unc = tail.substr(4);
+                    auto sep = unc.find(L'\\'); if (sep == std::wstring_view::npos || sep == 0) return false;
+                    auto after = unc.substr(sep + 1);
+                    auto sh_end = after.find(L'\\');
+                    auto sh = sh_end == std::wstring_view::npos ? after : after.substr(0, sh_end);
+                    if (sh.empty()) return false;
+                    root_out = std::wstring(raw.substr(0, 4)) + std::wstring(tail.substr(0, 4)) +
+                        std::wstring(unc.substr(0, sep + 1)) + std::wstring(sh) + L"\\";
+                    rem = sh_end == std::wstring_view::npos ? std::wstring_view{} : after.substr(sh_end + 1);
+                } else return false;
+            } else if (raw.size() >= 3 && is_alpha(raw[0]) && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) {
+                root_out = {raw[0], L':', L'\\'}; rem = raw.substr(3);
+            } else if (raw.starts_with(L"\\\\") || raw.starts_with(L"//")) {
+                auto sep = raw.find_first_of(L"\\/", 2); if (sep == std::wstring_view::npos || sep <= 2) return false;
+                auto after = raw.substr(sep + 1);
+                auto sh_end = after.find_first_of(L"\\/");
+                auto sh = sh_end == std::wstring_view::npos ? after : after.substr(0, sh_end);
+                if (sh.empty()) return false;
+                root_out = L"\\\\" + std::wstring(raw.substr(2, sep - 2)) + L"\\" + std::wstring(sh) + L"\\";
+                rem = sh_end == std::wstring_view::npos ? std::wstring_view{} : after.substr(sh_end + 1);
+            } else return false;
+            std::size_t pos = 0;
+            while (pos < rem.size()) {
+                std::size_t next = ext ? rem.find(L'\\', pos) : rem.find_first_of(L"\\/", pos);
+                auto seg = next == std::wstring_view::npos ? rem.substr(pos) : rem.substr(pos, next - pos);
+                if (!seg.empty()) {
+                    if (seg == L"..") return false;
+                    if (seg == L".") { if (ext) return false; }
+                    else parts_out.emplace_back(seg);
+                }
+                if (next == std::wstring_view::npos) break;
+                pos = next + 1;
+            }
+            return !root_out.empty();
+        }
         auto open_verified_dir_chain(std::filesystem::path const& dir, bool create_missing,
                                      ACCESS_MASK leaf_access, PSECURITY_DESCRIPTOR create_sd)
             -> std::expected<WinHandleGuard, std::string> {
             std::error_code ec;
-            auto norm = std::filesystem::absolute(dir, ec).lexically_normal();
-            auto root = norm.root_path();
-            if (ec || norm.empty() || root.empty())
-                return std::unexpected("unsafe directory path: " + dir.string());
+            auto abs = std::filesystem::absolute(dir, ec);
+            auto norm = abs.lexically_normal();
+            std::wstring root;
             std::vector<std::wstring> parts;
-            for (auto const& comp : norm.relative_path()) {
-                auto s = comp.native();
-                if (s.empty() || s == L".") continue;
-                if (s == L"..") return std::unexpected("unsafe directory path: " + dir.string());
-                parts.push_back(std::move(s));
-            }
+            if (ec || norm.empty() || !split_win_abs_root(norm.native(), root, parts))
+                return std::unexpected("unsafe directory path: " + dir.string());
             ACCESS_MASK root_acc = parts.empty()
                 ? leaf_access
                 : (FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE);
@@ -87,14 +142,14 @@ namespace platform {
                 FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
             if (cur.h == INVALID_HANDLE_VALUE || !is_dir_handle_no_reparse(cur.h))
                 return std::unexpected("unsafe directory root: " + dir.string());
+            constexpr ACCESS_MASK kTraverse = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
             for (std::size_t i = 0; i < parts.size(); ++i) {
                 bool const last = (i + 1u == parts.size());
-                ACCESS_MASK acc = last
-                    ? leaf_access
-                    : (FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES |
-                       (create_missing ? FILE_ADD_SUBDIRECTORY : 0u) | SYNCHRONIZE);
+                ACCESS_MASK acc = last ? leaf_access : (kTraverse | (create_missing ? FILE_ADD_SUBDIRECTORY : 0u));
                 HANDLE nh = INVALID_HANDLE_VALUE;
                 NTSTATUS st = nt_open_rel(cur.h, parts[i], acc, FILE_ATTRIBUTE_DIRECTORY, kShareAll, kFileOpen, kDirOpts, nullptr, nh);
+                if (!last && create_missing && st == kStatusAccessDenied)
+                    st = nt_open_rel(cur.h, parts[i], kTraverse, FILE_ATTRIBUTE_DIRECTORY, kShareAll, kFileOpen, kDirOpts, nullptr, nh);
                 if ((st == kStatusNotFound || st == kStatusPathNotFound) && create_missing) {
                     st = nt_open_rel(cur.h, parts[i], acc, FILE_ATTRIBUTE_DIRECTORY, kShareAll, kFileCreate, kDirOpts,
                                      last ? create_sd : nullptr, nh);

@@ -21,7 +21,7 @@ export namespace tailscale::wireguard_tun_detail {
         void* notify_ctx_ = nullptr;
         std::size_t notify_active_ = 0;
         std::condition_variable notify_done_cv_, done_cv_;
-        bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false;
+        bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false, drain_failed_ = false;
         bool waiter_armed_ = true, wait_stop_ = false;
 
         auto wake_notify_locked(std::unique_lock<std::mutex>& lock) noexcept -> void {
@@ -87,7 +87,10 @@ export namespace tailscale::wireguard_tun_detail {
             stop_waiter(raw);
             std::unique_ptr<packet::EndpointTunPort> doomed;
             { std::lock_guard io_lk(io_mutex_); doomed = std::move(port_); ++fd_gen_; }
-            if (doomed) doomed->close();
+            if (doomed) {
+                doomed->close();
+                if (!doomed->drained()) { std::lock_guard lock(mutex_); drain_failed_ = true; failed_ = true; }
+            }
         }
         auto apply_port(packet::EndpointTunConfig const& cfg) -> bool {
             packet::EndpointTunPort* raw = nullptr;
@@ -108,6 +111,7 @@ export namespace tailscale::wireguard_tun_detail {
                     return true;
                 }
                 existing->close();
+                if (!existing->drained()) { std::lock_guard lock(mutex_); drain_failed_ = true; failed_ = true; }
                 return false;
             }
             auto opened = packet::EndpointSystemTunDevice::open(cfg);
@@ -253,6 +257,12 @@ export namespace tailscale::wireguard_tun_detail {
             return port_ ? std::string(port_->device_name()) : std::string{};
         }
         auto failed() const noexcept -> bool { std::lock_guard lock(mutex_); return failed_; }
+        auto drained() const noexcept -> bool {
+            std::lock_guard lock(mutex_);
+            if (drain_failed_) return false;
+            std::lock_guard io_lk(io_mutex_);
+            return !port_ || port_->drained();
+        }
         auto pending() const noexcept -> bool { std::lock_guard lock(mutex_); return busy_ || desired_gen_ != completed_gen_; }
         auto resume_waiter() noexcept -> void {
             std::lock_guard wlk(wait_mu_);

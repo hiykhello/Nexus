@@ -95,6 +95,7 @@ export namespace relay::ovpn_detail {
         endpoints::RawL3Callbacks raw_l3;
         std::string resolved_outer_cidr;
         std::vector<std::string> resolved_outer_excludes;
+        std::vector<net::UdpEndpoint> resolved_peers;
         containers::RingQueue<kTxQueueCap> tx_ring;
         std::array<std::vector<std::uint8_t>, kTxQueueCap> tx_slots;
         capy::async_event ready_event, tx_event, timer_wake;

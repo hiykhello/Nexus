@@ -171,8 +171,8 @@ namespace relay::naive_out_detail {
             TunnelConnectResult error = TunnelConnectResult::failed;
         };
 
-        auto acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse = true)
-            -> capy::task<AcquireResult>;
+        auto acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse = true,
+                     std::uint64_t exclude_seq = 0) -> capy::task<AcquireResult>;
     };
 
     struct H2Profile {
@@ -211,19 +211,19 @@ namespace relay::naive_out_detail {
     };
 
     inline auto H2Worker::acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse,
-        Conn const* exclude) -> capy::task<AcquireResult> {
+        std::uint64_t exclude_seq) -> capy::task<AcquireResult> {
         if (stopped || caller_stop.stop_requested()) co_return AcquireResult{.error = TunnelConnectResult::failed};
         if (Clock::now() >= deadline) co_return AcquireResult{.error = TunnelConnectResult::timeout};
         pool.reap(Clock::now());
         if (allow_reuse) {
-            if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+            if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
         }
         auto wait = corosio::timeout(starting.scoped_lock(), deadline);
         auto [lock_ec, lock] = co_await LocalOpToken(std::move(wait), caller_stop);
         if (lock_ec || caller_stop.stop_requested() || stopped || Clock::now() >= deadline)
             co_return AcquireResult{.error = Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
         if (allow_reuse) {
-            if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+            if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
         }
         pool.reap(Clock::now());
         auto slot = pool.reserve();
@@ -307,13 +307,13 @@ namespace relay::naive_out_detail {
 
         auto connect_auth(std::string authority, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (ready_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
-            typename Worker::Conn const* skip = nullptr;
+            std::uint64_t skip_seq = 0;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                auto res = co_await worker_.acquire(stop_, deadline, true, skip);
+                auto res = co_await worker_.acquire(stop_, deadline, true, skip_seq);
                 if (res.h1_fallback) { h1_conn_ = std::move(res.h1_fallback); co_return co_await handshake_h1(authority, deadline); }
                 if (!res.lease) co_return res.error;
                 lease_.emplace(std::move(*res.lease));
-                auto open_dl = res.reused ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
+                auto open_dl = (attempt == 0 && res.reused) ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
                 auto open_op = lease_->connection().open_connect(
                     authority, profile_.auth_header, profile_.extra_headers, profile_.padding, open_dl);
                 auto st = co_await LocalOpToken(std::move(open_op), stop_);
@@ -326,12 +326,12 @@ namespace relay::naive_out_detail {
                 bool const retry = !st && attempt == 0 && res.reused &&
                     (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
-                skip = nullptr;
+                skip_seq = 0;
                 if (retry) {
                     if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1)
                         lease_->connection().stop();
                     else
-                        skip = &lease_->connection();
+                        skip_seq = lease_->sequence();
                 }
                 lease_.reset();
                 if (retry) continue;

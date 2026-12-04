@@ -35,17 +35,32 @@ namespace packet::endpoint_tun_detail {
 
             struct IoGuard {
                 DarwinEndpointTunBackend* self = nullptr;
-                ~IoGuard() {
-                    if (!self) return;
-                    std::lock_guard lk(self->io_mu_);
-                    if (--self->io_inflight_ == 0) self->io_cv_.notify_all();
+                IoGuard() = default;
+                explicit IoGuard(DarwinEndpointTunBackend* s) noexcept : self(s) {}
+                IoGuard(IoGuard const&) = delete;
+                auto operator=(IoGuard const&) -> IoGuard& = delete;
+                IoGuard(IoGuard&& o) noexcept : self(std::exchange(o.self, nullptr)) {}
+                auto operator=(IoGuard&& o) noexcept -> IoGuard& {
+                    if (this != &o) { reset(); self = std::exchange(o.self, nullptr); }
+                    return *this;
+                }
+                ~IoGuard() { reset(); }
+                auto reset() noexcept -> void {
+                    if (auto* s = std::exchange(self, nullptr)) {
+                        std::lock_guard lk(s->io_mu_);
+                        if (--s->io_inflight_ == 0) s->io_cv_.notify_all();
+                    }
                 }
             };
             auto enter_io() noexcept -> std::optional<IoGuard> {
-                std::lock_guard lk(io_mu_);
-                if (closed_.load(std::memory_order_acquire)) return std::nullopt;
-                ++io_inflight_;
-                return IoGuard{this};
+                std::optional<IoGuard> g;
+                {
+                    std::lock_guard lk(io_mu_);
+                    if (closed_.load(std::memory_order_acquire)) return g;
+                    ++io_inflight_;
+                    g.emplace(this);
+                }
+                return g;
             }
             auto wake_locked() noexcept -> void {
                 if (wake_wr_ < 0) return;
@@ -107,9 +122,14 @@ namespace packet::endpoint_tun_detail {
                 if (rc < 0) return EndpointTunWaitResult::error;
                 if (rc == 0) return EndpointTunWaitResult::timeout;
                 if (nfds == 2 && (fds[1].revents & POLLIN)) {
-                    std::array<std::uint8_t, 64> scratch{};
-                    while (::read(wake_r, scratch.data(), scratch.size()) > 0) {}
-                    if (fds[0].revents & POLLIN) return EndpointTunWaitResult::readable;
+                    if (!closed_.load(std::memory_order_acquire)) {
+                        std::lock_guard lk(io_mu_);
+                        if (!closed_.load(std::memory_order_acquire) && wake_r >= 0) {
+                            std::array<std::uint8_t, 64> scratch{};
+                            while (::read(wake_r, scratch.data(), scratch.size()) > 0) {}
+                        }
+                    }
+                    if (!closed_.load(std::memory_order_acquire) && (fds[0].revents & POLLIN)) return EndpointTunWaitResult::readable;
                     return EndpointTunWaitResult::woken;
                 }
                 if (fds[0].revents & (POLLERR | POLLNVAL | POLLHUP)) return EndpointTunWaitResult::error;
@@ -118,6 +138,7 @@ namespace packet::endpoint_tun_detail {
 
             auto wake() noexcept -> void override {
                 std::lock_guard lk(io_mu_);
+                if (closed_.load(std::memory_order_acquire)) return;
                 wake_locked();
             }
 
@@ -142,16 +163,19 @@ namespace packet::endpoint_tun_detail {
             auto drained() const noexcept -> bool override { return network_.drained(); }
 
             auto close() noexcept -> void override {
+                int rd = -1, wr = -1;
                 {
                     std::unique_lock lk(io_mu_);
                     if (closed_.exchange(true, std::memory_order_acq_rel)) return;
                     wake_locked();
                     io_cv_.wait(lk, [&] { return io_inflight_ == 0; });
+                    rd = std::exchange(wake_rd_, -1);
+                    wr = std::exchange(wake_wr_, -1);
                 }
                 network_.stop();
                 tun_.close();
-                if (wake_rd_ >= 0) { (void)::close(wake_rd_); wake_rd_ = -1; }
-                if (wake_wr_ >= 0) { (void)::close(wake_wr_); wake_wr_ = -1; }
+                if (rd >= 0) (void)::close(rd);
+                if (wr >= 0) (void)::close(wr);
             }
         };
     }

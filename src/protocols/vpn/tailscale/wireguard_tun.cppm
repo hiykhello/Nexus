@@ -45,6 +45,8 @@ export namespace tailscale::wireguard_tun {
         auto mapping() const noexcept -> std::optional<net::UdpEndpoint>;
         auto discovery_key() const noexcept -> std::optional<control_messages::DiscoKey>;
         auto healthy() const noexcept -> bool;
+        [[nodiscard]] auto drained() const noexcept -> bool;
+        auto shutdown_tun() noexcept -> bool;
         auto install(map_session::State const&) -> bool;
         auto revoke() noexcept -> void;
         auto poll() -> bool;

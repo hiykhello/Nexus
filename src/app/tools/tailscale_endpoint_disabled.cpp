@@ -7,6 +7,7 @@ namespace cli::tailscale_endpoint {
     SystemService::SystemService(std::unique_ptr<Impl>) noexcept {}
     SystemService::~SystemService() = default;
     auto SystemService::healthy() const noexcept -> bool { return false; }
+    auto SystemService::drained() const noexcept -> bool { return drained_; }
     auto SystemService::device_name() const -> std::string { return {}; }
     auto SystemService::failure() const -> std::optional<std::string> {
         return std::string("Tailscale endpoint is unavailable in this build");

@@ -484,13 +484,17 @@ routing { final "direct"; }
     require(elapsed_ms < 2000, std::format("R3B1-M2 diamond ruleset validation stalled: {}ms", elapsed_ms));
     require(!d_udp && d_udp.error().contains("fallback-delay") && !d_and && d_and.error().contains("fallback-delay"), "R3B1-M2 diamond UDP-only rejected");
     require(d_tcp.has_value() && d_cyc.has_value(), "R3B1-M2 diamond TCP & cyclic rulesets parsed cleanly");
-    // B2-M7: Reject non-network host bits in masque-server client-address (RFC 9484 ADDRESS_ASSIGN).
-    require(!config::parse_kdl(std::format(
-        "schema-version 1; role \"server\"\nendpoints {{ masque-server \"mq-bad\" {{ listen \"127.0.0.1:8443\"; authority \"masque.example\"; "
-        "authentication {{ bearer-file \"{}\"; }}; tls {{ certificate-file \"{}\"; private-key-file \"{}\"; }}; "
-        "address \"10.71.0.1/24\"; client-address \"10.71.0.2/24\"; advertise-routes \"10.71.0.0/24\"; allow-ip \"10.71.0.0/24\"; }}; }}\n"
-        "outbounds {{ direct \"direct\"; }}\nrouting {{ final \"direct\"; }}\n",
-        np("mq.bearer"), np("ca.pem"), np("cli.key"))).has_value(), "B2-M7 reject masque-server client-address with host bits");
+    // B2-M6/M7: Reject non-network host bits in system masque-server client-address; allow userspace pools.
+    auto make_mq_kdl = [&](std::string_view name, std::string_view extra) {
+        return std::format(
+            "schema-version 1; role \"server\"\nendpoints {{ masque-server \"{}\" {{ listen \"127.0.0.1:8443\"; authority \"masque.example\"; {} "
+            "authentication {{ bearer-file \"{}\"; }}; tls {{ certificate-file \"{}\"; private-key-file \"{}\"; }}; "
+            "address \"10.71.0.1/24\"; client-address \"10.71.0.2/24\"; advertise-routes \"10.71.0.0/24\"; allow-ip \"10.71.0.0/24\"; }}; }}\n"
+            "outbounds {{ direct \"direct\"; }}\nrouting {{ final \"direct\"; }}\n",
+            name, extra, np("mq.bearer"), np("ca.pem"), np("cli.key"));
+    };
+    require(!config::parse_kdl(make_mq_kdl("mq-bad", "system #true;")).has_value(), "B2-M7 reject system masque-server client-address with host bits");
+    require(config::parse_kdl(make_mq_kdl("mq-pool", "")).has_value(), "B2-M6 accept userspace masque-server host-bit lease pool");
     std::println("config_endpoints: ALL PASSED");
     return 0;
 }
