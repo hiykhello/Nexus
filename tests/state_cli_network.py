@@ -105,7 +105,7 @@ fake-ip server="dns" ipv4-pool="198.18.0.0/22" ipv6-pool="fd15:4231::/96"
         # One complete record is needed before the separate torn-tail fault.
         if not durable:
             deadline = time.monotonic() + 3
-            complete=64+14+len("known.private.test")
+            complete=72+14+len("known.private.test")
             while (state / "fakeip/fakeip.wal").stat().st_size < complete and time.monotonic() < deadline:
                 time.sleep(.02)
             assert (state / "fakeip/fakeip.wal").stat().st_size == complete

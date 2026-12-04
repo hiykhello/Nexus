@@ -17,73 +17,154 @@ namespace dns {
             if (!label || label>63) return {};
             return std::string_view(storage.data(),out);
         }
+
+        template<class HashFn>
+        auto table_insert(std::vector<std::uint32_t>& table, std::uint32_t empty_val,
+                          std::uint32_t idx, HashFn&& hash_of) noexcept -> void {
+            auto const mask=table.size()-1;
+            auto slot=hash_of(idx)&mask;
+            while (table[slot]!=empty_val) {
+                if (table[slot]==idx) return;
+                slot=(slot+1)&mask;
+            }
+            table[slot]=idx;
+        }
+
+        template<class HashFn>
+        auto table_erase(std::vector<std::uint32_t>& table, std::uint32_t empty_val,
+                         std::uint32_t idx, HashFn&& hash_of) noexcept -> void {
+            if (table.empty()) return;
+            auto const mask=table.size()-1;
+            auto slot=hash_of(idx)&mask;
+            while (table[slot]!=empty_val && table[slot]!=idx) slot=(slot+1)&mask;
+            if (table[slot]==empty_val) return;
+            auto hole=slot;
+            for (;;) {
+                slot=(slot+1)&mask;
+                auto moved=table[slot];
+                if (moved==empty_val) { table[hole]=empty_val; return; }
+                auto home=hash_of(moved)&mask;
+                if (((hole-home)&mask)<((slot-home)&mask)) {
+                    table[hole]=moved;
+                    hole=slot;
+                }
+            }
+        }
     }
     auto FakeIpPool::forward_hash(std::uint64_t view,std::string_view domain) noexcept -> std::size_t {
         return static_cast<std::size_t>(containers::mul_mix64(
             containers::fast_hash_u64(view),containers::fast_hash_bytes(domain)));
     }
-    auto FakeIpPool::index_find(std::uint64_t view,std::string_view domain) const noexcept
-        -> std::optional<std::size_t> {
-        auto const mask=index_.size()-1;
+    auto FakeIpPool::offset_hash(std::uint32_t offset) noexcept -> std::size_t {
+        return static_cast<std::size_t>(containers::fast_hash_u64(offset));
+    }
+    auto FakeIpPool::domain_find(std::uint64_t view,std::string_view domain) const noexcept
+        -> std::optional<std::uint32_t> {
+        if (domain_index_.empty()) return std::nullopt;
+        auto const mask=domain_index_.size()-1;
         auto slot=forward_hash(view,domain)&mask;
         for (;;) {
-            auto idx=index_[slot];
+            auto idx=domain_index_[slot];
             if (idx==empty_slot) return std::nullopt;
             auto const& e=entries_[idx];
             if (e.view==view && e.domain==domain) return idx;
             slot=(slot+1)&mask;
         }
     }
-    auto FakeIpPool::index_insert(std::uint32_t entry_idx) noexcept -> void {
-        auto const& e=entries_[entry_idx];
-        auto const mask=index_.size()-1;
-        auto slot=forward_hash(e.view,e.domain)&mask;
-        while (index_[slot]!=empty_slot) {
-            if (index_[slot]==entry_idx) return;
-            slot=(slot+1)&mask;
-        }
-        index_[slot]=entry_idx;
-    }
-    auto FakeIpPool::index_erase(std::uint32_t entry_idx) noexcept -> void {
-        auto const& e=entries_[entry_idx];
-        auto const mask=index_.size()-1;
-        auto slot=forward_hash(e.view,e.domain)&mask;
-        while (index_[slot]!=empty_slot && index_[slot]!=entry_idx) slot=(slot+1)&mask;
-        if (index_[slot]==empty_slot) return;
-        auto hole=slot;
+    auto FakeIpPool::offset_find(std::uint32_t offset) const noexcept -> std::optional<std::uint32_t> {
+        if (offset_index_.empty()) return std::nullopt;
+        auto const mask=offset_index_.size()-1;
+        auto slot=offset_hash(offset)&mask;
         for (;;) {
+            auto idx=offset_index_[slot];
+            if (idx==empty_slot) return std::nullopt;
+            if (entries_[idx].offset==offset) return idx;
             slot=(slot+1)&mask;
-            auto moved=index_[slot];
-            if (moved==empty_slot) { index_[hole]=empty_slot; return; }
-            auto const& me=entries_[moved];
-            auto home=forward_hash(me.view,me.domain)&mask;
-            if (((hole-home)&mask)<((slot-home)&mask)) {
-                index_[hole]=moved;
-                hole=slot;
-            }
         }
     }
-    FakeIpPool::FakeIpPool(std::uint32_t first,std::size_t count,std::chrono::seconds ttl,std::chrono::seconds grace)
-        : first_(first),entries_(count),index_(std::bit_ceil(std::max<std::size_t>(count*2,8)),empty_slot),ttl_(ttl),grace_(grace) {}
+    auto FakeIpPool::ensure_index_capacity(std::size_t desired) -> void {
+        auto need_cap=std::bit_ceil(std::max<std::size_t>(64,(desired*10+6)/7));
+        if (domain_index_.empty() || desired*10>=domain_index_.size()*7) {
+            std::vector<std::uint32_t> next(need_cap,empty_slot);
+            for (std::uint32_t i=0;i<entries_.size();++i) {
+                if (!entries_[i].generation) continue;
+                table_insert(next,empty_slot,i,[&](std::uint32_t idx) noexcept {
+                    return forward_hash(entries_[idx].view,entries_[idx].domain);
+                });
+            }
+            domain_index_.swap(next);
+        }
+        if (offset_index_.empty() || desired*10>=offset_index_.size()*7) {
+            std::vector<std::uint32_t> next(need_cap,empty_slot);
+            for (std::uint32_t i=0;i<entries_.size();++i) {
+                if (!entries_[i].generation) continue;
+                table_insert(next,empty_slot,i,[&](std::uint32_t idx) noexcept {
+                    return offset_hash(entries_[idx].offset);
+                });
+            }
+            offset_index_.swap(next);
+        }
+    }
+    auto FakeIpPool::domain_insert(std::uint32_t entry_idx) noexcept -> void {
+        table_insert(domain_index_,empty_slot,entry_idx,[&](std::uint32_t idx) noexcept {
+            return forward_hash(entries_[idx].view,entries_[idx].domain);
+        });
+    }
+    auto FakeIpPool::domain_erase(std::uint32_t entry_idx) noexcept -> void {
+        table_erase(domain_index_,empty_slot,entry_idx,[&](std::uint32_t idx) noexcept {
+            return forward_hash(entries_[idx].view,entries_[idx].domain);
+        });
+    }
+    auto FakeIpPool::offset_insert(std::uint32_t entry_idx) noexcept -> void {
+        table_insert(offset_index_,empty_slot,entry_idx,[&](std::uint32_t idx) noexcept {
+            return offset_hash(entries_[idx].offset);
+        });
+    }
+    auto FakeIpPool::offset_erase(std::uint32_t entry_idx) noexcept -> void {
+        table_erase(offset_index_,empty_slot,entry_idx,[&](std::uint32_t idx) noexcept {
+            return offset_hash(entries_[idx].offset);
+        });
+    }
+    auto FakeIpPool::next_gen() noexcept -> std::uint64_t {
+        auto generation=next_generation_;
+        if (generation==std::numeric_limits<std::uint64_t>::max()) generation_exhausted_=true;
+        else ++next_generation_;
+        return generation;
+    }
+    FakeIpPool::FakeIpPool(std::uint32_t first,std::uint32_t capacity,std::chrono::seconds ttl,std::chrono::seconds grace)
+        : first_(first),capacity_(capacity),ttl_(ttl),grace_(grace) {}
     auto FakeIpPool::create(std::uint32_t first,std::uint32_t last,std::chrono::seconds ttl,std::chrono::seconds grace)
         -> std::expected<std::unique_ptr<FakeIpPool>,FakeIpError> {
-        if (last<first || static_cast<std::uint64_t>(last)-first+1>65536 || ttl.count()<=0 || grace.count()<0 ||
+        if (last<first || static_cast<std::uint64_t>(last)-first+1>(1ull<<24) || ttl.count()<=0 || grace.count()<0 ||
             ttl.count()>std::chrono::seconds::max().count()-grace.count()) return std::unexpected(FakeIpError::invalid_config);
         // Avoid overflowing steady_clock duration conversion or time addition.
         auto max_seconds=std::chrono::duration_cast<std::chrono::seconds>(Clock::duration::max()).count();
         if (ttl.count()+grace.count()>max_seconds) return std::unexpected(FakeIpError::invalid_config);
-        return std::unique_ptr<FakeIpPool>(new FakeIpPool(first,static_cast<std::size_t>(static_cast<std::uint64_t>(last)-first+1),ttl,grace));
+        return std::unique_ptr<FakeIpPool>(new FakeIpPool(first,static_cast<std::uint32_t>(static_cast<std::uint64_t>(last)-first+1),ttl,grace));
     }
     auto FakeIpPool::advance(Clock::time_point now) noexcept -> bool {
         if (last_ && now<*last_) return false;
         last_=now; return true;
     }
     auto FakeIpPool::restore(std::uint32_t address,std::uint64_t view,std::string_view domain) -> bool {
-        if (!contains(address) || entries_[address-first_].generation) return false;
-        auto idx=static_cast<std::uint32_t>(address-first_);
+        if (!contains(address)) return false;
+        auto offset=static_cast<std::uint32_t>(address-first_);
+        if (offset_find(offset)) return false;
         std::string owned(domain);
-        entries_[idx]=Entry{std::move(owned),view,1,{},0};
-        index_insert(idx);
+        ensure_index_capacity(active_count_+1);
+        std::uint32_t slot=0;
+        if (free_head_!=empty_slot) {
+            slot=free_head_;
+            free_head_=entries_[slot].next_free;
+            entries_[slot]=Entry{std::move(owned),view,1,{},0,offset,empty_slot};
+        } else {
+            entries_.reserve(entries_.size()+1);
+            slot=static_cast<std::uint32_t>(entries_.size());
+            entries_.push_back(Entry{std::move(owned),view,1,{},0,offset,empty_slot});
+        }
+        domain_insert(slot);
+        offset_insert(slot);
+        ++active_count_;
         return true;
     }
     auto FakeIpPool::publish(std::string_view domain,std::uint64_t view,Clock::time_point now)
@@ -98,64 +179,114 @@ namespace dns {
         if (durable_assign_) {
             auto address=durable_assign_(durable_store_,*canonical,view);
             if (!address || !contains(*address)) return std::unexpected(FakeIpError::full);
-            auto idx=static_cast<std::uint32_t>(*address-first_);
-            auto& entry=entries_[idx];
-            if (!entry.generation) {
-                std::string owned(*canonical);
-                entry=Entry{std::move(owned),view,1,until,0};
-                index_insert(idx);
-            } else entry.reusable=std::max(entry.reusable,until);
-            return FakeIpLease{*address,entry.generation,this};
+            auto offset=static_cast<std::uint32_t>(*address-first_);
+            if (auto found=offset_find(offset)) {
+                auto& entry=entries_[*found];
+                entry.reusable=std::max(entry.reusable,until);
+                return FakeIpLease{*address,entry.generation,this};
+            }
+            std::string owned(*canonical);
+            ensure_index_capacity(active_count_+1);
+            std::uint32_t slot=0;
+            if (free_head_!=empty_slot) {
+                slot=free_head_;
+                free_head_=entries_[slot].next_free;
+                entries_[slot]=Entry{std::move(owned),view,1,until,0,offset,empty_slot};
+            } else {
+                entries_.reserve(entries_.size()+1);
+                slot=static_cast<std::uint32_t>(entries_.size());
+                entries_.push_back(Entry{std::move(owned),view,1,until,0,offset,empty_slot});
+            }
+            domain_insert(slot);
+            offset_insert(slot);
+            ++active_count_;
+            return FakeIpLease{*address,1,this};
         }
-        if (auto found=index_find(view,*canonical)) {
+        if (auto found=domain_find(view,*canonical)) {
             auto& e=entries_[*found];
             e.reusable=std::max(e.reusable,until);
-            return FakeIpLease{static_cast<std::uint32_t>(first_+*found),e.generation,this};
+            return FakeIpLease{static_cast<std::uint32_t>(first_+e.offset),e.generation,this};
         }
         if (generation_exhausted_) return std::unexpected(FakeIpError::exhausted);
-        for (std::size_t n=0;n<entries_.size();++n) {
-            auto i=(cursor_+n)%entries_.size(); auto& e=entries_[i];
-            if (e.generation && (e.pins || now<e.reusable)) continue;
+        if (free_head_!=empty_slot) {
             std::string owned(*canonical);
-            auto generation=next_generation_;
-            if (generation==std::numeric_limits<std::uint64_t>::max()) generation_exhausted_=true;
-            else ++next_generation_;
-            if (e.generation) index_erase(static_cast<std::uint32_t>(i));
-            e=Entry{std::move(owned),view,generation,until,0};
-            index_insert(static_cast<std::uint32_t>(i));
-            cursor_=(i+1)%entries_.size();
-            return FakeIpLease{static_cast<std::uint32_t>(first_+i),generation,this};
+            ensure_index_capacity(active_count_+1);
+            auto slot=free_head_;
+            free_head_=entries_[slot].next_free;
+            auto offset=entries_[slot].offset;
+            auto generation=next_gen();
+            entries_[slot]=Entry{std::move(owned),view,generation,until,0,offset,empty_slot};
+            domain_insert(slot);
+            offset_insert(slot);
+            ++active_count_;
+            return FakeIpLease{static_cast<std::uint32_t>(first_+offset),generation,this};
+        }
+        while (next_fresh_offset_<capacity_ && offset_find(next_fresh_offset_)) ++next_fresh_offset_;
+        if (next_fresh_offset_<capacity_) {
+            std::string owned(*canonical);
+            ensure_index_capacity(active_count_+1);
+            entries_.reserve(entries_.size()+1);
+            auto offset=next_fresh_offset_++;
+            auto generation=next_gen();
+            auto slot=static_cast<std::uint32_t>(entries_.size());
+            entries_.push_back(Entry{std::move(owned),view,generation,until,0,offset,empty_slot});
+            domain_insert(slot);
+            offset_insert(slot);
+            ++active_count_;
+            return FakeIpLease{static_cast<std::uint32_t>(first_+offset),generation,this};
+        }
+        for (std::size_t n=0;n<entries_.size();++n) {
+            auto i=(evict_cursor_+n)%entries_.size(); auto& e=entries_[i];
+            if (!e.generation || e.pins || now<e.reusable) continue;
+            std::string owned(*canonical);
+            auto generation=next_gen();
+            domain_erase(static_cast<std::uint32_t>(i));
+            e.domain=std::move(owned);
+            e.view=view;
+            e.generation=generation;
+            e.reusable=until;
+            e.pins=0;
+            domain_insert(static_cast<std::uint32_t>(i));
+            evict_cursor_=(i+1)%entries_.size();
+            return FakeIpLease{static_cast<std::uint32_t>(first_+e.offset),generation,this};
         }
         return std::unexpected(FakeIpError::full);
     }
     auto FakeIpPool::lookup(std::uint32_t address,Clock::time_point now)
         -> std::expected<std::optional<FakeIpMapping>,FakeIpError> {
         if (!advance(now)) return std::unexpected(FakeIpError::time_reversed);
-        if (address<first_ || static_cast<std::uint64_t>(address)-first_>=entries_.size()) return std::optional<FakeIpMapping>{};
-        auto const& e=entries_[address-first_];
-        if (!e.generation) return std::optional<FakeIpMapping>{};
+        if (!contains(address)) return std::optional<FakeIpMapping>{};
+        auto found=offset_find(static_cast<std::uint32_t>(address-first_));
+        if (!found) return std::optional<FakeIpMapping>{};
+        auto const& e=entries_[*found];
         return std::optional{FakeIpMapping{{address,e.generation,this},e.domain,e.view}};
     }
     auto FakeIpPool::pin(FakeIpLease lease,Clock::time_point now) -> std::expected<void,FakeIpError> {
         if (!advance(now)) return std::unexpected(FakeIpError::time_reversed);
-        if (lease.owner!=this || lease.address<first_ || static_cast<std::uint64_t>(lease.address)-first_>=entries_.size()) return std::unexpected(FakeIpError::stale);
-        auto& e=entries_[lease.address-first_];
+        if (lease.owner!=this || !contains(lease.address)) return std::unexpected(FakeIpError::stale);
+        auto found=offset_find(static_cast<std::uint32_t>(lease.address-first_));
+        if (!found) return std::unexpected(FakeIpError::stale);
+        auto& e=entries_[*found];
         if (!e.generation || e.generation!=lease.generation) return std::unexpected(FakeIpError::stale);
         if (e.pins==std::numeric_limits<std::size_t>::max()) return std::unexpected(FakeIpError::exhausted);
         ++e.pins; return {};
     }
     auto FakeIpPool::unpin(FakeIpLease lease,Clock::time_point now) -> std::expected<void,FakeIpError> {
         if (!advance(now)) return std::unexpected(FakeIpError::time_reversed);
-        if (lease.owner!=this || lease.address<first_ || static_cast<std::uint64_t>(lease.address)-first_>=entries_.size()) return std::unexpected(FakeIpError::stale);
-        auto& e=entries_[lease.address-first_];
+        if (lease.owner!=this || !contains(lease.address)) return std::unexpected(FakeIpError::stale);
+        auto found=offset_find(static_cast<std::uint32_t>(lease.address-first_));
+        if (!found) return std::unexpected(FakeIpError::stale);
+        auto& e=entries_[*found];
         if (!e.generation || e.generation!=lease.generation) return std::unexpected(FakeIpError::stale);
         if (!e.pins) return std::unexpected(FakeIpError::pinned);
         --e.pins; return {};
     }
     auto FakeIpPool::finish_publication(FakeIpLease lease,Clock::time_point now) -> std::expected<void,FakeIpError> {
         if (!advance(now)) return std::unexpected(FakeIpError::time_reversed);
-        if (lease.owner!=this || lease.address<first_ || static_cast<std::uint64_t>(lease.address)-first_>=entries_.size()) return std::unexpected(FakeIpError::stale);
-        auto& e=entries_[lease.address-first_];
+        if (lease.owner!=this || !contains(lease.address)) return std::unexpected(FakeIpError::stale);
+        auto found=offset_find(static_cast<std::uint32_t>(lease.address-first_));
+        if (!found) return std::unexpected(FakeIpError::stale);
+        auto& e=entries_[*found];
         if (!e.generation || e.generation!=lease.generation) return std::unexpected(FakeIpError::stale);
         if (!e.pins) return std::unexpected(FakeIpError::pinned);
         auto duration=std::chrono::duration_cast<Clock::duration>(ttl_+grace_);
@@ -170,14 +301,28 @@ namespace dns {
             auto& e=entries_[i];
             if (!e.generation) continue;
             if (e.pins) { any_pinned=true; continue; }
-            index_erase(static_cast<std::uint32_t>(i));
+            auto slot=static_cast<std::uint32_t>(i);
+            domain_erase(slot);
+            offset_erase(slot);
             e.domain.clear();
+            e.domain.shrink_to_fit();
             e.view=0;
             e.generation=0;
             e.reusable={};
+            e.next_free=free_head_;
+            free_head_=slot;
+            --active_count_;
             ++flushed;
         }
-        if (!any_pinned) cursor_=0;
+        if (!any_pinned) {
+            entries_.clear(); entries_.shrink_to_fit();
+            domain_index_.clear(); domain_index_.shrink_to_fit();
+            offset_index_.clear(); offset_index_.shrink_to_fit();
+            active_count_=0;
+            next_fresh_offset_=0;
+            free_head_=empty_slot;
+            evict_cursor_=0;
+        }
         return flushed;
     }
 }

@@ -9,8 +9,9 @@ export namespace state {
     inline constexpr std::size_t fakeip_wal_limit_max = 64 * 1024 * 1024;
     inline constexpr std::size_t fakeip_wal_limit_override_min = 64 * 1024;
     inline constexpr std::size_t fakeip_wal_bytes_per_addr = 32;
-    inline constexpr std::uint64_t fakeip_max_pool_size = 1ull << 20;
+    inline constexpr std::uint64_t fakeip_max_pool_size = 1ull << 24;
     inline constexpr std::uint32_t fakeip_range = 256;
+    inline constexpr std::size_t fakeip_pending_cap = 4096;
 
     [[nodiscard]] constexpr auto fakeip_wal_threshold(std::uint64_t pool_size,
         std::optional<std::size_t> explicit_limit = std::nullopt) noexcept -> std::size_t {
@@ -37,6 +38,8 @@ export namespace state {
     auto append_fakeip(NativeHandle wal, FakeIpMeta const&, std::uint64_t sequence, FakeIpRow const&)
         -> std::expected<std::size_t,StateError>;
     auto compact_fakeip(InstanceLock const&, FakeIpMeta const&, NativeHandle wal, std::span<FakeIpRow const>,
+        std::uint64_t pool_capacity = 65536) -> std::expected<void,StateError>;
+    auto compact_fakeip(InstanceLock const&, FakeIpMeta const&, NativeHandle wal, std::span<FakeIpRow const* const>,
         std::uint64_t pool_capacity = 65536) -> std::expected<void,StateError>;
     auto valid_fakeip_name(std::string_view value) noexcept -> bool;
 }

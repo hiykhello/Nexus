@@ -46,24 +46,37 @@ export namespace dns {
             std::uint64_t view=0, generation=0;
             Clock::time_point reusable{};
             std::size_t pins=0;
+            std::uint32_t offset=0;
+            std::uint32_t next_free=std::numeric_limits<std::uint32_t>::max();
         };
         static constexpr std::uint32_t empty_slot=std::numeric_limits<std::uint32_t>::max();
         std::uint32_t first_;
+        std::uint32_t capacity_;
         std::vector<Entry> entries_;
-        std::vector<std::uint32_t> index_;
-        std::size_t cursor_=0;
+        std::vector<std::uint32_t> domain_index_;
+        std::vector<std::uint32_t> offset_index_;
+        std::size_t active_count_=0;
+        std::uint32_t next_fresh_offset_=0;
+        std::uint32_t free_head_=empty_slot;
+        std::size_t evict_cursor_=0;
         std::uint64_t next_generation_=1;
         bool generation_exhausted_=false;
         std::optional<Clock::time_point> last_;
         void* durable_store_=nullptr;
         std::optional<std::uint32_t> (*durable_assign_)(void*,std::string_view,std::uint64_t)=nullptr;
         std::chrono::seconds ttl_, grace_;
-        FakeIpPool(std::uint32_t first,std::size_t count,std::chrono::seconds ttl,std::chrono::seconds grace);
+        FakeIpPool(std::uint32_t first,std::uint32_t capacity,std::chrono::seconds ttl,std::chrono::seconds grace);
         [[nodiscard]] auto advance(Clock::time_point now) noexcept -> bool;
         [[nodiscard]] static auto forward_hash(std::uint64_t view,std::string_view domain) noexcept -> std::size_t;
-        [[nodiscard]] auto index_find(std::uint64_t view,std::string_view domain) const noexcept -> std::optional<std::size_t>;
-        auto index_insert(std::uint32_t entry_idx) noexcept -> void;
-        auto index_erase(std::uint32_t entry_idx) noexcept -> void;
+        [[nodiscard]] static auto offset_hash(std::uint32_t offset) noexcept -> std::size_t;
+        [[nodiscard]] auto domain_find(std::uint64_t view,std::string_view domain) const noexcept -> std::optional<std::uint32_t>;
+        [[nodiscard]] auto offset_find(std::uint32_t offset) const noexcept -> std::optional<std::uint32_t>;
+        auto ensure_index_capacity(std::size_t desired) -> void;
+        auto domain_insert(std::uint32_t entry_idx) noexcept -> void;
+        auto domain_erase(std::uint32_t entry_idx) noexcept -> void;
+        auto offset_insert(std::uint32_t entry_idx) noexcept -> void;
+        auto offset_erase(std::uint32_t entry_idx) noexcept -> void;
+        [[nodiscard]] auto next_gen() noexcept -> std::uint64_t;
     public:
         [[nodiscard]] static auto create(std::uint32_t first,std::uint32_t last,
             std::chrono::seconds ttl,std::chrono::seconds grace) -> std::expected<std::unique_ptr<FakeIpPool>,FakeIpError>;
@@ -75,10 +88,10 @@ export namespace dns {
         [[nodiscard]] auto ttl() const noexcept -> std::chrono::seconds { return ttl_; }
         [[nodiscard]] auto first_address() const noexcept -> std::uint32_t { return first_; }
         [[nodiscard]] auto last_address() const noexcept -> std::uint32_t {
-            return static_cast<std::uint32_t>(first_+entries_.size()-1);
+            return static_cast<std::uint32_t>(first_+capacity_-1);
         }
         [[nodiscard]] auto contains(std::uint32_t address) const noexcept -> bool {
-            return address>=first_ && static_cast<std::uint64_t>(address)-first_<entries_.size();
+            return address>=first_ && static_cast<std::uint64_t>(address)-first_<capacity_;
         }
         // Call only when the answer will be published; repeat publications
         // extend the protection interval. A failed send may conservatively pin

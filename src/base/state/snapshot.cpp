@@ -34,7 +34,7 @@ namespace state {
             auto size_opt = handle_size(fd->get(), Stage::open);
             if (!size_opt) return std::unexpected(size_opt.error());
             auto size = *size_opt;
-            if (size < header_bytes || size > std::uint64_t(spec.envelope.max_payload) + header_bytes)
+            if (size < header_bytes || size - header_bytes > spec.envelope.max_payload)
                 return std::unexpected(StateError{Stage::format});
 
             EncodedHeader prefix{};
@@ -42,9 +42,10 @@ namespace state {
             if (!read_hdr) return std::unexpected(read_hdr.error());
             auto header = decode_header(prefix, spec.envelope);
             if (!header) return std::unexpected(header.error());
-            if (size != std::uint64_t(header->payload_bytes) + header_bytes)
+            if (size - header_bytes != header->payload_bytes ||
+                header->payload_bytes > std::numeric_limits<std::size_t>::max())
                 return std::unexpected(StateError{Stage::format});
-            Bytes payload(header->payload_bytes);
+            Bytes payload(static_cast<std::size_t>(header->payload_bytes));
             auto read = read_exact(fd->get(), payload);
             if (!read) return std::unexpected(read.error());
             auto end = expect_eof(fd->get());
@@ -52,6 +53,45 @@ namespace state {
             auto checked = verify_payload(prefix, *header, payload, spec.envelope.fingerprint);
             if (!checked) return std::unexpected(checked.error());
             return SnapshotData{*header, std::move(payload)};
+        }
+
+        auto verify_existing_snapshot_header(NativeHandle dir, SnapshotSpec const& spec)
+            -> std::expected<std::optional<EnvelopeHeader>, StateError> {
+            auto fd = open_dir_read(dir, spec.name, true, Stage::open);
+            if (!fd) {
+                if (fd.error().os == std::errc::no_such_file_or_directory) return std::nullopt;
+                return std::unexpected(fd.error());
+            }
+            auto size_opt = handle_size(fd->get(), Stage::open);
+            if (!size_opt) return std::unexpected(size_opt.error());
+            auto size = *size_opt;
+            if (size < header_bytes || size - header_bytes > spec.envelope.max_payload)
+                return std::unexpected(StateError{Stage::format});
+
+            EncodedHeader prefix{};
+            auto read_hdr = read_exact(fd->get(), prefix);
+            if (!read_hdr) return std::unexpected(read_hdr.error());
+            auto header = decode_header(prefix, spec.envelope);
+            if (!header) return std::unexpected(header.error());
+            if (size - header_bytes != header->payload_bytes)
+                return std::unexpected(StateError{Stage::format});
+
+            auto verifier = PayloadVerifier::begin(prefix, *header, spec.envelope.fingerprint);
+            if (!verifier) return std::unexpected(verifier.error());
+            std::array<std::byte, 65536> buf;
+            for (std::uint64_t remaining = header->payload_bytes; remaining > 0;) {
+                auto chunk = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buf.size()));
+                auto got = read_handle(fd->get(), std::span(buf).first(chunk), Stage::read);
+                if (!got) return std::unexpected(got.error());
+                if (*got == 0) return std::unexpected(StateError{Stage::format});
+                verifier->update(std::span(buf).first(*got));
+                remaining -= *got;
+            }
+            auto end = expect_eof(fd->get());
+            if (!end) return std::unexpected(end.error());
+            auto checked = verifier->finish();
+            if (!checked) return std::unexpected(checked.error());
+            return *header;
         }
 
         auto with_context(StateError error, StateError preceding) -> std::unexpected<StateError> {
@@ -116,16 +156,16 @@ namespace state {
 
         auto dir = instance.directory();
         {
-            auto existing = read_snapshot(dir, spec);
+            auto existing = verify_existing_snapshot_header(dir, spec);
             if (!existing) return std::unexpected(existing.error());
             if (*existing) {
-                auto const& old = (**existing).header;
+                auto const& old = **existing;
                 if (epoch < old.clear_epoch) return std::unexpected(StateError{Stage::stale_epoch});
                 if (revision <= old.revision) return std::unexpected(StateError{Stage::revision});
             }
         }
         auto prefix = encode_header({spec.envelope.magic, spec.envelope.schema_version, spec.envelope.tier,
-            0, static_cast<std::uint32_t>(payload.size()), revision, epoch}, payload, spec.envelope.fingerprint);
+            0, static_cast<std::uint64_t>(payload.size()), revision, epoch}, payload, spec.envelope.fingerprint);
         if (!prefix) return std::unexpected(prefix.error());
 
         auto cleared = unlink_dir_file(dir, spec.staging_name, Stage::remove_stage);

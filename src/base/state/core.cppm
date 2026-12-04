@@ -23,7 +23,7 @@ export namespace state {
     using Magic = std::array<char, 6>;
     using Fingerprint = std::array<std::byte, 32>;
     inline constexpr Magic snapshot_magic{'N', 'X', 'S', 'T', '0', '1'};
-    inline constexpr std::size_t header_bytes = 64;
+    inline constexpr std::size_t header_bytes = 72;
     auto fingerprint(std::span<std::byte const> bytes) noexcept -> Fingerprint;
     using EncodedHeader = std::array<std::byte, header_bytes>;
 
@@ -32,7 +32,7 @@ export namespace state {
         std::uint16_t schema_version = 1;
         Tier tier = Tier::authority;
         std::uint8_t flags = 0;
-        std::uint32_t payload_bytes = 0;
+        std::uint64_t payload_bytes = 0;
         std::uint64_t revision = 0;
         std::uint64_t clear_epoch = 0;
         Fingerprint checksum{};
@@ -42,7 +42,7 @@ export namespace state {
         Magic magic = snapshot_magic;
         std::uint16_t schema_version = 1;
         Tier tier = Tier::authority;
-        std::uint32_t max_payload = 1024 * 1024;
+        std::uint64_t max_payload = 1024 * 1024;
         Fingerprint fingerprint{};
     };
 
@@ -59,6 +59,21 @@ export namespace state {
     [[nodiscard]] auto verify_payload(std::span<std::byte const> wire, EnvelopeHeader const& header,
                                       std::span<std::byte const> payload, Fingerprint const& fingerprint = {}) noexcept
         -> std::expected<void, StateError>;
+
+    class PayloadVerifier {
+        struct Impl;
+        std::unique_ptr<Impl> impl_;
+        explicit PayloadVerifier(std::unique_ptr<Impl> impl) noexcept;
+    public:
+        ~PayloadVerifier();
+        PayloadVerifier(PayloadVerifier&&) noexcept;
+        auto operator=(PayloadVerifier&&) noexcept -> PayloadVerifier&;
+        [[nodiscard]] static auto begin(std::span<std::byte const> wire, EnvelopeHeader const& header,
+                                        Fingerprint const& fingerprint = {})
+            -> std::expected<PayloadVerifier, StateError>;
+        auto update(std::span<std::byte const> chunk) noexcept -> void;
+        [[nodiscard]] auto finish() noexcept -> std::expected<void, StateError>;
+    };
     [[nodiscard]] auto describe(Stage stage) noexcept -> std::string_view;
 
     class ClearEpoch {

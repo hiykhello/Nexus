@@ -61,28 +61,68 @@ namespace {
         state::EnvelopeHeader header{.payload_bytes=7, .revision=0x0123456789abcdef, .clear_epoch=99};
         state::Fingerprint fingerprint{std::byte{0x42}};
         auto encoded = state::encode_header(header, payload, fingerprint);
-        check(encoded && encoded->size() == 64 && (*encoded)[6] == std::byte{1} &&
-              (*encoded)[8] == std::byte{1} && (*encoded)[12] == std::byte{7} &&
-              (*encoded)[16] == std::byte{0xef} && (*encoded)[23] == std::byte{1} &&
-              (*encoded)[24] == std::byte{99}, "fixed 64-byte little endian header");
+        check(encoded && encoded->size() == 72 && (*encoded)[6] == std::byte{1} &&
+              (*encoded)[8] == std::byte{1} && (*encoded)[16] == std::byte{7} &&
+              (*encoded)[24] == std::byte{0xef} && (*encoded)[31] == std::byte{1} &&
+              (*encoded)[32] == std::byte{99}, "fixed 72-byte little endian header");
         auto decoded = state::decode_header(*encoded, {});
-        check(decoded && decoded->revision == header.revision && decoded->clear_epoch == 99 &&
-              state::verify_payload(*encoded, *decoded, payload, fingerprint), "verify BLAKE3 envelope");
+        check(decoded && decoded->payload_bytes == 7 && decoded->revision == header.revision &&
+              decoded->clear_epoch == 99 && state::verify_payload(*encoded, *decoded, payload, fingerprint),
+              "verify BLAKE3 envelope");
         auto corrupted = *encoded;
-        corrupted[20] ^= std::byte{1};
+        corrupted[28] ^= std::byte{1};
         auto changed = state::decode_header(corrupted, {});
         check(changed && !state::verify_payload(corrupted, *changed, payload, fingerprint),
               "metadata covered by BLAKE3");
         check(!state::verify_payload(*encoded, *decoded, payload), "semantic fingerprint participates in hash");
-        payload.back() ^= std::byte{1};
-        auto mismatch = state::verify_payload(*encoded, *decoded, payload, fingerprint);
+
+        // Streaming PayloadVerifier: chunked valid, tampered byte, truncated, overflow.
+        auto v_ok = state::PayloadVerifier::begin(*encoded, *decoded, fingerprint);
+        check(v_ok.has_value(), "begin streaming PayloadVerifier");
+        if (v_ok) {
+            v_ok->update(std::span(payload).first(3));
+            v_ok->update(std::span(payload).subspan(3));
+            check(v_ok->finish().has_value(), "streaming PayloadVerifier matches split chunks");
+        }
+        auto v_short = state::PayloadVerifier::begin(*encoded, *decoded, fingerprint);
+        if (v_short) {
+            v_short->update(std::span(payload).first(6));
+            auto sr = v_short->finish();
+            check(!sr && sr.error().stage == Stage::format, "streaming PayloadVerifier rejects truncated stream");
+        }
+        auto v_over = state::PayloadVerifier::begin(*encoded, *decoded, fingerprint);
+        if (v_over) {
+            v_over->update(payload);
+            v_over->update(std::span(payload).first(1));
+            auto ov = v_over->finish();
+            check(!ov && ov.error().stage == Stage::format, "streaming PayloadVerifier rejects overflowing stream");
+        }
+
+        auto tampered = payload;
+        tampered.back() ^= std::byte{1};
+        auto v_bad = state::PayloadVerifier::begin(*encoded, *decoded, fingerprint);
+        if (v_bad) {
+            v_bad->update(tampered);
+            auto br = v_bad->finish();
+            check(!br && br.error().stage == Stage::checksum, "streaming PayloadVerifier detects checksum mismatch");
+        }
+        auto mismatch = state::verify_payload(*encoded, *decoded, tampered, fingerprint);
         check(!mismatch && mismatch.error().stage == Stage::checksum, "payload tampering detected");
         (*encoded)[6] = std::byte{2};
         auto unknown = state::decode_header(*encoded, {});
         check(!unknown && unknown.error().stage == Stage::version, "unknown version reported explicitly");
         (*encoded)[6] = std::byte{1};
-        (*encoded)[10] = std::byte{1};
-        check(!state::decode_header(*encoded, {}), "nonzero reserved header byte rejected");
+        for (std::size_t r = 10; r < 16; ++r) {
+            auto bad_res = *encoded;
+            bad_res[r] = std::byte{1};
+            check(!state::decode_header(bad_res, {}), "nonzero reserved header byte rejected");
+        }
+        // 64-bit payload_bytes > UINT32_MAX decodes cleanly with matching max_payload.
+        auto wide = *encoded;
+        std::uint64_t big_sz = (1ull << 32) + 77ull;
+        for (std::size_t i = 0; i < 8; ++i) wide[16 + i] = static_cast<std::byte>((big_sz >> (i * 8)) & 0xffu);
+        auto big_dec = state::decode_header(wide, {.max_payload = big_sz});
+        check(big_dec && big_dec->payload_bytes == big_sz, "64-bit payload_bytes > UINT32_MAX decoded");
     }
 
     auto locks() -> void {

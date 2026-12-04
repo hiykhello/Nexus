@@ -1,5 +1,6 @@
 module state.fakeip_disk;
 import std;
+import containers.swiss_group;
 import state.serde;
 import state.snapshot;
 import state.fakeip;
@@ -21,19 +22,81 @@ namespace state {
             bytes.append_range(std::as_bytes(std::span(row.domain)));
         }
 
-        auto decode_row(Reader& input) -> std::optional<FakeIpRow> {
+        struct FakeIpRowView {
+            std::uint32_t address;
+            std::uint64_t view;
+            std::string_view domain;
+        };
+
+        auto decode_row_view(Reader& input) -> std::optional<FakeIpRowView> {
             auto addr=static_cast<std::uint32_t>(input.number(4));
             auto view=input.number(8);
             auto text=input.take(input.number(2));
             if (text.empty() || input.invalid) return {};
             auto domain=std::string_view(reinterpret_cast<char const*>(text.data()),text.size());
             if (!valid_fakeip_name(domain)) return {};
-            return FakeIpRow{addr,view,std::string(domain)};
+            return FakeIpRowView{addr,view,domain};
         }
+
+        auto decode_row(Reader& input) -> std::optional<FakeIpRow> {
+            auto view=decode_row_view(input);
+            if (!view) return {};
+            return FakeIpRow{view->address,view->view,std::string(view->domain)};
+        }
+
+        auto is_excluded(std::span<std::pair<std::uint32_t,std::uint32_t> const> cidrs, std::uint32_t addr) noexcept -> bool {
+            auto it=std::ranges::lower_bound(cidrs,addr,{},&std::pair<std::uint32_t,std::uint32_t>::second);
+            return it!=cidrs.end() && it->first<=addr;
+        }
+
+        struct ReplayIndex {
+            static constexpr std::uint32_t kEmpty=std::numeric_limits<std::uint32_t>::max();
+            std::vector<std::uint32_t> slots_;
+            std::size_t count_=0;
+
+            static auto hash_key(std::uint64_t view, std::string_view domain) noexcept -> std::size_t {
+                return static_cast<std::size_t>(containers::mul_mix64(
+                    containers::fast_hash_u64(view),containers::fast_hash_bytes(domain)));
+            }
+
+            auto rehash(std::vector<FakeIpRow> const& rows, std::size_t new_cap) -> void {
+                std::vector<std::uint32_t> next(new_cap,kEmpty);
+                auto const mask=new_cap-1;
+                for (auto idx:slots_) {
+                    if (idx==kEmpty) continue;
+                    auto const& r=rows[idx];
+                    auto slot=hash_key(r.view,r.domain)&mask;
+                    while (next[slot]!=kEmpty) slot=(slot+1)&mask;
+                    next[slot]=idx;
+                }
+                slots_.swap(next);
+            }
+
+            auto reserve(std::vector<FakeIpRow> const& rows, std::size_t expected) -> void {
+                auto needed=std::bit_ceil(std::max<std::size_t>(64,(expected*10+6)/7));
+                if (needed>slots_.size()) rehash(rows,needed);
+            }
+
+            auto try_insert(std::vector<FakeIpRow> const& rows, std::uint32_t idx) -> bool {
+                if (slots_.empty() || (count_+1)*10>=slots_.size()*7)
+                    rehash(rows,std::max<std::size_t>(64,slots_.size()*2));
+                auto const& target=rows[idx];
+                auto const mask=slots_.size()-1;
+                auto slot=hash_key(target.view,target.domain)&mask;
+                while (slots_[slot]!=kEmpty) {
+                    auto const& existing=rows[slots_[slot]];
+                    if (existing.view==target.view && existing.domain==target.domain) return false;
+                    slot=(slot+1)&mask;
+                }
+                slots_[slot]=idx;
+                ++count_;
+                return true;
+            }
+        };
 
         auto checkpoint(FakeIpMeta const& meta, std::uint64_t pool_rows) -> SnapshotSpec {
             auto bounded=std::clamp<std::uint64_t>(pool_rows,65536,fakeip_max_pool_size);
-            auto max_bytes=static_cast<std::uint32_t>(bounded*max_record+4);
+            auto max_bytes=bounded*max_record+8ull;
             return {"fakeip.ckpt",".ckpt.next",
                 {.magic=magic,.tier=Tier::lease,.max_payload=max_bytes,.fingerprint=identity(meta)}};
         }
@@ -41,7 +104,7 @@ namespace state {
         auto read_wal(NativeHandle wal, std::size_t effective_limit) -> std::expected<Bytes,StateError> {
             auto sz=handle_size(wal,Stage::read);
             if (!sz) return std::unexpected(sz.error());
-            if (*sz>static_cast<std::uint64_t>(effective_limit+128*(max_record+header_bytes)))
+            if (*sz>static_cast<std::uint64_t>(effective_limit)+fakeip_pending_cap*(max_record+header_bytes))
                 return std::unexpected(StateError{Stage::capacity});
             Bytes bytes(static_cast<std::size_t>(*sz));
             auto got=read_handle(wal,bytes,Stage::read);
@@ -49,6 +112,26 @@ namespace state {
             if (*got!=bytes.size())
                 return std::unexpected(StateError{Stage::read,std::make_error_code(std::errc::io_error)});
             return bytes;
+        }
+
+        template<class RowAccessor>
+        auto compact_fakeip_impl(InstanceLock const& directory, FakeIpMeta const& meta, NativeHandle wal,
+                                 std::size_t count, RowAccessor&& get_row, std::uint64_t pool_capacity)
+            -> std::expected<void,StateError> {
+            std::size_t total=8;
+            for (std::size_t i=0;i<count;++i) {
+                auto const& row=get_row(i);
+                total+=14+row.domain.size();
+            }
+            Bytes payload;
+            payload.reserve(total);
+            append_le(payload,count,8);
+            for (std::size_t i=0;i<count;++i) encode_row(payload,get_row(i));
+            auto result=commit_snapshot(directory,checkpoint(meta,std::max<std::uint64_t>(pool_capacity,count)),count,0,payload);
+            if (!result) {
+                if (result.error().stage!=Stage::revision) return std::unexpected(result.error());
+            } else if (result->error) return std::unexpected(*result->error);
+            return truncate_handle(wal,0,Stage::sync_stage);
         }
     }
 
@@ -61,24 +144,25 @@ namespace state {
         auto saved=load_snapshot(directory,checkpoint(meta,pool_cap));
         if (!saved) return std::unexpected(saved.error());
         FakeIpReplay result;
-        std::set<std::pair<std::uint64_t,std::string_view>> keys;
+        ReplayIndex keys;
         result.rows.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(pool_cap,4096)));
         auto add=[&](FakeIpRow row) {
             if (row.address<scope.alloc_first || row.address>scope.alloc_last ||
                 (!result.rows.empty() && row.address<=result.rows.back().address) ||
-                std::ranges::any_of(scope.exclude_cidrs,[&](auto range) {
-                    return row.address>=range.first && row.address<=range.second;
-                })) return false;
+                is_excluded(scope.exclude_cidrs,row.address) ||
+                result.rows.size()>=std::numeric_limits<std::uint32_t>::max()) return false;
+            auto idx=static_cast<std::uint32_t>(result.rows.size());
             result.rows.push_back(std::move(row));
-            auto const& added=result.rows.back();
-            return keys.emplace(added.view,added.domain).second;
+            return keys.try_insert(result.rows,idx);
         };
         auto invalid=std::unexpected(StateError{Stage::format});
         if (*saved) {
             Reader input{(**saved).payload};
-            auto count=input.number(4);
-            if (!count || count>pool_cap || count!=(**saved).header.revision) return invalid;
+            auto count=input.number(8);
+            if (!count || count>pool_cap || count!=(**saved).header.revision ||
+                count>std::numeric_limits<std::uint32_t>::max()) return invalid;
             result.rows.reserve(static_cast<std::size_t>(count));
+            keys.reserve(result.rows,static_cast<std::size_t>(count));
             for (std::uint64_t i=0;i<count;++i) {
                 auto row=decode_row(input);
                 if (!row || !add(std::move(*row))) return invalid;
@@ -95,18 +179,19 @@ namespace state {
             auto header=decode_header(prefix,spec);
             if (!header) return std::unexpected(header.error());
             if (header->payload_bytes>rest.size()-header_bytes) break;
-            auto payload=rest.subspan(header_bytes,header->payload_bytes);
+            auto payload=rest.subspan(header_bytes,static_cast<std::size_t>(header->payload_bytes));
             auto verified=verify_payload(prefix,*header,payload,spec.fingerprint);
             if (!verified) return std::unexpected(verified.error());
             Reader input{payload};
-            auto row=decode_row(input);
+            auto row=decode_row_view(input);
             auto sequence=header->revision;
             if (!row || !input.complete() || header->clear_epoch || !sequence ||
                 (previous && sequence!=*previous+1)) return invalid;
             if (sequence<=result.rows.size()) {
                 auto const& old=result.rows[sequence-1];
                 if (old.address!=row->address || old.view!=row->view || old.domain!=row->domain) return invalid;
-            } else if (sequence!=result.rows.size()+1 || !add(std::move(*row))) return invalid;
+            } else if (sequence!=result.rows.size()+1 ||
+                       !add(FakeIpRow{row->address,row->view,std::string(row->domain)})) return invalid;
             previous=sequence;
             auto consumed=header_bytes+payload.size();
             result.wal_bytes+=consumed;
@@ -123,7 +208,7 @@ namespace state {
         -> std::expected<std::size_t,StateError> {
         Bytes payload;
         encode_row(payload,row);
-        auto prefix=encode_header({magic,1,Tier::lease,0,static_cast<std::uint32_t>(payload.size()),sequence,0},
+        auto prefix=encode_header({magic,1,Tier::lease,0,static_cast<std::uint64_t>(payload.size()),sequence,0},
                                   payload,identity(meta));
         if (!prefix) return std::unexpected(prefix.error());
         for (auto bytes:{std::span<std::byte const>(*prefix),std::span<std::byte const>(payload)}) {
@@ -134,13 +219,13 @@ namespace state {
 
     auto compact_fakeip(InstanceLock const& directory, FakeIpMeta const& meta, NativeHandle wal,
                         std::span<FakeIpRow const> rows, std::uint64_t pool_capacity) -> std::expected<void,StateError> {
-        Bytes payload;
-        append_le(payload,rows.size(),4);
-        for (auto const& row:rows) encode_row(payload,row);
-        auto result=commit_snapshot(directory,checkpoint(meta,std::max<std::uint64_t>(pool_capacity,rows.size())),rows.size(),0,payload);
-        if (!result) {
-            if (result.error().stage!=Stage::revision) return std::unexpected(result.error());
-        } else if (result->error) return std::unexpected(*result->error);
-        return truncate_handle(wal,0,Stage::sync_stage);
+        return compact_fakeip_impl(directory,meta,wal,rows.size(),
+            [&](std::size_t i) -> FakeIpRow const& { return rows[i]; },pool_capacity);
+    }
+
+    auto compact_fakeip(InstanceLock const& directory, FakeIpMeta const& meta, NativeHandle wal,
+                        std::span<FakeIpRow const* const> rows, std::uint64_t pool_capacity) -> std::expected<void,StateError> {
+        return compact_fakeip_impl(directory,meta,wal,rows.size(),
+            [&](std::size_t i) -> FakeIpRow const& { return *rows[i]; },pool_capacity);
     }
 }

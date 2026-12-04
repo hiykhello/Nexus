@@ -51,11 +51,11 @@ namespace state {
         put(wire, 6, header.schema_version);
         wire[8] = static_cast<std::byte>(header.tier);
         wire[9] = static_cast<std::byte>(header.flags);
-        put(wire, 12, header.payload_bytes);
-        put(wire, 16, header.revision);
-        put(wire, 24, header.clear_epoch);
-        auto hash = digest(std::span(wire).first<32>(), fingerprint, payload);
-        std::ranges::copy(hash, wire.begin() + 32);
+        put(wire, 16, header.payload_bytes);
+        put(wire, 24, header.revision);
+        put(wire, 32, header.clear_epoch);
+        auto hash = digest(std::span(wire).first<40>(), fingerprint, payload);
+        std::ranges::copy(hash, wire.begin() + 40);
         return wire;
     }
 
@@ -68,13 +68,14 @@ namespace state {
         if (version != spec.schema_version) return std::unexpected(StateError{Stage::version});
         auto tier = static_cast<Tier>(wire[8]);
         auto flags = std::to_integer<std::uint8_t>(wire[9]);
-        auto bytes = get<std::uint32_t>(wire, 12);
+        auto bytes = get<std::uint64_t>(wire, 16);
         if (!valid_tier(tier) || tier != spec.tier || (flags & ~0x03) ||
-            get<std::uint16_t>(wire, 10) != 0 || bytes > spec.max_payload)
+            !std::ranges::all_of(wire.subspan(10, 6), [](std::byte b) noexcept { return b == std::byte{0}; }) ||
+            bytes > spec.max_payload)
             return std::unexpected(StateError{Stage::format});
         EnvelopeHeader header{spec.magic, version, tier, flags, bytes,
-            get<std::uint64_t>(wire, 16), get<std::uint64_t>(wire, 24)};
-        std::ranges::copy(wire.subspan(32), header.checksum.begin());
+            get<std::uint64_t>(wire, 24), get<std::uint64_t>(wire, 32)};
+        std::ranges::copy(wire.subspan(40), header.checksum.begin());
         return header;
     }
 
@@ -83,7 +84,57 @@ namespace state {
         -> std::expected<void, StateError> {
         if (wire.size() != header_bytes || payload.size() != header.payload_bytes)
             return std::unexpected(StateError{Stage::format});
-        if (!std::ranges::equal(digest(wire.first<32>(), fingerprint, payload), wire.subspan(32)))
+        if (!std::ranges::equal(digest(wire.first<40>(), fingerprint, payload), wire.subspan(40)))
+            return std::unexpected(StateError{Stage::checksum});
+        return {};
+    }
+
+    struct PayloadVerifier::Impl {
+        blake3::blake3_hasher hash;
+        Fingerprint expected_checksum{};
+        std::uint64_t expected_bytes = 0;
+        std::uint64_t fed_bytes = 0;
+        bool overflow = false;
+    };
+
+    PayloadVerifier::PayloadVerifier(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
+    PayloadVerifier::~PayloadVerifier() = default;
+    PayloadVerifier::PayloadVerifier(PayloadVerifier&&) noexcept = default;
+    auto PayloadVerifier::operator=(PayloadVerifier&&) noexcept -> PayloadVerifier& = default;
+
+    auto PayloadVerifier::begin(std::span<std::byte const> wire, EnvelopeHeader const& header,
+                                Fingerprint const& fingerprint) -> std::expected<PayloadVerifier, StateError> {
+        if (wire.size() != header_bytes) return std::unexpected(StateError{Stage::format});
+        std::unique_ptr<Impl> impl;
+        try {
+            impl = std::make_unique<Impl>();
+        } catch (std::bad_alloc const&) {
+            return std::unexpected(StateError{Stage::capacity});
+        }
+        blake3::blake3_hasher_init(&impl->hash);
+        blake3::blake3_hasher_update(&impl->hash, wire.data(), 40);
+        blake3::blake3_hasher_update(&impl->hash, fingerprint.data(), fingerprint.size());
+        std::ranges::copy(wire.subspan(40), impl->expected_checksum.begin());
+        impl->expected_bytes = header.payload_bytes;
+        return PayloadVerifier(std::move(impl));
+    }
+
+    auto PayloadVerifier::update(std::span<std::byte const> chunk) noexcept -> void {
+        if (!impl_ || impl_->overflow || chunk.empty()) return;
+        if (chunk.size() > impl_->expected_bytes - impl_->fed_bytes) {
+            impl_->overflow = true;
+            return;
+        }
+        blake3::blake3_hasher_update(&impl_->hash, chunk.data(), chunk.size());
+        impl_->fed_bytes += chunk.size();
+    }
+
+    auto PayloadVerifier::finish() noexcept -> std::expected<void, StateError> {
+        if (!impl_ || impl_->overflow || impl_->fed_bytes != impl_->expected_bytes)
+            return std::unexpected(StateError{Stage::format});
+        Fingerprint actual{};
+        blake3::blake3_hasher_finalize(&impl_->hash, reinterpret_cast<std::uint8_t*>(actual.data()), actual.size());
+        if (!std::ranges::equal(actual, impl_->expected_checksum))
             return std::unexpected(StateError{Stage::checksum});
         return {};
     }

@@ -176,6 +176,39 @@ namespace {
         dns::QueryMessage non_ptr{0x4446, 0x0100, {"1.0.18.198.in-addr.arpa", 1, 1}, {}};
         check(!dns::fakeip_ptr_response(shared, non_ptr, 1).has_value(), "non-PTR query passes through");
     }
+
+    auto sparse_slash8_and_flush_reclaim() -> void {
+        constexpr std::uint32_t base = 0x0a000000u;
+        constexpr std::uint32_t last = 0x0affffffu;
+        auto pool_exp = dns::FakeIpPool::create(base, last, 60s, 5s);
+        check(pool_exp.has_value(), "create /8 FakeIpPool (16,777,216 addrs)");
+        auto& pool = **pool_exp;
+        check(pool.first_address() == base && pool.last_address() == last, "/8 pool bounds preserved");
+        auto t = Clock::now();
+        std::vector<dns::FakeIpLease> leases;
+        leases.reserve(1000);
+        for (int i = 0; i < 1000; ++i) {
+            auto l = pool.publish("s8-" + std::to_string(i) + ".example.test", 1, t);
+            check(l.has_value(), "publish /8 entry");
+            leases.push_back(*l);
+        }
+        for (int i = 0; i < 1000; ++i) {
+            auto hit = pool.publish("s8-" + std::to_string(i) + ".example.test", 1, t);
+            check(hit && *hit == leases[i], "/8 forward hit matches");
+            auto rev = pool.lookup(leases[i].address, t);
+            check(rev && *rev && (*rev)->domain == "s8-" + std::to_string(i) + ".example.test", "/8 reverse lookup matches");
+        }
+        check(pool.pin(leases[10], t).has_value() && pool.pin(leases[20], t).has_value(), "pin 2 /8 entries");
+        check(pool.flush_unpinned() == 998, "flush_unpinned evicts 998 and preserves 2 pinned");
+        for (int i = 0; i < 500; ++i) {
+            auto l = pool.publish("freelist-" + std::to_string(i) + ".example.test", 1, t);
+            check(l.has_value(), "reuse freelist in /8 pool");
+        }
+        check(pool.unpin(leases[10], t).has_value() && pool.unpin(leases[20], t).has_value(), "unpin 2 /8 entries");
+        check(pool.flush_unpinned() == 502, "flush_unpinned reclaims all 502 remaining entries");
+        auto first_again = pool.publish("after-full-flush.example.test", 1, t);
+        check(first_again && first_again->address == base, "after full flush, sparse pool restarts cleanly at first_address");
+    }
 }
 
 int main() {
@@ -183,5 +216,6 @@ int main() {
     eviction_and_backward_shift_invariants();
     restore_sync();
     non_ula_discard_and_ptr_reverse();
-    std::cout << "PASS FakeIpPool O(1) forward hash index, backward-shift eviction, view isolation, restore sync, 100::/64 and PTR reverse\n";
+    sparse_slash8_and_flush_reclaim();
+    std::cout << "PASS FakeIpPool O(1) forward hash index, backward-shift eviction, view isolation, restore sync, 100::/64, PTR reverse, and sparse /8\n";
 }

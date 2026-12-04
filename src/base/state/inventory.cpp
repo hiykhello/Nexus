@@ -81,7 +81,7 @@ namespace state {
         if (!meta || !*meta || (**meta).payload.size()<74) {info.health="damaged";return info;}
         auto owner=std::span((**meta).payload).last(24).first(16);
         auto checkpoint=inspect_snapshot(dir,{"fakeip.ckpt",".ckpt.next",{.magic=fake_magic,
-            .tier=Tier::lease,.max_payload=static_cast<std::uint32_t>(fakeip_max_pool_size*267+4),.fingerprint=fingerprint(owner)}});
+            .tier=Tier::lease,.max_payload=fakeip_max_pool_size*267ull+8ull,.fingerprint=fingerprint(owner)}});
         if (!checkpoint) {info.health="damaged";return info;}
         if (*checkpoint) info.entries=(**checkpoint).header.revision;
 
@@ -90,7 +90,7 @@ namespace state {
         auto wal_sz=handle_size(wal->get(),Stage::read);
         if (!wal_sz) {info.health="unreadable";return info;}
         auto spec=EnvelopeSpec{.magic=fake_magic,.tier=Tier::lease,.max_payload=267,.fingerprint=fingerprint(owner)};
-        for (std::uint64_t offset=0;offset+header_bytes<=*wal_sz;) {
+        for (std::uint64_t offset=0;*wal_sz>=header_bytes && offset<=*wal_sz-header_bytes;) {
             EncodedHeader header;
             auto got_h=read_handle_at(wal->get(),offset,header,Stage::read);
             if (!got_h || *got_h!=header.size()) {
@@ -99,7 +99,7 @@ namespace state {
             auto decoded=decode_header(header,spec);
             if (!decoded) {info.health="damaged";break;}
             offset+=header.size();
-            if (offset+decoded->payload_bytes>*wal_sz) break;
+            if (decoded->payload_bytes>*wal_sz-offset) break;
             std::array<std::byte,267> bytes;
             auto payload=std::span(bytes).first(decoded->payload_bytes);
             auto got_p=read_handle_at(wal->get(),offset,payload,Stage::read);

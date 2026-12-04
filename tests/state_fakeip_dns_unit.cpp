@@ -78,6 +78,71 @@ namespace {
         std::cout << "PASS FakeIP exclusions, both modes, WAL compaction/truncation and owner-bound replay\n";
     }
 
+    auto fakeip_sso_wal_uaf_regression() -> void {
+        constexpr unsigned n_short=5000;
+        state::FakeIpScope scope{0xC6100000u,0xC613FFFFu,0xC6100001u,0xC613FFFEu};
+        // 1) WAL-only > 4096 rows with short SSO domains (forces result.rows reallocations during replay).
+        {
+            Directory root;
+            std::vector<std::uint32_t> expected;
+            expected.reserve(n_short);
+            {
+                auto opened=state::FakeIpStore::open(root.path,scope,state::CrashMode::range_reserve,64u*1024u*1024u);
+                check(opened.has_value(),"open WAL-only SSO store");
+                auto& store=**opened;
+                for (unsigned i=0;i<n_short;++i) {
+                    auto dom=std::format("a{}.t",i);
+                    auto deadline=std::chrono::steady_clock::now()+5s;
+                    for (;;) {
+                        auto r=store.assign(dom,1);
+                        if (r) { expected.push_back(*r); break; }
+                        check(r.error().stage==state::Stage::capacity && std::chrono::steady_clock::now()<deadline,"WAL SSO assign");
+                        std::this_thread::sleep_for(1ms);
+                    }
+                }
+                check(store.flush().has_value() && store.stop().has_value(),"flush/stop WAL-only SSO store");
+            }
+            auto reopened=state::FakeIpStore::open(root.path,scope,state::CrashMode::range_reserve,64u*1024u*1024u);
+            check(reopened.has_value(),"reopen WAL-only >4096 SSO store");
+            unsigned recovered=0;
+            check((*reopened)->visit_recovered([&](state::FakeIpRow const& row) {
+                return row.address==expected[recovered++] && row.domain==std::format("a{}.t",recovered-1);
+            }) && recovered==n_short,"WAL-only >4096 SSO rows recovered");
+            for (unsigned i=0;i<n_short;++i)
+                check((*reopened)->assign(std::format("a{}.t",i),1)==expected[i],"WAL-only SSO forward hit");
+        }
+        // 2) Compacted checkpoint + trailing WAL > 4096 rows with short SSO domains.
+        {
+            Directory root;
+            std::vector<std::uint32_t> expected;
+            expected.reserve(n_short);
+            {
+                auto opened=state::FakeIpStore::open(root.path,scope,state::CrashMode::range_reserve,64u*1024u);
+                check(opened.has_value(),"open compacted SSO store");
+                auto& store=**opened;
+                for (unsigned i=0;i<n_short;++i) {
+                    auto dom=std::format("b{}.t",i);
+                    auto deadline=std::chrono::steady_clock::now()+5s;
+                    for (;;) {
+                        auto r=store.assign(dom,1);
+                        if (r) { expected.push_back(*r); break; }
+                        check(r.error().stage==state::Stage::capacity && std::chrono::steady_clock::now()<deadline,"compacted SSO assign");
+                        std::this_thread::sleep_for(1ms);
+                    }
+                }
+                check(store.flush().has_value() && store.stop().has_value(),"flush/stop compacted SSO store");
+            }
+            auto reopened=state::FakeIpStore::open(root.path,scope,state::CrashMode::range_reserve,64u*1024u);
+            check(reopened.has_value(),"reopen compacted + WAL >4096 SSO store");
+            unsigned recovered=0;
+            check((*reopened)->visit_recovered([&](auto const&) { ++recovered; return true; }) && recovered==n_short,
+                  "compacted + WAL SSO rows recovered");
+            for (unsigned i=0;i<n_short;++i)
+                check((*reopened)->assign(std::format("b{}.t",i),1)==expected[i],"compacted SSO forward hit");
+        }
+        std::cout << "PASS FakeIP WAL & checkpoint >4096 SSO replay without UAF\n";
+    }
+
     auto dns_cache() -> void {
         Directory root;
         state::DnsCache cache(root.path,4096);
@@ -103,5 +168,6 @@ namespace {
 
 int main() {
     fakeip();
+    fakeip_sso_wal_uaf_regression();
     dns_cache();
 }

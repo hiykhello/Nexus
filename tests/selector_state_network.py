@@ -58,8 +58,8 @@ routing {{
         stream_request(front, origin.port, "127.0.0.1", success=False)
         assert snapshot.stat().st_mode & 0o777 == 0o600
         saved = snapshot.read_bytes()
-        assert saved.startswith(b"NXST01") and int.from_bytes(saved[16:24], "little") == 1
-        assert saved[64:].startswith(b"NXSEL2")
+        assert saved.startswith(b"NXST01") and int.from_bytes(saved[24:32], "little") == 1
+        assert saved[72:].startswith(b"NXSEL2")
         assert (directory / "instance.lock").stat().st_mode & 0o777 == 0o600
         reload(running)
         stream_request(front, origin.port, "127.0.0.1", success=False)

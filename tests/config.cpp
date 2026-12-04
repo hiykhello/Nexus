@@ -484,5 +484,10 @@ routing { rules udp=#false { - action="route" outbound="direct"; }; final "direc
             std::cerr << "invalid fake-ip ipv6-pool wrong result: " << bad_v6 << '\n'; return 1;
         }
     }
+    auto make_v4_fakeip = [](std::string_view cidr) {
+        return std::string("schema-version 1\nrole \"client\"\nstate { directory \"/tmp/nexus-fakeip-test\"; }\ninbounds { socks5 \"in\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\noutbounds { direct \"direct\"; }\ndns { listen host=\"127.0.0.1\" port=5353; servers { server \"fake\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"fake\"; fake-ip server=\"fake\" ipv4-pool=\"") + std::string(cidr) + "\"; }\nrouting { final \"direct\"; }\n";
+    };
+    if (auto p8 = config::parse_kdl(make_v4_fakeip("10.0.0.0/8")); !p8) { std::cerr << "fake-ip /8 rejected: " << p8.error() << '\n'; return 1; }
+    if (auto p7 = config::parse_kdl(make_v4_fakeip("10.0.0.0/7")); p7 || p7.error().find("from 8 to 30") == std::string::npos) { std::cerr << "fake-ip /7 should be rejected\n"; return 1; }
     std::cout << "KDL configuration parsing and validation passed\n";
 }
