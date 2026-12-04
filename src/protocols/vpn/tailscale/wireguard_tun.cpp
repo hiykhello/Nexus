@@ -77,7 +77,7 @@ namespace tailscale::wireguard_tun {
         std::shared_ptr<magic_dns::Resolver> magic_dns_;
         discovery::Paths paths_;
         std::expected<Port, wireguard::PortFailure> port_;
-        NetlinkWorker netlink_;
+        mutable NetlinkWorker netlink_;
         bool tun_ready_ = false;
         std::uint64_t netlink_sync_ver_ = 0, last_underlay_ver_ = 0;
         std::vector<std::uint8_t> tun_scratch_{std::vector<std::uint8_t>(65536)};

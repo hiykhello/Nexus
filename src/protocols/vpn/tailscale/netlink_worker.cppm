@@ -8,7 +8,7 @@ export namespace tailscale::wireguard_tun_detail {
     class NetlinkWorker {
         enum class Op { none, apply, revoke };
         std::string interface_;
-        mutable std::mutex mutex_, io_mutex_, wait_mu_;
+        mutable std::mutex start_mu_, mutex_, io_mutex_, wait_mu_;
         std::condition_variable cv_, wait_cv_;
         std::thread worker_;
         std::jthread wait_thread_;
@@ -151,11 +151,13 @@ export namespace tailscale::wireguard_tun_detail {
                     if (it->reachable.value_or(true) != val.value_or(true)) changed = true;
                     it->reachable = val; it->probed_at = now;
                 } else {
-                    if (val == std::optional<bool>(false)) changed = true;
-                    if (underlay_cache_.size() >= 1024) {
-                        auto oldest = std::ranges::min_element(underlay_cache_, {}, &UnderlayEntry::probed_at);
-                        if (oldest != underlay_cache_.end()) *oldest = {k, val, now};
-                    } else underlay_cache_.push_back({k, val, now});
+                    try {
+                        if (underlay_cache_.size() >= 1024) {
+                            auto oldest = std::ranges::min_element(underlay_cache_, {}, &UnderlayEntry::probed_at);
+                            if (oldest != underlay_cache_.end()) *oldest = {k, val, now};
+                        } else underlay_cache_.push_back({k, val, now});
+                        if (val == std::optional<bool>(false)) changed = true;
+                    } catch (...) {}
                 }
             }
             lock.lock();
@@ -202,7 +204,9 @@ export namespace tailscale::wireguard_tun_detail {
             }
         }
         auto ensure_started() noexcept -> bool {
+            std::lock_guard slk(start_mu_);
             if (worker_.joinable()) return true;
+            { std::lock_guard lock(mutex_); if (shutdown_ || failed_) return false; }
             try { worker_ = std::thread([this] { run(); }); return true; }
             catch (...) { std::lock_guard lock(mutex_); failed_ = true; return false; }
         }
@@ -227,16 +231,22 @@ export namespace tailscale::wireguard_tun_detail {
             return true;
         }
         auto request_revoke() noexcept -> void {
+            std::lock_guard slk(start_mu_);
             if (!worker_.joinable()) return;
             { std::lock_guard lock(mutex_); need_revoke_ = true; desired_op_ = Op::revoke; ++desired_gen_; busy_ = true; }
             cv_.notify_one();
         }
         auto shutdown_and_join() noexcept -> void {
-            if (worker_.joinable()) {
-                { std::lock_guard lock(mutex_); shutdown_ = true; need_revoke_ = true; desired_op_ = Op::revoke; ++desired_gen_; }
-                cv_.notify_one();
-                worker_.join();
+            std::thread doomed;
+            {
+                std::lock_guard slk(start_mu_);
+                doomed = std::move(worker_);
+                if (doomed.joinable()) {
+                    std::lock_guard lock(mutex_);
+                    shutdown_ = true; need_revoke_ = true; desired_op_ = Op::revoke; ++desired_gen_;
+                }
             }
+            if (doomed.joinable()) { cv_.notify_one(); doomed.join(); }
             stop_port();
         }
         struct Sync {
@@ -286,7 +296,9 @@ export namespace tailscale::wireguard_tun_detail {
 #endif
         }
         auto flush_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
-            if (!worker_.joinable()) return !failed();
+            bool active = false;
+            { std::lock_guard slk(start_mu_); active = worker_.joinable(); }
+            if (!active) return !failed();
             std::unique_lock lock(mutex_);
             bool const done = done_cv_.wait_for(lock, timeout, [&] {
                 return shutdown_ || failed_ || (!busy_ && desired_gen_ == completed_gen_);
@@ -326,8 +338,9 @@ export namespace tailscale::wireguard_tun_detail {
                     result = it->reachable;
                     if (now - it->probed_at >= std::chrono::seconds(5)) need_probe = true;
                 } else need_probe = true;
-                if (need_probe && !std::ranges::contains(probe_queue_, key) && probe_queue_.size() < 256) probe_queue_.push_back(key);
-                else need_probe = false;
+                if (need_probe && !std::ranges::contains(probe_queue_, key) && probe_queue_.size() < 256) {
+                    try { probe_queue_.push_back(key); } catch (...) { need_probe = false; }
+                } else need_probe = false;
             }
             if (need_probe && ensure_started()) {
                 { std::lock_guard lock(mutex_); probe_pending_ = true; }
