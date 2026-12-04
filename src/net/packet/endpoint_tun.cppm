@@ -61,6 +61,7 @@ export namespace packet {
     private:
         std::unique_ptr<Backend> backend_;
         EndpointTunConfig config_;
+        bool config_valid_ = true;
 
         EndpointSystemTunDevice(std::unique_ptr<Backend> backend, EndpointTunConfig cfg) noexcept
             : backend_(std::move(backend)), config_(std::move(cfg)) {}

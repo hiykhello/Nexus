@@ -105,7 +105,8 @@ export namespace cli {
                     return x.action == y.action && x.prefix == y.prefix;
                 }) &&
                 a.route_no_pull == b.route_no_pull && a.explicit_exit_notify == b.explicit_exit_notify &&
-                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 &&
+                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.local_v4_prefix == b.local_v4_prefix &&
+                a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 && a.local_v6_prefix == b.local_v6_prefix &&
                 a.keepalive_s == b.keepalive_s && a.keepalive_timeout_s == b.keepalive_timeout_s &&
                 a.connect_timeout_ms == b.connect_timeout_ms && a.bootstrap_resolver == b.bootstrap_resolver &&
                 a.detour == b.detour && a.bootstrap_index == b.bootstrap_index && a.detour_index == b.detour_index &&
@@ -118,7 +119,8 @@ export namespace cli {
                 a.username == b.username && a.group == b.group && a.user_agent == b.user_agent &&
                 a.password_file == b.password_file && a.cookie_file == b.cookie_file && a.token_mode == b.token_mode &&
                 a.token_secret_file == b.token_secret_file && a.dtls == b.dtls && a.dtls_fallback == b.dtls_fallback &&
-                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 &&
+                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.local_v4_prefix == b.local_v4_prefix &&
+                a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 && a.local_v6_prefix == b.local_v6_prefix &&
                 a.dpd_s == b.dpd_s && a.keepalive_s == b.keepalive_s && a.connect_timeout_ms == b.connect_timeout_ms &&
                 a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour && a.bootstrap_index == b.bootstrap_index &&
                 a.detour_index == b.detour_index && a.tcp_options == b.tcp_options && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;

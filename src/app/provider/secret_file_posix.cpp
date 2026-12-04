@@ -298,30 +298,49 @@ namespace provider {
             pending.push_back({std::move(tmp->name), item.filename, item.content, item.display_path});
         }
 
-        std::vector<std::string> newly_installed;
-        newly_installed.reserve(pending.size());
-        auto rollback_all = [&](std::size_t temp_from) noexcept {
-            cleanup_temps(temp_from);
-            for (auto const& installed : newly_installed)
-                (void)::unlinkat(dfd.fd, installed.c_str(), 0);
-        };
+        std::vector<std::uint8_t> temp_live(pending.size(), 1u);
+        std::vector<std::size_t> newly_installed_idx;
+        newly_installed_idx.reserve(pending.size());
+        struct PublishGuard {
+            int dfd;
+            std::vector<PendingInstall> const& pending;
+            std::vector<std::uint8_t> const& temp_live;
+            std::vector<std::size_t> const& installed;
+            bool committed = false;
+            ~PublishGuard() noexcept {
+                if (committed) return;
+                for (std::size_t i = 0; i < pending.size(); ++i)
+                    if (temp_live[i]) (void)::unlinkat(dfd, pending[i].tmp_name.c_str(), 0);
+                for (std::size_t idx : installed)
+                    (void)::unlinkat(dfd, pending[idx].final_name.c_str(), 0);
+            }
+        } publish_guard{dfd.fd, pending, temp_live, newly_installed_idx};
 
         for (std::size_t i = 0; i < pending.size(); ++i) {
             auto const& p = pending[i];
             int err = install_temp_noreplace(dfd.fd, p.tmp_name, p.final_name);
             if (err == 0) {
-                newly_installed.push_back(p.final_name);
+                temp_live[i] = 0u;
+                newly_installed_idx.push_back(i);
                 continue;
             }
             if (err == EEXIST) {
-                if (existing_secret_matches(dfd.fd, p.final_name, p.content))
+                if (existing_secret_matches(dfd.fd, p.final_name, p.content)) {
+                    (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
+                    temp_live[i] = 0u;
                     continue; // Concurrent identical content-addressed install; do not rollback.
-                rollback_all(i + 1u);
+                }
                 return std::unexpected("refusing to overwrite existing secret file: " + p.display_path);
             }
-            rollback_all(i + 1u);
             return std::unexpected("cannot install secret file atomically without replace: " + p.display_path);
         }
+        if (!newly_installed_idx.empty()) {
+            while (::fsync(dfd.fd) != 0) {
+                if (errno == EINTR) continue;
+                return std::unexpected("cannot sync secrets directory after install");
+            }
+        }
+        publish_guard.committed = true;
         return {};
     }
 

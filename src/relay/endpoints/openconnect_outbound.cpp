@@ -69,7 +69,8 @@ namespace relay {
             }
             struct Host : std::enable_shared_from_this<Host> {
                 io::io_context& context; OpenConnectProfile const& profile; platform::TcpSocketOptions options; TunnelFactory const* via;
-                net::UdpEndpoint connected_peer{}; std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
+                net::UdpEndpoint connected_peer{}; std::vector<net::UdpEndpoint> connected_peers;
+                std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
                 DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux; endpoints::RawL3Callbacks raw_l3;
                 std::uint16_t dpd_s = 30, keepalive_s = 20; std::deque<std::vector<std::uint8_t>> tx_queue;
                 capy::async_event ready_event, tx_event; oc_detail::OcArmedTimer timer; std::stop_source stop_src;
@@ -101,11 +102,11 @@ namespace relay {
 
                 auto open_tls(Session& p, std::unique_ptr<Session>& s, std::unique_ptr<OcConnector>& c,
                               std::unique_ptr<OcTlsStream>& st, Clock::time_point dl) -> capy::task<bool> {
-                    return oc_detail::open_oc_tls(context, p, profile.tls, options, via, profile.cfg, connected_peer, s, c, st, dl);
+                    return oc_detail::open_oc_tls(context, p, profile.tls, options, via, profile.cfg, connected_peer, s, c, st, dl, &connected_peers);
                 }
                 auto authenticate_wire(Session& p, std::string const& req, Clock::time_point dl)
                     -> capy::task<std::expected<AuthStepOutput, std::string>> {
-                    return oc_detail::oc_authenticate_wire(context, p, profile.tls, options, via, profile.cfg, connected_peer, req, dl);
+                    return oc_detail::oc_authenticate_wire(context, p, profile.tls, options, via, profile.cfg, connected_peer, req, dl, &connected_peers);
                 }
 
                 static auto rx_loop(Host* h) -> capy::task<capy::results<>> {
@@ -292,6 +293,7 @@ namespace relay {
                     } fin{*this};
 
                     std::string cookie = profile.initial_cookie, cstp_req, dtls_secret_hex;
+                    connected_peers.clear();
                     std::array<std::uint8_t, 48> dtls_secret{};
                     StrWipe w1{cookie}, w2{cstp_req}, w3{dtls_secret_hex};
                     struct SecWipe {
@@ -363,10 +365,15 @@ namespace relay {
                     if (!parsed) co_return false;
 
                     L3Endpoint ep_l3{profile.cfg.has_v4, profile.cfg.local_v4, profile.cfg.has_v6, profile.cfg.local_v6, profile.cfg.l3.mtu};
+                    bool pushed_v4 = false, pushed_v6 = false;
                     if (!parsed->ipv4_address.empty())
-                        if (auto ip4 = platform::parse_ip_address(parsed->ipv4_address); ip4 && ip4->size == 4) { ep_l3.has_v4 = true; std::ranges::copy(ip4->view(), ep_l3.local_v4.begin()); }
+                        if (auto ip4 = platform::parse_ip_address(parsed->ipv4_address); ip4 && ip4->size == 4) {
+                            ep_l3.has_v4 = true; pushed_v4 = true; std::ranges::copy(ip4->view(), ep_l3.local_v4.begin());
+                        }
                     if (!parsed->ipv6_address.empty())
-                        if (auto ip6 = platform::parse_ip_address(parsed->ipv6_address); ip6 && ip6->size == 16) { ep_l3.has_v6 = true; std::ranges::copy(ip6->view(), ep_l3.local_v6.begin()); }
+                        if (auto ip6 = platform::parse_ip_address(parsed->ipv6_address); ip6 && ip6->size == 16) {
+                            ep_l3.has_v6 = true; pushed_v6 = true; std::ranges::copy(ip6->view(), ep_l3.local_v6.begin());
+                        }
                     if (parsed->has_mtu) ep_l3.mtu = parsed->mtu;
                     auto search_domains = oc_detail::extract_cstp_search_domains(raw_hdrs);
 
@@ -383,9 +390,13 @@ namespace relay {
                     mux.set_endpoint(ep_l3); dpd_s = parsed->dpd_s; keepalive_s = parsed->keepalive_s;
                     if (raw_l3.on_network_update) {
                         endpoints::RawIpNetworkSpec spec{.interface_name = profile.cfg.l3.interface_name, .mtu = ep_l3.mtu};
-                        if (auto outer = raw_l3_detail::udp_host_cidr(connected_peer); !outer.empty()) spec.exclude_routes.push_back(outer);
-                        std::uint8_t v4_pfx = !parsed->ipv4_address.empty() ? std::uint8_t{32} : profile.cfg.local_v4_prefix;
-                        if (!parsed->ipv4_netmask.empty()) {
+                        for (auto const& dp : connected_peers)
+                            if (auto outer = raw_l3_detail::udp_host_cidr(dp); !outer.empty() && !std::ranges::contains(spec.exclude_routes, outer))
+                                spec.exclude_routes.push_back(std::move(outer));
+                        if (auto outer = raw_l3_detail::udp_host_cidr(connected_peer); !outer.empty() && !std::ranges::contains(spec.exclude_routes, outer))
+                            spec.exclude_routes.push_back(std::move(outer));
+                        std::uint8_t v4_pfx = pushed_v4 ? std::uint8_t{32} : profile.cfg.local_v4_prefix;
+                        if (pushed_v4 && !parsed->ipv4_netmask.empty()) {
                             if (auto nm = platform::parse_ip_address(parsed->ipv4_netmask); nm && nm->size == 4) {
                                 auto mb = nm->view();
                                 std::uint32_t const m = (std::uint32_t(mb[0]) << 24) | (std::uint32_t(mb[1]) << 16) |
@@ -394,8 +405,8 @@ namespace relay {
                                 if ((inv & (inv + 1u)) == 0u) v4_pfx = static_cast<std::uint8_t>(std::popcount(m));
                             }
                         }
-                        std::uint8_t const v6_pfx = parsed->has_ipv6_prefix ? parsed->ipv6_prefix
-                            : (!parsed->ipv6_address.empty() ? std::uint8_t{128} : profile.cfg.local_v6_prefix);
+                        std::uint8_t const v6_pfx = pushed_v6 ? (parsed->has_ipv6_prefix ? parsed->ipv6_prefix : std::uint8_t{128})
+                                                              : profile.cfg.local_v6_prefix;
                         std::string v4, v6;
                         raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6, v4_pfx, v6_pfx);
                         if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);

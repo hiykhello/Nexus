@@ -101,7 +101,7 @@ export namespace packet {
     };
 
     struct TunRoutePlan {
-        std::vector<TunCidr> addresses, routes, excludes;
+        std::vector<TunCidr> addresses, routes, excludes, optional_excludes;
         std::uint16_t mtu = 1500;
     };
 
@@ -196,11 +196,20 @@ export namespace packet {
         return required;
     }
 
+    [[nodiscard]] inline auto required_tun_optional_excludes(TunRoutePlan const& plan) -> std::vector<TunCidr> {
+        TunPrefixIndex const route_index(plan.routes), hard_index(plan.excludes);
+        std::vector<TunCidr> optional;
+        for (auto const& exc : plan.optional_excludes)
+            if (route_index.covers(exc) && !hard_index.covers(exc) && !std::ranges::contains(optional, exc))
+                optional.push_back(exc);
+        return optional;
+    }
+
     // Applies a TUN route plan in strict atomic phases:
-    // 1) Resolve every exclude route covered by plan.routes (read-only).
+    // 1) Resolve every exclude route covered by plan.routes (read-only); optional excludes skip when no underlay route exists.
     // 2) Configure interface MTU/addresses.
-    // 3) Install all required exclude bypass routes.
-    // 4) Install capture routes ONLY after all required excludes succeed.
+    // 3) Install all resolved exclude bypass routes.
+    // 4) Install capture routes ONLY after all resolved excludes succeed.
     // Any failure in any phase invokes rollback() and aborts.
     template <class ResolveExclude, class ConfigureInterface, class InstallExclude, class InstallCapture, class Rollback>
     [[nodiscard]] auto apply_tun_route_plan(
@@ -211,12 +220,23 @@ export namespace packet {
         InstallCapture&& install_capture,
         Rollback&& rollback) -> std::expected<void, std::error_code> {
         auto required = required_tun_excludes(plan);
+        auto optional = required_tun_optional_excludes(plan);
         using Resolved = std::remove_cvref_t<decltype(*resolve_exclude(std::declval<TunCidr const&>()))>;
         std::vector<std::pair<TunCidr, Resolved>> resolved_excludes;
-        resolved_excludes.reserve(required.size());
+        resolved_excludes.reserve(required.size() + optional.size());
         for (auto const& exc : required) {
             auto gw = resolve_exclude(exc);
             if (!gw) {
+                rollback();
+                return std::unexpected(gw.error());
+            }
+            resolved_excludes.emplace_back(exc, std::move(*gw));
+        }
+        for (auto const& exc : optional) {
+            auto gw = resolve_exclude(exc);
+            if (!gw) {
+                if (gw.error() == std::errc::network_unreachable || gw.error() == std::errc::host_unreachable)
+                    continue;
                 rollback();
                 return std::unexpected(gw.error());
             }

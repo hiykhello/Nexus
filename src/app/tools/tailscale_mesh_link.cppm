@@ -11,7 +11,7 @@ export namespace cli::tailscale_endpoint {
         using Network = relay::MeshNetwork;
         using Device = tailscale::wireguard_tun::Device;
         using Hub = tailscale::MultiWorkerMeshHub;
-        static constexpr std::size_t max_workers = 16;
+        static constexpr std::size_t max_workers = 64;
 
         Hub hub_{max_workers};
         std::mutex slot_mutex_;

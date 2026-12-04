@@ -99,7 +99,7 @@ namespace cli::tailscale_endpoint {
                 : config(cfg), tls_profile(tls_prof), machine(mach), node(nd), static_pin(pin),
                   parsed_url(std::move(url)), device(dev), auth_key(auth), bound(bnd), relays(rel),
                   node_identity(nid), shutdown(std::move(st)), userspace(us), services(std::move(svc)),
-                  relay_state(config, device, context, relays, node_identity, services, fatal) {}
+                  relay_state(config, device, context, relays, node_identity, services, fatal) { relay_state.userspace = (us != nullptr); }
             PktWaiter pkt_wait_;
             auto notify_pkt() noexcept -> void { pkt_wait_.notify(); }
             ~Runtime() {
@@ -123,7 +123,7 @@ namespace cli::tailscale_endpoint {
                 r.on_resolved = [this](std::vector<io::endpoint> const& eps) -> bool {
                     for (auto const& ep : eps)
                         if (!device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep))) return false;
-                    return true;
+                    return runner_detail::sync_system_dns_tun_state(relay_state);
                 };
                 return r;
             }
@@ -179,7 +179,7 @@ namespace cli::tailscale_endpoint {
                     userspace->set_wake([](void* c) noexcept { static_cast<Runtime*>(c)->notify_pkt(); }, this);
                 }
                 while (!finished && !stopping()) {
-                    if (!device.poll()) { fatal = true; connection.cancel(); break; }
+                    if (!device.poll() || (!userspace && !runner_detail::sync_system_dns_tun_state(relay_state))) { fatal = true; connection.cancel(); break; }
                     if (userspace) userspace->synchronize(device);
                     if (auto mapping = device.mapping(); mapping != published) {
                         auto endpoints = advertised(mapping);
@@ -207,19 +207,18 @@ namespace cli::tailscale_endpoint {
                 } complete{*this};
                 auto deadline = Clock::now() + std::chrono::seconds(10);
                 platform::TcpSocketOptions binding;
-                if (config.control && !device.add_protected_endpoint(*config.control)) co_return;
+                if (config.control && (!device.add_protected_endpoint(*config.control) || !runner_detail::sync_system_dns_tun_state(relay_state))) co_return;
                 std::optional<noise::ControlPublic> control_pin = static_pin;
                 if (!control_pin) {
                     Connector key_conn(context, make_control_resolver(), tls_profile, binding);
                     auto fetched = co_await ckf::fetch_control_key(key_conn, parsed_url, deadline);
                     if (!fetched || stopping()) co_return;
                     if (!machine.agree(fetched->public_key)) {
-                        std::cerr << "Tailscale endpoint: invalid control public key from /key\n";
-                        fatal = true; co_return;
+                        std::cerr << "Tailscale endpoint: invalid control public key from /key\n"; fatal = true; co_return;
                     }
                     control_pin = fetched->public_key;
                     if (services) services->set_control_key_discovered(true);
-                    if (config.control && !device.add_protected_endpoint(*config.control)) co_return;
+                    if (config.control && (!device.add_protected_endpoint(*config.control) || !runner_detail::sync_system_dns_tun_state(relay_state))) co_return;
                 }
                 auto budget = std::make_shared<memory::Budget>(16u << 20);
                 http2::ClientLimits limits; limits.shared_bytes = budget->limit();
@@ -300,7 +299,7 @@ namespace cli::tailscale_endpoint {
                     capy::run_async(context.get_executor(), []() noexcept {},
                         [this](std::exception_ptr) noexcept { fatal = true; done = true; context.stop(); })(attempt(generation));
                     drive_until(done, cancel_all);
-                    device.revoke(); if (services) services->revoke_state();
+                    device.revoke(); relay_state.synced_tun_ver = 0; if (services) services->revoke_state();
                     if (userspace) userspace->synchronize(device);
                     if (!fatal && !stopping()) {
                         bool waited = false; std::stop_source wait_stop; auto done_wait = [&]() noexcept { waited = true; context.stop(); };

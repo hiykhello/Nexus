@@ -70,6 +70,21 @@ namespace packet {
             if (a.si_family == AF_INET6) return std::memcmp(&a.Ipv6.sin6_addr, &b.Ipv6.sin6_addr, 16) == 0;
             return true;
         }
+        struct WindowsBypassEntry {
+            MIB_IPFORWARD_ROW2 row{};
+            std::size_t refs = 0;
+            bool owned = false;
+        };
+        auto windows_bypass_registry() -> std::pair<std::mutex, std::vector<WindowsBypassEntry>>& {
+            static std::pair<std::mutex, std::vector<WindowsBypassEntry>> reg;
+            return reg;
+        }
+        auto same_bypass_row(MIB_IPFORWARD_ROW2 const& a, MIB_IPFORWARD_ROW2 const& b) noexcept -> bool {
+            return a.InterfaceLuid.Value == b.InterfaceLuid.Value &&
+                a.DestinationPrefix.PrefixLength == b.DestinationPrefix.PrefixLength &&
+                same_sockaddr_inet(a.DestinationPrefix.Prefix, b.DestinationPrefix.Prefix) &&
+                same_sockaddr_inet(a.NextHop, b.NextHop);
+        }
     }
 
     struct WindowsTunNetwork::Impl {
@@ -77,6 +92,8 @@ namespace packet {
         std::vector<MIB_UNICASTIPADDRESS_ROW> addresses;
         std::vector<ForwardRecord> routes;
         std::array<SavedIfaceState, 2> saved_iface{};
+        InitIpIfaceFn init_if = nullptr;
+        GetIpIfaceFn get_if = nullptr;
         SetIpIfaceFn set_if = nullptr;
         DeleteUnicastFn del_unicast = nullptr;
         DeleteForwardFn del_forward = nullptr;
@@ -93,10 +110,16 @@ namespace packet {
                     if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes.erase(it);
                 }
                 if (std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
+                    auto& [mu, entries] = windows_bypass_registry();
+                    std::lock_guard lk(mu);
                     for (auto it = routes.end(); it != routes.begin();) {
                         --it;
+                        auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, it->row); });
+                        if (eit == entries.end()) { it = routes.erase(it); continue; }
+                        if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
+                        if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
                         auto st = del_forward(&it->row);
-                        if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes.erase(it);
+                        if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes.erase(it); }
                     }
                 }
             }
@@ -111,9 +134,14 @@ namespace packet {
                 for (auto& s : saved_iface) {
                     if (!s.valid) continue;
                     auto st = set_if(&s.row);
-                    if (st == NO_ERROR || st == ERROR_NOT_FOUND ||
-                        st == ERROR_INVALID_PARAMETER || st == ERROR_DEV_NOT_EXIST)
+                    if (st == NO_ERROR || st == ERROR_NOT_FOUND || st == ERROR_DEV_NOT_EXIST) {
                         s.valid = false;
+                    } else if (st == ERROR_INVALID_PARAMETER && init_if && get_if) {
+                        MIB_IPINTERFACE_ROW probe{};
+                        init_if(&probe); probe.Family = s.row.Family; probe.InterfaceLuid.Value = adapter_luid;
+                        auto gst = get_if(&probe);
+                        if (gst == ERROR_NOT_FOUND || gst == ERROR_DEV_NOT_EXIST) s.valid = false;
+                    }
                 }
             }
             bool const clean = addresses.empty() && routes.empty() &&
@@ -121,9 +149,8 @@ namespace packet {
             if ((final_destroy || clean) && iphlp) {
                 ::FreeLibrary(iphlp);
                 iphlp = nullptr;
-                set_if = nullptr;
-                del_unicast = nullptr;
-                del_forward = nullptr;
+                init_if = nullptr; get_if = nullptr; set_if = nullptr;
+                del_unicast = nullptr; del_forward = nullptr;
             }
             active = false;
         }
@@ -161,6 +188,8 @@ namespace packet {
         auto init_if = reinterpret_cast<InitIpIfaceFn>(::GetProcAddress(iphlp, "InitializeIpInterfaceEntry"));
         auto get_if = reinterpret_cast<GetIpIfaceFn>(::GetProcAddress(iphlp, "GetIpInterfaceEntry"));
         auto set_if = reinterpret_cast<SetIpIfaceFn>(::GetProcAddress(iphlp, "SetIpInterfaceEntry"));
+        impl_->init_if = init_if;
+        impl_->get_if = get_if;
         impl_->set_if = set_if;
         if (!init_u || !add_u || !get_u || !impl_->del_unicast || !init_f || !add_f || !get_f || !impl_->del_forward ||
             !init_if || !get_if || !set_if) {
@@ -168,8 +197,9 @@ namespace packet {
             return std::unexpected(std::make_error_code(std::errc::function_not_supported));
         }
         auto req_excludes = required_tun_excludes(plan);
+        auto opt_excludes = required_tun_optional_excludes(plan);
         impl_->addresses.reserve(plan.addresses.size());
-        impl_->routes.reserve(req_excludes.size() + plan.routes.size());
+        impl_->routes.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
 
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<ResolvedExclude, std::error_code> {
             if (!get_best) return std::unexpected(std::make_error_code(std::errc::function_not_supported));
@@ -178,6 +208,8 @@ namespace packet {
             MIB_IPFORWARD_ROW2 best{};
             init_f(&best);
             auto st = get_best(nullptr, 0, nullptr, &dst, 0, &best, &best_src);
+            if (st == ERROR_NOT_FOUND || st == ERROR_NETWORK_UNREACHABLE || st == ERROR_HOST_UNREACHABLE)
+                return std::unexpected(std::make_error_code(std::errc::network_unreachable));
             if (st != NO_ERROR) return std::unexpected(std::error_code{static_cast<int>(st), std::system_category()});
             if (best.InterfaceLuid.Value == 0 || best.InterfaceLuid.Value == adapter_luid)
                 return std::unexpected(std::make_error_code(std::errc::network_unreachable));
@@ -234,13 +266,27 @@ namespace packet {
             to_sockaddr_inet(exc, row.DestinationPrefix.Prefix);
             row.DestinationPrefix.PrefixLength = exc.prefix;
             row.Metric = 0;
-            auto st = add_f(&row);
-            if (st == NO_ERROR) impl_->routes.push_back({row, false});
-            else if (st == ERROR_OBJECT_ALREADY_EXISTS) {
+            auto matches_existing = [&] {
                 MIB_IPFORWARD_ROW2 existing = row;
-                if (get_f(&existing) != NO_ERROR || existing.InterfaceLuid.Value != row.InterfaceLuid.Value ||
-                    !same_sockaddr_inet(existing.NextHop, row.NextHop))
-                    return {static_cast<int>(st), std::system_category()};
+                return get_f(&existing) == NO_ERROR && existing.InterfaceLuid.Value == row.InterfaceLuid.Value &&
+                    same_sockaddr_inet(existing.NextHop, row.NextHop);
+            };
+            auto& [mu, entries] = windows_bypass_registry();
+            std::lock_guard lk(mu);
+            if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, row); });
+                eit != entries.end()) {
+                if (!matches_existing()) {
+                    auto st = add_f(&row);
+                    if (st == NO_ERROR) eit->owned = true;
+                    else if (st != ERROR_OBJECT_ALREADY_EXISTS || !matches_existing())
+                        return {static_cast<int>(st), std::system_category()};
+                }
+                ++eit->refs; impl_->routes.push_back({row, false}); return {};
+            }
+            auto st = add_f(&row);
+            if (st == NO_ERROR) { entries.push_back({row, 1, true}); impl_->routes.push_back({row, false}); }
+            else if (st == ERROR_OBJECT_ALREADY_EXISTS && matches_existing()) {
+                entries.push_back({row, 1, false}); impl_->routes.push_back({row, false});
             } else return {static_cast<int>(st), std::system_category()};
             return {};
         };

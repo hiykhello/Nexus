@@ -35,8 +35,8 @@ for manifest in "$ROOT/mcpp/darwin-arm64/mcpp.toml" "$ROOT/mcpp/ios-arm64/mcpp.t
 done
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --release --strict nexus-core-apple)"
-    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --release --strict nexus-core-ios)"
+    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --target aarch64-macos --release --strict nexus-core-apple)"
+    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --target aarch64-ios --release --strict nexus-core-ios)"
     echo "[dry-run] step 3: verify exported nexus_core_* C ABI symbols and system-only dylib install names"
     echo "[dry-run] step 4: stage macOS (Versions/A) & iOS NexusCoreC.framework bundles with $HEADER"
     echo "[dry-run] step 5: xcodebuild -create-xcframework -> $OUT_DIR/NexusCore.xcframework"
@@ -52,8 +52,8 @@ if ! command -v mcpp >/dev/null 2>&1; then
     exit 1
 fi
 
-(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --release --strict nexus-core-apple)
-(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --release --strict nexus-core-ios)
+(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --target aarch64-macos --release --strict nexus-core-apple)
+(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --target aarch64-ios --release --strict nexus-core-ios)
 
 MACOS_DYLIB="$(find "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" -name 'libnexus-core-apple*.dylib' -path '*aarch64-macos*' 2>/dev/null | head -n 1)"
 IOS_DYLIB="$(find "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" -name 'libnexus-core-ios*.dylib' -path '*aarch64-ios*' 2>/dev/null | head -n 1)"
@@ -78,12 +78,14 @@ verify_dylib() {
         fi
     done
     deps="$(otool -L "$dylib" | tail -n +2 | awk '{print $1}')"
-    bad_dep="$(grep -Ev '^(/System/Library/|/usr/lib/|@rpath/|@loader_path/)' <<<"$deps" || true)"
+    bad_dep="$(grep -Ev '^(/System/Library/|/usr/lib/)' <<<"$deps" || true)"
     if [ -n "$bad_dep" ]; then
         # Allow the dylib's own install name entry printed first before rewriting with install_name_tool.
         local self_id
         self_id="$(otool -D "$dylib" | sed -n '2p')"
-        bad_dep="$(grep -vxF "$self_id" <<<"$bad_dep" || true)"
+        if [ -n "$self_id" ]; then
+            bad_dep="$(grep -vxF "$self_id" <<<"$bad_dep" || true)"
+        fi
         if [ -n "$bad_dep" ]; then
             echo "error: $dylib references non-system dependency: $bad_dep" >&2
             exit 1

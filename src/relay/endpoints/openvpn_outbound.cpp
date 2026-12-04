@@ -93,6 +93,7 @@ namespace relay {
                     : co_await resolve_local_owned(s, context, dns, remote.host, remote.port, deadline);
                 if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
                 auto const& ep = eps->front();
+                resolved_outer_excludes.clear();
                 resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep);
                 if (!use_tcp) {
                     udp.emplace(context);
@@ -102,25 +103,24 @@ namespace relay {
                     }
                     udp_target = ep;
                 } else if (via) {
-                    net::UdpEndpoint detour_peer{};
+                    net::UdpEndpoint detour_peer{}; std::vector<net::UdpEndpoint> detour_peers;
                     detour_session = std::make_unique<Session>(context);
                     detour_session->dns = s.dns; detour_session->local_dns = s.local_dns;
                     detour_session->route_snapshot = s.route_snapshot;
                     detour_session->tunnel_factories = s.tunnel_factories;
                     detour_session->direct_tcp_options = s.direct_tcp_options;
-                    detour_session->physical_peer = &detour_peer;
+                    detour_session->physical_peer = &detour_peer; detour_session->physical_peers = &detour_peers;
                     detour_tunnel = (*via)(*detour_session, context, false);
                     auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
-                    detour_session->physical_peer = nullptr;
-                    if (connected != TunnelConnectResult::connected)
-                        co_return false;
-                    if (detour_peer.port != 0)
-                        resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
+                    detour_session->physical_peer = nullptr; detour_session->physical_peers = nullptr;
+                    if (connected != TunnelConnectResult::connected) co_return false;
+                    for (auto const& dp : detour_peers)
+                        if (auto c = raw_l3_detail::udp_host_cidr(dp); !c.empty() && !std::ranges::contains(resolved_outer_excludes, c))
+                            resolved_outer_excludes.push_back(std::move(c));
+                    if (detour_peer.port != 0) resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
                 } else {
-                    tcp.emplace(context);
-                    bool prep_failed = false;
-                    platform::TcpSocketOptions opts = cfg.tcp_options;
-                    opts.binding = binding;
+                    tcp.emplace(context); bool prep_failed = false;
+                    platform::TcpSocketOptions opts = cfg.tcp_options; opts.binding = binding;
                     auto [ec, selected] = co_await net::connect_tcp_candidates(
                         *tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
                     if (ec || prep_failed) co_return false;
@@ -309,7 +309,9 @@ namespace relay {
                 mux.set_endpoint(ep_l3);
                 if (raw_l3.on_network_update) {
                     endpoints::RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = ep_l3.mtu};
-                    if (!resolved_outer_cidr.empty()) spec.exclude_routes.push_back(resolved_outer_cidr);
+                    for (auto const& c : resolved_outer_excludes) spec.exclude_routes.push_back(c);
+                    if (!resolved_outer_cidr.empty() && !std::ranges::contains(spec.exclude_routes, resolved_outer_cidr))
+                        spec.exclude_routes.push_back(resolved_outer_cidr);
                     if (ep_l3.has_v4) {
                         std::uint8_t v4_pfx = pushed->local_v4 ? std::uint8_t{32} : cfg.local_v4_prefix;
                         if (pushed->topology_subnet && pushed->netmask_v4) {
@@ -322,8 +324,7 @@ namespace relay {
                         spec.addresses.push_back(raw_l3_detail::format_ip_cidr(4, ep_l3.local_v4, v4_pfx));
                     }
                     if (ep_l3.has_v6) {
-                        auto const v6_pfx = pushed->prefix_v6 ? pushed->prefix_v6
-                            : (pushed->local_v6 ? std::uint8_t{64} : cfg.local_v6_prefix);
+                        auto const v6_pfx = pushed->local_v6 ? (pushed->prefix_v6 ? pushed->prefix_v6 : std::uint8_t{64}) : cfg.local_v6_prefix;
                         spec.addresses.push_back(raw_l3_detail::format_ip_cidr(6, ep_l3.local_v6, v6_pfx));
                     }
                     if (pushed->redirect_gateway) spec.include_routes.emplace_back("0.0.0.0/0");

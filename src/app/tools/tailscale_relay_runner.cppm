@@ -125,22 +125,30 @@ export namespace cli::tailscale_endpoint::runner_detail {
         std::optional<ds::DerpTarget> selected_dynamic;
         Relay* active_relay = nullptr;
         bool& fatal;
-        std::uint64_t derp_map_generation = 0;
+        std::uint64_t derp_map_generation = 0, synced_tun_ver = 0;
+        bool userspace = false;
         capy::async_event tx_wake, sel_wake, stop_wake, probe_wake;
-
-        RelayState(Config const& cfg, Device& dev, io::io_context& ctx,
-                   std::span<PreparedRelay const> rel, crypto::X25519Private const& nid,
-                   std::shared_ptr<EndpointServices> svc, bool& fat)
-            : config(cfg), device(dev), context(ctx), relays(rel), node_identity(nid),
-              services(std::move(svc)), selector(), fatal(fat) {}
-
-        auto wake_all() noexcept -> void {
-            sel_wake.set();
-            stop_wake.set();
-            tx_wake.set();
-            probe_wake.set();
-        }
+        RelayState(Config const& cfg, Device& dev, io::io_context& ctx, std::span<PreparedRelay const> rel,
+                   crypto::X25519Private const& nid, std::shared_ptr<EndpointServices> svc, bool& fat)
+            : config(cfg), device(dev), context(ctx), relays(rel), node_identity(nid), services(std::move(svc)), fatal(fat) {}
+        auto wake_all() noexcept -> void { sel_wake.set(); stop_wake.set(); tx_wake.set(); probe_wake.set(); }
     };
+
+    inline auto sync_system_dns_tun_state(RelayState& relay, bool force = false) -> bool {
+        if (!relay.services || relay.userspace) return true;
+        auto [ver, applied] = relay.device.applied_tun_snapshot();
+        if (!force && ver == relay.synced_tun_ver) return true;
+        relay.synced_tun_ver = ver;
+        auto dev = relay.device.device_name();
+        if (applied && !dev.empty()) {
+            auto plan = packet::build_endpoint_tun_route_plan(*applied);
+            if (!plan) { relay.services->set_system_tun_state(false, {}, {}, {}); return false; }
+            relay.services->set_system_tun_state(true, std::move(dev), std::move(plan->routes), std::move(plan->excludes));
+        } else {
+            relay.services->set_system_tun_state(false, {}, {}, {});
+        }
+        return true;
+    }
 
     struct MapSink {
         RelayState& relay;
@@ -154,87 +162,75 @@ export namespace cli::tailscale_endpoint::runner_detail {
             auto authorized = [&](PreparedRelay const& entry) {
                 auto const& policy = *entry.config;
                 return std::ranges::any_of(state.derp_nodes(), [&](auto const& node) {
-                    if (node.region != policy.region || node.port != policy.port || node.host != policy.server_name)
-                        return false;
+                    if (node.region != policy.region || node.port != policy.port || node.host != policy.server_name) return false;
                     if (!policy.server) return true;
                     auto const& text = policy.server->family == 4 ? node.ipv4 : node.ipv6;
                     if (text.empty()) return true;
                     auto address = platform::parse_ip_address(text);
-                    return address && address->size == (policy.server->family == 4 ? 4 : 16) &&
-                        address->bytes == policy.server->address;
+                    return address && address->size == (policy.server->family == 4 ? 4 : 16) && address->bytes == policy.server->address;
                 });
             };
-            auto found = std::ranges::find_if(relay.relays, [&](auto const& entry) {
-                return entry.config->region == preferred && authorized(entry);
-            });
+            auto found = std::ranges::find_if(relay.relays, [&](auto const& entry) { return entry.config->region == preferred && authorized(entry); });
             if (found == relay.relays.end()) found = std::ranges::find_if(relay.relays, [&](auto const& entry) {
-                return std::ranges::any_of(state.peers(), [&](auto const& peer) {
-                    return peer.machine_authorized && !peer.expired && peer.home_derp == entry.config->region;
-                }) && authorized(entry);
+                return std::ranges::any_of(state.peers(), [&](auto const& peer) { return peer.machine_authorized && !peer.expired && peer.home_derp == entry.config->region; }) && authorized(entry);
             });
             return found == relay.relays.end() ? nullptr : &*found;
         }
-
         auto set_static_relay(PreparedRelay const* next) noexcept -> void {
             if (relay.selected_static == next) return;
             relay.selected_static = next;
             if (relay.active_relay) relay.active_relay->cancel();
             relay.device.relay_ready(false);
             auto region = relay.selected_static ? relay.selected_static->config->region : std::uint16_t{0};
-            relay.device.select_relay(region);
-            if (relay.services) relay.services->set_home_derp(region);
-            relay.stop_wake.set();
-            relay.sel_wake.set();
+            relay.device.select_relay(region); if (relay.services) relay.services->set_home_derp(region);
+            relay.stop_wake.set(); relay.sel_wake.set();
         }
-
         auto set_dynamic_relay(std::optional<ds::DerpTarget> next) noexcept -> void {
             if (same_dynamic_target(relay.selected_dynamic, next)) return;
             relay.selected_dynamic = std::move(next);
             if (relay.active_relay) relay.active_relay->cancel();
             relay.device.relay_ready(false);
             auto region = relay.selected_dynamic ? relay.selected_dynamic->region_id : std::uint16_t{0};
-            relay.device.select_relay(region);
-            if (relay.services) relay.services->set_home_derp(region);
-            relay.stop_wake.set();
-            relay.sel_wake.set();
+            relay.device.select_relay(region); if (relay.services) relay.services->set_home_derp(region);
+            relay.stop_wake.set(); relay.sel_wake.set();
         }
 
         auto install(tailscale::map_session::State const& state) -> bool {
             if (!state.self()) return false;
+            PreparedRelay const* next_static = nullptr;
+            std::optional<ds::DerpTarget> next_dynamic;
+            bool map_changed = false;
+            std::uint16_t next_region = 0;
+            if (!relay.relays.empty()) {
+                next_static = select_static(state);
+                next_region = next_static ? next_static->config->region : std::uint16_t{0};
+            } else {
+                map_changed = state.sync_derp_selector(relay.selector);
+                if (map_changed) ++relay.derp_map_generation;
+                next_dynamic = relay.selector.select_home();
+                if (!next_dynamic) {
+                    for (auto const& peer : state.peers()) {
+                        if (!peer.machine_authorized || peer.expired || !peer.home_derp || peer.home_derp > 65535) continue;
+                        next_dynamic = relay.selector.select_for_region(static_cast<std::uint16_t>(peer.home_derp));
+                        if (next_dynamic) break;
+                    }
+                }
+                next_region = next_dynamic ? next_dynamic->region_id : std::uint16_t{0};
+            }
+            relay.device.select_relay(next_region);
             if (!relay.device.install(state)) {
                 std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
                 return false;
             }
-            if (!userspace) {
-                if (!relay.device.flush_tun_sync()) {
-                    if (relay.services) relay.services->set_system_tun_state(false, {}, {}, {});
-                    return false;
-                }
-                if (relay.services) {
-                    auto applied = relay.device.applied_tun_config();
-                    auto dev = relay.device.device_name();
-                    if (applied && !dev.empty()) {
-                        auto plan = packet::build_endpoint_tun_plan(*applied);
-                        if (!plan) { relay.services->set_system_tun_state(false, {}, {}, {}); return false; }
-                        relay.services->set_system_tun_state(true, std::move(dev), std::move(plan->routes), std::move(plan->excludes));
-                    } else relay.services->set_system_tun_state(false, {}, {}, {});
-                }
+            if (!userspace && (!relay.device.flush_tun_sync() || !sync_system_dns_tun_state(relay, true))) {
+                if (relay.services) relay.services->set_system_tun_state(false, {}, {}, {});
+                return false;
             }
             if (relay.services) relay.services->sync_state(state);
             if (!relay.relays.empty()) {
-                set_static_relay(select_static(state));
+                set_static_relay(next_static);
             } else {
-                bool map_changed = state.sync_derp_selector(relay.selector);
-                if (map_changed) ++relay.derp_map_generation;
-                auto target = relay.selector.select_home();
-                if (!target) {
-                    for (auto const& peer : state.peers()) {
-                        if (!peer.machine_authorized || peer.expired || !peer.home_derp || peer.home_derp > 65535) continue;
-                        target = relay.selector.select_for_region(static_cast<std::uint16_t>(peer.home_derp));
-                        if (target) break;
-                    }
-                }
-                set_dynamic_relay(std::move(target));
+                set_dynamic_relay(std::move(next_dynamic));
                 if (map_changed) { relay.probe_wake.set(); relay.sel_wake.set(); }
             }
             if (userspace) userspace->synchronize(relay.device);
@@ -247,10 +243,8 @@ export namespace cli::tailscale_endpoint::runner_detail {
         }
 
         auto revoke() noexcept -> void {
-            set_static_relay(nullptr);
-            set_dynamic_relay(std::nullopt);
-            relay.selector.clear();
-            relay.device.revoke();
+            set_static_relay(nullptr); set_dynamic_relay(std::nullopt);
+            relay.selector.clear(); relay.device.revoke(); relay.synced_tun_ver = 0;
             if (relay.services) relay.services->revoke_state();
             if (userspace) userspace->withdraw();
             ready = false;
@@ -313,6 +307,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
     inline auto capy_on_resolved(RelayState& st, std::vector<io::endpoint> const& eps) -> bool {
         for (auto const& ep : eps)
             if (!st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep))) return false;
+        if (!sync_system_dns_tun_state(st)) return false;
         return true;
     }
 
@@ -326,7 +321,8 @@ export namespace cli::tailscale_endpoint::runner_detail {
                     st.context, st.selector, st.config.bootstrap_server, st.config.bootstrap_dns,
                     finished, Clock::now() + std::chrono::seconds(2),
                     [&st](io::endpoint const& ep) -> bool {
-                        return st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep));
+                        return st.device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep)) &&
+                               sync_system_dns_tun_state(st);
                     });
                 if (auto best = st.selector.select_home(); best && !same_dynamic_target(st.selected_dynamic, best)) {
                     st.selected_dynamic = std::move(best);

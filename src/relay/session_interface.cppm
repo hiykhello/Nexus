@@ -185,6 +185,7 @@ namespace relay {
         // Set by packet hosts that must protect the physical endpoint from
         // their own routes. The caller owns this slot until the session ends.
         net::UdpEndpoint* physical_peer = nullptr;
+        std::vector<net::UdpEndpoint>* physical_peers = nullptr;
         auto record_physical_peer(io::endpoint const& endpoint) noexcept -> void;
         SessionQuota* splice_pipes = nullptr;
         DirectBufferPool* direct_buffers = nullptr;
@@ -350,8 +351,10 @@ namespace relay {
         return result;
     }
     inline auto Session::record_physical_peer(io::endpoint const& endpoint) noexcept -> void {
-        if (physical_peer && endpoint.port() && !endpoint.address().is_unspecified())
-            *physical_peer = traffic_endpoint(endpoint);
+        if (!endpoint.port() || endpoint.address().is_unspecified()) return;
+        auto ep = traffic_endpoint(endpoint);
+        if (physical_peer) *physical_peer = ep;
+        if (physical_peers) { try { physical_peers->push_back(ep); } catch (...) {} }
     }
     // The immediate stream peer is the source for TCP and stream-carried UDP.
     inline auto source_endpoint(Session& session, bool required) -> std::optional<net::UdpEndpoint> {

@@ -8,8 +8,8 @@ export namespace tailscale::wireguard_tun_detail {
     class NetlinkWorker {
         enum class Op { none, apply, revoke };
         std::string interface_;
-        mutable std::mutex mutex_, io_mutex_;
-        std::condition_variable cv_;
+        mutable std::mutex mutex_, io_mutex_, wait_mu_;
+        std::condition_variable cv_, wait_cv_;
         std::thread worker_;
         std::jthread wait_thread_;
         std::unique_ptr<packet::EndpointTunPort> port_;
@@ -22,6 +22,7 @@ export namespace tailscale::wireguard_tun_detail {
         std::size_t notify_active_ = 0;
         std::condition_variable notify_done_cv_, done_cv_;
         bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false;
+        bool waiter_armed_ = true, wait_stop_ = false;
 
         auto wake_notify_locked(std::unique_lock<std::mutex>& lock) noexcept -> void {
             auto* cb = notify_cb_;
@@ -35,6 +36,11 @@ export namespace tailscale::wireguard_tun_detail {
         }
         auto stop_waiter(packet::EndpointTunPort* wake_port = nullptr) noexcept -> void {
             if (wait_thread_.joinable()) {
+                {
+                    std::lock_guard wlk(wait_mu_);
+                    wait_stop_ = true;
+                }
+                wait_cv_.notify_one();
                 wait_thread_.request_stop();
                 if (wake_port) wake_port->wake();
                 wait_thread_.join();
@@ -47,11 +53,25 @@ export namespace tailscale::wireguard_tun_detail {
 #else
             if (!p || wait_thread_.joinable()) return;
 #endif
+            {
+                std::lock_guard wlk(wait_mu_);
+                waiter_armed_ = true;
+                wait_stop_ = false;
+            }
             try {
                 wait_thread_ = std::jthread([this, p](std::stop_token st) noexcept {
                     while (!st.stop_requested()) {
+                        {
+                            std::unique_lock wlk(wait_mu_);
+                            wait_cv_.wait(wlk, [&] { return wait_stop_ || st.stop_requested() || waiter_armed_; });
+                            if (wait_stop_ || st.stop_requested()) break;
+                        }
                         auto r = p->wait_readable(std::chrono::milliseconds(250));
                         if (r == packet::EndpointTunWaitResult::readable) {
+                            {
+                                std::lock_guard wlk(wait_mu_);
+                                waiter_armed_ = false;
+                            }
                             std::unique_lock lk(mutex_);
                             wake_notify_locked(lk);
                         } else if (r == packet::EndpointTunWaitResult::error) {
@@ -234,5 +254,12 @@ export namespace tailscale::wireguard_tun_detail {
         }
         auto failed() const noexcept -> bool { std::lock_guard lock(mutex_); return failed_; }
         auto pending() const noexcept -> bool { std::lock_guard lock(mutex_); return busy_ || desired_gen_ != completed_gen_; }
+        auto resume_waiter() noexcept -> void {
+            std::lock_guard wlk(wait_mu_);
+            if (!waiter_armed_) {
+                waiter_armed_ = true;
+                wait_cv_.notify_one();
+            }
+        }
     };
 }

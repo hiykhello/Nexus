@@ -244,14 +244,16 @@ export namespace relay::raw_l3_detail {
                     lease = srv->acquire_session();
                     if (lease) srv->attach_session(*sess, std::move(*lease));
                 }
+                auto dial_opts = default_dial_opts_;
                 if (detour_index_) {
-                    if (*detour_index_ == 1) {
+                    if (*detour_index_ == 0 && sess->direct_tcp_options) {
+                        dial_opts = *sess->direct_tcp_options;
+                    } else if (*detour_index_ == 1) {
                         failed_.store(true, std::memory_order_release);
                         { std::lock_guard lk(mu_); err_ = "detour points to block"; }
                         if (callbacks_.on_health) callbacks_.on_health(false, "detour points to block");
                         break;
-                    }
-                    if (*detour_index_ >= 2) {
+                    } else if (*detour_index_ >= 2) {
                         std::size_t const phys = *detour_index_ - 2;
                         if (!srv || !lease || !sess->tunnel_factories || phys >= sess->tunnel_factories->size()) {
                             if (callbacks_.on_health) callbacks_.on_health(false, "detour unavailable");
@@ -266,7 +268,7 @@ export namespace relay::raw_l3_detail {
                         lower = &(*sess->tunnel_factories)[phys];
                     }
                 }
-                auto host = profile_->get_host(*ctx_, default_dial_opts_, lower);
+                auto host = profile_->get_host(*ctx_, dial_opts, lower);
                 if (!host) {
                     failed_.store(true, std::memory_order_release);
                     { std::lock_guard lk(mu_); err_ = "cannot allocate protocol host"; }

@@ -20,6 +20,9 @@ export namespace cli {
         std::size_t limit_;
         std::optional<std::uint64_t> epoch_;
         std::uint64_t view_ = 0;
+        bool has_persistent_system_ca_ = false;
+        std::string initial_system_ca_id_;
+        mutable std::atomic<bool> trust_drifted_{false};
         mutable std::mutex save_mutex_;
         mutable std::optional<std::pair<std::uint64_t, ::state::Fingerprint>> last_saved_;
         static constexpr std::size_t prefix_bytes = 10, row_bytes = 31;
@@ -72,6 +75,17 @@ export namespace cli {
             for (unsigned i = 4; i > 0; --i) out.push_back(static_cast<char>(value >> ((i - 1) * 8)));
         }
 
+        auto system_trust_unchanged() const -> bool {
+            if (!has_persistent_system_ca_) return true;
+            if (trust_drifted_.load(std::memory_order_acquire)) return false;
+            auto live = dns_system_trust_identity();
+            if (!live || *live != initial_system_ca_id_) {
+                trust_drifted_.store(true, std::memory_order_release);
+                return false;
+            }
+            return true;
+        }
+
     public:
         UnifiedDnsCache(config::DnsRouting const& routing, std::span<dns::MessageUpstream const> upstreams)
             : disk_(routing.unified_cache_root, routing.unified_cache_bytes),
@@ -101,12 +115,12 @@ export namespace cli {
                     if (!sys_id) throw std::runtime_error(sys_id.error());
                     if (sys_id->empty()) {
                         persistent_.back() = false;
-                        std::array<std::uint8_t, 32> nonce{};
-                        if (!crypto::random_bytes(nonce))
-                            throw std::runtime_error("cannot generate DNS cache uncacheable nonce");
-                        identity.append("|uncacheable:");
-                        identity.append(reinterpret_cast<char const*>(nonce.data()), nonce.size());
+                        identity.append("|uncacheable");
                     } else {
+                        if (!has_persistent_system_ca_) {
+                            has_persistent_system_ca_ = true;
+                            initial_system_ca_id_ = *sys_id;
+                        }
                         identity.append("|system-ca:");
                         identity.append(*sys_id);
                     }
@@ -163,6 +177,7 @@ export namespace cli {
         };
 
         auto prepare_save(dns::MessageCache const& cache, std::uint64_t view) const -> std::optional<PendingSave> {
+            if (!system_trust_unchanged()) return {};
             std::optional<std::uint64_t> captured_epoch;
             {
                 std::lock_guard lock(save_mutex_);
@@ -200,6 +215,7 @@ export namespace cli {
         }
 
         auto commit_save(PendingSave const& pending) -> std::expected<void, std::string> {
+            if (!system_trust_unchanged()) return {};
             std::lock_guard lock(save_mutex_);
             if (last_saved_ && last_saved_->first == pending.epoch && last_saved_->second == pending.content_hash) return {};
             auto saved = disk_.store(fingerprint_, pending.epoch, pending.body);

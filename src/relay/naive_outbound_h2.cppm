@@ -210,20 +210,20 @@ namespace relay::naive_out_detail {
         }
     };
 
-    inline auto H2Worker::acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse)
-        -> capy::task<AcquireResult> {
+    inline auto H2Worker::acquire(std::stop_source& caller_stop, Clock::time_point deadline, bool allow_reuse,
+        Conn const* exclude) -> capy::task<AcquireResult> {
         if (stopped || caller_stop.stop_requested()) co_return AcquireResult{.error = TunnelConnectResult::failed};
         if (Clock::now() >= deadline) co_return AcquireResult{.error = TunnelConnectResult::timeout};
         pool.reap(Clock::now());
         if (allow_reuse) {
-            if (auto reused = pool.acquire()) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+            if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
         }
         auto wait = corosio::timeout(starting.scoped_lock(), deadline);
         auto [lock_ec, lock] = co_await LocalOpToken(std::move(wait), caller_stop);
         if (lock_ec || caller_stop.stop_requested() || stopped || Clock::now() >= deadline)
             co_return AcquireResult{.error = Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
         if (allow_reuse) {
-            if (auto reused = pool.acquire()) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
+            if (auto reused = pool.acquire(exclude)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
         }
         pool.reap(Clock::now());
         auto slot = pool.reserve();
@@ -307,8 +307,9 @@ namespace relay::naive_out_detail {
 
         auto connect_auth(std::string authority, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (ready_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
+            typename Worker::Conn const* skip = nullptr;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                auto res = co_await worker_.acquire(stop_, deadline, attempt == 0);
+                auto res = co_await worker_.acquire(stop_, deadline, true, skip);
                 if (res.h1_fallback) { h1_conn_ = std::move(res.h1_fallback); co_return co_await handshake_h1(authority, deadline); }
                 if (!res.lease) co_return res.error;
                 lease_.emplace(std::move(*res.lease));
@@ -325,8 +326,13 @@ namespace relay::naive_out_detail {
                 bool const retry = !st && attempt == 0 && res.reused &&
                     (!lease_->connection().usable() || Clock::now() >= open_dl) &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
-                if (retry && (!lease_->connection().usable() || lease_->connection().leased_count() <= 1))
-                    lease_->connection().stop();
+                skip = nullptr;
+                if (retry) {
+                    if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1)
+                        lease_->connection().stop();
+                    else
+                        skip = &lease_->connection();
+                }
                 lease_.reset();
                 if (retry) continue;
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;

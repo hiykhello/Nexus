@@ -35,6 +35,7 @@ namespace cli {
             std::jthread reader;
             std::mutex reader_join_mu;
             std::atomic_bool reader_alive{false};
+            std::atomic_bool reader_failed{false};
             mutable std::mutex status_mu;
             std::string live_iface;
             std::string detail;
@@ -65,6 +66,7 @@ namespace cli {
 
             auto launch_reader_locked(std::shared_ptr<RawSlot> self) -> void {
                 if (reader.joinable() || stopping.load(std::memory_order_acquire)) return;
+                reader_failed.store(false, std::memory_order_release);
                 reader_alive.store(true, std::memory_order_release);
                 try {
                     reader = std::jthread([self = std::move(self)](std::stop_token st) noexcept {
@@ -88,8 +90,10 @@ namespace cli {
                                 continue;
                             }
                             if (wr == packet::EndpointTunWaitResult::error) {
-                                if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                                if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                                    self->reader_failed.store(true, std::memory_order_release);
                                     self->set_error("system TUN wait error");
+                                }
                                 break;
                             }
                             while (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
@@ -104,8 +108,10 @@ namespace cli {
                                     if (ec == std::errc::operation_would_block ||
                                         ec == std::errc::resource_unavailable_try_again)
                                         break;
-                                    if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                                    if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                                        self->reader_failed.store(true, std::memory_order_release);
                                         self->set_error("system TUN read failed: " + ec.message());
+                                    }
                                     return;
                                 }
                                 if (!*rd) break;
@@ -115,11 +121,15 @@ namespace cli {
                             }
                         }
                         } catch (std::exception const& ex) {
-                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                                self->reader_failed.store(true, std::memory_order_release);
                                 self->set_error(std::string("system TUN reader error: ") + ex.what());
+                            }
                         } catch (...) {
-                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire))
+                            if (!st.stop_requested() && !self->stopping.load(std::memory_order_acquire)) {
+                                self->reader_failed.store(true, std::memory_order_release);
                                 self->set_error("system TUN reader unknown failure");
+                            }
                         }
                     });
                 } catch (...) {
@@ -158,13 +168,18 @@ namespace cli {
                     set_tun_error(rec.error());
                     return;
                 }
+                if (!tun->healthy()) {
+                    set_tun_error("system TUN backend unhealthy");
+                    return;
+                }
                 last_tun_cfg = tun_cfg;
-                if (!reader_alive.load(std::memory_order_acquire)) {
+                if (!reader_alive.load(std::memory_order_acquire) ||
+                    reader_failed.load(std::memory_order_acquire) || !reader.joinable()) {
                     std::jthread dead = std::move(reader);
                     lk.unlock();
-                    { std::lock_guard jlk(reader_join_mu); if (dead.joinable()) dead.join(); }
+                    { std::lock_guard jlk(reader_join_mu); if (dead.joinable()) { dead.request_stop(); if (auto* p = [&] { std::lock_guard tlk(tun_mu); return tun.get(); }()) p->wake(); dead.join(); } }
                     lk.lock();
-                    if (stopping.load(std::memory_order_acquire) || !tun) return;
+                    if (stopping.load(std::memory_order_acquire) || !tun || !tun->healthy()) return;
                     launch_reader_locked(self);
                 }
                 {
@@ -276,7 +291,10 @@ namespace cli {
                     std::lock_guard slk(session_mu);
                     s_doomed = std::move(session);
                 }
-                if (s_doomed) s_doomed->stop();
+                if (s_doomed) {
+                    s_doomed->stop();
+                    if (!s_doomed->drained()) all_drained.store(false, std::memory_order_release);
+                }
                 std::unique_ptr<packet::EndpointTunPort> t_doomed;
                 {
                     std::lock_guard lk(tun_mu);

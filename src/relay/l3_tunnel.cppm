@@ -26,9 +26,17 @@ namespace relay::l3_detail {
 
     template<class Host>
     inline auto record_host_physical_peer(Session& session, Host const& host) noexcept -> void {
-        if constexpr (requires { host.connected_peer; }) {
-            if (session.physical_peer && host.connected_peer.port != 0)
-                *session.physical_peer = host.connected_peer;
+        if constexpr (requires { host.resolved_peers; }) {
+            for (auto const& ep : host.resolved_peers) {
+                if (ep.port == 0) continue;
+                if (session.physical_peer && session.physical_peer->port == 0) *session.physical_peer = ep;
+                if (session.physical_peers) { try { session.physical_peers->push_back(ep); } catch (...) {} }
+            }
+        } else if constexpr (requires { host.connected_peer; }) {
+            if (host.connected_peer.port != 0) {
+                if (session.physical_peer) *session.physical_peer = host.connected_peer;
+                if (session.physical_peers) { try { session.physical_peers->push_back(host.connected_peer); } catch (...) {} }
+            }
         } else if constexpr (requires { host.udp_target; host.tcp; }) {
             if (host.tcp && host.tcp->is_open()) {
                 session.record_physical_peer(host.tcp->remote_endpoint());

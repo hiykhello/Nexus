@@ -160,7 +160,8 @@ export namespace containers {
                     for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
                         for (auto m = SwissGroup(ctrl_ + i).match_full(); m; m.clear_lowest()) {
                             auto& kv = slot_at(i + m.lowest_bit());
-                            auto const h = hash_key(kv.first), pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
+                            auto const h = hash_key(kv.first);
+                            auto const pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
                             if constexpr (kNothrowMove)
                                 std::construct_at(new_slots + pos, std::piecewise_construct, std::forward_as_tuple(kv.first), std::forward_as_tuple(std::move(kv.second)));
                             else

@@ -188,7 +188,8 @@ export namespace relay::oc_detail {
         platform::TcpSocketOptions const& options, TunnelFactory const* via,
         config::OpenConnectEndpoint const& cfg, net::UdpEndpoint& connected_peer,
         std::unique_ptr<Session>& sess, std::unique_ptr<OcConnector>& c,
-        std::unique_ptr<OcTlsStream>& stream, Clock::time_point dl) -> capy::task<bool> {
+        std::unique_ptr<OcTlsStream>& stream, Clock::time_point dl,
+        std::vector<net::UdpEndpoint>* connected_peers = nullptr) -> capy::task<bool> {
         sess = std::make_unique<Session>(context);
         sess->dns = parent.dns;
         sess->local_dns = parent.local_dns;
@@ -196,6 +197,7 @@ export namespace relay::oc_detail {
         sess->tunnel_factories = parent.tunnel_factories;
         sess->direct_tcp_options = parent.direct_tcp_options;
         sess->physical_peer = &connected_peer;
+        sess->physical_peers = connected_peers;
         c = via
             ? std::make_unique<OcConnector>(context, tls_profile, std::in_place, *sess, context, *via,
                   cfg.host, cfg.port, cfg.bootstrap_index)
@@ -339,13 +341,14 @@ export namespace relay::oc_detail {
         io::io_context& context, Session& parent, tls::ShapedClientProfile const& tls_profile,
         platform::TcpSocketOptions const& options, TunnelFactory const* via,
         config::OpenConnectEndpoint const& cfg, net::UdpEndpoint& connected_peer,
-        std::string const& wire_req, Clock::time_point dl)
+        std::string const& wire_req, Clock::time_point dl,
+        std::vector<net::UdpEndpoint>* connected_peers = nullptr)
         -> capy::task<std::expected<AuthStepOutput, std::string>> {
         if (wire_req.empty()) co_return std::unexpected("OpenConnect auth request build failed");
         std::unique_ptr<Session> sess;
         std::unique_ptr<OcConnector> c;
         std::unique_ptr<OcTlsStream> stream;
-        if (!co_await open_oc_tls(context, parent, tls_profile, options, via, cfg, connected_peer, sess, c, stream, dl)) {
+        if (!co_await open_oc_tls(context, parent, tls_profile, options, via, cfg, connected_peer, sess, c, stream, dl, connected_peers)) {
             co_return std::unexpected("OpenConnect auth TLS connect failed");
         }
         auto req_span = std::span(reinterpret_cast<std::uint8_t const*>(wire_req.data()), wire_req.size());

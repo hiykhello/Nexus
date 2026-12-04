@@ -448,37 +448,30 @@ routing { final "direct"; }
     // R2B1-L10: Reject fallback-delay on UDP-only rules; accept on TCP-capable rules.
     constexpr std::string_view kInb = "inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\n";
     for (std::string_view bad_rule : {
-        "- route-options fallback-delay=\"50ms\" { network \"udp\"; }",
-        "- route-options fallback-delay=\"50ms\" { protocol \"quic\"; }",
-        "- route-options fallback-delay=\"50ms\" { not { network \"tcp\"; }; }",
-        "- route-options fallback-delay=\"50ms\" { and { network \"udp\"; port 443; }; }",
-        "- route-options fallback-delay=\"50ms\" rule-set=\"udp-rs\"",
-        "- route-options fallback-delay=\"50ms\" { and { rule-set \"udp-rs\"; port 443; }; }"
+        "- route-options fallback-delay=\"50ms\" { network \"udp\"; }", "- route-options fallback-delay=\"50ms\" { protocol \"quic\"; }",
+        "- route-options fallback-delay=\"50ms\" { not { network \"tcp\"; }; }", "- route-options fallback-delay=\"50ms\" { and { network \"udp\"; port 443; }; }",
+        "- route-options fallback-delay=\"50ms\" rule-set=\"udp-rs\"", "- route-options fallback-delay=\"50ms\" { and { rule-set \"udp-rs\"; port 443; }; }"
     }) {
         auto kdl = std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
-            "routing {{\n rulesets {{ udp-rs type=\"inline\" {{ network \"udp\"; }}; }}\n rules {{\n  {}\n }}\n final \"direct\"\n}}\n", kInb, bad_rule);
+            "routing {{\n rulesets {{ udp-rs type=\"inline\" {{ network \"udp\"; }}; }}\n rules {{ {} }}\n final \"direct\"\n}}\n", kInb, bad_rule);
         auto r = config::parse_kdl(kdl);
         require(!r.has_value() && r.error().find("fallback-delay") != std::string::npos,
                 std::string("R2B1-L10 reject UDP-only fallback-delay: ") + std::string(bad_rule) + (r ? " (unexpectedly parsed)" : " -> " + r.error()));
     }
     for (std::string_view ok_rule : {
-        "- route-options fallback-delay=\"50ms\"",
-        "- route-options fallback-delay=\"50ms\" { network \"tcp\"; }",
+        "- route-options fallback-delay=\"50ms\"", "- route-options fallback-delay=\"50ms\" { network \"tcp\"; }",
         "- route-options fallback-delay=\"50ms\" { or { network \"tcp\"; network \"udp\"; }; }"
     }) {
-        auto kdl = std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
-            "routing {{ rules {{ {} }}; final \"direct\"; }}\n", kInb, ok_rule);
-        auto parsed = config::parse_kdl(kdl);
+        auto parsed = config::parse_kdl(std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
+            "routing {{ rules {{ {} }}; final \"direct\"; }}\n", kInb, ok_rule));
         require(parsed.has_value(), parsed ? "ok" : "R2B1-L10 accept TCP-capable fallback-delay: " + parsed.error());
     }
-
     // R3B1-M2: 30-level diamond DAG (2^30 paths) validates in O(V+E) time without stalling.
     auto make_diamond = [&](std::string_view leaf, std::string_view rule) {
         std::string sets;
         for (int i = 0; i < 30; ++i) sets += std::format(" d{} type=\"inline\" {{ rule-set \"d{}\"; rule-set \"d{}\"; }};\n", i, i + 1, i + 1);
         sets += std::format(" d30 type=\"inline\" {{ {}; }};\n", leaf);
-        return std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
-            "routing {{\n rulesets {{\n{} }}\n rules {{ {} }}\n final \"direct\"\n}}\n", kInb, sets, rule);
+        return std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\nrouting {{\n rulesets {{\n{} }}\n rules {{ {} }}\n final \"direct\"\n}}\n", kInb, sets, rule);
     };
     auto t0 = std::chrono::steady_clock::now();
     auto d_udp = config::parse_kdl(make_diamond("network \"udp\"", "- route-options fallback-delay=\"50ms\" rule-set=\"d0\""));
@@ -489,10 +482,15 @@ routing { final "direct"; }
         "rules {{ - route-options fallback-delay=\"50ms\" rule-set=\"c0\"; }}; final \"direct\"; }}\n", kInb));
     auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     require(elapsed_ms < 2000, std::format("R3B1-M2 diamond ruleset validation stalled: {}ms", elapsed_ms));
-    require(!d_udp && d_udp.error().contains("fallback-delay") && !d_and && d_and.error().contains("fallback-delay"),
-            "R3B1-M2 diamond UDP-only rejected");
+    require(!d_udp && d_udp.error().contains("fallback-delay") && !d_and && d_and.error().contains("fallback-delay"), "R3B1-M2 diamond UDP-only rejected");
     require(d_tcp.has_value() && d_cyc.has_value(), "R3B1-M2 diamond TCP & cyclic rulesets parsed cleanly");
-
+    // B2-M7: Reject non-network host bits in masque-server client-address (RFC 9484 ADDRESS_ASSIGN).
+    require(!config::parse_kdl(std::format(
+        "schema-version 1; role \"server\"\nendpoints {{ masque-server \"mq-bad\" {{ listen \"127.0.0.1:8443\"; authority \"masque.example\"; "
+        "authentication {{ bearer-file \"{}\"; }}; tls {{ certificate-file \"{}\"; private-key-file \"{}\"; }}; "
+        "address \"10.71.0.1/24\"; client-address \"10.71.0.2/24\"; advertise-routes \"10.71.0.0/24\"; allow-ip \"10.71.0.0/24\"; }}; }}\n"
+        "outbounds {{ direct \"direct\"; }}\nrouting {{ final \"direct\"; }}\n",
+        np("mq.bearer"), np("ca.pem"), np("cli.key"))).has_value(), "B2-M7 reject masque-server client-address with host bits");
     std::println("config_endpoints: ALL PASSED");
     return 0;
 }

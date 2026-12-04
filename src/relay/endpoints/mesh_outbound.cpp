@@ -57,6 +57,7 @@ namespace relay {
                 if (binding && link) { link->unbind_worker(binding->worker_id); binding.reset(); }
             }
 
+            [[nodiscard]] auto usable() const noexcept -> bool { return !stopped && binding.has_value(); }
             auto stop() noexcept -> void {
                 stopped=true;
                 stop_source.request_stop();
@@ -130,9 +131,14 @@ namespace relay {
         TunnelFactory factory{
             [profile](Session& session,io::io_context& context,bool relay,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
                 std::lock_guard lock(profile->mutex);
-                auto& host=profile->hosts[&context];
-                if(!host)host=std::make_shared<MeshHost>(profile->link,context,profile->mtu);
-                return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session,host,10000,relay);
+                auto& slot = profile->hosts[&context];
+                if (!slot || !slot->usable()) {
+                    auto candidate = std::make_shared<MeshHost>(profile->link, context, profile->mtu);
+                    if (!candidate->usable())
+                        return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, std::move(candidate), 10000, relay);
+                    slot = std::move(candidate);
+                }
+                return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, slot, 10000, relay);
             },
             10000
         };

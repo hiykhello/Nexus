@@ -73,13 +73,18 @@ namespace packet {
         }
 
         TunPrefixIndex const hard_exc_index(plan.excludes);
+        std::unordered_set<TunCidr, TunCidrHash> seen_opt;
         for (auto const& raw : cfg.lan_bypass_routes) {
             auto parsed = parse_endpoint_address_cidr(raw);
             if (!parsed) return std::unexpected("invalid endpoint LAN bypass route CIDR: " + raw);
-            if (family_enabled(parsed->family)) push_exc(mask_tun_cidr(*parsed));
+            auto masked = mask_tun_cidr(*parsed);
+            if (family_enabled(masked.family) && !seen_exc.contains(masked) && seen_opt.insert(masked).second)
+                plan.optional_excludes.push_back(masked);
         }
 
-        TunPrefixIndex const all_exc_index(plan.excludes);
+        std::vector<TunCidr> combined_exc = plan.excludes;
+        combined_exc.insert(combined_exc.end(), plan.optional_excludes.begin(), plan.optional_excludes.end());
+        TunPrefixIndex const all_exc_index(combined_exc);
         auto emit_include = [&](TunCidr const& candidate) {
             if (!hard_exc_index.covers(candidate) && !seen_exc.contains(candidate) && seen_rt.insert(candidate).second)
                 plan.routes.push_back(candidate);
@@ -126,12 +131,16 @@ namespace packet {
 
     auto EndpointSystemTunDevice::reconfigure(EndpointTunConfig const& cfg)
         -> std::expected<void, std::string> {
-        if (!backend_) return std::unexpected("endpoint TUN device is closed");
-        if (cfg == config_) return {};
+        if (!backend_ || !backend_->healthy()) return std::unexpected("endpoint TUN device is closed or unhealthy");
+        if (config_valid_ && cfg == config_) return {};
         auto plan = build_endpoint_tun_route_plan(cfg);
         if (!plan) return std::unexpected(plan.error());
-        if (auto ok = backend_->reconfigure(cfg, *plan); !ok) return std::unexpected(ok.error());
+        if (auto ok = backend_->reconfigure(cfg, *plan); !ok) {
+            config_valid_ = false;
+            return std::unexpected(ok.error());
+        }
         config_ = cfg;
+        config_valid_ = true;
         return {};
     }
 

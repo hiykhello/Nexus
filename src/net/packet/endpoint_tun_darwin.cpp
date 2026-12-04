@@ -28,7 +28,31 @@ namespace packet::endpoint_tun_detail {
             int wake_rd_ = -1;
             int wake_wr_ = -1;
             std::atomic_bool closed_{false};
+            std::mutex io_mu_;
+            std::condition_variable io_cv_;
+            std::uint32_t io_inflight_ = 0;
             bool failed_ = false;
+
+            struct IoGuard {
+                DarwinEndpointTunBackend* self = nullptr;
+                ~IoGuard() {
+                    if (!self) return;
+                    std::lock_guard lk(self->io_mu_);
+                    if (--self->io_inflight_ == 0) self->io_cv_.notify_all();
+                }
+            };
+            auto enter_io() noexcept -> std::optional<IoGuard> {
+                std::lock_guard lk(io_mu_);
+                if (closed_.load(std::memory_order_acquire)) return std::nullopt;
+                ++io_inflight_;
+                return IoGuard{this};
+            }
+            auto wake_locked() noexcept -> void {
+                if (wake_wr_ < 0) return;
+                std::uint8_t b = 1;
+                ssize_t rc = 0;
+                do { rc = ::write(wake_wr_, &b, 1); } while (rc < 0 && errno == EINTR);
+            }
 
         public:
             DarwinEndpointTunBackend(DarwinTun tun, DarwinTunNetwork net, TunRoutePlan plan,
@@ -45,8 +69,8 @@ namespace packet::endpoint_tun_detail {
 
             auto read_packet(std::span<std::uint8_t> out)
                 -> std::expected<std::optional<std::size_t>, std::error_code> override {
-                if (closed_.load(std::memory_order_acquire))
-                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                auto g = enter_io();
+                if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.read_packet(out);
                 if (res) return *res;
                 if (auto const* ec = std::get_if<std::error_code>(&res.error())) return std::unexpected(*ec);
@@ -55,8 +79,8 @@ namespace packet::endpoint_tun_detail {
 
             auto write_packet(std::span<std::uint8_t const> ip_packet)
                 -> std::expected<void, std::error_code> override {
-                if (closed_.load(std::memory_order_acquire))
-                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                auto g = enter_io();
+                if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.write_packet(ip_packet);
                 if (res) return {};
                 if (auto const* ec = std::get_if<std::error_code>(&res.error())) return std::unexpected(*ec);
@@ -64,10 +88,17 @@ namespace packet::endpoint_tun_detail {
             }
 
             auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
-                int const tun_fd = tun_.native_handle();
-                if (closed_.load(std::memory_order_acquire) || tun_fd < 0) return EndpointTunWaitResult::error;
-                std::array<pollfd, 2> fds{pollfd{tun_fd, POLLIN, 0}, pollfd{wake_rd_, POLLIN, 0}};
-                nfds_t const nfds = wake_rd_ >= 0 ? 2 : 1;
+                int tun_fd = -1, wake_r = -1;
+                {
+                    std::lock_guard lk(io_mu_);
+                    tun_fd = tun_.native_handle();
+                    wake_r = wake_rd_;
+                    if (closed_.load(std::memory_order_acquire) || tun_fd < 0) return EndpointTunWaitResult::error;
+                    ++io_inflight_;
+                }
+                IoGuard guard{this};
+                std::array<pollfd, 2> fds{pollfd{tun_fd, POLLIN, 0}, pollfd{wake_r, POLLIN, 0}};
+                nfds_t const nfds = wake_r >= 0 ? 2 : 1;
                 int const ms = timeout.count() > std::numeric_limits<int>::max()
                     ? std::numeric_limits<int>::max()
                     : static_cast<int>(std::max<std::chrono::milliseconds::rep>(0, timeout.count()));
@@ -77,7 +108,7 @@ namespace packet::endpoint_tun_detail {
                 if (rc == 0) return EndpointTunWaitResult::timeout;
                 if (nfds == 2 && (fds[1].revents & POLLIN)) {
                     std::array<std::uint8_t, 64> scratch{};
-                    while (::read(wake_rd_, scratch.data(), scratch.size()) > 0) {}
+                    while (::read(wake_r, scratch.data(), scratch.size()) > 0) {}
                     if (fds[0].revents & POLLIN) return EndpointTunWaitResult::readable;
                     return EndpointTunWaitResult::woken;
                 }
@@ -86,10 +117,8 @@ namespace packet::endpoint_tun_detail {
             }
 
             auto wake() noexcept -> void override {
-                if (wake_wr_ < 0) return;
-                std::uint8_t b = 1;
-                ssize_t rc = 0;
-                do { rc = ::write(wake_wr_, &b, 1); } while (rc < 0 && errno == EINTR);
+                std::lock_guard lk(io_mu_);
+                wake_locked();
             }
 
             auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan)
@@ -113,8 +142,12 @@ namespace packet::endpoint_tun_detail {
             auto drained() const noexcept -> bool override { return network_.drained(); }
 
             auto close() noexcept -> void override {
-                if (closed_.exchange(true, std::memory_order_acq_rel)) return;
-                wake();
+                {
+                    std::unique_lock lk(io_mu_);
+                    if (closed_.exchange(true, std::memory_order_acq_rel)) return;
+                    wake_locked();
+                    io_cv_.wait(lk, [&] { return io_inflight_ == 0; });
+                }
                 network_.stop();
                 tun_.close();
                 if (wake_rd_ >= 0) { (void)::close(wake_rd_); wake_rd_ = -1; }

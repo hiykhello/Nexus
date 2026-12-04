@@ -63,6 +63,7 @@ export namespace tailscale::wireguard_tun {
         auto add_protected_endpoint(net::UdpEndpoint ep) -> bool;
         [[nodiscard]] auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool;
         [[nodiscard]] auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig>;
+        [[nodiscard]] auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>>;
         [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
         [[nodiscard]] auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t>;
         [[nodiscard]] auto device_name() const -> std::string;

@@ -40,7 +40,15 @@ export namespace platform {
     [[nodiscard]] auto connect_udp_socket_peer(std::uintptr_t handle, SocketPeer const& dst) noexcept -> bool;
     [[nodiscard]] auto tcp_connect_timed(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms,
         SocketPeer* connected_peer = nullptr, double* connect_ms = nullptr) -> std::expected<OwnedSocket, std::string>;
+    enum class SocketWaitStatus : std::uint8_t { ready, timeout, error };
+    struct RecvFromResult {
+        enum class Status : std::uint8_t { ok, would_block, error };
+        Status status = Status::error;
+        std::size_t bytes = 0;
+    };
+
     [[nodiscard]] auto wait_socket_ready(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> bool;
+    [[nodiscard]] auto wait_socket_status(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> SocketWaitStatus;
     [[nodiscard]] auto tcp_write_all_timed(std::uintptr_t handle, std::span<std::uint8_t const> data,
         std::uint32_t timeout_ms) noexcept -> bool;
     [[nodiscard]] auto tcp_read_exact_timed(std::uintptr_t handle, std::span<std::uint8_t> data,
@@ -51,4 +59,6 @@ export namespace platform {
         -> std::ptrdiff_t;
     [[nodiscard]] auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf,
         SocketPeer* src = nullptr) noexcept -> std::ptrdiff_t;
+    [[nodiscard]] auto socket_recvfrom_peer_status(std::uintptr_t handle, std::span<std::uint8_t> buf,
+        SocketPeer* src = nullptr) noexcept -> RecvFromResult;
 }

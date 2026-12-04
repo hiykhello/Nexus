@@ -205,7 +205,8 @@ namespace cli::masque_enabled {
         for (auto const& text : options.client_addresses) {
             if (tun_cfg.include_routes.size() >= 64) return std::unexpected("too many CONNECT-IP client-addresses");
             auto client = parse_host_or_cidr(text, false);
-            if (!client || std::ranges::find(assigned, client->family, &masque::AddressEntry::version) != assigned.end() ||
+            if (!client || packet::mask_tun_cidr(*client) != *client ||
+                std::ranges::find(assigned, client->family, &masque::AddressEntry::version) != assigned.end() ||
                 std::ranges::count(local, client->family, &packet::TunCidr::family) != 1 ||
                 std::ranges::any_of(local, [&](auto const& l) { return l.family == client->family && l.address == client->address; }) ||
                 (client->family == (server.listen_host.contains(':') ? 6 : 4) && client->address == server.listen_address))

@@ -84,7 +84,7 @@ namespace packet::endpoint_tun_detail {
         }
 
         auto resolve_destination_egress(nl::Socket<>& sock, TunCidr const& exc, std::int32_t tun_ifindex,
-                                        Clock::time_point dl) -> std::expected<RouteRec, std::string> {
+                                        Clock::time_point dl) -> std::expected<std::optional<RouteRec>, std::string> {
             abi::rtmsg header{};
             header.rtm_family = exc.family == 6 ? abi::AF_INET6 : abi::AF_INET;
             header.rtm_dst_len = exc.prefix;
@@ -99,11 +99,10 @@ namespace packet::endpoint_tun_detail {
                     exact = *parsed;
                 return {};
             });
-            if (qres && exact) return *exact;
+            if (qres && exact) return exact;
             auto fallback = find_default_egress(sock, tun_ifindex, exc.family, dl);
             if (!fallback) return std::unexpected(fallback.error());
-            if (!*fallback) return std::unexpected("no physical underlay egress route for endpoint exclusion");
-            return **fallback;
+            return *fallback;
         }
 
         struct BypassRefEntry {
@@ -116,49 +115,7 @@ namespace packet::endpoint_tun_detail {
             return reg;
         }
 
-        auto release_bypass_shared(nl::Socket<>& sock, std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
-            auto& [mu, entries] = bypass_registry();
-            std::lock_guard lk(mu);
-            for (auto it = routes.begin(); it != routes.end();) {
-                auto eit = std::ranges::find(entries, *it, &BypassRefEntry::route);
-                if (eit == entries.end()) { it = routes.erase(it); continue; }
-                if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
-                if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
-                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
-                if (ack || (!ack && ack.error().system == std::errc::no_such_process)) {
-                    entries.erase(eit);
-                    it = routes.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-        }
-
-        auto remove_bypass_routes(std::vector<RouteRec>& routes, Clock::time_point dl) noexcept -> bool {
-            if (routes.empty()) return true;
-            nl::Socket<> sock;
-            if (!sock.open()) return false;
-            release_bypass_shared(sock, routes, dl);
-            return routes.empty();
-        }
-
-        auto plan_bypass_routes(TunRoutePlan const& plan, std::int32_t tun_ifindex, Clock::time_point dl)
-            -> std::expected<std::vector<RouteRec>, std::string> {
-            auto reqs = required_tun_excludes(plan);
-            std::vector<RouteRec> desired;
-            if (reqs.empty()) return desired;
-            nl::Socket<> sock;
-            if (auto r = open_nl_socket(sock); !r) return std::unexpected(r.error());
-            desired.reserve(reqs.size());
-            for (auto const& exc : reqs) {
-                auto egress = resolve_destination_egress(sock, exc, tun_ifindex, dl);
-                if (!egress) return std::unexpected(egress.error());
-                desired.push_back(make_bypass_record(exc, *egress));
-            }
-            return desired;
-        }
-
-        auto route_matches_egress(nl::Socket<>& sock, RouteRec const& r, Clock::time_point dl) noexcept -> bool {
+        auto route_matches_egress(nl::Socket<>& sock, RouteRec const& r, Clock::time_point dl) noexcept -> std::optional<bool> {
             tun_network_detail::View view(sock, 0, dl);
             bool matched = false;
             auto res = view.template routes<RouteRec>(r.destination.family, [&](RouteRec const& g) -> std::expected<void, nl::Failure> {
@@ -167,47 +124,112 @@ namespace packet::endpoint_tun_detail {
                     matched = true;
                 return {};
             });
-            return res.has_value() && matched;
+            if (!res) return std::nullopt;
+            return matched;
+        }
+
+        auto release_bypass_locked(nl::Socket<>& sock, std::vector<BypassRefEntry>& entries,
+                                   std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
+            for (auto it = routes.begin(); it != routes.end();) {
+                auto eit = std::ranges::find(entries, *it, &BypassRefEntry::route);
+                if (eit == entries.end()) { it = routes.erase(it); continue; }
+                if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
+                if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
+                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
+                if (ack || (!ack && ack.error().system == std::errc::no_such_process) ||
+                    route_matches_egress(sock, *it, dl) == false) {
+                    entries.erase(eit);
+                    it = routes.erase(it);
+                } else { ++it; }
+            }
+        }
+
+        auto release_bypass_shared(nl::Socket<>& sock, std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
+            auto& [mu, entries] = bypass_registry();
+            std::lock_guard lk(mu);
+            release_bypass_locked(sock, entries, routes, dl);
+        }
+
+        auto cleanup_orphan_bypasses(nl::Socket<>& sock, std::vector<RouteRec>& orphans, Clock::time_point dl) -> void {
+            for (auto it = orphans.begin(); it != orphans.end();) {
+                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
+                if (ack || (!ack && ack.error().system == std::errc::no_such_process) ||
+                    route_matches_egress(sock, *it, dl) == false)
+                    it = orphans.erase(it);
+                else ++it;
+            }
+        }
+
+        auto remove_bypass_routes(std::vector<RouteRec>& routes, std::vector<RouteRec>& orphans, Clock::time_point dl) noexcept -> bool {
+            if (routes.empty() && orphans.empty()) return true;
+            nl::Socket<> sock;
+            if (!sock.open()) return false;
+            if (!routes.empty()) release_bypass_shared(sock, routes, dl);
+            if (!orphans.empty()) cleanup_orphan_bypasses(sock, orphans, dl);
+            return routes.empty() && orphans.empty();
+        }
+
+        auto plan_bypass_routes(TunRoutePlan const& plan, std::int32_t tun_ifindex, Clock::time_point dl)
+            -> std::expected<std::vector<RouteRec>, std::string> {
+            auto reqs = required_tun_excludes(plan);
+            auto opt_reqs = required_tun_optional_excludes(plan);
+            std::vector<RouteRec> desired;
+            if (reqs.empty() && opt_reqs.empty()) return desired;
+            nl::Socket<> sock;
+            if (auto r = open_nl_socket(sock); !r) return std::unexpected(r.error());
+            desired.reserve(reqs.size() + opt_reqs.size());
+            for (auto const& exc : reqs) {
+                auto egress = resolve_destination_egress(sock, exc, tun_ifindex, dl);
+                if (!egress) return std::unexpected(egress.error());
+                if (!*egress) return std::unexpected("no physical underlay egress route for endpoint exclusion");
+                desired.push_back(make_bypass_record(exc, **egress));
+            }
+            for (auto const& exc : opt_reqs) {
+                auto egress = resolve_destination_egress(sock, exc, tun_ifindex, dl);
+                if (!egress) return std::unexpected(egress.error());
+                if (*egress) desired.push_back(make_bypass_record(exc, **egress));
+            }
+            return desired;
         }
 
         auto add_bypass_delta(nl::Socket<>& sock, std::vector<RouteRec> const& desired,
                               std::vector<RouteRec> const& existing, std::vector<RouteRec>& added,
-                              Clock::time_point dl) -> std::expected<void, std::string> {
+                              std::vector<RouteRec>& orphans, Clock::time_point dl) -> std::expected<void, std::string> {
             added.reserve(desired.size());
             auto& [mu, entries] = bypass_registry();
             std::optional<std::string> fail_msg;
-            {
-                std::lock_guard lk(mu);
-                for (auto const& r : desired) {
-                    if (std::ranges::contains(existing, r)) continue;
-                    if (auto eit = std::ranges::find(entries, r, &BypassRefEntry::route); eit != entries.end()) {
-                        ++eit->refs;
-                        added.push_back(r);
-                        continue;
+            std::lock_guard lk(mu);
+            for (auto const& r : desired) {
+                if (std::ranges::contains(existing, r)) continue;
+                if (auto eit = std::ranges::find(entries, r, &BypassRefEntry::route); eit != entries.end()) {
+                    if (route_matches_egress(sock, r, dl) == true) { ++eit->refs; added.push_back(r); continue; }
+                    auto reack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
+                    if (reack || (reack.error().system == std::errc::file_exists && route_matches_egress(sock, r, dl) == true)) {
+                        if (reack) eit->owned = true;
+                        ++eit->refs; added.push_back(r); continue;
                     }
-                    auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
-                    if (!ack) {
-                        if (ack.error().system == std::errc::file_exists && route_matches_egress(sock, r, dl)) {
-                            entries.push_back({r, 1, false});
-                            added.push_back(r);
-                            continue;
-                        }
-                        if (ack.error().system != std::errc::file_exists &&
-                            ack.error().may_have_changed && !ack.error().rejected) {
-                            entries.push_back({r, 1, true});
-                            added.push_back(r);
-                        }
-                        fail_msg = ack.error().system == std::errc::file_exists
-                            ? "conflicting existing route blocks Linux underlay bypass route"
-                            : "failed to install Linux underlay bypass route";
-                        break;
-                    }
-                    entries.push_back({r, 1, true});
-                    added.push_back(r);
+                    fail_msg = "stale Linux underlay bypass route could not be verified or reinstalled";
+                    break;
                 }
+                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
+                if (!ack) {
+                    if (ack.error().system == std::errc::file_exists && route_matches_egress(sock, r, dl) == true) {
+                        entries.push_back({r, 1, false}); added.push_back(r); continue;
+                    }
+                    if (ack.error().system != std::errc::file_exists && ack.error().may_have_changed && !ack.error().rejected) {
+                        auto del = sock.acknowledge(tun_network_detail::route_record_request<true>(r, false), Clock::now() + std::chrono::seconds(1));
+                        if (!del && del.error().system != std::errc::no_such_process && route_matches_egress(sock, r, dl) != false)
+                            orphans.push_back(r);
+                    }
+                    fail_msg = ack.error().system == std::errc::file_exists
+                        ? "conflicting existing route blocks Linux underlay bypass route"
+                        : "failed to install Linux underlay bypass route";
+                    break;
+                }
+                entries.push_back({r, 1, true}); added.push_back(r);
             }
             if (fail_msg) {
-                release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
+                release_bypass_locked(sock, entries, added, Clock::now() + std::chrono::seconds(1));
                 return std::unexpected(std::move(*fail_msg));
             }
             return {};
@@ -216,36 +238,58 @@ namespace packet::endpoint_tun_detail {
         class LinuxEndpointTunBackend final : public EndpointSystemTunDevice::Backend {
             std::optional<LinuxTun> tun_;
             std::optional<TunNetworkLease<>> lease_;
-            std::vector<RouteRec> bypass_routes_;
+            std::vector<RouteRec> bypass_routes_, orphan_bypasses_;
             std::string dev_name_;
             int wake_fd_ = -1;
             std::atomic<int> raw_fd_{-1};
             std::atomic_bool closed_{false};
             std::mutex fd_mu_;
             std::condition_variable fd_cv_;
-            std::uint32_t wait_inflight_ = 0;
-            bool fd_closing_ = false;
-            bool failed_ = false;
-            bool lease_drained_ = true;
+            std::uint32_t io_inflight_ = 0;
+            bool fd_closing_ = false, failed_ = false, lease_drained_ = true;
 
+            struct IoGuard {
+                LinuxEndpointTunBackend* self = nullptr;
+                int fd = -1;
+                bool ok() const noexcept { return fd >= 0; }
+                ~IoGuard() {
+                    if (!self) return;
+                    std::lock_guard lk(self->fd_mu_);
+                    if (--self->io_inflight_ == 0) self->fd_cv_.notify_all();
+                }
+            };
+            auto acquire_io_fd() noexcept -> IoGuard {
+                std::lock_guard lk(fd_mu_);
+                int fd = raw_fd_.load(std::memory_order_acquire);
+                if (closed_.load(std::memory_order_acquire) || fd_closing_ || fd < 0) return {};
+                ++io_inflight_;
+                return {this, fd};
+            }
+            auto wake_locked() noexcept -> void {
+                if (wake_fd_ < 0) return;
+                std::uint64_t one = 1;
+                ssize_t rc = 0;
+                do { rc = ::write(wake_fd_, &one, sizeof(one)); } while (rc < 0 && errno == EINTR);
+            }
             template <class Fn>
             auto pause_waiters_and_run(Fn&& fn) -> void {
                 {
                     std::unique_lock lk(fd_mu_);
                     fd_closing_ = true;
-                    wake();
-                    fd_cv_.wait(lk, [&] { return wait_inflight_ == 0; });
+                    wake_locked();
+                    fd_cv_.wait(lk, [&] { return io_inflight_ == 0; });
                 }
                 fn();
-                if (!closed_.load(std::memory_order_acquire)) {
-                    std::lock_guard lk(fd_mu_);
-                    fd_closing_ = false;
-                }
+                if (!closed_.load(std::memory_order_acquire)) { std::lock_guard lk(fd_mu_); fd_closing_ = false; }
             }
 
         public:
             LinuxEndpointTunBackend() = default;
-            ~LinuxEndpointTunBackend() override { close(); }
+            ~LinuxEndpointTunBackend() override {
+                close();
+                if (!bypass_routes_.empty() || !orphan_bypasses_.empty())
+                    (void)remove_bypass_routes(bypass_routes_, orphan_bypasses_, Clock::now() + std::chrono::seconds(1));
+            }
 
             auto init_and_start(EndpointTunConfig const& cfg, TunRoutePlan const& plan, TunNetworkOptions const& opts)
                 -> std::expected<void, std::string> {
@@ -261,10 +305,11 @@ namespace packet::endpoint_tun_detail {
                 if (!desired->empty()) {
                     nl::Socket<> sock;
                     if (auto o = open_nl_socket(sock); !o) return std::unexpected(o.error());
-                    std::vector<RouteRec> added;
-                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, apply); !a) {
-                        if (!added.empty()) {
+                    std::vector<RouteRec> added, orphans;
+                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, orphans, apply); !a) {
+                        if (!added.empty() || !orphans.empty()) {
                             bypass_routes_.insert(bypass_routes_.end(), added.begin(), added.end());
+                            orphan_bypasses_.insert(orphan_bypasses_.end(), orphans.begin(), orphans.end());
                             failed_ = true;
                         }
                         return std::unexpected(a.error());
@@ -273,16 +318,16 @@ namespace packet::endpoint_tun_detail {
                 }
                 auto token = tun_->claim_network();
                 if (!token) {
-                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    (void)remove_bypass_routes(bypass_routes_, orphan_bypasses_, Clock::now() + std::chrono::seconds(2));
                     return std::unexpected("cannot claim Linux TUN network ownership");
                 }
                 if (auto placed = TunNetworkLease<>::emplace_into(lease_, std::move(*token), opts); !placed) {
-                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    (void)remove_bypass_routes(bypass_routes_, orphan_bypasses_, Clock::now() + std::chrono::seconds(2));
                     return std::unexpected(describe_failure(placed.error()));
                 }
                 if (auto started = lease_->start(Clock::now() + std::chrono::milliseconds(750),
                                                  Clock::now() + std::chrono::milliseconds(1750)); !started) {
-                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    (void)remove_bypass_routes(bypass_routes_, orphan_bypasses_, Clock::now() + std::chrono::seconds(2));
                     lease_.reset();
                     return std::unexpected(describe_failure(started.error()));
                 }
@@ -293,11 +338,10 @@ namespace packet::endpoint_tun_detail {
 
             auto read_packet(std::span<std::uint8_t> out)
                 -> std::expected<std::optional<std::size_t>, std::error_code> override {
-                int const fd = raw_fd_.load(std::memory_order_acquire);
-                if (closed_.load(std::memory_order_acquire) || fd < 0)
-                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                auto g = acquire_io_fd();
+                if (!g.ok()) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 ssize_t n = 0;
-                do { n = ::read(fd, out.data(), out.size()); } while (n < 0 && errno == EINTR);
+                do { n = ::read(g.fd, out.data(), out.size()); } while (n < 0 && errno == EINTR);
                 if (n > 0) return std::optional<std::size_t>{static_cast<std::size_t>(n)};
                 if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return std::optional<std::size_t>{};
                 if (n == 0) return std::unexpected(std::make_error_code(std::errc::broken_pipe));
@@ -306,13 +350,11 @@ namespace packet::endpoint_tun_detail {
 
             auto write_packet(std::span<std::uint8_t const> ip_packet)
                 -> std::expected<void, std::error_code> override {
-                int const fd = raw_fd_.load(std::memory_order_acquire);
-                if (closed_.load(std::memory_order_acquire) || fd < 0)
-                    return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
-                if (ip_packet.empty())
-                    return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+                auto g = acquire_io_fd();
+                if (!g.ok()) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+                if (ip_packet.empty()) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
                 ssize_t n = 0;
-                do { n = ::write(fd, ip_packet.data(), ip_packet.size()); } while (n < 0 && errno == EINTR);
+                do { n = ::write(g.fd, ip_packet.data(), ip_packet.size()); } while (n < 0 && errno == EINTR);
                 if (n == static_cast<ssize_t>(ip_packet.size())) return {};
                 if (n < 0) return std::unexpected(std::error_code{errno, std::generic_category()});
                 return std::unexpected(std::make_error_code(std::errc::io_error));
@@ -324,18 +366,11 @@ namespace packet::endpoint_tun_detail {
                     std::lock_guard lk(fd_mu_);
                     if (closed_.load(std::memory_order_acquire) || fd_closing_)
                         return closed_.load(std::memory_order_acquire) ? EndpointTunWaitResult::error : EndpointTunWaitResult::woken;
-                    fd = raw_fd_.load(std::memory_order_acquire);
-                    wake_r = wake_fd_;
+                    fd = raw_fd_.load(std::memory_order_acquire); wake_r = wake_fd_;
                     if (fd < 0) return EndpointTunWaitResult::error;
-                    ++wait_inflight_;
+                    ++io_inflight_;
                 }
-                struct WaitGuard {
-                    std::mutex& m; std::condition_variable& cv; std::uint32_t& cnt;
-                    ~WaitGuard() {
-                        std::lock_guard lk(m);
-                        if (--cnt == 0) cv.notify_all();
-                    }
-                } guard{fd_mu_, fd_cv_, wait_inflight_};
+                IoGuard guard{this, fd};
                 std::array<pollfd, 2> fds{pollfd{fd, POLLIN, 0}, pollfd{wake_r, POLLIN, 0}};
                 nfds_t const nfds = wake_r >= 0 ? 2 : 1;
                 int const ms = timeout.count() > std::numeric_limits<int>::max()
@@ -346,8 +381,7 @@ namespace packet::endpoint_tun_detail {
                 if (rc < 0) return EndpointTunWaitResult::error;
                 if (rc == 0) return EndpointTunWaitResult::timeout;
                 if (nfds == 2 && (fds[1].revents & POLLIN)) {
-                    std::uint64_t val = 0;
-                    while (::read(wake_fd_, &val, sizeof(val)) > 0) {}
+                    std::uint64_t val = 0; while (::read(wake_r, &val, sizeof(val)) > 0) {}
                     if (fds[0].revents & POLLIN) return EndpointTunWaitResult::readable;
                     return EndpointTunWaitResult::woken;
                 }
@@ -355,12 +389,7 @@ namespace packet::endpoint_tun_detail {
                 return (fds[0].revents & POLLIN) ? EndpointTunWaitResult::readable : EndpointTunWaitResult::timeout;
             }
 
-            auto wake() noexcept -> void override {
-                if (wake_fd_ < 0) return;
-                std::uint64_t one = 1;
-                ssize_t rc = 0;
-                do { rc = ::write(wake_fd_, &one, sizeof(one)); } while (rc < 0 && errno == EINTR);
-            }
+            auto wake() noexcept -> void override { std::lock_guard lk(fd_mu_); wake_locked(); }
 
             auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan)
                 -> std::expected<void, std::string> override {
@@ -372,20 +401,20 @@ namespace packet::endpoint_tun_detail {
                 auto desired = plan_bypass_routes(plan, lease_->status().ifindex, apply);
                 if (!desired) return std::unexpected(desired.error());
                 nl::Socket<> sock;
-                std::vector<RouteRec> added;
+                std::vector<RouteRec> added, orphans;
                 if (!desired->empty() || !bypass_routes_.empty()) {
                     if (auto o = open_nl_socket(sock); !o) return std::unexpected(o.error());
-                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, apply); !a) {
-                        if (!added.empty()) {
+                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, orphans, apply); !a) {
+                        if (!added.empty() || !orphans.empty()) {
                             bypass_routes_.insert(bypass_routes_.end(), added.begin(), added.end());
+                            orphan_bypasses_.insert(orphan_bypasses_.end(), orphans.begin(), orphans.end());
                             failed_ = true;
                         }
                         return std::unexpected(a.error());
                     }
                 }
                 if (*next != lease_->network_options()) {
-                    std::expected<void, TunNetworkFailure> res;
-                    int post_fd = -1;
+                    std::expected<void, TunNetworkFailure> res; int post_fd = -1;
                     pause_waiters_and_run([&]() {
                         res = lease_->replace(*next, apply, apply + std::chrono::seconds(1));
                         post_fd = (!res && lease_->status().stopped) ? -1 : lease_->native_handle();
@@ -394,42 +423,38 @@ namespace packet::endpoint_tun_detail {
                     if (!res) {
                         if (!added.empty()) {
                             release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
-                            if (!added.empty()) {
-                                bypass_routes_.insert(bypass_routes_.end(), added.begin(), added.end());
-                                failed_ = true;
-                            }
+                            if (!added.empty()) { bypass_routes_.insert(bypass_routes_.end(), added.begin(), added.end()); failed_ = true; }
                         }
                         if (post_fd < 0) failed_ = true;
                         return std::unexpected(describe_failure(res.error()));
                     }
                 }
                 std::vector<RouteRec> obsolete;
-                for (auto const& r : bypass_routes_)
-                    if (!std::ranges::contains(*desired, r)) obsolete.push_back(r);
+                for (auto const& r : bypass_routes_) if (!std::ranges::contains(*desired, r)) obsolete.push_back(r);
                 if (!obsolete.empty()) release_bypass_shared(sock, obsolete, Clock::now() + std::chrono::seconds(1));
                 std::vector<RouteRec> remaining_active;
                 remaining_active.reserve(bypass_routes_.size() + added.size());
-                for (auto const& r : bypass_routes_)
-                    if (std::ranges::contains(*desired, r)) remaining_active.push_back(r);
+                for (auto const& r : bypass_routes_) if (std::ranges::contains(*desired, r)) remaining_active.push_back(r);
                 remaining_active.insert(remaining_active.end(), added.begin(), added.end());
                 remaining_active.insert(remaining_active.end(), obsolete.begin(), obsolete.end());
                 bypass_routes_ = std::move(remaining_active);
-                if (!obsolete.empty()) {
-                    failed_ = true;
-                    return std::unexpected("failed to remove obsolete Linux underlay bypass route");
-                }
+                if (!obsolete.empty()) { failed_ = true; return std::unexpected("failed to remove obsolete Linux underlay bypass route"); }
                 return {};
             }
 
             auto native_fd() const noexcept -> int override { return raw_fd_.load(std::memory_order_acquire); }
             auto device_name() const noexcept -> std::string_view override { return dev_name_; }
             auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
-            auto drained() const noexcept -> bool override { return bypass_routes_.empty() && !lease_ && lease_drained_; }
+            auto drained() const noexcept -> bool override {
+                return bypass_routes_.empty() && orphan_bypasses_.empty() && !lease_ && lease_drained_;
+            }
 
             auto close() noexcept -> void override {
                 if (closed_.exchange(true, std::memory_order_acq_rel)) return;
+                int doomed_wake = -1;
                 pause_waiters_and_run([&]() {
                     raw_fd_.store(-1, std::memory_order_release);
+                    { std::lock_guard lk(fd_mu_); doomed_wake = std::exchange(wake_fd_, -1); }
                     if (lease_) {
                         auto report = lease_->stop(Clock::now() + std::chrono::seconds(2));
                         lease_drained_ = (report.total == 0 && lease_->drained());
@@ -437,10 +462,10 @@ namespace packet::endpoint_tun_detail {
                         lease_.reset();
                     } else lease_drained_ = true;
                 });
-                if (!remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2)))
+                if (!remove_bypass_routes(bypass_routes_, orphan_bypasses_, Clock::now() + std::chrono::seconds(2)))
                     failed_ = true;
                 tun_.reset();
-                if (wake_fd_ >= 0) { (void)::close(wake_fd_); wake_fd_ = -1; }
+                if (doomed_wake >= 0) (void)::close(doomed_wake);
             }
         };
     }

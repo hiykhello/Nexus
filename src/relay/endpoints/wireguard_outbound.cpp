@@ -112,6 +112,7 @@ namespace relay {
                 L3Mux mux;
                 endpoints::RawL3Callbacks raw_l3;
                 std::vector<std::string> resolved_outer_excludes;
+                std::vector<net::UdpEndpoint> resolved_peers;
                 bool started = false, connecting = false, stopped = false, loop_active = false;
                 std::optional<wireguard::PeerHandle> peer;
                 std::stop_source stop_src;
@@ -233,12 +234,11 @@ namespace relay {
                             spec.psk.emplace(std::move(copy));
                         }
                         spec.endpoint = to_udp_endpoint(eps->front());
+                        resolved_peers.push_back(spec.endpoint);
                         resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(spec.endpoint));
-                        spec.allowed_ips = pc.allowed_ips;
-                        spec.mtu = profile.l3.mtu;
+                        spec.allowed_ips = pc.allowed_ips; spec.mtu = profile.l3.mtu;
                         spec.persistent_keepalive = std::chrono::seconds(pc.keepalive_s);
-                        spec.reserved = pc.reserved;
-                        spec.on_demand = profile.on_demand;
+                        spec.reserved = pc.reserved; spec.on_demand = profile.on_demand;
                         spec.idle_timeout = std::chrono::seconds(profile.idle_timeout_s);
                         if (!multi->add_peer(std::move(spec), now)) co_return false;
                     }
@@ -256,23 +256,19 @@ namespace relay {
                     }
                     if (stopped) co_return false;
                     connecting = true;
+                    resolved_peers.clear(); resolved_outer_excludes.clear();
                     struct Fin {
                         Host& h;
                         ~Fin() {
                             if (!h.started && !h.loop_active) {
                                 if (h.detour) h.detour->close();
                                 if (h.multi) h.multi->close();
-                                h.multi_udp.close();
-                                h.multi.reset();
-                                h.port = nullptr;
-                                h.port_holder.reset();
-                                h.detour.reset();
+                                h.multi_udp.close(); h.multi.reset();
+                                h.port = nullptr; h.port_holder.reset(); h.detour.reset();
                             }
-                            h.connecting = false;
-                            h.ready_event.set();
+                            h.connecting = false; h.ready_event.set();
                         }
                     } fin{*this};
-
                     if (!via && (profile.peers.size() > 1 || profile.on_demand)) {
                         if (!co_await start_multi(s, dns, deadline)) co_return false;
                     } else {
@@ -283,14 +279,16 @@ namespace relay {
                         if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
                         auto const& ep = eps->front(); auto target = to_udp_endpoint(ep);
                         if (via) {
-                            net::UdpEndpoint detour_peer{};
+                            net::UdpEndpoint detour_peer{}; std::vector<net::UdpEndpoint> detour_peers;
                             detour = std::make_unique<WireGuardDetour>(s, context, ep);
-                            detour->session.physical_peer = &detour_peer;
+                            detour->session.physical_peer = &detour_peer; detour->session.physical_peers = &detour_peers;
                             auto connected = co_await detour->connect(*via, context, deadline);
-                            detour->session.physical_peer = nullptr;
+                            detour->session.physical_peer = nullptr; detour->session.physical_peers = nullptr;
                             if (!connected || stopped || s.closed || Clock::now() >= deadline) co_return false;
-                            resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(detour_peer.port ? detour_peer : target));
+                            if (!detour_peers.empty()) for (auto const& dp : detour_peers) { resolved_peers.push_back(dp); resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(dp)); }
+                            else { auto sel = detour_peer.port ? detour_peer : target; resolved_peers.push_back(sel); resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(sel)); }
                         } else {
+                            resolved_peers.push_back(target);
                             resolved_outer_excludes.push_back(raw_l3_detail::udp_host_cidr(target));
                         }
                         wireguard::PortOptions popts{};

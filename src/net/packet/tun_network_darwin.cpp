@@ -49,6 +49,10 @@ namespace packet {
             int flags = 0;
             unsigned int ifindex = 0;
             bool valid = false;
+            auto same_key(GatewayAddr const& o) const noexcept -> bool {
+                return flags == o.flags && ifindex == o.ifindex && len == o.len &&
+                    std::memcmp(&ss, &o.ss, len) == 0;
+            }
         };
 
         struct RouteRecord {
@@ -57,33 +61,26 @@ namespace packet {
             bool is_capture = false;
         };
 
+        struct DarwinBypassEntry { TunCidr dst; GatewayAddr gw; std::size_t refs = 0; bool owned = false; };
+        auto darwin_bypass_registry() -> std::pair<std::mutex, std::vector<DarwinBypassEntry>>& {
+            static std::pair<std::mutex, std::vector<DarwinBypassEntry>> reg;
+            return reg;
+        }
+        auto find_darwin_bypass(std::vector<DarwinBypassEntry>& entries, TunCidr const& dst, GatewayAddr const& gw) {
+            return std::ranges::find_if(entries, [&](auto const& e) { return e.dst == dst && e.gw.same_key(gw); });
+        }
+
         auto mask_from_prefix(std::uint8_t prefix, sockaddr_in& out) noexcept -> void {
-            std::memset(&out, 0, sizeof(out));
-            out.sin_len = sizeof(out);
-            out.sin_family = AF_INET;
-            std::uint32_t m = prefix == 0 ? 0u : (0xffffffffu << (32u - prefix));
-            out.sin_addr.s_addr = htonl(m);
+            std::memset(&out, 0, sizeof(out)); out.sin_len = sizeof(out); out.sin_family = AF_INET;
+            out.sin_addr.s_addr = htonl(prefix == 0 ? 0u : (0xffffffffu << (32u - prefix)));
         }
-
         auto mask_from_prefix6(std::uint8_t prefix, sockaddr_in6& out) noexcept -> void {
-            std::memset(&out, 0, sizeof(out));
-            out.sin6_len = sizeof(out);
-            out.sin6_family = AF_INET6;
-            for (unsigned i = 0; i < prefix; ++i)
-                out.sin6_addr.s6_addr[i / 8] |= static_cast<std::uint8_t>(0x80u >> (i % 8));
+            std::memset(&out, 0, sizeof(out)); out.sin6_len = sizeof(out); out.sin6_family = AF_INET6;
+            for (unsigned i = 0; i < prefix; ++i) out.sin6_addr.s6_addr[i / 8] |= static_cast<std::uint8_t>(0x80u >> (i % 8));
         }
-
         auto make_iface_gateway(unsigned int ifindex) noexcept -> GatewayAddr {
-            GatewayAddr out{};
-            sockaddr_dl sdl{};
-            sdl.sdl_len = sizeof(sockaddr_dl);
-            sdl.sdl_family = AF_LINK;
-            sdl.sdl_index = static_cast<u_short>(ifindex);
-            std::memcpy(&out.ss, &sdl, sizeof(sdl));
-            out.len = sizeof(sdl);
-            out.flags = 0;
-            out.valid = true;
-            return out;
+            GatewayAddr out{}; sockaddr_dl sdl{}; sdl.sdl_len = sizeof(sockaddr_dl); sdl.sdl_family = AF_LINK; sdl.sdl_index = static_cast<u_short>(ifindex);
+            std::memcpy(&out.ss, &sdl, sizeof(sdl)); out.len = sizeof(sdl); out.valid = true; return out;
         }
 
         auto append_sa(std::span<std::uint8_t> buf, std::size_t& off, void const* sa, std::size_t len) noexcept -> bool {
@@ -95,70 +92,59 @@ namespace packet {
             return true;
         }
 
+        auto append_route_addrs(std::span<std::uint8_t> buf, std::size_t& off, TunCidr const& dst,
+                                GatewayAddr const* gw) noexcept -> bool {
+            if (dst.family == 4) {
+                sockaddr_in d{}, m{};
+                d.sin_len = sizeof(d); d.sin_family = AF_INET;
+                std::memcpy(&d.sin_addr, dst.address.data(), 4);
+                mask_from_prefix(dst.prefix, m);
+                return append_sa(buf, off, &d, sizeof(d)) && (!gw || append_sa(buf, off, &gw->ss, gw->len)) && append_sa(buf, off, &m, sizeof(m));
+            }
+            sockaddr_in6 d{}, m{};
+            d.sin6_len = sizeof(d); d.sin6_family = AF_INET6;
+            std::memcpy(&d.sin6_addr, dst.address.data(), 16);
+            mask_from_prefix6(dst.prefix, m);
+            return append_sa(buf, off, &d, sizeof(d)) && (!gw || append_sa(buf, off, &gw->ss, gw->len)) && append_sa(buf, off, &m, sizeof(m));
+        }
+
         auto route_msg(int rtm_fd, int cmd, TunCidr const& dst, GatewayAddr const& gw, int seq) noexcept -> std::error_code {
             std::array<std::uint8_t, 512> buf{};
             rt_msghdr hdr{};
             hdr.rtm_type = static_cast<u_char>(cmd);
             hdr.rtm_version = RTM_VERSION;
             hdr.rtm_flags = RTF_UP | RTF_STATIC | gw.flags;
-            hdr.rtm_seq = seq;
-            hdr.rtm_pid = ::getpid();
+            hdr.rtm_seq = seq; hdr.rtm_pid = ::getpid();
             hdr.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
             std::size_t off = sizeof(rt_msghdr);
-            if (dst.family == 4) {
-                sockaddr_in d{}, m{};
-                d.sin_len = sizeof(d); d.sin_family = AF_INET;
-                std::memcpy(&d.sin_addr, dst.address.data(), 4);
-                mask_from_prefix(dst.prefix, m);
-                if (!append_sa(buf, off, &d, sizeof(d)) || !append_sa(buf, off, &gw.ss, gw.len) ||
-                    !append_sa(buf, off, &m, sizeof(m)))
-                    return std::make_error_code(std::errc::message_size);
-            } else {
-                sockaddr_in6 d{}, m{};
-                d.sin6_len = sizeof(d); d.sin6_family = AF_INET6;
-                std::memcpy(&d.sin6_addr, dst.address.data(), 16);
-                mask_from_prefix6(dst.prefix, m);
-                if (!append_sa(buf, off, &d, sizeof(d)) || !append_sa(buf, off, &gw.ss, gw.len) ||
-                    !append_sa(buf, off, &m, sizeof(m)))
-                    return std::make_error_code(std::errc::message_size);
-            }
+            if (!append_route_addrs(buf, off, dst, &gw)) return std::make_error_code(std::errc::message_size);
             hdr.rtm_msglen = static_cast<u_short>(off);
             std::memcpy(buf.data(), &hdr, sizeof(hdr));
-            if (::write(rtm_fd, buf.data(), off) < 0) {
-                if (cmd == RTM_DELETE && errno == ESRCH) return {};
-                return {errno, std::generic_category()};
-            }
+            if (::write(rtm_fd, buf.data(), off) < 0)
+                return (cmd == RTM_DELETE && errno == ESRCH) ? std::error_code{} : std::error_code{errno, std::generic_category()};
             return {};
-        }
-
-        auto set_cloexec(int fd) noexcept -> bool {
-            if (fd < 0) return false;
-            int const fl = ::fcntl(fd, F_GETFD, 0);
-            return fl >= 0 && ::fcntl(fd, F_SETFD, fl | FD_CLOEXEC) == 0;
         }
 
         auto open_cloexec_socket(int domain, int type, int proto) noexcept -> int {
             int const fd = ::socket(domain, type, proto);
             if (fd < 0) return -1;
-            if (!set_cloexec(fd)) { ::close(fd); return -1; }
+            int const fl = ::fcntl(fd, F_GETFD, 0);
+            if (fl < 0 || ::fcntl(fd, F_SETFD, fl | FD_CLOEXEC) != 0) { ::close(fd); return -1; }
             return fd;
         }
 
         auto validate_cidr(TunCidr const& c, bool allow_zero) noexcept -> bool {
-            if (c.family == 4) return c.prefix <= 32u && (allow_zero || c.prefix > 0u);
-            if (c.family == 6) return c.prefix <= 128u && (allow_zero || c.prefix > 0u);
-            return false;
+            return (c.family == 4 && c.prefix <= 32u && (allow_zero || c.prefix > 0u)) ||
+                   (c.family == 6 && c.prefix <= 128u && (allow_zero || c.prefix > 0u));
         }
 
         auto sa_equal(sockaddr const* a, sockaddr const* b, std::uint8_t fam) noexcept -> bool {
             if (!a || !b || a->sa_family != b->sa_family) return false;
             if (fam == 4) {
-                sockaddr_in ia{}, ib{};
-                std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
+                sockaddr_in ia{}, ib{}; std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
                 return std::memcmp(&ia.sin_addr, &ib.sin_addr, 4) == 0;
             }
-            sockaddr_in6 ia{}, ib{};
-            std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
+            sockaddr_in6 ia{}, ib{}; std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
             return std::memcmp(&ia.sin6_addr, &ib.sin6_addr, 16) == 0;
         }
 
@@ -167,23 +153,13 @@ namespace packet {
             if (::getifaddrs(&list) != 0 || !list) return false;
             struct FreeIf { ifaddrs* p; ~FreeIf() { ::freeifaddrs(p); } } guard{list};
             for (ifaddrs* it = list; it != nullptr; it = it->ifa_next) {
-                if (!it->ifa_name || !it->ifa_addr || ifname != it->ifa_name) continue;
+                if (!it->ifa_name || !it->ifa_addr || !it->ifa_netmask || ifname != it->ifa_name) continue;
                 if (addr.family == 4 && it->ifa_addr->sa_family == AF_INET) {
-                    sockaddr_in target{}, mask{};
-                    target.sin_family = AF_INET;
-                    std::memcpy(&target.sin_addr, addr.address.data(), 4);
-                    mask_from_prefix(addr.prefix, mask);
-                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&target), 4) &&
-                        it->ifa_netmask && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&mask), 4))
-                        return true;
+                    sockaddr_in t{}, m{}; t.sin_family = AF_INET; std::memcpy(&t.sin_addr, addr.address.data(), 4); mask_from_prefix(addr.prefix, m);
+                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&t), 4) && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&m), 4)) return true;
                 } else if (addr.family == 6 && it->ifa_addr->sa_family == AF_INET6) {
-                    sockaddr_in6 target{}, mask{};
-                    target.sin6_family = AF_INET6;
-                    std::memcpy(&target.sin6_addr, addr.address.data(), 16);
-                    mask_from_prefix6(addr.prefix, mask);
-                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&target), 6) &&
-                        it->ifa_netmask && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&mask), 6))
-                        return true;
+                    sockaddr_in6 t{}, m{}; t.sin6_family = AF_INET6; std::memcpy(&t.sin6_addr, addr.address.data(), 16); mask_from_prefix6(addr.prefix, m);
+                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&t), 6) && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&m), 6)) return true;
                 }
             }
             return false;
@@ -191,28 +167,11 @@ namespace packet {
 
         auto query_route_for(int rtm_fd, TunCidr const& dst, unsigned int* out_ifindex, int seq) noexcept -> GatewayAddr {
             std::array<std::uint8_t, 512> req{};
-            rt_msghdr hdr{};
-            pid_t const pid = ::getpid();
-            hdr.rtm_type = RTM_GET;
-            hdr.rtm_version = RTM_VERSION;
-            hdr.rtm_flags = RTF_UP;
-            hdr.rtm_seq = seq;
-            hdr.rtm_pid = pid;
-            hdr.rtm_addrs = RTA_DST | RTA_NETMASK;
+            rt_msghdr hdr{}; pid_t const pid = ::getpid();
+            hdr.rtm_type = RTM_GET; hdr.rtm_version = RTM_VERSION; hdr.rtm_flags = RTF_UP;
+            hdr.rtm_seq = seq; hdr.rtm_pid = pid; hdr.rtm_addrs = RTA_DST | RTA_NETMASK;
             std::size_t off = sizeof(rt_msghdr);
-            if (dst.family == 4) {
-                sockaddr_in d{}, m{};
-                d.sin_len = sizeof(d); d.sin_family = AF_INET;
-                std::memcpy(&d.sin_addr, dst.address.data(), 4);
-                mask_from_prefix(dst.prefix, m);
-                if (!append_sa(req, off, &d, sizeof(d)) || !append_sa(req, off, &m, sizeof(m))) return {};
-            } else {
-                sockaddr_in6 d{}, m{};
-                d.sin6_len = sizeof(d); d.sin6_family = AF_INET6;
-                std::memcpy(&d.sin6_addr, dst.address.data(), 16);
-                mask_from_prefix6(dst.prefix, m);
-                if (!append_sa(req, off, &d, sizeof(d)) || !append_sa(req, off, &m, sizeof(m))) return {};
-            }
+            if (!append_route_addrs(req, off, dst, nullptr)) return {};
             hdr.rtm_msglen = static_cast<u_short>(off);
             std::memcpy(req.data(), &hdr, sizeof(hdr));
             timeval tv{.tv_sec = 1, .tv_usec = 0};
@@ -324,9 +283,10 @@ namespace packet {
         struct FdGuard { int fd; ~FdGuard() { if (fd >= 0) ::close(fd); } } gr{rtm};
         int seq = 1;
         auto req_excludes = required_tun_excludes(plan);
+        auto opt_excludes = required_tun_optional_excludes(plan);
         impl_->installed_v4.reserve(plan.addresses.size());
         impl_->installed_v6.reserve(plan.addresses.size());
-        impl_->installed_routes.reserve(req_excludes.size() + plan.routes.size());
+        impl_->installed_routes.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<GatewayAddr, std::error_code> {
             auto gw = resolve_egress_gateway(rtm, exc, impl_->ifindex, seq);
             if (!gw.valid) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
@@ -394,9 +354,21 @@ namespace packet {
             return {};
         };
         auto install_exclude = [&](TunCidr const& exc, GatewayAddr const& gw) -> std::error_code {
+            auto& [mu, entries] = darwin_bypass_registry();
+            std::lock_guard lk(mu);
+            if (auto eit = find_darwin_bypass(entries, exc, gw); eit != entries.end()) {
+                if (!route_matches(rtm, exc, gw, gw.ifindex, seq)) {
+                    auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
+                    if (!err) eit->owned = true;
+                    else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, gw.ifindex, seq)) return err;
+                }
+                ++eit->refs; impl_->installed_routes.push_back({exc, gw, false}); return {};
+            }
             auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
-            if (!err) impl_->installed_routes.push_back({exc, gw, false});
-            else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, gw.ifindex, seq)) return err;
+            if (!err) { entries.push_back({exc, gw, 1, true}); impl_->installed_routes.push_back({exc, gw, false}); }
+            else if (err == std::errc::file_exists && route_matches(rtm, exc, gw, gw.ifindex, seq)) {
+                entries.push_back({exc, gw, 1, false}); impl_->installed_routes.push_back({exc, gw, false});
+            } else return err;
             return {};
         };
         auto tun_gw = make_iface_gateway(impl_->ifindex);
@@ -418,17 +390,33 @@ namespace packet {
         if (!impl_->installed_routes.empty()) {
             if (int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
                 int seq = 100;
-                auto del_phase = [&](bool cap) {
+                for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
+                    --it;
+                    if (it->is_capture && !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
+                        it = impl_->installed_routes.erase(it);
+                }
+                if (std::ranges::none_of(impl_->installed_routes, [](auto const& r) { return r.is_capture; })) {
+                    auto& [mu, entries] = darwin_bypass_registry();
+                    std::lock_guard lk(mu);
                     for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
                         --it;
-                        if (it->is_capture == cap && !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
-                            it = impl_->installed_routes.erase(it);
+                        auto eit = find_darwin_bypass(entries, it->dst, it->gw);
+                        if (eit == entries.end()) { it = impl_->installed_routes.erase(it); continue; }
+                        if (eit->refs > 1) { --eit->refs; it = impl_->installed_routes.erase(it); continue; }
+                        if (!eit->owned || !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++)) {
+                            entries.erase(eit); it = impl_->installed_routes.erase(it);
+                        }
                     }
-                };
-                del_phase(true);
-                if (std::ranges::none_of(impl_->installed_routes, [](auto const& r) { return r.is_capture; })) del_phase(false);
+                }
                 ::close(rtm);
             }
+        }
+        unsigned int const cur_idx = impl_->ifname.empty() ? 0 : ::if_nametoindex(impl_->ifname.c_str());
+        if (cur_idx == 0 || cur_idx != impl_->ifindex) {
+            impl_->installed_v6.clear(); impl_->installed_v4.clear();
+            impl_->has_saved_mtu = false; impl_->has_saved_flags = false;
+            impl_->active = false;
+            return;
         }
         if (!impl_->installed_v6.empty()) {
             if (int s6 = open_cloexec_socket(AF_INET6, SOCK_DGRAM, 0); s6 >= 0) {

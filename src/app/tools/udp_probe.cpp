@@ -101,8 +101,21 @@ namespace cli {
         }
 
         auto matches_socks5_source(Socks5UdpPacket const& pkt, std::optional<platform::IpAddress> const& target_ip,
+                                   std::vector<platform::SocketPeer> const& allowed_target_ips,
                                    std::string_view target_host_l, std::uint16_t target_port) -> bool {
             if (pkt.port != target_port) return false;
+            auto matches_ip_bytes = [](platform::IpAddress const& a, platform::SocketPeer const& b) -> bool {
+                static constexpr std::array<std::uint8_t, 12> kV4Mapped{0,0,0,0,0,0,0,0,0,0,0xff,0xff};
+                if ((a.size == 4 && b.family == 4) || (a.size == 16 && b.family == 6))
+                    return std::ranges::equal(std::span(b.address).first(a.size), a.view());
+                if (a.size == 4 && b.family == 6)
+                    return std::ranges::equal(std::span(b.address).first(12), kV4Mapped) &&
+                           std::ranges::equal(std::span(b.address).subspan(12, 4), a.view());
+                if (a.size == 16 && b.family == 4)
+                    return std::ranges::equal(a.view().first(12), kV4Mapped) &&
+                           std::ranges::equal(a.view().subspan(12, 4), std::span(b.address).first(4));
+                return false;
+            };
             if (target_ip) {
                 std::uint8_t const exp_atyp = target_ip->size == 4 ? 0x01u : 0x04u;
                 return pkt.atyp == exp_atyp &&
@@ -114,8 +127,12 @@ namespace cli {
                 return src_l == target_host_l;
             }
             if (pkt.atyp == 0x01u || pkt.atyp == 0x04u) {
-                std::size_t const w = pkt.atyp == 0x01u ? 4u : 16u;
-                return std::ranges::any_of(std::span(pkt.addr).first(w), [](std::uint8_t b) { return b != 0u; });
+                platform::IpAddress pkt_ip{};
+                pkt_ip.size = pkt.atyp == 0x01u ? 4u : 16u;
+                std::ranges::copy_n(pkt.addr.begin(), pkt_ip.size, pkt_ip.address.begin());
+                return std::ranges::any_of(allowed_target_ips, [&](platform::SocketPeer const& p) {
+                    return matches_ip_bytes(pkt_ip, p);
+                });
             }
             return false;
         }
@@ -184,8 +201,10 @@ namespace cli {
             return fallback;
         }
 
-        auto read_dns_name(std::span<std::uint8_t const> pkt, std::size_t& off, std::string* name_out = nullptr) -> bool {
-            std::size_t cur = off, end_off = 0;
+        using DnsName = std::vector<std::string>;
+
+        auto read_dns_name(std::span<std::uint8_t const> pkt, std::size_t& off, DnsName* name_out = nullptr) -> bool {
+            std::size_t cur = off, end_off = 0, wire_len = 0;
             bool jumped = false;
             unsigned hops = 0;
             if (name_out) name_out->clear();
@@ -206,10 +225,12 @@ namespace cli {
                 }
                 if ((len & 0xc0u) != 0u || len > 63u || cur + 1u + len > pkt.size()) return false;
                 if (name_out) {
-                    if (name_out->size() + len + 1u > 255u) return false;
-                    if (!name_out->empty()) name_out->push_back('.');
+                    if (wire_len + len + 1u > 255u) return false;
+                    wire_len += len + 1u;
+                    std::string label; label.reserve(len);
                     for (std::size_t i = 0; i < len; ++i)
-                        name_out->push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(pkt[cur + 1u + i]))));
+                        label.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(pkt[cur + 1u + i]))));
+                    name_out->push_back(std::move(label));
                 }
                 cur += 1u + len;
             }
@@ -240,16 +261,17 @@ namespace cli {
                 std::uint16_t const ancount = static_cast<std::uint16_t>((rx[6] << 8) | rx[7]);
                 if (qdcount != 1u || ancount == 0u) return std::nullopt;
                 std::size_t off = 12u;
-                std::string qname;
-                if (!read_dns_name(rx, off, &qname) || qname != "example.com" || off + 4u > rx.size())
+                DnsName const expected_qname{"example", "com"};
+                DnsName qname;
+                if (!read_dns_name(rx, off, &qname) || qname != expected_qname || off + 4u > rx.size())
                     return std::nullopt;
                 if (rx[off] != 0x00 || rx[off + 1] != 0x01 || rx[off + 2] != 0x00 || rx[off + 3] != 0x01)
                     return std::nullopt;
                 off += 4u;
-                std::vector<std::pair<std::string, std::string>> cnames;
-                std::vector<std::string> a_owners;
+                std::vector<std::pair<DnsName, DnsName>> cnames;
+                std::vector<DnsName> a_owners;
                 for (std::uint16_t i = 0; i < ancount; ++i) {
-                    std::string owner;
+                    DnsName owner;
                     if (!read_dns_name(rx, off, &owner) || off + 10u > rx.size()) return std::nullopt;
                     std::uint16_t const rtype = static_cast<std::uint16_t>((rx[off] << 8u) | rx[off + 1u]);
                     std::uint16_t const rclass = static_cast<std::uint16_t>((rx[off + 2u] << 8u) | rx[off + 3u]);
@@ -261,15 +283,15 @@ namespace cli {
                         a_owners.push_back(std::move(owner));
                     } else if (rclass == 1u && rtype == 5u) {
                         std::size_t cname_off = off;
-                        std::string target_name;
+                        DnsName target_name;
                         if (!read_dns_name(rx.first(rdata_end), cname_off, &target_name) || cname_off != rdata_end)
                             return std::nullopt;
                         cnames.emplace_back(std::move(owner), std::move(target_name));
                     }
                     off = rdata_end;
                 }
-                std::string cur = "example.com";
-                std::vector<std::string> seen{cur};
+                DnsName cur = expected_qname;
+                std::vector<DnsName> seen{cur};
                 bool resolved_a = false;
                 for (unsigned hop = 0; hop <= 8u; ++hop) {
                     if (std::ranges::contains(a_owners, cur)) { resolved_a = true; break; }
@@ -375,6 +397,9 @@ namespace cli {
         if (!udp) { res.error = "UDP socket creation failed"; return res; }
 
         auto target_ip = platform::parse_ip_address(target_hp->host);
+        std::vector<platform::SocketPeer> allowed_target_ips;
+        if (res.via_socks5 && !target_ip)
+            allowed_target_ips = platform::resolve_socket_endpoints(target_hp->host, target_hp->port, true);
         auto target_host_l = lower_ascii(target_hp->host);
         if (!target_host_l.empty() && target_host_l.back() == '.') target_host_l.pop_back();
         for (std::uint32_t att = 1; att <= attempts; ++att) {
@@ -403,7 +428,7 @@ namespace cli {
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
                 if (res.via_socks5) {
                     auto inner = unwrap_socks5_udp_packet(span);
-                    if (!inner || !matches_socks5_source(*inner, target_ip, target_host_l, target_hp->port)) continue;
+                    if (!inner || !matches_socks5_source(*inner, target_ip, allowed_target_ips, target_host_l, target_hp->port)) continue;
                     span = inner->payload;
                 }
                 if (auto detail = verify_probe_response(res.kind, req, span)) {

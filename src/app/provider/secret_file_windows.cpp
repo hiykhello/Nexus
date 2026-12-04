@@ -336,21 +336,26 @@ namespace provider {
         auto rollback_all = [&]() noexcept {
             for (auto& p : pending) if (p.handle.value != INVALID_HANDLE_VALUE) { (void)mark_delete(p.handle.value); (void)p.handle.close_checked(); }
         };
+        struct BatchGuard {
+            decltype(rollback_all)& rb;
+            bool committed = false;
+            ~BatchGuard() noexcept { if (!committed) rb(); }
+        } batch_guard{rollback_all};
 
         for (auto const& item : items) {
-            if (!valid_leaf(item.filename)) { rollback_all(); return std::unexpected("invalid secret filename: " + item.display_path); }
+            if (!valid_leaf(item.filename)) return std::unexpected("invalid secret filename: " + item.display_path);
             if (auto it = seen.find(item.filename); it != seen.end()) {
                 if (it->second == item.content) continue;
-                rollback_all(); return std::unexpected("conflicting duplicate secret filename in batch: " + item.display_path);
+                return std::unexpected("conflicting duplicate secret filename in batch: " + item.display_path);
             }
             seen.emplace(item.filename, item.content);
             auto fw = to_wide(item.filename);
             if (existing_matches(dh_r->value, fw, item.content, sec_r->user_sid)) continue;
             auto tgt = inspect_target(dh_r->value, fw, item.display_path);
-            if (!tgt) { rollback_all(); return std::unexpected(tgt.error()); }
-            if (*tgt) { rollback_all(); return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path); }
+            if (!tgt) return std::unexpected(tgt.error());
+            if (*tgt) return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
             auto tmp = write_temp_at(dh_r->value, item.filename, item.content, item.display_path, *sec_r);
-            if (!tmp) { rollback_all(); return std::unexpected(tmp.error()); }
+            if (!tmp) return std::unexpected(tmp.error());
             pending.push_back({std::move(tmp->handle), std::move(fw), item.content, item.display_path});
         }
         for (auto& p : pending) {
@@ -358,17 +363,14 @@ namespace provider {
                 if (existing_matches(dh_r->value, p.final_w, p.content, sec_r->user_sid)) {
                     bool deleted = mark_delete(p.handle.value);
                     bool closed = p.handle.close_checked();
-                    if (!deleted || !closed) {
-                        rollback_all();
-                        return std::unexpected("cannot clean up superseded temp secret file: " + p.display);
-                    }
+                    if (!deleted || !closed) return std::unexpected("cannot clean up superseded temp secret file: " + p.display);
                     continue;
                 }
-                rollback_all(); return std::unexpected("cannot install secret file: " + p.display);
+                return std::unexpected("cannot install secret file: " + p.display);
             }
         }
-        for (auto& p : pending)
-            if (!p.handle.close_checked()) return std::unexpected("cannot close installed secret file: " + p.display);
+        batch_guard.committed = true;
+        for (auto& p : pending) (void)p.handle.close_checked();
         return {};
     }
 

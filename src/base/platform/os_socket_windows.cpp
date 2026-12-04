@@ -112,16 +112,31 @@ namespace platform {
         return ::connect(static_cast<SOCKET>(handle), reinterpret_cast<sockaddr const*>(&ss), slen) == 0;
     }
 
-    auto wait_socket_ready(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> bool {
-        if (handle == kInvalidSocketHandle) return false;
+    auto wait_socket_status(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> SocketWaitStatus {
+        if (handle == kInvalidSocketHandle) return SocketWaitStatus::error;
         auto const s = static_cast<SOCKET>(handle);
-        fd_set fds, efds;
-        FD_ZERO(&fds);
-        FD_SET(s, &fds);
-        FD_ZERO(&efds);
-        FD_SET(s, &efds);
-        timeval tv{static_cast<long>(timeout_ms / 1000u), static_cast<long>((timeout_ms % 1000u) * 1000u)};
-        return ::select(0, for_write ? nullptr : &fds, for_write ? &fds : nullptr, &efds, &tv) > 0 && !FD_ISSET(s, &efds);
+        auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        for (;;) {
+            auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+            if (rem < 0) rem = 0;
+            fd_set fds, efds;
+            FD_ZERO(&fds); FD_SET(s, &fds);
+            FD_ZERO(&efds); FD_SET(s, &efds);
+            timeval tv{static_cast<long>(rem / 1000), static_cast<long>((rem % 1000) * 1000)};
+            int const rc = ::select(0, for_write ? nullptr : &fds, for_write ? &fds : nullptr, &efds, &tv);
+            if (rc == SOCKET_ERROR) {
+                if (::WSAGetLastError() == WSAEINTR) continue;
+                return SocketWaitStatus::error;
+            }
+            if (rc == 0) return SocketWaitStatus::timeout;
+            if (FD_ISSET(s, &efds)) return SocketWaitStatus::error;
+            if (FD_ISSET(s, &fds)) return SocketWaitStatus::ready;
+            return SocketWaitStatus::timeout;
+        }
+    }
+
+    auto wait_socket_ready(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> bool {
+        return wait_socket_status(handle, for_write, timeout_ms) == SocketWaitStatus::ready;
     }
 
     auto tcp_connect_timed(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms,
@@ -203,19 +218,32 @@ namespace platform {
         return socket_recvfrom_peer(handle, buf, nullptr);
     }
 
-    auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf, SocketPeer* src) noexcept -> std::ptrdiff_t {
-        if (handle == kInvalidSocketHandle || buf.empty()) return -1;
-        sockaddr_storage from{};
-        int width = static_cast<int>(sizeof(from));
-        int const n = ::recvfrom(static_cast<SOCKET>(handle), reinterpret_cast<char*>(buf.data()),
-            static_cast<int>(buf.size()), 0, src ? reinterpret_cast<sockaddr*>(&from) : nullptr, src ? &width : nullptr);
-        if (n >= 0 && src) {
-            if (width > 0) {
-                if (auto decoded = decode_sockaddr_peer_scoped(&from, std::min<std::size_t>(static_cast<std::size_t>(width), sizeof(from))))
-                    *src = *decoded;
-                else *src = {};
-            } else *src = {};
+    auto socket_recvfrom_peer_status(std::uintptr_t handle, std::span<std::uint8_t> buf, SocketPeer* src) noexcept -> RecvFromResult {
+        if (handle == kInvalidSocketHandle || buf.empty()) return {RecvFromResult::Status::error, 0};
+        for (;;) {
+            sockaddr_storage from{};
+            int width = static_cast<int>(sizeof(from));
+            int const n = ::recvfrom(static_cast<SOCKET>(handle), reinterpret_cast<char*>(buf.data()),
+                static_cast<int>(buf.size()), 0, src ? reinterpret_cast<sockaddr*>(&from) : nullptr, src ? &width : nullptr);
+            if (n < 0) {
+                int const err = ::WSAGetLastError();
+                if (err == WSAEINTR) continue;
+                if (err == WSAEWOULDBLOCK) return {RecvFromResult::Status::would_block, 0};
+                return {RecvFromResult::Status::error, 0};
+            }
+            if (src) {
+                if (width > 0) {
+                    if (auto decoded = decode_sockaddr_peer_scoped(&from, std::min<std::size_t>(static_cast<std::size_t>(width), sizeof(from))))
+                        *src = *decoded;
+                    else *src = {};
+                } else *src = {};
+            }
+            return {RecvFromResult::Status::ok, static_cast<std::size_t>(n)};
         }
-        return static_cast<std::ptrdiff_t>(n);
+    }
+
+    auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf, SocketPeer* src) noexcept -> std::ptrdiff_t {
+        auto const r = socket_recvfrom_peer_status(handle, buf, src);
+        return r.status == RecvFromResult::Status::ok ? static_cast<std::ptrdiff_t>(r.bytes) : -1;
     }
 }

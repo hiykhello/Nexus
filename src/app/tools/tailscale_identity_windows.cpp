@@ -95,13 +95,13 @@ namespace cli::tailscale_identity {
                 LPVOID ace_ptr = nullptr;
                 if (!::GetAce(dacl, i, &ace_ptr) || !ace_ptr) return false;
                 auto const* hdr = static_cast<ACE_HEADER const*>(ace_ptr);
-                if (hdr->AceType == ACCESS_ALLOWED_ACE_TYPE) {
-                    auto const* allow = static_cast<ACCESS_ALLOWED_ACE const*>(ace_ptr);
-                    PSID sid = const_cast<PSID>(reinterpret_cast<void const*>(&allow->SidStart));
-                    if (!::IsValidSid(sid)) return false;
-                    if (!::EqualSid(sid, user_sid) && !::EqualSid(sid, owner_sid) && !is_privileged_system_sid(sid))
-                        return false;
-                }
+                if (hdr->AceType == ACCESS_DENIED_ACE_TYPE || hdr->AceType == ACCESS_DENIED_OBJECT_ACE_TYPE) continue;
+                if (hdr->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+                auto const* allow = static_cast<ACCESS_ALLOWED_ACE const*>(ace_ptr);
+                PSID sid = const_cast<PSID>(reinterpret_cast<void const*>(&allow->SidStart));
+                if (!::IsValidSid(sid)) return false;
+                if (!::EqualSid(sid, user_sid) && !::EqualSid(sid, owner_sid) && !is_privileged_system_sid(sid))
+                    return false;
             }
             return true;
         }

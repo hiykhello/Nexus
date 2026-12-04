@@ -101,13 +101,14 @@ export namespace net {
         }
         ConnectionPool(ConnectionPool const&)=delete;
         auto operator=(ConnectionPool const&) -> ConnectionPool& = delete;
-        auto acquire() noexcept -> std::optional<Lease> {
+        auto acquire(Connection const* exclude=nullptr) noexcept -> std::optional<Lease> {
             if (closed_) return {};
             if constexpr(Shared)if(leases_+creating_>=options_.max_sessions)return {};
             Entry* selected=nullptr;
             for (auto& owned:entries_) {
                 auto& entry=*owned;
                 if (!entry.connection->usable()) { retire(entry); continue; }
+                if (entry.connection.get()==exclude) continue;
                 bool available;
                 if constexpr(Shared)available=entry.connection->available();else available=!entry.leased;
                 if (available && !entry.retiring && (!selected || selected->sequence<entry.sequence)) selected=&entry;

@@ -302,12 +302,13 @@ namespace config {
                 if (c.tag || !c.properties.empty() || !c.children.empty() || c.arguments.empty())
                     return error("invalid MASQUE server " + c.name);
                 bool allow_zero = c.name == "advertise-routes" || c.name == "advertise-route" || c.name == "allow-ip";
+                bool strict_net = c.name != "address";
                 auto& dst = c.name == "address" ? out.addresses :
                             c.name == "client-address" ? out.client_addresses :
                             c.name == "allow-ip" ? out.allow_ips : out.advertise_routes;
                 for (auto const& a : c.arguments) {
                     auto s = string(a);
-                    if (!s || !valid_ep_cidr(*s, allow_zero, allow_zero)) return error("invalid MASQUE server CIDR in " + c.name);
+                    if (!s || !valid_ep_cidr(*s, allow_zero, strict_net)) return error("invalid MASQUE server CIDR in " + c.name);
                     dst.push_back(*s);
                 }
             } else if (c.name == "native-bytes") {

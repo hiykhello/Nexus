@@ -201,6 +201,7 @@ namespace cli {
                 }
             }
             if (snapshot.rules && policy::dns_context_requirements(*snapshot.rules).dns_context) {
+                ScopedVpnDnsExecutorContext exec_scope(routes_ ? &routes_->executor_context() : (context_ ? &*context_ : nullptr));
                 auto const ep = endpoint_dns_metadata_epoch();
                 if (ep == 0 || ep != program->published_dns_epoch.load(std::memory_order_acquire))
                     program->refresh_dns_ctx();
@@ -231,8 +232,9 @@ namespace cli {
             program->endpoint_bindings=collect_endpoint_dns_bindings(config);
             program->config_generation=config_generation;
             ensure_vpn_dns_bridge_registered(); ensure_tailscale_dns_metadata_hook();
-            program->dns_ctx_sub=subscribe_endpoint_dns_metadata([w=std::weak_ptr<Program>(program)]() noexcept { if (auto p=w.lock()) p->refresh_dns_ctx(); });
-            program->refresh_dns_ctx();
+            program->dns_ctx_sub=subscribe_endpoint_dns_metadata([w=std::weak_ptr<Program>(program)]() noexcept {
+                if (auto p=w.lock()) p->published_dns_epoch.store(std::numeric_limits<std::uint64_t>::max(), std::memory_order_release);
+            });
             if (previous && previous->tcp_ && previous->program_ &&
                 endpoint(*previous->program_->routing.listen)==endpoint(*routing.listen)) {
                 auto const& running=*previous->program_;
