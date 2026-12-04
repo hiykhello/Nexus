@@ -12,9 +12,9 @@ import encoding.base64;
 
 export namespace control_api::http_detail {
     inline constexpr std::string_view kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    inline constexpr std::size_t kMaxWsPeers = 16;
-    inline constexpr std::size_t kMaxWsFrameBytes = 64 * 1024;
-    inline constexpr std::size_t kMaxWsOutBytes = 512 * 1024;
+    inline constexpr std::size_t kMaxWsPeers = 128;
+    inline constexpr std::size_t kMaxWsFrameBytes = 256 * 1024;
+    inline constexpr std::size_t kMaxWsOutBytes = 16 * 1024 * 1024;
     inline constexpr auto kWsAuthTimeout = std::chrono::seconds(5);
     inline constexpr auto kWsIdleTimeout = std::chrono::seconds(60);
     inline constexpr auto kWsPingInterval = std::chrono::seconds(20);

@@ -46,10 +46,13 @@ namespace control_api::ssmapi {
     }
 
     auto UserStore::find_mut(std::string_view name) noexcept -> UserRecord* {
-        for (auto& u : users_) {
-            if (u.username == name) return &u;
-        }
-        return nullptr;
+        auto it = index_.find(name);
+        return it == index_.end() ? nullptr : &users_[it->second];
+    }
+
+    auto UserStore::find_const(std::string_view name) const noexcept -> UserRecord const* {
+        auto it = index_.find(name);
+        return it == index_.end() ? nullptr : &users_[it->second];
     }
 
     auto UserStore::upsert_user(UserRecord user) -> std::expected<void, std::string> {
@@ -69,24 +72,39 @@ namespace control_api::ssmapi {
             cleanse_string(user.u_psk);
             return std::unexpected("ssmapi user capacity reached");
         }
+        auto idx = users_.size();
         users_.push_back(std::move(user));
+        try {
+            index_.try_emplace(users_.back().username, idx);
+        } catch (...) {
+            cleanse_string(users_.back().u_psk);
+            users_.pop_back();
+            throw;
+        }
         return {};
     }
 
     auto UserStore::remove_user(std::string_view username) -> bool {
         std::lock_guard lock(mutex_);
-        auto it = std::ranges::find(users_, username, &UserRecord::username);
-        if (it == users_.end()) return false;
-        cleanse_string(it->u_psk);
-        users_.erase(it);
+        auto it = index_.find(username);
+        if (it == index_.end()) return false;
+        auto idx = it->second;
+        auto last = users_.size() - 1;
+        cleanse_string(users_[idx].u_psk);
+        index_.erase(it);
+        if (idx != last) {
+            users_[idx] = std::move(users_[last]);
+            index_.find(users_[idx].username)->second = idx;
+        }
+        users_.pop_back();
         return true;
     }
 
     auto UserStore::get_user(std::string_view username) const -> std::optional<UserRecord> {
         std::lock_guard lock(mutex_);
-        auto it = std::ranges::find(users_, username, &UserRecord::username);
-        if (it == users_.end()) return std::nullopt;
-        return *it;
+        auto const* u = find_const(username);
+        if (!u) return std::nullopt;
+        return *u;
     }
 
     auto UserStore::list_users() const -> std::vector<UserRecord> {
@@ -117,10 +135,10 @@ namespace control_api::ssmapi {
 
     auto UserStore::within_quota(std::string_view username) const noexcept -> bool {
         std::lock_guard lock(mutex_);
-        auto it = std::ranges::find(users_, username, &UserRecord::username);
-        if (it == users_.end() || !it->enabled) return false;
-        if (it->byte_quota == 0) return true;
-        return (it->uplink_bytes + it->downlink_bytes) < it->byte_quota;
+        auto const* u = find_const(username);
+        if (!u || !u->enabled) return false;
+        if (u->byte_quota == 0) return true;
+        return (u->uplink_bytes + u->downlink_bytes) < u->byte_quota;
     }
 
     auto UserStore::render_users_json() const -> std::string {
@@ -136,9 +154,9 @@ namespace control_api::ssmapi {
 
     auto UserStore::render_user_json(std::string_view username) const -> std::optional<std::string> {
         std::lock_guard lock(mutex_);
-        auto it = std::ranges::find(users_, username, &UserRecord::username);
-        if (it == users_.end()) return std::nullopt;
-        return format_user(*it);
+        auto const* u = find_const(username);
+        if (!u) return std::nullopt;
+        return format_user(*u);
     }
 
     auto UserStore::render_stats_json() const -> std::string {

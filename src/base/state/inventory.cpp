@@ -124,7 +124,7 @@ namespace state {
                 .max_payload=dns_shard_payload,.fingerprint=view}});
             if (!data || !*data || (**data).payload.size()<dns_shard_prefix_bytes) {info.health="damaged";continue;}
             Reader reader{(**data).payload};
-            auto count=reader.number(2);
+            auto count=reader.number(4);
             if (count>dns_shard_max_rows_for((**data).payload.size())) {info.health="damaged";continue;}
             info.entries+=count;
             if (info.health=="missing") info.health="ok";

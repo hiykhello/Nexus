@@ -56,7 +56,12 @@ namespace cli {
             std::atomic<std::uint64_t> published_dns_epoch{std::numeric_limits<std::uint64_t>::max()};
             EndpointDnsMetadataSubscription dns_ctx_sub{};
             Program(config::DnsRouting const& config,dns::MessageRuleSource source)
-                :routing(config),cache(std::make_shared<dns::MessageCache>(std::chrono::seconds(config.optimistic_cache_seconds))),rules(std::move(source)) {}
+                :routing(config),
+                 cache(std::make_shared<dns::MessageCache>(
+                     std::chrono::seconds(config.optimistic_cache_seconds),
+                     config.cache_capacity.value_or(dns::MessageCache::default_capacity),
+                     std::max(dns::MessageCache::default_byte_capacity, config.unified_cache_bytes))),
+                 rules(std::move(source)) {}
             auto build_dns_ctx() const -> std::shared_ptr<dns::MessageActiveDnsContext const> {
                 auto ctx = collect_active_dns_context(routing, config_generation);
                 if (ctx.server_addresses.empty() && ctx.search_domains.empty()) return {};
@@ -253,7 +258,8 @@ namespace cli {
                     !std::ranges::equal(routing.servers,running.routing.servers,equivalent) ||
                     routing.edns!=running.routing.edns || routing.strategy!=running.routing.strategy ||
                     routing.disable_cache!=running.routing.disable_cache ||
-                    routing.optimistic_cache_seconds!=running.routing.optimistic_cache_seconds))
+                    routing.optimistic_cache_seconds!=running.routing.optimistic_cache_seconds ||
+                    routing.cache_capacity!=running.routing.cache_capacity))
                     return std::unexpected("changing upstreams of a layered DNS listener requires restart");
             } else if (program->proxy_routes) {
                 auto created=relay::Server::create();

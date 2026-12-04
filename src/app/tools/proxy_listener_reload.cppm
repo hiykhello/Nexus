@@ -201,7 +201,8 @@ export namespace cli::run_detail {
             try {
                 candidate.dns = std::make_shared<relay::SharedDnsGeneration>(
                     config->inbounds.size() + has_udp, tcp_readers + native_readers,
-                    config->dns ? config->dns->optimistic_cache_seconds : 0);
+                    config->dns ? config->dns->optimistic_cache_seconds : 0,
+                    config->dns ? config->dns->cache_capacity.value_or(0) : 0);
             } catch (std::out_of_range const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
             if (!has_udp || route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
                 (config->dns && (!config->dns->rule_files.empty() || config->dns->fakeip))) {
@@ -217,7 +218,7 @@ export namespace cli::run_detail {
                 }
             }
             auto candidate_reverse = config->dns && config->dns->reverse_mapping ?
-                (reverse_cache ? reverse_cache : make_reverse_cache()) : std::shared_ptr<dns::ReverseCache>{};
+                (reverse_cache ? reverse_cache : make_reverse_cache(config->dns->cache_capacity)) : std::shared_ptr<dns::ReverseCache>{};
             auto observe_neighbors = std::ranges::any_of(config->inbounds, uses_transparent_metadata);
             auto monitor = network;
             if (!monitor && observe_neighbors) monitor = std::make_shared<::platform::network::Monitor>(true);

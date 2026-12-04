@@ -18,12 +18,18 @@ export namespace relay {
 #endif
         dns_shared::ViewRegistry registry_;
         dns_shared::LocalViewRegistry local_registry_;
+        std::size_t cache_capacity_=0;
     public:
-        SharedDnsGeneration(std::size_t groups,std::size_t readers,std::uint32_t optimistic_seconds=0)
-            : coordinator_(256,4096),registry_(64,1024*1024,4096) {
+        SharedDnsGeneration(std::size_t groups,std::size_t readers,std::uint32_t optimistic_seconds=0,
+                            std::size_t cache_capacity=0)
+            : coordinator_(256,4096),registry_(64,1024*1024,4096),cache_capacity_(cache_capacity) {
             std::vector<std::size_t> capacities(groups,1);
+            auto memberships=cache_capacity ? std::clamp<std::size_t>(cache_capacity,groups,dns_shared::GroupSnapshot::entries_max)
+                : std::min<std::size_t>(std::max<std::size_t>(groups*1024,16384),dns_shared::GroupSnapshot::entries_max);
+            auto fixed_est=(readers+2)*(64+64+groups*sizeof(void*));
+            auto budget=std::max<std::size_t>(128ull*1024*1024,fixed_est*2);
             cache_=std::make_unique<dns_shared::GroupSnapshot>(capacities,
-                dns_shared::GroupSnapshot::SharedCapacity{groups*256},readers,std::uint64_t{optimistic_seconds}*1000,32*1024*1024,1000);
+                dns_shared::GroupSnapshot::SharedCapacity{memberships},readers,std::uint64_t{optimistic_seconds}*1000,budget,1000);
         }
         SharedDnsGeneration(SharedDnsGeneration const&)=delete;
         auto operator=(SharedDnsGeneration const&) -> SharedDnsGeneration& = delete;
@@ -31,7 +37,7 @@ export namespace relay {
         [[nodiscard]] auto coordinator() noexcept -> dns_shared::Coordinator& { return coordinator_; }
 #ifdef NEXUS_DNS_RESPONSE
         [[nodiscard]] auto ensure_response_cache() noexcept -> dns::ResponseCache* {
-            try { if (!response_cache_) response_cache_=std::make_unique<dns::ResponseCache>(256); }
+            try { if (!response_cache_) response_cache_=std::make_unique<dns::ResponseCache>(cache_capacity_ ? cache_capacity_ : 16384); }
             catch (std::bad_alloc const&) { return nullptr; }
             return response_cache_.get();
         }

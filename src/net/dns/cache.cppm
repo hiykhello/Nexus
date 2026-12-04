@@ -36,8 +36,8 @@ export namespace dns {
         auto recompute_min_evict() noexcept -> void;
     public:
         static constexpr std::size_t default_max_pending = 32768;
-        static constexpr std::size_t max_pending_limit = 1u << 20;
-        static constexpr std::size_t max_capacity = 65536;
+        static constexpr std::size_t max_pending_limit = std::numeric_limits<std::uint32_t>::max() / 2;
+        static constexpr std::size_t max_capacity = std::numeric_limits<std::uint32_t>::max() / 2;
 
         // Zero disables insertion; entries and pending queries are softly bounded.
         explicit AddressCache(std::size_t capacity, std::uint64_t stale_window_ms = 0, bool shared = false,

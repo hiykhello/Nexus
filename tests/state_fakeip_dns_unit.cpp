@@ -162,6 +162,13 @@ namespace {
         auto after=reopened.lookup(one);
         check(after && !after->payload && after->epoch>before->epoch,"clear survives restart");
         check(reopened.store(one,after->epoch,body).has_value(),"new epoch can populate");
+        Directory big_root;
+        state::DnsCache big_cache(big_root.path,2u*1024u*1024u);
+        auto big_init=big_cache.lookup(one);
+        state::Bytes big_body(1536u*1024u,std::byte{0x42});
+        check(big_init && big_cache.store(one,big_init->epoch,big_body).has_value(),"store 1.5 MiB shard > old 1 MiB cap");
+        auto big_got=big_cache.lookup(one);
+        check(big_got && big_got->payload==big_body,"restore 1.5 MiB shard");
         std::cout << "PASS NXDN03 independent views, byte budget, persisted clear and stale-writer rejection\n";
     }
 }

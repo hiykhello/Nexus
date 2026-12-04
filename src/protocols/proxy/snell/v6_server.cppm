@@ -165,12 +165,12 @@ export namespace snell::v6 {
     }
 
     // Shared across workers for one Snell v6 credential generation.
-    template<std::size_t Capacity> class ServerOwner {
+    template<std::size_t Capacity = 0> class ServerOwner {
         static constexpr std::size_t max_request_header_bytes = 3 + 255 + 1 + 255 + 2;
 
         ServerCredential credential_;
         std::shared_ptr<ReplayCache<Capacity>> replay_;
-        std::shared_ptr<ReplayCache<256>> ping_replay_;
+        std::shared_ptr<ReplayCache<0>> ping_replay_;
         std::chrono::steady_clock::duration window_;
 
         template<class Socket>
@@ -216,8 +216,8 @@ export namespace snell::v6 {
             if (check_replay && reader.salt().has_value()) {
                 if (parsed->request.command == 0) {
                     auto pub = ping_replay_->publish(*reader.salt(), std::chrono::steady_clock::now(), window_);
-                    if (pub == ReplayCache<256>::Result::replay) co_return std::unexpected(StartError::replay);
-                    if (pub != ReplayCache<256>::Result::accepted) co_return std::unexpected(StartError::capacity);
+                    if (pub == ReplayCache<0>::Result::replay) co_return std::unexpected(StartError::replay);
+                    if (pub != ReplayCache<0>::Result::accepted) co_return std::unexpected(StartError::capacity);
                 } else {
                     auto pub = replay_->publish(*reader.salt(), std::chrono::steady_clock::now(), window_);
                     if (pub == ReplayCache<Capacity>::Result::replay) co_return std::unexpected(StartError::replay);
@@ -235,7 +235,7 @@ export namespace snell::v6 {
         ServerOwner(
             ServerCredential credential, std::chrono::steady_clock::duration window,
             std::shared_ptr<ReplayCache<Capacity>> replay,
-            std::shared_ptr<ReplayCache<256>> ping_replay = std::make_shared<ReplayCache<256>>())
+            std::shared_ptr<ReplayCache<0>> ping_replay = std::make_shared<ReplayCache<0>>())
             : credential_(std::move(credential)), replay_(std::move(replay)),
               ping_replay_(std::move(ping_replay)), window_(window) {
             if (!replay_ || !ping_replay_ || window <= std::chrono::steady_clock::duration::zero())

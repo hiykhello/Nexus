@@ -24,8 +24,8 @@ namespace config {
         }
         if (node.name == "sessions-per-listener") {
             auto value = kdl::integer(node);
-            if (config.sessions_per_listener || !value || !*value || *value > 4096)
-                return error("sessions-per-listener must be an integer from 1 to 4096");
+            if (config.sessions_per_listener || !value || !*value || *value > 65536)
+                return error("sessions-per-listener must be an integer from 1 to 65536");
             config.sessions_per_listener = static_cast<std::uint32_t>(*value);
             return {};
         }

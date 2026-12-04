@@ -56,6 +56,7 @@ namespace cli {
         routing.disable_cache=cfg.disable_cache;
         routing.edns=cfg.edns;
         routing.optimistic_cache_seconds=cfg.optimistic_cache_seconds;
+        routing.cache_capacity=cfg.cache_capacity;
         switch (cfg.strategy) {
             case config::DnsStrategy::automatic: break;
             case config::DnsStrategy::prefer_ipv4: routing.strategy=relay::DnsStrategy::prefer_ipv4; break;

@@ -17,7 +17,7 @@ export namespace state {
         std::string etag, last_modified, response_target;
         Fingerprint content_blake3{}, content_sha256{};
         std::uint64_t fetched_at = 0, expires_at = 0;
-        std::uint32_t size_bytes = 0;
+        std::uint64_t size_bytes = 0;
     };
 
     struct CachedRuleset {
@@ -31,8 +31,8 @@ export namespace state {
     };
 
     struct RulesetCacheLimits {
-        std::uint64_t max_bytes = 128ull * 1024 * 1024;
-        std::size_t max_entries = 4096;
+        std::uint64_t max_bytes = 512ull * 1024 * 1024;
+        std::size_t max_entries = 65536;
     };
 
     // Each operation takes the private rulesets directory lock. The caller

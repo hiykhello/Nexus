@@ -272,6 +272,7 @@ export namespace config {
         std::size_t unified_cache_bytes=0;
         std::string cache_rule_fingerprints;
         std::uint32_t optimistic_cache_seconds=0;
+        std::optional<std::size_t> cache_capacity;
         std::vector<DnsPolicyView> views;
         [[nodiscard]] auto resolver_index(std::string_view name) const -> std::optional<std::size_t> {
             auto server=std::ranges::find(servers,name,&DnsServer::name);

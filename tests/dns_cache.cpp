@@ -84,8 +84,8 @@ namespace {
         if (!hit0 || !*hit0 || !hit1 || !*hit1) return 127;
         for (auto t:extra) if (!rcache.cancel(t)) return 128;
 
-        // 4. MessageCache 256-pending cap, rekey_query overwrite, cancel & publish.
-        d::MessageCache mcache(std::chrono::seconds(60),256);
+        // 4. MessageCache explicit max_pending=256, rekey_query overwrite, cancel & publish + uncapped defaults.
+        d::MessageCache mcache(std::chrono::seconds(60),256,d::MessageCache::default_byte_capacity,256);
         d::MessageCache::View view(0,corosio::endpoint(corosio::ipv4_address::loopback(),53),false,{});
         std::vector<d::MessageCache::Ticket> tickets;
         tickets.reserve(256);
@@ -108,6 +108,19 @@ namespace {
         if (!mcache.lookup(view,q0,now).has_value()) return 133;
         for (std::size_t i=1;i<tickets.size();++i) mcache.cancel(tickets[i]);
         if (!mcache.begin(view,overflow_q).has_value()) return 134;
+        d::AddressCache big_ac(2'000'000);
+        if (big_ac.capacity()!=2'000'000 || big_ac.size()!=0) return 135;
+        d::ResponseCache big_rc(100'000);
+        if (big_rc.capacity()!=100'000 || big_rc.max_pending()<32768) return 136;
+        d::MessageCache big_mc(std::chrono::seconds(0),100'000);
+        if (big_mc.capacity()!=100'000) return 137;
+        for (int i=0;i<512;++i) {
+            auto qw=*d::make_query(1,{"mc"+std::to_string(i)+".test",1});
+            auto pq=*d::parse_query(qw);
+            auto tk=big_mc.begin(view,pq);
+            if (!tk) return 138;
+            big_mc.cancel(*tk);
+        }
         return 0;
     }
 }

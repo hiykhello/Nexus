@@ -467,7 +467,8 @@ export namespace cli::run_detail {
             auto const& b = *requested.dns;
             if (a.reverse_mapping != b.reverse_mapping || a.optimistic_cache_seconds != b.optimistic_cache_seconds ||
                 a.unified_cache_root != b.unified_cache_root || a.unified_cache_bytes != b.unified_cache_bytes ||
-                a.cache_flush_interval_ms != b.cache_flush_interval_ms) return false;
+                a.cache_flush_interval_ms != b.cache_flush_interval_ms ||
+                a.cache_capacity != b.cache_capacity) return false;
             if (dns_messages_has_listeners && a.servers != b.servers) return false;
         }
         if (!tun_reload_detail::outbound_bootstraps_match(running, requested)) return false;

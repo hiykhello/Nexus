@@ -21,23 +21,29 @@ void operator delete[](void* p,std::size_t) noexcept { std::free(p); }
 
 int main() {
     using namespace dns;
-    for (std::size_t offset=0;offset<3;++offset) {
-        bool failed=false;
-        fail_at.store(attempts.load()+offset);
-        try { ReverseCache cannot_allocate(8,1,{1,2}); }
-        catch (std::bad_alloc const&) { failed=true; }
-        fail_at.store(std::numeric_limits<std::size_t>::max());
-        if (!failed) return 1;
-    }
+    auto a0 = attempts.load();
+    ReverseCache huge(65536, 1, {1, 2});
+    if (attempts.load() != a0 || huge.storage_bytes() != 0) return 1;
+    auto htok = huge.token();
+    Address a{{192,0,2,1},4};
+    fail.store(true);
+    if (huge.record(1,"oom.test",std::span(&a,1),10,1000,htok) != ReverseRecord::unavailable) return 1;
+    fail.store(false);
+    if (huge.lookup(1,a,1000).has_value()) return 1;
+    if (huge.record(1,"recovered.test",std::span(&a,1),10,12000,htok) != ReverseRecord::stored) return 1;
+
     ReverseCache cache(8,2,{3,4});
     auto token=cache.token();
-    Address a{{192,0,2,1},4};
     AddressAnswer answer{"example.test",{"example.test"},{a},20};
+    std::array<Address,8> warm{};
+    for (std::size_t i=0;i<warm.size();++i) warm[i]={{10,0,0,static_cast<std::uint8_t>(i+1)},4};
+    if (cache.record(1,"warm.test",warm,1,0,token) != ReverseRecord::stored) return 1;
+    if (!cache.clear()) return 1; token=cache.token();
     auto before=attempts.load();
     fail.store(true);
     bool ok=true;
     try {
-        for (unsigned i=0;i<2000;++i) {
+        for (unsigned i=1;i<=2000;++i) {
             Address current{{10,0,static_cast<std::uint8_t>(i>>8),static_cast<std::uint8_t>(i)},4};
             auto now=std::uint64_t(i)*2000;
             ok &= cache.record(1,"example.test",std::span(&current,1),1,now,token)==ReverseRecord::stored;
@@ -45,9 +51,9 @@ int main() {
         }
         ok &= cache.clear(); token=cache.token();
         ReverseTransaction transaction(cache,token,1,"example.test");
-        ok &= transaction.stage(answer,true,4'000'000);
-        ok &= transaction.finish(true,4'000'000)==ReverseCommit::published;
-        ok &= cache.lookup(1,a,4'000'000).has_value();
+        ok &= transaction.stage(answer,true,4'000'500);
+        ok &= transaction.finish(true,4'000'500)==ReverseCommit::published;
+        ok &= cache.lookup(1,a,4'000'500).has_value();
     } catch (...) { ok=false; }
     fail.store(false);
     auto after=attempts.load();

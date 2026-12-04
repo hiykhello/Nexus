@@ -8,7 +8,7 @@ import state.serde;
 namespace state {
     namespace {
         const SnapshotSpec index_file{"index.state", ".index.next",
-            {.magic={'N','X','R','S','0','1'}, .tier=Tier::cache, .max_payload=16 * 1024 * 1024}};
+            {.magic={'N','X','R','S','0','1'}, .tier=Tier::cache, .max_payload=64ull * 1024u * 1024u}};
 
         auto safe_text(std::string_view value) noexcept -> bool {
             return std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
@@ -55,7 +55,7 @@ namespace state {
 
     auto encode_rulesets(std::span<RulesetRow const> rows) -> Bytes {
         Bytes bytes;
-        append_le(bytes, rows.size(), 2);
+        append_le(bytes, rows.size(), 4);
         for (auto const& [key, meta] : rows) {
             append_text(bytes, key.canonical_url);
             append_le(bytes, std::to_underlying(key.format), 1);
@@ -68,14 +68,14 @@ namespace state {
             bytes.append_range(meta.content_sha256);
             append_le(bytes, meta.fetched_at, 8);
             append_le(bytes, meta.expires_at, 8);
-            append_le(bytes, meta.size_bytes, 4);
+            append_le(bytes, meta.size_bytes, 8);
         }
         return bytes;
     }
 
     auto decode_rulesets(std::span<std::byte const> bytes) -> std::expected<std::vector<RulesetRow>, StateError> {
         Reader source{bytes};
-        auto size = source.number(2);
+        auto size = source.number(4);
         if (size > max_rule_entries) return std::unexpected(StateError{Stage::format});
         std::vector<RulesetRow> rows;
         rows.reserve(size);
@@ -101,7 +101,7 @@ namespace state {
             RulesetKey key{read_text(source), static_cast<RuleFormat>(source.number(1)),
                 static_cast<std::uint32_t>(source.number(4)), read_hash(source)};
             RulesetMetadata meta{read_text(source), read_text(source), read_text(source), read_hash(source), read_hash(source),
-                source.number(8), source.number(8), static_cast<std::uint32_t>(source.number(4))};
+                source.number(8), source.number(8), source.number(8)};
             if (source.invalid || !valid_rule_key(key) || !valid_rule_metadata(meta))
                 return std::unexpected(StateError{Stage::format});
             rows.push_back({std::move(key), std::move(meta)});

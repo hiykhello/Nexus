@@ -154,7 +154,7 @@ namespace config {
                 result.http_clients=std::move(*clients);
             } else if (node.name == "inbound") {
                 auto name=argument(node);
-                if (!name || result.inbounds.size()>=16 || std::ranges::any_of(result.inbounds,
+                if (!name || result.inbounds.size()>=256 || std::ranges::any_of(result.inbounds,
                     [&](auto const& entry) { return entry.name==*name; })) return error("invalid or duplicate inbound name");
                 InboundConfig parsed_inbound;
                 parsed_inbound.name = *name;

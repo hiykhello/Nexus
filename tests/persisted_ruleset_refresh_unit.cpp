@@ -222,7 +222,7 @@ namespace {
 
     auto test_ruleset_cache_scale_over_64(TempDir const& tmp) -> void {
         state::RulesetCacheLimits def{};
-        check(def.max_entries == 4096, "default RulesetCacheLimits::max_entries lifted to 4096");
+        check(def.max_entries == 65536, "default RulesetCacheLimits::max_entries lifted to 65536");
         auto dir = tmp.path / "scale-cache";
         check(state::ensure_private_directory(dir).has_value(), "create private scale cache dir");
         state::RulesetCache cache(dir);

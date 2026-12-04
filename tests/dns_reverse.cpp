@@ -55,7 +55,16 @@ int main() {
         if (round%7==0) { check(pooled.clear(),"clear pool"); pooled_token=pooled.token(); }
     }
     ReverseCache maximum(ReverseCache::max_capacity,14,{10,11});
-    check(maximum.storage_bytes()<2'000'000,"maximum reverse storage budget");
+    check(maximum.storage_bytes()==0,"lazy reverse cache starts with zero storage bytes");
+    ReverseCache scale_rev(8192,16,{14,15}); auto scale_tok=scale_rev.token();
+    for (unsigned i=0;i<5000;++i) {
+        Address cur{{10,1,static_cast<std::uint8_t>(i>>8),static_cast<std::uint8_t>(i)},4};
+        if (scale_rev.record(1,"scale.example",std::span(&cur,1),60,1000,scale_tok)!=ReverseRecord::stored) {
+            check(false,"scale reverse record >4096"); break;
+        }
+    }
+    check(scale_rev.lookup(1,Address{{10,1,static_cast<std::uint8_t>(4999>>8),static_cast<std::uint8_t>(4999)},4},1000).has_value(),
+          "scale reverse lookup >4096");
     ReverseCache reused(1,15,{12,13}); auto reused_token=reused.token();
     check(reused.record(1,"longer-name.example",std::span(&a,1),1,0,reused_token)==ReverseRecord::stored &&
           reused.record(1,"x.test",std::span(&b,1),1,1000,reused_token)==ReverseRecord::stored,"reuse expired name slot");

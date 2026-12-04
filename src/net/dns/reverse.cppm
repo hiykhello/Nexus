@@ -13,29 +13,30 @@ export namespace dns {
 
     // Optional passive index, owned by one DNS generation. Validated positive
     // answers only: callers establish authenticity, view and remaining TTL.
-    // All storage is reserved at construction; lookup and publication allocate
-    // nothing. A lost observation suspends all lookups until it expires.
+    // Storage grows lazily from zero upfront allocation on first insertion. A
+    // lost observation suspends lookups until it expires.
     class ReverseCache {
         friend class ReverseTransaction;
-        enum class State : std::uint8_t { empty, occupied, deleted };
+        enum class State : std::uint8_t { empty, occupied };
         struct Key { std::uint64_t view; std::array<std::uint8_t,16> bytes; std::uint8_t size; };
-        static constexpr std::uint16_t no_name=std::numeric_limits<std::uint16_t>::max();
-        struct Slot { Key key{}; std::uint64_t expires=0; std::uint16_t name=no_name; State state=State::empty; };
-        struct NameEntry { ReverseName name{}; std::uint16_t next=no_name; };
-        struct EchSlot { std::uint64_t view=0, hash=0, expires=0; std::uint16_t entry=no_name; State state=State::empty; };
+        static constexpr std::uint32_t no_name=std::numeric_limits<std::uint32_t>::max();
+        struct Slot { Key key{}; std::uint64_t expires=0; std::uint32_t name=no_name; State state=State::empty; };
+        struct NameEntry { ReverseName name{}; std::uint32_t next=no_name; };
+        struct EchSlot { std::uint64_t view=0, hash=0, expires=0; std::uint32_t entry=no_name; State state=State::empty; };
         struct EchEntry {
             std::array<std::uint8_t,253> key{};
             std::uint8_t key_size=0, key_kind=0;
             ReverseName public_name{};
-            std::uint16_t next=no_name;
+            std::uint32_t next=no_name;
         };
         mutable std::mutex mutex_;
-        std::vector<Slot> slots_, scratch_;
+        std::vector<Slot> slots_;
         std::vector<NameEntry> names_;
-        std::vector<EchSlot> ech_slots_, ech_scratch_;
+        std::vector<EchSlot> ech_slots_;
         std::vector<EchEntry> ech_entries_;
-        std::uint16_t free_name_=no_name, free_ech_=no_name;
-        std::size_t capacity_, ech_capacity_=0, count_=0, deleted_=0, ech_count_=0, ech_deleted_=0, storage_bytes_=0;
+        std::uint32_t free_name_=no_name, free_ech_=no_name;
+        std::size_t capacity_, ech_capacity_=0, count_=0, ech_count_=0;
+        std::atomic<std::size_t> storage_bytes_{0};
         std::uint64_t generation_, epoch_=1, watermark_=0, suspended_until_=0;
         // Conservative lower bound on every occupied expiry. It may lag after
         // removals, but must never exceed any live expiry.
@@ -71,50 +72,7 @@ export namespace dns {
             } else return {};
             return address;
         }
-        auto hash(Key const& key) const noexcept -> std::size_t {
-            // SipHash-2-4 over view, canonical address and its family. The
-            // generation owner supplies an unpredictable per-instance key.
-            auto v0=hash_key_[0]^0x736f6d6570736575ULL, v1=hash_key_[1]^0x646f72616e646f6dULL;
-            auto v2=hash_key_[0]^0x6c7967656e657261ULL, v3=hash_key_[1]^0x7465646279746573ULL;
-            auto round=[&] {
-                v0+=v1; v1=std::rotl(v1,13); v1^=v0; v0=std::rotl(v0,32);
-                v2+=v3; v3=std::rotl(v3,16); v3^=v2;
-                v0+=v3; v3=std::rotl(v3,21); v3^=v0;
-                v2+=v1; v1=std::rotl(v1,17); v1^=v2; v2=std::rotl(v2,32);
-            };
-            auto block=[&](std::uint64_t word) { v3^=word; round(); round(); v0^=word; };
-            block(key.view);
-            for (std::size_t offset=0;offset<16;offset+=8) {
-                std::uint64_t word=0;
-                for (unsigned i=0;i<8;++i) word|=std::uint64_t(key.bytes[offset+i])<<(8*i);
-                block(word);
-            }
-            block((std::uint64_t{25}<<56)|key.size);
-            v2^=0xff; round(); round(); round(); round();
-            return static_cast<std::size_t>(v0^v1^v2^v3);
-        }
-        static auto same(Key const& a,Key const& b) noexcept -> bool {
-            return a.view==b.view && a.size==b.size && a.bytes==b.bytes;
-        }
-        auto release_name(std::uint16_t index) noexcept -> void {
-            if (index==no_name) return;
-            names_[index].next=free_name_; free_name_=index;
-        }
-        auto reset_names() noexcept -> void {
-            for (std::size_t i=0;i<names_.size();++i)
-                names_[i].next=i+1<names_.size() ? static_cast<std::uint16_t>(i+1) : no_name;
-            free_name_=names_.empty() ? no_name : 0;
-        }
-        auto release_ech(std::uint16_t index) noexcept -> void {
-            if (index==no_name) return;
-            ech_entries_[index].next=free_ech_; free_ech_=index;
-        }
-        auto reset_ech() noexcept -> void {
-            for (std::size_t i=0;i<ech_entries_.size();++i)
-                ech_entries_[i].next=i+1<ech_entries_.size() ? static_cast<std::uint16_t>(i+1) : no_name;
-            free_ech_=ech_entries_.empty() ? no_name : 0;
-        }
-        auto ech_hash(std::uint64_t view,std::uint8_t kind,std::span<std::uint8_t const> bytes) const noexcept -> std::uint64_t {
+        auto siphash(std::uint64_t view,std::span<std::uint8_t const> bytes,std::uint8_t tag) const noexcept -> std::uint64_t {
             auto v0=hash_key_[0]^0x736f6d6570736575ULL, v1=hash_key_[1]^0x646f72616e646f6dULL;
             auto v2=hash_key_[0]^0x6c7967656e657261ULL, v3=hash_key_[1]^0x7465646279746573ULL;
             auto round=[&] {
@@ -131,56 +89,109 @@ export namespace dns {
                 for (unsigned i=0;i<8;++i) w|=std::uint64_t(bytes[off+i])<<(8*i);
                 block(w);
             }
-            std::uint64_t tail=(std::uint64_t(bytes.size()+1)<<56)|kind;
+            std::uint64_t tail=(std::uint64_t(bytes.size()+1)<<56)|tag;
             for (std::size_t i=0;off+i<bytes.size();++i) tail|=std::uint64_t(bytes[off+i])<<(8*(i+1));
             block(tail);
             v2^=0xff; round(); round(); round(); round();
             return v0^v1^v2^v3;
         }
+        auto hash(Key const& key) const noexcept -> std::size_t {
+            return static_cast<std::size_t>(siphash(key.view,std::span<std::uint8_t const>(key.bytes.data(),16),key.size));
+        }
+        static auto same(Key const& a,Key const& b) noexcept -> bool {
+            return a.view==b.view && a.size==b.size && a.bytes==b.bytes;
+        }
+        auto update_storage_bytes() noexcept -> void {
+            storage_bytes_.store(slots_.capacity()*sizeof(Slot)+names_.capacity()*sizeof(NameEntry)+
+                ech_slots_.capacity()*sizeof(EchSlot)+ech_entries_.capacity()*sizeof(EchEntry),std::memory_order_relaxed);
+        }
+        template<class Pool> static auto pool_release(Pool& pool,std::uint32_t& head,std::uint32_t index) noexcept -> void {
+            if (index!=no_name) { pool[index].next=head; head=index; }
+        }
+        template<class Pool> static auto pool_reset(Pool& pool,std::uint32_t& head) noexcept -> void {
+            for (std::size_t i=0;i<pool.size();++i) pool[i].next=i+1<pool.size() ? static_cast<std::uint32_t>(i+1) : no_name;
+            head=pool.empty() ? no_name : 0;
+        }
+        auto release_name(std::uint32_t i) noexcept -> void { pool_release(names_,free_name_,i); }
+        auto release_ech(std::uint32_t i) noexcept -> void { pool_release(ech_entries_,free_ech_,i); }
+        template<class SlotT,class HashFn,class ReleaseFn>
+        static auto open_erase_at(std::vector<SlotT>& table,std::size_t& count,std::size_t hole,HashFn&& hfn,ReleaseFn&& rel) noexcept -> void {
+            rel(table[hole]); --count;
+            auto const mask=table.size()-1;
+            std::size_t cur=hole, scan=(hole+1)&mask;
+            while (table[scan].state==State::occupied) {
+                auto ideal=hfn(table[scan])&mask;
+                if (((scan-ideal)&mask)>=((scan-cur)&mask)) { table[cur]=table[scan]; cur=scan; }
+                scan=(scan+1)&mask;
+            }
+            table[cur]=SlotT{};
+        }
+        template<class SlotT,class EntryT,class HashFn,class ReleaseFn>
+        auto open_ensure(std::vector<SlotT>& table,std::vector<EntryT>& pool,std::uint32_t free_head,std::size_t cap,
+                         std::size_t& count,std::size_t needed,HashFn&& hfn,ReleaseFn&& rel) noexcept -> bool {
+            try {
+                if (table.empty() || needed*2>table.size()) {
+                    auto next_sz=table.empty() ? std::bit_ceil(std::min<std::size_t>(std::max<std::size_t>(cap*2,4),64)) : table.size()*2;
+                    std::vector<SlotT> next(next_sz); auto const mask=next_sz-1;
+                    for (auto const& s:table) {
+                        if (s.state!=State::occupied) continue;
+                        if (s.expires<=watermark_) { rel(s); --count; continue; }
+                        auto pos=hfn(s)&mask;
+                        while (next[pos].state==State::occupied) pos=(pos+1)&mask;
+                        next[pos]=s;
+                    }
+                    table.swap(next);
+                }
+                if (free_head==no_name) pool.reserve(pool.size()+1);
+            } catch (std::bad_alloc const&) { update_storage_bytes(); return false; }
+            update_storage_bytes();
+            return true;
+        }
+        template<class SlotT,class MatchFn,class EraseFn>
+        auto open_find(std::vector<SlotT>& table,std::size_t h,MatchFn&& match,EraseFn&& erase_fn) noexcept
+            -> std::pair<std::optional<std::size_t>,std::optional<std::size_t>> {
+            if (table.empty()) return {{},{}};
+            auto const mask=table.size()-1; std::size_t pos=h&mask;
+            for (std::size_t i=0;i<table.size();++i) {
+                while (table[pos].state==State::occupied && table[pos].expires<=watermark_) erase_fn(pos);
+                if (table[pos].state==State::empty) return {{},pos};
+                if (match(table[pos])) return {pos,{}};
+                pos=(pos+1)&mask;
+            }
+            return {{},{}};
+        }
+        auto ech_hash(std::uint64_t view,std::uint8_t kind,std::span<std::uint8_t const> bytes) const noexcept -> std::uint64_t {
+            return siphash(view,bytes,kind);
+        }
         auto ech_matches(EchSlot const& slot,std::uint64_t view,std::uint64_t h,std::uint8_t kind,
                          std::span<std::uint8_t const> bytes) const noexcept -> bool {
             if (slot.view!=view || slot.hash!=h || slot.entry==no_name) return false;
             auto const& e=ech_entries_[slot.entry];
-            return e.key_kind==kind && e.key_size==bytes.size() &&
-                   std::equal(bytes.begin(),bytes.end(),e.key.begin());
+            return e.key_kind==kind && e.key_size==bytes.size() && std::equal(bytes.begin(),bytes.end(),e.key.begin());
         }
-        auto ech_erase(EchSlot& slot) noexcept -> void {
-            release_ech(slot.entry); slot.entry=no_name;
-            slot.state=State::deleted; --ech_count_; ++ech_deleted_;
+        auto ech_erase_at(std::size_t hole) noexcept -> void {
+            open_erase_at(ech_slots_,ech_count_,hole,[](EchSlot const& s) noexcept { return static_cast<std::size_t>(s.hash); },
+                [this](EchSlot const& s) noexcept { release_ech(s.entry); });
         }
-        auto ech_compact() noexcept -> void {
-            std::fill(ech_scratch_.begin(),ech_scratch_.end(),EchSlot{});
-            for (auto const& slot:ech_slots_) {
-                if (slot.state!=State::occupied) continue;
-                if (slot.expires<=watermark_) { release_ech(slot.entry); --ech_count_; continue; }
-                auto idx=static_cast<std::size_t>(slot.hash%ech_scratch_.size());
-                while (ech_scratch_[idx].state==State::occupied) idx=(idx+1)%ech_scratch_.size();
-                ech_scratch_[idx]=slot;
-            }
-            ech_slots_.swap(ech_scratch_); ech_deleted_=0;
+        auto ensure_ech_capacity(std::size_t needed) noexcept -> bool {
+            return open_ensure(ech_slots_,ech_entries_,free_ech_,ech_capacity_,ech_count_,needed,
+                [](EchSlot const& s) noexcept { return static_cast<std::size_t>(s.hash); },
+                [this](EchSlot const& s) noexcept { release_ech(s.entry); });
         }
-        auto ech_find(std::uint64_t view,std::uint64_t h,std::uint8_t kind,std::span<std::uint8_t const> bytes) noexcept
-            -> std::pair<std::optional<std::size_t>,std::optional<std::size_t>> {
-            auto start=static_cast<std::size_t>(h%ech_slots_.size());
-            std::optional<std::size_t> free;
-            for (std::size_t i=0;i<ech_slots_.size();++i) {
-                auto idx=(start+i)%ech_slots_.size(); auto& slot=ech_slots_[idx];
-                if (slot.state==State::occupied && slot.expires<=watermark_) ech_erase(slot);
-                if (slot.state==State::empty) return {{},free ? free : std::optional<std::size_t>(idx)};
-                if (slot.state==State::deleted) { if (!free) free=idx; continue; }
-                if (ech_matches(slot,view,h,kind,bytes)) return {idx,free};
-            }
-            return {{},free};
+        auto ech_find(std::uint64_t view,std::uint64_t h,std::uint8_t kind,std::span<std::uint8_t const> bytes) noexcept {
+            return open_find(ech_slots_,static_cast<std::size_t>(h),
+                [&](EchSlot const& s) noexcept { return ech_matches(s,view,h,kind,bytes); },
+                [this](std::size_t pos) noexcept { ech_erase_at(pos); });
         }
         auto ech_evict_one() noexcept -> void {
             std::size_t oldest=ech_slots_.size(); std::uint64_t min_exp=std::numeric_limits<std::uint64_t>::max();
             for (std::size_t i=0;i<ech_slots_.size();++i) {
-                auto& s=ech_slots_[i];
+                auto const& s=ech_slots_[i];
                 if (s.state!=State::occupied) continue;
-                if (s.expires<=watermark_) { ech_erase(s); return; }
+                if (s.expires<=watermark_) { ech_erase_at(i); return; }
                 if (s.expires<min_exp) { min_exp=s.expires; oldest=i; }
             }
-            if (oldest<ech_slots_.size()) ech_erase(ech_slots_[oldest]);
+            if (oldest<ech_slots_.size()) ech_erase_at(oldest);
         }
         auto record_ech_key(std::uint64_t view,std::uint8_t kind,std::span<std::uint8_t const> key_bytes,
                             std::string_view public_name,std::uint32_t ttl,std::uint64_t now,ReverseToken token) noexcept -> ReverseRecord {
@@ -192,19 +203,24 @@ export namespace dns {
             auto duration=std::uint64_t(ttl)*1000;
             auto expires=now>std::numeric_limits<std::uint64_t>::max()-duration ? std::numeric_limits<std::uint64_t>::max() : now+duration;
             if (!ttl || expires<=watermark_) return ReverseRecord::ignored;
-            if (ech_deleted_>ech_capacity_/2) ech_compact();
             auto h=ech_hash(view,kind,key_bytes);
             auto [found,free]=ech_find(view,h,kind,key_bytes);
             if (!found) {
-                if (ech_count_>=ech_capacity_ || !free) {
+                if (ech_count_>=ech_capacity_ || (!ech_slots_.empty() && !free)) {
                     ech_evict_one();
-                    if (ech_deleted_>ech_capacity_/2) ech_compact();
                     std::tie(found,free)=ech_find(view,h,kind,key_bytes);
                 }
-                if (!free || free_ech_==no_name) return ReverseRecord::unavailable;
+                if (ech_count_>=ech_capacity_) return ReverseRecord::unavailable;
+                if (ech_slots_.empty() || (ech_count_+1)*2>ech_slots_.size() || free_ech_==no_name) {
+                    auto const prev_sz=ech_slots_.size();
+                    if (!ensure_ech_capacity(ech_count_+1)) return ReverseRecord::unavailable;
+                    if (ech_slots_.size()!=prev_sz) std::tie(found,free)=ech_find(view,h,kind,key_bytes);
+                }
+                if (!free) return ReverseRecord::unavailable;
+                std::uint32_t idx=free_ech_;
+                if (idx!=no_name) { free_ech_=ech_entries_[idx].next; }
+                else { idx=static_cast<std::uint32_t>(ech_entries_.size()); ech_entries_.emplace_back(); update_storage_bytes(); }
                 auto& slot=ech_slots_[*free];
-                if (slot.state==State::deleted) --ech_deleted_;
-                auto idx=free_ech_; free_ech_=ech_entries_[idx].next;
                 auto& e=ech_entries_[idx];
                 e=EchEntry{}; e.key_kind=kind; e.key_size=static_cast<std::uint8_t>(key_bytes.size());
                 std::copy(key_bytes.begin(),key_bytes.end(),e.key.begin());
@@ -226,88 +242,57 @@ export namespace dns {
             std::lock_guard lock(mutex_);
             advance(now);
             if (disabled_ || !ech_capacity_) return {};
-            if (ech_deleted_>ech_capacity_/2) ech_compact();
             auto h=ech_hash(view,kind,key_bytes);
             auto [found,free]=ech_find(view,h,kind,key_bytes); (void)free;
             if (!found) return {};
             return ech_entries_[ech_slots_[*found].entry].public_name;
         }
-        auto erase(Slot& slot) noexcept -> void {
-            release_name(slot.name); slot.name=no_name;
-            slot.state=State::deleted; --count_; ++deleted_;
+        auto erase_at(std::size_t hole) noexcept -> void {
+            open_erase_at(slots_,count_,hole,[this](Slot const& s) noexcept { return hash(s.key); },
+                [this](Slot const& s) noexcept { release_name(s.name); });
+        }
+        auto ensure_slot_capacity(std::size_t needed) noexcept -> bool {
+            return open_ensure(slots_,names_,free_name_,capacity_,count_,needed,
+                [this](Slot const& s) noexcept { return hash(s.key); },
+                [this](Slot const& s) noexcept { release_name(s.name); });
         }
         auto advance(std::uint64_t now) noexcept -> void { watermark_=std::max(watermark_,now); }
-        // Returns a matching slot and an insertion position; expired entries
-        // become tombstones so later keys in a probe chain remain visible.
-        auto find(Key const& key) noexcept -> std::pair<std::optional<std::size_t>,std::optional<std::size_t>> {
-            auto start=hash(key)%slots_.size();
-            std::optional<std::size_t> free;
-            for (std::size_t i=0;i<slots_.size();++i) {
-                auto index=(start+i)%slots_.size(); auto& slot=slots_[index];
-                if (slot.state==State::occupied && slot.expires<=watermark_) erase(slot);
-                if (slot.state==State::empty) return {{},free ? free : std::optional<std::size_t>(index)};
-                if (slot.state==State::deleted) { if (!free) free=index; continue; }
-                if (same(slot.key,key)) return {index,free};
-            }
-            return {{},free};
+        auto find(Key const& key) noexcept {
+            return open_find(slots_,hash(key),[&](Slot const& s) noexcept { return same(s.key,key); },
+                [this](std::size_t pos) noexcept { erase_at(pos); });
         }
         auto sweep() noexcept -> void {
             earliest_expiry_=std::numeric_limits<std::uint64_t>::max();
-            for (auto& slot:slots_) {
-                if (slot.state!=State::occupied) continue;
-                if (slot.expires<=watermark_) erase(slot);
-                else earliest_expiry_=std::min(earliest_expiry_,slot.expires);
+            for (std::size_t i=0;i<slots_.size();) {
+                if (slots_[i].state!=State::occupied) { ++i; continue; }
+                if (slots_[i].expires<=watermark_) { erase_at(i); continue; }
+                earliest_expiry_=std::min(earliest_expiry_,slots_[i].expires);
+                ++i;
             }
         }
-        // Rebuild into reserved storage, so churn cannot leave an unbounded
-        // chain of tombstones or allocate during publication and lookup.
-        auto compact() noexcept -> void {
-            std::fill(scratch_.begin(),scratch_.end(),Slot{});
-            earliest_expiry_=std::numeric_limits<std::uint64_t>::max();
-            for (auto const& slot:slots_) {
-                if (slot.state!=State::occupied) continue;
-                if (slot.expires<=watermark_) { release_name(slot.name); --count_; continue; }
-                earliest_expiry_=std::min(earliest_expiry_,slot.expires);
-                auto index=hash(slot.key)%scratch_.size();
-                while (scratch_[index].state==State::occupied) index=(index+1)%scratch_.size();
-                scratch_[index]=slot;
-            }
-            slots_.swap(scratch_); deleted_=0;
-        }
-        auto compact_if_needed() noexcept -> void { if (deleted_>capacity_/2) compact(); }
     public:
-        static constexpr std::size_t max_capacity=4096;
+        static constexpr std::size_t default_capacity=65536;
+        static constexpr std::size_t max_capacity=std::numeric_limits<std::uint32_t>::max()/2;
         static_assert(max_capacity<no_name);
         explicit ReverseCache(std::size_t capacity,std::uint64_t generation,std::array<std::uint64_t,2> hash_key)
-            : capacity_(capacity),generation_(generation),hash_key_(hash_key) {
+            : capacity_(capacity),ech_capacity_(capacity),generation_(generation),hash_key_(hash_key) {
             if (!capacity || capacity>max_capacity || !generation) throw std::invalid_argument("invalid reverse cache capacity or generation");
-            slots_.resize(capacity*2+1);
-            scratch_.resize(capacity*2+1);
-            names_.resize(capacity);
-            reset_names();
-            ech_capacity_=std::min<std::size_t>(capacity,256);
-            ech_slots_.resize(ech_capacity_*2+1);
-            ech_scratch_.resize(ech_capacity_*2+1);
-            ech_entries_.resize(ech_capacity_);
-            reset_ech();
-            storage_bytes_=(slots_.capacity()+scratch_.capacity())*sizeof(Slot)+names_.capacity()*sizeof(NameEntry)+
-                (ech_slots_.capacity()+ech_scratch_.capacity())*sizeof(EchSlot)+ech_entries_.capacity()*sizeof(EchEntry);
         }
         ReverseCache(ReverseCache const&)=delete;
         auto operator=(ReverseCache const&) -> ReverseCache& = delete;
         [[nodiscard]] auto storage_bytes() const noexcept -> std::size_t {
-            return storage_bytes_;
+            return storage_bytes_.load(std::memory_order_relaxed);
         }
         [[nodiscard]] auto token() const -> ReverseToken { std::lock_guard lock(mutex_); return {generation_,epoch_}; }
         // A clear invalidates outstanding tokens; overflow disables the cache.
         auto clear() -> bool {
             std::lock_guard lock(mutex_);
             if (epoch_==std::numeric_limits<std::uint64_t>::max()) { disabled_=true; return false; }
-            ++epoch_; count_=0; deleted_=0; ech_count_=0; ech_deleted_=0; suspended_until_=0;
+            ++epoch_; count_=0; ech_count_=0; suspended_until_=0;
             earliest_expiry_=std::numeric_limits<std::uint64_t>::max();
-            for (auto& slot:slots_) slot=Slot{};
-            for (auto& slot:ech_slots_) slot=EchSlot{};
-            reset_names(); reset_ech();
+            std::fill(slots_.begin(),slots_.end(),Slot{});
+            std::fill(ech_slots_.begin(),ech_slots_.end(),EchSlot{});
+            pool_reset(names_,free_name_); pool_reset(ech_entries_,free_ech_);
             return true;
         }
         [[nodiscard]] auto record(std::uint64_t view,std::string_view name,std::span<Address const> addresses,
@@ -321,24 +306,26 @@ export namespace dns {
             auto duration=std::uint64_t(ttl)*1000;
             auto expires=now>std::numeric_limits<std::uint64_t>::max()-duration ? std::numeric_limits<std::uint64_t>::max() : now+duration;
             if (!ttl || expires<=watermark_) return ReverseRecord::ignored;
-            compact_if_needed();
             bool lost=false, swept=false;
             for (auto address:addresses) {
                 auto normalized=*canonical(address);
                 Key key{view,normalized.bytes,normalized.size};
                 auto [found,free]=find(key);
                 if (!found && count_>=capacity_ && !swept && watermark_>=earliest_expiry_) {
-                    sweep(); compact_if_needed(); swept=true; std::tie(found,free)=find(key);
+                    sweep(); swept=true; std::tie(found,free)=find(key);
                 }
                 if (!found) {
-                    if (count_>=capacity_ || !free) { suspended_until_=std::max(suspended_until_,expires); lost=true; continue; }
-                    auto& slot=slots_[*free];
-                    if (slot.state==State::deleted) --deleted_;
-                    // At most one name per occupied slot; ambiguous entries
-                    // release their name but remain occupied until expiry.
-                    auto name_index=free_name_;
-                    free_name_=names_[name_index].next;
-                    slot=Slot{key,expires,name_index,State::occupied}; ++count_;
+                    if (count_>=capacity_) { suspended_until_=std::max(suspended_until_,expires); lost=true; continue; }
+                    if (slots_.empty() || (count_+1)*2>slots_.size() || free_name_==no_name) {
+                        auto const prev_sz=slots_.size();
+                        if (!ensure_slot_capacity(count_+1)) { suspended_until_=std::max(suspended_until_,expires); lost=true; continue; }
+                        if (slots_.size()!=prev_sz) std::tie(found,free)=find(key);
+                    }
+                    if (!free) { suspended_until_=std::max(suspended_until_,expires); lost=true; continue; }
+                    std::uint32_t name_index=free_name_;
+                    if (name_index!=no_name) { free_name_=names_[name_index].next; }
+                    else { name_index=static_cast<std::uint32_t>(names_.size()); names_.emplace_back(); update_storage_bytes(); }
+                    slots_[*free]=Slot{key,expires,name_index,State::occupied}; ++count_;
                     earliest_expiry_=std::min(earliest_expiry_,expires);
                     auto& stored=names_[name_index].name;
                     stored=ReverseName{};
@@ -367,7 +354,6 @@ export namespace dns {
             std::lock_guard lock(mutex_);
             advance(now);
             if (disabled_ || suspended_until_>watermark_) return {};
-            compact_if_needed();
             Key key{view,normalized->bytes,normalized->size};
             auto [found,free]=find(key); (void)free;
             if (!found || slots_[*found].name==no_name) return {};

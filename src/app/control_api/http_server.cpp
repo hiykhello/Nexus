@@ -18,9 +18,9 @@ import rulefile;
 namespace control_api {
     using namespace http_detail;
     namespace {
-        constexpr std::size_t kMaxPeers = 16;
-        constexpr std::size_t kMaxRequestBytes = 8192;
-        constexpr std::size_t kMaxWriteBytes = kMaxDashboardFileBytes + 8192;
+        constexpr std::size_t kMaxPeers = 128;
+        constexpr std::size_t kMaxRequestBytes = 64 * 1024;
+        constexpr std::size_t kMaxWriteBytes = std::max<std::size_t>(kMaxDashboardFileBytes + 8192, 32u * 1024u * 1024u);
         constexpr auto kPeerTimeout = std::chrono::seconds(2);
     }
 
@@ -385,14 +385,14 @@ namespace control_api {
                 auto status = recv_nonblocking(it->fd, buf, n);
                 if (status == SocketIoStatus::ok) {
                     if (it->in.size() + n > kMaxRequestBytes) {
-                        it->out = json_error(413, "Payload Too Large", "request-too-large", "request exceeds 8 KiB");
+                        it->out = json_error(413, "Payload Too Large", "request-too-large", "request exceeds 64 KiB");
                         it->writing = true;
                     } else {
                         it->in.append(buf, n);
                         if (auto hdr_end = it->in.find("\r\n\r\n"); hdr_end != std::string::npos) {
                             auto content_len = parse_content_length(std::string_view(it->in).substr(0, hdr_end));
                             if (!content_len) { it->out = json_error(400, "Bad Request", "invalid-content-length", "malformed Content-Length"); it->writing = true; }
-                            else if (*content_len > 4096) { it->out = json_error(413, "Payload Too Large", "body-too-large", "body exceeds 4 KiB"); it->writing = true; }
+                            else if (*content_len > 64 * 1024) { it->out = json_error(413, "Payload Too Large", "body-too-large", "body exceeds 64 KiB"); it->writing = true; }
                             else if (it->in.size() >= hdr_end + 4 + *content_len) {
                                 auto raw_req = std::string_view(it->in).substr(0, hdr_end + 4 + *content_len);
                                 auto req = parse_http_request_head(raw_req, hdr_end);

@@ -22,7 +22,7 @@ export namespace cli {
         std::uint64_t view_ = 0;
         mutable std::mutex save_mutex_;
         mutable std::optional<std::pair<std::uint64_t, ::state::Fingerprint>> last_saved_;
-        static constexpr std::size_t prefix_bytes = 10, row_bytes = 31;
+        static constexpr std::size_t prefix_bytes = 12, row_bytes = 31;
 
         static auto wall_seconds() noexcept -> std::uint64_t {
             return std::chrono::duration_cast<std::chrono::seconds>(
@@ -32,7 +32,7 @@ export namespace cli {
         auto decode(std::span<std::byte const> bytes, dns::MessageCache& cache) const
             -> std::expected<void, std::string> {
             ::state::Reader input{bytes};
-            auto rows = input.number(2), saved = input.number(8), now = wall_seconds();
+            auto rows = input.number(4), saved = input.number(8), now = wall_seconds();
             if (input.invalid || bytes.size() < prefix_bytes || rows > ::state::dns_shard_max_rows_for(bytes.size()) || saved > now)
                 return std::unexpected("invalid DNS cache shard");
             auto elapsed = static_cast<std::uint32_t>(std::min<std::uint64_t>(now - saved, 600) + 1);
@@ -75,7 +75,9 @@ export namespace cli {
     public:
         UnifiedDnsCache(config::DnsRouting const& routing, std::span<dns::MessageUpstream const> upstreams)
             : disk_(routing.unified_cache_root, routing.unified_cache_bytes),
-              limit_(std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)) {
+              limit_(routing.unified_cache_bytes > ::state::header_bytes
+                  ? std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)
+                  : 0) {
             std::string identity("NXDN03-S1");
             append_be32(identity, routing.message_cache_policy.size());
             identity += routing.message_cache_policy;
@@ -162,15 +164,16 @@ export namespace cli {
                 std::lock_guard lock(save_mutex_);
                 captured_epoch = epoch_;
             }
-            if (!captured_epoch || view != view_) return {};
+            if (!captured_epoch || view != view_ || limit_ <= prefix_bytes) return {};
             auto rows = cache.checkpoint(std::chrono::steady_clock::now(), limit_ - prefix_bytes, row_bytes,
                 [&](dns::MessageCache::View const& key) {
                     return key.policy_view == view && !key.local && key.upstream < persistent_.size() &&
                         persistent_[key.upstream];
                 });
-            if (rows.size() > 65535u) rows.erase(rows.begin() + 65535, rows.end());
+            constexpr auto max_rows = std::size_t{std::numeric_limits<std::uint32_t>::max()};
+            if (rows.size() > max_rows) rows.erase(rows.begin() + max_rows, rows.end());
             ::state::Bytes body;
-            ::state::append_le(body, rows.size(), 2);
+            ::state::append_le(body, rows.size(), 4);
             ::state::append_le(body, wall_seconds(), 8);
             for (auto const& [key, query, answer, ttl] : rows) {
                 ::state::append_le(body, key.upstream, 2);

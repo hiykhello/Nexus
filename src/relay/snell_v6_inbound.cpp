@@ -20,14 +20,14 @@ import :snell_common;
 
 namespace relay::snell_detail {
     auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
-        -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>, std::string>;
+        -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>, std::string>;
 
     namespace {
         struct V6Profile {
-            snell::v6::ServerOwner<4096> owner;
+            snell::v6::ServerOwner<0> owner;
             V6Profile(snell::v6::ServerCredential cred, std::uint32_t window,
-                      std::shared_ptr<snell::ReplayCache<4096>> replay,
-                      std::shared_ptr<snell::ReplayCache<256>> ping_replay)
+                      std::shared_ptr<snell::ReplayCache<0>> replay,
+                      std::shared_ptr<snell::ReplayCache<0>> ping_replay)
                 : owner(std::move(cred), std::chrono::seconds(window), std::move(replay), std::move(ping_replay)) {}
         };
 

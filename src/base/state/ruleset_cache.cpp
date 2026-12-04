@@ -117,7 +117,7 @@ namespace state {
             return std::unexpected(StateError{Stage::validate});
         if (body.size() > max_rule_blob || body.size() > self.limits_.max_bytes)
             return std::unexpected(StateError{Stage::capacity});
-        metadata.size_bytes = static_cast<std::uint32_t>(body.size());
+        metadata.size_bytes = static_cast<std::uint64_t>(body.size());
         if (!valid_rule_metadata(metadata)) return std::unexpected(StateError{Stage::validate});
         metadata.content_blake3 = rule_blake3(body);
         auto sha = rule_sha256(body);

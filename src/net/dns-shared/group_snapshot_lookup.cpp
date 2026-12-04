@@ -34,15 +34,14 @@ namespace dns_shared {
         if (count) std::copy_n(other.pages.begin(), count, pages.begin());
     }
 
-    GroupSnapshot::RootPool::~RootPool() {
-        for (std::size_t i = 0; i < used; ++i) std::destroy_at(storage + i);
-        allocator.deallocate(storage, capacity);
-    }
-
     auto GroupSnapshot::RootPool::create() noexcept -> Root* {
         static_assert(std::is_nothrow_default_constructible_v<Root>);
         if (used == capacity) std::terminate();
-        return std::construct_at(storage + used++);
+        auto idx = used++;
+        auto* root = &storage[idx];
+        root->groups = group_slots.get() + idx * group_count;
+        std::fill_n(root->groups, group_count, nullptr);
+        return root;
     }
 
     GroupSnapshot::Reader::Reader(GroupSnapshot& owner, std::size_t index)
@@ -146,11 +145,13 @@ namespace dns_shared {
 
     GroupSnapshot::GroupSnapshot(std::span<std::size_t const> capacities, SharedCapacity shared, std::size_t readers,
                                  std::uint64_t stale_window_ms, std::size_t snapshot_budget, std::uint64_t recovery_delay_ms)
-        : group_count_(checked_groups(capacities)), reader_count_(checked_readers(readers)), stale_window_ms_(stale_window_ms),
-          budget_(snapshot_budget), fixed_(budget_.reserve(sizeof(Hazard) * reader_count_ + sizeof(Root) * (reader_count_ + 2))),
+        : capacities_(capacities.begin(), capacities.end()),
+          group_count_(checked_groups(capacities)), reader_count_(checked_readers(readers)), stale_window_ms_(stale_window_ms),
+          budget_(snapshot_budget),
+          fixed_(budget_.reserve(sizeof(Hazard) * reader_count_ + (sizeof(Root) + sizeof(Index*) * group_count_) * (reader_count_ + 2))),
           fail_closed_(snapshot_budget != std::numeric_limits<std::size_t>::max()),
           recovery_delay_(std::min<std::uint64_t>(recovery_delay_ms, 30000)),
-          hazards_(std::make_unique<Hazard[]>(reader_count_)), pool_(reader_count_ + 2), current_(pool_.create()) {
+          hazards_(std::make_unique<Hazard[]>(reader_count_)), pool_(reader_count_ + 2, group_count_), current_(pool_.create()) {
         if (std::ranges::any_of(capacities, [](auto enabled) { return enabled > 1; }))
             throw std::invalid_argument("group must be enabled or disabled");
         auto enabled = static_cast<std::size_t>(std::ranges::count(capacities, std::size_t{1}));
@@ -158,13 +159,13 @@ namespace dns_shared {
             throw std::invalid_argument("invalid shared capacity");
         total_capacity_ = shared.memberships;
         base_share_ = enabled ? shared.memberships / enabled : 0;
-        std::ranges::copy(capacities, capacities_.begin());
     }
 
     GroupSnapshot::~GroupSnapshot() {
         for (std::size_t i = 0; i < reader_count_; ++i) if (hazards_[i].claimed.load()) std::terminate();
         for (std::size_t i = 0; i < pool_.used; ++i)
-            for (auto* index : pool_.storage[i].groups) if (index) drop_index(index);
+            for (std::size_t g = 0; g < group_count_; ++g)
+                if (pool_.storage[i].groups[g]) drop_index(pool_.storage[i].groups[g]);
     }
 
     auto GroupSnapshot::reader(std::size_t index) -> Reader {

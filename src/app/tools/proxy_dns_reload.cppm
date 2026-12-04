@@ -14,13 +14,13 @@ import rules.rule_input;
 import state.core;
 
 export namespace cli::run_detail {
-    inline auto make_reverse_cache() -> std::shared_ptr<dns::ReverseCache> {
+    inline auto make_reverse_cache(std::optional<std::size_t> capacity = {}) -> std::shared_ptr<dns::ReverseCache> {
         std::random_device rd;
         std::array<std::uint64_t, 2> key{
             (std::uint64_t(rd()) << 32) | std::uint64_t(rd()),
             (std::uint64_t(rd()) << 32) | std::uint64_t(rd())
         };
-        return std::make_shared<dns::ReverseCache>(dns::ReverseCache::max_capacity, 1, key);
+        return std::make_shared<dns::ReverseCache>(capacity.value_or(dns::ReverseCache::default_capacity), 1, key);
     }
 
     inline auto load_dns_rules(config::DnsRouting& routing, RuleFileInput& input) -> std::expected<void, std::string> {

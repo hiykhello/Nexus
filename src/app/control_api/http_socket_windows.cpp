@@ -83,7 +83,7 @@ namespace control_api {
             if (::bind(s, reinterpret_cast<sockaddr const*>(&addr), sizeof(addr)) != 0)
                 return std::unexpected("control http bind failed");
         }
-        if (::listen(s, 16) != 0) return std::unexpected("control http listen failed");
+        if (::listen(s, 128) != 0) return std::unexpected("control http listen failed");
         return fd;
     }
 

@@ -1,8 +1,9 @@
 export module control_api.ssmapi;
+import containers.flat_hash_map;
 import std;
 
 export namespace control_api::ssmapi {
-    inline constexpr std::size_t max_users = 1024;
+    inline constexpr std::size_t max_users = 65535;
 
     struct UserRecord {
         std::string username;
@@ -25,7 +26,9 @@ export namespace control_api::ssmapi {
     class UserStore {
         mutable std::mutex mutex_;
         std::vector<UserRecord> users_;
+        containers::FlatHashMap<std::string, std::size_t, containers::FlatStringHash, std::equal_to<>> index_;
         auto find_mut(std::string_view name) noexcept -> UserRecord*;
+        auto find_const(std::string_view name) const noexcept -> UserRecord const*;
     public:
         ~UserStore();
         [[nodiscard]] auto upsert_user(UserRecord user) -> std::expected<void, std::string>;

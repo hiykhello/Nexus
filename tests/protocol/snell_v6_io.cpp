@@ -382,7 +382,7 @@ namespace {
         auto cc_ok = snell::v6::ClientCredential::create(psk, snell::v6::Mode::default_shaped, alice_key);
         if (!sc || !cc_none || !cc_wrong || !cc_ok) co_return false;
 
-        // Main tunnel replay capacity is tiny (4); ping replay cache is separate (256).
+        // Main tunnel replay capacity is tiny (4); ping replay cache is separate and dynamic.
         snell::v6::ServerOwner<4> srv_owner(std::move(*sc), 60s, std::make_shared<snell::ReplayCache<4>>());
         snell::v6::ClientOwner cli_none(std::move(*cc_none)), cli_wrong(std::move(*cc_wrong)), cli_ok(std::move(*cc_ok));
 
@@ -427,20 +427,16 @@ namespace {
             }
         }
 
-        // 3. Exhausting ping replay cache (remaining 255 slots + 1 overflow -> StartError::capacity)
-        // must leave all 4 slots of the main tunnel replay cache completely intact!
-        for (int i = 0; i < 256; ++i) {
+        // 3. Sending 300 distinct authenticated pings exceeds the old 256-slot cap cleanly
+        // (dynamic ping replay cache) and leaves all 4 slots of the main tunnel replay cache intact!
+        for (int i = 0; i < 300; ++i) {
             auto [c_end, s_end] = make_pipe(64);
             bool ok_step = false;
             auto s_task = [&]() -> capy::task<> {
                 auto st = co_await srv_owner.start(s_end, dl);
-                if (i < 255) {
-                    if (st && st->request.command == 0) {
-                        (void)co_await srv_owner.reply_pong(s_end, dl);
-                        ok_step = true;
-                    }
-                } else {
-                    ok_step = (!st && st.error() == snell::StartError::capacity);
+                if (st && st->request.command == 0) {
+                    (void)co_await srv_owner.reply_pong(s_end, dl);
+                    ok_step = true;
                 }
                 s_end.close_tx();
             };
@@ -448,12 +444,13 @@ namespace {
             co_await run_pair(s_task, c_task);
             if (!ok_step) co_return false;
         }
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             auto [c_end, s_end] = make_pipe(64);
             bool ok_step = false;
             auto s_task = [&]() -> capy::task<> {
                 auto st = co_await srv_owner.start(s_end, dl);
-                if (st && st->request.command == 5 && st->user_name == "alice") ok_step = true;
+                if (i < 4) ok_step = (st && st->request.command == 5 && st->user_name == "alice");
+                else ok_step = (!st && st.error() == snell::StartError::capacity);
                 s_end.close_tx();
             };
             auto c_task = [&]() -> capy::task<> {

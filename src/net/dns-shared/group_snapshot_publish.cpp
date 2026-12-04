@@ -11,7 +11,8 @@ namespace dns_shared {
         if (gate_.load() == std::numeric_limits<std::uint64_t>::max()) return std::unexpected(Error::generation_exhausted);
         if (current->generation == std::numeric_limits<std::uint64_t>::max()) return std::unexpected(Error::generation_exhausted);
         Builder builder{*this, clone(*current)};
-        for (auto& index : builder.root->groups) if (index) { drop_index(index); index = nullptr; }
+        for (std::size_t i = 0; i < group_count_; ++i)
+            if (builder.root->groups[i]) { drop_index(builder.root->groups[i]); builder.root->groups[i] = nullptr; }
         auto next_gen = current->generation + 1;
         builder.root->generation = next_gen;
         builder.root->now = now;

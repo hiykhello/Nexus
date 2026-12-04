@@ -15,7 +15,7 @@ export namespace dns {
         mutable std::mutex mutex_;
         detail::PendingIndex<Pending> pending_;
         containers::IntrusiveLruTable<Entry> entries_;
-        std::size_t capacity_,byte_capacity_,total_bytes_=0;
+        std::size_t capacity_,byte_capacity_,max_pending_,total_bytes_=0;
         std::uint64_t generation_=1,next_=0,last_now_=0;
         std::atomic<std::uint64_t> visible_generation_{1};
         static auto same(CacheKey const& a,CacheKey const& b) noexcept -> bool {
@@ -75,9 +75,20 @@ export namespace dns {
             if (!ttl || !*ttl) return {};
             return std::min(*ttl,std::uint32_t{600});
         }
+        static constexpr std::size_t max_capacity = std::numeric_limits<std::uint32_t>::max() / 2;
+        static constexpr std::size_t default_byte_capacity = 64ull * 1024u * 1024u;
+        static constexpr std::size_t default_max_pending = 32768;
+        static constexpr std::size_t max_pending_limit = std::numeric_limits<std::uint32_t>::max() / 2;
         struct Cached { Response response;std::uint64_t expires; };
-        explicit ResponseCache(std::size_t capacity,std::size_t byte_capacity=8*1024*1024)
-            : capacity_(std::min<std::size_t>(capacity,4096)),byte_capacity_(byte_capacity) {}
+        explicit ResponseCache(std::size_t capacity,
+                               std::size_t byte_capacity = default_byte_capacity,
+                               std::size_t max_pending = default_max_pending)
+            : capacity_(std::min<std::size_t>(capacity, max_capacity)),
+              byte_capacity_(byte_capacity),
+              max_pending_(std::min<std::size_t>(max_pending, max_pending_limit)) {}
+        [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }
+        [[nodiscard]] auto byte_capacity() const noexcept -> std::size_t { return byte_capacity_; }
+        [[nodiscard]] auto max_pending() const noexcept -> std::size_t { return max_pending_; }
         ResponseCache(ResponseCache const&)=delete;
         auto operator=(ResponseCache const&) -> ResponseCache& = delete;
         [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return visible_generation_.load(std::memory_order_acquire); }
@@ -85,7 +96,7 @@ export namespace dns {
             if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
             auto const h=entry_hash(key,sent_edns);
             std::lock_guard lock(mutex_);
-            if (pending_.size()>=4096) return std::unexpected(CacheError::query_limit);
+            if (pending_.size()>=max_pending_) return std::unexpected(CacheError::query_limit);
             if (next_==std::numeric_limits<std::uint64_t>::max()) return std::unexpected(CacheError::generation_exhausted);
             auto next=next_+1;pending_.emplace(next,h,Pending{std::move(key),next,sent_edns});next_=next;
             return CacheToken{generation_,next};

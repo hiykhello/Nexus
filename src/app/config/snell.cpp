@@ -62,11 +62,12 @@ namespace config {
             } else if (c.name == "users") {
                 if (users_seen || c.tag || !c.arguments.empty() || !c.properties.empty() || c.children.empty())
                     return error("invalid Snell users block");
+                std::unordered_set<std::string_view> seen_users;
+                seen_users.reserve(std::min<std::size_t>(c.children.size(), 65535));
                 for (auto const& u : c.children) {
-                    if (u.name != "user" || cfg.users.size() >= 1024) return error("invalid Snell user entry");
+                    if (u.name != "user" || cfg.users.size() >= 65535) return error("invalid Snell user entry");
                     auto un = argument(u);
-                    if (!un || !valid_name(*un) ||
-                        std::ranges::any_of(cfg.users, [&](auto const& x) { return x.name == *un; }))
+                    if (!un || !valid_name(*un) || !seen_users.insert(*un).second)
                         return error("invalid or duplicate Snell user name");
                     std::string uf;
                     if (auto pf = text_property(u, "user-file"); pf && u.properties.size() == 1 && u.children.empty()) {

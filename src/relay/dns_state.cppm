@@ -49,7 +49,9 @@ export namespace relay {
         }
         inline auto wire_cache() -> dns::MessageCache* {
             if (!message_cache) {
-                message_cache=std::make_shared<dns::MessageCache>(std::chrono::seconds(routing.optimistic_cache_seconds));
+                message_cache=std::make_shared<dns::MessageCache>(
+                    std::chrono::seconds(routing.optimistic_cache_seconds),
+                    routing.cache_capacity.value_or(dns::MessageCache::default_capacity));
                 if (wire_clear_epoch) seen_wire_epoch=wire_clear_epoch->load(std::memory_order_acquire);
             } else {
                 sync_wire_clear();

@@ -24,15 +24,15 @@ import :snell_common;
 
 namespace relay {
     struct SnellReplayRegistry {
-        using CachePair = std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>;
+        using CachePair = std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>;
         struct Entry {
-            std::shared_ptr<snell::ReplayCache<4096>> replay;
-            std::shared_ptr<snell::ReplayCache<256>> ping_replay;
+            std::shared_ptr<snell::ReplayCache<0>> replay;
+            std::shared_ptr<snell::ReplayCache<0>> ping_replay;
             std::uint32_t window;
             snell::Bytes psk;
             Entry(snell::View key, std::uint32_t seconds)
-                : replay(std::make_shared<snell::ReplayCache<4096>>()),
-                  ping_replay(std::make_shared<snell::ReplayCache<256>>()),
+                : replay(std::make_shared<snell::ReplayCache<0>>()),
+                  ping_replay(std::make_shared<snell::ReplayCache<0>>()),
                   window(seconds), psk(key.begin(), key.end()) {}
             ~Entry() { crypto::cleanse(psk); }
         };
@@ -47,14 +47,13 @@ namespace relay {
                     return CachePair{entry->replay, entry->ping_replay};
                 }
             }
-            if (entries.size() >= 16) return std::unexpected("too many Snell credential generations");
             auto entry = std::make_unique<Entry>(key, window);
             CachePair pair{entry->replay, entry->ping_replay};
             entries.push_back(std::move(entry));
             return pair;
         }
         auto acquire(snell::View key, std::uint32_t window)
-            -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string> {
+            -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
             auto pair = acquire_caches(key, window);
             if (!pair) return std::unexpected(pair.error());
             return std::move(pair->first);
@@ -67,11 +66,11 @@ namespace relay {
 
     namespace snell_detail {
         auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
-            -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string> {
+            -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
             return registry.acquire(key, window);
         }
         auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
-            -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>, std::string> {
+            -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>, std::string> {
             return registry.acquire_caches(key, window);
         }
     }
@@ -82,12 +81,12 @@ namespace relay {
         using Socket = SnellObfsSocket<corosio::tcp_socket>;
 
         struct Profile {
-            snell::ServerOwner<4096> owner;
+            snell::ServerOwner<0> owner;
             snell::ObfsMode obfs_mode;
             std::vector<std::string> user_names;
             Profile(snell::Credential c, std::uint32_t window,
-                    std::shared_ptr<snell::ReplayCache<4096>> replay,
-                    std::shared_ptr<snell::ReplayCache<256>> ping_replay,
+                    std::shared_ptr<snell::ReplayCache<0>> replay,
+                    std::shared_ptr<snell::ReplayCache<0>> ping_replay,
                     snell::ObfsMode obfs, std::vector<std::string> names)
                 : owner(std::move(c), std::chrono::seconds(window), std::move(replay), std::move(ping_replay)),
                   obfs_mode(obfs), user_names(std::move(names)) {}

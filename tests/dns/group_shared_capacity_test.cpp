@@ -41,7 +41,7 @@ auto configuration_and_single_group() -> void {
         catch (std::invalid_argument const&) { return true; }
     };
     std::array<std::size_t,2> enabled{1,1},bad{1,2};
-    require(invalid(enabled,1) && invalid(enabled,8193) && invalid(bad,10),"invalid shared capacity accepted");
+    require(invalid(enabled,1) && invalid(enabled,Cache::entries_max+1) && invalid(bad,10),"invalid shared capacity accepted");
     {
         std::array<std::size_t,1> groups{1}; Cache cache(groups,Cache::SharedCapacity{4352},1);
         auto reader=cache.reader(0);
@@ -126,6 +126,12 @@ auto expiration_and_seventeen_groups() -> void {
         for (unsigned i=0;i<20;++i) write(cache,0,key(17,i),99);
         for (unsigned group=1;group<17;++group) for (unsigned i=0;i<4;++i)
             require(cache.contains_member(group,key(group,i)),"17-group replacement stole protected share");
+    }
+    {
+        std::array<std::size_t,32> groups32; groups32.fill(1);
+        Cache cache32(groups32,Cache::SharedCapacity{128},1);
+        for (unsigned group=0;group<32;++group) write(cache32,group,key(group,0),group);
+        for (unsigned group=0;group<32;++group) require(cache32.size(group)==1,"32-group size incorrect");
     }
     require(Cache::live_nodes()==0,"17-group cache retained nodes");
 }

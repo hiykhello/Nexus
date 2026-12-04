@@ -8,7 +8,8 @@ export namespace dns_shared {
     class GroupSnapshot {
     public:
         struct BudgetExceeded {};
-        static constexpr std::size_t readers_max = 16 * 256 + 2;
+        static constexpr std::size_t readers_max = 256 * 256 + 2;
+        static constexpr std::size_t entries_max = 1u << 20;
     private:
         using Key = dns::CacheKey;
         using Answer = dns::AddressAnswer;
@@ -16,8 +17,8 @@ export namespace dns_shared {
         using Stale = dns::StaleAddressAnswer;
         using Token = dns::CacheToken;
         using Error = dns::CacheError;
-        static constexpr std::size_t groups_max = 17, page_size = 32;
-        static constexpr std::size_t entries_max = 8192, pages_max = 512;
+        static constexpr std::size_t groups_max = 257, page_size = 32;
+        static constexpr std::size_t pages_max = 1u << 16;
         class Budget {
             std::size_t limit_, used_ = 0, peak_ = 0;
         public:
@@ -89,18 +90,20 @@ export namespace dns_shared {
             Index(Budget::Lease lease_, Index const& other, Budget& budget);
         };
         struct Root {
-            std::array<Index*, groups_max> groups{};
+            Index** groups = nullptr;
             std::uint64_t generation = 1, now = 0;
             bool initialized = false;
             Root* next = nullptr;
         };
         struct RootPool {
-            std::allocator<Root> allocator;
-            Root* storage;
-            std::size_t capacity, used = 0;
-            explicit RootPool(std::size_t count) : storage(allocator.allocate(count)), capacity(count) {}
+            std::unique_ptr<Index*[]> group_slots;
+            std::unique_ptr<Root[]> storage;
+            std::size_t capacity, group_count, used = 0;
+            explicit RootPool(std::size_t count, std::size_t groups)
+                : group_slots(std::make_unique<Index*[]>(count * groups)),
+                  storage(std::make_unique<Root[]>(count)),
+                  capacity(count), group_count(groups) {}
             RootPool(RootPool const&) = delete;
-            ~RootPool();
             auto create() noexcept -> Root*;
         };
         struct alignas(64) Hazard { std::atomic<Root*> pointer = nullptr; std::atomic<bool> claimed = false; };
@@ -114,7 +117,7 @@ export namespace dns_shared {
         };
         enum class AdoptKind { positive, negative, stale };
 
-        std::array<std::size_t, groups_max> capacities_{};
+        std::vector<std::size_t> capacities_;
         std::size_t group_count_, reader_count_;
         std::size_t total_capacity_ = 0, base_share_ = 0;
         std::uint64_t stale_window_ms_;

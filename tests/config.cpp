@@ -212,13 +212,13 @@ routing { final "edge"; }
                      "dns { servers { local \"a\"; }; rules { - domain=\"x.test\" server=\"a\"; }; rule domain=\"y.test\" server=\"a\"; }\n"})
         if (config::parse_kdl(std::string(bad) + typed)) return 1;
     std::string many_inbounds = "inbounds {\n";
-    for (int i = 0; i < 16; ++i)
+    for (int i = 0; i < 256; ++i)
         many_inbounds += "socks5 \"in" + std::to_string(i) + "\" { listen host=\"127.0.0.1\" port=" +
                          std::to_string(20000 + i) + "; authentication \"none\"; }\n";
     auto without_inbounds = complete.substr(0, complete.find("inbounds {")) + complete.substr(complete.find("outbounds {"));
     auto maximum = config::parse_kdl(many_inbounds + "}\n" + without_inbounds);
-    if (!maximum || maximum->inbounds.size() != 16) return 1;
-    many_inbounds += "socks5 \"overflow\" { listen host=\"127.0.0.1\" port=20016; authentication \"none\"; }\n";
+    if (!maximum || maximum->inbounds.size() != 256) { std::cerr << "many_inbounds failed: " << (maximum ? "size" : maximum.error()) << '\n'; return 1; }
+    many_inbounds += "socks5 \"overflow\" { listen host=\"127.0.0.1\" port=20256; authentication \"none\"; }\n";
     if (config::parse_kdl(many_inbounds + "}\n" + without_inbounds)) return 1;
 
     if (config->workers != 1) return 1;
@@ -489,5 +489,7 @@ routing { rules udp=#false { - action="route" outbound="direct"; }; final "direc
     };
     if (auto p8 = config::parse_kdl(make_v4_fakeip("10.0.0.0/8")); !p8) { std::cerr << "fake-ip /8 rejected: " << p8.error() << '\n'; return 1; }
     if (auto p7 = config::parse_kdl(make_v4_fakeip("10.0.0.0/7")); p7 || p7.error().find("from 8 to 30") == std::string::npos) { std::cerr << "fake-ip /7 should be rejected\n"; return 1; }
+    if (auto ok_lim = config::parse_kdl("sessions-per-listener 65536\ndns { cache-capacity 2000000; servers { server \"s\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"s\"; }\nhttp-clients { c1 { outbound \"direct\"; domain-resolver \"s\"; ca-file \"/tmp/ca.pem\"; max-response-bytes 268435456; } }\n" + complete); !ok_lim || ok_lim->sessions_per_listener != 65536 || !ok_lim->dns || ok_lim->dns->cache_capacity != 2000000 || ok_lim->http_clients.empty() || ok_lim->http_clients[0].max_bytes != 268435456u) { std::cerr << "ok_lim failed: " << (ok_lim ? "spl" : ok_lim.error()) << '\n'; return 1; }
+    if (config::parse_kdl("sessions-per-listener 65537\n" + complete) || config::parse_kdl("dns { cache-capacity 0; servers { server \"s\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"s\"; }\n" + complete) || config::parse_kdl("dns { servers { server \"s\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"s\"; }\nhttp-clients { c1 { outbound \"direct\"; domain-resolver \"s\"; ca-file \"/tmp/ca.pem\"; max-response-bytes 268435457; } }\n" + complete)) return 1;
     std::cout << "KDL configuration parsing and validation passed\n";
 }

@@ -74,8 +74,10 @@ export namespace dns {
         containers::IntrusiveLruTable<Entry> entries_;
         detail::PendingIndex<Pending> pending_;
         std::uint64_t sequence_=0;
-        std::size_t bytes_=0;
-        std::size_t capacity_=1024;
+        std::size_t bytes_ = 0;
+        std::size_t capacity_ = default_capacity;
+        std::size_t byte_capacity_ = default_byte_capacity;
+        std::size_t max_pending_ = default_max_pending;
         std::chrono::seconds stale_window_;
         std::stop_source refresh_stop_;
 
@@ -112,12 +114,26 @@ export namespace dns {
         }
         auto erase_idx(std::uint32_t idx) noexcept -> void { bytes_-=entries_.at(idx).cost; entries_.erase(idx); }
     public:
+        static constexpr std::size_t default_capacity = 65536;
+        static constexpr std::size_t max_capacity = std::numeric_limits<std::uint32_t>::max() / 2;
+        static constexpr std::size_t default_byte_capacity = 64ull * 1024u * 1024u;
+        static constexpr std::size_t default_max_pending = 4096;
+        static constexpr std::size_t max_pending_limit = std::numeric_limits<std::uint32_t>::max() / 2;
+        static constexpr std::size_t max_waiters_per_flight = 1024;
         struct StaleReply { Bytes wire;std::optional<Ticket> refresh; };
 
-        explicit MessageCache(std::chrono::seconds stale_window={},std::size_t capacity=1024)
-            :capacity_(std::clamp<std::size_t>(capacity,1,4096)),
-             stale_window_(std::clamp(stale_window,std::chrono::seconds::zero(),std::chrono::seconds(3600))),
-             refresh_stop_(stale_window_.count()>0 ? std::stop_source{} : std::stop_source{std::nostopstate}) {}
+        explicit MessageCache(std::chrono::seconds stale_window = {},
+                              std::size_t capacity = default_capacity,
+                              std::size_t byte_capacity = default_byte_capacity,
+                              std::size_t max_pending = default_max_pending)
+            : capacity_(std::clamp<std::size_t>(capacity, 1, max_capacity)),
+              byte_capacity_(std::max<std::size_t>(byte_capacity, 4096)),
+              max_pending_(std::clamp<std::size_t>(max_pending, 1, max_pending_limit)),
+              stale_window_(std::clamp(stale_window, std::chrono::seconds::zero(), std::chrono::seconds(3600))),
+              refresh_stop_(stale_window_.count() > 0 ? std::stop_source{} : std::stop_source{std::nostopstate}) {}
+        [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }
+        [[nodiscard]] auto byte_capacity() const noexcept -> std::size_t { return byte_capacity_; }
+        [[nodiscard]] auto max_pending() const noexcept -> std::size_t { return max_pending_; }
         auto optimistic() const noexcept -> bool {return stale_window_.count()>0 && !refresh_stop_.stop_requested();}
         [[nodiscard]] auto entry_count() const noexcept -> std::size_t { return entries_.size(); }
         auto clear_entries() noexcept -> void { while (auto idx = entries_.lru()) erase_idx(*idx); }
@@ -232,11 +248,11 @@ export namespace dns {
             if (pending) {
                 auto existing=pending_.at(*pending).flight.lock();
                 if (existing && !existing->result && existing->deadline>Clock::now() && !existing->stop.stop_requested()) {
-                    if (existing->waiters>=64) return std::unexpected(detail::ResolveError::limit);
+                    if (existing->waiters>=max_waiters_per_flight) return std::unexpected(detail::ResolveError::limit);
                     return JoinedQuery{std::move(existing),false};
                 }
             }
-            if (sequence_==std::numeric_limits<std::uint64_t>::max() || (!pending && pending_.size()>=256))
+            if (sequence_==std::numeric_limits<std::uint64_t>::max() || (!pending && pending_.size()>=max_pending_))
                 return std::unexpected(detail::ResolveError::limit);
             auto flight=std::make_shared<QueryFlight>(deadline);
             auto next_seq=sequence_+1;
@@ -255,7 +271,7 @@ export namespace dns {
             auto k=key(view,query);if(!k || sequence_==std::numeric_limits<std::uint64_t>::max())return {};
             auto const h=hash_key(*k);
             auto it=pending_.find_key(h,[&](Pending const& pending){return same(pending.key,*k);});
-            if(!it && pending_.size()>=256)return {};
+            if(!it && pending_.size()>=max_pending_)return {};
             auto sequence=sequence_+1;
             if(!it) pending_.emplace(sequence,h,Pending{std::move(*k),sequence,{}});
             else {
@@ -287,8 +303,8 @@ export namespace dns {
             if(!ttl)return;
             Entry entry{std::move(k),std::move(response),now,now+std::chrono::seconds(*ttl)};
             entry.cost=size(entry);
-            if(entry.cost>8*1024*1024)return;
-            while(!entries_.empty() && (entries_.size()>=capacity_ || bytes_>8*1024*1024-entry.cost)) {
+            if(entry.cost>byte_capacity_)return;
+            while(!entries_.empty() && (entries_.size()>=capacity_ || bytes_>byte_capacity_-entry.cost)) {
                 erase_idx(*entries_.lru());
             }
             auto const cost=entry.cost;

@@ -147,7 +147,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (auto fetched=remote_rulesets.fetch_initial(*config,reload_source,rule_input); !fetched) return log_failure(logs,logging::Domain::route,"remote rule-set failed",fetched.error());
         if (config->dns) {
             if (auto loaded=load_dns_rules(*config->dns,rule_input); !loaded) return log_failure(logs,logging::Domain::core,"proxy configuration failed",loaded.error());
-            if (config->dns->reverse_mapping) reverse_cache=make_reverse_cache();
+            if (config->dns->reverse_mapping) reverse_cache=make_reverse_cache(config->dns->cache_capacity);
         }
         auto shared_outbounds=cli::build_shared_outbounds(*config,{},config->services.tor ? &*config->services.tor : nullptr,1);
         if (!shared_outbounds) return log_failure(logs,logging::Domain::proxy,"listener configuration failed",shared_outbounds.error());
@@ -204,7 +204,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
                 dns_generation=std::make_shared<relay::SharedDnsGeneration>(
-                    listeners.size()+has_udp,readers,optimistic_seconds);
+                    listeners.size()+has_udp,readers,optimistic_seconds,config->dns ? config->dns->cache_capacity.value_or(0) : 0);
                 for (std::size_t i=0;i<listeners.size();++i) {
                     auto bound=listeners[i].server->bind_shared_dns(*dns_generation,i,i*workers);
                     if (!bound) { return log_failure(logs,logging::Domain::core,"DNS shared setup",bound.error().message()); }

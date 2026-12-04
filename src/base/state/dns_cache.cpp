@@ -8,7 +8,7 @@ namespace state {
         const SnapshotSpec epoch_file{"epoch.state",".epoch.next",
             {.magic=dns_cache_magic,.tier=Tier::cache,.max_payload=0,.fingerprint={std::byte{'E'}}}};
 
-        auto shard(Fingerprint const& view) -> SnapshotSpec {
+        auto shard(Fingerprint const& view,std::size_t max_payload) -> SnapshotSpec {
             std::string name;
             constexpr std::string_view digits="0123456789abcdef";
             for (auto octet:view) {
@@ -17,7 +17,7 @@ namespace state {
                 name.push_back(digits[byte&15]);
             }
             return {name+".state","."+name+".next",
-                {.magic=dns_cache_magic,.tier=Tier::cache,.max_payload=dns_shard_payload,.fingerprint=view}};
+                {.magic=dns_cache_magic,.tier=Tier::cache,.max_payload=max_payload,.fingerprint=view}};
         }
 
         auto read_epoch(InstanceLock const& directory) -> std::expected<std::uint64_t,StateError> {
@@ -65,7 +65,7 @@ namespace state {
         if (!lock) return std::unexpected(lock.error());
         auto current=read_epoch(*lock);
         if (!current) return std::unexpected(current.error());
-        auto spec=shard(view);
+        auto spec=shard(view,std::min(budget_>header_bytes ? budget_-header_bytes : 0,dns_shard_payload));
         auto loaded=load_snapshot(*lock,spec);
         if (!loaded && !discardable(loaded.error().stage)) return std::unexpected(loaded.error());
         if (!loaded || (*loaded && (**loaded).header.clear_epoch!=*current)) {
@@ -87,7 +87,7 @@ namespace state {
         auto current=read_epoch(*lock);
         if (!current) return std::unexpected(current.error());
         if (*current!=captured) return std::unexpected(StateError{Stage::stale_epoch});
-        auto spec=shard(view);
+        auto spec=shard(view,std::min(budget_>header_bytes ? budget_-header_bytes : 0,dns_shard_payload));
         auto prior=load_snapshot(*lock,spec);
         if (!prior) {
             if (!discardable(prior.error().stage)) return std::unexpected(prior.error());

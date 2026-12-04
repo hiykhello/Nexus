@@ -79,7 +79,7 @@ namespace config {
                     if (field.tag || !field.properties.empty() || !field.children.empty() || !value || !*value)
                         return error("invalid HTTP client limit");
                     if (field.name == "timeout-ms" && *value <= 3600000) client.timeout_ms = static_cast<std::uint32_t>(*value);
-                    else if (field.name == "max-response-bytes" && *value <= 8 * 1024 * 1024) client.max_bytes = static_cast<std::size_t>(*value);
+                    else if (field.name == "max-response-bytes" && *value <= 256ull * 1024u * 1024u) client.max_bytes = static_cast<std::size_t>(*value);
                     else if (field.name == "max-udp-payload-size" && *value >= 1200 && *value <= 1500) client.max_udp_payload = *value;
                     else if (field.name == "record-size-limit" && *value >= 64 && *value <= 16385)
                         client.record_size_limit = static_cast<std::uint16_t>(*value);

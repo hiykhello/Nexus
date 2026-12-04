@@ -9,6 +9,7 @@ export namespace containers {
     template<class Entry>
     class ClockTable {
         static constexpr std::uint32_t kEmpty = std::numeric_limits<std::uint32_t>::max();
+        static constexpr std::size_t kAccessChunk = 256;
 
         struct Slot {
             std::optional<Entry> value;
@@ -22,8 +23,12 @@ export namespace containers {
         std::size_t hand_ = 0;
         std::uint32_t free_head_ = kEmpty;
         std::vector<Slot> slots_;
-        std::unique_ptr<std::atomic<std::uint8_t>[]> accessed_;
+        std::vector<std::unique_ptr<std::array<std::atomic<std::uint8_t>, kAccessChunk>>> accessed_;
         SwissSlotIndex index_;
+
+        [[nodiscard]] auto access_bit(std::uint32_t idx) const noexcept -> std::atomic<std::uint8_t>& {
+            return (*accessed_[idx / kAccessChunk])[idx % kAccessChunk];
+        }
 
         [[nodiscard]] auto slot_hash() const noexcept {
             return [this](std::uint32_t idx) noexcept -> std::uint64_t {
@@ -32,13 +37,7 @@ export namespace containers {
         }
 
     public:
-        explicit ClockTable(std::size_t capacity = 0) : capacity_(capacity) {
-            if (!capacity_) return;
-            slots_.resize(capacity_);
-            accessed_ = std::make_unique<std::atomic<std::uint8_t>[]>(capacity_);
-            for (std::size_t i = 0; i < capacity_; ++i) accessed_[i].store(0, std::memory_order_relaxed);
-            index_.reserve_empty(capacity_);
-        }
+        explicit ClockTable(std::size_t capacity = 0) noexcept : capacity_(capacity) {}
 
         ClockTable(ClockTable const&) = delete;
         auto operator=(ClockTable const&) -> ClockTable& = delete;
@@ -70,8 +69,8 @@ export namespace containers {
         }
 
         auto touch(std::uint32_t idx) const noexcept -> void {
-            if (accessed_[idx].load(std::memory_order_relaxed) == 0)
-                accessed_[idx].store(1, std::memory_order_relaxed);
+            if (auto& bit = access_bit(idx); bit.load(std::memory_order_relaxed) == 0)
+                bit.store(1, std::memory_order_relaxed);
         }
 
         [[nodiscard]] auto at(std::uint32_t idx) noexcept -> Entry& { return *slots_[idx].value; }
@@ -83,7 +82,7 @@ export namespace containers {
             slots_[idx].value.reset();
             slots_[idx].next_free = free_head_;
             free_head_ = idx;
-            accessed_[idx].store(0, std::memory_order_relaxed);
+            access_bit(idx).store(0, std::memory_order_relaxed);
             --size_;
         }
 
@@ -92,7 +91,7 @@ export namespace containers {
             if (!capacity_) return kEmpty;
             if (auto existing = find(hash, matches)) {
                 slots_[*existing].value.emplace(std::move(entry));
-                accessed_[*existing].store(0, std::memory_order_relaxed);
+                access_bit(*existing).store(0, std::memory_order_relaxed);
                 return *existing;
             }
             if (size_ < capacity_) {
@@ -102,12 +101,26 @@ export namespace containers {
                     free_head_ = slots_[idx].next_free;
                     slots_[idx].next_free = kEmpty;
                 } else {
+                    if (next_alloc_ / kAccessChunk >= accessed_.size()) {
+                        auto blk = std::make_unique<std::array<std::atomic<std::uint8_t>, kAccessChunk>>();
+                        for (auto& a : *blk) a.store(0, std::memory_order_relaxed);
+                        accessed_.reserve(accessed_.size() + 1);
+                        accessed_.push_back(std::move(blk));
+                    }
+                    slots_.emplace_back();
                     idx = static_cast<std::uint32_t>(next_alloc_++);
                 }
                 slots_[idx].hash = hash;
-                slots_[idx].value.emplace(std::move(entry));
-                accessed_[idx].store(0, std::memory_order_relaxed);
-                index_.insert(static_cast<std::uint64_t>(hash), idx, slot_hash());
+                access_bit(idx).store(0, std::memory_order_relaxed);
+                try {
+                    slots_[idx].value.emplace(std::move(entry));
+                    index_.insert(static_cast<std::uint64_t>(hash), idx, slot_hash());
+                } catch (...) {
+                    slots_[idx].value.reset();
+                    slots_[idx].next_free = free_head_;
+                    free_head_ = idx;
+                    throw;
+                }
                 ++size_;
                 return idx;
             }
@@ -116,18 +129,18 @@ export namespace containers {
                 auto idx = static_cast<std::uint32_t>(hand_);
                 hand_ = (hand_ + 1 == capacity_) ? 0 : hand_ + 1;
                 if (!slots_[idx].value) { victim = idx; break; }
-                if (is_expired(*slots_[idx].value) || accessed_[idx].load(std::memory_order_relaxed) == 0) {
+                if (is_expired(*slots_[idx].value) || access_bit(idx).load(std::memory_order_relaxed) == 0) {
                     victim = idx;
                     break;
                 }
-                accessed_[idx].store(0, std::memory_order_relaxed);
+                access_bit(idx).store(0, std::memory_order_relaxed);
                 victim = idx;
             }
             if (slots_[victim].value) index_.erase(static_cast<std::uint64_t>(slots_[victim].hash), victim);
             else ++size_;
             slots_[victim].hash = hash;
             slots_[victim].value.emplace(std::move(entry));
-            accessed_[victim].store(0, std::memory_order_relaxed);
+            access_bit(victim).store(0, std::memory_order_relaxed);
             index_.insert(static_cast<std::uint64_t>(hash), victim, slot_hash());
             return victim;
         }
@@ -142,7 +155,7 @@ export namespace containers {
                     slots_[i].value.reset();
                     slots_[i].next_free = free_head_;
                     free_head_ = idx;
-                    accessed_[i].store(0, std::memory_order_relaxed);
+                    access_bit(idx).store(0, std::memory_order_relaxed);
                     --size_;
                 }
             }
@@ -156,12 +169,11 @@ export namespace containers {
         }
 
         auto clear() noexcept -> void {
-            for (std::size_t i = 0; i < next_alloc_; ++i) {
-                slots_[i].value.reset();
-                slots_[i].next_free = kEmpty;
-                accessed_[i].store(0, std::memory_order_relaxed);
-            }
-            index_.clear();
+            slots_.clear();
+            slots_.shrink_to_fit();
+            accessed_.clear();
+            accessed_.shrink_to_fit();
+            index_.reset();
             free_head_ = kEmpty;
             size_ = 0;
             next_alloc_ = 0;

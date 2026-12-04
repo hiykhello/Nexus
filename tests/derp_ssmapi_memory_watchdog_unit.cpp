@@ -96,6 +96,23 @@ int main() {
     assert(!wd.should_admit_new_session() && events.size() == 2 && wd.stats().emergency_sheds == 1);
     assert(memory::sample_process_rss_bytes() > 0);
 
+    // 4. SSMAPI O(1) index & swap-pop > 1024 users
+    {
+        control_api::ssmapi::UserStore scale_store;
+        for (int i = 0; i < 2500; ++i) {
+            auto r = scale_store.upsert_user({std::format("u{:04d}", i), "psk-" + std::to_string(i), (i % 2) == 0, 1000});
+            assert(r.has_value());
+        }
+        assert(scale_store.get_user("u1500").has_value() && scale_store.within_quota("u1500"));
+        assert(scale_store.get_user("u1501").has_value() && !scale_store.within_quota("u1501"));
+        for (int i = 0; i < 1000; ++i) assert(scale_store.remove_user(std::format("u{:04d}", i)));
+        assert(!scale_store.get_user("u0000").has_value() && !scale_store.get_user("u0999").has_value());
+        for (int i = 1000; i < 2500; ++i) {
+            auto got = scale_store.get_user(std::format("u{:04d}", i));
+            assert(got && got->u_psk == "psk-" + std::to_string(i));
+        }
+    }
+
     std::println("derp-ssmapi-memory-watchdog-unit passed");
     return 0;
 }

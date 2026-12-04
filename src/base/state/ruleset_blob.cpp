@@ -1,5 +1,6 @@
 module state.ruleset_storage;
 import std;
+import containers.flat_hash_set;
 import state.file;
 import crypto;
 import blake3;
@@ -54,8 +55,9 @@ namespace state {
         if (!fd) return std::unexpected(fd.error());
         auto sz = handle_size(fd->get(), Stage::read);
         if (!sz) return std::unexpected(sz.error());
-        if (*sz != metadata.size_bytes) return std::unexpected(StateError{Stage::format});
-        std::string body(metadata.size_bytes, '\0');
+        if (*sz != metadata.size_bytes || metadata.size_bytes > std::numeric_limits<std::size_t>::max())
+            return std::unexpected(StateError{Stage::format});
+        std::string body(static_cast<std::size_t>(metadata.size_bytes), '\0');
         auto got = read_handle(fd->get(), std::as_writable_bytes(std::span(body)), Stage::read);
         if (!got) return std::unexpected(got.error());
         if (*got != body.size()) return std::unexpected(StateError{Stage::format});
@@ -100,11 +102,11 @@ namespace state {
     }
 
     auto sweep_rule_blobs(NativeHandle directory, std::span<RulesetRow const> rows) -> std::expected<void, StateError> {
-        std::vector<std::string> retained;
+        containers::FlatStringSet retained;
         retained.reserve(rows.size());
-        for (auto const& row : rows) retained.push_back(blob_name(row.metadata.content_blake3));
+        for (auto const& row : rows) retained.insert(blob_name(row.metadata.content_blake3));
         auto candidates = directory_entries(directory, [&](std::string_view name) {
-            return name == staging || (blob_filename(name) && std::ranges::find(retained, name) == retained.end());
+            return name == staging || (blob_filename(name) && !retained.contains(name));
         });
         if (!candidates) return std::unexpected(candidates.error());
         bool changed = false;

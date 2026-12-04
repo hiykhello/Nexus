@@ -451,6 +451,21 @@ namespace {
         if (!test_validation_and_users()) co_return;
         if (!co_await test_sing_snell_golden_vectors()) co_return;
         if (!co_await test_security_and_edge_cases()) co_return;
+        {
+            snell::ReplayCache<0> dyn_cache;
+            auto t0 = std::chrono::steady_clock::now();
+            auto make_salt = [](std::uint32_t i) {
+                std::array<std::uint8_t, 16> s{};
+                for (int b = 0; b < 4; ++b) s[b] = static_cast<std::uint8_t>((i >> (b * 8)) & 0xffu);
+                return s;
+            };
+            for (std::uint32_t i = 0; i < 5000; ++i) {
+                auto s = make_salt(i);
+                if (dyn_cache.publish(s, t0, 10s) != snell::ReplayCache<0>::Result::accepted) co_return;
+            }
+            if (dyn_cache.publish(make_salt(42), t0 + 1s, 10s) != snell::ReplayCache<0>::Result::replay) co_return;
+            if (dyn_cache.publish(make_salt(42), t0 + 11s, 10s) != snell::ReplayCache<0>::Result::accepted) co_return;
+        }
         ok = true;
     }
 }

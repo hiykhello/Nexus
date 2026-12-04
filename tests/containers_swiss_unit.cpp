@@ -420,6 +420,13 @@ namespace {
             check(ct.size() == static_cast<std::size_t>(Tracked::live), "ClockTable erase_if exact live count");
             auto ct2 = std::move(ct);
             check(ct.empty() && ct.capacity() == 0 && ct2.size() == static_cast<std::size_t>(Tracked::live), "ClockTable move");
+            containers::ClockTable<CacheEntry> lazy_big(1u << 20);
+            for (std::uint64_t i = 0; i < 100; ++i)
+                lazy_big.upsert(containers::fast_hash_u64(i), [&](CacheEntry const& e) { return e.key == i; },
+                    CacheEntry{i, Tracked{static_cast<std::int64_t>(i)}, false}, [](CacheEntry const&) { return false; });
+            if (auto p = lazy_big.find(containers::fast_hash_u64(42), [](CacheEntry const& e) { return e.key == 42; })) { lazy_big.touch(*p); lazy_big.erase(*p); }
+            check(lazy_big.size() == 99 && lazy_big.capacity() == (1u << 20), "lazy 1M ClockTable works with tiny footprint");
+            lazy_big.clear();
         }
         check(Tracked::live == 0, "ClockTable zero leaks");
 

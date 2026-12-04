@@ -60,7 +60,8 @@ namespace dns_shared {
         return position < page->count && same(page->values[position].node->key, key) ? &page->values[position] : nullptr;
     }
     auto GroupSnapshot::recycle(Root* root) noexcept -> void {
-        for (auto& group : root->groups) if (group) { drop_index(group); group = nullptr; }
+        for (std::size_t i = 0; i < group_count_; ++i)
+            if (root->groups[i]) { drop_index(root->groups[i]); root->groups[i] = nullptr; }
         root->generation = 1; root->now = 0; root->initialized = false;
         root->next = free_; free_ = root;
     }

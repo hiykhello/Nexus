@@ -53,8 +53,8 @@ namespace config {
             for (auto const& [field, value] : row.properties) {
                 auto count = integer(value);
                 if (!count) return error("user limit must be a nonnegative integer");
-                if (field == "connections" && !target->connections && *count <= 4096) target->connections = *count;
-                else if (field == "streams" && !target->streams && *count <= 4096 &&
+                if (field == "connections" && !target->connections && *count <= 65536) target->connections = *count;
+                else if (field == "streams" && !target->streams && *count <= 65536 &&
                     (inbound.anytls || inbound.vless || inbound.hysteria2 || inbound.tuic)) target->streams = *count;
                 else if (field == "byte-quota" && metered && !target->byte_quota) target->byte_quota = *count;
                 else if (field == "bytes-per-second" && metered && !target->bytes_per_second && *count && *count <= 1000000000)

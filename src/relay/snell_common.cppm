@@ -131,7 +131,7 @@ namespace relay::snell_detail {
 
     [[nodiscard]] inline auto load_users(std::span<config::SnellInboundUser const> entries)
         -> std::expected<std::vector<snell::SnellUser>, std::string> {
-        if (entries.empty() || entries.size() > 1024) return std::unexpected("invalid Snell users list");
+        if (entries.empty() || entries.size() > 65535) return std::unexpected("invalid Snell users list");
         std::vector<snell::SnellUser> out;
         out.reserve(entries.size());
         bool committed = false;
@@ -383,7 +383,7 @@ namespace relay::snell_detail {
     }
 
     auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
-        -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string>;
+        -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string>;
     auto make_snell_v6_factory(config::SnellOutbound const& cfg) -> std::expected<TunnelFactory, std::string>;
     auto make_snell_v6_inbound_factory(config::SnellInbound const& cfg, std::shared_ptr<SnellReplayRegistry> registry)
         -> std::expected<InboundFactory, std::string>;

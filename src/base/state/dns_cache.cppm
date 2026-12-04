@@ -8,12 +8,13 @@ export namespace state {
         std::optional<Bytes> payload;
     };
     inline constexpr Magic dns_cache_magic{'N','X','D','N','0','3'};
-    inline constexpr std::size_t dns_shard_payload=1024*1024;
-    inline constexpr std::size_t dns_shard_prefix_bytes=10;
+    inline constexpr std::size_t dns_shard_payload=1024ull*1024u*1024u;
+    inline constexpr std::size_t dns_shard_prefix_bytes=12;
     inline constexpr std::size_t dns_shard_min_row_bytes=33;
     [[nodiscard]] inline constexpr auto dns_shard_max_rows_for(std::size_t payload_bytes) noexcept -> std::size_t {
         return payload_bytes < dns_shard_prefix_bytes ? 0
-            : std::min<std::size_t>(65535u, (payload_bytes - dns_shard_prefix_bytes) / dns_shard_min_row_bytes);
+            : std::min<std::size_t>(std::numeric_limits<std::uint32_t>::max(),
+                (payload_bytes - dns_shard_prefix_bytes) / dns_shard_min_row_bytes);
     }
 
     class DnsCache {
