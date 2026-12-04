@@ -22,7 +22,17 @@ export namespace tailscale::wireguard_tun_detail {
         std::size_t notify_active_ = 0;
         std::condition_variable notify_done_cv_, done_cv_;
         bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false, drain_failed_ = false;
-        bool waiter_armed_ = true, wait_stop_ = false;
+        bool waiter_armed_ = true, wait_stop_ = false, probe_pending_ = false;
+        struct UnderlayKey {
+            std::uint8_t family = 0;
+            std::array<std::uint8_t, 16> address{};
+            auto operator==(UnderlayKey const&) const noexcept -> bool = default;
+        };
+        struct UnderlayEntry { UnderlayKey key; std::optional<bool> reachable; std::chrono::steady_clock::time_point probed_at; };
+        mutable std::mutex probe_mu_;
+        std::vector<UnderlayEntry> underlay_cache_;
+        std::vector<UnderlayKey> probe_queue_;
+        std::atomic<std::uint64_t> underlay_ver_{0};
 
         auto wake_notify_locked(std::unique_lock<std::mutex>& lock) noexcept -> void {
             auto* cb = notify_cb_;
@@ -125,10 +135,36 @@ export namespace tailscale::wireguard_tun_detail {
             start_waiter_if_needed(p);
             return true;
         }
+        auto drain_probes_and_wake(std::unique_lock<std::mutex>& lock) noexcept -> void {
+            probe_pending_ = false;
+            lock.unlock();
+            std::vector<UnderlayKey> todo;
+            { std::lock_guard plk(probe_mu_); todo.swap(probe_queue_); }
+            bool changed = false;
+            for (auto const& k : todo) {
+                if ([&] { std::lock_guard lk(mutex_); return shutdown_; }()) break;
+                auto val = packet::has_physical_underlay_route(k.family, k.address);
+                auto now = std::chrono::steady_clock::now();
+                std::lock_guard plk(probe_mu_);
+                auto it = std::ranges::find(underlay_cache_, k, &UnderlayEntry::key);
+                if (it != underlay_cache_.end()) {
+                    if (it->reachable.value_or(true) != val.value_or(true)) changed = true;
+                    it->reachable = val; it->probed_at = now;
+                } else {
+                    if (val == std::optional<bool>(false)) changed = true;
+                    if (underlay_cache_.size() >= 1024) {
+                        auto oldest = std::ranges::min_element(underlay_cache_, {}, &UnderlayEntry::probed_at);
+                        if (oldest != underlay_cache_.end()) *oldest = {k, val, now};
+                    } else underlay_cache_.push_back({k, val, now});
+                }
+            }
+            lock.lock();
+            if (changed) { underlay_ver_.fetch_add(1, std::memory_order_release); wake_notify_locked(lock); }
+        }
         auto run() noexcept -> void {
             std::unique_lock lock(mutex_);
             for (;;) {
-                cv_.wait(lock, [&] { return shutdown_ || need_revoke_ || desired_gen_ != completed_gen_; });
+                cv_.wait(lock, [&] { return shutdown_ || need_revoke_ || desired_gen_ != completed_gen_ || probe_pending_; });
                 if (need_revoke_ || shutdown_) {
                     auto gen = desired_gen_; bool ending = shutdown_;
                     need_revoke_ = false; busy_ = true; applied_config_.reset(); ++applied_version_;
@@ -139,6 +175,7 @@ export namespace tailscale::wireguard_tun_detail {
                     if (ending && !need_revoke_) { busy_ = false; done_cv_.notify_all(); break; }
                     continue;
                 }
+                if (probe_pending_) { drain_probes_and_wake(lock); continue; }
                 if (failed_) { completed_gen_ = desired_gen_; busy_ = false; done_cv_.notify_all(); wake_notify_locked(lock); continue; }
                 if (desired_gen_ == completed_gen_) continue;
                 auto gen = desired_gen_; auto op = desired_op_;
@@ -274,6 +311,29 @@ export namespace tailscale::wireguard_tun_detail {
             if (drain_failed_) return false;
             std::lock_guard io_lk(io_mutex_);
             return !port_ || port_->drained();
+        }
+        [[nodiscard]] auto underlay_version() const noexcept -> std::uint64_t {
+            return underlay_ver_.load(std::memory_order_acquire);
+        }
+        [[nodiscard]] auto cached_underlay_reachable(std::uint8_t family, std::array<std::uint8_t, 16> const& addr) noexcept -> std::optional<bool> {
+            UnderlayKey key{family, addr};
+            std::optional<bool> result;
+            bool need_probe = false;
+            {
+                std::lock_guard plk(probe_mu_);
+                auto now = std::chrono::steady_clock::now();
+                if (auto it = std::ranges::find(underlay_cache_, key, &UnderlayEntry::key); it != underlay_cache_.end()) {
+                    result = it->reachable;
+                    if (now - it->probed_at >= std::chrono::seconds(5)) need_probe = true;
+                } else need_probe = true;
+                if (need_probe && !std::ranges::contains(probe_queue_, key) && probe_queue_.size() < 256) probe_queue_.push_back(key);
+                else need_probe = false;
+            }
+            if (need_probe && ensure_started()) {
+                { std::lock_guard lock(mutex_); probe_pending_ = true; }
+                cv_.notify_one();
+            }
+            return result;
         }
         auto pending() const noexcept -> bool { std::lock_guard lock(mutex_); return busy_ || desired_gen_ != completed_gen_; }
         auto resume_waiter() noexcept -> void {

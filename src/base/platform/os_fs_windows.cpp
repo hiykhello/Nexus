@@ -326,7 +326,8 @@ namespace platform {
         auto* rinfo = reinterpret_cast<FILE_RENAME_INFO*>(rename_buf.data());
         rinfo->RootDirectory = dir_h.h;
         rinfo->FileNameLength = static_cast<DWORD>(target_name.size() * sizeof(wchar_t));
-        std::ranges::copy(target_name, rinfo->FileName);
+        std::memcpy(rename_buf.data() + offsetof(FILE_RENAME_INFO, FileName),
+                    target_name.data(), target_name.size() * sizeof(wchar_t));
         DWORD const rename_bytes = static_cast<DWORD>(rename_buf.size());
 
         auto tmp_leaf = std::filesystem::path(std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed))).native();

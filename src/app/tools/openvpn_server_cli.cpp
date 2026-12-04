@@ -84,10 +84,14 @@ namespace cli {
                 }
             }
 
-            [[nodiscard]] auto is_drained() const noexcept -> bool {
+            [[nodiscard]] auto is_quiesced() const noexcept -> bool {
                 return exited.load(std::memory_order_acquire) && (!host || host->quiesced()) &&
                     !failed.load(std::memory_order_acquire) && !tun_drain_failed.load(std::memory_order_acquire) &&
-                    (!tun_bridge || (tun_bridge->healthy() && tun_bridge->drained()));
+                    (!tun_bridge || tun_bridge->healthy());
+            }
+
+            [[nodiscard]] auto is_drained() const noexcept -> bool {
+                return is_quiesced() && (!tun_bridge || tun_bridge->drained());
             }
 
             auto stop() noexcept -> void {
@@ -96,14 +100,12 @@ namespace cli {
                 if (worker.joinable()) worker.join();
                 if (host) {
                     host->stop();
-                    if (io && !host->quiesced()) {
-                        try { io->restart(); (void)io->run(); } catch (...) {}
-                    }
+                    if (io && !host->quiesced()) { try { io->restart(); (void)io->run(); } catch (...) {} }
                     host.reset();
                 }
                 if (tun_bridge) {
                     tun_bridge->close();
-                    if (!tun_bridge->healthy()) failed.store(true, std::memory_order_release);
+                    if (!tun_bridge->healthy() || !tun_bridge->drained()) { tun_drain_failed.store(true, std::memory_order_release); failed.store(true, std::memory_order_release); }
                     tun_bridge.reset();
                 }
                 io.reset();
@@ -474,25 +476,17 @@ namespace cli {
         } catch (...) { return false; }
         return fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready && fut.get();
     }
-    auto OpenVpnServerRuntime::healthy() const noexcept -> bool {
-        if (!impl_) return true;
-        return !impl_->cleanup_failed.load(std::memory_order_acquire) &&
-            std::ranges::all_of(impl_->entries, [](auto const& e) {
-                return !e || (!e->failed.load(std::memory_order_acquire) && (!e->tun_bridge || e->tun_bridge->healthy()));
-            });
-    }
-    auto OpenVpnServerRuntime::failure() const -> std::optional<std::string> {
-        return healthy() ? std::nullopt : std::optional<std::string>{"OpenVPN server endpoint worker failed"};
-    }
+    auto OpenVpnServerRuntime::stop() noexcept -> void { if (impl_) { for (auto& e : impl_->entries) if (e) e->stop(); impl_->started = false; } }
     auto OpenVpnServerRuntime::begin_drain() noexcept -> void { if (impl_) for (auto& e : impl_->entries) if (e) e->begin_drain(); }
     auto OpenVpnServerRuntime::drained() const noexcept -> bool {
-        if (!impl_) return true;
-        return !impl_->cleanup_failed.load(std::memory_order_acquire) &&
-            std::ranges::all_of(impl_->entries, [](auto const& e) { return !e || e->is_drained(); });
+        return !impl_ || (!impl_->cleanup_failed.load(std::memory_order_acquire) &&
+            std::ranges::all_of(impl_->entries, [](auto const& e) { return !e || e->is_quiesced(); }));
     }
-    auto OpenVpnServerRuntime::stop() noexcept -> void {
-        if (!impl_) return;
-        for (auto& e : impl_->entries) if (e) e->stop();
-        impl_->started = false;
+    auto OpenVpnServerRuntime::healthy() const noexcept -> bool {
+        return !impl_ || (!impl_->cleanup_failed.load(std::memory_order_acquire) &&
+            std::ranges::all_of(impl_->entries, [](auto const& e) {
+                return !e || (!e->failed.load(std::memory_order_acquire) && (!e->tun_bridge || e->tun_bridge->healthy()));
+            }));
     }
+    auto OpenVpnServerRuntime::failure() const -> std::optional<std::string> { return healthy() ? std::nullopt : std::optional<std::string>{"OpenVPN server endpoint worker failed"}; }
 }

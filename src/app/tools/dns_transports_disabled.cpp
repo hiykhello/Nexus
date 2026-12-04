@@ -11,8 +11,10 @@ namespace cli {
 
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const&,
         std::optional<std::chrono::milliseconds>,std::optional<std::size_t>,dns::detail::TransportSnapshotRef,
-        std::optional<std::string>*)
+        std::optional<std::string>* trust_identity_out,PinnedTrustAnchors const*,PinnedTrustAnchors* trust_anchors_out)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
+        if (trust_identity_out) trust_identity_out->reset();
+        if (trust_anchors_out) trust_anchors_out->reset();
         switch (profile.transport) {
         case config::DnsSecurity::tls:
             return std::unexpected("DNS over TLS is unavailable in this build");
@@ -26,8 +28,10 @@ namespace cli {
         std::unreachable();
     }
 
-    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding)
+    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding,
+        std::optional<std::string>* hosts_hash_out)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
+        if (hosts_hash_out) hosts_hash_out->reset();
         switch (server.kind) {
         case config::DnsServerKind::dhcp: return prepare_dhcp_dns_transport(server);
         case config::DnsServerKind::mdns: return prepare_mdns_transport(server);

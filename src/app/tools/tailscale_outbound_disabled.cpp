@@ -10,7 +10,8 @@ namespace cli::tailscale_outbound {
         return std::unexpected("Tailscale endpoint is unavailable in this build");
     }
 
-    auto make_system_service(config::TailscaleEndpoint const&, std::string_view, config::DnsRouting const*, std::uint64_t)
+    auto make_system_service(config::TailscaleEndpoint const&, std::string_view, config::DnsRouting const*,
+                             std::uint64_t, std::shared_ptr<relay::Server>)
         -> std::expected<std::unique_ptr<SystemService>, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable in this build");
     }

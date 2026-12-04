@@ -79,31 +79,26 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     auto const& run_args = *parsed_args;
     bool traffic_stats = run_args.traffic_stats, config_is_dir = run_args.config_is_dir;
     unsigned workers = 1, host_parallelism = 1; std::optional<unsigned> workers_clamped_from;
-    std::chrono::milliseconds shutdown_grace{};
-    logging::Runtime logs;
-    std::shared_ptr<corosio::io_context> shared_io;
-    std::shared_ptr<relay::SharedDnsGeneration> dns_generation; std::unique_ptr<relay::SharedDnsGeneration> dns_gen_compat;
-    std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
+    std::chrono::milliseconds shutdown_grace{}; logging::Runtime logs;
+    std::shared_ptr<corosio::io_context> shared_io; std::shared_ptr<relay::SharedDnsGeneration> dns_generation;
+    std::unique_ptr<relay::SharedDnsGeneration> dns_gen_compat; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
     std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
     std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id, masque_secrets_id;
     ListenerReload listener_reload; TunLiveReload tun_live_reload; AdHocOutboundProber outbound_prober;
     utility::scope_exit retire_active_vpn_dns([&]() noexcept { cli::retire_vpn_dns_generation(listener_reload.listener_generation); });
-    std::shared_ptr<relay::RouteSnapshots> route_snapshots;
-    std::shared_ptr<dns::ReverseCache> reverse_cache; RemoteRulesetManager remote_rulesets; LocalRulesetWatcher local_rulesets{std::chrono::milliseconds(200), std::chrono::milliseconds(1000), &notify_proxy_control_wakeup}; cli::ProxyProviderManager proxy_providers; std::optional<cli::ProxyProviderManager::StagedReload> initial_providers;
+    std::shared_ptr<relay::RouteSnapshots> route_snapshots; std::shared_ptr<dns::ReverseCache> reverse_cache;
+    RemoteRulesetManager remote_rulesets; LocalRulesetWatcher local_rulesets{std::chrono::milliseconds(200), std::chrono::milliseconds(1000), &notify_proxy_control_wakeup};
+    cli::ProxyProviderManager proxy_providers; std::optional<cli::ProxyProviderManager::StagedReload> initial_providers;
     std::optional<OutboundGroupHealth> group_health; std::optional<cli::RouteFiles> group_route_files;
     std::string_view reload_unavailable="no traffic rule files configured"; cli::DnsMessageRuntime dns_messages(logs);
-    cli::LocalControl control; control_api::HttpControlServer http_control;
-    std::optional<config::ControlHttpConfig> control_http_config;
+    cli::LocalControl control; control_api::HttpControlServer http_control; std::optional<config::ControlHttpConfig> control_http_config;
     std::optional<config::NtpConfig> ntp_config; config::ServicesConfig services_config{};
-    std::vector<config::CertificateProviderConfig> cert_provider_configs;
-    cli::CertificateProviderScope cert_providers;
+    std::vector<config::CertificateProviderConfig> cert_provider_configs; cli::CertificateProviderScope cert_providers;
     cli::NtpRuntime ntp_runtime; cli::OptionalServicesRuntime services_runtime; cli::CertReloaderHub cert_reloaders; std::shared_ptr<void> acme_credential;
-    std::shared_ptr<relay::ShadowsocksUserDirectory> ssmapi_users;
-    cli::SelectorState selector_state;
+    std::shared_ptr<relay::ShadowsocksUserDirectory> ssmapi_users; cli::SelectorState selector_state;
     std::shared_ptr<::platform::network::Monitor> network; std::shared_ptr<relay::GroupRuntimeHooks> group_hooks;
     ::platform::network::EgressResetTracker network_reset; bool need_interrupt_traffic = false;
-    std::string control_socket; std::optional<std::uint32_t> control_read_uid;
-    ControlOperations control_operations; RuntimeRouteModeController route_mode;
+    std::string control_socket; std::optional<std::uint32_t> control_read_uid; ControlOperations control_operations; RuntimeRouteModeController route_mode;
     auto udp=std::make_shared<UdpRuntime>(); Hy2Runtime hy2; TuicRuntime tuic; TunRuntime tun;
     MasqueRuntime masque{corosio::should_use_uring()}; cli::OpenVpnServerRuntime openvpn_servers; cli::EndpointSystemTunRuntime system_endpoints;
     {
@@ -125,7 +120,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             if (auto created=::state::ensure_private_directory(*root); !created) return log_failure(logs,logging::Domain::core,"state directory",::state::describe(created.error().stage));
         }
         auto restored=initialize_selector_state(selector_state,*config,&logs);
-        if (!restored) {return log_failure(logs,logging::Domain::core,"proxy configuration failed",restored.error());}
+        if (!restored) return log_failure(logs,logging::Domain::core,"proxy configuration failed",restored.error());
         if (reloadable_tcp(*config)) {
             listener_reload.tcp_admission=std::make_shared<relay::TcpAdmission>();
             udp->stage_admission(nullptr,1);
@@ -138,12 +133,10 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (auto ok=cert_providers.prepare(cert_provider_configs); !ok) return log_failure(logs,logging::Domain::core,"certificate-provider",ok.error());
         auto observe_neighbors=std::ranges::any_of(config->inbounds,uses_transparent_metadata);
         if (config->direct_network || config->defaults.auto_detect_interface || config->defaults.default_network_strategy ||
-            !control_socket.empty() || control_http_config || observe_neighbors ||
-            config->ordered_tcp.has_value() || config->dns.has_value() || !config->selectors.empty())
+            !control_socket.empty() || control_http_config || observe_neighbors || config->ordered_tcp.has_value() || config->dns.has_value() || !config->selectors.empty())
             network=std::make_shared<::platform::network::Monitor>(observe_neighbors);
         if (!config->selectors.empty() || listener_reload.tcp_admission) group_hooks=std::make_shared<relay::GroupRuntimeHooks>(&notify_proxy_control_wakeup);
-        need_interrupt_traffic = config->defaults.find_process || std::ranges::any_of(config->selectors,
-            [](auto const& g) { return g.interrupt_exist_connections; });
+        need_interrupt_traffic = config->defaults.find_process || std::ranges::any_of(config->selectors, [](auto const& g) { return g.interrupt_exist_connections; });
         if (config->direct_network) {
             auto& binding=config->direct_tcp_options.binding;
             binding.network=std::make_shared<::platform::network::InterfaceSelection>(
@@ -271,7 +264,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!control_socket.empty() || control_http_config) route_outbound_names=cli::outbound_names(*config);
         if (auto sec=cli::outbound_secrets_fingerprint(*config); !sec) return log_failure(logs,logging::Domain::core,"outbound credentials",sec.error());
         else outbound_secrets_id=std::move(*sec);
-        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config, &rule_input); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
+        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config, &rule_input,
+                [&](std::size_t idx) { return idx < dns_transports->size() ? cli::dns_protection_hosts_hash((*dns_transports)[idx].get()) : std::nullopt; });
+            !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
         else masque_secrets_id=std::move(*msec);
         if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config ||
             masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0 || system_endpoints.has_endpoints())
@@ -331,11 +326,26 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (proxy_providers.has_providers()) proxy_providers.start_background(logs);
     bool provider_sync_trigger = false; std::optional<cli::ProxyProviderManager::StagedReload> staged_providers;
     auto reload_routes=[&](std::string_view input,config::Config requested) -> std::expected<void,std::string> {
-        auto next_sec = cli::outbound_secrets_fingerprint(requested);
+        auto checked = cli::run_detail::apply_selector_choices_safely(
+            requested, selector_state.choices(), nullptr, nullptr, reload_config ? &*reload_config : nullptr);
+        auto next_sec = cli::outbound_secrets_fingerprint(checked);
         if (!next_sec) return std::unexpected(std::move(next_sec.error()));
         bool const secrets_changed = (*next_sec != outbound_secrets_id);
-        if (reload_config && !system_endpoints_reload_compatible(*reload_config, requested))
+        if (secrets_changed && !listener_reload.tcp_admission)
+            return std::unexpected("changing outbound credentials requires restart");
+        if (reload_config && !cli::system_endpoints_reload_compatible(*reload_config, checked))
             return std::unexpected("system endpoint change requires restart");
+        if (!masque_secrets_id.empty()) {
+            cli::RuleFileInput pre_input(run_args.config_path);
+            if (checked.dns && !checked.dns->rule_files.empty()) {
+                if (auto staged = remote_rulesets.prepare_reload(checked, input, pre_input); !staged)
+                    return std::unexpected(std::move(staged.error()));
+            }
+            auto next_msec = cli::system_endpoint_secrets_fingerprint(checked, &pre_input);
+            if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+            if (*next_msec != masque_secrets_id)
+                return std::unexpected("system endpoint credential change requires restart");
+        }
         auto staged_ovpn = openvpn_servers.prepare_reload(requested, &logs, secrets_changed);
         if (!staged_ovpn) return std::unexpected(std::move(staged_ovpn.error()));
         auto staged_secrets = outbound_secrets_id;
@@ -386,7 +396,17 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 bool(listener_reload.tcp_admission), has_rtun, proxy_providers.has_providers(), outbound_secrets_id,
                 [&](std::string_view raw) { return proxy_providers.expand_kdl(raw); },
                 [](config::Config const& c) { return cli::outbound_secrets_fingerprint(c); },
-                reload_identity, tun_live_reload.tun_live_identity);
+                reload_identity, tun_live_reload.tun_live_identity,
+                [&](config::Config& cfg) { cfg = cli::run_detail::apply_selector_choices_safely(cfg, selector_state.choices(), nullptr, nullptr, &*reload_config); },
+                [&](config::Config const& cfg, std::string_view expanded_kdl) -> std::expected<bool, std::string> {
+                    if (masque_secrets_id.empty()) return false;
+                    cli::RuleFileInput pre_input(run_args.config_path);
+                    if (cfg.dns && !cfg.dns->rule_files.empty())
+                        if (auto staged = remote_rulesets.prepare_reload(cfg, expanded_kdl, pre_input); !staged) return std::unexpected(std::move(staged.error()));
+                    auto next_msec = cli::system_endpoint_secrets_fingerprint(cfg, &pre_input);
+                    if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+                    return *next_msec != masque_secrets_id;
+                });
         };
         std::optional<CoreComponentHealthState> cur_health;
         if (command.front() == "status") { (void)sync_health(); cur_health = read_runtime_health(); }

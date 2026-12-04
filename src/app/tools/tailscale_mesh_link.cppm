@@ -18,6 +18,12 @@ export namespace cli::tailscale_endpoint {
         std::mutex slot_mutex_;
         std::vector<bool> slot_used_;
     public:
+        UserspaceLink() noexcept {
+            hub_.set_port_owner_lookup([](void* ctx, std::uint8_t proto, std::uint16_t port) noexcept {
+                return static_cast<relay::L3PortPool const*>(ctx)->owner_of(proto, port);
+            }, port_pool_.get());
+        }
+        ~UserspaceLink() noexcept { hub_.set_port_owner_lookup(nullptr, nullptr); }
         auto set_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
             hub_.set_tx_wake(fn, ctx);
         }

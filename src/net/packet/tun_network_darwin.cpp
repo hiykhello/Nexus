@@ -260,7 +260,7 @@ namespace packet {
         std::string ifname; unsigned int ifindex = 0;
         std::vector<TunCidr> installed_v4, installed_v6;
         std::vector<RouteRecord> installed_routes;
-        bool has_saved_mtu = false, has_saved_flags = false, active = false, final_dropped = false;
+        bool has_saved_mtu = false, has_saved_flags = false, active = false, final_dropped = false, leak_observed = false;
         int saved_mtu = 0; short saved_flags = 0;
         auto shutdown(bool final_destroy) noexcept -> void;
     };
@@ -368,8 +368,8 @@ namespace packet {
             return {};
         };
         auto install_exclude = [&](TunCidr const& exc, GatewayAddr const& gw) -> std::error_code {
-            auto& [mu, entries] = darwin_bypass_registry();
-            std::lock_guard lk(mu);
+            auto& [mu, entries] = darwin_bypass_registry(); std::lock_guard lk(mu);
+            impl_->installed_routes.reserve(impl_->installed_routes.size() + 1);
             if (auto eit = find_darwin_bypass(entries, exc, gw); eit != entries.end()) {
                 if (!route_matches(rtm, exc, gw, gw.ifindex, seq)) {
                     auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
@@ -378,37 +378,39 @@ namespace packet {
                 }
                 ++eit->refs; impl_->installed_routes.push_back({exc, gw, false}); return {};
             }
+            entries.reserve(entries.size() + 1);
             auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
             if (!err) { entries.push_back({exc, gw, 1, true}); impl_->installed_routes.push_back({exc, gw, false}); }
-            else if (err == std::errc::file_exists && route_matches(rtm, exc, gw, gw.ifindex, seq)) {
-                entries.push_back({exc, gw, 1, false}); impl_->installed_routes.push_back({exc, gw, false});
-            } else return err;
+            else if (err == std::errc::file_exists && route_matches(rtm, exc, gw, gw.ifindex, seq)) { entries.push_back({exc, gw, 1, false}); impl_->installed_routes.push_back({exc, gw, false}); }
+            else return err;
             return {};
         };
         auto tun_gw = make_iface_gateway(impl_->ifindex);
         auto install_capture = [&](TunCidr const& rt) -> std::error_code {
+            impl_->installed_routes.reserve(impl_->installed_routes.size() + 1);
             auto err = route_msg(rtm, RTM_ADD, rt, tun_gw, seq++);
             if (!err) impl_->installed_routes.push_back({rt, tun_gw, true});
             else if (err != std::errc::file_exists || !route_matches(rtm, rt, tun_gw, impl_->ifindex, seq)) return err;
             return {};
         };
         register_darwin_tun(impl_->ifindex);
-        auto applied = apply_tun_route_plan(
-            plan, resolve_exclude, configure_interface, install_exclude, install_capture, [&]() noexcept { stop(); });
+        auto applied = apply_tun_route_plan(plan, resolve_exclude, configure_interface, install_exclude, install_capture, [&]() noexcept { stop(); });
         if (!applied) return std::unexpected(applied.error());
-        impl_->active = true;
-        return {};
+        impl_->active = true; return {};
     }
 
     auto DarwinTunNetwork::Impl::shutdown(bool final_destroy) noexcept -> void {
         auto drop_bypass_refs = [&] {
             if (final_dropped) return;
             final_dropped = true;
-            auto& [mu, entries] = darwin_bypass_registry();
-            std::lock_guard lk(mu);
-            for (auto const& r : installed_routes) if (!r.is_capture)
-                if (auto eit = find_darwin_bypass(entries, r.dst, r.gw); eit != entries.end())
-                    if (eit->refs > 1) --eit->refs; else if (!eit->owned) entries.erase(eit); else eit->refs = 0;
+            auto& [mu, entries] = darwin_bypass_registry(); std::lock_guard lk(mu);
+            for (auto it = installed_routes.begin(); it != installed_routes.end();) {
+                if (it->is_capture) { ++it; continue; }
+                if (auto eit = find_darwin_bypass(entries, it->dst, it->gw); eit != entries.end()) {
+                    if (eit->refs > 1) --eit->refs; else if (!eit->owned) entries.erase(eit); else { eit->refs = 0; leak_observed = true; }
+                }
+                it = installed_routes.erase(it);
+            }
         };
         if (!installed_routes.empty()) {
             if (int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
@@ -427,7 +429,8 @@ namespace packet {
                         if (eit == entries.end()) { it = installed_routes.erase(it); continue; }
                         if (eit->refs > 1) { --eit->refs; it = installed_routes.erase(it); continue; }
                         if (!eit->owned || !route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++)) { entries.erase(eit); it = installed_routes.erase(it); }
-                        else if (final_destroy && !final_dropped) eit->refs = 0;
+                        else if (final_destroy && !final_dropped) { eit->refs = 0; leak_observed = true; it = installed_routes.erase(it); }
+                        else ++it;
                     }
                     if (final_destroy) final_dropped = true;
                 } else if (final_destroy) drop_bypass_refs();
@@ -470,12 +473,8 @@ namespace packet {
     auto DarwinTunNetwork::stop() noexcept -> void { if (impl_) impl_->shutdown(false); }
     auto DarwinTunNetwork::close_final() noexcept -> bool { if (impl_) impl_->shutdown(true); return drained(); }
     auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
-    auto DarwinTunNetwork::drained() const noexcept -> bool {
-        return !impl_ || (impl_->installed_routes.empty() && impl_->installed_v6.empty() && impl_->installed_v4.empty() && !impl_->has_saved_mtu && !impl_->has_saved_flags);
-    }
-    auto DarwinTunNetwork::active_excludes() const -> std::vector<TunCidr> {
-        std::vector<TunCidr> out; if (impl_) for (auto const& r : impl_->installed_routes) if (!r.is_capture) out.push_back(r.dst); return out;
-    }
+    auto DarwinTunNetwork::drained() const noexcept -> bool { return !impl_ || (!impl_->leak_observed && impl_->installed_routes.empty() && impl_->installed_v6.empty() && impl_->installed_v4.empty() && !impl_->has_saved_mtu && !impl_->has_saved_flags); }
+    auto DarwinTunNetwork::active_excludes() const -> std::vector<TunCidr> { std::vector<TunCidr> out; if (impl_) for (auto const& r : impl_->installed_routes) if (!r.is_capture) out.push_back(r.dst); return out; }
     auto has_darwin_physical_underlay_route(std::uint8_t family, std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool> {
         if (family != 4 && family != 6) return std::nullopt;
         int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); if (rtm < 0) return std::nullopt;

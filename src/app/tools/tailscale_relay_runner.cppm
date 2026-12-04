@@ -136,7 +136,8 @@ export namespace cli::tailscale_endpoint::runner_detail {
         auto wake_all() noexcept -> void { sel_wake.set(); stop_wake.set(); tx_wake.set(); probe_wake.set(); }
         auto pick_dynamic_relay() -> std::optional<ds::DerpTarget> {
             if (pinned_exit_derp_region != 0) if (auto p = selector.select_for_region(pinned_exit_derp_region)) return p;
-            return home_dynamic ? home_dynamic : selector.select_home();
+            if (auto p = selector.select_home()) return p;
+            return home_dynamic;
         }
     };
 

@@ -382,7 +382,8 @@ namespace config {
                 auto view_policy = node;
                 std::erase_if(view_policy.children, [](auto const& field) {
                     return field.name != "rule" && field.name != "rule-set" &&
-                        field.name != "strategy" && field.name != "edns";
+                        field.name != "strategy" && field.name != "edns" &&
+                        field.name != "disable-cache" && field.name != "optimistic-cache-seconds";
                 });
                 auto encoded = g::write_kdl(g::KdlDocument{std::move(view_policy)});
                 if (!encoded) return error("cannot encode the DNS bootstrap view policy");

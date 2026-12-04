@@ -151,6 +151,17 @@ namespace {
             require(platform::launchd_plist_path(platform::launchd_service_label("example.edge"), false, tmp.string()) ==
                 (tmp / "org.nexus.core.daemon.example.edge.plist").string(),
                 "dotted canonical launchd plist path");
+#ifdef __APPLE__
+            auto edge_plist = tmp / "org.nexus.core.daemon.symlink-edge.plist";
+            std::error_code sym_ec;
+            std::filesystem::create_symlink(tmp / "org.nexus.apple.daemon.plist", edge_plist, sym_ec);
+            if (!sym_ec) {
+                platform::ServiceSpec sym_spec{.name = "symlink-edge", .binary_path = "/usr/bin/nexus", .config_path = "/etc/nexus/c.kdl"};
+                require(!platform::install_service(sym_spec, tmp.string(), false).has_value() &&
+                    !platform::uninstall_service("symlink-edge", false, false, tmp.string()).has_value(),
+                    "reject symlink plist on macOS install/uninstall");
+            }
+#endif
         }
         std::filesystem::remove_all(tmp);
 

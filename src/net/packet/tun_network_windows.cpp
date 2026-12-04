@@ -30,6 +30,7 @@ namespace packet {
         using GetForwardFn = decltype(&::GetIpForwardEntry2);
         using DeleteForwardFn = decltype(&::DeleteIpForwardEntry2);
         using GetBestRoute2Fn = decltype(&::GetBestRoute2);
+        using GetBestInterfaceExFn = DWORD(WINAPI*)(struct sockaddr*, PDWORD);
         using GetIpForwardTable2Fn = decltype(&::GetIpForwardTable2);
         using FreeMibTableFn = decltype(&::FreeMibTable);
         using InitIpIfaceFn = decltype(&::InitializeIpInterfaceEntry);
@@ -111,6 +112,44 @@ namespace packet {
                 same_sockaddr_inet(a.DestinationPrefix.Prefix, b.DestinationPrefix.Prefix) &&
                 same_sockaddr_inet(a.NextHop, b.NextHop);
         }
+        auto is_win_unreachable(DWORD err) noexcept -> bool {
+            return err == ERROR_NOT_FOUND || err == ERROR_NETWORK_UNREACHABLE || err == ERROR_HOST_UNREACHABLE ||
+                err == WSAENETUNREACH || err == WSAENETDOWN || err == WSAEHOSTUNREACH;
+        }
+        auto query_win_physical_egress(TunCidr const& exc, std::uint64_t tun_luid, InitForwardFn init_f,
+                                       GetBestInterfaceExFn get_best_if, GetBestRoute2Fn get_best,
+                                       GetIpForwardTable2Fn get_fwd_table, FreeMibTableFn free_mib) noexcept
+            -> std::expected<std::optional<ResolvedExclude>, DWORD> {
+            if (!init_f || (!get_best && (!get_fwd_table || !free_mib)))
+                return std::unexpected(DWORD{ERROR_CALL_NOT_IMPLEMENTED});
+            SOCKADDR_INET dst{}, best_src{};
+            to_sockaddr_inet(exc, dst);
+            if (get_best_if && get_best) {
+                DWORD best_idx = 0;
+                DWORD gst = get_best_if(reinterpret_cast<struct sockaddr*>(&dst), &best_idx);
+                if (gst == NO_ERROR && best_idx != 0) {
+                    MIB_IPFORWARD_ROW2 best{}; init_f(&best);
+                    auto st = get_best(nullptr, best_idx, nullptr, &dst, 0, &best, &best_src);
+                    if (st == NO_ERROR && !is_windows_tun_luid(best.InterfaceLuid.Value, tun_luid))
+                        return std::optional<ResolvedExclude>{ResolvedExclude{best.InterfaceLuid, best.NextHop}};
+                    if (st != NO_ERROR && !is_win_unreachable(st)) return std::unexpected(st);
+                } else if (gst != NO_ERROR && !is_win_unreachable(gst)) return std::unexpected(gst);
+            }
+            if (!get_fwd_table || !free_mib) return std::optional<ResolvedExclude>{std::nullopt};
+            PMIB_IPFORWARD_TABLE2 tbl = nullptr;
+            auto tst = get_fwd_table(exc.family == 6 ? AF_INET6 : AF_INET, &tbl);
+            if (tst != NO_ERROR || !tbl) return std::unexpected(tst ? tst : DWORD{ERROR_NOT_FOUND});
+            struct TblGuard { PMIB_IPFORWARD_TABLE2 p; FreeMibTableFn fn; ~TblGuard() { if (p && fn) fn(p); } } tguard{tbl, free_mib};
+            std::optional<MIB_IPFORWARD_ROW2> chosen;
+            for (ULONG i = 0; i < tbl->NumEntries; ++i) {
+                auto const& r = tbl->Table[i];
+                if (r.Loopback || is_windows_tun_luid(r.InterfaceLuid.Value, tun_luid) || !win_prefix_covers(r.DestinationPrefix, exc)) continue;
+                if (!chosen || r.DestinationPrefix.PrefixLength > chosen->DestinationPrefix.PrefixLength ||
+                    (r.DestinationPrefix.PrefixLength == chosen->DestinationPrefix.PrefixLength && r.Metric < chosen->Metric)) chosen = r;
+            }
+            if (!chosen) return std::optional<ResolvedExclude>{std::nullopt};
+            return std::optional<ResolvedExclude>{ResolvedExclude{chosen->InterfaceLuid, chosen->NextHop}};
+        }
     }
 
     struct WindowsTunNetwork::Impl {
@@ -124,7 +163,7 @@ namespace packet {
         DeleteUnicastFn del_unicast = nullptr;
         DeleteForwardFn del_forward = nullptr;
         std::uint64_t adapter_luid = 0;
-        bool active = false, registered_luid = false, final_dropped = false;
+        bool active = false, registered_luid = false, final_dropped = false, leak_observed = false;
 
         ~Impl() { shutdown(true); }
         auto shutdown(bool final_destroy = false) noexcept -> void {
@@ -133,14 +172,15 @@ namespace packet {
                 final_dropped = true;
                 auto& [mu, entries] = windows_bypass_registry();
                 std::lock_guard lk(mu);
-                for (auto it = routes.begin(); it != routes.end(); ++it) {
-                    if (it->is_capture) continue;
+                for (auto it = routes.begin(); it != routes.end();) {
+                    if (it->is_capture) { ++it; continue; }
                     if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, it->row); });
                         eit != entries.end()) {
                         if (eit->refs > 1) --eit->refs;
                         else if (!eit->owned) entries.erase(eit);
-                        else eit->refs = 0;
+                        else { eit->refs = 0; leak_observed = true; }
                     }
+                    it = routes.erase(it);
                 }
             };
             if (del_forward) {
@@ -161,7 +201,7 @@ namespace packet {
                         if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
                         auto st = del_forward(&it->row);
                         if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes.erase(it); }
-                        else if (final_destroy && !final_dropped) eit->refs = 0;
+                        else if (final_destroy && !final_dropped) { eit->refs = 0; leak_observed = true; it = routes.erase(it); }
                     }
                     if (final_destroy) final_dropped = true;
                 } else if (final_destroy) {
@@ -242,6 +282,7 @@ namespace packet {
         auto get_f = reinterpret_cast<GetForwardFn>(::GetProcAddress(iphlp, "GetIpForwardEntry2"));
         impl_->del_forward = reinterpret_cast<DeleteForwardFn>(::GetProcAddress(iphlp, "DeleteIpForwardEntry2"));
         auto get_best = reinterpret_cast<GetBestRoute2Fn>(::GetProcAddress(iphlp, "GetBestRoute2"));
+        auto get_best_if = reinterpret_cast<GetBestInterfaceExFn>(::GetProcAddress(iphlp, "GetBestInterfaceEx"));
         auto get_fwd_table = reinterpret_cast<GetIpForwardTable2Fn>(::GetProcAddress(iphlp, "GetIpForwardTable2"));
         auto free_mib = reinterpret_cast<FreeMibTableFn>(::GetProcAddress(iphlp, "FreeMibTable"));
         auto init_if = reinterpret_cast<InitIpIfaceFn>(::GetProcAddress(iphlp, "InitializeIpInterfaceEntry"));
@@ -261,34 +302,13 @@ namespace packet {
         impl_->routes.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
 
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<ResolvedExclude, std::error_code> {
-            if (!get_best) return std::unexpected(std::make_error_code(std::errc::function_not_supported));
-            SOCKADDR_INET dst{}, best_src{};
-            to_sockaddr_inet(exc, dst);
-            MIB_IPFORWARD_ROW2 best{};
-            init_f(&best);
-            auto st = get_best(nullptr, 0, nullptr, &dst, 0, &best, &best_src);
-            if (st == NO_ERROR && !is_windows_tun_luid(best.InterfaceLuid.Value, adapter_luid))
-                return ResolvedExclude{best.InterfaceLuid, best.NextHop};
-            if (st != NO_ERROR && st != ERROR_NOT_FOUND && st != ERROR_NETWORK_UNREACHABLE && st != ERROR_HOST_UNREACHABLE)
-                return std::unexpected(std::error_code{static_cast<int>(st), std::system_category()});
-            if (!get_fwd_table || !free_mib)
-                return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            PMIB_IPFORWARD_TABLE2 tbl = nullptr;
-            auto tst = get_fwd_table(exc.family == 6 ? AF_INET6 : AF_INET, &tbl);
-            if (tst != NO_ERROR || !tbl)
-                return std::unexpected(std::error_code{static_cast<int>(tst ? tst : ERROR_NOT_FOUND), std::system_category()});
-            struct TblGuard { PMIB_IPFORWARD_TABLE2 p; FreeMibTableFn fn; ~TblGuard() { if (p && fn) fn(p); } } tguard{tbl, free_mib};
-            std::optional<MIB_IPFORWARD_ROW2> chosen;
-            for (ULONG i = 0; i < tbl->NumEntries; ++i) {
-                auto const& r = tbl->Table[i];
-                if (r.Loopback || is_windows_tun_luid(r.InterfaceLuid.Value, adapter_luid)) continue;
-                if (!win_prefix_covers(r.DestinationPrefix, exc)) continue;
-                if (!chosen || r.DestinationPrefix.PrefixLength > chosen->DestinationPrefix.PrefixLength ||
-                    (r.DestinationPrefix.PrefixLength == chosen->DestinationPrefix.PrefixLength && r.Metric < chosen->Metric))
-                    chosen = r;
+            auto r = query_win_physical_egress(exc, adapter_luid, init_f, get_best_if, get_best, get_fwd_table, free_mib);
+            if (!r) {
+                if (r.error() == ERROR_CALL_NOT_IMPLEMENTED) return std::unexpected(std::make_error_code(std::errc::function_not_supported));
+                return std::unexpected(std::error_code{static_cast<int>(r.error()), std::system_category()});
             }
-            if (!chosen) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            return ResolvedExclude{chosen->InterfaceLuid, chosen->NextHop};
+            if (!*r) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
+            return **r;
         };
         auto configure_interface = [&]() -> std::error_code {
             bool const need_v4 = std::ranges::any_of(plan.addresses, [](auto const& a) { return a.family == 4; }) ||
@@ -348,6 +368,8 @@ namespace packet {
             };
             auto& [mu, entries] = windows_bypass_registry();
             std::lock_guard lk(mu);
+            entries.reserve(entries.size() + 1);
+            impl_->routes.reserve(impl_->routes.size() + 1);
             if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, row); });
                 eit != entries.end()) {
                 if (!matches_existing()) {
@@ -366,6 +388,7 @@ namespace packet {
             return {};
         };
         auto install_capture = [&](TunCidr const& rt) -> std::error_code {
+            impl_->routes.reserve(impl_->routes.size() + 1);
             MIB_IPFORWARD_ROW2 row{};
             init_f(&row);
             row.InterfaceLuid.Value = adapter_luid;
@@ -403,7 +426,7 @@ namespace packet {
     }
 
     auto WindowsTunNetwork::drained() const noexcept -> bool {
-        return !impl_ || (impl_->routes.empty() && impl_->addresses.empty() &&
+        return !impl_ || (!impl_->leak_observed && impl_->routes.empty() && impl_->addresses.empty() &&
             std::ranges::none_of(impl_->saved_iface, [](auto const& s) { return s.valid; }));
     }
     auto WindowsTunNetwork::active_excludes() const -> std::vector<TunCidr> {
@@ -431,27 +454,12 @@ namespace packet {
         struct FreeMod { HMODULE h; ~FreeMod() { if (h) ::FreeLibrary(h); } } mod{iphlp};
         auto init_f = reinterpret_cast<InitForwardFn>(::GetProcAddress(iphlp, "InitializeIpForwardEntry"));
         auto get_best = reinterpret_cast<GetBestRoute2Fn>(::GetProcAddress(iphlp, "GetBestRoute2"));
+        auto get_best_if = reinterpret_cast<GetBestInterfaceExFn>(::GetProcAddress(iphlp, "GetBestInterfaceEx"));
         auto get_fwd_table = reinterpret_cast<GetIpForwardTable2Fn>(::GetProcAddress(iphlp, "GetIpForwardTable2"));
         auto free_mib = reinterpret_cast<FreeMibTableFn>(::GetProcAddress(iphlp, "FreeMibTable"));
-        if (!init_f || !get_best) return std::nullopt;
         TunCidr exc{family, address, static_cast<std::uint8_t>(family == 6 ? 128 : 32)};
-        SOCKADDR_INET dst{}, best_src{};
-        to_sockaddr_inet(exc, dst);
-        MIB_IPFORWARD_ROW2 best{};
-        init_f(&best);
-        auto st = get_best(nullptr, 0, nullptr, &dst, 0, &best, &best_src);
-        if (st == NO_ERROR && !is_windows_tun_luid(best.InterfaceLuid.Value, 0)) return true;
-        if (st != NO_ERROR && st != ERROR_NOT_FOUND && st != ERROR_NETWORK_UNREACHABLE && st != ERROR_HOST_UNREACHABLE) return std::nullopt;
-        if (!get_fwd_table || !free_mib) return false;
-        PMIB_IPFORWARD_TABLE2 tbl = nullptr;
-        auto tst = get_fwd_table(family == 6 ? AF_INET6 : AF_INET, &tbl);
-        if (tst != NO_ERROR || !tbl) return std::nullopt;
-        struct TblGuard { PMIB_IPFORWARD_TABLE2 p; FreeMibTableFn fn; ~TblGuard() { if (p && fn) fn(p); } } tguard{tbl, free_mib};
-        for (ULONG i = 0; i < tbl->NumEntries; ++i) {
-            auto const& r = tbl->Table[i];
-            if (!r.Loopback && !is_windows_tun_luid(r.InterfaceLuid.Value, 0) && win_prefix_covers(r.DestinationPrefix, exc)) return true;
-        }
-        return false;
+        auto r = query_win_physical_egress(exc, 0, init_f, get_best_if, get_best, get_fwd_table, free_mib);
+        return r ? std::optional<bool>(r->has_value()) : std::nullopt;
     }
 #else
     struct WindowsTunNetwork::Impl { bool active = false; };

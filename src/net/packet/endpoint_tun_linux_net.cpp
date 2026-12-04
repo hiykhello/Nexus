@@ -42,29 +42,17 @@ namespace packet::endpoint_tun_detail {
         }
 
         auto describe_failure(TunNetworkFailure const& f) -> std::string {
-            std::string msg = "Linux endpoint TUN failure (stage=" +
-                std::to_string(static_cast<int>(f.stage)) + ", code=" +
-                std::to_string(static_cast<int>(f.code)) + ")";
+            std::string msg = "Linux endpoint TUN failure (stage=" + std::to_string(static_cast<int>(f.stage)) + ", code=" + std::to_string(static_cast<int>(f.code)) + ")";
             if (f.system) msg += ": " + f.system.message();
             return msg;
         }
-
-        auto open_nl_socket(nl::Socket<>& sock) -> std::expected<void, std::string> {
-            if (auto r = sock.open(); !r) return std::unexpected("cannot open netlink socket for endpoint bypass");
-            return {};
-        }
-
+        auto open_nl_socket(nl::Socket<>& sock) -> std::expected<void, std::string> { if (auto r = sock.open(); !r) return std::unexpected("cannot open netlink socket for endpoint bypass"); return {}; }
         auto make_bypass_record(TunCidr const& exc, RouteRec const& egress) -> RouteRec {
             RouteRec rec{};
-            rec.destination = {exc.family, exc.address, exc.prefix};
-            rec.table = abi::RT_TABLE_MAIN;
-            rec.index = egress.index;
-            rec.priority = 100;
-            rec.protocol = abi::RTPROT_BOOT;
-            rec.scope = egress.gateway ? static_cast<std::uint8_t>(abi::RT_SCOPE_UNIVERSE)
-                                       : static_cast<std::uint8_t>(abi::RT_SCOPE_LINK);
-            rec.type = abi::RTN_UNICAST;
-            rec.gateway = egress.gateway;
+            rec.destination = {exc.family, exc.address, exc.prefix}; rec.table = abi::RT_TABLE_MAIN; rec.index = egress.index;
+            rec.priority = 100; rec.protocol = abi::RTPROT_BOOT;
+            rec.scope = egress.gateway ? static_cast<std::uint8_t>(abi::RT_SCOPE_UNIVERSE) : static_cast<std::uint8_t>(abi::RT_SCOPE_LINK);
+            rec.type = abi::RTN_UNICAST; rec.gateway = egress.gateway;
             return rec;
         }
 
@@ -100,18 +88,29 @@ namespace packet::endpoint_tun_detail {
             nl::Request req(abi::RTM_GETROUTE, abi::NLM_F_REQUEST, header);
             req.append(abi::RTA_DST, std::span(exc.address).first(exc.family == 6 ? std::size_t{16} : std::size_t{4}));
             std::optional<RouteRec> exact;
+            bool matched_tun = false, saw_non_unicast = false;
             auto qres = sock.query(std::move(req), dl, [&](nl::Message msg) -> std::expected<void, nl::Failure> {
                 if (msg.header.nlmsg_type != abi::RTM_NEWROUTE) return {};
                 auto parsed = tun_network_detail::parse_route<RouteRec>(msg);
-                if (parsed && !is_linux_tun_index(parsed->index, tun_ifindex) && !exact) exact = *parsed;
+                if (!parsed) return {};
+                if (is_linux_tun_index(parsed->index, tun_ifindex)) { matched_tun = true; return {}; }
+                if (parsed->type != abi::RTN_UNICAST) { saw_non_unicast = true; return {}; }
+                if (!exact) exact = *parsed;
                 return {};
             });
-            if (qres && exact) return exact;
+            if (!qres) {
+                auto const sys = qres.error().system;
+                if (qres.error().rejected && (sys == std::errc::network_unreachable || sys == std::errc::host_unreachable ||
+                    sys == std::errc::no_such_process || sys == std::errc::address_not_available)) return std::optional<RouteRec>{};
+                return std::unexpected("failed to inspect underlay routing table");
+            }
+            if (exact) return exact;
+            if (saw_non_unicast || !matched_tun) return std::optional<RouteRec>{};
             tun_network_detail::View view(sock, 0, dl);
             std::optional<RouteRec> best;
             auto res = view.template routes<RouteRec>(exc.family, [&](RouteRec const& r) -> std::expected<void, nl::Failure> {
                 if (r.table != abi::RT_TABLE_MAIN || r.type != abi::RTN_UNICAST || is_linux_tun_index(r.index, tun_ifindex)) return {};
-                TunCidr cand{r.destination.family, r.destination.address, r.destination.prefix};
+                TunCidr cand{r.destination.family, r.destination.bytes, r.destination.prefix};
                 if (cand.prefix > exc.prefix || !tun_cidr_covers(cand, exc)) return {};
                 if (!best || r.destination.prefix > best->destination.prefix ||
                     (r.destination.prefix == best->destination.prefix && r.priority < best->priority))
@@ -149,14 +148,9 @@ namespace packet::endpoint_tun_detail {
                 if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
                 if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
                 auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
-                if (ack || (!ack && ack.error().system == std::errc::no_such_process) ||
-                    route_matches_egress(sock, *it, dl) == false) {
-                    entries.erase(eit);
-                    it = routes.erase(it);
-                } else if (final_destroy) {
-                    eit->refs = 0;
-                    it = routes.erase(it);
-                } else { ++it; }
+                if (ack || (!ack && ack.error().system == std::errc::no_such_process) || route_matches_egress(sock, *it, dl) == false) {
+                    entries.erase(eit); it = routes.erase(it);
+                } else if (final_destroy) { eit->refs = 0; it = routes.erase(it); } else { ++it; }
             }
         }
 
@@ -208,7 +202,7 @@ namespace packet::endpoint_tun_detail {
             added.reserve(desired.size());
             auto& [mu, entries] = bypass_registry();
             std::optional<std::string> fail_msg;
-            std::lock_guard lk(mu);
+            std::lock_guard lk(mu); entries.reserve(entries.size() + desired.size());
             for (auto const& r : desired) {
                 bool const held = std::ranges::contains(existing, r);
                 auto bump = [&](BypassRefEntry& e) { if (!held) { ++e.refs; added.push_back(r); } else if (e.refs == 0) ++e.refs; };
@@ -234,12 +228,9 @@ namespace packet::endpoint_tun_detail {
                     }
                     if (ack.error().system != std::errc::file_exists && ack.error().may_have_changed && !ack.error().rejected) {
                         auto del = sock.acknowledge(tun_network_detail::route_record_request<true>(r, false), Clock::now() + std::chrono::seconds(1));
-                        if (!del && del.error().system != std::errc::no_such_process && route_matches_egress(sock, r, dl) != false) {
-                            entries.push_back({r, 1, true}); if (!held) added.push_back(r);
-                        }
+                        if (!del && del.error().system != std::errc::no_such_process && route_matches_egress(sock, r, dl) != false) { entries.push_back({r, 1, true}); if (!held) added.push_back(r); }
                     }
-                    fail_msg = ack.error().system == std::errc::file_exists ? "conflicting existing route blocks Linux underlay bypass route" : "failed to install Linux underlay bypass route";
-                    break;
+                    fail_msg = ack.error().system == std::errc::file_exists ? "conflicting existing route blocks Linux underlay bypass route" : "failed to install Linux underlay bypass route"; break;
                 }
                 entries.push_back({r, 1, true}); if (!held) added.push_back(r);
             }
@@ -413,7 +404,7 @@ namespace packet::endpoint_tun_detail {
                     });
                     if (reaq_ok && rb_res && !added.empty()) release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
                     if (!reaq_ok || !rb_res || !added.empty()) {
-                        pause_waiters_and_run([&]() { raw_fd_.store(-1, std::memory_order_release); if (lease_) { auto rep = lease_->stop(Clock::now() + std::chrono::seconds(2)); if (rep.total != 0 || !lease_->drained()) lease_drain_failed_ = true; lease_.reset(); } });
+                        pause_waiters_and_run([&]() { raw_fd_.store(-1, std::memory_order_release); if (lease_) { (void)lease_->stop(Clock::now() + std::chrono::seconds(2)); if (!lease_->drained()) lease_drain_failed_ = true; lease_.reset(); } });
                         failed_ = true;
                         if (!lease_drain_failed_ && !added.empty()) release_bypass_shared(sock, added, Clock::now() + std::chrono::seconds(1));
                     }
@@ -435,7 +426,7 @@ namespace packet::endpoint_tun_detail {
             auto needs_reconfigure_when_unchanged() const noexcept -> bool override { return true; }
             auto active_excludes() const -> std::optional<std::vector<TunCidr>> override {
                 std::vector<TunCidr> out; out.reserve(bypass_routes_.size());
-                for (auto const& r : bypass_routes_) out.push_back({r.destination.family, r.destination.address, r.destination.prefix});
+                for (auto const& r : bypass_routes_) out.push_back({r.destination.family, r.destination.bytes, r.destination.prefix});
                 return out;
             }
             auto close() noexcept -> void override {
@@ -445,8 +436,8 @@ namespace packet::endpoint_tun_detail {
                     raw_fd_.store(-1, std::memory_order_release);
                     { std::lock_guard lk(fd_mu_); doomed_wake = std::exchange(wake_fd_, -1); }
                     if (lease_) {
-                        auto report = lease_->stop(Clock::now() + std::chrono::seconds(2));
-                        if (report.total != 0 || !lease_->drained()) { lease_drain_failed_ = true; failed_ = true; }
+                        (void)lease_->stop(Clock::now() + std::chrono::seconds(2));
+                        if (!lease_->drained()) { lease_drain_failed_ = true; failed_ = true; }
                         lease_.reset();
                     }
                 });
@@ -485,7 +476,7 @@ namespace packet {
             platform::netlink::Socket<> sock; if (!sock.open()) return std::nullopt;
             auto egress = endpoint_tun_detail::resolve_destination_egress(sock,
                 TunCidr{family, address, static_cast<std::uint8_t>(family == 6 ? 128 : 32)}, 0,
-                std::chrono::steady_clock::now() + std::chrono::milliseconds(250));
+                std::chrono::steady_clock::now() + std::chrono::milliseconds(50));
             return egress ? std::optional<bool>(egress->has_value()) : std::nullopt;
         } catch (...) { return std::nullopt; }
 #endif

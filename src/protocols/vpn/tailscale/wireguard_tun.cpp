@@ -79,7 +79,7 @@ namespace tailscale::wireguard_tun {
         std::expected<Port, wireguard::PortFailure> port_;
         NetlinkWorker netlink_;
         bool tun_ready_ = false;
-        std::uint64_t netlink_sync_ver_ = 0;
+        std::uint64_t netlink_sync_ver_ = 0, last_underlay_ver_ = 0;
         std::vector<std::uint8_t> tun_scratch_{std::vector<std::uint8_t>(65536)};
         std::vector<std::uint8_t> pending_tun_tx_, pending_tun_rx_;
         std::optional<packet::EndpointTunConfig> desired_tun_cfg_, applied_tun_cfg_;
@@ -277,7 +277,7 @@ namespace tailscale::wireguard_tun {
             std::optional<wireguard_routes::DiscoveryLookup> verified;
             if (options_.discover_paths) verified.emplace(lookup_verified);
             auto underlay_ok = [this](net::UdpEndpoint const& ep) noexcept -> bool {
-                return options_.interface.empty() || packet::has_physical_underlay_route(ep.family, ep.address).value_or(true);
+                return options_.interface.empty() || netlink_.cached_underlay_reachable(ep.family, ep.address).value_or(true);
             };
             std::optional<wireguard_routes::EndpointReachable> reach_cb;
             if (!options_.interface.empty()) reach_cb.emplace(underlay_ok);
@@ -330,7 +330,7 @@ namespace tailscale::wireguard_tun {
             uses_exit_node_ = false; applied_uses_exit_node_ = false; lan_bypass_routes_.clear(); expires_.reset();
             tun_ready_ = false; pending_tun_tx_.clear(); pending_tun_rx_.clear();
             desired_tun_cfg_.reset(); applied_tun_cfg_.reset(); desired_network_.reset(); applied_network_.reset();
-            netlink_sync_ver_ = 0; ++applied_tun_version_;
+            netlink_sync_ver_ = 0; last_underlay_ver_ = 0; ++applied_tun_version_;
             if (port_) for (auto const& peer : peers_) if (!port_->erase_peer(peer.handle)) failed_ = true;
             peers_.clear(); relay_packets_.clear(); userspace_network_.reset();
             if (magic_dns_) magic_dns_->clear();
@@ -393,11 +393,11 @@ namespace tailscale::wireguard_tun {
                     !wireguard_routes::detail::matches_exit_node(p, pol) || p.home_derp <= 0 || p.home_derp > 65535) continue;
                 bool has_direct = false;
                 if (options_.discover_paths) {
-                    if (next_state) has_direct = paths_.would_keep_verified(p, now);
+                    if (next_state) has_direct = paths_.would_keep_verified(p, next_state->peers(), now);
                     else { discovery::Key k; std::ranges::copy(p.key.view(), k.begin()); has_direct = paths_.verified(k).has_value(); }
                 } else {
                     has_direct = std::ranges::any_of(p.endpoints, [&](auto const& ep) {
-                        return options_.interface.empty() || packet::has_physical_underlay_route(ep.family, ep.address).value_or(true);
+                        return options_.interface.empty() || netlink_.cached_underlay_reachable(ep.family, ep.address).value_or(true);
                     });
                 }
                 return has_direct ? 0 : static_cast<std::uint16_t>(p.home_derp);
@@ -410,8 +410,12 @@ namespace tailscale::wireguard_tun {
         auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
             if (options_.interface.empty()) return true;
             if (!netlink_.flush_sync(timeout)) return false;
+            std::lock_guard lock(mutex_); return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
+        }
+        auto tun_sync_pending() const noexcept -> bool { return !options_.interface.empty() && netlink_.pending(); }
+        auto sync_tun_state() noexcept -> bool {
             std::lock_guard lock(mutex_);
-            return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
+            return sync_netlink_locked() && !failed_ && (!state_ || options_.interface.empty() || tun_ready_);
         }
         auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { std::lock_guard lock(mutex_); return applied_tun_cfg_; }
         auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { std::lock_guard lock(mutex_); return {applied_tun_version_, tun_ready_ ? applied_tun_cfg_ : std::nullopt}; }
@@ -445,11 +449,9 @@ namespace tailscale::wireguard_tun {
             if (relay_dirty_) { auto state = state_; if (!install_locked(*state, true)) return false; }
             if (!port_->poll(Clock::now(), Wall::now())) return fail_locked();
             paths_.poll(Clock::now(), [this](auto target, auto wire) { return port_->send_auxiliary(target, wire); });
-            if (paths_.changed()) {
-                if (auto need = exit_node_relay_region_locked(nullptr); need != 0 && options_.relay_region != need) { options_.relay_region = need; ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; }
-                auto state = state_;
-                if (!install_locked(*state, true)) return false;
-            }
+            bool routes_dirty = paths_.changed();
+            if (!options_.interface.empty()) { if (auto uv = netlink_.underlay_version(); uv != last_underlay_ver_) { last_underlay_ver_ = uv; routes_dirty = true; } }
+            if (routes_dirty) { auto state = state_; if (!install_locked(*state, true)) return false; }
             return pump_tun_locked() || fail_locked();
         }
     };
@@ -473,6 +475,8 @@ namespace tailscale::wireguard_tun {
     auto Device::set_relay_wake(void(*f)(void*) noexcept, void* c) noexcept -> void { impl_->set_relay_wake(f, c); }
     auto Device::set_tun_wake(void(*f)(void*) noexcept, void* c) noexcept -> void { impl_->set_tun_wake(f, c); }
     auto Device::add_protected_endpoint(net::UdpEndpoint e, bool o, bool fl) -> bool { return impl_->add_protected_endpoint(e, o, fl); }
+    auto Device::tun_sync_pending() const noexcept -> bool { return impl_->tun_sync_pending(); }
+    auto Device::sync_tun_state() noexcept -> bool { return impl_->sync_tun_state(); }
     auto Device::flush_tun_sync(std::chrono::milliseconds to) noexcept -> bool { return impl_->flush_tun_sync(to); }
     auto Device::applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { return impl_->applied_tun_config(); }
     auto Device::applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { return impl_->applied_tun_snapshot(); }

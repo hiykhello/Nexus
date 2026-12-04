@@ -22,7 +22,8 @@ export namespace cli {
     auto configure_outbounds(relay::Server&,config::Config const&,std::span<DnsProtection const>,
         relay::SharedOutboundsHandle,std::uint64_t config_generation = 0) -> std::expected<void,std::string>;
     [[nodiscard]] auto outbound_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
-    [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&, RuleFileInput* = nullptr) -> std::expected<std::string,std::string>;
+    [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&, RuleFileInput* = nullptr,
+        std::function<std::optional<std::string>(std::size_t)> const& = {}) -> std::expected<std::string,std::string>;
     [[nodiscard]] inline auto masque_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input = nullptr)
         -> std::expected<std::string,std::string> {
         return system_endpoint_secrets_fingerprint(cfg, rule_input);
@@ -271,6 +272,11 @@ export namespace cli {
                     if (!bidx) return true;
                     if (!seen_dns.insert(*bidx).second) return true;
                     if (!running.dns || !candidate.dns) return false;
+                    if (running.dns->strategy != candidate.dns->strategy ||
+                        running.dns->edns != candidate.dns->edns ||
+                        running.dns->disable_cache != candidate.dns->disable_cache ||
+                        running.dns->optimistic_cache_seconds != candidate.dns->optimistic_cache_seconds)
+                        return false;
                     if (*bidx < running.dns->servers.size()) {
                         if (*bidx >= candidate.dns->servers.size()) return false;
                         auto const &rs = running.dns->servers[*bidx], &cs = candidate.dns->servers[*bidx];
@@ -297,6 +303,31 @@ export namespace cli {
                     auto const &rv = running.dns->views[rvi], &cv = candidate.dns->views[cvi];
                     if (rv.name != cv.name || rv.final != cv.final ||
                         running.dns->policy_signature != candidate.dns->policy_signature) return false;
+                    auto collects_meta = [](config::DnsServer const& s) noexcept {
+                        return (s.kind == config::DnsServerKind::standard && s.upstream && s.upstream->port != 0 && s.upstream->host.empty()) ||
+                            (s.kind != config::DnsServerKind::standard && s.kind != config::DnsServerKind::hosts);
+                    };
+                    std::size_t rmi = 0, cmi = 0;
+                    for (;;) {
+                        while (rmi < running.dns->servers.size() && !collects_meta(running.dns->servers[rmi])) ++rmi;
+                        while (cmi < candidate.dns->servers.size() && !collects_meta(candidate.dns->servers[cmi])) ++cmi;
+                        bool const rd = rmi >= running.dns->servers.size(), cd = cmi >= candidate.dns->servers.size();
+                        if (rd != cd) return false;
+                        if (rd) break;
+                        auto const &rs = running.dns->servers[rmi++], &cs = candidate.dns->servers[cmi++];
+                        if (rs.kind != cs.kind || rs.name != cs.name || rs.endpoint_tag != cs.endpoint_tag ||
+                            rs.interface_name != cs.interface_name) return false;
+                        if (rs.kind == config::DnsServerKind::standard) {
+                            if (rs.upstream->address != cs.upstream->address || rs.upstream->ipv6 != cs.upstream->ipv6 ||
+                                rs.upstream->port != cs.upstream->port) return false;
+                        } else if ((rs.kind == config::DnsServerKind::tailscale || rs.kind == config::DnsServerKind::openvpn ||
+                                    rs.kind == config::DnsServerKind::openconnect) && !rs.endpoint_tag.empty()) {
+                            std::optional<std::size_t> r_slot, c_slot;
+                            if (!dns_endpoint_slot(running, rs.kind, rs.endpoint_tag, r_slot) ||
+                                !dns_endpoint_slot(candidate, cs.kind, cs.endpoint_tag, c_slot) || r_slot != c_slot) return false;
+                            if (r_slot && !self_out(self_out, self_dns, *r_slot)) return false;
+                        }
+                    }
                     if (!self_dns(self_dns, self_out, rv.final)) return false;
                     for (auto const& rule : running.dns->rules)
                         if ((rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) &&

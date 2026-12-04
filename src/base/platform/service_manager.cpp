@@ -24,10 +24,47 @@ namespace platform {
                 std::filesystem::create_directories(path.parent_path(), ec);
                 if (ec) return std::unexpected("failed creating directory: " + ec.message());
             }
+#ifdef _WIN32
             std::ofstream out(path, std::ios::out | std::ios::trunc);
             if (!out) return std::unexpected("failed opening service file for write: " + path.string());
             out.write(text.data(), static_cast<std::streamsize>(text.size())); out.close();
             return out ? std::expected<void, std::string>{} : std::unexpected("failed writing service file: " + path.string());
+#else
+            auto st = std::filesystem::symlink_status(path, ec);
+            if (!ec) {
+                if (st.type() == std::filesystem::file_type::symlink)
+                    return std::unexpected("refusing to overwrite symlink service file: " + path.string());
+                if (st.type() != std::filesystem::file_type::regular)
+                    return std::unexpected("service destination is not a regular file: " + path.string());
+            } else if (ec != std::errc::no_such_file_or_directory) {
+                return std::unexpected(std::format("failed inspecting '{}': {}", path.string(), ec.message()));
+            }
+            static std::atomic<std::uint64_t> tmp_seq{0};
+            auto tmp = path;
+            tmp += std::format(".tmp.{}.{}", ::getpid(), tmp_seq.fetch_add(1, std::memory_order_relaxed));
+            int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+            if (fd < 0) return std::unexpected(std::format("failed creating temp service file '{}': {}", tmp.string(), std::error_code(errno, std::generic_category()).message()));
+            std::size_t off = 0;
+            while (off < text.size()) {
+                auto n = ::write(fd, text.data() + off, text.size() - off);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    int err = errno; ::close(fd); std::filesystem::remove(tmp, ec);
+                    return std::unexpected(std::format("failed writing '{}': {}", path.string(), std::error_code(err, std::generic_category()).message()));
+                }
+                off += static_cast<std::size_t>(n);
+            }
+            if (::close(fd) != 0) {
+                int err = errno; std::filesystem::remove(tmp, ec);
+                return std::unexpected(std::format("failed closing '{}': {}", path.string(), std::error_code(err, std::generic_category()).message()));
+            }
+            std::filesystem::rename(tmp, path, ec);
+            if (ec) {
+                std::error_code rm_ec; std::filesystem::remove(tmp, rm_ec);
+                return std::unexpected(std::format("failed installing '{}': {}", path.string(), ec.message()));
+            }
+            return {};
+#endif
         }
     }
 
@@ -199,7 +236,7 @@ namespace platform {
 #ifdef __APPLE__
         auto read_text_file(std::filesystem::path const& path, bool require_non_empty = true)
             -> std::expected<std::string, std::string> {
-            int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+            int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
             if (fd < 0) return std::unexpected(std::format("failed opening '{}': {}", path.string(), std::error_code(errno, std::generic_category()).message()));
             struct stat st{};
             if (::fstat(fd, &st) != 0) { int err = errno; ::close(fd); return std::unexpected(std::format("failed stating '{}': {}", path.string(), std::error_code(err, std::generic_category()).message())); }
@@ -231,6 +268,28 @@ namespace platform {
             if (res.output != quoted && res.output != quoted + "\n")
                 return std::unexpected(std::format("launchd plist '{}' Label does not match {}", path_desc, quoted));
             return {};
+        }
+
+        auto validate_existing_launchd_plist(std::filesystem::path const& path, std::string_view expected_label,
+            bool allow_missing) -> std::expected<std::optional<std::string>, std::string> {
+            std::error_code ec;
+            auto st = std::filesystem::symlink_status(path, ec);
+            if (ec == std::errc::no_such_file_or_directory || (!ec && !std::filesystem::exists(st))) {
+                if (allow_missing) return std::optional<std::string>{};
+                return std::unexpected("service plist not installed");
+            }
+            if (ec) return std::unexpected(std::format("failed inspecting '{}': {}", path.string(), ec.message()));
+            if (st.type() == std::filesystem::file_type::symlink)
+                return std::unexpected(std::format("launchd plist '{}' must not be a symlink", path.string()));
+            if (st.type() == std::filesystem::file_type::directory)
+                return std::unexpected(std::format("launchd plist '{}' is a directory", path.string()));
+            if (st.type() != std::filesystem::file_type::regular)
+                return std::unexpected(std::format("launchd plist '{}' is not a regular file", path.string()));
+            auto bytes = read_text_file(path, true);
+            if (!bytes) return std::unexpected(bytes.error());
+            if (auto ok = verify_launchd_plist_label_bytes(*bytes, expected_label, path.string()); !ok)
+                return std::unexpected(ok.error());
+            return std::optional<std::string>(std::move(*bytes));
         }
 
         auto launchd_job_absent(CmdResult const& res) noexcept -> bool {
@@ -295,19 +354,10 @@ namespace platform {
         std::filesystem::path dest = output_dir_override.empty()
             ? std::filesystem::path(default_unit_path(spec)) : (std::filesystem::path(output_dir_override) / filename);
 #ifdef __APPLE__
-        std::error_code exist_ec;
-        auto st = std::filesystem::symlink_status(dest, exist_ec);
-        if (exist_ec && exist_ec != std::errc::no_such_file_or_directory)
-            return std::unexpected(std::format("failed inspecting '{}': {}", dest.string(), exist_ec.message()));
-        bool const had_dest = !exist_ec && std::filesystem::exists(st);
-        if (had_dest && st.type() == std::filesystem::file_type::directory)
-            return std::unexpected(std::format("launchd plist '{}' is a directory", dest.string()));
-        std::string prev_dest;
-        if (had_dest) {
-            auto prev = read_text_file(dest, false);
-            if (!prev) return std::unexpected(prev.error());
-            prev_dest = std::move(*prev);
-        }
+        auto prev_res = validate_existing_launchd_plist(dest, label, true);
+        if (!prev_res) return std::unexpected(prev_res.error());
+        bool const had_dest = prev_res->has_value();
+        std::string prev_dest = had_dest ? std::move(**prev_res) : std::string{};
         auto rollback_dest = [&]() -> std::string {
             if (had_dest) { auto ok = write_text_file(dest, prev_dest); return ok ? std::string{} : ("rollback restore: " + ok.error()); }
             std::error_code rm_ec; (void)std::filesystem::remove(dest, rm_ec);
@@ -320,10 +370,8 @@ namespace platform {
         }
         auto canonical_loaded = probe_launchd_job_output(label, spec.user_scope);
         if (!canonical_loaded) return std::unexpected(canonical_loaded.error());
-        if (*canonical_loaded) {
-            if (!had_dest || prev_dest.empty()) return std::unexpected(std::format("loaded launchd job {} has no valid restore plist at '{}'", label, dest.string()));
-            if (auto ok = verify_launchd_plist_label_bytes(prev_dest, label, dest.string()); !ok) return std::unexpected(std::format("loaded launchd job {} restore plist invalid: {}", label, ok.error()));
-        }
+        if (*canonical_loaded && !had_dest)
+            return std::unexpected(std::format("loaded launchd job {} has no valid restore plist at '{}'", label, dest.string()));
         auto domain = spec.user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
         auto fail_with = [&](std::string err, bool undo_dest, bool restore_canonical) -> std::expected<std::string, std::string> {
             bool dest_ok = true;
@@ -349,18 +397,7 @@ namespace platform {
 #ifdef __APPLE__
         auto label = launchd_service_label(name);
         auto path = std::filesystem::path(launchd_plist_path(label, user_scope, output_dir_override));
-        std::error_code st_ec;
-        auto st = std::filesystem::symlink_status(path, st_ec);
-        if (st_ec && st_ec != std::errc::no_such_file_or_directory)
-            return std::unexpected(std::format("failed inspecting '{}': {}", path.string(), st_ec.message()));
-        if (!st_ec && std::filesystem::exists(st)) {
-            if (st.type() == std::filesystem::file_type::directory)
-                return std::unexpected(std::format("launchd plist '{}' is a directory", path.string()));
-            auto bytes = read_text_file(path, true);
-            if (!bytes) return std::unexpected(bytes.error());
-            if (auto ok = verify_launchd_plist_label_bytes(*bytes, label, path.string()); !ok)
-                return std::unexpected(ok.error());
-        }
+        if (auto ok = validate_existing_launchd_plist(path, label, true); !ok) return std::unexpected(ok.error());
         if (output_dir_override.empty())
             if (auto stopped = bootout_launchd_job(label, user_scope); !stopped) return std::unexpected(stopped.error());
         std::error_code rm_ec; (void)std::filesystem::remove(path, rm_ec);
@@ -384,8 +421,8 @@ namespace platform {
         auto label = launchd_service_label(name);
         auto plist_path = launchd_plist_path(label, user_scope);
         if (action == "start") {
-            std::error_code ec;
-            if (!std::filesystem::exists(plist_path, ec)) return std::unexpected("service plist not installed");
+            if (auto ok = validate_existing_launchd_plist(plist_path, label, false); !ok)
+                return std::unexpected(ok.error());
         }
         auto dom = user_scope ? std::format("gui/{}", ::getuid()) : std::string("system"); auto svc = std::format("{}/{}", dom, label);
         if (action == "restart")

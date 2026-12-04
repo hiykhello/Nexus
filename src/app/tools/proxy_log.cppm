@@ -164,6 +164,7 @@ export namespace cli::run_detail {
         return {has_hijack, tcp_dns, cfg.ordered_tcp && cfg.ordered_tcp->udp && has_hijack};
     }
 
+    template<class ApplySelectors = std::nullptr_t, class CheckSystemSecrets = std::nullptr_t>
     inline auto preflight_reload_outcome(
         logging::Runtime const& logs,
         std::string_view path,
@@ -178,7 +179,9 @@ export namespace cli::run_detail {
         auto&& expand_source,
         auto&& fingerprint_secrets,
         std::string_view running_full_id = {},
-        std::string_view running_tun_live_id = {}) -> ReloadOutcome {
+        std::string_view running_tun_live_id = {},
+        ApplySelectors apply_selectors = nullptr,
+        CheckSystemSecrets check_system_secrets = nullptr) -> ReloadOutcome {
         try {
             auto raw = cli::read_config_source(path, config_is_dir, host_override_path);
             if (!raw) return {.ok = false, .error = std::move(raw.error())};
@@ -188,6 +191,7 @@ export namespace cli::run_detail {
             if (!candidate) return {.ok = false, .error = std::move(candidate.error())};
             if (auto ok = protect_host_override_path(candidate->log_protected_paths, host_override_path); !ok)
                 return {.ok = false, .error = std::move(ok.error())};
+            if constexpr (!std::is_same_v<ApplySelectors, std::nullptr_t>) apply_selectors(*candidate);
             auto log_opts = candidate->log.value_or(logging::Config{});
             auto log_ok = logs.validate_reload(log_opts, path, candidate->log_protected_paths);
             auto next_sec = fingerprint_secrets(*candidate);
@@ -215,35 +219,45 @@ export namespace cli::run_detail {
             (void)has_providers;
             std::string_view hint;
             if (!masque_endpoints_reload_compatible(running, *candidate)) {
-                hint = "MASQUE endpoint change requires restart";
-            } else if (tcp_admission_reloadable) {
-                if (!reloadable_tcp(*candidate)) hint = "listener change requires restart";
-                else {
-                    auto proc_reasons = classify_reload_restart_reasons(running, *candidate, true, false, false);
-                    if (!proc_reasons.empty()) hint = "configuration change requires restart";
-                }
-            } else if (has_routed_tun) {
-                bool has_strict = std::ranges::any_of(running.inbounds, [](auto const& in) { return in.tun && in.tun->strict_route; });
-                bool had_rev = running.dns && running.dns->reverse_mapping;
-                bool want_rev = candidate->dns && candidate->dns->reverse_mapping;
-                bool had_dl = running.dns && running.dns->listen;
-                bool want_dl = candidate->dns && candidate->dns->listen;
-                bool dl_changed = (had_dl != want_dl) || (had_dl && (running.dns->listen->address != candidate->dns->listen->address ||
-                    running.dns->listen->ipv6 != candidate->dns->listen->ipv6 || running.dns->listen->port != candidate->dns->listen->port));
-                if (secrets_changed) hint = "changing outbound credentials requires restart";
-                else if (nxt_ids.tun_live != cur_tun_live || running.inbounds.size() != candidate->inbounds.size())
-                    hint = "configuration change requires restart";
-                else if (!running.dns && candidate->dns)
-                    hint = "adding DNS configuration requires restart";
-                else if (running.defaults != candidate->defaults)
-                    hint = "changing outbound dial defaults requires restart";
-                else if (has_strict && strict_tun_hijack_tuple(running) != strict_tun_hijack_tuple(*candidate))
-                    hint = "changing TUN strict-route DNS hijack requires restart";
-                else if (had_rev != want_rev) hint = "changing DNS reverse-mapping requires restart";
-                else if (dl_changed) hint = "changing DNS listen endpoint requires restart";
+                hint = "system endpoint change requires restart";
             } else {
-                if (secrets_changed) hint = "changing outbound credentials requires restart";
-                else if (nxt_ids.full != cur_full) hint = "configuration change requires restart";
+                bool sys_sec_changed = false;
+                if constexpr (!std::is_same_v<CheckSystemSecrets, std::nullptr_t>) {
+                    auto ms = check_system_secrets(*candidate, *input);
+                    if (!ms) return {.ok = false, .error = std::move(ms.error())};
+                    sys_sec_changed = *ms;
+                }
+                if (sys_sec_changed) {
+                    hint = "system endpoint credential change requires restart";
+                } else if (tcp_admission_reloadable) {
+                    if (!reloadable_tcp(*candidate)) hint = "listener change requires restart";
+                    else {
+                        auto proc_reasons = classify_reload_restart_reasons(running, *candidate, true, false, false);
+                        if (!proc_reasons.empty()) hint = "configuration change requires restart";
+                    }
+                } else if (has_routed_tun) {
+                    bool has_strict = std::ranges::any_of(running.inbounds, [](auto const& in) { return in.tun && in.tun->strict_route; });
+                    bool had_rev = running.dns && running.dns->reverse_mapping;
+                    bool want_rev = candidate->dns && candidate->dns->reverse_mapping;
+                    bool had_dl = running.dns && running.dns->listen;
+                    bool want_dl = candidate->dns && candidate->dns->listen;
+                    bool dl_changed = (had_dl != want_dl) || (had_dl && (running.dns->listen->address != candidate->dns->listen->address ||
+                        running.dns->listen->ipv6 != candidate->dns->listen->ipv6 || running.dns->listen->port != candidate->dns->listen->port));
+                    if (secrets_changed) hint = "changing outbound credentials requires restart";
+                    else if (nxt_ids.tun_live != cur_tun_live || running.inbounds.size() != candidate->inbounds.size())
+                        hint = "configuration change requires restart";
+                    else if (!running.dns && candidate->dns)
+                        hint = "adding DNS configuration requires restart";
+                    else if (running.defaults != candidate->defaults)
+                        hint = "changing outbound dial defaults requires restart";
+                    else if (has_strict && strict_tun_hijack_tuple(running) != strict_tun_hijack_tuple(*candidate))
+                        hint = "changing TUN strict-route DNS hijack requires restart";
+                    else if (had_rev != want_rev) hint = "changing DNS reverse-mapping requires restart";
+                    else if (dl_changed) hint = "changing DNS listen endpoint requires restart";
+                } else {
+                    if (secrets_changed) hint = "changing outbound credentials requires restart";
+                    else if (nxt_ids.full != cur_full) hint = "configuration change requires restart";
+                }
             }
             if (!hint.empty()) {
                 auto reasons = classify_reload_restart_reasons(running, *candidate,

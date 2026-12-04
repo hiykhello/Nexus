@@ -51,7 +51,7 @@ namespace cli {
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const& options,
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
         dns::detail::TransportSnapshotRef snapshot,std::optional<std::string>* trust_identity_out,
-        tls::SharedTrustAnchors const* pinned_anchors,tls::SharedTrustAnchors* trust_anchors_out)
+        PinnedTrustAnchors const* pinned_anchors,PinnedTrustAnchors* trust_anchors_out)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
         if (trust_identity_out) trust_identity_out->reset();
         if (trust_anchors_out) trust_anchors_out->reset();
@@ -60,7 +60,8 @@ namespace cli {
             if (!platform::is_absolute_path(profile.ca_file))
                 return std::unexpected("TLS CA path must be absolute");
             tls::SharedTrustAnchors anchors;
-            if (pinned_anchors && *pinned_anchors) anchors = *pinned_anchors;
+            if (pinned_anchors && *pinned_anchors)
+                anchors = std::static_pointer_cast<tls::TrustAnchors const>(*pinned_anchors);
             else {
                 auto loaded = tls::load_shared_trust_bundle(profile.ca_file);
                 if (!loaded) return std::unexpected("cannot load TLS CA bundle");

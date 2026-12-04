@@ -62,7 +62,8 @@ export namespace cli::run_detail {
         if (error_hint.contains("DNS listen endpoint")) add("dns-listen");
         if (error_hint.contains("response-phase DNS rules")) add("dns-response-rules");
         if (error_hint.contains("outbound bootstrap resolver")) add("outbound-bootstrap");
-        if (error_hint.contains("outbound credentials")) add("outbound-credentials");
+        if (error_hint.contains("outbound credentials") || error_hint.contains("system endpoint credential")) add("outbound-credentials");
+        if (error_hint.contains("system endpoint change")) add("masque-endpoints");
         if (error_hint.contains("listener change requires restart")) add("listeners");
 
         auto same_state = [](std::optional<config::StateOptions> const& a, std::optional<config::StateOptions> const& b) noexcept {

@@ -355,19 +355,24 @@ namespace cli {
     }
 
     namespace {
-        auto hash_secret_paths(std::vector<std::string>& paths, std::vector<std::pair<std::string, std::string>> const& extra_hashes = {}) -> std::expected<std::string, std::string> {
+        auto hash_secret_paths(std::vector<std::string>& paths, std::vector<std::pair<std::string, std::string>> const& extra_hashes = {},
+                               std::vector<std::pair<std::string, std::string>> const& prehashed = {}) -> std::expected<std::string, std::string> {
+            std::vector<std::pair<std::string, std::string>> items = prehashed;
+            std::ranges::sort(items);
+            items.erase(std::unique(items.begin(), items.end(), [](auto const& a, auto const& b) { return a.first == b.first; }), items.end());
             std::ranges::sort(paths);
             paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
-            std::string summary;
-            summary.reserve((paths.size() + extra_hashes.size()) * 64);
             for (auto const& path : paths) {
+                if (std::ranges::any_of(items, [&](auto const& e) { return e.first == path; })) continue;
                 auto content = ::rulefile::read_regular_file(path);
                 if (!content) return std::unexpected("outbound credential file " + path + ": " + content.error());
                 auto digest = ::state::fingerprint(std::as_bytes(std::span(*content)));
                 if (!content->empty()) utility::secure_zero(content->data(), content->size());
-                summary.append(path); summary.push_back('\0');
-                summary.append(reinterpret_cast<char const*>(digest.data()), digest.size());
+                items.emplace_back(path, std::string(reinterpret_cast<char const*>(digest.data()), digest.size()));
             }
+            std::ranges::sort(items);
+            std::string summary; summary.reserve((items.size() + extra_hashes.size()) * 64);
+            for (auto const& [k, d] : items) { summary.append(k); summary.push_back('\0'); summary.append(d); }
             for (auto const& [k, d] : extra_hashes) { summary.append(k); summary.push_back('\0'); summary.append(d); }
             auto master = ::state::fingerprint(std::as_bytes(std::span(summary)));
             return std::string(reinterpret_cast<char const*>(master.data()), master.size());
@@ -390,42 +395,31 @@ namespace cli {
 
     auto outbound_secrets_fingerprint(config::Config const& cfg) -> std::expected<std::string,std::string> {
         std::vector<std::string> paths;
-        auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); };
-        auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
+        auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); }; auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
         if (cfg.certificate) add(cfg.certificate->ca_file);
         for (auto const& n : cfg.vless_outbounds) { add(n.config.uuid_file); add(n.config.ca_file); add(n.config.effective_ech().config_file); }
-        for (auto const& n : cfg.shadowsocks_outbounds) {
-            add(n.config.key_file);
-            for (auto const& id : n.config.identity_key_files) add(id);
-        }
+        for (auto const& n : cfg.shadowsocks_outbounds) { add(n.config.key_file); for (auto const& id : n.config.identity_key_files) add(id); }
         for (auto const& n : cfg.trojan_outbounds) { add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); }
         for (auto const& n : cfg.anytls_outbounds) { add(n.config.connection.password_file); add(n.config.connection.ca_file); add(n.config.connection.ech.config_file); }
-        for (auto const& n : cfg.hysteria2_outbounds) {
-            add(n.config.connection.password_file); add(n.config.connection.ca_file); add(n.config.connection.ech.config_file);
-            add_opt(n.config.transport.salamander_password_file);
-        }
+        for (auto const& n : cfg.hysteria2_outbounds) { add(n.config.connection.password_file); add(n.config.connection.ca_file); add(n.config.connection.ech.config_file); add_opt(n.config.transport.salamander_password_file); }
         for (auto const& n : cfg.snell_outbounds) { add(n.config.psk_file); add_opt(n.config.user_file); }
         for (auto const& n : cfg.shadowtls_outbounds) { add(n.config.connection.password_file); add(n.config.connection.ca_file); }
         for (auto const& n : cfg.tuic_outbounds) { add(n.config.uuid_file); add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); }
         for (auto const& n : cfg.masque_outbounds) { add(n.config.bearer_file); add(n.config.ca_file); add(n.config.ech.config_file); }
         for (auto const& n : cfg.ssh_outbounds) { add_opt(n.config.password_file); add_opt(n.config.private_key_file); }
         for (auto const& n : cfg.naive_outbounds) { add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); }
-        for (auto const& n : cfg.tcp_proxy_outbounds) {
-            add(n.config.password_file);
-            if (n.config.tls) { add(n.config.tls->ca_file); add(n.config.tls->ech.config_file); }
-        }
+        for (auto const& n : cfg.tcp_proxy_outbounds) { add(n.config.password_file); if (n.config.tls) { add(n.config.tls->ca_file); add(n.config.tls->ech.config_file); } }
         for (auto const& ep : cfg.endpoints) collect_endpoint_secret_paths(ep, paths);
         return hash_secret_paths(paths);
     }
 
-    auto system_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input) -> std::expected<std::string, std::string> {
-        std::vector<std::string> paths; bool uses_dns_view = false;
+    auto system_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input,
+        std::function<std::optional<std::string>(std::size_t)> const& hosts_lookup) -> std::expected<std::string, std::string> {
+        std::vector<std::string> paths; std::vector<std::pair<std::string, std::string>> hosts_hashes; bool uses_dns_view = false;
         auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); }; auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
         auto add_slot = [&](std::size_t idx, std::optional<std::size_t>& next_det, std::optional<std::size_t>& hop_boot) {
             std::size_t base = 2;
-            auto try_list = [&](auto const& list, auto fn) -> bool {
-                if (idx < base + list.size()) { next_det = fn(list[idx - base], hop_boot); return true; } base += list.size(); return false;
-            };
+            auto try_list = [&](auto const& list, auto fn) -> bool { if (idx < base + list.size()) { next_det = fn(list[idx - base], hop_boot); return true; } base += list.size(); return false; };
             if (try_list(cfg.vless_outbounds, [&](auto const& n, auto& hb) { add(n.config.uuid_file); add(n.config.ca_file); add(n.config.effective_ech().config_file); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
                 try_list(cfg.shadowsocks_outbounds, [&](auto const& n, auto& hb) { add(n.config.key_file); for (auto const& id : n.config.identity_key_files) add(id); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
                 try_list(cfg.trojan_outbounds, [&](auto const& n, auto& hb) { add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
@@ -438,11 +432,7 @@ namespace cli {
                 try_list(cfg.ssh_outbounds, [&](auto const& n, auto& hb) { add_opt(n.config.password_file); add_opt(n.config.private_key_file); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
                 try_list(cfg.naive_outbounds, [&](auto const& n, auto& hb) { add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
                 try_list(cfg.tcp_proxy_outbounds, [&](auto const& n, auto& hb) { add(n.config.password_file); if (n.config.tls) { add(n.config.tls->ca_file); add(n.config.tls->ech.config_file); } hb = n.config.bootstrap_index; return n.config.detour_index; })) return;
-            for (auto const& ep : cfg.endpoints) {
-                if (!ep.is_routable()) continue;
-                if (base == idx) { next_det = ep.detour_index(); hop_boot = ep.bootstrap_index(); collect_endpoint_secret_paths(ep, paths); return; }
-                ++base;
-            }
+            for (auto const& ep : cfg.endpoints) { if (!ep.is_routable()) continue; if (base == idx) { next_det = ep.detour_index(); hop_boot = ep.bootstrap_index(); collect_endpoint_secret_paths(ep, paths); return; } ++base; }
         };
         std::unordered_set<std::size_t> seen_out, seen_dns;
         auto visit_dns = [&](auto& self_dns, auto& self_out, std::optional<std::size_t> boot) -> void {
@@ -450,19 +440,23 @@ namespace cli {
             if (*boot < cfg.dns->servers.size()) {
                 auto const& srv = cfg.dns->servers[*boot];
                 std::optional<std::size_t> ep_slot;
-                if ((srv.kind == config::DnsServerKind::tailscale || srv.kind == config::DnsServerKind::openvpn ||
-                     srv.kind == config::DnsServerKind::openconnect) && !srv.endpoint_tag.empty() &&
-                    masque_reload_detail::dns_endpoint_slot(cfg, srv.kind, srv.endpoint_tag, ep_slot) && ep_slot)
+                if ((srv.kind == config::DnsServerKind::tailscale || srv.kind == config::DnsServerKind::openvpn || srv.kind == config::DnsServerKind::openconnect) && !srv.endpoint_tag.empty() && masque_reload_detail::dns_endpoint_slot(cfg, srv.kind, srv.endpoint_tag, ep_slot) && ep_slot)
                     self_out(self_out, self_dns, *ep_slot);
-                if (srv.kind == config::DnsServerKind::hosts && !srv.hosts_file.empty()) add(srv.hosts_file);
+                if (srv.kind == config::DnsServerKind::hosts && !srv.hosts_file.empty()) {
+                    if (auto h = hosts_lookup ? hosts_lookup(*boot) : std::nullopt) hosts_hashes.emplace_back(srv.hosts_file, std::move(*h));
+                    else add(srv.hosts_file);
+                }
                 if (!srv.upstream) return;
                 if (srv.upstream->tls) add(srv.upstream->tls->ca_file);
                 if (srv.upstream->detour_index && *srv.upstream->detour_index >= 2) self_out(self_out, self_dns, *srv.upstream->detour_index);
                 self_dns(self_dns, self_out, srv.upstream->resolver);
             } else if (std::size_t vi = *boot - cfg.dns->servers.size(); vi < cfg.dns->views.size()) {
                 uses_dns_view = true; self_dns(self_dns, self_out, cfg.dns->views[vi].final);
-                for (auto const& rule : cfg.dns->rules)
-                    if (rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) self_dns(self_dns, self_out, rule.server);
+                for (auto const& rule : cfg.dns->rules) if (rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) self_dns(self_dns, self_out, rule.server);
+                for (auto const& srv : cfg.dns->servers) if ((srv.kind == config::DnsServerKind::tailscale || srv.kind == config::DnsServerKind::openvpn || srv.kind == config::DnsServerKind::openconnect) && !srv.endpoint_tag.empty()) {
+                    std::optional<std::size_t> ep_slot;
+                    if (masque_reload_detail::dns_endpoint_slot(cfg, srv.kind, srv.endpoint_tag, ep_slot) && ep_slot) self_out(self_out, self_dns, *ep_slot);
+                }
             }
         };
         auto visit_out = [&](auto& self_out, auto& self_dns, std::size_t cur) -> void {
@@ -495,6 +489,6 @@ namespace cli {
             }
             std::ranges::sort(dns_hashes);
         }
-        return hash_secret_paths(paths, dns_hashes);
+        return hash_secret_paths(paths, dns_hashes, hosts_hashes);
     }
 }

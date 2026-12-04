@@ -68,16 +68,34 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
 
     struct BootstrapRoutingGuard {
         std::shared_ptr<std::atomic_bool> alive = std::make_shared<std::atomic_bool>(true);
+        std::shared_ptr<relay::Server> routing_server;
         Config* owner = nullptr;
         ~BootstrapRoutingGuard() { stop(); }
         auto stop() noexcept -> void {
             if (alive) alive->store(false, std::memory_order_release);
             if (owner) { owner->bootstrap_dns.reset(); owner->bootstrap_relay_server.reset(); owner = nullptr; }
+            if (routing_server) { routing_server->stop(); routing_server.reset(); }
         }
-        auto init(Config& cfg) -> void {
-            stop(); owner = &cfg;
-            if (cfg.bootstrap_dns || !cfg.bootstrap_relay_server || !cfg.bootstrap_relay_index) return;
-            std::weak_ptr<relay::Server> weak_srv = cfg.bootstrap_relay_server;
+        auto init(Config& cfg, io::io_context& ctx) -> bool {
+            stop();
+            alive = std::make_shared<std::atomic_bool>(true);
+            owner = &cfg;
+            if (cfg.bootstrap_dns || !cfg.bootstrap_relay_server || !cfg.bootstrap_relay_index) return true;
+            auto fail_closed = [&] {
+                cfg.bootstrap_dns = std::make_shared<BootstrapLookupFn>(
+                    [](io::io_context&, std::string_view, std::uint16_t, Clock::time_point)
+                        -> capy::task<std::expected<std::vector<io::endpoint>, int>> { co_return std::unexpected(1); });
+                return false;
+            };
+            auto created = relay::Server::create_shared(ctx);
+            if (!created) return fail_closed();
+            (*created)->inherit_routing(*cfg.bootstrap_relay_server, 0, 1, std::nullopt, true);
+            if (!(*created)->prepare_routing(1) || !(*created)->activate_context()) {
+                (*created)->stop();
+                return fail_closed();
+            }
+            routing_server = std::shared_ptr<relay::Server>(std::move(*created));
+            std::weak_ptr<relay::Server> weak_srv = routing_server;
             auto idx = *cfg.bootstrap_relay_index;
             auto flag = alive;
             cfg.bootstrap_dns = std::make_shared<BootstrapLookupFn>(
@@ -89,6 +107,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
                     if (!flag->load(std::memory_order_acquire) || !eps || eps->empty()) co_return std::unexpected(1);
                     co_return std::move(*eps);
                 });
+            return true;
         }
     };
 

@@ -8,13 +8,14 @@ set -euo pipefail
 #
 # Usage:
 #   ./scripts/package-macos-release.sh [--dry-run] [--lib <lib-path>] [--app-bin <NexusMenuBarApp>] \
-#     [--client-bin <client-core-bin>] [--dmg] <core-binary-path> [version] [arch] [output-dir]
+#     [--client-bin <client-core-bin>] [--xcframework <NexusCore.xcframework>] [--dmg] <core-binary-path> [version] [arch] [output-dir]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY_RUN=0
 LIB_PATH=""
 APP_BIN=""
 CLIENT_BIN=""
+XCFW_PATH="$ROOT/apple/Frameworks/NexusCore.xcframework"
 MAKE_DMG=0
 POS=()
 
@@ -27,6 +28,8 @@ while [ "$#" -gt 0 ]; do
         --desktop=*|--app-bin=*) APP_BIN="${1#*=}"; shift ;;
         --client-bin) CLIENT_BIN="${2:?--client-bin requires path}"; shift 2 ;;
         --client-bin=*) CLIENT_BIN="${1#*=}"; shift ;;
+        --xcframework) XCFW_PATH="${2:?--xcframework requires path}"; shift 2 ;;
+        --xcframework=*) XCFW_PATH="${1#*=}"; shift ;;
         --dmg) MAKE_DMG=1; shift ;;
         -h|--help)
             sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'
@@ -55,7 +58,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] stage $PKG_NAME in $OUT_DIR/${PKG_NAME}.tar.gz"
     echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.core.daemon.plist, completions/*"
     if [ -n "$APP_BIN" ]; then
-        echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus, Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist)"
+        fw_note=""
+        [ -d "$XCFW_PATH" ] && fw_note=", Contents/Frameworks/NexusCoreC.framework"
+        echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus, Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist${fw_note})"
         [ "$MAKE_DMG" -eq 1 ] && echo "[dry-run] stage DMG -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.dmg"
     fi
     exit 0
@@ -106,6 +111,12 @@ if [ -n "$APP_BIN" ]; then
     install -m 0755 "$HELPER_CORE" "$APP_ROOT/Contents/Helpers/nexus"
     install -m 0644 "$GUI_DAEMON_PLIST" "$APP_ROOT/Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist"
     install -m 0644 "$ROOT/packaging/desktop/nexus-desktop.svg" "$APP_ROOT/Contents/Resources/nexus-desktop.svg"
+    if [ -d "$XCFW_PATH" ]; then
+        MACOS_SLICE="$(find "$XCFW_PATH" -mindepth 2 -maxdepth 2 -type d -name 'NexusCoreC.framework' -path '*/macos-*' | head -n 1)"
+        [ -n "$MACOS_SLICE" ] || { echo "error: macOS NexusCoreC.framework slice not found under $XCFW_PATH" >&2; exit 1; }
+        mkdir -p "$APP_ROOT/Contents/Frameworks"
+        cp -R "$MACOS_SLICE" "$APP_ROOT/Contents/Frameworks/NexusCoreC.framework"
+    fi
 
     cat > "$APP_ROOT/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

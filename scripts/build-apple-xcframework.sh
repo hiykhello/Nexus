@@ -71,9 +71,13 @@ build_and_locate_dylib() {
         echo "error: failed to extract mcpp lineage for $target ($triple)" >&2
         return 1
     fi
-    local matches=() d found_line
+    local matches=() d found_line find_out="$LOG_DIR/find-${target}.out"
     for d in "$pkg_dir/target" "$ROOT/target"; do
         [ -d "$d" ] || continue
+        if ! find "$d" -type f -name "$pattern" -path "*/$lineage/*" >"$find_out"; then
+            echo "error: failed searching $d for $pattern" >&2
+            return 1
+        fi
         while IFS= read -r found_line; do
             [ -n "$found_line" ] || continue
             local dup=0 existing
@@ -81,7 +85,7 @@ build_and_locate_dylib() {
                 if [ "$existing" = "$found_line" ]; then dup=1; break; fi
             done
             [ "$dup" -eq 0 ] && matches+=("$found_line")
-        done < <(find "$d" -type f -name "$pattern" -path "*/$lineage/*" 2>/dev/null || true)
+        done <"$find_out"
     done
     if [ "${#matches[@]}" -ne 1 ]; then
         echo "error: expected 1 built dylib matching $pattern for lineage $lineage, found ${#matches[@]}" >&2

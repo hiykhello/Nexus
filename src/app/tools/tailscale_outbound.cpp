@@ -220,6 +220,8 @@ namespace cli::tailscale_outbound {
             return std::unexpected("system-mode Tailscale endpoint cannot be registered as a userspace mesh outbound");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
+        if (cfg.bootstrap_index && !opts->bootstrap_server)
+            return std::unexpected("userspace Tailscale bootstrap resolver requires a direct IP DNS server");
         opts->config_generation = config_generation;
         auto mtu = opts->mtu;
         relay::MeshLink link = tailscale_endpoint::make_userspace(std::move(*opts));

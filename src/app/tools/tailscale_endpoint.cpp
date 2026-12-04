@@ -101,7 +101,8 @@ namespace cli::tailscale_endpoint {
                   parsed_url(std::move(url)), device(dev), auth_key(auth), bound(bnd), relays(rel),
                   node_identity(nid), shutdown(std::move(st)), userspace(us), services(std::move(svc)),
                   relay_state(config, device, context, relays, node_identity, services, fatal) {
-                relay_state.userspace = (us != nullptr); bootstrap_guard_.init(config);
+                relay_state.userspace = (us != nullptr);
+                if (!bootstrap_guard_.init(config, context)) fatal = true;
             }
             PktWaiter pkt_wait_;
             auto notify_pkt() noexcept -> void { pkt_wait_.notify(); }
@@ -199,17 +200,21 @@ namespace cli::tailscale_endpoint {
                 co_return capy::results<>{};
             }
 
+            auto protect_control(Clock::time_point deadline) -> capy::task<bool> {
+                if (!config.control) co_return true;
+                if (!device.add_protected_endpoint(*config.control, false, false)) co_return false;
+                if (userspace) co_return true;
+                (void)runner_detail::sync_system_dns_tun_state(relay_state);
+                auto const wait_until = std::min(deadline, Clock::now() + std::chrono::seconds(2));
+                while (device.tun_sync_pending() && !stopping() && Clock::now() < wait_until)
+                    (void)co_await io::delay(std::chrono::milliseconds(5));
+                co_return !device.tun_sync_pending() && device.sync_tun_state() &&
+                    runner_detail::sync_system_dns_tun_state(relay_state, true);
+            }
             auto attempt(std::uint64_t generation) -> capy::task<> {
                 struct Complete { Runtime& r; ~Complete() { r.active = nullptr; if (r.services) r.services->set_control_connected(false); r.done = true; r.context.stop(); } } complete{*this};
                 auto deadline = Clock::now() + std::chrono::seconds(10); platform::TcpSocketOptions binding;
-                auto protect_control = [&]() -> bool {
-                    if (!config.control) return true;
-                    if (!device.add_protected_endpoint(*config.control, false, false)) return false;
-                    if (userspace) return true;
-                    (void)runner_detail::sync_system_dns_tun_state(relay_state);
-                    return device.flush_tun_sync() && runner_detail::sync_system_dns_tun_state(relay_state, true);
-                };
-                if (!protect_control()) co_return;
+                if (!co_await protect_control(deadline)) co_return;
                 std::optional<noise::ControlPublic> control_pin = static_pin;
                 if (!control_pin) {
                     Connector key_conn(context, make_control_resolver(), tls_profile, binding);
@@ -217,7 +222,7 @@ namespace cli::tailscale_endpoint {
                     if (!fetched || stopping()) co_return;
                     if (!machine.agree(fetched->public_key)) { std::cerr << "Tailscale endpoint: invalid control public key from /key\n"; fatal = true; co_return; }
                     control_pin = fetched->public_key; if (services) services->set_control_key_discovered(true);
-                    if (!protect_control()) co_return;
+                    if (!co_await protect_control(deadline)) co_return;
                 }
                 auto budget = std::make_shared<memory::Budget>(16u << 20);
                 http2::ClientLimits limits; limits.shared_bytes = budget->limit();
@@ -385,6 +390,9 @@ namespace cli::tailscale_endpoint {
             auto nid = crypto::X25519Private::from_bytes(keys->node.view()); if (!nid) return fail_err("invalid DERP node key");
             out.node_identity.emplace(std::move(*nid));
             std::vector<net::UdpEndpoint> protected_endpoints{out.config->listen};
+            if (out.config->bootstrap_server)
+                protected_endpoints.push_back({static_cast<std::uint8_t>(out.config->bootstrap_server->ipv6 ? 6 : 4),
+                                                 out.config->bootstrap_server->address, out.config->bootstrap_server->port});
             if (out.config->control) protected_endpoints.push_back(*out.config->control);
             if (out.config->stun_server) protected_endpoints.push_back(*out.config->stun_server);
             for (auto const& relay : relay_options) {

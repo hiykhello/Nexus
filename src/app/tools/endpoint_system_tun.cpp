@@ -260,9 +260,9 @@ namespace cli {
                 if (auto const* wg = std::get_if<config::WireGuardEndpoint>(&cfg))
                     built = relay::endpoints::make_wireguard_raw_l3(*wg, std::move(cbs));
                 else if (auto const* ov = std::get_if<config::OpenVpnClientEndpoint>(&cfg))
-                    built = relay::endpoints::make_openvpn_raw_l3(*ov, config_generation, std::move(cbs));
+                    built = relay::endpoints::make_openvpn_raw_l3(*ov, std::numeric_limits<std::uint64_t>::max(), std::move(cbs));
                 else if (auto const* oc = std::get_if<config::OpenConnectEndpoint>(&cfg))
-                    built = relay::endpoints::make_openconnect_raw_l3(*oc, config_generation, std::move(cbs));
+                    built = relay::endpoints::make_openconnect_raw_l3(*oc, std::numeric_limits<std::uint64_t>::max(), std::move(cbs));
                 if (!built) return std::unexpected(built.error());
                 {
                     std::lock_guard slk(session_mu);

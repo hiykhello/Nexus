@@ -114,6 +114,8 @@ export namespace tailscale {
         std::atomic_bool failed_{false};
         void (*tx_wake_fn_)(void*) noexcept = nullptr;
         void* tx_wake_ctx_ = nullptr;
+        std::optional<std::size_t> (*port_owner_fn_)(void*, std::uint8_t, std::uint16_t) noexcept = nullptr;
+        void* port_owner_ctx_ = nullptr;
 
         static auto parse_flow(std::span<std::uint8_t const> packet, bool outbound) noexcept
             -> std::optional<FlowKey> {
@@ -234,6 +236,12 @@ export namespace tailscale {
             tx_wake_fn_ = fn;
             tx_wake_ctx_ = ctx;
         }
+        auto set_port_owner_lookup(std::optional<std::size_t> (*fn)(void*, std::uint8_t, std::uint16_t) noexcept,
+                                   void* ctx) noexcept -> void {
+            std::lock_guard lock(mutex_);
+            port_owner_fn_ = fn;
+            port_owner_ctx_ = ctx;
+        }
 
         auto mark_failed() noexcept -> void { failed_.store(true, std::memory_order_release); }
         [[nodiscard]] auto failed() const noexcept -> bool { return failed_.load(std::memory_order_acquire); }
@@ -297,7 +305,8 @@ export namespace tailscale {
                 if (auto it = flow_owner_.find(*flow); it != flow_owner_.end()) {
                     target = it->second;
                 } else {
-                    target = owner_of_local_port(flow->local_port);
+                    if (port_owner_fn_) target = port_owner_fn_(port_owner_ctx_, flow->protocol, flow->local_port);
+                    if (!target) target = owner_of_local_port(flow->local_port);
                 }
             }
             if (!target && worker_count_ == 1) target = 0;

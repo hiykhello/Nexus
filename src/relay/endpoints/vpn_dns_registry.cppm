@@ -15,6 +15,8 @@ export namespace relay::endpoints {
         auto operator==(VpnDnsSnapshot const&) const -> bool = default;
     };
 
+    inline constexpr std::uint64_t kSystemVpnDnsGeneration = std::numeric_limits<std::uint64_t>::max();
+
     [[nodiscard]] inline auto keyed_vpn_dns_id(VpnDnsKind kind, std::string_view tag) -> std::string {
         std::string out(kind == VpnDnsKind::openvpn ? "openvpn:" : "openconnect:");
         out.append(tag);
@@ -191,20 +193,25 @@ export namespace relay::endpoints {
             void const* const eff_exec = executor_id ? executor_id : vpn_dns_gen_detail::current_executor();
             auto const this_tid = std::this_thread::get_id();
             std::lock_guard lock(mutex_);
-            Key key{kind, std::string(tag), config_generation};
-            auto it = keyed_entries_.find(key);
-            if (it == keyed_entries_.end() || it->second.empty()) return std::nullopt;
-            auto const& bucket = it->second;
-            if (eff_exec != nullptr) {
-                for (auto rit = bucket.rbegin(); rit != bucket.rend(); ++rit) {
-                    if (rit->executor_id == eff_exec) return rit->snapshot;
+            auto lookup_bucket = [&](std::uint64_t cgen) -> std::optional<VpnDnsSnapshot> {
+                Key key{kind, std::string(tag), cgen};
+                auto it = keyed_entries_.find(key);
+                if (it == keyed_entries_.end() || it->second.empty()) return std::nullopt;
+                auto const& bucket = it->second;
+                if (eff_exec != nullptr) {
+                    for (auto rit = bucket.rbegin(); rit != bucket.rend(); ++rit) {
+                        if (rit->executor_id == eff_exec) return rit->snapshot;
+                    }
                 }
-            }
-            for (auto rit = bucket.rbegin(); rit != bucket.rend(); ++rit) {
-                if (rit->executor_id == nullptr && rit->publisher_thread == this_tid) return rit->snapshot;
-            }
-            if (!allow_fallback) return std::nullopt;
-            return bucket.back().snapshot;
+                for (auto rit = bucket.rbegin(); rit != bucket.rend(); ++rit) {
+                    if (rit->executor_id == nullptr && rit->publisher_thread == this_tid) return rit->snapshot;
+                }
+                if (!allow_fallback) return std::nullopt;
+                return bucket.back().snapshot;
+            };
+            if (auto found = lookup_bucket(config_generation)) return found;
+            if (config_generation != kSystemVpnDnsGeneration) return lookup_bucket(kSystemVpnDnsGeneration);
+            return std::nullopt;
         }
 
         auto clear_config_generation(std::uint64_t config_generation) -> void {

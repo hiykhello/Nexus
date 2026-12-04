@@ -11,6 +11,7 @@ import platform.ip_address;
 import relay;
 import relay.session_quota;
 import rulefile;
+import state.core;
 import uot;
 
 namespace cli {
@@ -183,12 +184,17 @@ namespace cli {
             return target;
         }
 
-        auto prepare_hosts_transport(config::DnsServer const& server)
+        auto prepare_hosts_transport(config::DnsServer const& server, std::optional<std::string>* hosts_hash_out = nullptr)
             -> std::expected<dns::detail::ProtectedQuery, std::string> {
+            if (hosts_hash_out) hosts_hash_out->reset();
             auto map = std::make_shared<HostsTable>();
             if (!server.hosts_file.empty()) {
                 auto content = rulefile::read_regular_file(server.hosts_file);
                 if (!content) return std::unexpected("failed reading DNS hosts file: " + content.error());
+                if (hosts_hash_out) {
+                    auto d = ::state::fingerprint(std::as_bytes(std::span(*content)));
+                    hosts_hash_out->emplace(reinterpret_cast<char const*>(d.data()), d.size());
+                }
                 parse_hosts_text(*content, *map);
             }
             for (auto const& entry : server.hosts_entries) {
@@ -242,10 +248,12 @@ namespace cli {
         }
     }
 
-    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding)
+    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding,
+        std::optional<std::string>* hosts_hash_out)
         -> std::expected<dns::detail::ProtectedQuery, std::string> {
+        if (hosts_hash_out) hosts_hash_out->reset();
         switch (server.kind) {
-        case config::DnsServerKind::hosts: return prepare_hosts_transport(server);
+        case config::DnsServerKind::hosts: return prepare_hosts_transport(server, hosts_hash_out);
         case config::DnsServerKind::dhcp: return prepare_dhcp_dns_transport(server);
         case config::DnsServerKind::mdns: return prepare_mdns_transport(server);
         case config::DnsServerKind::tailscale:
