@@ -27,9 +27,7 @@ export namespace platform {
     inline constexpr std::string_view apple_launchd_label = "org.nexus.apple.daemon";
 
     [[nodiscard]] inline auto launchd_service_label(std::string_view name) -> std::string {
-        if (name.empty() || name == "nexus" || name == default_launchd_label)
-            return std::string(default_launchd_label);
-        if (name.starts_with("org.nexus.core.daemon.")) return std::string(name);
+        if (name.empty() || name == "nexus") return std::string(default_launchd_label);
         return std::format("{}.{}", default_launchd_label, name);
     }
 
@@ -52,9 +50,13 @@ export namespace platform {
 
     [[nodiscard]] inline auto is_gui_helper_launchd_plist(std::string_view plist_xml) noexcept -> bool {
         auto has_gui = [](std::string_view s) noexcept { return s.contains("NexusDesktop") || s.contains("Nexus.app"); };
-        return has_gui(launchd_plist_section(plist_xml, "ProgramArguments", "<array>", "</array>")) ||
-               has_gui(launchd_plist_section(plist_xml, "Program", "<string>", "</string>")) ||
-               has_gui(launchd_plist_section(plist_xml, "WorkingDirectory", "<string>", "</string>"));
+        if (has_gui(launchd_plist_section(plist_xml, "Program", "<string>", "</string>"))) return true;
+        auto args = launchd_plist_section(plist_xml, "ProgramArguments", "<array>", "</array>");
+        auto o = args.find("<string>");
+        if (o == std::string_view::npos) return false;
+        auto after = args.substr(o + 8);
+        auto c = after.find("</string>");
+        return c != std::string_view::npos && has_gui(after.substr(0, c));
     }
 
     [[nodiscard]] inline auto is_gui_helper_launchctl_output(std::string_view out) noexcept -> bool {
@@ -77,23 +79,8 @@ export namespace platform {
     }
 
     [[nodiscard]] inline auto legacy_launchd_service_labels(std::string_view name) -> std::vector<std::string> {
-        auto const canonical = launchd_service_label(name);
-        std::vector<std::string> out;
-        auto push = [&](std::string lbl) {
-            if (!lbl.empty() && lbl != canonical && !std::ranges::contains(out, lbl)) out.push_back(std::move(lbl));
-        };
-        if (name.empty() || name == "nexus") {
-            push(std::string(apple_launchd_label));
-        } else if (name == default_launchd_label) {
-            push(std::format("{}.{}", apple_launchd_label, default_launchd_label));
-            push(std::string(apple_launchd_label));
-        } else if (name.starts_with("org.nexus.core.daemon.")) {
-            push(std::format("{}.{}", apple_launchd_label, name));
-            push(std::format("{}.{}", apple_launchd_label, name.substr(default_launchd_label.size() + 1)));
-        } else {
-            push(std::format("{}.{}", apple_launchd_label, name));
-        }
-        return out;
+        if (name.empty() || name == "nexus") return {std::string(apple_launchd_label)};
+        return {std::format("{}.{}", apple_launchd_label, name)};
     }
 
     [[nodiscard]] inline auto legacy_launchd_service_label(std::string_view name) -> std::string {

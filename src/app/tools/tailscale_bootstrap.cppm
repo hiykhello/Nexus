@@ -139,7 +139,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         std::uint16_t port = 443;
         std::optional<BootstrapDnsServer> bootstrap_server;
         std::shared_ptr<BootstrapLookupFn> custom_lookup;
-        functional::copyable_function<bool(std::vector<io::endpoint> const&)> on_resolved;
+        functional::copyable_function<bool(std::vector<io::endpoint>&)> on_resolved;
         bool stopped = false;
 
         auto cancel() noexcept -> void { stopped = true; }
@@ -149,13 +149,13 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
             if (stopped || Clock::now() >= deadline) co_return std::unexpected(1);
             if (static_ep) {
                 std::vector<io::endpoint> v{*static_ep};
-                if (on_resolved && !on_resolved(v)) co_return std::unexpected(1);
+                if (on_resolved && (!on_resolved(v) || v.empty())) co_return std::unexpected(1);
                 co_return v;
             }
             if (!context) co_return std::unexpected(1);
             auto res = co_await resolve_host_endpoints(
                 *context, host, port, bootstrap_server, custom_lookup, deadline, stopped);
-            if (res && on_resolved && !on_resolved(*res)) co_return std::unexpected(1);
+            if (res && on_resolved && (!on_resolved(*res) || res->empty())) co_return std::unexpected(1);
             co_return res;
         }
     };

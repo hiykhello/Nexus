@@ -70,7 +70,7 @@ namespace tailscale::wireguard_tun {
 
         mutable std::mutex mutex_;
         Options options_;
-        std::vector<net::UdpEndpoint> protected_endpoints_owned_;
+        std::vector<net::UdpEndpoint> protected_endpoints_owned_, optional_protected_endpoints_owned_;
         std::string exit_node_name_owned_;
         std::vector<control_messages::Prefix> advertise_routes_owned_;
         std::vector<control_messages::Prefix> lan_bypass_routes_;
@@ -78,7 +78,6 @@ namespace tailscale::wireguard_tun {
         discovery::Paths paths_;
         std::expected<Port, wireguard::PortFailure> port_;
         NetlinkWorker netlink_;
-        int tun_wait_unused_ = -1;
         bool tun_ready_ = false;
         std::uint64_t netlink_sync_ver_ = 0;
         std::vector<std::uint8_t> tun_scratch_{std::vector<std::uint8_t>(65536)};
@@ -288,7 +287,7 @@ namespace tailscale::wireguard_tun {
                 .advertise_routes = advertise_routes_owned_,
             };
             auto next = wireguard_routes::plan(state, policy, options_.mtu, protected_endpoints_owned_,
-                                               Wall::now(), options_.relay_region, verified);
+                                               Wall::now(), options_.relay_region, verified, optional_protected_endpoints_owned_);
             if (!next) return fail_locked();
             state_ = nullptr;
             ++relay_revision_;
@@ -365,16 +364,19 @@ namespace tailscale::wireguard_tun {
             if (std::exchange(options_.relay_region, region) != region) { ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; relay_dirty_ = true; }
         }
         auto set_relay_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { std::lock_guard lock(mutex_); relay_wake_fn_ = fn; relay_wake_ctx_ = ctx; }
-        auto add_protected_endpoint(net::UdpEndpoint ep) -> bool {
+        auto add_protected_endpoint(net::UdpEndpoint ep, bool optional = false) -> bool {
             std::size_t w = ep.family == 4 ? 4u : ep.family == 6 ? 16u : 0u;
             if (!w || std::ranges::all_of(std::span(ep.address).first(w), [](auto b) { return b == 0; })) return true;
             bool need_flush = false;
             {
                 std::lock_guard lock(mutex_); ep.port = 0;
-                if (std::ranges::any_of(protected_endpoints_owned_, [&](auto const& x) { return x.family == ep.family && x.address == ep.address; }))
-                    need_flush = !options_.interface.empty() && (state_ != nullptr || netlink_.pending());
+                auto same_ep = [&](auto const& x) { return x.family == ep.family && x.address == ep.address; };
+                bool const known = std::ranges::any_of(protected_endpoints_owned_, same_ep) ||
+                    (optional && std::ranges::any_of(optional_protected_endpoints_owned_, same_ep));
+                if (known) need_flush = !options_.interface.empty() && (state_ != nullptr || netlink_.pending());
                 else {
-                    protected_endpoints_owned_.push_back(ep);
+                    if (optional) optional_protected_endpoints_owned_.push_back(ep);
+                    else { std::erase_if(optional_protected_endpoints_owned_, same_ep); protected_endpoints_owned_.push_back(ep); }
                     if (state_) { if (!install_locked(*state_, true)) return false; need_flush = !options_.interface.empty(); }
                     else need_flush = !options_.interface.empty() && netlink_.pending();
                 }
@@ -383,6 +385,10 @@ namespace tailscale::wireguard_tun {
             if (!netlink_.flush_sync()) return false;
             std::lock_guard lock(mutex_);
             return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
+        }
+        auto applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return netlink_.applied_excludes(); }
+        auto has_verified_path(control::NodePublic const& node) const noexcept -> bool {
+            std::lock_guard lock(mutex_); discovery::Key k; std::ranges::copy(node.view(), k.begin()); return paths_.verified(k).has_value();
         }
         auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
             if (options_.interface.empty()) return true;
@@ -472,10 +478,12 @@ namespace tailscale::wireguard_tun {
     auto Device::relay_ready(bool ready) noexcept -> void { impl_->relay_ready(ready); }
     auto Device::set_relay_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_relay_wake(fn, ctx); }
     auto Device::set_tun_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_tun_wake(fn, ctx); }
-    auto Device::add_protected_endpoint(net::UdpEndpoint ep) -> bool { return impl_->add_protected_endpoint(ep); }
+    auto Device::add_protected_endpoint(net::UdpEndpoint ep, bool optional) -> bool { return impl_->add_protected_endpoint(ep, optional); }
     auto Device::flush_tun_sync(std::chrono::milliseconds timeout) noexcept -> bool { return impl_->flush_tun_sync(timeout); }
     auto Device::applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { return impl_->applied_tun_config(); }
     auto Device::applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { return impl_->applied_tun_snapshot(); }
+    auto Device::applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return impl_->applied_tun_excludes(); }
+    auto Device::has_verified_path(control::NodePublic const& node) const noexcept -> bool { return impl_->has_verified_path(node); }
     auto Device::watch_fds() const noexcept -> std::array<int, 2> { return impl_->watch_fds(); }
     auto Device::watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { return impl_->watch_fds_with_gen(); }
     auto Device::device_name() const -> std::string { return impl_->device_name(); }

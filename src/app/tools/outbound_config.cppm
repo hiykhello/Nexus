@@ -343,12 +343,24 @@ export namespace cli {
             default: return false;
             }
         }
-        inline auto same_dns_rule_shallow(policy::DnsRule const& a, policy::DnsRule const& b) noexcept -> bool {
-            return a.domain == b.domain && a.suffix == b.suffix && a.server == b.server &&
-                a.query_type == b.query_type && a.query_class == b.query_class && a.pattern == b.pattern &&
-                a.action == b.action && a.match_all == b.match_all && a.invert == b.invert &&
-                a.reject_drop == b.reject_drop && a.disable_cache == b.disable_cache && a.strategy == b.strategy &&
-                a.reject_rcode == b.reject_rcode;
+        inline auto dns_endpoint_slot(config::Config const& cfg, config::DnsServerKind dk,
+                                      std::string_view tag, std::optional<std::size_t>& slot_out) noexcept -> bool {
+            slot_out.reset();
+            auto match = [&](config::EndpointKind ek) noexcept {
+                return (dk == config::DnsServerKind::tailscale && ek == config::EndpointKind::tailscale) ||
+                    (dk == config::DnsServerKind::openvpn && ek == config::EndpointKind::openvpn_client) ||
+                    (dk == config::DnsServerKind::openconnect && ek == config::EndpointKind::openconnect);
+            };
+            std::size_t idx = 2u + cfg.vless_outbounds.size() + cfg.shadowsocks_outbounds.size() +
+                cfg.trojan_outbounds.size() + cfg.anytls_outbounds.size() + cfg.hysteria2_outbounds.size() +
+                cfg.snell_outbounds.size() + cfg.shadowtls_outbounds.size() + cfg.tuic_outbounds.size() +
+                cfg.masque_outbounds.size() + cfg.ssh_outbounds.size() + cfg.naive_outbounds.size() +
+                cfg.tcp_proxy_outbounds.size();
+            for (auto const& ep : cfg.endpoints) {
+                if (ep.name == tag && match(ep.kind)) { if (ep.is_routable()) slot_out = idx; return true; }
+                if (ep.is_routable()) ++idx;
+            }
+            return false;
         }
         inline auto same_chain(config::Config const& running, config::Config const& candidate,
                                std::optional<std::size_t> start_det, std::optional<std::size_t> start_boot) noexcept -> bool {
@@ -362,6 +374,14 @@ export namespace cli {
                         if (*bidx >= candidate.dns->servers.size()) return false;
                         auto const &rs = running.dns->servers[*bidx], &cs = candidate.dns->servers[*bidx];
                         if (rs != cs) return false;
+                        if ((rs.kind == config::DnsServerKind::tailscale || rs.kind == config::DnsServerKind::openvpn ||
+                             rs.kind == config::DnsServerKind::openconnect) && !rs.endpoint_tag.empty()) {
+                            std::optional<std::size_t> r_slot, c_slot;
+                            if (!dns_endpoint_slot(running, rs.kind, rs.endpoint_tag, r_slot) ||
+                                !dns_endpoint_slot(candidate, cs.kind, cs.endpoint_tag, c_slot) ||
+                                r_slot != c_slot) return false;
+                            if (r_slot && !self_out(self_out, self_dns, *r_slot)) return false;
+                        }
                         if (rs.upstream) {
                             if (rs.upstream->detour_index && *rs.upstream->detour_index >= 2 &&
                                 !self_out(self_out, self_dns, *rs.upstream->detour_index)) return false;
@@ -374,13 +394,8 @@ export namespace cli {
                     std::size_t const cvi = *bidx - candidate.dns->servers.size();
                     if (rvi >= running.dns->views.size() || cvi >= candidate.dns->views.size()) return false;
                     auto const &rv = running.dns->views[rvi], &cv = candidate.dns->views[cvi];
-                    if (rv.name != cv.name || rv.final != cv.final) return false;
-                    if (running.dns->strategy != candidate.dns->strategy || running.dns->edns != candidate.dns->edns ||
-                        running.dns->message_cache_policy != candidate.dns->message_cache_policy ||
-                        running.dns->cache_rule_fingerprints != candidate.dns->cache_rule_fingerprints ||
-                        running.dns->rules.size() != candidate.dns->rules.size()) return false;
-                    for (std::size_t i = 0; i < running.dns->rules.size(); ++i)
-                        if (!same_dns_rule_shallow(running.dns->rules[i], candidate.dns->rules[i])) return false;
+                    if (rv.name != cv.name || rv.final != cv.final ||
+                        running.dns->policy_signature != candidate.dns->policy_signature) return false;
                     if (!self_dns(self_dns, self_out, rv.final)) return false;
                     for (auto const& rule : running.dns->rules)
                         if ((rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) &&
@@ -431,46 +446,20 @@ export namespace cli {
                 }
                 break;
             }
-            case config::EndpointKind::openvpn_server: {
-                auto const &a = std::get<config::OpenVpnServerEndpoint>(re.config), &b = std::get<config::OpenVpnServerEndpoint>(ce.config);
-                if (!same_openvpn_server(a, b)) return false;
-                break;
-            }
-            case config::EndpointKind::masque_client: {
-                has_sys_client = true;
-                auto const &a = std::get<config::MasqueClientEndpoint>(re.config), &b = std::get<config::MasqueClientEndpoint>(ce.config);
-                if (!same_masque_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
-                break;
-            }
-            case config::EndpointKind::wireguard: {
-                has_sys_client = true;
-                auto const &a = std::get<config::WireGuardEndpoint>(re.config), &b = std::get<config::WireGuardEndpoint>(ce.config);
-                if (!same_wireguard(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
-                break;
-            }
-            case config::EndpointKind::openvpn_client: {
-                has_sys_client = true;
-                auto const &a = std::get<config::OpenVpnClientEndpoint>(re.config), &b = std::get<config::OpenVpnClientEndpoint>(ce.config);
-                if (!same_openvpn_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
-                break;
-            }
-            case config::EndpointKind::openconnect: {
-                has_sys_client = true;
-                auto const &a = std::get<config::OpenConnectEndpoint>(re.config), &b = std::get<config::OpenConnectEndpoint>(ce.config);
-                if (!same_openconnect(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
-                break;
-            }
-            case config::EndpointKind::tailscale: {
-                has_sys_client = true;
-                auto const &a = std::get<config::TailscaleEndpoint>(re.config), &b = std::get<config::TailscaleEndpoint>(ce.config);
-                if (!same_tailscale(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false;
-                break;
-            }
+            case config::EndpointKind::openvpn_server: { auto const &a = std::get<config::OpenVpnServerEndpoint>(re.config), &b = std::get<config::OpenVpnServerEndpoint>(ce.config); if (!same_openvpn_server(a, b)) return false; break; }
+            case config::EndpointKind::masque_client: { has_sys_client = true; auto const &a = std::get<config::MasqueClientEndpoint>(re.config), &b = std::get<config::MasqueClientEndpoint>(ce.config); if (!same_masque_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false; break; }
+            case config::EndpointKind::wireguard: { has_sys_client = true; auto const &a = std::get<config::WireGuardEndpoint>(re.config), &b = std::get<config::WireGuardEndpoint>(ce.config); if (!same_wireguard(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false; break; }
+            case config::EndpointKind::openvpn_client: { has_sys_client = true; auto const &a = std::get<config::OpenVpnClientEndpoint>(re.config), &b = std::get<config::OpenVpnClientEndpoint>(ce.config); if (!same_openvpn_client(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false; break; }
+            case config::EndpointKind::openconnect: { has_sys_client = true; auto const &a = std::get<config::OpenConnectEndpoint>(re.config), &b = std::get<config::OpenConnectEndpoint>(ce.config); if (!same_openconnect(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false; break; }
+            case config::EndpointKind::tailscale: { has_sys_client = true; auto const &a = std::get<config::TailscaleEndpoint>(re.config), &b = std::get<config::TailscaleEndpoint>(ce.config); if (!same_tailscale(a, b) || !same_chain(running, candidate, a.detour_index, a.bootstrap_index)) return false; break; }
             }
         }
         if (!has_sys_client) return true;
+        auto cand_direct = candidate.direct_tcp_options;
+        cand_direct.binding.network = running.direct_tcp_options.binding.network;
         if (running.direct_connect_timeout_ms != candidate.direct_connect_timeout_ms ||
-            running.direct_tcp_options != candidate.direct_tcp_options) return false;
+            running.direct_tcp_options != cand_direct ||
+            running.direct_network != candidate.direct_network) return false;
         if (running.certificate.has_value() != candidate.certificate.has_value() ||
             (running.certificate && (running.certificate->ca_file != candidate.certificate->ca_file ||
                                      running.certificate->system_store != candidate.certificate->system_store)))

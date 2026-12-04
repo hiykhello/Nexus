@@ -43,8 +43,7 @@ namespace platform {
         }
     }
 
-    auto install_service(ServiceSpec const& spec, std::string const& output_dir_override, bool dry_run)
-        -> std::expected<std::string, std::string> {
+    auto install_service(ServiceSpec const& spec, std::string const& output_dir_override, bool dry_run) -> std::expected<std::string, std::string> {
         auto cmd = render_windows_service_command(spec);
         if (!cmd) return std::unexpected(cmd.error());
         if (dry_run) return *cmd;
@@ -56,9 +55,8 @@ namespace platform {
         SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
         if (!scm) return std::unexpected("OpenSCManagerW failed (Administrator privileges required)");
         auto wname = to_wide(spec.name), wdesc = to_wide(spec.description), wcmd = to_wide(*cmd);
-        SC_HANDLE svc = ::CreateServiceW(scm, wname.c_str(), wdesc.c_str(), SERVICE_ALL_ACCESS,
-            SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, wcmd.c_str(),
-            nullptr, nullptr, nullptr, nullptr, nullptr);
+        SC_HANDLE svc = ::CreateServiceW(scm, wname.c_str(), wdesc.c_str(), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+            SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, wcmd.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr);
         if (!svc) { DWORD err = ::GetLastError(); ::CloseServiceHandle(scm); return std::unexpected(std::format("CreateServiceW failed (error={})", err)); }
         ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
         return spec.name;
@@ -68,17 +66,14 @@ namespace platform {
         if (auto ok = validate_service_spec({.name = name}, false); !ok) return ok;
         if (dry_run) return {};
         if (!output_dir_override.empty()) {
-            std::error_code ec;
-            std::filesystem::remove(std::filesystem::path(output_dir_override) / (name + ".service-cmd.txt"), ec);
+            std::error_code ec; std::filesystem::remove(std::filesystem::path(output_dir_override) / (name + ".service-cmd.txt"), ec);
             return {};
         }
         SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
         if (!scm) return std::unexpected("OpenSCManagerW failed");
-        auto wname = to_wide(name);
-        SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), DELETE);
+        auto wname = to_wide(name); SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), DELETE);
         if (!svc) { ::CloseServiceHandle(scm); return std::unexpected("service not found"); }
-        BOOL deleted = ::DeleteService(svc);
-        ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
+        BOOL deleted = ::DeleteService(svc); ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
         return deleted ? std::expected<void, std::string>{} : std::unexpected("DeleteService failed");
     }
 
@@ -87,8 +82,7 @@ namespace platform {
         SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
         if (!scm) return std::unexpected("OpenSCManagerW failed");
         auto wname = to_wide(name);
-        DWORD access = action == "start" ? SERVICE_START : (SERVICE_STOP | SERVICE_START);
-        SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), access);
+        SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), action == "start" ? SERVICE_START : (SERVICE_STOP | SERVICE_START));
         if (!svc) { ::CloseServiceHandle(scm); return std::unexpected("service not found"); }
         bool ok = true; SERVICE_STATUS st{};
         if (action == "stop" || action == "restart") ok = ::ControlService(svc, SERVICE_CONTROL_STOP, &st) != 0;
@@ -103,8 +97,7 @@ namespace platform {
         if (!scm) return out;
         auto wname = to_wide(name);
         if (SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), SERVICE_QUERY_STATUS)) {
-            out.installed = true;
-            SERVICE_STATUS ss{};
+            out.installed = true; SERVICE_STATUS ss{};
             if (::QueryServiceStatus(svc, &ss)) {
                 out.state = ss.dwCurrentState == SERVICE_RUNNING ? ServiceState::running
                     : ss.dwCurrentState == SERVICE_STOPPED ? ServiceState::stopped : ServiceState::unknown;
@@ -258,10 +251,14 @@ namespace platform {
             if (launchd_job_absent(probe)) return std::optional<std::string>{};
             return std::unexpected(std::format("failed probing launchd job {} (exit {}): {}", label, probe.exit_code, probe.output.empty() ? "launchctl print failed" : probe.output));
         }
-        auto bootout_launchd_job(std::string_view label, bool user_scope) -> std::expected<bool, std::string> {
+        auto bootout_launchd_job(std::string_view label, bool user_scope, bool skip_if_gui_helper = false) -> std::expected<bool, std::string> {
             auto loaded = probe_launchd_job_output(label, user_scope);
             if (!loaded) return std::unexpected(loaded.error());
             if (!*loaded) return false;
+            if (is_gui_helper_launchctl_output(**loaded)) {
+                if (skip_if_gui_helper) return false;
+                return std::unexpected(std::format("refusing to unload GUI helper launchd job {}", label));
+            }
             auto target = launchd_target(label, user_scope);
             auto res = run_cmd_capture((char const* const[]){"launchctl", "bootout", target.c_str(), nullptr}, true, true);
             if (!res.spawned || res.exit_code == 127) return std::unexpected(std::format("failed invoking launchctl bootout for job {}", label));
@@ -271,6 +268,15 @@ namespace platform {
                     return std::unexpected(std::format("failed to bootout launchd job {} (exit {}): {}", label, res.exit_code, res.output.empty() ? "launchctl bootout failed" : res.output));
             }
             return true;
+        }
+        auto find_loaded_standalone_label(std::string_view name, bool user_scope) -> std::expected<std::optional<std::string>, std::string> {
+            std::vector<std::string> cands{launchd_service_label(name)};
+            for (auto const& l : legacy_launchd_service_labels(name)) cands.push_back(l);
+            for (auto const& c : cands) {
+                auto lp_out = probe_launchd_job_output(c, user_scope); if (!lp_out) return std::unexpected(lp_out.error());
+                if (*lp_out && !is_gui_helper_launchctl_output(**lp_out)) return std::optional<std::string>(c);
+            }
+            return std::optional<std::string>{};
         }
         enum class LegacyPlistKind : std::uint8_t { absent, gui_helper, standalone };
         auto inspect_launchd_plist(std::filesystem::path const& path, std::string_view lbl) -> std::expected<std::pair<LegacyPlistKind, std::string>, std::string> {
@@ -291,15 +297,10 @@ namespace platform {
             return {};
         }
 #else
-        auto run_systemctl(bool user_scope, char const* a1, char const* a2 = nullptr, char const* a3 = nullptr,
-            std::string* out = nullptr) -> bool {
+        auto run_systemctl(bool user_scope, char const* a1, char const* a2 = nullptr, char const* a3 = nullptr, std::string* out = nullptr) -> bool {
             char const* argv[6]{}; int i = 0;
-            argv[i++] = "systemctl";
-            if (user_scope) argv[i++] = "--user";
-            argv[i++] = a1;
-            if (a2) argv[i++] = a2;
-            if (a3) argv[i++] = a3;
-            argv[i] = nullptr;
+            argv[i++] = "systemctl"; if (user_scope) argv[i++] = "--user";
+            argv[i++] = a1; if (a2) argv[i++] = a2; if (a3) argv[i++] = a3; argv[i] = nullptr;
             return run_cmd(argv, out);
         }
 #endif
@@ -340,6 +341,8 @@ namespace platform {
         auto canonical_loaded = probe_launchd_job_output(label, spec.user_scope);
         if (!canonical_loaded) return std::unexpected(canonical_loaded.error());
         if (*canonical_loaded) {
+            if (is_gui_helper_launchctl_output(**canonical_loaded))
+                return std::unexpected(std::format("refusing to replace GUI helper launchd job {}", label));
             if (!had_dest || prev_dest.empty()) return std::unexpected(std::format("loaded launchd job {} has no valid restore plist at '{}'", label, dest.string()));
             if (auto ok = verify_launchd_plist_label_bytes(prev_dest, label, dest.string()); !ok) return std::unexpected(std::format("loaded launchd job {} restore plist invalid: {}", label, ok.error()));
         }
@@ -350,11 +353,11 @@ namespace platform {
             auto insp = inspect_launchd_plist(lp, leg);
             if (!insp) return std::unexpected(insp.error());
             if (insp->first == LegacyPlistKind::gui_helper) continue;
-            if (insp->first == LegacyPlistKind::standalone) { legacy_targets.push_back({leg, std::move(lp), std::move(insp->second), false, false}); continue; }
             auto lp_out = probe_launchd_job_output(leg, spec.user_scope);
             if (!lp_out) return std::unexpected(lp_out.error());
-            if (*lp_out && !is_gui_helper_launchctl_output(**lp_out))
-                return std::unexpected(std::format("loaded legacy launchd job {} has no restore plist at '{}'", leg, lp.string()));
+            if (*lp_out && is_gui_helper_launchctl_output(**lp_out)) continue;
+            if (insp->first == LegacyPlistKind::standalone) { legacy_targets.push_back({leg, std::move(lp), std::move(insp->second), false, false}); continue; }
+            if (*lp_out) return std::unexpected(std::format("loaded legacy launchd job {} has no restore plist at '{}'", leg, lp.string()));
         }
         auto domain = spec.user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
         auto fail_with = [&](std::string err, bool undo_dest, bool restore_canonical, bool restore_legacy) -> std::expected<std::string, std::string> {
@@ -369,14 +372,15 @@ namespace platform {
         };
         bool canonical_was_loaded = false;
         if (*canonical_loaded) { auto stopped = bootout_launchd_job(label, spec.user_scope); if (!stopped) return fail_with(stopped.error(), false, false, false); canonical_was_loaded = *stopped; }
-        for (auto& lt : legacy_targets) { auto stopped = bootout_launchd_job(lt.label, spec.user_scope); if (!stopped) return fail_with(stopped.error(), false, canonical_was_loaded, true); lt.was_loaded = *stopped; }
+        for (auto& lt : legacy_targets) { auto stopped = bootout_launchd_job(lt.label, spec.user_scope, true); if (!stopped) return fail_with(stopped.error(), false, canonical_was_loaded, true); lt.was_loaded = *stopped; }
         if (auto ok = write_text_file(dest, *rendered); !ok) return fail_with(ok.error(), true, canonical_was_loaded, true);
         if (auto booted = bootstrap_launchd_job(domain, dest); !booted) return fail_with(booted.error(), true, canonical_was_loaded, true);
         for (auto& lt : legacy_targets) {
             std::error_code rm_ec; (void)std::filesystem::remove(lt.path, rm_ec);
             if (rm_ec && rm_ec != std::errc::no_such_file_or_directory) {
                 std::string err = std::format("failed removing legacy launchd plist '{}': {}", lt.path.string(), rm_ec.message());
-                if (auto bo = bootout_launchd_job(label, spec.user_scope); !bo) err += "; rollback unload: " + bo.error();
+                if (auto bo = bootout_launchd_job(label, spec.user_scope); !bo)
+                    return std::unexpected(std::format("{}; rollback unload failed: {}", err, bo.error()));
                 return fail_with(std::move(err), true, canonical_was_loaded, true);
             }
             lt.removed = true;
@@ -393,28 +397,31 @@ namespace platform {
         if (auto ok = validate_service_spec({.name = name, .user_scope = user_scope}, false); !ok) return ok;
         if (dry_run) return {};
 #ifdef __APPLE__
-        auto remove_one = [&](std::string_view lbl) -> std::expected<void, std::string> {
+        auto remove_one = [&](std::string_view lbl, bool skip_gui) -> std::expected<void, std::string> {
             auto path = std::filesystem::path(launchd_plist_path(lbl, user_scope, output_dir_override));
-            if (output_dir_override.empty()) if (auto stopped = bootout_launchd_job(lbl, user_scope); !stopped) return std::unexpected(stopped.error());
+            if (output_dir_override.empty()) if (auto stopped = bootout_launchd_job(lbl, user_scope, skip_gui); !stopped) return std::unexpected(stopped.error());
             std::error_code ec; (void)std::filesystem::remove(path, ec);
             if (ec && ec != std::errc::no_such_file_or_directory) return std::unexpected(std::format("failed removing launchd plist '{}': {}", path.string(), ec.message()));
             return {};
         };
-        auto canonical = launchd_service_label(name);
-        auto canonical_path = std::filesystem::path(launchd_plist_path(canonical, user_scope, output_dir_override));
-        if (auto ci = inspect_launchd_plist(canonical_path, canonical); !ci) return std::unexpected(ci.error());
-        else if (ci->first == LegacyPlistKind::gui_helper) return std::unexpected(std::format("refusing to uninstall GUI helper launchd plist '{}'", canonical_path.string()));
-        if (auto ok = remove_one(canonical); !ok) return ok;
+        auto canonical = launchd_service_label(name); auto cp = std::filesystem::path(launchd_plist_path(canonical, user_scope, output_dir_override));
+        if (auto ci = inspect_launchd_plist(cp, canonical); !ci) return std::unexpected(ci.error());
+        else if (ci->first == LegacyPlistKind::gui_helper) return std::unexpected(std::format("refusing to uninstall GUI helper launchd plist '{}'", cp.string()));
+        if (auto ok = remove_one(canonical, false); !ok) return ok;
         for (auto const& leg : legacy_launchd_service_labels(name)) {
             auto lp = std::filesystem::path(launchd_plist_path(leg, user_scope, output_dir_override));
             auto insp = inspect_launchd_plist(lp, leg);
             if (!insp) return std::unexpected(insp.error());
             if (insp->first == LegacyPlistKind::gui_helper) continue;
-            if (insp->first == LegacyPlistKind::standalone) { if (auto ok = remove_one(leg); !ok) return ok; }
-            else if (output_dir_override.empty()) {
+            if (output_dir_override.empty()) {
                 auto lp_out = probe_launchd_job_output(leg, user_scope); if (!lp_out) return std::unexpected(lp_out.error());
-                if (*lp_out && !is_gui_helper_launchctl_output(**lp_out)) if (auto stopped = bootout_launchd_job(leg, user_scope); !stopped) return std::unexpected(stopped.error());
+                if (*lp_out && is_gui_helper_launchctl_output(**lp_out)) continue;
+                if (insp->first != LegacyPlistKind::standalone && *lp_out) {
+                    if (auto stopped = bootout_launchd_job(leg, user_scope, true); !stopped) return std::unexpected(stopped.error());
+                    continue;
+                }
             }
+            if (insp->first == LegacyPlistKind::standalone) { if (auto ok = remove_one(leg, true); !ok) return ok; }
         }
 #else
         auto path = output_dir_override.empty()
@@ -433,30 +440,28 @@ namespace platform {
 #ifdef __APPLE__
         auto unit = resolve_launchd_unit(name, user_scope);
         std::string label = unit.label;
-        if (!unit.installed) {
-            if (action == "start") return std::unexpected("service plist not installed");
-            std::vector<std::string> cands{launchd_service_label(name)};
-            for (auto const& l : legacy_launchd_service_labels(name)) cands.push_back(l);
-            for (auto const& c : cands) {
-                if (auto lp_out = probe_launchd_job_output(c, user_scope); lp_out && *lp_out && !is_gui_helper_launchctl_output(**lp_out)) {
-                    label = c; break;
-                }
-            }
+        auto cur_out = probe_launchd_job_output(label, user_scope);
+        if (!cur_out) return std::unexpected(cur_out.error());
+        if (*cur_out && is_gui_helper_launchctl_output(**cur_out)) return std::unexpected(std::format("refusing to control GUI helper launchd job {}", label));
+        if (action == "start") {
+            if (!unit.installed) return std::unexpected("service plist not installed");
+            auto found = find_loaded_standalone_label(name, user_scope);
+            if (!found) return std::unexpected(found.error());
+            if (*found && *found != label) return std::unexpected("legacy service job is already running; stop or reinstall first");
+        } else if (!*cur_out) {
+            auto found = find_loaded_standalone_label(name, user_scope);
+            if (!found) return std::unexpected(found.error());
+            if (*found) label = *found;
         }
-        auto dom = user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
-        auto svc = std::format("{}/{}", dom, label);
+        auto dom = user_scope ? std::format("gui/{}", ::getuid()) : std::string("system"); auto svc = std::format("{}/{}", dom, label);
         if (action == "restart")
-            return run_cmd((char const* const[]){"launchctl", "kickstart", "-k", svc.c_str(), nullptr})
-                ? std::expected<void, std::string>{} : std::unexpected("launchctl kickstart failed");
+            return run_cmd((char const* const[]){"launchctl", "kickstart", "-k", svc.c_str(), nullptr}) ? std::expected<void, std::string>{} : std::unexpected("launchctl kickstart failed");
         if (action == "start")
-            return run_cmd((char const* const[]){"launchctl", "bootstrap", dom.c_str(), unit.plist_path.c_str(), nullptr})
-                ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
-        return run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr})
-            ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
+            return run_cmd((char const* const[]){"launchctl", "bootstrap", dom.c_str(), unit.plist_path.c_str(), nullptr}) ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
+        return run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr}) ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
 #else
         std::string act(action);
-        return run_systemctl(user_scope, act.c_str(), name.c_str())
-            ? std::expected<void, std::string>{} : std::unexpected("systemctl " + act + " failed");
+        return run_systemctl(user_scope, act.c_str(), name.c_str()) ? std::expected<void, std::string>{} : std::unexpected("systemctl " + act + " failed");
 #endif
     }
 
@@ -467,18 +472,17 @@ namespace platform {
         if (!validate_service_spec({.name = name, .user_scope = user_scope}, false)) return st;
         auto unit = resolve_launchd_unit(name, user_scope);
         st.unit_path = unit.plist_path; st.installed = unit.installed;
-        if (!st.installed) {
-            std::vector<std::string> cands{launchd_service_label(name)};
-            for (auto const& l : legacy_launchd_service_labels(name)) cands.push_back(l);
-            for (auto const& c : cands) {
-                if (auto lp_out = probe_launchd_job_output(c, user_scope); lp_out && *lp_out && !is_gui_helper_launchctl_output(**lp_out)) {
-                    st.installed = true; st.state = ServiceState::running; st.unit_path = {}; return st;
-                }
-            }
+        if (st.installed) {
+            auto out = probe_launchd_job_output(unit.label, user_scope);
+            if (out && *out && !is_gui_helper_launchctl_output(**out)) { st.state = ServiceState::running; return st; }
+            auto found = find_loaded_standalone_label(name, user_scope);
+            st.state = (found && *found) ? ServiceState::running : ServiceState::stopped;
             return st;
         }
-        auto target = launchd_target(unit.label, user_scope); std::string out;
-        st.state = run_cmd((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, &out) ? ServiceState::running : ServiceState::stopped;
+        if (auto found = find_loaded_standalone_label(name, user_scope); found && *found) {
+            st.installed = true; st.state = ServiceState::running; st.unit_path = {};
+        }
+        return st;
 #else
         st.backend = "systemd";
         if (validate_service_spec({.name = name, .user_scope = user_scope}, false)) { std::error_code ec; st.installed = std::filesystem::exists(st.unit_path, ec); }

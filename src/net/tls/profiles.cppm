@@ -14,6 +14,18 @@ import platform.os_fs;
 export import quic.ech_config;
 
 export namespace tls {
+    class ScopedPreloadedTrustAnchors {
+        std::string_view ca_path_;
+        SharedTrustAnchors anchors_;
+        ScopedPreloadedTrustAnchors const* prev_ = nullptr;
+        friend struct ClientProfile;
+    public:
+        ScopedPreloadedTrustAnchors(std::string_view ca_path, SharedTrustAnchors anchors) noexcept;
+        ~ScopedPreloadedTrustAnchors();
+        ScopedPreloadedTrustAnchors(ScopedPreloadedTrustAnchors const&) = delete;
+        auto operator=(ScopedPreloadedTrustAnchors const&) -> ScopedPreloadedTrustAnchors& = delete;
+    };
+
     // Protocol-independent, immutable TLS configuration. File loading happens
     // before listeners start; every attempt gets fresh handshake randomness.
     struct ClientProfile {
@@ -86,6 +98,18 @@ export namespace tls {
 module :private;
 
 namespace tls {
+    namespace {
+        thread_local ScopedPreloadedTrustAnchors const* g_preloaded_trust_anchors = nullptr;
+    }
+
+    ScopedPreloadedTrustAnchors::ScopedPreloadedTrustAnchors(std::string_view ca_path, SharedTrustAnchors anchors) noexcept
+        : ca_path_(ca_path), anchors_(std::move(anchors)),
+          prev_(std::exchange(g_preloaded_trust_anchors, this)) {}
+
+    ScopedPreloadedTrustAnchors::~ScopedPreloadedTrustAnchors() {
+        g_preloaded_trust_anchors = prev_;
+    }
+
     auto ClientProfile::handshake(std::uint64_t now,std::uint64_t deadline,std::int64_t verification_time,
         std::span<std::uint8_t const> target,quic::EchConfig const* ech) const -> std::expected<ClientHandshakeIo,std::string> {
         std::array<std::uint16_t,1> classical{key_share};
@@ -199,7 +223,13 @@ namespace tls {
         bool hybrid_only,std::span<std::string_view const> alpn) -> std::expected<ClientProfile,std::string> {
         if (!ca.empty() && !platform::is_absolute_path(ca))
             return std::unexpected("TLS CA path must be absolute");
-        auto anchors=ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
+        std::expected<SharedTrustAnchors, TrustBundleError> anchors;
+        if (!ca.empty()) {
+            for (auto const* cur = g_preloaded_trust_anchors; cur; cur = cur->prev_) {
+                if (cur->ca_path_ == ca && cur->anchors_) { anchors = cur->anchors_; break; }
+            }
+        }
+        if (!anchors) anchors = ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
         if (!anchors) return std::unexpected(ca.empty() ? "cannot load system TLS CA bundle" : "cannot load TLS CA bundle");
         ClientProfile profile{std::string(name),std::move(*anchors),key_share,hybrid_only};
         if (alpn.size()>16) return std::unexpected("too many TLS application protocols");

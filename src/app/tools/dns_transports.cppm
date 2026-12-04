@@ -11,7 +11,7 @@ export import cli.dns_endpoint_transports;
 namespace cli {
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const&,
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
-        dns::detail::TransportSnapshotRef)
+        dns::detail::TransportSnapshotRef,std::optional<std::string>* trust_identity_out=nullptr)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
     auto prepare_extra_dns_transport(config::DnsServer const&, EndpointDnsBinding binding = {})
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
@@ -101,6 +101,31 @@ export namespace cli {
         return out;
     }
 
+    namespace dns_transport_trust_detail {
+        struct Registry { std::mutex mu; std::unordered_map<dns::detail::ProtectedQuery const*, std::string> entries; };
+        inline auto registry() -> Registry& { static Registry r; return r; }
+        struct OwnedProtection {
+            dns::detail::ProtectedQuery query;
+            std::string trust_identity;
+            OwnedProtection(dns::detail::ProtectedQuery q, std::string id)
+                : query(std::move(q)), trust_identity(std::move(id)) {
+                auto& r = registry(); std::lock_guard lk(r.mu); r.entries[&query] = trust_identity;
+            }
+            ~OwnedProtection() {
+                try { auto& r = registry(); std::lock_guard lk(r.mu); r.entries.erase(&query); } catch (...) {}
+            }
+        };
+    }
+
+    [[nodiscard]] inline auto dns_protection_trust_identity(dns::detail::ProtectedQuery const* ptr)
+        -> std::optional<std::string> {
+        if (!ptr) return std::nullopt;
+        auto& r = dns_transport_trust_detail::registry();
+        std::lock_guard lk(r.mu);
+        auto it = r.entries.find(ptr);
+        return it == r.entries.end() ? std::nullopt : std::optional<std::string>(it->second);
+    }
+
     [[nodiscard]] auto prepare_dns_transports(config::Config const& config,dns::detail::TransportSnapshotRef snapshot={},
         relay::SharedOutboundsHandle shared_outbounds={},std::uint64_t config_generation=0)
         -> std::expected<std::vector<DnsProtection>,std::string> {
@@ -144,9 +169,15 @@ export namespace cli {
                     options.binding.network.reset();
                 }
                 if (upstream->binding.routing_mark) options.binding.routing_mark=upstream->binding.routing_mark;
-                auto loaded=prepare_encrypted_dns_transport(*upstream->tls,options,connect_timeout,upstream->detour_index,snapshot);
+                std::optional<std::string> trust_id;
+                auto loaded=prepare_encrypted_dns_transport(*upstream->tls,options,connect_timeout,upstream->detour_index,snapshot,&trust_id);
                 if (!loaded) return std::unexpected("DNS "+server.name+": "+loaded.error());
-                result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*loaded)));
+                if (trust_id) {
+                    auto owned=std::make_shared<dns_transport_trust_detail::OwnedProtection>(std::move(*loaded),std::move(*trust_id));
+                    result.push_back(std::shared_ptr<dns::detail::ProtectedQuery const>(owned,&owned->query));
+                } else {
+                    result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*loaded)));
+                }
             } else if (upstream && (upstream->detour_group || (upstream->detour_index && *upstream->detour_index>=2))) {
                 auto proxy_outbound=upstream->detour_group ? result.size() : *upstream->detour_index;
                 auto query=prepare_proxy_plain_dns(upstream->tcp,proxy_outbound,snapshot,outbounds_weak,require_outbounds);

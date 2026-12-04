@@ -35,8 +35,8 @@ for manifest in "$ROOT/mcpp/darwin-arm64/mcpp.toml" "$ROOT/mcpp/ios-arm64/mcpp.t
 done
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --target aarch64-macos --release --strict nexus-core-apple)"
-    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --target aarch64-ios --release --strict nexus-core-ios)"
+    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --target aarch64-macos --release --strict --print-fingerprint nexus-core-apple) + lineage-pinned dylib lookup"
+    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --target aarch64-ios --release --strict --print-fingerprint nexus-core-ios) + lineage-pinned dylib lookup"
     echo "[dry-run] step 3: verify exported nexus_core_* C ABI symbols and system-only dylib install names"
     echo "[dry-run] step 4: stage macOS (Versions/A) & iOS NexusCoreC.framework bundles with $HEADER"
     echo "[dry-run] step 5: xcodebuild -create-xcframework -> $OUT_DIR/NexusCore.xcframework"
@@ -52,26 +52,43 @@ if ! command -v mcpp >/dev/null 2>&1; then
     exit 1
 fi
 
-(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --target aarch64-macos --release --strict nexus-core-apple)
-(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --target aarch64-ios --release --strict nexus-core-ios)
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nexus-xcfw.XXXXXX")"
+trap 'rm -rf "$LOG_DIR"' EXIT
 
-find_first_dylib() {
-    local pattern="$1" path_glob="$2"; shift 2
-    local d found
-    for d in "$@"; do
+build_and_locate_dylib() {
+    local pkg_dir="$1" triple="$2" target="$3" pattern="$4"
+    local build_log="$LOG_DIR/mcpp-${target}.log"
+    (
+        cd "$pkg_dir" &&
+        mcpp --offline build --target "$triple" --release --strict --print-fingerprint "$target" 2>&1 | tee "$build_log" >&2
+    )
+    local lineage
+    lineage="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' "$build_log")"
+    if [ -z "$lineage" ]; then
+        echo "error: failed to extract mcpp lineage for $target ($triple)" >&2
+        return 1
+    fi
+    local matches=() d found_line
+    for d in "$pkg_dir/target" "$ROOT/target"; do
         [ -d "$d" ] || continue
-        found="$(find "$d" -name "$pattern" -path "$path_glob" -print -quit 2>/dev/null || true)"
-        if [ -n "$found" ]; then echo "$found"; return 0; fi
+        while IFS= read -r found_line; do
+            [ -n "$found_line" ] || continue
+            local dup=0 existing
+            for existing in "${matches[@]:-}"; do
+                if [ "$existing" = "$found_line" ]; then dup=1; break; fi
+            done
+            [ "$dup" -eq 0 ] && matches+=("$found_line")
+        done < <(find "$d" -type f -name "$pattern" -path "*/$lineage/*" 2>/dev/null || true)
     done
-    return 1
+    if [ "${#matches[@]}" -ne 1 ]; then
+        echo "error: expected 1 built dylib matching $pattern for lineage $lineage, found ${#matches[@]}" >&2
+        return 1
+    fi
+    printf '%s\n' "${matches[0]}"
 }
 
-MACOS_DYLIB="$(find_first_dylib 'libnexus-core-apple*.dylib' '*aarch64-macos*' "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" || true)"
-IOS_DYLIB="$(find_first_dylib 'libnexus-core-ios*.dylib' '*aarch64-ios*' "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" || true)"
-if [ -z "$MACOS_DYLIB" ] || [ -z "$IOS_DYLIB" ]; then
-    echo "error: failed to locate built dynamic libraries for macOS ($MACOS_DYLIB) or iOS ($IOS_DYLIB)" >&2
-    exit 1
-fi
+MACOS_DYLIB="$(build_and_locate_dylib "$ROOT/mcpp/darwin-arm64" "aarch64-macos" "nexus-core-apple" 'libnexus-core-apple*.dylib')"
+IOS_DYLIB="$(build_and_locate_dylib "$ROOT/mcpp/ios-arm64" "aarch64-ios" "nexus-core-ios" 'libnexus-core-ios*.dylib')"
 
 verify_dylib() {
     local dylib="$1"

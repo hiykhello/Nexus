@@ -128,6 +128,20 @@ namespace packet {
 
         ~Impl() { shutdown(true); }
         auto shutdown(bool final_destroy = false) noexcept -> void {
+            auto drop_bypass_refs = [&] {
+                auto& [mu, entries] = windows_bypass_registry();
+                std::lock_guard lk(mu);
+                for (auto it = routes.begin(); it != routes.end();) {
+                    if (it->is_capture) { ++it; continue; }
+                    if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, it->row); });
+                        eit != entries.end()) {
+                        if (eit->refs > 1) --eit->refs;
+                        else if (!eit->owned) entries.erase(eit);
+                        else eit->refs = 0;
+                    }
+                    it = routes.erase(it);
+                }
+            };
             if (del_forward) {
                 for (auto it = routes.end(); it != routes.begin();) {
                     --it;
@@ -148,18 +162,11 @@ namespace packet {
                         if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes.erase(it); }
                         else if (final_destroy) { eit->refs = 0; it = routes.erase(it); }
                     }
+                } else if (final_destroy) {
+                    drop_bypass_refs();
                 }
             } else if (final_destroy) {
-                auto& [mu, entries] = windows_bypass_registry();
-                std::lock_guard lk(mu);
-                for (auto const& r : routes) if (!r.is_capture)
-                    if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, r.row); });
-                        eit != entries.end()) {
-                        if (eit->refs > 1) --eit->refs;
-                        else if (!eit->owned) entries.erase(eit);
-                        else eit->refs = 0;
-                    }
-                routes.clear();
+                drop_bypass_refs();
             }
             if (registered_luid && std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
                 auto& [mu, list] = active_windows_tun_luids();
@@ -393,6 +400,24 @@ namespace packet {
         return !impl_ || (impl_->routes.empty() && impl_->addresses.empty() &&
             std::ranges::none_of(impl_->saved_iface, [](auto const& s) { return s.valid; }));
     }
+    auto WindowsTunNetwork::active_excludes() const -> std::vector<TunCidr> {
+        std::vector<TunCidr> out;
+        if (!impl_) return out;
+        for (auto const& r : impl_->routes) {
+            if (r.is_capture) continue;
+            auto const& pfx = r.row.DestinationPrefix;
+            if (pfx.Prefix.si_family == AF_INET) {
+                std::array<std::uint8_t, 16> a{};
+                std::memcpy(a.data(), &pfx.Prefix.Ipv4.sin_addr, 4);
+                out.push_back({4, a, static_cast<std::uint8_t>(pfx.PrefixLength)});
+            } else if (pfx.Prefix.si_family == AF_INET6) {
+                std::array<std::uint8_t, 16> a{};
+                std::memcpy(a.data(), &pfx.Prefix.Ipv6.sin6_addr, 16);
+                out.push_back({6, a, static_cast<std::uint8_t>(pfx.PrefixLength)});
+            }
+        }
+        return out;
+    }
 #else
     struct WindowsTunNetwork::Impl { bool active = false; };
     WindowsTunNetwork::WindowsTunNetwork() : impl_(std::make_unique<Impl>()) {}
@@ -406,5 +431,6 @@ namespace packet {
     auto WindowsTunNetwork::stop() noexcept -> void { if (impl_) impl_->active = false; }
     auto WindowsTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
     auto WindowsTunNetwork::drained() const noexcept -> bool { return true; }
+    auto WindowsTunNetwork::active_excludes() const -> std::vector<TunCidr> { return {}; }
 #endif
 }

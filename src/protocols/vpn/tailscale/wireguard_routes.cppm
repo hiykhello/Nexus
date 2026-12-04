@@ -180,7 +180,8 @@ export namespace tailscale::wireguard_routes {
     [[nodiscard]] inline auto plan(map_session::State const& state, Policy const& policy, std::uint16_t mtu,
                                    std::span<const net::UdpEndpoint> protected_endpoints, Wall::time_point now,
                                    std::uint16_t relay_region = 0,
-                                   std::optional<DiscoveryLookup> discovery = std::nullopt)
+                                   std::optional<DiscoveryLookup> discovery = std::nullopt,
+                                   std::span<const net::UdpEndpoint> optional_protected_endpoints = {})
         -> std::expected<Plan, Error> {
         auto self = state.self();
         if (!self || !usable(*self, now)) return std::unexpected(Error::unauthorized);
@@ -206,6 +207,12 @@ export namespace tailscale::wireguard_routes {
         }
         std::vector<net::UdpEndpoint> outer(protected_endpoints.begin(), protected_endpoints.end());
         result.bypass_endpoints = outer;
+        for (auto const& ep : optional_protected_endpoints) {
+            outer.push_back(ep);
+            result.optional_bypass_endpoints.push_back(ep);
+            if (std::ranges::any_of(result.network.addresses, [&](auto const& entry) { return detail::covers(entry, ep); }))
+                return std::unexpected(Error::conflict);
+        }
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
             for (auto const& address : remote.endpoints) {
@@ -222,8 +229,7 @@ export namespace tailscale::wireguard_routes {
             std::optional<net::UdpEndpoint> direct;
             if (discovery) direct = (*discovery)(remote.key);
             else if (!remote.endpoints.empty()) {
-                auto ep_it = std::ranges::find_if(remote.endpoints, [](auto const& ep) { return ep.family == 4; });
-                auto const& endpoint = (ep_it != remote.endpoints.end()) ? *ep_it : remote.endpoints.front();
+                auto const& endpoint = remote.endpoints.front();
                 direct = net::UdpEndpoint{endpoint.family, endpoint.address, endpoint.port};
             }
             bool relay = !direct && relay_region && remote.home_derp == relay_region;

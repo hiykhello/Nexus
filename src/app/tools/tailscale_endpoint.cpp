@@ -120,10 +120,8 @@ namespace cli::tailscale_endpoint {
                 r.port = config.control_port ? config.control_port : parsed_url.port;
                 r.bootstrap_server = config.bootstrap_server; r.custom_lookup = config.bootstrap_dns;
                 if (config.control) r.static_ep = to_corosio_endpoint(*config.control);
-                r.on_resolved = [this](std::vector<io::endpoint> const& eps) -> bool {
-                    for (auto const& ep : eps)
-                        if (!device.add_protected_endpoint(bootstrap_detail::from_corosio_endpoint(ep))) return false;
-                    return runner_detail::sync_system_dns_tun_state(relay_state);
+                r.on_resolved = [this](std::vector<io::endpoint>& eps) -> bool {
+                    return runner_detail::protect_and_filter_endpoints(relay_state, eps);
                 };
                 return r;
             }
@@ -309,7 +307,8 @@ namespace cli::tailscale_endpoint {
                     }
                     retry = std::min(retry * 2, std::chrono::milliseconds(3000));
                 }
-                return !fatal && device.healthy();
+                bool const drained_ok = userspace ? true : device.shutdown_tun();
+                return !fatal && drained_ok && device.healthy();
             }
         };
 
@@ -427,7 +426,8 @@ namespace cli::tailscale_endpoint {
             return 0;
         }
     }
-        struct Impl {
+        class SystemService::Impl {
+        public:
             PreparedEndpoint prepared;
             std::shared_ptr<EndpointServices> services;
             EndpointRegistry::Registration reg;

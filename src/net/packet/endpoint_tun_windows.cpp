@@ -91,9 +91,10 @@ namespace packet::endpoint_tun_detail {
                 HANDLE read_ev = nullptr, wake_ev = nullptr;
                 {
                     std::lock_guard lk(io_mu_);
+                    if (closed_.load(std::memory_order_acquire)) return EndpointTunWaitResult::error;
                     read_ev = static_cast<HANDLE>(tun_.read_wait_handle());
                     wake_ev = wake_event_;
-                    if (closed_.load(std::memory_order_acquire) || !read_ev || !wake_ev) return EndpointTunWaitResult::error;
+                    if (!read_ev || !wake_ev) return EndpointTunWaitResult::error;
                     ++io_inflight_;
                 }
                 IoGuard guard{this};
@@ -140,6 +141,7 @@ namespace packet::endpoint_tun_detail {
             auto device_name() const noexcept -> std::string_view override { return dev_name_; }
             auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
             auto drained() const noexcept -> bool override { return network_.drained(); }
+            auto active_excludes() const -> std::optional<std::vector<TunCidr>> override { return network_.active_excludes(); }
 
             auto close() noexcept -> void override {
                 HANDLE wake_to_close = nullptr;
@@ -157,7 +159,7 @@ namespace packet::endpoint_tun_detail {
         };
     }
 
-    auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan)
+    auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
         HANDLE wake_ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!wake_ev) return std::unexpected("cannot create Windows Wintun wake event");
@@ -180,6 +182,8 @@ namespace packet::endpoint_tun_detail {
         std::string dev_name(tun->adapter_name());
         WindowsTunNetwork network;
         if (auto st = network.start(tun->luid(), plan); !st) {
+            network.stop();
+            if (!network.drained() && cleanup_drained_out) *cleanup_drained_out = false;
             tun->close();
             return std::unexpected("cannot configure Windows Wintun routes: " + st.error().message());
         }

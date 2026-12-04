@@ -11,11 +11,11 @@ export namespace cli::tailscale_endpoint {
         using Network = relay::MeshNetwork;
         using Device = tailscale::wireguard_tun::Device;
         using Hub = tailscale::MultiWorkerMeshHub;
-        static constexpr std::size_t max_workers = 256;
+        static constexpr std::size_t port_buckets = 512;
 
-        Hub hub_{max_workers};
+        Hub hub_{port_buckets};
         std::mutex slot_mutex_;
-        std::array<bool, max_workers> slot_used_{};
+        std::vector<bool> slot_used_;
     public:
         auto set_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
             hub_.set_tx_wake(fn, ctx);
@@ -30,32 +30,31 @@ export namespace cli::tailscale_endpoint {
         auto withdraw() noexcept -> void { hub_.withdraw(); }
 
         auto bind_worker() -> std::optional<relay::MeshWorkerBinding> {
-            std::size_t chosen = max_workers;
+            std::size_t chosen = 0;
             {
                 std::lock_guard lock(slot_mutex_);
-                for (std::size_t i = 0; i < max_workers; ++i) {
-                    if (!slot_used_[i]) {
-                        slot_used_[i] = true;
-                        chosen = i;
-                        break;
-                    }
+                auto it = std::ranges::find(slot_used_, false);
+                if (it != slot_used_.end()) {
+                    *it = true;
+                    chosen = static_cast<std::size_t>(it - slot_used_.begin());
+                } else {
+                    chosen = slot_used_.size();
+                    slot_used_.push_back(true);
                 }
             }
-            if (chosen == max_workers) return std::nullopt;
             if (!hub_.register_worker(chosen)) {
                 std::lock_guard lock(slot_mutex_);
                 slot_used_[chosen] = false;
                 return std::nullopt;
             }
-            auto range = Hub::port_range_for(chosen, max_workers);
+            auto range = Hub::port_range_for(chosen % port_buckets, port_buckets);
             return relay::MeshWorkerBinding{chosen, range.begin, range.end};
         }
 
         auto unbind_worker(std::size_t worker_id) noexcept -> void {
-            if (worker_id >= max_workers) return;
             hub_.unregister_worker(worker_id);
             std::lock_guard lock(slot_mutex_);
-            slot_used_[worker_id] = false;
+            if (worker_id < slot_used_.size()) slot_used_[worker_id] = false;
         }
 
         auto synchronize(Device& device) -> void {

@@ -100,19 +100,34 @@ namespace cli {
             return out;
         }
 
-        auto matches_socks5_source(Socks5UdpPacket const& pkt, platform::IpAddress const& target_ip,
-                                   std::uint16_t target_port) -> bool {
-            if (pkt.port != target_port || (pkt.atyp != 0x01u && pkt.atyp != 0x04u)) return false;
+        auto matches_socks5_source(Socks5UdpPacket const& pkt, std::optional<platform::IpAddress> const& target_ip,
+                                   std::string_view target_host, std::uint16_t target_port) -> bool {
+            if (pkt.port != target_port) return false;
+            if (!target_ip) {
+                if (pkt.atyp == 0x03u) {
+                    auto norm = [](std::string_view s) {
+                        if (s.ends_with('.')) s.remove_suffix(1);
+                        return lower_ascii(s);
+                    };
+                    return !pkt.domain.empty() && norm(pkt.domain) == norm(target_host);
+                }
+                if (pkt.atyp == 0x01u || pkt.atyp == 0x04u) {
+                    std::size_t const psz = pkt.atyp == 0x01u ? 4u : 16u;
+                    return std::ranges::any_of(std::span(pkt.addr).first(psz), [](auto b) { return b != 0u; });
+                }
+                return false;
+            }
+            if (pkt.atyp != 0x01u && pkt.atyp != 0x04u) return false;
             static constexpr std::array<std::uint8_t, 12> kV4Mapped{0,0,0,0,0,0,0,0,0,0,0xff,0xff};
             std::size_t const psz = pkt.atyp == 0x01u ? 4u : 16u;
-            if (target_ip.size == psz)
-                return std::ranges::equal(std::span(pkt.addr).first(psz), target_ip.view());
-            if (target_ip.size == 4 && psz == 16)
+            if (target_ip->size == psz)
+                return std::ranges::equal(std::span(pkt.addr).first(psz), target_ip->view());
+            if (target_ip->size == 4 && psz == 16)
                 return std::ranges::equal(std::span(pkt.addr).first(12), kV4Mapped) &&
-                       std::ranges::equal(std::span(pkt.addr).subspan(12, 4), target_ip.view());
-            if (target_ip.size == 16 && psz == 4)
-                return std::ranges::equal(target_ip.view().first(12), kV4Mapped) &&
-                       std::ranges::equal(target_ip.view().subspan(12, 4), std::span(pkt.addr).first(4));
+                       std::ranges::equal(std::span(pkt.addr).subspan(12, 4), target_ip->view());
+            if (target_ip->size == 16 && psz == 4)
+                return std::ranges::equal(target_ip->view().first(12), kV4Mapped) &&
+                       std::ranges::equal(target_ip->view().subspan(12, 4), std::span(pkt.addr).first(4));
             return false;
         }
 
@@ -315,7 +330,10 @@ namespace cli {
         auto target_hp = platform::split_host_port(target_spec, true);
         if (!target_hp) { res.error = "invalid --target host:port"; return res; }
         auto target_ip = platform::parse_ip_address(target_hp->host);
-        if (res.via_socks5 && !target_ip) { res.error = "SOCKS5 UDP probe requires a numeric IP --target"; return res; }
+        if (!target_ip && (target_hp->host.empty() || target_hp->host.size() > 255u ||
+            std::ranges::any_of(target_hp->host, [](unsigned char c) noexcept { return c <= 0x20u || c == 0x7fu; }))) {
+            res.error = "invalid --target hostname"; return res;
+        }
         std::uint32_t timeout_ms = std::clamp<std::uint32_t>(opts.timeout_ms ? opts.timeout_ms : 3000u, 100u, 30000u);
         std::uint32_t attempts = std::clamp<std::uint32_t>(opts.attempts ? opts.attempts : 2u, 1u, 10u);
 
@@ -405,7 +423,7 @@ namespace cli {
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
                 if (res.via_socks5) {
                     auto inner = unwrap_socks5_udp_packet(span);
-                    if (!inner || !target_ip || !matches_socks5_source(*inner, *target_ip, target_hp->port)) continue;
+                    if (!inner || !matches_socks5_source(*inner, target_ip, target_hp->host, target_hp->port)) continue;
                     span = inner->payload;
                 }
                 if (auto detail = verify_probe_response(res.kind, req, span)) {

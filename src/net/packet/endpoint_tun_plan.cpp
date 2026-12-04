@@ -123,12 +123,13 @@ namespace packet {
         return plan;
     }
 
-    auto EndpointSystemTunDevice::open(EndpointTunConfig const& cfg)
+    auto EndpointSystemTunDevice::open(EndpointTunConfig const& cfg, bool* cleanup_drained_out)
         -> std::expected<std::unique_ptr<EndpointTunPort>, std::string> {
+        if (cleanup_drained_out) *cleanup_drained_out = true;
         if (auto* fn = g_test_port_factory.load(std::memory_order_acquire)) return fn(cfg);
         auto plan = build_endpoint_tun_route_plan(cfg);
         if (!plan) return std::unexpected(plan.error());
-        auto backend = endpoint_tun_detail::open_platform_backend(cfg, *plan);
+        auto backend = endpoint_tun_detail::open_platform_backend(cfg, *plan, cleanup_drained_out);
         if (!backend) return std::unexpected(backend.error());
         auto port = std::unique_ptr<EndpointSystemTunDevice>(
             new EndpointSystemTunDevice(std::move(*backend), cfg));
@@ -138,7 +139,7 @@ namespace packet {
     auto EndpointSystemTunDevice::reconfigure(EndpointTunConfig const& cfg)
         -> std::expected<void, std::string> {
         if (!backend_ || !backend_->healthy()) return std::unexpected("endpoint TUN device is closed or unhealthy");
-        if (config_valid_ && cfg == config_) return {};
+        if (config_valid_ && cfg == config_ && !backend_->needs_reconfigure_when_unchanged()) return {};
         auto plan = build_endpoint_tun_route_plan(cfg);
         if (!plan) return std::unexpected(plan.error());
         if (auto ok = backend_->reconfigure(cfg, *plan); !ok) {

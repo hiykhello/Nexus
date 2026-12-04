@@ -356,9 +356,12 @@ namespace provider {
             auto tgt = inspect_target(dh_r->value, fw, item.display_path);
             if (!tgt) return std::unexpected(tgt.error());
             if (*tgt) return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
-            auto tmp = write_temp_at(dh_r->value, item.filename, item.content, item.display_path, *sec_r);
+            std::string disp(item.display_path);
+            auto tmp = write_temp_at(dh_r->value, item.filename, item.content, disp, *sec_r);
             if (!tmp) return std::unexpected(tmp.error());
-            pending.push_back({std::move(tmp->handle), std::move(fw), item.content, item.display_path});
+            struct TempGuard { WinHandle& h; ~TempGuard() noexcept { if (h.value != INVALID_HANDLE_VALUE) { (void)mark_delete(h.value); (void)h.close_checked(); } } } tg{tmp->handle};
+            static_assert(std::is_nothrow_move_constructible_v<Pending>);
+            pending.push_back({std::move(tmp->handle), std::move(fw), item.content, std::move(disp)});
         }
         for (auto& p : pending) {
             if (!rename_rel(p.handle.value, dh_r->value, p.final_w, false)) {

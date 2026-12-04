@@ -143,8 +143,10 @@ namespace cli {
                 std::unique_lock lk(tun_mu);
                 if (stopping.load(std::memory_order_acquire)) return;
                 if (!tun) {
-                    auto opened = packet::EndpointSystemTunDevice::open(tun_cfg);
+                    bool open_drained = true;
+                    auto opened = packet::EndpointSystemTunDevice::open(tun_cfg, &open_drained);
                     if (!opened) {
+                        if (!open_drained) all_drained.store(false, std::memory_order_release);
                         set_tun_error(opened.error());
                         return;
                     }
@@ -233,7 +235,9 @@ namespace cli {
                         auto s = weak.lock();
                         if (!s || s->stopping.load(std::memory_order_acquire)) return;
                         if (healthy) {
-                            if (!s->tun_ok.load(std::memory_order_acquire) || !s->ready.load(std::memory_order_acquire))
+                            std::lock_guard lk(s->tun_mu);
+                            if (!s->tun_ok.load(std::memory_order_acquire) || !s->ready.load(std::memory_order_acquire) ||
+                                s->reader_failed.load(std::memory_order_acquire) || !s->reader_alive.load(std::memory_order_acquire))
                                 return;
                             std::lock_guard slk(s->status_mu);
                             if (s->detail == "reconnecting" || !s->detail.empty()) s->detail.clear();
@@ -342,7 +346,7 @@ namespace cli {
                 if (svc) { svc->stop(); if (!svc->drained()) all_drained = false; svc.reset(); }
             }
             auto drained() const noexcept -> bool { return all_drained && (!svc || svc->drained()); }
-            auto healthy() const noexcept -> bool { return all_drained && (!svc || (svc->healthy() && svc->drained())); }
+            auto healthy() const noexcept -> bool { return all_drained && (!svc || svc->healthy()); }
             auto status() const -> EndpointSystemTunStatus {
                 EndpointSystemTunStatus out{.healthy = healthy(), .interface_name = configured_iface};
                 if (svc) {
@@ -449,8 +453,9 @@ namespace cli {
             if (!ts->healthy()) {
                 auto st = ts->status();
                 if (!st.detail.empty()) return st.detail;
-                return !ts->drained() ? "Tailscale system TUN failed to drain routes/interface"
-                                      : "Tailscale system TUN failed";
+                return (!ts->all_drained || (ts->svc && !ts->svc->healthy() && !ts->svc->drained()))
+                    ? "Tailscale system TUN failed to drain routes/interface"
+                    : "Tailscale system TUN failed";
             }
         }
         for (auto const& raw : impl_->raw_slots) {

@@ -87,6 +87,11 @@ namespace platform {
             if (raw.starts_with(L"\\\\?\\") || raw.starts_with(L"\\\\.\\")) {
                 ext = true;
                 auto tail = raw.substr(4);
+                auto ieq_vol = [](std::wstring_view s) noexcept {
+                    return s.size() >= 7 && (s[0] == L'V' || s[0] == L'v') && (s[1] == L'O' || s[1] == L'o') &&
+                        (s[2] == L'L' || s[2] == L'l') && (s[3] == L'U' || s[3] == L'u') &&
+                        (s[4] == L'M' || s[4] == L'm') && (s[5] == L'E' || s[5] == L'e') && s[6] == L'{';
+                };
                 if (tail.size() >= 3 && is_alpha(tail[0]) && tail[1] == L':' && tail[2] == L'\\') {
                     root_out.assign(raw.substr(0, 7)); rem = tail.substr(3);
                 } else if (ieq_unc(tail)) {
@@ -99,6 +104,13 @@ namespace platform {
                     root_out = std::wstring(raw.substr(0, 4)) + std::wstring(tail.substr(0, 4)) +
                         std::wstring(unc.substr(0, sep + 1)) + std::wstring(sh) + L"\\";
                     rem = sh_end == std::wstring_view::npos ? std::wstring_view{} : after.substr(sh_end + 1);
+                } else if (ieq_vol(tail)) {
+                    auto end = tail.find(L'}', 7);
+                    if (end == std::wstring_view::npos || end <= 7) return false;
+                    if (tail.substr(7, end - 7).find_first_of(L"\\/") != std::wstring_view::npos) return false;
+                    if (end + 1 < tail.size() && tail[end + 1] != L'\\') return false;
+                    root_out = std::wstring(raw.substr(0, 4)) + std::wstring(tail.substr(0, end + 1)) + L"\\";
+                    rem = (end + 1 < tail.size()) ? tail.substr(end + 2) : std::wstring_view{};
                 } else return false;
             } else if (raw.size() >= 3 && is_alpha(raw[0]) && raw[1] == L':' && (raw[2] == L'\\' || raw[2] == L'/')) {
                 root_out = {raw[0], L':', L'\\'}; rem = raw.substr(3);

@@ -377,12 +377,13 @@ namespace config {
                 edges.push_back({i,*result.servers[i].upstream->resolver});
         if (!policy::dependency_order(result.servers.size(),edges))
             return error("circular DNS domain-resolver dependency");
-        if (result.listen && (!result.disable_cache || result.fakeip)) {
+        if (!result.views.empty() || (result.listen && (!result.disable_cache || result.fakeip))) {
             auto policy=node;
             std::erase_if(policy.children,[](auto const& field) { return field.name=="listen"; });
             auto encoded=g::write_kdl(g::KdlDocument{std::move(policy)});
             if (!encoded) return error("cannot encode the DNS message cache policy");
-            result.message_cache_policy=std::move(*encoded);
+            if (!result.views.empty()) result.policy_signature=*encoded;
+            if (result.listen && (!result.disable_cache || result.fakeip)) result.message_cache_policy=std::move(*encoded);
         }
         if (result.fakeip) {
             if (!result.listen) return error("fake-ip requires a DNS message listen endpoint");

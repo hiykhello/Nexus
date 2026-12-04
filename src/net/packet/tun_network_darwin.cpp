@@ -471,6 +471,11 @@ namespace packet {
         return !impl_ || (impl_->installed_routes.empty() && impl_->installed_v6.empty() &&
             impl_->installed_v4.empty() && !impl_->has_saved_mtu && !impl_->has_saved_flags);
     }
+    auto DarwinTunNetwork::active_excludes() const -> std::vector<TunCidr> {
+        std::vector<TunCidr> out;
+        if (impl_) for (auto const& r : impl_->installed_routes) if (!r.is_capture) out.push_back(r.dst);
+        return out;
+    }
 #else
     struct DarwinTunNetwork::Impl { bool active = false; };
     DarwinTunNetwork::DarwinTunNetwork() : impl_(std::make_unique<Impl>()) {}
@@ -484,5 +489,6 @@ namespace packet {
     auto DarwinTunNetwork::stop() noexcept -> void { if (impl_) impl_->active = false; }
     auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
     auto DarwinTunNetwork::drained() const noexcept -> bool { return true; }
+    auto DarwinTunNetwork::active_excludes() const -> std::vector<TunCidr> { return {}; }
 #endif
 }

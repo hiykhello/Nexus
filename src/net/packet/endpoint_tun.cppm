@@ -34,6 +34,8 @@ export namespace packet {
         [[nodiscard]] virtual auto applied_config() const noexcept -> EndpointTunConfig const& = 0;
         [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
         [[nodiscard]] virtual auto drained() const noexcept -> bool { return true; }
+        [[nodiscard]] virtual auto needs_reconfigure_when_unchanged() const noexcept -> bool { return false; }
+        [[nodiscard]] virtual auto active_excludes() const -> std::optional<std::vector<TunCidr>> { return std::nullopt; }
         virtual auto close() noexcept -> void = 0;
     };
 
@@ -56,6 +58,8 @@ export namespace packet {
             virtual auto device_name() const noexcept -> std::string_view = 0;
             virtual auto healthy() const noexcept -> bool = 0;
             virtual auto drained() const noexcept -> bool { return true; }
+            virtual auto needs_reconfigure_when_unchanged() const noexcept -> bool { return false; }
+            virtual auto active_excludes() const -> std::optional<std::vector<TunCidr>> { return std::nullopt; }
             virtual auto close() noexcept -> void = 0;
         };
 
@@ -72,7 +76,7 @@ export namespace packet {
         EndpointSystemTunDevice(EndpointSystemTunDevice const&) = delete;
         auto operator=(EndpointSystemTunDevice const&) -> EndpointSystemTunDevice& = delete;
 
-        [[nodiscard]] static auto open(EndpointTunConfig const& cfg)
+        [[nodiscard]] static auto open(EndpointTunConfig const& cfg, bool* cleanup_drained_out = nullptr)
             -> std::expected<std::unique_ptr<EndpointTunPort>, std::string>;
 
         [[nodiscard]] auto read_packet(std::span<std::uint8_t> out)
@@ -97,15 +101,18 @@ export namespace packet {
         [[nodiscard]] auto applied_config() const noexcept -> EndpointTunConfig const& override { return config_; }
         [[nodiscard]] auto healthy() const noexcept -> bool override { return backend_ && backend_->healthy(); }
         [[nodiscard]] auto drained() const noexcept -> bool override { return !backend_ || backend_->drained(); }
+        [[nodiscard]] auto needs_reconfigure_when_unchanged() const noexcept -> bool override { return backend_ && backend_->needs_reconfigure_when_unchanged(); }
+        [[nodiscard]] auto active_excludes() const -> std::optional<std::vector<TunCidr>> override { return backend_ ? backend_->active_excludes() : std::nullopt; }
         auto close() noexcept -> void override { if (backend_) backend_->close(); }
     };
 
     namespace endpoint_tun_detail {
         using OpenBackendFn = std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string>(*)(
-            EndpointTunConfig const&, TunRoutePlan const&);
+            EndpointTunConfig const&, TunRoutePlan const&, bool*);
         using PortOverrideFn = std::expected<std::unique_ptr<EndpointTunPort>, std::string>(*)(EndpointTunConfig const&);
 
-        [[nodiscard]] auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan)
+        [[nodiscard]] auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan,
+                                               bool* cleanup_drained_out = nullptr)
             -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string>;
 
         class ScopedTestPortFactory {

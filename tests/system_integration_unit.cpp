@@ -101,7 +101,7 @@ namespace {
             plist->contains("<string>/usr/bin/nexus</string>") &&
             plist->contains("<key>KeepAlive</key>") &&
             platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
-            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon",
+            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon.org.nexus.core.daemon",
             "launchd plist rendered with unified label");
 
         auto wincmd = platform::render_windows_service_command(sys_spec);
@@ -123,15 +123,17 @@ namespace {
             "install_service writes overridden unit dir");
         require(platform::launchd_service_label("") == "org.nexus.core.daemon" &&
             platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
-            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon" &&
+            platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon.org.nexus.core.daemon" &&
             platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.core.daemon.org.nexus.apple.daemon" &&
             platform::launchd_service_label("proxy") == "org.nexus.core.daemon.proxy" &&
             platform::launchd_service_label("NexusEdge") == "org.nexus.core.daemon.NexusEdge" &&
             platform::launchd_service_label("com.example.agent") == "org.nexus.core.daemon.com.example.agent" &&
-            platform::launchd_service_label("org.nexus.core.daemon.edge") == "org.nexus.core.daemon.edge" &&
+            platform::launchd_service_label("org.nexus.core.daemon.edge") == "org.nexus.core.daemon.org.nexus.core.daemon.edge" &&
             platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.core.daemon.org.nexus.apple.daemon.edge" &&
             platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge" &&
-            std::ranges::contains(platform::legacy_launchd_service_labels("org.nexus.core.daemon"), std::string("org.nexus.apple.daemon.org.nexus.core.daemon")),
+            platform::legacy_launchd_service_labels("org.nexus.core.daemon") == std::vector<std::string>{"org.nexus.apple.daemon.org.nexus.core.daemon"} &&
+            platform::legacy_launchd_service_labels("edge") == std::vector<std::string>{"org.nexus.apple.daemon.edge"} &&
+            platform::legacy_launchd_service_labels("org.nexus.core.daemon.edge") == std::vector<std::string>{"org.nexus.apple.daemon.org.nexus.core.daemon.edge"},
             "canonical launchd label mapping");
         {
             auto make_plist = [](std::string_view lbl, std::string_view bin) {
@@ -139,6 +141,12 @@ namespace {
             };
             require(!platform::is_gui_helper_launchd_plist(make_plist("org.nexus.apple.daemon.NexusDesktop", "/usr/local/bin/nexus")),
                 "standalone service named NexusDesktop is not misclassified as GUI helper");
+            require(!platform::is_gui_helper_launchd_plist(
+                "<plist><dict><key>Label</key><string>org.nexus.core.daemon</string><key>ProgramArguments</key><array>"
+                "<string>/usr/local/bin/nexus</string><string>run</string><string>--config</string>"
+                "<string>/Users/op/Backups/NexusDesktop/config.kdl</string></array>"
+                "<key>WorkingDirectory</key><string>/Users/op/Backups/NexusDesktop</string></dict></plist>"),
+                "standalone service with NexusDesktop config path is not misclassified as GUI helper");
             auto u_missing = platform::resolve_launchd_unit("nexus", false, tmp.string());
             require(!u_missing.installed && u_missing.label == "org.nexus.core.daemon", "resolve detects absent canonical plist");
             std::ofstream(tmp / "org.nexus.apple.daemon.plist") << make_plist("org.nexus.apple.daemon", "/Library/Application Support/NexusDesktop/bin/nexus");

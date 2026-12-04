@@ -10,7 +10,8 @@ namespace cli {
     }
 
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const&,
-        std::optional<std::chrono::milliseconds>,std::optional<std::size_t>,dns::detail::TransportSnapshotRef)
+        std::optional<std::chrono::milliseconds>,std::optional<std::size_t>,dns::detail::TransportSnapshotRef,
+        std::optional<std::string>*)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
         switch (profile.transport) {
         case config::DnsSecurity::tls:

@@ -268,7 +268,7 @@ export namespace config {
         bool edns = false;
         bool reverse_mapping = false;
         std::uint32_t cache_flush_interval_ms = 60000;
-        std::string message_cache_policy, unified_cache_root;
+        std::string message_cache_policy, policy_signature, unified_cache_root;
         std::size_t unified_cache_bytes=0;
         std::string cache_rule_fingerprints;
         std::uint32_t optimistic_cache_seconds=0;

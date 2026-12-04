@@ -95,7 +95,7 @@ export namespace tailscale::wireguard_tun_detail {
         auto apply_port(packet::EndpointTunConfig const& cfg) -> bool {
             packet::EndpointTunPort* raw = nullptr;
             { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
-            if (raw && cfg == raw->applied_config()) {
+            if (raw && !raw->needs_reconfigure_when_unchanged() && cfg == raw->applied_config()) {
                 start_waiter_if_needed(raw);
                 return true;
             }
@@ -114,8 +114,12 @@ export namespace tailscale::wireguard_tun_detail {
                 if (!existing->drained()) { std::lock_guard lock(mutex_); drain_failed_ = true; failed_ = true; }
                 return false;
             }
-            auto opened = packet::EndpointSystemTunDevice::open(cfg);
-            if (!opened) return false;
+            bool open_drained = true;
+            auto opened = packet::EndpointSystemTunDevice::open(cfg, &open_drained);
+            if (!opened) {
+                if (!open_drained) { std::lock_guard lock(mutex_); drain_failed_ = true; failed_ = true; }
+                return false;
+            }
             auto* p = opened->get();
             { std::lock_guard io_lk(io_mutex_); port_ = std::move(*opened); ++fd_gen_; }
             start_waiter_if_needed(p);
@@ -255,6 +259,10 @@ export namespace tailscale::wireguard_tun_detail {
         auto device_name() const -> std::string {
             std::lock_guard io_lk(io_mutex_);
             return port_ ? std::string(port_->device_name()) : std::string{};
+        }
+        [[nodiscard]] auto applied_excludes() const -> std::optional<std::vector<packet::TunCidr>> {
+            std::lock_guard io_lk(io_mutex_);
+            return port_ ? port_->active_excludes() : std::nullopt;
         }
         auto failed() const noexcept -> bool { std::lock_guard lock(mutex_); return failed_; }
         auto drained() const noexcept -> bool {

@@ -106,9 +106,10 @@ namespace packet::endpoint_tun_detail {
                 int tun_fd = -1, wake_r = -1;
                 {
                     std::lock_guard lk(io_mu_);
+                    if (closed_.load(std::memory_order_acquire)) return EndpointTunWaitResult::error;
                     tun_fd = tun_.native_handle();
                     wake_r = wake_rd_;
-                    if (closed_.load(std::memory_order_acquire) || tun_fd < 0) return EndpointTunWaitResult::error;
+                    if (tun_fd < 0) return EndpointTunWaitResult::error;
                     ++io_inflight_;
                 }
                 IoGuard guard{this};
@@ -161,6 +162,7 @@ namespace packet::endpoint_tun_detail {
             auto device_name() const noexcept -> std::string_view override { return dev_name_; }
             auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
             auto drained() const noexcept -> bool override { return network_.drained(); }
+            auto active_excludes() const -> std::optional<std::vector<TunCidr>> override { return network_.active_excludes(); }
 
             auto close() noexcept -> void override {
                 int rd = -1, wr = -1;
@@ -180,7 +182,7 @@ namespace packet::endpoint_tun_detail {
         };
     }
 
-    auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan)
+    auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
         int pfds[2]{-1, -1};
         if (::pipe(pfds) != 0) return std::unexpected("cannot create macOS TUN wake pipe");
@@ -203,6 +205,8 @@ namespace packet::endpoint_tun_detail {
         std::string dev_name(tun->device_name());
         DarwinTunNetwork network;
         if (auto st = network.start(dev_name, plan); !st) {
+            network.stop();
+            if (!network.drained() && cleanup_drained_out) *cleanup_drained_out = false;
             tun->close();
             return std::unexpected("cannot configure macOS utun routes: " + st.error().message());
         }

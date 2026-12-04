@@ -299,9 +299,10 @@ namespace provider {
                     return std::unexpected("refusing to replace non-regular secret path: " + item.display_path);
                 return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
             }
-            auto tmp = write_temp_secret_at(dfd.fd, item.filename, item.content, item.display_path);
+            std::string fn(item.filename), disp(item.display_path);
+            auto tmp = write_temp_secret_at(dfd.fd, fn, item.content, disp);
             if (!tmp) return std::unexpected(tmp.error());
-            pending.push_back({std::move(tmp->name), item.filename, item.content, item.display_path});
+            pending.push_back({std::move(tmp->name), std::move(fn), item.content, std::move(disp)});
             temp_live.push_back(1u);
         }
 

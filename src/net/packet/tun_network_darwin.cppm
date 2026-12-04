@@ -22,5 +22,6 @@ export namespace packet {
         auto stop() noexcept -> void;
         [[nodiscard]] auto active() const noexcept -> bool;
         [[nodiscard]] auto drained() const noexcept -> bool;
+        [[nodiscard]] auto active_excludes() const -> std::vector<TunCidr>;
     };
 }

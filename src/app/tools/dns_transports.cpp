@@ -9,41 +9,63 @@ import cli.dns_proxy_quic;
 import cli.dns_proxy_https;
 import cli.dns_https3;
 import cli.dns_proxy_tls;
+import platform.os_fs;
 import state.core;
 import state.serde;
 import tls.certificate_trust;
+import tls.profiles;
 
 namespace cli {
+    namespace {
+        auto hash_trust_anchors(tls::TrustAnchors const& anchors) -> std::expected<std::string, std::string> {
+            if (anchors.views.empty()) return std::unexpected("empty DNS cache trust identity");
+            if (anchors.views.size() == 1 && tls::detail::is_os_delegated_anchor(anchors.views[0])) {
+                auto fp = tls::detail::os_delegated_trust_fingerprint();
+                if (!fp) return std::string{};
+                ::state::Bytes tagged;
+                constexpr std::string_view prefix = "nx-os-trust-v1:";
+                tagged.reserve(prefix.size() + fp->size());
+                tagged.append_range(std::as_bytes(std::span(prefix)));
+                tagged.append_range(std::as_bytes(std::span(*fp)));
+                auto hash = ::state::fingerprint(tagged);
+                return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());
+            }
+            ::state::Bytes combined;
+            std::size_t total = 0;
+            for (auto const& v : anchors.views) total += 4 + v.size();
+            combined.reserve(total);
+            for (auto const& v : anchors.views) {
+                ::state::append_le(combined, v.size(), 4);
+                combined.append_range(std::as_bytes(v));
+            }
+            auto hash = ::state::fingerprint(combined);
+            return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());
+        }
+    }
+
     auto dns_system_trust_identity() -> std::expected<std::string, std::string> {
         auto anchors = tls::load_shared_system_trust_bundle();
         if (!anchors) return std::unexpected("cannot read DNS cache system trust identity");
-        if ((*anchors)->views.empty()) return std::unexpected("empty DNS cache system trust identity");
-        if ((*anchors)->views.size() == 1 && tls::detail::is_os_delegated_anchor((*anchors)->views[0])) {
-            auto fp = tls::detail::os_delegated_trust_fingerprint();
-            if (!fp) return std::string{};
-            ::state::Bytes tagged;
-            constexpr std::string_view prefix = "nx-os-trust-v1:";
-            tagged.reserve(prefix.size() + fp->size());
-            tagged.append_range(std::as_bytes(std::span(prefix)));
-            tagged.append_range(std::as_bytes(std::span(*fp)));
-            auto hash = ::state::fingerprint(tagged);
-            return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());
-        }
-        ::state::Bytes combined;
-        std::size_t total = 0;
-        for (auto const& v : (*anchors)->views) total += 4 + v.size();
-        combined.reserve(total);
-        for (auto const& v : (*anchors)->views) {
-            ::state::append_le(combined, v.size(), 4);
-            combined.append_range(std::as_bytes(v));
-        }
-        auto hash = ::state::fingerprint(combined);
-        return std::string(reinterpret_cast<char const*>(hash.data()), hash.size());
+        return hash_trust_anchors(**anchors);
     }
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const& options,
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
-        dns::detail::TransportSnapshotRef snapshot)
+        dns::detail::TransportSnapshotRef snapshot,std::optional<std::string>* trust_identity_out)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
+        if (trust_identity_out) trust_identity_out->reset();
+        std::optional<tls::ScopedPreloadedTrustAnchors> preloaded;
+        if (!profile.ca_file.empty()) {
+            if (!platform::is_absolute_path(profile.ca_file))
+                return std::unexpected("TLS CA path must be absolute");
+            auto anchors = tls::load_shared_trust_bundle(profile.ca_file);
+            if (!anchors) return std::unexpected("cannot load TLS CA bundle");
+            if (trust_identity_out) {
+                auto id = hash_trust_anchors(**anchors);
+                if (!id) return std::unexpected(std::move(id.error()));
+                *trust_identity_out = std::move(*id);
+            }
+            preloaded.emplace(profile.ca_file, std::move(*anchors));
+        }
         switch (profile.transport) {
         case config::DnsSecurity::tls:
             if (proxy_outbound)

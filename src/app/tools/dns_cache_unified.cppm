@@ -2,6 +2,7 @@
 export module cli.dns_cache_unified;
 import std;
 import functional;
+import cli.dns_transports;
 import config;
 import corosio;
 import crypto;
@@ -75,7 +76,6 @@ export namespace cli {
         UnifiedDnsCache(config::DnsRouting const& routing, std::span<dns::MessageUpstream const> upstreams)
             : disk_(routing.unified_cache_root, routing.unified_cache_bytes),
               limit_(std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)) {
-            (void)upstreams;
             std::string identity("NXDN03-S1");
             append_be32(identity, routing.message_cache_policy.size());
             identity += routing.message_cache_policy;
@@ -86,7 +86,8 @@ export namespace cli {
             for (auto const& server : routing.servers) {
                 append_be32(identity, server.upstream ? server.upstream->binding.routing_mark.value_or(0) : 0);
             }
-            for (auto const& server : routing.servers) {
+            for (std::size_t idx = 0; idx < routing.servers.size(); ++idx) {
+                auto const& server = routing.servers[idx];
                 // Local snapshots are process-local; numeric, TLS, and detour upstreams
                 // are cacheable because their detour/trust identities enter the shard hash.
                 persistent_.push_back(bool(server.upstream));
@@ -98,6 +99,11 @@ export namespace cli {
                 if (server.upstream->tls->ca_file.empty()) {
                     persistent_.back() = false;
                     identity.append("|system-ca-ephemeral");
+                } else if (idx < upstreams.size() && upstreams[idx].protection) {
+                    auto loaded_id = cli::dns_protection_trust_identity(upstreams[idx].protection.get());
+                    if (!loaded_id) throw std::runtime_error("missing loaded DNS cache trust identity");
+                    identity.append("|ca-anchors:");
+                    identity.append(*loaded_id);
                 } else {
                     identity.append("|ca-file:");
                     auto trust = ::rulefile::read_regular_file(server.upstream->tls->ca_file);

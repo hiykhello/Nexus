@@ -208,8 +208,12 @@ export namespace tailscale {
 
         auto register_worker(std::size_t worker_id, void (*wake_fn)(void*) noexcept = nullptr,
                              void* wake_ctx = nullptr) -> bool {
+            if (worker_id >= 65536u) return false;
             std::lock_guard lock(mutex_);
-            if (worker_id >= workers_.size()) return false;
+            while (workers_.size() <= worker_id) {
+                workers_.emplace_back();
+                workers_.back().inbound.set_limit(worker_rx_cap_);
+            }
             workers_[worker_id].registered = true;
             workers_[worker_id].wake_fn = wake_fn;
             workers_[worker_id].wake_ctx = wake_ctx;
