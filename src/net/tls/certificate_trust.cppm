@@ -91,7 +91,7 @@ export namespace tls {
         -> std::expected<void, CertificateTrustError>;
 }
 
-namespace tls::detail {
+export namespace tls::detail {
     struct ParsedTrustBundle {
         std::vector<std::vector<std::uint8_t>> certificates;
         bool had_duplicates = false;

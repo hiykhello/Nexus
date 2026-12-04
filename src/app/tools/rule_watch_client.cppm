@@ -131,22 +131,116 @@ export namespace cli::rule_fetch_detail {
                 raw += std::format("it={};", static_cast<unsigned>(iface.type));
             }
         }
-        if (config.proxy_groups.empty() && config.http_proxy_groups.empty()) {
-            if (!config.udp_proxies.empty()) {
-                for (auto const& g : config.udp_proxies) {
-                    push(g.tag);
-                    raw += std::format("um={};ui={};ur={};", static_cast<unsigned>(g.mode),
-                        g.url_test_interval_ms, static_cast<unsigned>(g.url_test_retry));
-                    for (auto const& ep : g.endpoints) {
-                        push(ep.tag);
-                        raw += std::format("un={};up={};", ep.name, ep.port);
+        if (config.dns) {
+            raw += std::format("ds={};df={};edns={};sn={};", static_cast<unsigned>(config.dns->strategy),
+                config.dns->final, int(config.dns->edns), config.dns->servers.size());
+            for (auto const& s : config.dns->servers) {
+                raw += std::format("k={};", static_cast<unsigned>(s.kind));
+                push(s.name); push(s.hosts_file); push(s.interface_name);
+                if (s.upstream) {
+                    auto const& u = *s.upstream;
+                    raw += std::format("v6={};p={};t={};r={};", int(u.ipv6), u.port, int(u.tcp),
+                        u.resolver ? static_cast<long long>(*u.resolver) : -1LL);
+                    raw.append(reinterpret_cast<char const*>(u.address.data()), u.address.size());
+                    push(u.host); push_binding(u.binding);
+                    if (u.tls) {
+                        raw += std::format("tr={};ed={};", static_cast<unsigned>(u.tls->transport), int(u.tls->early_data));
+                        push(u.tls->server_name); push(u.tls->ca_file); push(u.tls->path);
                     }
                 }
+                for (auto const& h : s.hosts_entries) {
+                    push(h.domain);
+                    if (h.cname) push(*h.cname);
+                    for (auto const& ip : h.addresses)
+                        raw.append(reinterpret_cast<char const*>(ip.bytes.data()), ip.size);
+                }
             }
-            return raw;
         }
-        raw += std::format("pg={};hg={};ug={};", config.proxy_groups.size(), config.http_proxy_groups.size(),
-            config.udp_proxies.size());
-        return raw;
+        auto fp = ::state::fingerprint(std::as_bytes(std::span(raw)));
+        return std::string(reinterpret_cast<char const*>(fp.data()), fp.size());
+    }
+
+    // Bounded persistent NamedHttpClient pool owned via std::shared_ptr<void> on managers.
+    class ManagedClientPool {
+        struct Entry {
+            std::string key;
+            std::string config_sig;
+            WatchDependencies deps;
+            std::unique_ptr<http::NamedHttpClient> client;
+            std::uint64_t seq = 0;
+        };
+        static constexpr std::size_t max_entries = 16;
+        std::mutex mutex_;
+        std::vector<Entry> entries_;
+        std::uint64_t seq_ = 0;
+
+        static auto make_key(std::string_view name, std::string_view authority) -> std::string {
+            std::string key;
+            key.reserve(name.size() + 1 + authority.size());
+            key.append(name);
+            key.push_back('\0');
+            key.append(authority);
+            return key;
+        }
+    public:
+        struct Acquired {
+            std::unique_ptr<http::NamedHttpClient> client;
+            std::optional<WatchDependencies> deps;
+            std::string config_sig;
+        };
+        auto acquire(config::Config const& config, std::string_view name, std::string_view authority)
+            -> std::expected<Acquired, std::string> {
+            auto deps = watch_dependencies(config, name);
+            auto sig = deps ? pool_config_signature(config, name) : std::string{};
+            if (deps) {
+                auto key = make_key(name, authority);
+                std::lock_guard lock(mutex_);
+                auto it = std::ranges::find(entries_, key, &Entry::key);
+                if (it != entries_.end()) {
+                    if (it->config_sig == sig && it->deps == *deps && it->client) {
+                        auto client = std::move(it->client);
+                        entries_.erase(it);
+                        return Acquired{std::move(client), std::move(deps), std::move(sig)};
+                    }
+                    entries_.erase(it);
+                }
+            }
+            auto created = http::NamedHttpClient::create(config, name, authority);
+            if (!created) return std::unexpected(std::move(created.error()));
+            return Acquired{std::move(*created), std::move(deps), std::move(sig)};
+        }
+        auto release(std::string_view name, std::string_view authority, std::optional<WatchDependencies> deps,
+            std::string config_sig, std::unique_ptr<http::NamedHttpClient> client) -> void {
+            if (!deps || !client) return;
+            auto key = make_key(name, authority);
+            std::lock_guard lock(mutex_);
+            if (auto it = std::ranges::find(entries_, key, &Entry::key); it != entries_.end()) {
+                it->config_sig = std::move(config_sig);
+                it->deps = std::move(*deps);
+                it->client = std::move(client);
+                it->seq = ++seq_;
+                return;
+            }
+            if (entries_.size() >= max_entries) {
+                auto oldest = std::ranges::min_element(entries_, {}, &Entry::seq);
+                if (oldest != entries_.end()) entries_.erase(oldest);
+            }
+            entries_.push_back(Entry{std::move(key), std::move(config_sig), std::move(*deps), std::move(client), ++seq_});
+        }
+    };
+
+    inline auto acquire_pooled_client(void* pool_ptr, config::Config const& config, std::string_view name,
+        std::string_view authority) -> std::expected<ManagedClientPool::Acquired, std::string> {
+        if (pool_ptr) return static_cast<ManagedClientPool*>(pool_ptr)->acquire(config, name, authority);
+        auto created = http::NamedHttpClient::create(config, name, authority);
+        if (!created) return std::unexpected(std::move(created.error()));
+        return ManagedClientPool::Acquired{std::move(*created), std::nullopt, {}};
+    }
+
+    inline auto release_pooled_client(void* pool_ptr, std::string_view name, std::string_view authority,
+        std::optional<WatchDependencies> deps, std::string config_sig,
+        std::unique_ptr<http::NamedHttpClient> client) -> void {
+        if (pool_ptr && deps && client)
+            static_cast<ManagedClientPool*>(pool_ptr)->release(name, authority, std::move(deps), std::move(config_sig), std::move(client));
     }
 }

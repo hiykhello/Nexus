@@ -192,7 +192,7 @@ export namespace relay::raw_l3_detail {
             } catch (...) {}
         }
 
-        auto tx_loop(Host* host, capy::async_event& done_ev) -> capy::task<> {
+        auto tx_loop(Host* host, capy::async_event& done_ev) -> capy::task<capy::results<>> {
             (void)done_ev;
             while (!stopped_.load(std::memory_order_acquire) && !host->stopped) {
                 tx_wake_.clear();
@@ -208,7 +208,7 @@ export namespace relay::raw_l3_detail {
                 }
                 for (auto const& pkt : batch) (void)Host::send_ip(host, pkt);
             }
-            co_return;
+            co_return capy::results<>{};
         }
 
         auto run_on_context() -> void {
@@ -288,14 +288,14 @@ export namespace relay::raw_l3_detail {
                         if (callbacks_.on_health) callbacks_.on_health(true, "connected");
                         backoff = std::chrono::milliseconds(250);
                         capy::async_event tx_done;
-                        auto monitor = [&]() -> capy::task<> {
+                        auto monitor = [&]() -> capy::task<capy::results<>> {
                             while (!stopped_.load(std::memory_order_acquire) && !host->stopped && host->loop_active) {
                                 auto [ec] = co_await io::delay(std::chrono::milliseconds(250));
                                 if (ec) break;
                             }
                             host->stop();
                             tx_wake_.set();
-                            co_return;
+                            co_return capy::results<>{};
                         };
                         (void)co_await capy::when_all(tx_loop(host.get(), tx_done), monitor());
                     }

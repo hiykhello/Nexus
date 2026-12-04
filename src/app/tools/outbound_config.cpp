@@ -329,8 +329,9 @@ namespace cli {
                 return std::unexpected("tor outbound registration failed: " + added.error());
         }
         auto shared = (*builder)->share_outbounds();
-        record_outbounds_generation(shared, config_generation);
-        return shared;
+        if (!shared) return std::unexpected(std::move(shared.error()));
+        record_outbounds_generation(*shared, config_generation);
+        return *shared;
     }
 
     auto outbounds_config_generation(relay::SharedOutboundsHandle const& handle) noexcept -> std::uint64_t {

@@ -408,7 +408,7 @@ namespace relay {
         }
         auto result=answers.finish();
         if (!result) co_return std::unexpected(result.error());
-        co_return endpoints(*result,port);
+        co_return dns_detail::endpoints(*result,port);
     }
 
     auto resolve_destination(Session& session,corosio::io_context& context,std::string name,std::uint16_t port,

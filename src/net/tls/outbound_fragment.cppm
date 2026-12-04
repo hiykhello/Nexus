@@ -1,3 +1,9 @@
+module;
+#if defined(__linux__)
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#endif
 export module tls.outbound_fragment;
 import std;
 import crypto;

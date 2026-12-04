@@ -212,6 +212,7 @@ namespace provider {
         return res;
     }
 
+    namespace {
         auto open_workspace_sync_core(
             std::string_view envelope_json,
             std::string_view passphrase,
