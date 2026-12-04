@@ -317,7 +317,7 @@ export namespace shadowsocks::detail {
             -> std::error_code {
             if (started_ || stopped_) return std::make_error_code(std::errc::operation_not_permitted);
             if ((state_.key().size()!=16 && state_.key().size()!=32) || tick_interval_<=std::chrono::milliseconds::zero() ||
-                listens.empty() || listens.size()>16 || (!policies.empty() && policies.size()!=listens.size())) return std::make_error_code(std::errc::invalid_argument);
+                listens.empty() || (!policies.empty() && policies.size()!=listens.size())) return std::make_error_code(std::errc::invalid_argument);
             if (state_.attached()) return std::make_error_code(std::errc::operation_not_permitted);
             if (!traffic_listeners.empty() && traffic_listeners.size()!=listens.size())
                 return std::make_error_code(std::errc::invalid_argument);
@@ -329,7 +329,7 @@ export namespace shadowsocks::detail {
                 return std::make_error_code(std::errc::invalid_argument);
             if (!validate_dns()) return std::make_error_code(std::errc::invalid_argument);
             if (ordered_) sniff_owner_.emplace(state_.dispatcher(),ordered_->sniff_timeout);
-            std::bitset<16> receivers;
+            std::vector<std::uint8_t> receivers(listens.size(), 0);
             identities_=identities;
             try {
                 for (std::size_t index=0;index<listens.size();++index) {
@@ -337,7 +337,7 @@ export namespace shadowsocks::detail {
                     auto receiver=bind_socket(*socket,listens[index],identity_route(index)!=nullptr);
                     if (!receiver) {sockets_.clear();return receiver.error();}
                     platform::tune_udp_buffers(socket->native_handle());
-                    receivers.set(index,*receiver);
+                    receivers[index] = *receiver ? 1 : 0;
                     sockets_.push_back(std::move(socket));
                 }
                 if (ingress_) endpoints_.assign(listens.begin(),listens.end());
@@ -356,7 +356,7 @@ export namespace shadowsocks::detail {
             policies_=policies;
             state_.set_attached(true); attached_=true; started_=true;
             for (std::size_t i=0;i<sockets_.size();++i) {
-                if (!receivers.test(i)) continue;
+                if (!receivers[i]) continue;
                 ++receive_active_;
                 try { udp_capy::run_async(context_.get_executor(),receive_stops_[i].get_token(),[this] { --receive_active_; },
                     [this](std::exception_ptr) noexcept { --receive_active_; stop(); })(receive(i)); }

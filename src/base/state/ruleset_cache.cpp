@@ -19,22 +19,25 @@ namespace state {
         };
 
         auto trim(RulesetIndex& index, RulesetCacheLimits limits, RulesetMetadata const* incoming = nullptr) -> bool {
-            std::unordered_map<Fingerprint, std::uint32_t, FingerprintHash> refs;
+            struct Ref { std::uint32_t count = 0; std::uint64_t charged = 0; };
+            std::unordered_map<Fingerprint, Ref, FingerprintHash> refs;
             refs.reserve(index.rows.size());
             std::uint64_t total_bytes = incoming ? incoming->size_bytes : 0;
             for (auto const& row : index.rows) {
                 auto const& v = row.metadata;
-                if (++refs[v.content_blake3] == 1 && (!incoming || v.content_blake3 != incoming->content_blake3))
-                    total_bytes += v.size_bytes;
+                auto& r = refs[v.content_blake3];
+                if (++r.count == 1 && (!incoming || v.content_blake3 != incoming->content_blake3)) {
+                    r.charged = v.size_bytes;
+                    total_bytes += r.charged;
+                }
             }
             std::size_t drop = 0;
             while (drop < index.rows.size() &&
                    ((index.rows.size() - drop) + (incoming ? 1 : 0) > limits.max_entries ||
                     total_bytes > limits.max_bytes)) {
                 auto const& v = index.rows[drop].metadata;
-                if (auto it = refs.find(v.content_blake3); it != refs.end() && --it->second == 0 &&
-                    (!incoming || v.content_blake3 != incoming->content_blake3))
-                    total_bytes -= v.size_bytes;
+                if (auto it = refs.find(v.content_blake3); it != refs.end() && --it->second.count == 0)
+                    total_bytes -= it->second.charged;
                 ++drop;
             }
             if (drop == 0) return false;

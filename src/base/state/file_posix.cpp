@@ -130,7 +130,8 @@ namespace state {
     auto read_handle(NativeHandle handle, std::span<std::byte> out, Stage stage) -> std::expected<std::size_t, StateError> {
         std::size_t total = 0;
         while (total < out.size()) {
-            auto count = ::read(handle, out.data() + total, out.size() - total);
+            auto chunk = std::min<std::size_t>(out.size() - total, 0x7ffff000u);
+            auto count = ::read(handle, out.data() + total, chunk);
             if (count < 0 && errno == EINTR) continue;
             if (count < 0) return failure(stage, errno);
             if (count == 0) break;
@@ -143,7 +144,8 @@ namespace state {
         -> std::expected<std::size_t, StateError> {
         std::size_t total = 0;
         while (total < out.size()) {
-            auto count = ::pread(handle, out.data() + total, out.size() - total, static_cast<off_t>(offset + total));
+            auto chunk = std::min<std::size_t>(out.size() - total, 0x7ffff000u);
+            auto count = ::pread(handle, out.data() + total, chunk, static_cast<off_t>(offset + total));
             if (count < 0 && errno == EINTR) continue;
             if (count < 0) return failure(stage, errno);
             if (count == 0) break;
@@ -155,7 +157,8 @@ namespace state {
     auto write_handle_all(NativeHandle handle, std::span<std::byte const> data, Stage stage)
         -> std::expected<void, StateError> {
         while (!data.empty()) {
-            auto count = ::write(handle, data.data(), data.size());
+            auto chunk = std::min<std::size_t>(data.size(), 0x7ffff000u);
+            auto count = ::write(handle, data.data(), chunk);
             if (count < 0 && errno == EINTR) continue;
             if (count <= 0) return failure(stage, count == 0 ? EIO : errno);
             data = data.subspan(static_cast<std::size_t>(count));

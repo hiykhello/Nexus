@@ -145,6 +145,7 @@ export namespace config {
         std::optional<std::string> user_file;
         std::vector<SnellInboundUser> users;
         std::uint32_t replay_window_seconds = 60;
+        std::optional<std::size_t> replay_cache_capacity;
         std::string listen_host;
         std::array<std::uint8_t, 16> listen_address{};
         ListenOptions listen{};

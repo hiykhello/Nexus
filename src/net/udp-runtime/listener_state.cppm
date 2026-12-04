@@ -42,21 +42,67 @@ export namespace shadowsocks::detail {
     // removed while the registry lives: replay protection survives replacement.
     // This does not coordinate separate registries or processes.
     class UdpListenerRegistry {
+        static constexpr std::size_t kEmpty = std::numeric_limits<std::size_t>::max();
         std::vector<std::unique_ptr<UdpListenerState>> states_;
+        std::vector<std::size_t> buckets_;
+        std::array<std::uint8_t, 16> hash_key_{};
         std::size_t capacity_;
+
+        [[nodiscard]] static auto siphash_key(
+            std::array<std::uint8_t, 16> const& hkey,
+            std::span<std::uint8_t const> key, CipherMethod method) noexcept -> std::size_t {
+            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
+                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
+            };
+            auto k0 = load64(hkey.data()), k1 = load64(hkey.data() + 8);
+            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+            auto round = [&] noexcept {
+                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+            };
+            auto mix = [&](std::uint64_t m) noexcept {
+                v3 ^= m; round(); round(); v0 ^= m;
+            };
+            mix(static_cast<std::uint64_t>(method));
+            std::size_t off = 0;
+            for (; off + 8 <= key.size(); off += 8) mix(load64(key.data() + off));
+            std::uint64_t tail = static_cast<std::uint64_t>(key.size() & 0xffU) << 56;
+            for (std::size_t rem = key.size() - off, i = 0; i < rem; ++i)
+                tail |= static_cast<std::uint64_t>(key[off + i]) << (i * 8);
+            mix(tail);
+            v2 ^= 0xff; round(); round(); round(); round();
+            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+        }
+
+        auto insert_bucket(std::vector<std::size_t>& buckets, std::size_t idx) const noexcept -> void {
+            auto mask = buckets.size() - 1;
+            auto pos = siphash_key(hash_key_, states_[idx]->key_, states_[idx]->method_) & mask;
+            while (buckets[pos] != kEmpty) pos = (pos + 1) & mask;
+            buckets[pos] = idx;
+        }
     public:
-        explicit UdpListenerRegistry(std::size_t capacity) : capacity_(capacity) {}
+        explicit UdpListenerRegistry(std::size_t capacity) : capacity_(capacity) {
+            crypto::random_bytes(hash_key_);
+        }
+        ~UdpListenerRegistry() { crypto::cleanse(hash_key_); }
         UdpListenerRegistry(UdpListenerRegistry const&) = delete;
         auto operator=(UdpListenerRegistry const&) -> UdpListenerRegistry& = delete;
         // All access is serialized. The returned pointer stays owned by this registry.
         [[nodiscard]] auto find(std::span<std::uint8_t const> key, CipherMethod method = CipherMethod::aes) const noexcept -> UdpListenerState* {
-            for (auto const& state : states_)
+            if (buckets_.empty()) return nullptr;
+            auto mask = buckets_.size() - 1;
+            for (auto pos = siphash_key(hash_key_, key, method) & mask; buckets_[pos] != kEmpty; pos = (pos + 1) & mask) {
+                auto const& state = states_[buckets_[pos]];
                 if (state->method_ == method && crypto::constant_time_equal(key, state->key_)) return state.get();
+            }
             return nullptr;
         }
         template<class Policy> requires (std::same_as<Policy, rules::Matcher> || std::same_as<Policy, rules::RouteProgram>)
         [[nodiscard]] auto reconfigure(UdpListenerState& state, Policy policy) noexcept -> bool {
-            if (std::ranges::none_of(states_, [&](auto const& candidate) { return candidate.get() == &state; }) || state.attached_)
+            if (find(state.key_, state.method_) != &state || state.attached_)
                 return false;
             return state.dispatcher_.replace_policy(std::move(policy));
         }
@@ -69,11 +115,18 @@ export namespace shadowsocks::detail {
             if (key.size() != 32 && (key.size() != 16 || method != CipherMethod::aes))
                 return std::unexpected(UdpRegistryError::invalid_key);
             if (find(key, method)) return std::unexpected(UdpRegistryError::duplicate_key);
-            if (states_.size() >= capacity_) return std::unexpected(UdpRegistryError::full);
+            if (capacity_ > 0 && states_.size() >= capacity_) return std::unexpected(UdpRegistryError::full);
+            if (buckets_.empty() || (states_.size() + 1) * 4 >= buckets_.size() * 3) {
+                std::size_t next_cap = buckets_.empty() ? 16 : buckets_.size() * 2;
+                std::vector<std::size_t> next_buckets(next_cap, kEmpty);
+                for (std::size_t i = 0; i < states_.size(); ++i) insert_bucket(next_buckets, i);
+                buckets_.swap(next_buckets);
+            }
             auto state = std::unique_ptr<UdpListenerState>(
                 new UdpListenerState(key, std::move(policy), sessions, targets, pending, binding, std::move(replay)));
             auto result = state.get();
             states_.push_back(std::move(state));
+            insert_bucket(buckets_, states_.size() - 1);
             return result;
         }
     };

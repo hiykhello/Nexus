@@ -443,6 +443,42 @@ namespace {
             require(c3 == "30", "truncated wire batch advances cursor to last parsed entry seq 30");
         }
     }
+
+    void test_ws_compaction_cap_and_max_pipelined_frames() {
+        auto tok = to_u8("0123456789abcdef-secret");
+        auto now = StreamClock::now();
+        auto snap_fn = [](SnapshotFields, std::optional<std::uint64_t>) -> ControlSnapshot { return {}; };
+        auto cmd_fn = [](std::span<std::string_view const>) -> std::expected<std::string, std::string> { return std::unexpected("unused"); };
+        WsPeer capped{};
+        std::string chunk = encode_ws_frame(0x1, std::string(60000, 'x'));
+        while (append_ws_frame(capped, chunk)) {}
+        require(capped.closing && capped.out.size() <= kMaxWsOutBytes, "kMaxWsOutBytes closes slow peer");
+        WsPeer pipe{}; pipe.auth = WsAuthState::authenticated; pipe.idle_deadline = now + kWsIdleTimeout;
+        std::string huge_ping = R"({"type":"ping","pad":")" + std::string(kMaxWsFrameBytes - 26, 'p') + R"("})";
+        require(huge_ping.size() <= kMaxWsFrameBytes, "huge_ping fits kMaxWsFrameBytes");
+        pipe.in = make_masked_frame(0x1, huge_ping) + make_masked_frame(0x1, R"({"type":"ping"})");
+        std::uint64_t a = 0, u = 0;
+        process_ws_peer_input(pipe, tok, now, snap_fn, cmd_fn, a, u);
+        auto f1 = pop_server_frame(pipe.out), f2 = pop_server_frame(pipe.out);
+        require(!pipe.closing && f1 && f2 && f1->payload.contains("\"pong\"") && f2->payload.contains("\"pong\""), "pipelined max-size frames");
+#if defined(__linux__) && defined(SOCK_NONBLOCK)
+        int sv[2]{-1, -1};
+        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0) {
+            int small_buf = 16384;
+            (void)::setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof(small_buf));
+            WsPeer p{}; p.fd = decltype(p.fd){static_cast<std::uintptr_t>(sv[0])};
+            for (int i = 0; i < 6; ++i) require(append_ws_frame(p, chunk), "queue WS write batch");
+            (void)flush_ws_peer_writes(p);
+            char drain[8192];
+            for (int r = 0; r < 64 && !p.out.empty(); ++r) {
+                while (::recv(sv[1], drain, sizeof(drain), 0) > 0) {}
+                (void)flush_ws_peer_writes(p);
+            }
+            require(p.out.empty() && p.out_offset == 0, "WS partial-write compaction drains cleanly");
+            ::close(sv[1]);
+        }
+#endif
+    }
 }
 
 int main() {
@@ -453,6 +489,7 @@ int main() {
     test_live_loopback_http_control_ws();
 #endif
     test_log_backlog_cursor_pagination();
+    test_ws_compaction_cap_and_max_pipelined_frames();
     std::println("control_ws_unit: PASS");
     return 0;
 }

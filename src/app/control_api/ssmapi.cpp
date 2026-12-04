@@ -114,13 +114,17 @@ namespace control_api::ssmapi {
 
     auto UserStore::record_traffic(std::string_view username, std::uint64_t up_bytes, std::uint64_t down_bytes,
                                    std::uint64_t up_packets, std::uint64_t down_packets) -> bool {
+        auto sat_add = [](std::uint64_t& dst, std::uint64_t delta) noexcept {
+            constexpr auto max_v = std::numeric_limits<std::uint64_t>::max();
+            dst = (dst > max_v - delta) ? max_v : (dst + delta);
+        };
         std::lock_guard lock(mutex_);
         auto* u = find_mut(username);
         if (!u) return false;
-        u->uplink_bytes += up_bytes;
-        u->downlink_bytes += down_bytes;
-        u->uplink_packets += up_packets;
-        u->downlink_packets += down_packets;
+        sat_add(u->uplink_bytes, up_bytes);
+        sat_add(u->downlink_bytes, down_bytes);
+        sat_add(u->uplink_packets, up_packets);
+        sat_add(u->downlink_packets, down_packets);
         return true;
     }
 
@@ -138,7 +142,8 @@ namespace control_api::ssmapi {
         auto const* u = find_const(username);
         if (!u || !u->enabled) return false;
         if (u->byte_quota == 0) return true;
-        return (u->uplink_bytes + u->downlink_bytes) < u->byte_quota;
+        return u->uplink_bytes < u->byte_quota &&
+               u->downlink_bytes < (u->byte_quota - u->uplink_bytes);
     }
 
     auto UserStore::render_users_json() const -> std::string {
@@ -186,8 +191,14 @@ namespace control_api::ssmapi {
             if (glaze::read<glaze::opts{.error_on_unknown_keys = false}>(wire, body))
                 return std::unexpected("invalid JSON body");
             if (!forced_name.empty()) wire.username = std::string(forced_name);
-            return UserRecord{.username = std::move(wire.username), .u_psk = std::move(wire.uPSK),
-                              .enabled = wire.enabled, .byte_quota = wire.byteQuota};
+            UserRecord rec;
+            rec.username = std::move(wire.username);
+            rec.u_psk = std::move(wire.uPSK);
+            rec.enabled = wire.enabled;
+            rec.byte_quota = wire.byteQuota;
+            UserRecord::cleanse_secret(wire.uPSK);
+            wire.uPSK.clear();
+            return rec;
         };
 
         if (method == "POST" && path == "/v1/ssmapi/users") {

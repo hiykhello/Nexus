@@ -102,7 +102,7 @@ namespace provider::ws_detail {
                 return "198.18.0.0/16";
             }
             unsigned orig = pfx;
-            pfx = std::clamp(pfx, 16u, 30u);
+            pfx = std::clamp(pfx, 8u, 30u);
             if (pfx != orig) warnings.push_back("fake_ip_v4_pool prefix /" + std::to_string(orig) + " coerced to /" + std::to_string(pfx));
             std::uint32_t addr = (std::uint32_t(ip->bytes[0]) << 24) | (std::uint32_t(ip->bytes[1]) << 16) |
                                  (std::uint32_t(ip->bytes[2]) << 8) | std::uint32_t(ip->bytes[3]);

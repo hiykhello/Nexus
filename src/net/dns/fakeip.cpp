@@ -148,20 +148,26 @@ namespace dns {
     }
     auto FakeIpPool::restore(std::uint32_t address,std::uint64_t view,std::string_view domain) -> bool {
         if (!contains(address)) return false;
+        std::array<char,255> canonical_buf;
+        auto canonical=canonicalize_to(domain,canonical_buf);
+        if (!canonical) return false;
         auto offset=static_cast<std::uint32_t>(address-first_);
-        if (offset_find(offset)) return false;
-        std::string owned(domain);
+        if (offset_find(offset) || domain_find(view,*canonical)) return false;
+        std::string owned(*canonical);
         ensure_index_capacity(active_count_+1);
         std::uint32_t slot=0;
         if (free_head_!=empty_slot) {
             slot=free_head_;
             free_head_=entries_[slot].next_free;
-            entries_[slot]=Entry{std::move(owned),view,1,{},0,offset,empty_slot};
         } else {
-            entries_.reserve(entries_.size()+1);
+            if (entries_.size()>=capacity_) return false;
+            if (entries_.size()==entries_.capacity())
+                entries_.reserve(std::min<std::size_t>(capacity_,std::max<std::size_t>(64,entries_.capacity()*2)));
             slot=static_cast<std::uint32_t>(entries_.size());
-            entries_.push_back(Entry{std::move(owned),view,1,{},0,offset,empty_slot});
+            entries_.emplace_back();
         }
+        entries_[slot]=Entry{std::move(owned),view,1,{},0,offset,empty_slot};
+        if (next_generation_==1) next_generation_=2;
         domain_insert(slot);
         offset_insert(slot);
         ++active_count_;
@@ -176,6 +182,10 @@ namespace dns {
         auto duration=std::chrono::duration_cast<Clock::duration>(ttl_+grace_);
         if (now>Clock::time_point::max()-duration) return std::unexpected(FakeIpError::time_overflow);
         auto until=now+duration;
+        auto grow_entries=[&] {
+            if (entries_.size()==entries_.capacity())
+                entries_.reserve(std::min<std::size_t>(capacity_,std::max<std::size_t>(64,entries_.capacity()*2)));
+        };
         if (durable_assign_) {
             auto address=durable_assign_(durable_store_,*canonical,view);
             if (!address || !contains(*address)) return std::unexpected(FakeIpError::full);
@@ -193,7 +203,7 @@ namespace dns {
                 free_head_=entries_[slot].next_free;
                 entries_[slot]=Entry{std::move(owned),view,1,until,0,offset,empty_slot};
             } else {
-                entries_.reserve(entries_.size()+1);
+                grow_entries();
                 slot=static_cast<std::uint32_t>(entries_.size());
                 entries_.push_back(Entry{std::move(owned),view,1,until,0,offset,empty_slot});
             }
@@ -225,7 +235,7 @@ namespace dns {
         if (next_fresh_offset_<capacity_) {
             std::string owned(*canonical);
             ensure_index_capacity(active_count_+1);
-            entries_.reserve(entries_.size()+1);
+            grow_entries();
             auto offset=next_fresh_offset_++;
             auto generation=next_gen();
             auto slot=static_cast<std::uint32_t>(entries_.size());

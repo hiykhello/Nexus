@@ -103,20 +103,28 @@ export namespace control_api::http_detail {
         return out;
     }
 
-    inline auto render_stream_snapshot_frame(StreamKind kind, StreamSnapshotFn fetch_snap) -> std::string {
+    inline constexpr std::size_t kMaxSseOutBytes = 16ull * 1024u * 1024u;
+
+    inline auto cap_sse_frame(std::string& out, std::size_t max_out = kMaxSseOutBytes) -> void {
+        if (max_out > 0 && out.size() > max_out) out = ": frame-truncated\n\n";
+    }
+
+    inline auto render_stream_snapshot_frame(StreamKind kind, StreamSnapshotFn fetch_snap,
+        std::size_t max_page = kMaxConnectionsPerPage) -> std::string {
         if (kind == StreamKind::status) {
             return format_sse_frame("status",
                 render_status_json(fetch_snap(SnapshotFields::meta | SnapshotFields::listeners, std::nullopt)));
         }
         if (kind == StreamKind::connections) {
             return format_sse_frame("connections",
-                render_connections_json(fetch_snap(SnapshotFields::connections, std::nullopt)));
+                render_connections_json(fetch_snap(SnapshotFields::connections, std::nullopt), std::nullopt, std::nullopt, max_page));
         }
         return {};
     }
 
     inline auto setup_sse_peer(Peer& peer, StreamKind kind, std::string_view query,
-        StreamClock::time_point now, StreamSnapshotFn fetch_snap) -> void {
+        StreamClock::time_point now, StreamSnapshotFn fetch_snap,
+        std::size_t max_out = kMaxSseOutBytes, std::size_t max_page = kMaxConnectionsPerPage) -> void {
         peer.stream = kind;
         if (!peer.cors_origin.empty()) {
             peer.out = std::format(
@@ -140,13 +148,16 @@ export namespace control_api::http_detail {
             peer.next_stream_poll = now;
         } else {
             peer.stream_interval = parse_stream_interval_ms(query);
-            peer.out += render_stream_snapshot_frame(kind, fetch_snap);
+            auto frame = render_stream_snapshot_frame(kind, fetch_snap, max_page);
+            cap_sse_frame(frame, max_out);
+            peer.out += frame;
             peer.next_stream_poll = now + peer.stream_interval;
         }
     }
 
     inline auto tick_sse_peer(Peer& peer, StreamClock::time_point now,
-        StreamSnapshotFn fetch_snap, StreamCommandFn command) -> void {
+        StreamSnapshotFn fetch_snap, StreamCommandFn command,
+        std::size_t max_out = kMaxSseOutBytes, std::size_t max_page = kMaxConnectionsPerPage) -> void {
         peer.next_stream_poll = now + peer.stream_interval;
         if (peer.stream == StreamKind::logs) {
             std::vector<std::string> owned{"logs", "since=" + peer.stream_cursor, "limit=64"};
@@ -162,7 +173,8 @@ export namespace control_api::http_detail {
             }
             return;
         }
-        peer.out = render_stream_snapshot_frame(peer.stream, fetch_snap);
+        peer.out = render_stream_snapshot_frame(peer.stream, fetch_snap, max_page);
+        cap_sse_frame(peer.out, max_out);
         if (peer.out.empty() && now - peer.last_sse_write >= kSseKeepalive)
             peer.out = ": keepalive\n\n";
         peer.out_offset = 0;

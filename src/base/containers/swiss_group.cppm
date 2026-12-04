@@ -286,17 +286,16 @@ export namespace containers {
 
         template<class HashOfSlot>
         auto rehash_to(std::size_t new_cap, HashOfSlot&& hash_of_slot) -> void {
-            auto old_ctrl = std::move(ctrl_);
-            auto old_slots = std::move(slots_);
-            auto const old_cap = capacity_;
-            ctrl_.assign(new_cap + kGroupWidth, kEmpty);
-            slots_.resize(new_cap);
-            capacity_ = new_cap;
+            std::vector<ctrl_t> next_ctrl(new_cap + kGroupWidth, kEmpty);
+            std::vector<std::uint32_t> next_slots(new_cap);
+            ctrl_.swap(next_ctrl);
+            slots_.swap(next_slots);
+            auto const old_cap = std::exchange(capacity_, new_cap);
             growth_left_ = max_load(new_cap) - size_;
             ++rehashes_;
             for (std::size_t i = 0; i < old_cap; ++i) {
-                if (!is_full(old_ctrl[i])) continue;
-                auto const slot = old_slots[i];
+                if (!is_full(next_ctrl[i])) continue;
+                auto const slot = next_slots[i];
                 auto const h = fast_hash_u64(static_cast<std::uint64_t>(hash_of_slot(slot)));
                 auto const pos = find_first_non_full(h1(h)).first;
                 set_ctrl(pos, h2(h));

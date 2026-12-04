@@ -80,10 +80,10 @@ namespace state {
             {.magic=fake_magic,.tier=Tier::lease,.max_payload=4096}});
         if (!meta || !*meta || (**meta).payload.size()<74) {info.health="damaged";return info;}
         auto owner=std::span((**meta).payload).last(24).first(16);
-        auto checkpoint=inspect_snapshot(dir,{"fakeip.ckpt",".ckpt.next",{.magic=fake_magic,
+        auto checkpoint=inspect_snapshot_header(dir,{"fakeip.ckpt",".ckpt.next",{.magic=fake_magic,
             .tier=Tier::lease,.max_payload=fakeip_max_pool_size*267ull+8ull,.fingerprint=fingerprint(owner)}});
         if (!checkpoint) {info.health="damaged";return info;}
-        if (*checkpoint) info.entries=(**checkpoint).header.revision;
+        if (*checkpoint) info.entries=(*checkpoint)->revision;
 
         auto wal=open_dir_read(dir,"fakeip.wal",true,Stage::open);
         if (!wal) {if (wal.error().os!=std::errc::no_such_file_or_directory) info.health=wal.error().os==std::errc::permission_denied ? "damaged" : "unreadable";return info;}
@@ -112,7 +112,7 @@ namespace state {
     }
 
     auto inspect_dns(std::filesystem::path const& root) -> Inventory {
-        auto [info,folder]=begin(root.empty() ? root : root/"dns","NXDN03");
+        auto [info,folder]=begin(root.empty() ? root : root/"dns","NXDN04");
         if (!folder) return info;
         auto dir=folder->get();
         auto entries=directory_entries(dir,[](auto name){return dns_shard_fingerprint(name).has_value();});
@@ -133,7 +133,7 @@ namespace state {
     }
 
     auto inspect_rules(std::filesystem::path const& root) -> Inventory {
-        auto [info,folder]=begin(root.empty() ? root : root/"rulesets","NXRS01");
+        auto [info,folder]=begin(root.empty() ? root : root/"rulesets","NXRS02");
         if (!folder) return info;
         auto dir=folder->get();
         if (!stat_files(dir,info,[](auto name){return name=="index.state" || (name.size()==69 && name.ends_with(".blob"));}))

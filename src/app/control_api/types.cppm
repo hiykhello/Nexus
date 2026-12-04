@@ -138,6 +138,7 @@ export namespace control_api {
         std::uint64_t expired_requests = 0;
         std::uint64_t reply_failed = 0;
         std::vector<ListenerMetric> listeners;
+        std::optional<ListenerMetric> endpoint_traffic;
         std::vector<GroupMetric> groups;
         std::vector<ConnectionMetric> connections;
         std::vector<RuleMetric> rules;

@@ -127,7 +127,7 @@ export namespace dns {
             table[cur]=SlotT{};
         }
         template<class SlotT,class EntryT,class HashFn,class ReleaseFn>
-        auto open_ensure(std::vector<SlotT>& table,std::vector<EntryT>& pool,std::uint32_t free_head,std::size_t cap,
+        auto open_ensure(std::vector<SlotT>& table,std::vector<EntryT>& pool,std::uint32_t const& free_head,std::size_t cap,
                          std::size_t& count,std::size_t needed,HashFn&& hfn,ReleaseFn&& rel) noexcept -> bool {
             try {
                 if (table.empty() || needed*2>table.size()) {
@@ -142,7 +142,11 @@ export namespace dns {
                     }
                     table.swap(next);
                 }
-                if (free_head==no_name) pool.reserve(pool.size()+1);
+                if (free_head==no_name && pool.size()==pool.capacity()) {
+                    auto target=std::min<std::size_t>(cap,std::max<std::size_t>(pool.capacity()*2,16));
+                    if (target<=pool.size()) target=pool.size()+1;
+                    pool.reserve(target);
+                }
             } catch (std::bad_alloc const&) { update_storage_bytes(); return false; }
             update_storage_bytes();
             return true;
@@ -189,7 +193,7 @@ export namespace dns {
                 auto const& s=ech_slots_[i];
                 if (s.state!=State::occupied) continue;
                 if (s.expires<=watermark_) { ech_erase_at(i); return; }
-                if (s.expires<min_exp) { min_exp=s.expires; oldest=i; }
+                if (oldest==ech_slots_.size() || s.expires<min_exp) { min_exp=s.expires; oldest=i; }
             }
             if (oldest<ech_slots_.size()) ech_erase_at(oldest);
         }

@@ -1,4 +1,4 @@
-// Bridges executor-owned DNS message rows to "NXDN03" policy shards.
+// Bridges executor-owned DNS message rows to "NXDN04" policy shards.
 export module cli.dns_cache_unified;
 import std;
 import functional;
@@ -78,7 +78,7 @@ export namespace cli {
               limit_(routing.unified_cache_bytes > ::state::header_bytes
                   ? std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)
                   : 0) {
-            std::string identity("NXDN03-S1");
+            std::string identity("NXDN04-S1");
             append_be32(identity, routing.message_cache_policy.size());
             identity += routing.message_cache_policy;
             if (!routing.cache_rule_fingerprints.empty()) {

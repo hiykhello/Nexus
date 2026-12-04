@@ -19,7 +19,8 @@ import corosio;
 import :snell_common;
 
 namespace relay::snell_detail {
-    auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+    auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
+                                   std::optional<std::size_t> replay_cap = std::nullopt)
         -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>, std::string>;
 
     namespace {
@@ -227,7 +228,7 @@ namespace relay::snell_detail {
         if (!registry) return std::unexpected("Snell replay registry is required");
         auto cred = load_v6_server_credential(cfg);
         if (!cred) return std::unexpected(cred.error());
-        auto caches = acquire_snell_replay_pair(*registry, cred->psk(), cfg.replay_window_seconds);
+        auto caches = acquire_snell_replay_pair(*registry, cred->psk(), cfg.replay_window_seconds, cfg.replay_cache_capacity);
         if (!caches) return std::unexpected(caches.error());
         auto profile = std::make_unique<V6Profile>(
             std::move(*cred), cfg.replay_window_seconds, std::move(caches->first), std::move(caches->second));

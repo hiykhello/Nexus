@@ -1,6 +1,5 @@
 export module ss_udp.inbounds;
 import std;
-import containers.inplace_vector;
 import platform.socket_options;
 import config;
 import dns.tls_query;
@@ -174,9 +173,9 @@ export namespace relay::udp_runtime {
         }
         struct Group {
             State* state;
-            containers::inplace_vector<udp_io::endpoint,16> endpoints;
+            std::vector<udp_io::endpoint> endpoints;
             std::vector<rules::RouteProgram> policies;
-            containers::inplace_vector<Server*,16> traffic_listeners;
+            std::vector<Server*> traffic_listeners;
             std::vector<std::optional<shadowsocks::detail::UdpIdentityRoute>> identities;
         };
         struct DynamicBase {
@@ -198,13 +197,14 @@ export namespace relay::udp_runtime {
             std::optional<shadowsocks::detail::UdpListenerIngress> owned_ingress;
             shadowsocks::detail::UdpListenerIngress* ingress=nullptr;
             std::uint64_t generation=0;
-            shadowsocks::detail::UdpListenerRegistry registry{1024};
+            shadowsocks::detail::UdpListenerRegistry registry{0};
             std::deque<Group> groups;
             Setup setup;
             std::shared_ptr<shadowsocks::detail::UdpOrderedRouting const> ordered;
             std::vector<std::unique_ptr<Listener>> listeners;
             std::vector<DynamicBase> dynamic_bases;
             std::vector<DynamicActive> dynamic_active;
+            std::vector<std::uint64_t> dynamic_revisions;
             std::vector<std::pair<std::unique_ptr<Listener>,std::unique_ptr<Group>>> retired_dynamic;
             std::optional<detail::UdpDnsConfig> started_dns_config;
             dns::TlsQueryMaintenance dns_tls_maintenance;
@@ -222,46 +222,44 @@ export namespace relay::udp_runtime {
             auto& g = *gen_;
             std::erase_if(g.retired_dynamic, [](auto& item) { return item.first->drained(); });
             if (!g.started_dns_config || g.dynamic_bases.empty()) return;
-            auto alive_in = [](DynamicBase const& base, std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const& snap,
-                               relay::ShadowsocksDynamicUser const* ptr) {
-                return ptr->key_len == base.key_len && ptr->admits() &&
-                    std::ranges::any_of(snap, [ptr](auto const& u) { return u.get() == ptr; });
-            };
-            std::vector<std::shared_ptr<std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const>> snaps;
-            snaps.reserve(g.dynamic_bases.size());
-            for (auto const& b : g.dynamic_bases)
-                snaps.push_back(b.users ? b.users->snapshot() : std::make_shared<std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const>());
             for (auto it = g.dynamic_active.begin(); it != g.dynamic_active.end(); ) {
-                bool keep = false;
-                for (std::size_t i = 0; i < g.dynamic_bases.size() && !keep; ++i)
-                    if (it->group->endpoints[0] == g.dynamic_bases[i].listen && alive_in(g.dynamic_bases[i], *snaps[i], it->entry.get()))
-                        keep = true;
-                if (keep) { ++it; continue; }
+                if (it->entry->admits()) { ++it; continue; }
                 it->listener->stop();
                 g.retired_dynamic.emplace_back(std::move(it->listener), std::move(it->group));
                 it = g.dynamic_active.erase(it);
             }
+            if (g.dynamic_revisions.size() != g.dynamic_bases.size())
+                g.dynamic_revisions.assign(g.dynamic_bases.size(), std::numeric_limits<std::uint64_t>::max());
+            std::unordered_set<void const*> active_ptrs;
+            bool built_active = false;
             for (std::size_t i = 0; i < g.dynamic_bases.size(); ++i) {
                 auto const& base = g.dynamic_bases[i];
+                if (!base.users) continue;
+                auto rev = base.users->revision();
+                if (rev == g.dynamic_revisions[i]) continue;
+                if (!built_active) {
+                    active_ptrs.reserve(g.dynamic_active.size());
+                    built_active = true;
+                } else active_ptrs.clear();
+                for (auto const& a : g.dynamic_active)
+                    if (a.group->endpoints[0] == base.listen) active_ptrs.insert(a.entry.get());
+                auto snap = base.users->snapshot();
                 auto const* principals = base.traffic ? base.traffic->principal_policy() : nullptr;
-                for (auto const& entry : *snaps[i]) {
-                    if (entry->key_len != base.key_len || !entry->admits()) continue;
-                    bool exists = std::ranges::any_of(g.dynamic_active, [&](auto const& a) {
-                        return a.entry.get() == entry.get() && a.group->endpoints[0] == base.listen;
-                    });
-                    if (exists) continue;
+                bool complete = true;
+                for (auto const& entry : *snap) {
+                    if (entry->key_len != base.key_len || !entry->admits() || active_ptrs.contains(entry.get())) continue;
                     auto* st = g.registry.find(entry->key_span(), shadowsocks::CipherMethod::aes);
                     if (!st) {
                         shadowsocks::UdpListenerReplay rep;
                         if (g.ingress) {
                             rep = {g.ingress->replay(entry->key_span(), 64, shadowsocks::CipherMethod::aes), g.generation};
-                            if (!rep.sessions) continue;
+                            if (!rep.sessions) { complete = false; continue; }
                         }
                         auto created = g.registry.add(entry->key_span(), base.policy, 64, 64, 64, &g.binding, std::move(rep));
-                        if (!created) continue;
+                        if (!created) { complete = false; continue; }
                         st = *created;
                     }
-                    if (st->attached()) continue;
+                    if (st->attached()) { complete = false; continue; }
                     auto grp = std::make_unique<Group>();
                     grp->state = st;
                     grp->endpoints.push_back(base.listen);
@@ -275,9 +273,14 @@ export namespace relay::udp_runtime {
                         g.started_dns_config->options, g.started_dns_config->routing, &g.setup.cache(), g.setup.reader(),
                         g.setup.extra(), g.ordered, g.ingress, g.generation);
                     lst->set_stop_ordered(false);
-                    if (lst->start(grp->endpoints, grp->policies, grp->traffic_listeners, grp->identities)) continue;
+                    if (lst->start(grp->endpoints, grp->policies, grp->traffic_listeners, grp->identities)) {
+                        complete = false;
+                        continue;
+                    }
+                    active_ptrs.insert(entry.get());
                     g.dynamic_active.push_back({entry, std::move(grp), std::move(lst)});
                 }
+                if (complete) g.dynamic_revisions[i] = rev;
             }
         }
         auto run_timed(std::chrono::milliseconds wait) -> void {
@@ -364,7 +367,7 @@ export namespace relay::udp_runtime {
                 g.groups.push_back({state,{},{}});
             }
             auto group=std::ranges::find(g.groups,state,&Group::state);
-            if (group==g.groups.end() || group->endpoints.size()>=16) return std::unexpected("too many UDP listeners for one key");
+            if (group==g.groups.end()) return std::unexpected("too many UDP listeners for one key");
             group->policies.push_back(policy);
             group->endpoints.push_back(listen);
             group->traffic_listeners.push_back(traffic);

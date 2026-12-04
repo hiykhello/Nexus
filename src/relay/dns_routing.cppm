@@ -52,6 +52,7 @@ export namespace relay {
         bool edns=false;
         std::uint32_t optimistic_cache_seconds=0;
         std::optional<std::size_t> cache_capacity;
+        std::optional<std::size_t> cache_max_bytes;
         std::vector<std::size_t> view_finals;
         DnsExchangeFailureCallback on_exchange_failure{};
         std::vector<ActiveDnsServerAddress> active_server_addresses{};

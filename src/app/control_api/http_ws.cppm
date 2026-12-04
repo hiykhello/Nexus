@@ -33,7 +33,7 @@ export namespace control_api::http_detail {
     struct WsPeer {
         Fd fd{Fd::kInvalidHandle};
         std::string in, out;
-        std::size_t out_offset = 0;
+        std::size_t out_offset = 0, max_out_bytes = kMaxWsOutBytes, max_connections_per_page = kMaxConnectionsPerPage;
         WsAuthState auth = WsAuthState::pending_auth;
         std::uint8_t channels = 0;
         std::string log_cursor{"0"}, frag_buf;
@@ -154,7 +154,8 @@ export namespace control_api::http_detail {
     inline auto try_upgrade_ws_peer(Peer& peer, ParsedHttpRequest const& req, std::size_t hdr_end, std::size_t content_len,
         std::vector<WsPeer>& ws_peers, std::span<std::uint8_t const> expected_token,
         std::span<std::string const> cors_allow_origins, StreamClock::time_point now,
-        std::uint64_t& authorized, std::uint64_t& unauthorized) -> bool {
+        std::uint64_t& authorized, std::uint64_t& unauthorized,
+        std::size_t max_out_bytes = kMaxWsOutBytes, std::size_t max_page = kMaxConnectionsPerPage) -> bool {
         if (content_len > 0) {
             peer.out = inject_cors_headers(json_error(400, "Bad Request", "invalid-websocket-handshake", "GET /v1/ws forbids body"), peer.cors_origin);
             peer.writing = true;
@@ -173,7 +174,7 @@ export namespace control_api::http_detail {
             return false;
         }
         if (up.authenticated) ++authorized;
-        WsPeer wp{};
+        WsPeer wp{}; wp.max_out_bytes = max_out_bytes; wp.max_connections_per_page = max_page;
         wp.fd = std::move(peer.fd);
         wp.out = std::move(up.http_response);
         wp.auth = up.authenticated ? WsAuthState::authenticated : WsAuthState::pending_auth;
@@ -288,11 +289,13 @@ export namespace control_api::http_detail {
         return s;
     }
 
-    inline auto queue_ws_text(WsPeer& peer, std::string_view json) -> void { peer.out += encode_ws_frame(0x1, json); }
+    inline auto append_ws_frame(WsPeer& peer, std::string const& frame) -> bool {
+        if (peer.max_out_bytes > 0 && peer.out.size() - peer.out_offset + frame.size() > peer.max_out_bytes) { peer.closing = true; return false; }
+        peer.out += frame; return true;
+    }
+    inline auto queue_ws_text(WsPeer& peer, std::string_view json) -> void { (void)append_ws_frame(peer, encode_ws_frame(0x1, json)); }
     inline auto queue_ws_close(WsPeer& peer, std::uint16_t code, std::string_view reason = {}) -> void {
-        if (peer.closing) return;
-        peer.closing = true;
-        peer.out += encode_ws_close_frame(code, reason);
+        if (!peer.closing) { peer.closing = true; peer.out += encode_ws_close_frame(code, reason); }
     }
 
     inline auto push_ws_logs(WsPeer& peer, StreamCommandFn command) -> void {
@@ -308,7 +311,8 @@ export namespace control_api::http_detail {
 
     inline auto push_ws_snapshots(WsPeer& peer, std::uint8_t mask, StreamSnapshotFn fetch_snap) -> void {
         if (mask & kWsChanConnections) {
-            auto body = ws_strip_trailing_nl(render_connections_json(fetch_snap(SnapshotFields::connections, std::nullopt)));
+            auto body = ws_strip_trailing_nl(render_connections_json(fetch_snap(SnapshotFields::connections, std::nullopt),
+                std::nullopt, std::nullopt, peer.max_connections_per_page));
             queue_ws_text(peer, std::format("{{\"type\":\"connections\",\"data\":{}}}", body));
         }
         if (mask & kWsChanMetrics) {
@@ -424,30 +428,24 @@ export namespace control_api::http_detail {
             queue_ws_close(peer, 4401, "auth timeout");
         }
         if (now >= peer.idle_deadline) { ++expired; return false; }
-        if (!peer.closing && peer.auth == WsAuthState::authenticated && peer.out.size() - peer.out_offset < kMaxWsOutBytes / 2) {
-            if ((peer.channels & kWsChanLogs) && now >= peer.next_log_poll) {
-                push_ws_logs(peer, command); peer.next_log_poll = now + kWsLogPollInterval;
-            }
-            if ((peer.channels & (kWsChanConnections | kWsChanMetrics)) && now >= peer.next_snap_poll) {
-                push_ws_snapshots(peer, peer.channels, fetch_snap); peer.next_snap_poll = now + peer.interval;
-            }
-            if (now - peer.last_ping_sent >= kWsPingInterval) {
-                peer.out += encode_ws_frame(0x9, {}); peer.last_ping_sent = now;
-            }
+        if (!peer.closing && peer.auth == WsAuthState::authenticated &&
+            (peer.max_out_bytes == 0 || peer.out.size() - peer.out_offset < peer.max_out_bytes / 2)) {
+            if ((peer.channels & kWsChanLogs) && now >= peer.next_log_poll) { push_ws_logs(peer, command); peer.next_log_poll = now + kWsLogPollInterval; }
+            if ((peer.channels & (kWsChanConnections | kWsChanMetrics)) && now >= peer.next_snap_poll) { push_ws_snapshots(peer, peer.channels, fetch_snap); peer.next_snap_poll = now + peer.interval; }
+            if (now - peer.last_ping_sent >= kWsPingInterval && append_ws_frame(peer, encode_ws_frame(0x9, {}))) peer.last_ping_sent = now;
         }
         return true;
     }
 
     inline auto flush_ws_peer_writes(WsPeer& peer) noexcept -> bool {
-        if (peer.out.size() - peer.out_offset > kMaxWsOutBytes) return false;
+        if (peer.max_out_bytes > 0 && peer.out.size() - peer.out_offset > peer.max_out_bytes) return false;
         while (peer.out_offset < peer.out.size()) {
             std::size_t n = 0;
-            auto st = send_nonblocking(peer.fd,
-                std::span<char const>(peer.out.data() + peer.out_offset, peer.out.size() - peer.out_offset), n);
-            if (st == SocketIoStatus::ok) peer.out_offset += n;
-            else return st != SocketIoStatus::closed;
+            auto st = send_nonblocking(peer.fd, std::span<char const>(peer.out.data() + peer.out_offset, peer.out.size() - peer.out_offset), n);
+            if (st == SocketIoStatus::ok) peer.out_offset += n; else return st != SocketIoStatus::closed;
         }
-        if (peer.out_offset >= peer.out.size()) { peer.out.clear(); peer.out_offset = 0; }
+        if (peer.out_offset >= peer.out.size()) { peer.out.clear(); peer.out_offset = 0; if (peer.out.capacity() > 256u * 1024u) peer.out.shrink_to_fit(); }
+        else if (peer.out_offset >= 65536u && peer.out_offset * 2 >= peer.out.size()) { peer.out.erase(0, peer.out_offset); peer.out_offset = 0; }
         return !peer.closing;
     }
 
@@ -463,7 +461,7 @@ export namespace control_api::http_detail {
                     auto st = recv_nonblocking(it->fd, buf, n);
                     if (st == SocketIoStatus::closed) { alive = false; break; }
                     if (st == SocketIoStatus::would_block || n == 0) break;
-                    if (it->in.size() + n > kMaxWsFrameBytes + 32) { queue_ws_close(*it, 1009, "message too big"); break; }
+                    if (it->in.size() + n > kMaxWsFrameBytes + 14 + sizeof(buf)) { queue_ws_close(*it, 1009, "message too big"); break; }
                     it->in.append(buf, n);
                     process_ws_peer_input(*it, expected_token, now, fetch_snap, command, authorized, unauthorized);
                 }

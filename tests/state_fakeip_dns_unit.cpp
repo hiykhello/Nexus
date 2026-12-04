@@ -131,6 +131,8 @@ namespace {
                     }
                 }
                 check(store.flush().has_value() && store.stop().has_value(),"flush/stop compacted SSO store");
+                auto stopped = store.assign("after-stop.t", 1);
+                check(!stopped && stopped.error().stage == state::Stage::worker, "assign after stop fails closed");
             }
             auto reopened=state::FakeIpStore::open(root.path,scope,state::CrashMode::range_reserve,64u*1024u);
             check(reopened.has_value(),"reopen compacted + WAL >4096 SSO store");
@@ -169,7 +171,7 @@ namespace {
         check(big_init && big_cache.store(one,big_init->epoch,big_body).has_value(),"store 1.5 MiB shard > old 1 MiB cap");
         auto big_got=big_cache.lookup(one);
         check(big_got && big_got->payload==big_body,"restore 1.5 MiB shard");
-        std::cout << "PASS NXDN03 independent views, byte budget, persisted clear and stale-writer rejection\n";
+        std::cout << "PASS NXDN04 independent views, byte budget, persisted clear and stale-writer rejection\n";
     }
 }
 

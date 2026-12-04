@@ -22,6 +22,8 @@ export namespace state {
 
     auto inspect_snapshot(NativeHandle directory, SnapshotSpec const& spec)
         -> std::expected<std::optional<SnapshotData>, StateError>;
+    [[nodiscard]] auto inspect_snapshot_header(NativeHandle directory, SnapshotSpec const& spec)
+        -> std::expected<std::optional<EnvelopeHeader>, StateError>;
 
     // Missing files return an empty optional. A damaged file remains an error
     // even after successful isolation. A Tier 3 caller can then cold-start.

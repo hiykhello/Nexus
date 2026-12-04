@@ -101,19 +101,6 @@ namespace state {
                 {.magic=magic,.tier=Tier::lease,.max_payload=max_bytes,.fingerprint=identity(meta)}};
         }
 
-        auto read_wal(NativeHandle wal, std::size_t effective_limit) -> std::expected<Bytes,StateError> {
-            auto sz=handle_size(wal,Stage::read);
-            if (!sz) return std::unexpected(sz.error());
-            if (*sz>static_cast<std::uint64_t>(effective_limit)+fakeip_pending_cap*(max_record+header_bytes))
-                return std::unexpected(StateError{Stage::capacity});
-            Bytes bytes(static_cast<std::size_t>(*sz));
-            auto got=read_handle(wal,bytes,Stage::read);
-            if (!got) return std::unexpected(got.error());
-            if (*got!=bytes.size())
-                return std::unexpected(StateError{Stage::read,std::make_error_code(std::errc::io_error)});
-            return bytes;
-        }
-
         template<class RowAccessor>
         auto compact_fakeip_impl(InstanceLock const& directory, FakeIpMeta const& meta, NativeHandle wal,
                                  std::size_t count, RowAccessor&& get_row, std::uint64_t pool_capacity)
@@ -157,9 +144,11 @@ namespace state {
         };
         auto invalid=std::unexpected(StateError{Stage::format});
         if (*saved) {
+            if ((**saved).payload.size()<8) return invalid;
             Reader input{(**saved).payload};
             auto count=input.number(8);
             if (!count || count>pool_cap || count!=(**saved).header.revision ||
+                count>((**saved).payload.size()-8)/15 ||
                 count>std::numeric_limits<std::uint32_t>::max()) return invalid;
             result.rows.reserve(static_cast<std::size_t>(count));
             keys.reserve(result.rows,static_cast<std::size_t>(count));
@@ -169,17 +158,27 @@ namespace state {
             }
             if (!input.complete()) return invalid;
         }
-        auto bytes=read_wal(wal,effective_limit);
-        if (!bytes) return std::unexpected(bytes.error());
-        auto rest=std::span<std::byte const>(*bytes);
+        auto wal_sz=handle_size(wal,Stage::read);
+        if (!wal_sz) return std::unexpected(wal_sz.error());
+        std::uint64_t const max_wal=std::max<std::uint64_t>(effective_limit,fakeip_wal_limit_max)+
+            std::uint64_t(fakeip_pending_cap)*(max_record+header_bytes)*2ull;
+        if (*wal_sz>max_wal) return std::unexpected(StateError{Stage::capacity});
         auto spec=EnvelopeSpec{.magic=magic,.tier=Tier::lease,.max_payload=max_record,.fingerprint=identity(meta)};
         std::optional<std::uint64_t> previous;
-        while (rest.size()>=header_bytes) {
-            auto prefix=rest.first(header_bytes);
+        std::array<std::byte,max_record> rec_buf;
+        for (std::uint64_t offset=0; *wal_sz>=header_bytes && offset<=*wal_sz-header_bytes;) {
+            EncodedHeader prefix;
+            auto got_h=read_handle_at(wal,offset,prefix,Stage::read);
+            if (!got_h || *got_h!=prefix.size())
+                return std::unexpected(got_h ? StateError{Stage::read,std::make_error_code(std::errc::io_error)} : got_h.error());
             auto header=decode_header(prefix,spec);
             if (!header) return std::unexpected(header.error());
-            if (header->payload_bytes>rest.size()-header_bytes) break;
-            auto payload=rest.subspan(header_bytes,static_cast<std::size_t>(header->payload_bytes));
+            offset+=header_bytes;
+            if (header->payload_bytes>*wal_sz-offset) break;
+            auto payload=std::span(rec_buf).first(static_cast<std::size_t>(header->payload_bytes));
+            auto got_p=read_handle_at(wal,offset,payload,Stage::read);
+            if (!got_p || *got_p!=payload.size())
+                return std::unexpected(got_p ? StateError{Stage::read,std::make_error_code(std::errc::io_error)} : got_p.error());
             auto verified=verify_payload(prefix,*header,payload,spec.fingerprint);
             if (!verified) return std::unexpected(verified.error());
             Reader input{payload};
@@ -193,11 +192,13 @@ namespace state {
             } else if (sequence!=result.rows.size()+1 ||
                        !add(FakeIpRow{row->address,row->view,std::string(row->domain)})) return invalid;
             previous=sequence;
-            auto consumed=header_bytes+payload.size();
-            result.wal_bytes+=consumed;
-            rest=rest.subspan(consumed);
+            offset+=payload.size();
+            result.wal_bytes+=header_bytes+payload.size();
         }
-        if (!rest.empty()) {
+        if (*saved && result.rows.size()==(**saved).header.revision && result.wal_bytes>0) {
+            if (auto trunc=truncate_handle(wal,0,Stage::sync_stage); !trunc) return std::unexpected(trunc.error());
+            result.wal_bytes=0;
+        } else if (result.wal_bytes<*wal_sz) {
             if (auto trunc=truncate_handle(wal,result.wal_bytes,Stage::sync_stage); !trunc)
                 return std::unexpected(trunc.error());
         }
@@ -208,7 +209,7 @@ namespace state {
         -> std::expected<std::size_t,StateError> {
         Bytes payload;
         encode_row(payload,row);
-        auto prefix=encode_header({magic,1,Tier::lease,0,static_cast<std::uint64_t>(payload.size()),sequence,0},
+        auto prefix=encode_header({magic,current_schema_version,Tier::lease,0,static_cast<std::uint64_t>(payload.size()),sequence,0},
                                   payload,identity(meta));
         if (!prefix) return std::unexpected(prefix.error());
         for (auto bytes:{std::span<std::byte const>(*prefix),std::span<std::byte const>(payload)}) {

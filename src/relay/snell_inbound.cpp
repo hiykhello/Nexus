@@ -29,32 +29,45 @@ namespace relay {
             std::shared_ptr<snell::ReplayCache<0>> replay;
             std::shared_ptr<snell::ReplayCache<0>> ping_replay;
             std::uint32_t window;
+            std::size_t cap;
             snell::Bytes psk;
-            Entry(snell::View key, std::uint32_t seconds)
-                : replay(std::make_shared<snell::ReplayCache<0>>()),
-                  ping_replay(std::make_shared<snell::ReplayCache<0>>()),
-                  window(seconds), psk(key.begin(), key.end()) {}
+            Entry(snell::View key, std::uint32_t seconds, std::size_t main_cap, std::size_t ping_cap)
+                : replay(std::make_shared<snell::ReplayCache<0>>(main_cap)),
+                  ping_replay(std::make_shared<snell::ReplayCache<0>>(ping_cap)),
+                  window(seconds), cap(main_cap), psk(key.begin(), key.end()) {}
             ~Entry() { crypto::cleanse(psk); }
         };
         std::mutex mutex;
         std::vector<std::unique_ptr<Entry>> entries;
-        auto acquire_caches(snell::View key, std::uint32_t window) -> std::expected<CachePair, std::string> {
+        auto acquire_caches(snell::View key, std::uint32_t window,
+                            std::optional<std::size_t> replay_cap = std::nullopt) -> std::expected<CachePair, std::string> {
+            std::size_t main_cap = snell::ReplayCache<0>::kDefaultDynamicCap;
+            std::size_t ping_cap = 65536;
+            if (replay_cap) {
+                main_cap = *replay_cap;
+                ping_cap = main_cap == 0 ? 0 : std::clamp<std::size_t>(main_cap / 4, 16, main_cap);
+            }
             std::lock_guard lock(mutex);
+            auto const now = std::chrono::steady_clock::now();
+            std::erase_if(entries, [now](std::unique_ptr<Entry> const& e) {
+                return e->replay.use_count() == 1 && e->ping_replay.use_count() == 1 &&
+                    e->replay->prune_and_empty(now) && e->ping_replay->prune_and_empty(now);
+            });
             for (auto const& entry : entries) {
                 if (crypto::constant_time_equal(entry->psk, key)) {
-                    if (entry->window != window)
-                        return std::unexpected("Snell listeners sharing a PSK require the same replay window");
+                    if (entry->window != window || entry->cap != main_cap)
+                        return std::unexpected("Snell listeners sharing a PSK require the same replay window and capacity");
                     return CachePair{entry->replay, entry->ping_replay};
                 }
             }
-            auto entry = std::make_unique<Entry>(key, window);
+            auto entry = std::make_unique<Entry>(key, window, main_cap, ping_cap);
             CachePair pair{entry->replay, entry->ping_replay};
             entries.push_back(std::move(entry));
             return pair;
         }
-        auto acquire(snell::View key, std::uint32_t window)
+        auto acquire(snell::View key, std::uint32_t window, std::optional<std::size_t> replay_cap = std::nullopt)
             -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
-            auto pair = acquire_caches(key, window);
+            auto pair = acquire_caches(key, window, replay_cap);
             if (!pair) return std::unexpected(pair.error());
             return std::move(pair->first);
         }
@@ -65,13 +78,15 @@ namespace relay {
     }
 
     namespace snell_detail {
-        auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+        auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
+                                  std::optional<std::size_t> replay_cap)
             -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
-            return registry.acquire(key, window);
+            return registry.acquire(key, window, replay_cap);
         }
-        auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+        auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
+                                       std::optional<std::size_t> replay_cap)
             -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>, std::string> {
-            return registry.acquire_caches(key, window);
+            return registry.acquire_caches(key, window, replay_cap);
         }
     }
 
@@ -318,7 +333,7 @@ namespace relay {
         auto obfs = snell_detail::effective_obfs(cfg.obfs_mode, cfg.http_obfs);
         auto credential = snell_detail::load_v5_server_credential(cfg);
         if (!credential) return std::unexpected(credential.error());
-        auto caches = registry->acquire_caches(credential->psk(), cfg.replay_window_seconds);
+        auto caches = registry->acquire_caches(credential->psk(), cfg.replay_window_seconds, cfg.replay_cache_capacity);
         if (!caches) return std::unexpected(caches.error());
         std::vector<std::string> names;
         names.reserve(cfg.users.size());

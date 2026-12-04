@@ -57,10 +57,15 @@ namespace cli {
             EndpointDnsMetadataSubscription dns_ctx_sub{};
             Program(config::DnsRouting const& config,dns::MessageRuleSource source)
                 :routing(config),
-                 cache(std::make_shared<dns::MessageCache>(
-                     std::chrono::seconds(config.optimistic_cache_seconds),
-                     config.cache_capacity.value_or(dns::MessageCache::default_capacity),
-                     std::max(dns::MessageCache::default_byte_capacity, config.unified_cache_bytes))),
+                 cache([&] {
+                     auto cap = config.cache_capacity.value_or(dns::MessageCache::default_capacity);
+                     auto bytes = config.cache_max_bytes
+                         ? (*config.cache_max_bytes == 0 ? std::numeric_limits<std::size_t>::max() : *config.cache_max_bytes)
+                         : (cap > std::numeric_limits<std::size_t>::max() / 512u ? std::numeric_limits<std::size_t>::max()
+                             : std::max<std::size_t>(cap * 512u, dns::MessageCache::default_byte_capacity));
+                     return std::make_shared<dns::MessageCache>(std::chrono::seconds(config.optimistic_cache_seconds), cap,
+                         std::max<std::size_t>(bytes, static_cast<std::size_t>(config.unified_cache_bytes)));
+                 }()),
                  rules(std::move(source)) {}
             auto build_dns_ctx() const -> std::shared_ptr<dns::MessageActiveDnsContext const> {
                 auto ctx = collect_active_dns_context(routing, config_generation);
@@ -259,7 +264,7 @@ namespace cli {
                     routing.edns!=running.routing.edns || routing.strategy!=running.routing.strategy ||
                     routing.disable_cache!=running.routing.disable_cache ||
                     routing.optimistic_cache_seconds!=running.routing.optimistic_cache_seconds ||
-                    routing.cache_capacity!=running.routing.cache_capacity))
+                    routing.cache_capacity!=running.routing.cache_capacity || routing.cache_max_bytes!=running.routing.cache_max_bytes))
                     return std::unexpected("changing upstreams of a layered DNS listener requires restart");
             } else if (program->proxy_routes) {
                 auto created=relay::Server::create();

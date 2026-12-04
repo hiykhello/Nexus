@@ -20,12 +20,14 @@ namespace state {
             [[nodiscard]] auto ptr(std::size_t idx) const noexcept -> FakeIpRow const* {
                 return &(*chunks_[idx/kChunk])[idx%kChunk];
             }
+            auto reserve(std::size_t n) -> void { chunks_.reserve((n+kChunk-1)/kChunk); }
             auto push_back(FakeIpRow&& row) -> std::uint32_t {
                 if (size_>=std::numeric_limits<std::uint32_t>::max()) throw std::bad_alloc{};
                 auto pos=size_%kChunk;
                 if (pos==0) {
                     auto block=std::make_unique<std::array<FakeIpRow,kChunk>>();
-                    chunks_.reserve(chunks_.size()+1);
+                    if (chunks_.size()==chunks_.capacity())
+                        chunks_.reserve(std::max<std::size_t>(16,chunks_.capacity()*2));
                     chunks_.push_back(std::move(block));
                 }
                 (*chunks_[size_/kChunk])[pos]=std::move(row);
@@ -139,7 +141,7 @@ namespace state {
         std::condition_variable changed, flushed;
         std::vector<FakeIpRow const*> batch_ptrs, all_ptrs;
         std::optional<StateError> failed;
-        bool stopping=false, started=false, flushing=false, flush_requested=false;
+        bool stopping=false, started=false, flushing=false, flush_requested=false, worker_running=false;
         std::thread worker;
 
         Impl(InstanceLock locked, FakeIpScope spec, FakeIpMeta header, CrashMode crash, File file, FakeIpReplay replay,
@@ -149,6 +151,7 @@ namespace state {
               wal_limit(wal_threshold),pool_capacity(std::uint64_t(scope.alloc_last)-scope.alloc_first+1),
               cursor(meta.reserved) {
             if (!replay.rows.empty()) {
+                rows_.reserve(replay.rows.size());
                 forward.reserve(rows_,replay.rows.size());
                 for (auto& row:replay.rows) {
                     auto idx=rows_.push_back(std::move(row));
@@ -201,6 +204,27 @@ namespace state {
 
         auto drive() -> void {
             std::unique_lock lock(mutex);
+            struct ExitGuard {
+                Impl& self; std::unique_lock<std::mutex>& lk;
+                ~ExitGuard() {
+                    if (!lk.owns_lock()) lk.lock();
+                    self.flushing=false; self.worker_running=false; self.flushed.notify_all();
+                }
+            } on_exit{*this,lock};
+            auto run_compact=[&]() -> std::optional<StateError> {
+                try {
+                    all_ptrs.clear(); all_ptrs.reserve(persisted_count);
+                    for (std::size_t i=0;i<persisted_count;++i) all_ptrs.push_back(rows_.ptr(i));
+                } catch (std::bad_alloc const&) { return StateError{Stage::capacity}; }
+                lock.unlock();
+                auto compacted=std::expected<void,StateError>(std::unexpected(StateError{Stage::capacity}));
+                try { compacted=compact_fakeip(directory,wal_identity,wal.get(),all_ptrs,pool_capacity); }
+                catch (std::bad_alloc const&) {}
+                lock.lock();
+                if (!compacted) return compacted.error();
+                wal_bytes=0;
+                return std::nullopt;
+            };
             while (!failed) {
                 changed.wait(lock,[&]{return stopping || flush_requested || pending_count>0;});
                 if (pending_count==0) {
@@ -210,65 +234,32 @@ namespace state {
                 }
                 changed.wait_for(lock,std::chrono::milliseconds(250),[&]{return stopping || flush_requested || pending_count>=64;});
                 flush_requested=false;
-                auto const batch_start=persisted_count;
-                auto const batch_len=pending_count;
-                try {
-                    batch_ptrs.clear();
-                    batch_ptrs.reserve(batch_len);
-                    for (std::size_t i=0;i<batch_len;++i) batch_ptrs.push_back(rows_.ptr(batch_start+i));
-                } catch (std::bad_alloc const&) {
-                    rollback_unpersisted_locked();
-                    flushing=false;
-                    failed=StateError{Stage::capacity};
-                    batch_ptrs.clear();
-                    flushed.notify_all();
-                    return;
-                }
-                flushing_count=batch_len;
-                pending_count=0;
                 flushing=true;
-                lock.unlock();
-                bool batch_synced=false;
                 std::optional<StateError> error;
-                try {
-                    auto result=append_and_sync_batch(batch_start,batch_ptrs,batch_synced);
-                    if (!result) error=result.error();
-                } catch (std::bad_alloc const&) {error=StateError{Stage::capacity};}
-                lock.lock();
-                if (batch_synced) {
-                    persisted_count+=flushing_count;
-                    flushing_count=0;
-                }
-                if (batch_synced && !error && wal_bytes>=wal_limit) {
+                if (persisted_count>0 && wal_bytes>=wal_limit) error=run_compact();
+                bool batch_synced=false;
+                if (!error) {
+                    auto const batch_start=persisted_count;
+                    auto const batch_len=pending_count;
                     try {
-                        all_ptrs.clear();
-                        all_ptrs.reserve(persisted_count);
-                        for (std::size_t i=0;i<persisted_count;++i) all_ptrs.push_back(rows_.ptr(i));
-                    } catch (std::bad_alloc const&) {error=StateError{Stage::capacity};}
-                    if (!error) {
-                        lock.unlock();
-                        std::expected<void,StateError> compacted=std::unexpected(StateError{Stage::capacity});
-                        try {
-                            compacted=compact_fakeip(directory,wal_identity,wal.get(),all_ptrs,pool_capacity);
-                        } catch (std::bad_alloc const&) {
-                            compacted=std::unexpected(StateError{Stage::capacity});
-                        }
-                        lock.lock();
-                        if (compacted) wal_bytes=0;
-                        else error=compacted.error();
+                        batch_ptrs.clear(); batch_ptrs.reserve(batch_len);
+                        for (std::size_t i=0;i<batch_len;++i) batch_ptrs.push_back(rows_.ptr(batch_start+i));
+                    } catch (std::bad_alloc const&) {
+                        rollback_unpersisted_locked();
+                        failed=StateError{Stage::capacity}; batch_ptrs.clear(); return;
                     }
+                    flushing_count=batch_len; pending_count=0; lock.unlock();
+                    try { if (auto r=append_and_sync_batch(batch_start,batch_ptrs,batch_synced); !r) error=r.error(); }
+                    catch (std::bad_alloc const&) { error=StateError{Stage::capacity}; }
+                    lock.lock();
+                    if (batch_synced) { persisted_count+=flushing_count; flushing_count=0; }
+                    if (batch_synced && !error && wal_bytes>=wal_limit) error=run_compact();
                 }
                 flushing=false;
-                if (error) {
-                    rollback_unpersisted_locked();
-                    failed=*error;
-                }
-                batch_ptrs.clear();
-                all_ptrs.clear();
-                all_ptrs.shrink_to_fit();
+                if (error) { rollback_unpersisted_locked(); failed=*error; }
+                batch_ptrs.clear(); all_ptrs.clear(); all_ptrs.shrink_to_fit();
                 flushed.notify_all();
             }
-            flushed.notify_all();
         }
     };
 
@@ -317,6 +308,7 @@ namespace state {
         auto& owner=*owner_;
         std::lock_guard lock(owner.mutex);
         if (owner.failed) return std::unexpected(*owner.failed);
+        if (owner.stopping) return std::unexpected(StateError{Stage::worker});
         owner.started=true;
         if (!valid_fakeip_name(canonical)) return std::unexpected(StateError{Stage::validate});
         if (auto existing=owner.forward.find(owner.rows_,view,canonical))
@@ -357,27 +349,31 @@ namespace state {
         }
         if (owner.mode==CrashMode::per_mapping) {
             bool synced=false;
+            auto compact_now=[&]() -> bool {
+                owner.all_ptrs.clear();
+                owner.all_ptrs.reserve(owner.persisted_count);
+                for (std::size_t i=0;i<owner.persisted_count;++i) owner.all_ptrs.push_back(owner.rows_.ptr(i));
+                auto compacted=compact_fakeip(owner.directory,owner.wal_identity,owner.wal.get(),owner.all_ptrs,owner.pool_capacity);
+                owner.all_ptrs.clear(); owner.all_ptrs.shrink_to_fit();
+                if (compacted) { owner.wal_bytes=0; return true; }
+                owner.failed=compacted.error(); return false;
+            };
             try {
+                if (owner.persisted_count>0 && owner.wal_bytes>=owner.wal_limit && !compact_now()) {
+                    owner.forward.erase_index(owner.rows_,row_idx);
+                    owner.rows_.pop_to(row_idx);
+                    return std::unexpected(*owner.failed);
+                }
                 FakeIpRow const* ptr=owner.rows_.ptr(row_idx);
                 auto saved=owner.append_and_sync_batch(owner.persisted_count,std::span(&ptr,1),synced);
                 if (synced) {
                     ++owner.persisted_count;
-                    if (owner.wal_bytes>=owner.wal_limit) {
-                        owner.all_ptrs.clear();
-                        owner.all_ptrs.reserve(owner.persisted_count);
-                        for (std::size_t i=0;i<owner.persisted_count;++i) owner.all_ptrs.push_back(owner.rows_.ptr(i));
-                        auto compacted=compact_fakeip(owner.directory,owner.wal_identity,owner.wal.get(),owner.all_ptrs,owner.pool_capacity);
-                        owner.all_ptrs.clear();
-                        owner.all_ptrs.shrink_to_fit();
-                        if (compacted) owner.wal_bytes=0;
-                        else owner.failed=compacted.error();
-                    }
+                    if (owner.wal_bytes>=owner.wal_limit) (void)compact_now();
                 } else {
                     owner.failed=saved.error();
                 }
             } catch (std::bad_alloc const&) {
-                owner.all_ptrs.clear();
-                owner.all_ptrs.shrink_to_fit();
+                owner.all_ptrs.clear(); owner.all_ptrs.shrink_to_fit();
                 owner.failed=StateError{Stage::capacity};
             }
             if (owner.failed) {
@@ -388,9 +384,11 @@ namespace state {
                 return std::unexpected(*owner.failed);
             }
         } else {
-            if (!owner.worker.joinable()) {
+            if (!owner.worker_running) {
+                owner.worker_running=true;
                 try {owner.worker=std::thread([&owner]{owner.drive();});}
                 catch (std::system_error const& error) {
+                    owner.worker_running=false;
                     owner.forward.erase_index(owner.rows_,row_idx);
                     owner.rows_.pop_to(row_idx);
                     return std::unexpected(StateError{Stage::worker,error.code()});
@@ -408,11 +406,11 @@ namespace state {
         auto& owner=*owner_;
         std::unique_lock lock(owner.mutex);
         if (owner.failed) return std::unexpected(*owner.failed);
-        if ((owner.pending_count==0 && !owner.flushing) || !owner.worker.joinable()) return {};
+        if ((owner.pending_count==0 && !owner.flushing) || !owner.worker_running) return {};
         owner.flush_requested=true;
         owner.changed.notify_one();
         owner.flushed.wait(lock,[&]{
-            return owner.failed.has_value() || (!owner.flushing && owner.pending_count==0) || !owner.worker.joinable();
+            return owner.failed.has_value() || (!owner.flushing && owner.pending_count==0) || !owner.worker_running;
         });
         if (owner.failed) return std::unexpected(*owner.failed);
         return {};

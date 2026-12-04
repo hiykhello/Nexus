@@ -61,7 +61,8 @@ namespace {
         state::EnvelopeHeader header{.payload_bytes=7, .revision=0x0123456789abcdef, .clear_epoch=99};
         state::Fingerprint fingerprint{std::byte{0x42}};
         auto encoded = state::encode_header(header, payload, fingerprint);
-        check(encoded && encoded->size() == 72 && (*encoded)[6] == std::byte{1} &&
+        check(encoded && encoded->size() == 72 &&
+              (*encoded)[6] == static_cast<std::byte>(state::current_schema_version) &&
               (*encoded)[8] == std::byte{1} && (*encoded)[16] == std::byte{7} &&
               (*encoded)[24] == std::byte{0xef} && (*encoded)[31] == std::byte{1} &&
               (*encoded)[32] == std::byte{99}, "fixed 72-byte little endian header");
@@ -108,10 +109,10 @@ namespace {
         }
         auto mismatch = state::verify_payload(*encoded, *decoded, tampered, fingerprint);
         check(!mismatch && mismatch.error().stage == Stage::checksum, "payload tampering detected");
-        (*encoded)[6] = std::byte{2};
+        (*encoded)[6] = static_cast<std::byte>(state::current_schema_version + 1);
         auto unknown = state::decode_header(*encoded, {});
         check(!unknown && unknown.error().stage == Stage::version, "unknown version reported explicitly");
-        (*encoded)[6] = std::byte{1};
+        (*encoded)[6] = static_cast<std::byte>(state::current_schema_version);
         for (std::size_t r = 10; r < 16; ++r) {
             auto bad_res = *encoded;
             bad_res[r] = std::byte{1};
@@ -195,7 +196,7 @@ namespace {
             return entry.path().filename().string().starts_with(spec.name + ".corrupt.");
         }), "retain quarantined bytes");
         auto newer = spec;
-        newer.envelope.schema_version = 2;
+        newer.envelope.schema_version = state::current_schema_version + 1;
         check(state::commit_snapshot(locked, newer, 3, 4, bytes("v2")).has_value(), "write new schema fixture");
         auto old = state::load_snapshot(locked, spec, state::DamagePolicy::isolate);
         check(!old && old.error().stage == Stage::version && !old.error().replaced && fs::exists(current),
@@ -204,7 +205,7 @@ namespace {
         cache.name = "cache";
         cache.envelope.tier = state::Tier::cache;
         newer = cache;
-        newer.envelope.schema_version = 2;
+        newer.envelope.schema_version = state::current_schema_version + 1;
         check(state::commit_snapshot(locked, newer, 1, 0, bytes("cache-v2")).has_value(), "write cache schema fixture");
         auto old_cache = state::load_snapshot(locked, cache, state::DamagePolicy::isolate);
         check(!old_cache && old_cache.error().stage == Stage::version && old_cache.error().replaced &&

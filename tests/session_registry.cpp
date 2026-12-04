@@ -238,18 +238,23 @@ auto test_concurrent_detach_child_snapshot_monotonic() -> bool {
             final_snap.bytes.proxy_download != expected_down || final_totals.active_sessions != 0 ||
             final_totals.bytes.upload() != expected_up || final_totals.bytes.download() != expected_down) return false;
     }
-    // Dynamic uncapped chunked growth (> 4096 concurrent slots).
+    // Dynamic uncapped chunked growth (> 4096 concurrent slots) + second cycle reuse.
     p::TrafficRegistry uncapped;
     std::vector<p::TrafficRegistry::Slot*> held;
     held.reserve(5000);
-    for (int i = 0; i < 5000; ++i) {
-        auto* s = uncapped.add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
-        if (!s) return false;
-        held.push_back(s);
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        for (int i = 0; i < 5000; ++i) {
+            auto* s = uncapped.add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
+            if (!s) return false;
+            s->direct_upload.fetch_add(10, std::memory_order_relaxed);
+            held.push_back(s);
+        }
+        if (uncapped.totals_snapshot().active_sessions != 5000) return false;
+        for (auto* s : held) uncapped.remove(*s);
+        held.clear();
+        if (uncapped.totals_snapshot().active_sessions != 0) return false;
     }
-    if (uncapped.totals_snapshot().active_sessions != 5000) return false;
-    for (auto* s : held) uncapped.remove(*s);
-    return uncapped.totals_snapshot().active_sessions == 0;
+    return uncapped.totals_snapshot().bytes.upload() == 100000ULL;
 }
 
 auto main() -> int {

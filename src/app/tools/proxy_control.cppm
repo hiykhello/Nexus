@@ -66,7 +66,8 @@ export namespace cli::run_detail {
         relay::TrafficBytes reclaimed_bytes = {},
         std::optional<functional::function_ref<ReloadOutcome()>> reload_preflight = std::nullopt,
         bool include_reload_restart = false,
-        CoreComponentHealthState const* component_health = nullptr)
+        CoreComponentHealthState const* component_health = nullptr,
+        relay::Server* endpoint_server = nullptr)
         -> std::expected<std::string, std::string> {
         auto command = args.front();
         if (role == ControlRole::reader && command != "status" && command != "operation" &&
@@ -108,6 +109,10 @@ export namespace cli::run_detail {
                     auto snap = gen->listeners[idx].server->traffic_snapshot();
                     for (auto const& row : snap.active) if (row.id == *id) return format_row(idx, row);
                 }
+            }
+            if (endpoint_server) {
+                auto snap = endpoint_server->traffic_snapshot();
+                for (auto const& row : snap.active) if (row.id == *id) return format_row(0, row);
             }
             return std::unexpected("unknown-connection");
         }
@@ -200,30 +205,25 @@ export namespace cli::run_detail {
             if (!id || !*id) return std::unexpected("invalid-id");
             bool unavailable = false;
             auto try_close = [&](auto& srv) -> std::optional<std::string> {
-                switch (srv.request_traffic_close(*id)) {
-                case relay::TrafficCloseRequest::queued:
-                    operations.record(ControlOperations::EventKind::close_queued);
-                    return std::string("queued\n");
-                case relay::TrafficCloseRequest::missing: return std::nullopt;
-                case relay::TrafficCloseRequest::unavailable: unavailable = true; return std::nullopt;
-                }
+                auto rc = srv.request_traffic_close(*id);
+                if (rc == relay::TrafficCloseRequest::queued) { operations.record(ControlOperations::EventKind::close_queued); return std::string("queued\n"); }
+                if (rc == relay::TrafficCloseRequest::unavailable) unavailable = true;
                 return std::nullopt;
             };
             for (auto& listener : listeners) if (auto r = try_close(*listener.server)) return *r;
-            for (auto const& gen : retired_tcp)
-                if (gen) for (auto& listener : gen->listeners) if (auto r = try_close(*listener.server)) return *r;
+            for (auto const& gen : retired_tcp) if (gen) for (auto& listener : gen->listeners) if (auto r = try_close(*listener.server)) return *r;
+            if (endpoint_server) if (auto r = try_close(*endpoint_server)) return *r;
             return std::unexpected(unavailable ? "close-unavailable" : "unknown-connection");
         }
         if (command == "close-all" && args.size() == 1) {
             std::size_t closed = 0;
             auto close_srv = [&](auto& srv) {
-                auto snapshot = srv.traffic_snapshot();
-                for (auto const& row : snapshot.active)
+                for (auto const& row : srv.traffic_snapshot().active)
                     if (srv.request_traffic_close(row.id) == relay::TrafficCloseRequest::queued) ++closed;
             };
             for (auto& listener : listeners) close_srv(*listener.server);
-            for (auto const& gen : retired_tcp)
-                if (gen) for (auto& listener : gen->listeners) close_srv(*listener.server);
+            for (auto const& gen : retired_tcp) if (gen) for (auto& listener : gen->listeners) close_srv(*listener.server);
+            if (endpoint_server) close_srv(*endpoint_server);
             if (closed > 0) operations.record(ControlOperations::EventKind::close_queued);
             return std::format("closed={}\n", closed);
         }
@@ -336,7 +336,11 @@ export namespace cli::run_detail {
                         slot.active += rt.active_sessions; slot.bytes += rt.bytes;
                     }
                 }
+                if (endpoint_server) { auto et = endpoint_server->traffic_totals(); totals.front().active += et.active_sessions; totals.front().bytes += et.bytes; }
                 totals.front().bytes += reclaimed_bytes;
+            } else if (endpoint_server) {
+                auto et = endpoint_server->traffic_totals(); et.bytes += reclaimed_bytes;
+                totals.push_back({0, et.active_sessions, et.bytes});
             }
             for (std::size_t index = 0; index < totals.size(); ++index) {
                 auto const& t = totals[index];
@@ -373,31 +377,32 @@ export namespace cli::run_detail {
         if ((command == "connections" && (args.size() == 2 || args.size() == 3)) ||
             (command == "close" && args.size() >= 3 && args.size() <= 5)) {
             auto index = control_number(args[1]);
-            if (!index || *index >= listeners.size()) return std::unexpected("unknown-listener");
+            bool ep_only = listeners.empty() && endpoint_server && index && *index == 0;
+            if (!index || (*index >= listeners.size() && !ep_only)) return std::unexpected("unknown-listener");
             auto cursor = args.size() >= 3 ? control_number(args[2]) : std::optional<std::uint64_t>{0};
             if (!cursor) return std::unexpected("invalid-id");
-            auto& server = *listeners[*index].server;
+            auto& server = ep_only ? *endpoint_server : *listeners[*index].server;
             if (command == "close") {
                 bool unavailable = false;
                 auto try_close_one = [&](auto& srv) -> std::optional<std::string> {
-                    switch (srv.request_traffic_close(*cursor)) {
-                    case relay::TrafficCloseRequest::queued:
-                        operations.record(ControlOperations::EventKind::close_queued);
-                        return std::string("queued\n");
-                    case relay::TrafficCloseRequest::missing: return std::nullopt;
-                    case relay::TrafficCloseRequest::unavailable: unavailable = true; return std::nullopt;
-                    }
+                    auto rc = srv.request_traffic_close(*cursor);
+                    if (rc == relay::TrafficCloseRequest::queued) { operations.record(ControlOperations::EventKind::close_queued); return std::string("queued\n"); }
+                    if (rc == relay::TrafficCloseRequest::unavailable) unavailable = true;
                     return std::nullopt;
                 };
                 if (auto r = try_close_one(server)) return *r;
-                for (auto const& gen : retired_tcp)
-                    if (gen) for (auto& l : gen->listeners) if (auto r = try_close_one(*l.server)) return *r;
+                for (auto const& gen : retired_tcp) if (gen) for (auto& l : gen->listeners) if (auto r = try_close_one(*l.server)) return *r;
+                if (*index == 0 && endpoint_server && !ep_only) if (auto r = try_close_one(*endpoint_server)) return *r;
                 return std::unexpected(unavailable ? "close-unavailable" : "unknown-connection");
             }
             auto snapshot = server.traffic_snapshot();
             auto& rows = snapshot.active;
+            if (*index == 0 && endpoint_server && !ep_only) {
+                auto es = endpoint_server->traffic_snapshot();
+                rows.insert(rows.end(), std::make_move_iterator(es.active.begin()), std::make_move_iterator(es.active.end()));
+            }
             for (auto const& gen : retired_tcp) {
-                if (!gen) continue;
+                if (!gen || listeners.empty()) continue;
                 for (std::size_t r = 0; r < gen->listeners.size(); ++r) {
                     if (std::min(r, listeners.size() - 1) != *index) continue;
                     auto rs = gen->listeners[r].server->traffic_snapshot();
@@ -409,10 +414,11 @@ export namespace cli::run_detail {
             std::string result;
             for (std::size_t count = 0; next != rows.end() && count < 96; ++count, ++next) {
                 auto const& row = *next;
-                auto line = std::format("id={} protocol={} path={} source-port={} destination-port={} can-close={} upload={} download={}",
+                auto line = std::format("id={} protocol={} path={} source-port={} destination-port={} can-close={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}",
                     row.id, relay::traffic_protocol_name(row.protocol), control_path(row.path),
                     row.source ? row.source->port : 0, row.destination_port, row.can_close ? 1 : 0,
-                    row.bytes.upload(), row.bytes.download());
+                    row.bytes.upload(), row.bytes.download(),
+                    row.bytes.direct_upload, row.bytes.direct_download, row.bytes.proxy_upload, row.bytes.proxy_download);
                 if (!row.process_path.empty()) line += std::format(" process-path={:?}", row.process_path);
                 if (row.source_uid) line += std::format(" source-uid={}", *row.source_uid);
                 if (row.transparent_datagram) {
@@ -423,16 +429,12 @@ export namespace cli::run_detail {
                 }
                 if (row.route_generation) line += std::format(" route-generation={}", row.route_generation);
                 if (row.route) {
-                    auto const& route = *row.route;
-                    auto mode = route.mode == relay::TrafficRouteMode::ordered ? "ordered" : "indexed";
-                    line += std::format(" route-mode={} route-target={}", mode, control_endpoint(route.target));
-                    if (route.rule) line += std::format(" route-rule={}", *route.rule + 1);
-                    else line += " route-rule=default";
-                    if (route.predicate) line += std::format(" route-predicate={}", *route.predicate + 1);
-                    if (route.outbound < outbound_names.size()) {
-                        line += std::format(" outbound={}", control_name(outbound_names[route.outbound]));
-                    }
-                    line += std::format(" outbound-index={}", route.outbound);
+                    auto const& r = *row.route;
+                    line += std::format(" route-mode={} route-target={}", r.mode == relay::TrafficRouteMode::ordered ? "ordered" : "indexed", control_endpoint(r.target));
+                    line += r.rule ? std::format(" route-rule={}", *r.rule + 1) : std::string(" route-rule=default");
+                    if (r.predicate) line += std::format(" route-predicate={}", *r.predicate + 1);
+                    if (r.outbound < outbound_names.size()) line += std::format(" outbound={}", control_name(outbound_names[r.outbound]));
+                    line += std::format(" outbound-index={}", r.outbound);
                 }
                 if (result.size() + line.size() >= 60 * 1024) break;
                 result += line;

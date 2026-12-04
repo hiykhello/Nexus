@@ -99,9 +99,12 @@ namespace {
         auto& pool = **pool_exp;
         check(pool.restore(base + 2, 5, "restored.test"), "restore mapping");
         check(!pool.restore(base + 2, 5, "dup.test"), "reject duplicate restore slot");
+        check(!pool.restore(base + 3, 5, "RESTORED.TEST"), "reject duplicate (view, domain) restore");
         auto t = Clock::now();
+        auto new_after_restore = pool.publish("after-restore.test", 5, t);
         auto hit = pool.publish("RESTORED.TEST.", 5, t);
         check(hit && hit->address == base + 2 && hit->generation == 1, "restored mapping indexed for O(1) hit");
+        check(new_after_restore && new_after_restore->generation != hit->generation, "post-restore publish generation avoids collision");
         t += 2s;
         for (int i = 0; i < 4; ++i) {
             auto lease = pool.publish("fresh" + std::to_string(i) + ".test", 5, t);
@@ -208,6 +211,12 @@ namespace {
         check(pool.flush_unpinned() == 502, "flush_unpinned reclaims all 502 remaining entries");
         auto first_again = pool.publish("after-full-flush.example.test", 1, t);
         check(first_again && first_again->address == base, "after full flush, sparse pool restarts cleanly at first_address");
+        check(pool.flush_unpinned() == 1, "clear before 10k sparse test");
+        for (int i = 0; i < 10000; ++i) {
+            auto l = pool.publish("scale-" + std::to_string(i) + ".example.test", 1, t);
+            check(l.has_value(), "10k sparse insert");
+        }
+        check(pool.lookup(base + 9999, t).has_value(), "10k sparse reverse lookup");
     }
 }
 

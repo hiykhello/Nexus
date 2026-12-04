@@ -204,7 +204,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
                 dns_generation=std::make_shared<relay::SharedDnsGeneration>(
-                    listeners.size()+has_udp,readers,optimistic_seconds,config->dns ? config->dns->cache_capacity.value_or(0) : 0);
+                    listeners.size()+has_udp,readers,optimistic_seconds,config->dns ? config->dns->cache_capacity.value_or(0) : 0,config->dns ? config->dns->cache_max_bytes : std::nullopt);
                 for (std::size_t i=0;i<listeners.size();++i) {
                     auto bound=listeners[i].server->bind_shared_dns(*dns_generation,i,i*workers);
                     if (!bound) { return log_failure(logs,logging::Domain::core,"DNS shared setup",bound.error().message()); }
@@ -413,7 +413,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         return control_request(listeners,reload_config,workers,route_outbound_names,command,select,generation,snapshot.get(),
             group_health ? &*group_health : nullptr,role,control_operations,control,reverse_cache.get(),&route_mode,&outbound_prober,
             bool(route_snapshots || listener_reload.tcp_admission),listener_reload.retired_tcp,host.reclaimed_traffic(),
-            http_mode ? std::optional<functional::function_ref<ReloadOutcome()>>{preflight} : std::nullopt, http_mode, cur_health ? &*cur_health : nullptr);
+            http_mode ? std::optional<functional::function_ref<ReloadOutcome()>>{preflight} : std::nullopt, http_mode, cur_health ? &*cur_health : nullptr, host.endpoint_server.get());
     };
     WinStopEventGuard win_stop; std::vector<relay::GroupDialFailure> dial_failures;
     while (!stopped.load(std::memory_order_relaxed) && !win_stop.signaled() && host.healthy()) {
@@ -433,7 +433,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 },
                 [&](std::span<std::string_view const> args) { return manage(cli::ControlRole::administrator, args, true); });
         }
-        if (traffic_requested.exchange(false,std::memory_order_relaxed)) emit_traffic_snapshot(listeners);
+        if (traffic_requested.exchange(false,std::memory_order_relaxed)) emit_traffic_snapshot(listeners, host.endpoint_server.get());
         provider_sync_trigger = proxy_providers.consume_updated();
         bool sig_reload = reload_requested.exchange(false,std::memory_order_relaxed) || control_operations.pending();
         if(sig_reload || remote_rulesets.consume_updated() || local_rulesets.consume_updated() || provider_sync_trigger) {

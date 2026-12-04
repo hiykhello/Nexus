@@ -151,7 +151,7 @@ def check(binary, compiler, root, dns):
             assert origin.seen[-1] == ("/rules", origin.tag, 304), origin.seen
             assert output.read_bytes() == data
         print("PASS #4136 same URL and ETag: KDL, BEVE and SRS each start with unconditional 200, then 304")
-        assert (child / "index.state").read_bytes().startswith(b"NXRS01")
+        assert (child / "index.state").read_bytes().startswith(b"NXRS02")
         assert len(list(child.glob("*.blob"))) == 3
 
         origin.body = RULES

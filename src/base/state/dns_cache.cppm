@@ -7,7 +7,7 @@ export namespace state {
         std::uint64_t epoch;
         std::optional<Bytes> payload;
     };
-    inline constexpr Magic dns_cache_magic{'N','X','D','N','0','3'};
+    inline constexpr Magic dns_cache_magic{'N','X','D','N','0','4'};
     inline constexpr std::size_t dns_shard_payload=1024ull*1024u*1024u;
     inline constexpr std::size_t dns_shard_prefix_bytes=12;
     inline constexpr std::size_t dns_shard_min_row_bytes=33;

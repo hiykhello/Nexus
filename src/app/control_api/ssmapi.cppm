@@ -1,5 +1,6 @@
 export module control_api.ssmapi;
 import containers.flat_hash_map;
+import crypto;
 import std;
 
 export namespace control_api::ssmapi {
@@ -16,6 +17,60 @@ export namespace control_api::ssmapi {
         std::uint64_t byte_quota = 0; // 0 = unlimited
         std::uint32_t tcp_sessions = 0;
         std::uint32_t udp_sessions = 0;
+
+        static auto cleanse_secret(std::string& secret) noexcept -> void {
+            if (!secret.empty()) {
+                crypto::cleanse(std::span<std::uint8_t>{
+                    reinterpret_cast<std::uint8_t*>(secret.data()), secret.size()});
+            }
+        }
+
+        UserRecord() = default;
+        UserRecord(UserRecord const&) = default;
+
+        UserRecord(UserRecord&& other) noexcept
+            : username(std::move(other.username)),
+              u_psk(std::move(other.u_psk)),
+              enabled(other.enabled),
+              uplink_bytes(other.uplink_bytes),
+              downlink_bytes(other.downlink_bytes),
+              uplink_packets(other.uplink_packets),
+              downlink_packets(other.downlink_packets),
+              byte_quota(other.byte_quota),
+              tcp_sessions(other.tcp_sessions),
+              udp_sessions(other.udp_sessions) {
+            cleanse_secret(other.u_psk);
+            other.u_psk.clear();
+        }
+
+        auto operator=(UserRecord const& other) -> UserRecord& {
+            if (this == &other) return *this;
+            UserRecord copy(other);
+            *this = std::move(copy);
+            return *this;
+        }
+
+        auto operator=(UserRecord&& other) noexcept -> UserRecord& {
+            if (this == &other) return *this;
+            cleanse_secret(u_psk);
+            username = std::move(other.username);
+            u_psk = std::move(other.u_psk);
+            enabled = other.enabled;
+            uplink_bytes = other.uplink_bytes;
+            downlink_bytes = other.downlink_bytes;
+            uplink_packets = other.uplink_packets;
+            downlink_packets = other.downlink_packets;
+            byte_quota = other.byte_quota;
+            tcp_sessions = other.tcp_sessions;
+            udp_sessions = other.udp_sessions;
+            cleanse_secret(other.u_psk);
+            other.u_psk.clear();
+            return *this;
+        }
+
+        ~UserRecord() {
+            cleanse_secret(u_psk);
+        }
     };
 
     struct HttpResponse {

@@ -348,6 +348,12 @@ export namespace cli::run_detail {
             bool want_reverse = requested.dns && requested.dns->reverse_mapping;
             if (had_reverse != want_reverse)
                 return std::unexpected("changing DNS reverse-mapping requires restart");
+            if ((running.dns ? running.dns->cache_capacity : std::nullopt) !=
+                (requested.dns ? requested.dns->cache_capacity : std::nullopt))
+                return std::unexpected("changing DNS cache-capacity requires restart");
+            if ((running.dns ? running.dns->cache_max_bytes : std::nullopt) !=
+                (requested.dns ? requested.dns->cache_max_bytes : std::nullopt))
+                return std::unexpected("changing DNS cache-max-bytes requires restart");
             if (!masque_endpoints_reload_compatible(running, requested))
                 return std::unexpected("MASQUE endpoint change requires restart");
             if (!tun_reload_detail::outbound_bootstraps_match(running, requested))
@@ -468,7 +474,7 @@ export namespace cli::run_detail {
             if (a.reverse_mapping != b.reverse_mapping || a.optimistic_cache_seconds != b.optimistic_cache_seconds ||
                 a.unified_cache_root != b.unified_cache_root || a.unified_cache_bytes != b.unified_cache_bytes ||
                 a.cache_flush_interval_ms != b.cache_flush_interval_ms ||
-                a.cache_capacity != b.cache_capacity) return false;
+                a.cache_capacity != b.cache_capacity || a.cache_max_bytes != b.cache_max_bytes) return false;
             if (dns_messages_has_listeners && a.servers != b.servers) return false;
         }
         if (!tun_reload_detail::outbound_bootstraps_match(running, requested)) return false;

@@ -32,7 +32,7 @@ namespace config {
         if (!name || !valid_name(*name) || !type || *type != "snell" || node.properties.size() != 1)
             return error("invalid Snell inbound");
         SnellInbound cfg;
-        bool listen = false, version_seen = false, window = false, obfs_seen = false, mode_seen = false, users_seen = false;
+        bool listen = false, version_seen = false, window = false, replay_cap_seen = false, obfs_seen = false, mode_seen = false, users_seen = false;
         InboundConfig result{*name, 0, Inbound::snell};
         for (auto const& c : node.children) {
             if (c.name == "listen") {
@@ -89,6 +89,11 @@ namespace config {
                 auto v = integer(c);
                 if (window || !v || !*v || *v > 86400) return error("invalid Snell replay window");
                 cfg.replay_window_seconds = static_cast<std::uint32_t>(*v); window = true;
+            } else if (c.name == "replay-cache-capacity") {
+                auto v = integer(c);
+                if (replay_cap_seen || !v || (*v > 0 && *v < 16) || *v > 2147483647)
+                    return error("Snell replay-cache-capacity must be 0 (unlimited) or 16..2147483647");
+                cfg.replay_cache_capacity = static_cast<std::size_t>(*v); replay_cap_seen = true;
             } else if (c.name == "obfs-mode" || c.name == "obfs") {
                 auto v = scalar(c);
                 auto m = v ? parse_snell_obfs_mode(*v) : std::nullopt;

@@ -21,6 +21,7 @@ namespace control_api {
         constexpr std::size_t kMaxPeers = 128;
         constexpr std::size_t kMaxRequestBytes = 64 * 1024;
         constexpr std::size_t kMaxWriteBytes = std::max<std::size_t>(kMaxDashboardFileBytes + 8192, 32u * 1024u * 1024u);
+        constexpr std::size_t kMaxTotalOutBytes = 256ull * 1024u * 1024u;
         constexpr auto kPeerTimeout = std::chrono::seconds(2);
     }
 
@@ -39,6 +40,7 @@ namespace control_api {
         std::vector<Peer> peers;
         std::vector<WsPeer> ws_peers;
         std::uint64_t authorized = 0, unauthorized = 0, expired = 0;
+        std::size_t max_page = 4096, max_total_out = kMaxTotalOutBytes, max_peer_out = 16ull * 1024u * 1024u;
 
         ~Impl() {
             if (!token.empty()) crypto::cleanse(token);
@@ -139,9 +141,19 @@ namespace control_api {
                     render_rules_json(fetch(SnapshotFields::rules))));
             if (method == "GET" && path == "/v1/dns/query")
                 return with_cors(handle_direct_dns_query(query, command));
-            if (method == "GET" && path == "/v1/connections")
-                return with_cors(build_http_response(200, "OK", "application/json",
-                    render_connections_json(fetch(SnapshotFields::connections))));
+            if (method == "GET" && path == "/v1/connections") {
+                auto parse_u = [](std::optional<std::string_view> s, auto& out, bool nz = false) -> bool {
+                    if (!s) return true;
+                    auto [e, ec] = std::from_chars(s->data(), s->data() + s->size(), out);
+                    return !s->empty() && ec == std::errc{} && e == s->data() + s->size() && (!nz || out > 0);
+                };
+                std::optional<std::uint64_t> cursor;
+                std::optional<std::size_t> limit;
+                std::uint64_t cv = 0; std::size_t lv = 0;
+                if (auto s = parse_query_param(query, "cursor")) { if (!parse_u(s, cv)) return with_cors(json_error(400, "Bad Request", "invalid-query", "malformed cursor")); cursor = cv; }
+                if (auto s = parse_query_param(query, "limit")) { if (!parse_u(s, lv, true)) return with_cors(json_error(400, "Bad Request", "invalid-query", "malformed limit")); limit = lv; }
+                return with_cors(build_http_response(200, "OK", "application/json", render_connections_json(fetch(SnapshotFields::connections), cursor, limit, max_page)));
+            }
             if (method == "GET" && path.starts_with("/v1/connections/")) {
                 auto id_str = path.substr(16);
                 std::uint64_t cid = 0;
@@ -301,6 +313,7 @@ namespace control_api {
         }
         auto impl = std::make_unique<Impl>();
         impl->metrics_enabled = cfg.metrics;
+        impl->max_page = cfg.max_connections_per_page; impl->max_total_out = cfg.max_total_out_bytes; impl->max_peer_out = cfg.max_peer_out_bytes;
         impl->cors_allow_origins = cfg.cors_allow_origins;
         if (!cfg.dashboard_root.empty()) {
             if (cfg.dashboard_root == "embedded") {
@@ -402,7 +415,7 @@ namespace control_api {
                                 }
                                 if (req.valid && req.path == "/v1/ws") {
                                     done = try_upgrade_ws_peer(*it, req, hdr_end, *content_len, impl.ws_peers,
-                                        impl.token, impl.cors_allow_origins, now, impl.authorized, impl.unauthorized);
+                                        impl.token, impl.cors_allow_origins, now, impl.authorized, impl.unauthorized, impl.max_peer_out, impl.max_page);
                                 } else {
                                 auto skind = req.valid ? detect_stream_kind(req.method, req.path, req.query) : StreamKind::none;
                                 if (skind != StreamKind::none) {
@@ -412,7 +425,7 @@ namespace control_api {
                                     } else if (skind == StreamKind::logs && !build_log_command_args(req.query)) {
                                         it->out = inject_cors_headers(json_error(400, "Bad Request", "invalid-query", "malformed query parameter"), it->cors_origin);
                                         it->writing = true;
-                                    } else setup_sse_peer(*it, skind, req.query, now, fetch);
+                                    } else setup_sse_peer(*it, skind, req.query, now, fetch, impl.max_peer_out, impl.max_page);
                                 } else if (req.valid && is_outbound_probe_route(req.method, req.path)) {
                                     if (!impl.check_auth(req.headers, req.query)) {
                                         it->out = inject_cors_headers(json_error(401, "Unauthorized", "unauthorized", "missing or invalid bearer token"), it->cors_origin);
@@ -425,7 +438,7 @@ namespace control_api {
                                     } else start_deferred_dns_query(*it, req.query, now, command);
                                 } else {
                                     it->out = impl.handle_request(raw_req, snapshot, command);
-                                    if (it->out.size() > kMaxWriteBytes)
+                                    if (auto cap = impl.max_peer_out == 0 ? std::numeric_limits<std::size_t>::max() : std::max(kMaxWriteBytes, impl.max_peer_out); it->out.size() > cap)
                                         it->out = json_error(500, "Internal Server Error", "reply-too-large", "reply cap");
                                     it->writing = true;
                                 }
@@ -442,12 +455,24 @@ namespace control_api {
             if (!done && it->has_pending_dns_query() && now >= it->next_stream_poll)
                 poll_deferred_dns_query(*it, now, command);
             if (!done && it->is_streaming() && it->out_offset >= it->out.size() && now >= it->next_stream_poll)
-                tick_sse_peer(*it, now, fetch, command);
+                tick_sse_peer(*it, now, fetch, command, impl.max_peer_out, impl.max_page);
             if (!done && it->writing)
                 done = flush_peer_writes(*it, now);
             if (done) it = impl.peers.erase(it); else ++it;
         }
         poll_ws_peers(impl.ws_peers, impl.token, now, fetch, command, impl.authorized, impl.unauthorized, impl.expired);
+        auto queued = [](auto const& x) noexcept { return x.out.size() > x.out_offset ? x.out.size() - x.out_offset : 0; };
+        if (impl.max_total_out > 0) for (;;) {
+            std::size_t sum = 0;
+            for (auto const& p : impl.peers) sum += queued(p);
+            for (auto const& w : impl.ws_peers) sum += queued(w);
+            if (sum <= impl.max_total_out) break;
+            auto mp = std::ranges::max_element(impl.peers, {}, queued);
+            auto mw = std::ranges::max_element(impl.ws_peers, {}, queued);
+            std::size_t pb = mp != impl.peers.end() ? queued(*mp) : 0, wb = mw != impl.ws_peers.end() ? queued(*mw) : 0;
+            if (!pb && !wb) break;
+            if (pb >= wb) impl.peers.erase(mp); else impl.ws_peers.erase(mw);
+        }
     }
 
     auto HttpControlServer::listen_native_fd(this HttpControlServer const& self) noexcept -> int {

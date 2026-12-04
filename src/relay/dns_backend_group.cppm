@@ -19,10 +19,11 @@ export namespace relay {
         dns_shared::ViewRegistry registry_;
         dns_shared::LocalViewRegistry local_registry_;
         std::size_t cache_capacity_=0;
+        std::optional<std::size_t> cache_max_bytes_{};
     public:
         SharedDnsGeneration(std::size_t groups,std::size_t readers,std::uint32_t optimistic_seconds=0,
-                            std::size_t cache_capacity=0)
-            : coordinator_(256,4096),registry_(64,1024*1024,4096),cache_capacity_(cache_capacity) {
+                            std::size_t cache_capacity=0,std::optional<std::size_t> cache_max_bytes=std::nullopt)
+            : coordinator_(256,4096),registry_(64,1024*1024,4096),cache_capacity_(cache_capacity),cache_max_bytes_(cache_max_bytes) {
             std::vector<std::size_t> capacities(groups,1);
             auto memberships=cache_capacity ? std::clamp<std::size_t>(cache_capacity,groups,dns_shared::GroupSnapshot::entries_max)
                 : std::min<std::size_t>(std::max<std::size_t>(groups*1024,16384),dns_shared::GroupSnapshot::entries_max);
@@ -37,7 +38,12 @@ export namespace relay {
         [[nodiscard]] auto coordinator() noexcept -> dns_shared::Coordinator& { return coordinator_; }
 #ifdef NEXUS_DNS_RESPONSE
         [[nodiscard]] auto ensure_response_cache() noexcept -> dns::ResponseCache* {
-            try { if (!response_cache_) response_cache_=std::make_unique<dns::ResponseCache>(cache_capacity_ ? cache_capacity_ : 16384); }
+            auto cap = cache_capacity_ ? cache_capacity_ : 16384;
+            auto bytes = cache_max_bytes_
+                ? (*cache_max_bytes_ == 0 ? std::numeric_limits<std::size_t>::max() : *cache_max_bytes_)
+                : (cap > std::numeric_limits<std::size_t>::max() / 512u ? std::numeric_limits<std::size_t>::max()
+                    : std::max<std::size_t>(cap * 512u, dns::ResponseCache::default_byte_capacity));
+            try { if (!response_cache_) response_cache_=std::make_unique<dns::ResponseCache>(cap, bytes); }
             catch (std::bad_alloc const&) { return nullptr; }
             return response_cache_.get();
         }

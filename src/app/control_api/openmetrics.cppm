@@ -31,47 +31,24 @@ export namespace metrics {
         out += "# TYPE nexus_control_generation gauge\n";
         out += std::format("nexus_control_generation {}\n", snap.control_generation);
 
-        out += "# HELP nexus_active_sessions Currently active proxy sessions per listener.\n";
-        out += "# TYPE nexus_active_sessions gauge\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_active_sessions{{listener=\"{}\"}} {}\n", l.index, l.active_sessions);
-        }
-
-        out += "# HELP nexus_traffic_upload_bytes Cumulative uploaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_upload_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_upload_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.upload_bytes);
-        }
-
-        out += "# HELP nexus_traffic_download_bytes Cumulative downloaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_download_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.download_bytes);
-        }
-
-        out += "# HELP nexus_traffic_direct_upload_bytes Cumulative direct-routed uploaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_direct_upload_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_direct_upload_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.direct_upload_bytes);
-        }
-
-        out += "# HELP nexus_traffic_direct_download_bytes Cumulative direct-routed downloaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_direct_download_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_direct_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.direct_download_bytes);
-        }
-
-        out += "# HELP nexus_traffic_proxy_upload_bytes Cumulative proxy-routed uploaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_proxy_upload_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_proxy_upload_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.proxy_upload_bytes);
-        }
-
-        out += "# HELP nexus_traffic_proxy_download_bytes Cumulative proxy-routed downloaded payload bytes per listener.\n";
-        out += "# TYPE nexus_traffic_proxy_download_bytes counter\n";
-        for (auto const& l : snap.listeners) {
-            out += std::format("nexus_traffic_proxy_download_bytes_total{{listener=\"{}\"}} {}\n", l.index, l.proxy_download_bytes);
-        }
+        auto emit_listener = [&](auto fn) {
+            for (auto const& l : snap.listeners) out += fn(std::to_string(l.index), l);
+            if (snap.endpoint_traffic) out += fn("endpoint", *snap.endpoint_traffic);
+        };
+        out += "# HELP nexus_active_sessions Currently active proxy sessions per listener.\n# TYPE nexus_active_sessions gauge\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_active_sessions{{listener=\"{}\"}} {}\n", lbl, l.active_sessions); });
+        out += "# HELP nexus_traffic_upload_bytes Cumulative uploaded payload bytes per listener.\n# TYPE nexus_traffic_upload_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_upload_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.upload_bytes); });
+        out += "# HELP nexus_traffic_download_bytes Cumulative downloaded payload bytes per listener.\n# TYPE nexus_traffic_download_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_download_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.download_bytes); });
+        out += "# HELP nexus_traffic_direct_upload_bytes Cumulative direct-routed uploaded payload bytes per listener.\n# TYPE nexus_traffic_direct_upload_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_direct_upload_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.direct_upload_bytes); });
+        out += "# HELP nexus_traffic_direct_download_bytes Cumulative direct-routed downloaded payload bytes per listener.\n# TYPE nexus_traffic_direct_download_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_direct_download_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.direct_download_bytes); });
+        out += "# HELP nexus_traffic_proxy_upload_bytes Cumulative proxy-routed uploaded payload bytes per listener.\n# TYPE nexus_traffic_proxy_upload_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_proxy_upload_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.proxy_upload_bytes); });
+        out += "# HELP nexus_traffic_proxy_download_bytes Cumulative proxy-routed downloaded payload bytes per listener.\n# TYPE nexus_traffic_proxy_download_bytes counter\n";
+        emit_listener([](std::string_view lbl, auto const& l) { return std::format("nexus_traffic_proxy_download_bytes_total{{listener=\"{}\"}} {}\n", lbl, l.proxy_download_bytes); });
 
         out += "# HELP nexus_outbound_group_members_up Number of healthy members in each outbound group.\n";
         out += "# TYPE nexus_outbound_group_members_up gauge\n";

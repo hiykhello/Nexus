@@ -8,7 +8,7 @@ import state.serde;
 namespace state {
     namespace {
         const SnapshotSpec index_file{"index.state", ".index.next",
-            {.magic={'N','X','R','S','0','1'}, .tier=Tier::cache, .max_payload=64ull * 1024u * 1024u}};
+            {.magic={'N','X','R','S','0','2'}, .tier=Tier::cache, .max_payload=64ull * 1024u * 1024u}};
 
         auto safe_text(std::string_view value) noexcept -> bool {
             return std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
@@ -76,7 +76,7 @@ namespace state {
     auto decode_rulesets(std::span<std::byte const> bytes) -> std::expected<std::vector<RulesetRow>, StateError> {
         Reader source{bytes};
         auto size = source.number(4);
-        if (size > max_rule_entries) return std::unexpected(StateError{Stage::format});
+        if (source.invalid || size > max_rule_entries || size > source.rest.size() / 142) return std::unexpected(StateError{Stage::format});
         std::vector<RulesetRow> rows;
         rows.reserve(size);
         struct RowKeyHash {

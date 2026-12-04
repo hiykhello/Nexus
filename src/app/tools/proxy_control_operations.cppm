@@ -158,7 +158,9 @@ export namespace cli::run_detail {
                 if (!has_routed_tun && (running.dns->servers != candidate.dns->servers ||
                     running.dns->final != candidate.dns->final || running.dns->strategy != candidate.dns->strategy ||
                     running.dns->disable_cache != candidate.dns->disable_cache ||
-                    running.dns->edns != candidate.dns->edns))
+                    running.dns->edns != candidate.dns->edns ||
+                    running.dns->cache_capacity != candidate.dns->cache_capacity ||
+                    running.dns->cache_max_bytes != candidate.dns->cache_max_bytes))
                     add("dns-root");
             }
             if (secrets_changed) add("outbound-credentials");

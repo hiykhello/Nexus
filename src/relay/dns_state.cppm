@@ -49,9 +49,13 @@ export namespace relay {
         }
         inline auto wire_cache() -> dns::MessageCache* {
             if (!message_cache) {
+                auto cap = routing.cache_capacity.value_or(dns::MessageCache::default_capacity);
+                auto bytes = routing.cache_max_bytes
+                    ? (*routing.cache_max_bytes == 0 ? std::numeric_limits<std::size_t>::max() : *routing.cache_max_bytes)
+                    : (cap > std::numeric_limits<std::size_t>::max() / 512u ? std::numeric_limits<std::size_t>::max()
+                        : std::max<std::size_t>(cap * 512u, dns::MessageCache::default_byte_capacity));
                 message_cache=std::make_shared<dns::MessageCache>(
-                    std::chrono::seconds(routing.optimistic_cache_seconds),
-                    routing.cache_capacity.value_or(dns::MessageCache::default_capacity));
+                    std::chrono::seconds(routing.optimistic_cache_seconds), cap, bytes);
                 if (wire_clear_epoch) seen_wire_epoch=wire_clear_epoch->load(std::memory_order_acquire);
             } else {
                 sync_wire_clear();

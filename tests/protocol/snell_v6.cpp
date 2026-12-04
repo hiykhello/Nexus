@@ -465,6 +465,19 @@ namespace {
             }
             if (dyn_cache.publish(make_salt(42), t0 + 1s, 10s) != snell::ReplayCache<0>::Result::replay) co_return;
             if (dyn_cache.publish(make_salt(42), t0 + 11s, 10s) != snell::ReplayCache<0>::Result::accepted) co_return;
+            snell::ReplayCache<0> cap_cache{16};
+            for (std::uint32_t i = 0; i < 16; ++i)
+                if (cap_cache.publish(make_salt(i), t0, 10s) != snell::ReplayCache<0>::Result::accepted) co_return;
+            if (cap_cache.publish(make_salt(16), t0, 10s) != snell::ReplayCache<0>::Result::full) co_return;
+            snell::ReplayCache<0> unlim_cache{0};
+            if (unlim_cache.capacity_limit() <= snell::ReplayCache<0>::kDefaultDynamicCap) co_return;
+            std::vector<snell::SnellUser> many;
+            many.reserve(2000);
+            for (int i = 0; i < 2000; ++i)
+                many.push_back({std::format("u{:04d}", i), to_bytes(std::format("k{:04d}-0123456789abcdef", i))});
+            auto tbl = snell::UserTable::create(many);
+            auto hit = tbl ? tbl->authenticate(many[1500].userkey) : std::nullopt;
+            if (!tbl || !hit || hit->name != "u1500" || tbl->authenticate(to_bytes("wrong"))) co_return;
         }
         ok = true;
     }

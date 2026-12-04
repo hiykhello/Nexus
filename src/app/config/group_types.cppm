@@ -38,6 +38,9 @@ export namespace config {
         bool ipv6 = false;
         std::string dashboard_root;
         std::vector<std::string> cors_allow_origins;
+        std::size_t max_connections_per_page = 4096;
+        std::size_t max_total_out_bytes = 256ull * 1024u * 1024u;
+        std::size_t max_peer_out_bytes = 16ull * 1024u * 1024u;
         auto operator==(ControlHttpConfig const&) const -> bool = default;
     };
 }

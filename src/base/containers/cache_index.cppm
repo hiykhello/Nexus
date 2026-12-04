@@ -104,7 +104,6 @@ export namespace containers {
                     if (next_alloc_ / kAccessChunk >= accessed_.size()) {
                         auto blk = std::make_unique<std::array<std::atomic<std::uint8_t>, kAccessChunk>>();
                         for (auto& a : *blk) a.store(0, std::memory_order_relaxed);
-                        accessed_.reserve(accessed_.size() + 1);
                         accessed_.push_back(std::move(blk));
                     }
                     slots_.emplace_back();
@@ -136,12 +135,21 @@ export namespace containers {
                 access_bit(idx).store(0, std::memory_order_relaxed);
                 victim = idx;
             }
-            if (slots_[victim].value) index_.erase(static_cast<std::uint64_t>(slots_[victim].hash), victim);
-            else ++size_;
-            slots_[victim].hash = hash;
-            slots_[victim].value.emplace(std::move(entry));
-            access_bit(victim).store(0, std::memory_order_relaxed);
-            index_.insert(static_cast<std::uint64_t>(hash), victim, slot_hash());
+            bool had_val = slots_[victim].value.has_value();
+            if (had_val) index_.erase(static_cast<std::uint64_t>(slots_[victim].hash), victim);
+            try {
+                slots_[victim].hash = hash;
+                slots_[victim].value.emplace(std::move(entry));
+                access_bit(victim).store(0, std::memory_order_relaxed);
+                index_.insert(static_cast<std::uint64_t>(hash), victim, slot_hash());
+                if (!had_val) ++size_;
+            } catch (...) {
+                slots_[victim].value.reset();
+                slots_[victim].next_free = free_head_;
+                free_head_ = victim;
+                if (had_val) --size_;
+                throw;
+            }
             return victim;
         }
 

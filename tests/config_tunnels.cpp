@@ -322,5 +322,25 @@ routing { final "edge"; }
             std::cerr << "invalid tunnel config accepted: " << description << '\n'; return 1;
         }
     }
+    auto const base_tail = "outbounds { direct \"direct\"; }\nrouting { final \"direct\"; }\n";
+    auto const dns_ok0 = config::parse_kdl(std::string("schema-version 1\nrole \"client\"\ncontrol http-listen=\"127.0.0.1:9090\" max-connections-per-page=0 max-total-out-bytes=0 max-peer-out-bytes=0\ndns { cache-max-bytes 0; servers { server \"s\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"s\"; }\ninbounds { snell \"sn\" { listen host=\"127.0.0.1\" port=8388; psk-file \"/tmp/sn.psk\"; replay-cache-capacity 0; } }\n") + base_tail);
+    auto const dns_okn = config::parse_kdl(std::string("schema-version 1\nrole \"client\"\ncontrol http-listen=\"127.0.0.1:9090\" max-connections-per-page=100 max-total-out-bytes=131072 max-peer-out-bytes=65536\ndns { cache-max-bytes 8388608; servers { server \"s\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"s\"; }\ninbounds { snell \"sn\" { listen host=\"127.0.0.1\" port=8388; psk-file \"/tmp/sn.psk\"; replay-cache-capacity 100000; } }\n") + base_tail);
+    if (!dns_ok0 || !dns_ok0->dns || dns_ok0->dns->cache_max_bytes != std::size_t{0} ||
+        !dns_ok0->control_http || dns_ok0->control_http->max_connections_per_page != 0 ||
+        dns_ok0->control_http->max_total_out_bytes != 0 || dns_ok0->control_http->max_peer_out_bytes != 0 ||
+        dns_ok0->inbounds[0].snell->replay_cache_capacity != std::size_t{0}) {
+        std::cerr << "unlimited config options rejected\n"; return 1;
+    }
+    if (!dns_okn || dns_okn->dns->cache_max_bytes != 8388608u ||
+        dns_okn->control_http->max_connections_per_page != 100u ||
+        dns_okn->control_http->max_total_out_bytes != 131072u ||
+        dns_okn->control_http->max_peer_out_bytes != 65536u ||
+        dns_okn->inbounds[0].snell->replay_cache_capacity != 100000u) {
+        std::cerr << "bounded config options mismatch\n"; return 1;
+    }
+    if (config::parse_kdl(std::string("schema-version 1\nrole \"client\"\ninbounds { snell \"sn\" { listen host=\"127.0.0.1\" port=8388; psk-file \"/tmp/sn.psk\"; replay-cache-capacity 8; } }\n") + base_tail) ||
+        config::parse_kdl(std::string("schema-version 1\nrole \"client\"\ncontrol http-listen=\"127.0.0.1:9090\" max-peer-out-bytes=1024\ninbounds { socks5 \"s\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\n") + base_tail)) {
+        std::cerr << "out-of-range replay-cache-capacity or max-peer-out-bytes accepted\n"; return 1;
+    }
     std::cout << "Tunnel protocol KDL configuration validation passed\n";
 }

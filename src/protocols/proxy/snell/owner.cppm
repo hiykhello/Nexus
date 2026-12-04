@@ -59,7 +59,7 @@ export namespace snell {
         Credential credential_;std::shared_ptr<ReplayCache<Capacity>> replay_;std::shared_ptr<ReplayCache<0>> ping_replay_;std::chrono::steady_clock::duration window_;
     public:
         ServerOwner(Credential credential,std::chrono::steady_clock::duration window,std::shared_ptr<ReplayCache<Capacity>> replay,
-                    std::shared_ptr<ReplayCache<0>> ping_replay=std::make_shared<ReplayCache<0>>())
+                    std::shared_ptr<ReplayCache<0>> ping_replay=std::make_shared<ReplayCache<0>>(65536))
             :credential_(std::move(credential)),replay_(std::move(replay)),ping_replay_(std::move(ping_replay)),window_(window){
             if(!replay_ || !ping_replay_ || window<=std::chrono::steady_clock::duration::zero())throw std::invalid_argument("invalid Snell replay window");
         }

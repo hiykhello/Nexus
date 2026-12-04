@@ -37,11 +37,17 @@ export namespace shadowsocks::detail {
 
     class UdpListenerIngress {
         using Endpoint = corosio::endpoint;
+        static constexpr std::size_t kEmpty = std::numeric_limits<std::size_t>::max();
         struct Key {
             std::vector<std::uint8_t> bytes;
             CipherMethod method = CipherMethod::aes;
+            std::size_t hash = 0;
             std::shared_ptr<UdpServerSessions> sessions;
             ~Key() { crypto::cleanse(bytes); }
+        };
+        struct ReplayBucket {
+            std::size_t index = kEmpty;
+            std::size_t hash = 0;
         };
         struct Binding {
             Endpoint endpoint;
@@ -54,10 +60,91 @@ export namespace shadowsocks::detail {
             void (*cancel)(void*, std::size_t) noexcept;
         };
         std::vector<std::unique_ptr<Key>> keys_;
+        std::vector<ReplayBucket> key_buckets_;
+        std::array<std::uint8_t, 16> replay_hash_key_{};
+        std::size_t sweep_cursor_ = 0;
+        std::size_t max_replay_keys_ = 0;
         std::vector<Binding> bindings_;
         std::uint64_t generation_ = 0;
         capy::async_event generation_event_;
+
+        [[nodiscard]] static auto siphash_key(
+            std::array<std::uint8_t, 16> const& hkey,
+            std::span<std::uint8_t const> key, CipherMethod method) noexcept -> std::size_t {
+            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
+                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
+            };
+            auto k0 = load64(hkey.data()), k1 = load64(hkey.data() + 8);
+            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+            auto round = [&] noexcept {
+                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+            };
+            auto mix = [&](std::uint64_t m) noexcept {
+                v3 ^= m; round(); round(); v0 ^= m;
+            };
+            mix(static_cast<std::uint64_t>(method));
+            std::size_t off = 0;
+            for (; off + 8 <= key.size(); off += 8) mix(load64(key.data() + off));
+            std::uint64_t tail = static_cast<std::uint64_t>(key.size() & 0xffU) << 56;
+            for (std::size_t rem = key.size() - off, i = 0; i < rem; ++i)
+                tail |= static_cast<std::uint64_t>(key[off + i]) << (i * 8);
+            mix(tail);
+            v2 ^= 0xff; round(); round(); round(); round();
+            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+        }
+
+        static auto insert_bucket(std::vector<ReplayBucket>& buckets, std::size_t idx, std::size_t hash) noexcept -> void {
+            auto mask = buckets.size() - 1;
+            auto pos = hash & mask;
+            while (buckets[pos].index != kEmpty) pos = (pos + 1) & mask;
+            buckets[pos] = {idx, hash};
+        }
+
+        auto erase_key_at(std::size_t idx) noexcept -> void {
+            auto mask = key_buckets_.size() - 1;
+            auto pos = keys_[idx]->hash & mask;
+            while (key_buckets_[pos].index != idx) pos = (pos + 1) & mask;
+            std::size_t hole = pos;
+            for (std::size_t cur = (hole + 1) & mask; key_buckets_[cur].index != kEmpty; cur = (cur + 1) & mask) {
+                std::size_t ideal = key_buckets_[cur].hash & mask;
+                if (((cur - ideal) & mask) >= ((cur - hole) & mask)) {
+                    key_buckets_[hole] = key_buckets_[cur];
+                    hole = cur;
+                }
+            }
+            key_buckets_[hole] = {};
+            std::size_t last = keys_.size() - 1;
+            if (idx != last) {
+                auto lpos = keys_[last]->hash & mask;
+                while (key_buckets_[lpos].index != last) lpos = (lpos + 1) & mask;
+                key_buckets_[lpos].index = idx;
+                keys_[idx] = std::move(keys_[last]);
+            }
+            keys_.pop_back();
+        }
+
+        auto sweep_dead(std::size_t budget) noexcept -> void {
+            for (std::size_t i = 0; i < budget && !keys_.empty(); ++i) {
+                sweep_cursor_ %= keys_.size();
+                auto const& item = keys_[sweep_cursor_];
+                if (item->sessions.use_count() == 1 && !item->sessions->has_history()) {
+                    erase_key_at(sweep_cursor_);
+                    if (keys_.empty()) sweep_cursor_ = 0;
+                    else sweep_cursor_ %= keys_.size();
+                } else {
+                    sweep_cursor_ = (sweep_cursor_ + 1) % keys_.size();
+                }
+            }
+        }
     public:
+        explicit UdpListenerIngress(std::size_t max_replay_keys = 0) : max_replay_keys_(max_replay_keys) { crypto::random_bytes(replay_hash_key_); }
+        ~UdpListenerIngress() { crypto::cleanse(replay_hash_key_); }
+        UdpListenerIngress(UdpListenerIngress const&) = delete;
+        auto operator=(UdpListenerIngress const&) -> UdpListenerIngress& = delete;
         [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
         [[nodiscard]] auto generation_event() noexcept -> capy::async_event& { return generation_event_; }
 
@@ -102,20 +189,40 @@ export namespace shadowsocks::detail {
 
         [[nodiscard]] auto replay(std::span<std::uint8_t const> key, std::size_t capacity, CipherMethod method = CipherMethod::aes)
             -> std::shared_ptr<UdpServerSessions> {
-            std::erase_if(keys_, [](auto const& item) {
-                return item->sessions.use_count() == 1 && !item->sessions->has_history();
-            });
-            auto previous = std::ranges::find_if(keys_, [key, method](auto const& item) {
-                return item->method == method && crypto::constant_time_equal(item->bytes, key);
-            });
-            if (previous != keys_.end()) return (*previous)->sessions;
-            if (keys_.size() >= 1024) return {};
+            sweep_dead(std::min<std::size_t>(keys_.size(), 16));
+            auto h = siphash_key(replay_hash_key_, key, method);
+            if (!key_buckets_.empty()) {
+                auto mask = key_buckets_.size() - 1;
+                for (auto pos = h & mask; key_buckets_[pos].index != kEmpty; pos = (pos + 1) & mask) {
+                    auto idx = key_buckets_[pos].index;
+                    auto const& item = keys_[idx];
+                    if (item->hash == h && item->method == method && crypto::constant_time_equal(item->bytes, key)) {
+                        if (item->sessions.use_count() == 1 && !item->sessions->has_history()) {
+                            erase_key_at(idx);
+                            break;
+                        }
+                        return item->sessions;
+                    }
+                }
+            }
+            if (max_replay_keys_ > 0 && keys_.size() >= max_replay_keys_) {
+                sweep_dead(keys_.size());
+                if (keys_.size() >= max_replay_keys_) return {};
+            }
+            if (key_buckets_.empty() || (keys_.size() + 1) * 4 >= key_buckets_.size() * 3) {
+                std::size_t next_cap = key_buckets_.empty() ? 16 : key_buckets_.size() * 2;
+                std::vector<ReplayBucket> next_buckets(next_cap);
+                for (std::size_t i = 0; i < keys_.size(); ++i) insert_bucket(next_buckets, i, keys_[i]->hash);
+                key_buckets_.swap(next_buckets);
+            }
             auto state = std::make_unique<Key>();
             state->bytes.assign(key.begin(), key.end());
             state->method = method;
+            state->hash = h;
             state->sessions = std::make_shared<UdpServerSessions>(capacity, method);
             auto sessions = state->sessions;
             keys_.push_back(std::move(state));
+            insert_bucket(key_buckets_, keys_.size() - 1, h);
             return sessions;
         }
 

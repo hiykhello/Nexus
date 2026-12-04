@@ -102,10 +102,14 @@ namespace relay {
     auto TrafficRegistry::add(ActiveConnection connection) -> Slot* {
         std::lock_guard lock(mutex_);
         if (free_.empty()) {
+            if (chunks_.size() >= std::numeric_limits<std::size_t>::max() / kSlotChunkSize) return nullptr;
+            auto const total_slots = (chunks_.size() + 1) * kSlotChunkSize;
             try {
                 auto chunk = std::make_unique<SlotChunk>();
-                chunks_.reserve(chunks_.size() + 1);
-                free_.reserve(free_.size() + kSlotChunkSize);
+                if (chunks_.size() == chunks_.capacity())
+                    chunks_.reserve(std::max<std::size_t>(16, chunks_.capacity() * 2));
+                free_.reserve(total_slots);
+                active_.reserve(total_slots);
                 for (std::size_t i = kSlotChunkSize; i > 0; --i) free_.push_back(&chunk->slots[i - 1]);
                 chunks_.push_back(std::move(chunk));
             } catch (std::bad_alloc const&) {

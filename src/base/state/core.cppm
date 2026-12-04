@@ -23,13 +23,14 @@ export namespace state {
     using Magic = std::array<char, 6>;
     using Fingerprint = std::array<std::byte, 32>;
     inline constexpr Magic snapshot_magic{'N', 'X', 'S', 'T', '0', '1'};
+    inline constexpr std::uint16_t current_schema_version = 2;
     inline constexpr std::size_t header_bytes = 72;
     auto fingerprint(std::span<std::byte const> bytes) noexcept -> Fingerprint;
     using EncodedHeader = std::array<std::byte, header_bytes>;
 
     struct EnvelopeHeader {
         Magic magic = snapshot_magic;
-        std::uint16_t schema_version = 1;
+        std::uint16_t schema_version = current_schema_version;
         Tier tier = Tier::authority;
         std::uint8_t flags = 0;
         std::uint64_t payload_bytes = 0;
@@ -40,7 +41,7 @@ export namespace state {
 
     struct EnvelopeSpec {
         Magic magic = snapshot_magic;
-        std::uint16_t schema_version = 1;
+        std::uint16_t schema_version = current_schema_version;
         Tier tier = Tier::authority;
         std::uint64_t max_payload = 1024 * 1024;
         Fingerprint fingerprint{};

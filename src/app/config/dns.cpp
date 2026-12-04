@@ -77,7 +77,7 @@ namespace config {
         std::vector<std::pair<std::size_t,std::pair<std::string,bool>>> rule_references;
         std::vector<std::pair<std::size_t,std::string>> dependencies;
         std::optional<std::string> final, fakeip_server;
-        bool strategy_seen=false, cache_seen=false, edns_seen=false, reverse_seen=false, flush_seen=false, capacity_seen=false;
+        bool strategy_seen=false, cache_seen=false, edns_seen=false, reverse_seen=false, flush_seen=false, capacity_seen=false, max_bytes_seen=false;
         std::vector<Node const*> children;
         std::vector<std::pair<std::string,std::string>> views;
         bool servers_seen=false; for (auto const& child : node.children) {
@@ -333,6 +333,13 @@ namespace config {
                     return error("DNS cache-capacity requires an integer from 1 through 2147483647");
                 result.cache_capacity=static_cast<std::size_t>(*cap);
                 capacity_seen=true;
+            } else if (child.name=="cache-max-bytes") {
+                auto bytes=child.arguments.size()==1 ? integer(child.arguments.front()) : std::nullopt;
+                if (max_bytes_seen || child.tag || !child.properties.empty() || !child.children.empty() ||
+                    !bytes || *bytes>std::numeric_limits<std::size_t>::max())
+                    return error("DNS cache-max-bytes requires a non-negative integer");
+                result.cache_max_bytes=static_cast<std::size_t>(*bytes);
+                max_bytes_seen=true;
             } else return error("unsupported DNS node: " + child.name);
         }
         if (result.servers.empty()) return error("dns requires at least one server");
@@ -399,7 +406,7 @@ namespace config {
             if (result.listen && (!result.disable_cache || result.fakeip)) {
                 auto policy = node;
                 std::erase_if(policy.children, [](auto const& field) {
-                    return field.name == "listen" || field.name == "cache-capacity";
+                    return field.name == "listen" || field.name == "cache-capacity" || field.name == "cache-max-bytes";
                 });
                 auto encoded = g::write_kdl(g::KdlDocument{std::move(policy)});
                 if (!encoded) return error("cannot encode the DNS message cache policy");

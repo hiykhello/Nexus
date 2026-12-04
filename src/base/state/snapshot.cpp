@@ -125,6 +125,13 @@ namespace state {
         return read_snapshot(directory, spec);
     }
 
+    auto inspect_snapshot_header(NativeHandle directory, SnapshotSpec const& spec)
+        -> std::expected<std::optional<EnvelopeHeader>, StateError> {
+        auto valid = validate_snapshot(spec);
+        if (!valid) return std::unexpected(valid.error());
+        return verify_existing_snapshot_header(directory, spec);
+    }
+
     auto load_snapshot(InstanceLock const& instance, SnapshotSpec const& spec, DamagePolicy policy)
         -> std::expected<std::optional<SnapshotData>, StateError> {
         auto valid = validate_snapshot(spec);

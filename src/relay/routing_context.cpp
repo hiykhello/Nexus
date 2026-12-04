@@ -377,7 +377,9 @@ namespace relay {
         if (!state.dns_group) {
             try {
                 auto seconds=state.dns_routing ? state.dns_routing->optimistic_cache_seconds : 0;
-                auto generation=std::make_unique<SharedDnsGeneration>(1,count,seconds);
+                auto cap=state.dns_routing ? state.dns_routing->cache_capacity.value_or(0) : 0;
+                auto max_bytes=state.dns_routing ? state.dns_routing->cache_max_bytes : std::nullopt;
+                auto generation=std::make_unique<SharedDnsGeneration>(1,count,seconds,cap,max_bytes);
                 auto bound=state.bind_shared_dns(*generation,0,0);
                 if (!bound) return std::unexpected(bound.error());
                 generation->seal(); state.owned_dns_generation=std::move(generation);

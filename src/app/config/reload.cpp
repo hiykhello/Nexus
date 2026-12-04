@@ -49,9 +49,13 @@ namespace config {
         auto dash_root = text_property(node, "dashboard-root");
         auto cors_prop = property(node, "cors-allow-origin");
         auto cors_text = text_property(node, "cors-allow-origin");
+        auto page_prop = property(node, "max-connections-per-page");
+        auto total_out_prop = property(node, "max-total-out-bytes");
+        auto peer_out_prop = property(node, "max-peer-out-bytes");
         auto uid = reader ? kdl::integer(*reader) : std::nullopt;
         auto expected_props = std::size_t{bool(socket)} + bool(reader) + bool(state) + bool(http_prop) +
-            bool(token_prop) + bool(metrics_prop) + bool(dash_prop) + bool(cors_prop);
+            bool(token_prop) + bool(metrics_prop) + bool(dash_prop) + bool(cors_prop) +
+            bool(page_prop) + bool(total_out_prop) + bool(peer_out_prop);
         bool has_cors_children = !node.children.empty();
         if (!config.control_socket.empty() || config.control_http || node.tag || !node.arguments.empty() ||
             node.properties.size() != expected_props || (!socket && !http_prop))
@@ -136,11 +140,27 @@ namespace config {
                 if (!b) return error("control metrics must be a boolean");
                 metrics_on = *b;
             }
+            auto parse_opt_limit = [&](kdl::Value const* p, std::size_t def, std::size_t min_nz,
+                                       std::string_view label) -> std::expected<std::size_t, std::string> {
+                if (!p) return def;
+                auto v = kdl::integer(*p);
+                if (!v || *v > std::numeric_limits<std::size_t>::max() || (*v > 0 && *v < min_nz))
+                    return error(std::format("control {} must be 0 or >= {}", label, min_nz));
+                return static_cast<std::size_t>(*v);
+            };
+            auto max_page = parse_opt_limit(page_prop, 4096, 1, "max-connections-per-page");
+            if (!max_page) return std::unexpected(std::move(max_page.error()));
+            auto max_total_out = parse_opt_limit(total_out_prop, 256ull * 1024u * 1024u, 65536, "max-total-out-bytes");
+            if (!max_total_out) return std::unexpected(std::move(max_total_out.error()));
+            auto max_peer_out = parse_opt_limit(peer_out_prop, 16ull * 1024u * 1024u, 65536, "max-peer-out-bytes");
+            if (!max_peer_out) return std::unexpected(std::move(max_peer_out.error()));
             config.control_http = ControlHttpConfig{std::move(host_lit), parsed.port,
                 token_file ? *token_file : std::string{}, metrics_on, ipv6,
-                dash_root ? *dash_root : std::string{}, std::move(cors_origins)};
-        } else if (token_prop || metrics_prop || dash_prop || cors_prop || has_cors_children) {
-            return error("control bearer-token-file, metrics, dashboard-root and cors-allow-origin require http-listen");
+                dash_root ? *dash_root : std::string{}, std::move(cors_origins),
+                *max_page, *max_total_out, *max_peer_out};
+        } else if (token_prop || metrics_prop || dash_prop || cors_prop || has_cors_children ||
+                   page_prop || total_out_prop || peer_out_prop) {
+            return error("control HTTP options require http-listen");
         }
         if (socket) config.control_socket = *socket;
         if (uid) config.control_read_uid = static_cast<std::uint32_t>(*uid);

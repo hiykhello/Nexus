@@ -382,7 +382,8 @@ namespace relay::snell_detail {
         return packet;
     }
 
-    auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+    auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
+                              std::optional<std::size_t> replay_cap = std::nullopt)
         -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string>;
     auto make_snell_v6_factory(config::SnellOutbound const& cfg) -> std::expected<TunnelFactory, std::string>;
     auto make_snell_v6_inbound_factory(config::SnellInbound const& cfg, std::shared_ptr<SnellReplayRegistry> registry)

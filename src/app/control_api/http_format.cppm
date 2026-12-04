@@ -241,12 +241,13 @@ export namespace control_api::http_detail {
     inline auto render_status_json(control_api::ControlSnapshot const& snap) -> std::string {
         std::uint64_t up = 0, down = 0, dup = 0, ddown = 0, pup = 0, pdown = 0;
         std::size_t active = 0;
-        for (auto const& l : snap.listeners) {
-            up += l.upload_bytes; down += l.download_bytes;
-            dup += l.direct_upload_bytes; ddown += l.direct_download_bytes;
-            pup += l.proxy_upload_bytes; pdown += l.proxy_download_bytes;
-            active += l.active_sessions;
-        }
+        auto add = [&](control_api::ListenerMetric const& l) {
+            up += l.upload_bytes; down += l.download_bytes; dup += l.direct_upload_bytes;
+            ddown += l.direct_download_bytes; pup += l.proxy_upload_bytes;
+            pdown += l.proxy_download_bytes; active += l.active_sessions;
+        };
+        for (auto const& l : snap.listeners) add(l);
+        if (snap.endpoint_traffic) add(*snap.endpoint_traffic);
         return std::format(
             "{{\"instance\":{},\"state\":\"running\",\"workers\":{},\"listeners\":{},\"control_generation\":\"{}\","
             "\"active_sessions\":{},\"upload_bytes_total\":\"{}\",\"download_bytes_total\":\"{}\","
@@ -287,13 +288,29 @@ export namespace control_api::http_detail {
         return out;
     }
 
-    inline auto render_connections_json(control_api::ControlSnapshot const& snap) -> std::string {
+    inline constexpr std::size_t kMaxConnectionsPerPage = 4096;
+
+    inline auto render_connections_json(control_api::ControlSnapshot const& snap, std::optional<std::uint64_t> cursor = std::nullopt,
+        std::optional<std::size_t> limit = std::nullopt, std::size_t max_page = kMaxConnectionsPerPage) -> std::string {
+        auto const max_count = max_page == 0 ? limit.value_or(std::numeric_limits<std::size_t>::max())
+            : std::clamp<std::size_t>(limit.value_or(max_page), 1, max_page);
+        std::vector<control_api::ConnectionMetric const*> ptrs;
+        ptrs.reserve(snap.connections.size());
+        for (auto const& c : snap.connections) if (!cursor || c.id > *cursor) ptrs.push_back(&c);
+        if (cursor || ptrs.size() > max_count) std::ranges::sort(ptrs, {}, &control_api::ConnectionMetric::id);
         std::string out = "{\"connections\":[";
-        for (std::size_t i = 0; i < snap.connections.size(); ++i) {
-            if (i) out.push_back(',');
-            out += render_connection_object(snap.connections[i]);
+        std::size_t emitted = 0;
+        std::optional<std::uint64_t> last_id;
+        for (; emitted < ptrs.size() && emitted < max_count; ++emitted) {
+            auto obj = render_connection_object(*ptrs[emitted]);
+            if (max_page > 0 && max_page <= kMaxConnectionsPerPage && emitted > 0 && out.size() + obj.size() > 14u * 1024u * 1024u) break;
+            if (emitted) out.push_back(',');
+            out += obj;
+            last_id = ptrs[emitted]->id;
         }
-        out += "]}\n";
+        out += std::format("],\"total_active\":{}", snap.connections.size());
+        if (emitted < ptrs.size() && last_id) out += std::format(",\"next_cursor\":\"{}\"", *last_id);
+        out += "}\n";
         return out;
     }
 
@@ -444,7 +461,7 @@ export namespace control_api::http_detail {
     }
 
     inline auto render_diagnostics_json(control_api::ControlSnapshot const& snap) -> std::string {
-        std::size_t active = 0;
+        std::size_t active = snap.endpoint_traffic ? snap.endpoint_traffic->active_sessions : 0;
         for (auto const& l : snap.listeners) active += l.active_sessions;
         return std::format(
             "{{\"instance\":{},\"control_generation\":\"{}\",\"authorized_requests\":{},\"unauthorized_requests\":{},"

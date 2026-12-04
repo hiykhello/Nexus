@@ -46,20 +46,62 @@ export namespace snell {
             }
         };
 
+        static auto hash_padded(std::array<std::uint8_t, 16> const& key,
+                                std::span<std::uint8_t const, 256> buf) noexcept -> std::size_t {
+            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
+                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
+            };
+            auto k0 = load64(key.data()), k1 = load64(key.data() + 8);
+            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+            auto round = [&] noexcept {
+                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+            };
+            for (std::size_t off = 0; off < 256; off += 8) {
+                auto m = load64(buf.data() + off);
+                v3 ^= m; round(); round(); v0 ^= m;
+            }
+            v2 ^= 0xff; round(); round(); round(); round();
+            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+        }
+
+        static constexpr std::uint32_t kEmpty = std::numeric_limits<std::uint32_t>::max();
         std::vector<Entry> entries_;
-        explicit UserTable(std::vector<Entry> entries) noexcept : entries_(std::move(entries)) {}
+        std::vector<std::uint32_t> buckets_;
+        std::array<std::uint8_t, 16> hash_key_{};
+        UserTable(std::vector<Entry> entries, std::vector<std::uint32_t> buckets, std::array<std::uint8_t, 16> key) noexcept
+            : entries_(std::move(entries)), buckets_(std::move(buckets)), hash_key_(key) {}
 
     public:
         UserTable() = default;
-        ~UserTable() = default;
+        ~UserTable() { crypto::cleanse(hash_key_); }
         UserTable(UserTable const&) = delete;
         auto operator=(UserTable const&) -> UserTable& = delete;
-        UserTable(UserTable&&) noexcept = default;
-        auto operator=(UserTable&&) noexcept -> UserTable& = default;
+        UserTable(UserTable&& o) noexcept
+            : entries_(std::move(o.entries_)), buckets_(std::move(o.buckets_)), hash_key_(o.hash_key_) {
+            crypto::cleanse(o.hash_key_);
+        }
+        auto operator=(UserTable&& o) noexcept -> UserTable& {
+            if (this != &o) {
+                crypto::cleanse(hash_key_);
+                entries_ = std::move(o.entries_); buckets_ = std::move(o.buckets_); hash_key_ = o.hash_key_;
+                crypto::cleanse(o.hash_key_);
+            }
+            return *this;
+        }
 
         [[nodiscard]] static auto create(std::span<SnellUser const> users)
             -> std::expected<UserTable, UserTableError> {
             if (users.empty()) return std::unexpected(UserTableError::no_users);
+            std::array<std::uint8_t, 16> hkey{};
+            struct CleanseKey { std::array<std::uint8_t, 16>& k; ~CleanseKey() { crypto::cleanse(k); } } ck{hkey};
+            (void)crypto::random_bytes(hkey);
+            std::size_t const bsz = std::bit_ceil(std::max<std::size_t>(16, users.size() * 2));
+            std::size_t const mask = bsz - 1;
+            std::vector<std::uint32_t> buckets(bsz, kEmpty);
             std::vector<Entry> entries;
             entries.reserve(users.size());
             for (auto const& user : users) {
@@ -69,13 +111,16 @@ export namespace snell {
                 entry.name = user.name;
                 entry.padded[0] = static_cast<std::uint8_t>(user.userkey.size());
                 std::ranges::copy(user.userkey, entry.padded.begin() + 1);
-                for (auto const& existing : entries) {
-                    if (crypto::constant_time_equal(existing.padded, entry.padded))
+                auto pos = hash_padded(hkey, entry.padded) & mask;
+                while (buckets[pos] != kEmpty) {
+                    if (crypto::constant_time_equal(entries[buckets[pos]].padded, entry.padded))
                         return std::unexpected(UserTableError::duplicate_userkey);
+                    pos = (pos + 1) & mask;
                 }
+                buckets[pos] = static_cast<std::uint32_t>(entries.size());
                 entries.push_back(std::move(entry));
             }
-            return UserTable(std::move(entries));
+            return UserTable(std::move(entries), std::move(buckets), hkey);
         }
 
         [[nodiscard]] static auto create_owning(std::vector<SnellUser> users)
@@ -97,7 +142,7 @@ export namespace snell {
         }
 
         [[nodiscard]] auto authenticate(View candidate) const noexcept -> std::optional<UserMatch> {
-            if (entries_.empty() || candidate.size() > 255) return std::nullopt;
+            if (entries_.empty() || buckets_.empty() || candidate.size() > 255) return std::nullopt;
             std::array<std::uint8_t, 256> probe{};
             struct CleanseProbe {
                 std::array<std::uint8_t, 256>& buffer;
@@ -106,16 +151,15 @@ export namespace snell {
             probe[0] = static_cast<std::uint8_t>(candidate.size());
             std::ranges::copy(candidate, probe.begin() + 1);
 
-            std::size_t matched_index = 0;
-            std::size_t found = 0;
-            for (std::size_t i = 0; i < entries_.size(); ++i) {
-                std::size_t const eq = crypto::constant_time_equal(entries_[i].padded, probe) ? 1u : 0u;
-                std::size_t const mask = std::size_t{0} - eq;
-                found |= eq;
-                matched_index = (matched_index & ~mask) | (i & mask);
+            auto const mask = buckets_.size() - 1;
+            auto pos = hash_padded(hash_key_, probe) & mask;
+            for (std::size_t step = 0; step < buckets_.size() && buckets_[pos] != kEmpty; ++step) {
+                auto const idx = buckets_[pos];
+                if (crypto::constant_time_equal(entries_[idx].padded, probe))
+                    return UserMatch{idx, entries_[idx].name};
+                pos = (pos + 1) & mask;
             }
-            if (!found) return std::nullopt;
-            return UserMatch{matched_index, entries_[matched_index].name};
+            return std::nullopt;
         }
     };
 }

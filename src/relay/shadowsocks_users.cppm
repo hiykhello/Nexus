@@ -1,4 +1,5 @@
 export module relay:shadowsocks_users;
+import containers.flat_hash_map;
 import std;
 import utility;
 
@@ -40,19 +41,28 @@ export namespace relay {
                 return false;
             auto q = byte_quota.load(std::memory_order_acquire);
             if (!q) return true;
-            auto used = total_up_bytes.load(std::memory_order_relaxed) +
-                total_down_bytes.load(std::memory_order_relaxed);
-            return used < q;
+            auto up = total_up_bytes.load(std::memory_order_relaxed);
+            auto dn = total_down_bytes.load(std::memory_order_relaxed);
+            return up < q && dn < (q - up);
+        }
+
+        static auto sat_fetch_add(std::atomic<std::uint64_t>& target, std::uint64_t delta) noexcept -> void {
+            constexpr auto max_v = std::numeric_limits<std::uint64_t>::max();
+            auto cur = target.load(std::memory_order_relaxed);
+            while (cur < max_v) {
+                auto next = (cur > max_v - delta) ? max_v : (cur + delta);
+                if (target.compare_exchange_weak(cur, next, std::memory_order_relaxed)) break;
+            }
         }
 
         auto record_bytes(bool upstream, std::uint64_t bytes) noexcept -> void {
             if (!bytes) return;
             if (upstream) {
-                total_up_bytes.fetch_add(bytes, std::memory_order_relaxed);
-                delta_up_bytes.fetch_add(bytes, std::memory_order_relaxed);
+                sat_fetch_add(total_up_bytes, bytes);
+                sat_fetch_add(delta_up_bytes, bytes);
             } else {
-                total_down_bytes.fetch_add(bytes, std::memory_order_relaxed);
-                delta_down_bytes.fetch_add(bytes, std::memory_order_relaxed);
+                sat_fetch_add(total_down_bytes, bytes);
+                sat_fetch_add(delta_down_bytes, bytes);
             }
         }
 
@@ -76,15 +86,13 @@ export namespace relay {
 
     class ShadowsocksUserDirectory {
         using List = std::vector<std::shared_ptr<ShadowsocksDynamicUser>>;
+        using Index = containers::FlatHashMap<std::string, std::size_t, containers::FlatStringHash, std::equal_to<>>;
         mutable std::mutex mu_;
         List entries_;
-        std::shared_ptr<List const> snap_{std::make_shared<List const>()};
+        Index index_;
+        mutable std::shared_ptr<List const> snap_{std::make_shared<List const>()};
+        mutable bool dirty_{false};
         std::atomic<std::uint64_t> revision_{0};
-
-        auto publish_locked() -> void {
-            snap_ = std::make_shared<List const>(entries_);
-            revision_.fetch_add(1, std::memory_order_release);
-        }
 
     public:
         auto upsert(std::string username, std::span<std::uint8_t const> raw_key,
@@ -92,22 +100,33 @@ export namespace relay {
             std::uint64_t used_up = 0, std::uint64_t used_down = 0) -> void {
             if (raw_key.size() != 16 && raw_key.size() != 32) return;
             std::lock_guard lock(mu_);
-            for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-                if ((*it)->username != username) continue;
-                bool same_key = (*it)->key_len == raw_key.size() &&
-                    std::ranges::equal((*it)->key_span(), raw_key);
+            if (auto it = index_.find(username); it != index_.end()) {
+                auto& cur = entries_[it->second];
+                bool same_key = cur->key_len == raw_key.size() &&
+                    std::ranges::equal(cur->key_span(), raw_key);
                 if (same_key) {
-                    (*it)->enabled.store(enabled, std::memory_order_release);
-                    (*it)->byte_quota.store(byte_quota, std::memory_order_release);
-                    (*it)->removed.store(false, std::memory_order_release);
+                    cur->enabled.store(enabled, std::memory_order_release);
+                    cur->byte_quota.store(byte_quota, std::memory_order_release);
+                    cur->removed.store(false, std::memory_order_release);
                     revision_.fetch_add(1, std::memory_order_release);
                     return;
                 }
-                (*it)->removed.store(true, std::memory_order_release);
-                used_up = (*it)->total_up_bytes.load(std::memory_order_relaxed);
-                used_down = (*it)->total_down_bytes.load(std::memory_order_relaxed);
-                entries_.erase(it);
-                break;
+                used_up = cur->total_up_bytes.load(std::memory_order_relaxed);
+                used_down = cur->total_down_bytes.load(std::memory_order_relaxed);
+                auto entry = std::make_shared<ShadowsocksDynamicUser>();
+                entry->username = std::move(username);
+                entry->key_len = static_cast<std::uint8_t>(raw_key.size());
+                std::ranges::copy(raw_key, entry->key.begin());
+                entry->identity_hash = hash;
+                entry->enabled.store(enabled, std::memory_order_release);
+                entry->byte_quota.store(byte_quota, std::memory_order_release);
+                entry->total_up_bytes.store(used_up, std::memory_order_relaxed);
+                entry->total_down_bytes.store(used_down, std::memory_order_relaxed);
+                cur->removed.store(true, std::memory_order_release);
+                cur = std::move(entry);
+                dirty_ = true;
+                revision_.fetch_add(1, std::memory_order_release);
+                return;
             }
             auto entry = std::make_shared<ShadowsocksDynamicUser>();
             entry->username = std::move(username);
@@ -118,22 +137,44 @@ export namespace relay {
             entry->byte_quota.store(byte_quota, std::memory_order_release);
             entry->total_up_bytes.store(used_up, std::memory_order_relaxed);
             entry->total_down_bytes.store(used_down, std::memory_order_relaxed);
+            std::size_t new_idx = entries_.size();
             entries_.push_back(std::move(entry));
-            publish_locked();
+            try {
+                index_.emplace(entries_.back()->username, new_idx);
+            } catch (...) {
+                entries_.pop_back();
+                throw;
+            }
+            dirty_ = true;
+            revision_.fetch_add(1, std::memory_order_release);
         }
 
         auto remove(std::string_view username) -> bool {
             std::lock_guard lock(mu_);
-            auto it = std::ranges::find_if(entries_, [&](auto const& e) { return e->username == username; });
-            if (it == entries_.end()) return false;
-            (*it)->removed.store(true, std::memory_order_release);
-            entries_.erase(it);
-            publish_locked();
+            auto idx_it = index_.find(username);
+            if (idx_it == index_.end()) return false;
+            std::size_t idx = idx_it->second;
+            entries_[idx]->removed.store(true, std::memory_order_release);
+            std::size_t last = entries_.size() - 1;
+            if (idx != last) {
+                if (auto last_it = index_.find(entries_[last]->username); last_it != index_.end()) {
+                    last_it->second = idx;
+                }
+                entries_[idx] = std::move(entries_[last]);
+            }
+            entries_.pop_back();
+            index_.erase(idx_it);
+            dirty_ = true;
+            revision_.fetch_add(1, std::memory_order_release);
             return true;
         }
 
-        [[nodiscard]] auto snapshot() const noexcept -> std::shared_ptr<List const> {
+        [[nodiscard]] auto snapshot() const -> std::shared_ptr<List const> {
             std::lock_guard lock(mu_);
+            if (dirty_) {
+                snap_ = std::make_shared<List const>(entries_);
+                dirty_ = false;
+            }
             return snap_;
         }
 

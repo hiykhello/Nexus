@@ -91,7 +91,7 @@ dns {{
     snapshot = shards[0]
     assert snapshot.stat().st_mode & 0o777 == 0o600
     first_checkpoint = snapshot.read_bytes()
-    assert first_checkpoint.startswith(b"NXDN03")
+    assert first_checkpoint.startswith(b"NXDN04")
     assert len(peer.seen) == 1
     time.sleep(1.1)
 
@@ -106,7 +106,7 @@ dns {{
         assert query(dns_port, 54) == 8
         assert len(alternate.seen) == 1
     shards = shard_files(directory)
-    assert len(shards) >= 1 and all(p.read_bytes().startswith(b"NXDN03") for p in shards)
+    assert len(shards) >= 1 and all(p.read_bytes().startswith(b"NXDN04") for p in shards)
 
     snapshot.write_bytes(first_checkpoint[:-1])
     config.write_text(source)
@@ -159,7 +159,7 @@ dns {{
         assert len(shards) == 1
         snapshot = shards[0]
         original = snapshot.read_bytes()
-        assert original.startswith(b"NXDN03")
+        assert original.startswith(b"NXDN04")
         with nexus_process(binary, config) as process:
             assert 0 < query_from(fallback, dns_port, 63, first.answer) < 8
             assert 0 < query_from(selected, dns_port, 64, second.answer) < 8

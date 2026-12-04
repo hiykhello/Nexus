@@ -375,31 +375,25 @@ export namespace cli::run_detail {
                 }
             }
             if (endpoint_server) {
+                auto add_endpoint = [&](std::size_t active, relay::TrafficBytes const& b) {
+                    if (!need_listeners) return;
+                    if (!snap.listeners.empty()) { add_listener(snap.listeners.front(), active, b); return; }
+                    if (!snap.endpoint_traffic) snap.endpoint_traffic = control_api::ListenerMetric{0, 0};
+                    add_listener(*snap.endpoint_traffic, active, b);
+                };
                 if (!need_connections) {
                     auto t = endpoint_server->traffic_totals();
-                    if (snap.listeners.empty()) {
-                        control_api::ListenerMetric lm{0, 0};
-                        add_listener(lm, t.active_sessions, t.bytes);
-                        snap.listeners.push_back(lm);
-                    } else {
-                        add_listener(snap.listeners.front(), t.active_sessions, t.bytes);
-                    }
+                    add_endpoint(t.active_sessions, t.bytes);
                 } else {
                     auto traffic = endpoint_server->traffic_snapshot();
-                    if (need_listeners) {
-                        if (snap.listeners.empty()) {
-                            control_api::ListenerMetric lm{0, 0};
-                            add_listener(lm, traffic.active.size(), traffic.bytes);
-                            snap.listeners.push_back(lm);
-                        } else {
-                            add_listener(snap.listeners.front(), traffic.active.size(), traffic.bytes);
-                        }
-                    }
+                    add_endpoint(traffic.active.size(), traffic.bytes);
                     if (collect_rows(0, traffic.active)) return snap;
                 }
             }
-            if (need_listeners && !snap.listeners.empty())
-                add_listener(snap.listeners.front(), 0, reclaimed_bytes);
+            if (need_listeners) {
+                if (!snap.listeners.empty()) add_listener(snap.listeners.front(), 0, reclaimed_bytes);
+                else if (snap.endpoint_traffic) add_listener(*snap.endpoint_traffic, 0, reclaimed_bytes);
+            }
         }
         if (need_groups && running) {
             auto generation = network ? std::optional(network->generation) : std::nullopt;

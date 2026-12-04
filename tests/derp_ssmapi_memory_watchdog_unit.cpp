@@ -100,7 +100,12 @@ int main() {
     {
         control_api::ssmapi::UserStore scale_store;
         for (int i = 0; i < 2500; ++i) {
-            auto r = scale_store.upsert_user({std::format("u{:04d}", i), "psk-" + std::to_string(i), (i % 2) == 0, 1000});
+            control_api::ssmapi::UserRecord rec;
+            rec.username = std::format("u{:04d}", i);
+            rec.u_psk = "psk-" + std::to_string(i);
+            rec.enabled = (i % 2) == 0;
+            rec.byte_quota = 1000;
+            auto r = scale_store.upsert_user(std::move(rec));
             assert(r.has_value());
         }
         assert(scale_store.get_user("u1500").has_value() && scale_store.within_quota("u1500"));
@@ -111,6 +116,18 @@ int main() {
             auto got = scale_store.get_user(std::format("u{:04d}", i));
             assert(got && got->u_psk == "psk-" + std::to_string(i));
         }
+        control_api::ssmapi::UserRecord ov;
+        ov.username = "quota-overflow";
+        ov.u_psk = "k-ov";
+        ov.enabled = true;
+        ov.byte_quota = std::numeric_limits<std::uint64_t>::max() - 5ULL;
+        assert(scale_store.upsert_user(std::move(ov)).has_value());
+        assert(scale_store.record_traffic("quota-overflow", std::numeric_limits<std::uint64_t>::max() - 10ULL, 20ULL,
+                                          std::numeric_limits<std::uint64_t>::max() - 1ULL, 5ULL));
+        assert(scale_store.record_traffic("quota-overflow", 0ULL, 0ULL, 5ULL, 0ULL));
+        assert(!scale_store.within_quota("quota-overflow"));
+        auto ov_got = scale_store.get_user("quota-overflow");
+        assert(ov_got && ov_got->uplink_packets == std::numeric_limits<std::uint64_t>::max());
     }
 
     std::println("derp-ssmapi-memory-watchdog-unit passed");

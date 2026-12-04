@@ -50,13 +50,20 @@ export namespace cli::run_detail {
         }
     }
 
-    inline auto emit_traffic_snapshot(std::vector<Listener> const& listeners) -> void {
+    inline auto emit_traffic_snapshot(std::vector<Listener> const& listeners,
+                                      relay::Server const* endpoint_server = nullptr) -> void {
         relay::TrafficBytes total;
         std::size_t active = 0;
         for (std::size_t index = 0; index < listeners.size(); ++index) {
             auto const& listener = listeners[index];
             auto snapshot = listener.server->traffic_snapshot();
             print_traffic(snapshot, index, listener.port);
+            active += snapshot.active.size();
+            total += snapshot.bytes;
+        }
+        if (endpoint_server) {
+            auto snapshot = endpoint_server->traffic_snapshot();
+            print_traffic(snapshot, 0, 0);
             active += snapshot.active.size();
             total += snapshot.bytes;
         }
