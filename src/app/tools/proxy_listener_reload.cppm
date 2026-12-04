@@ -249,7 +249,7 @@ export namespace cli::run_detail {
                 };
                 if (auto result = configure_listener(**server, *config, entry, *protections, *files,
                         candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds, next); !result) {
-                    if (entry.snell && candidate_replay && result.error().contains("Snell listeners sharing a PSK require the same replay window and capacity") &&
+                    if (entry.snell && snell_replay && result.error().contains("Snell listeners sharing a PSK require the same replay window and capacity") &&
                         !snell_candidate_has_internal_conflict(*config))
                         return std::unexpected("changing Snell replay window or capacity requires restart");
                     return std::unexpected("invalid TCP listener " + entry.name + ": " + result.error());

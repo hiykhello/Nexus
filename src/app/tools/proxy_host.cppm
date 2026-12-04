@@ -314,7 +314,7 @@ export namespace cli::run_detail {
             if (shared_io) {
                 bool has_shared = false;
                 for (auto& l : listeners) if (ordinary(l)) { has_shared = true; wait = std::min(wait, l.server->prepare_poll()); }
-                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context()) {
+                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context() && !l.server->drained()) {
                     has_shared = true; wait = std::min(wait, l.server->prepare_poll());
                 }
                 if (!has_shared && (!control_wake || !control_wake->has_events())) {
@@ -333,7 +333,7 @@ export namespace cli::run_detail {
                 if (control_wake) control_wake->drain_wake_pipe();
                 auto now = std::chrono::steady_clock::now();
                 for (auto& l : listeners) if (ordinary(l)) l.server->finish_poll(now, false);
-                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context()) l.server->finish_poll(now, false);
+                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context() && !l.server->drained()) l.server->finish_poll(now, false);
                 shared_dns_maint.poll(*shared_io, now);
                 return;
             }

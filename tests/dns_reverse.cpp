@@ -216,7 +216,10 @@ int main() {
         check(https_cache.record_ech_public_name(9, "abcde.a", "c1.example", 60, 5000, htok) == ReverseRecord::stored &&
               https_cache.record_ech_public_name(9, "abcde.i", "c2.example", 60, 5000, htok) == ReverseRecord::stored &&
               https_cache.matches_ech_public_name(9, "c1.example", "abcde.a", std::nullopt, 5500) &&
-              !https_cache.matches_ech_public_name(9, "c1.example", "abcde.i", std::nullopt, 5500), "8k+7 ECH siphash collision-free");
+              !https_cache.matches_ech_public_name(9, "c1.example", "abcde.i", std::nullopt, 5500) &&
+              https_cache.ech_hash_for_test(9, "abcde.a") != https_cache.ech_hash_for_test(9, "abcde.i") &&
+              https_cache.ech_hash_for_test(9, "www.example.coa") != https_cache.ech_hash_for_test(9, "www.example.coq") &&
+              https_cache.ech_hash_for_test(9, "") != https_cache.ech_hash_for_test(9, "a"), "8k+7 ECH siphash collision-free");
     }
     if (!failures) std::cout << "DNS reverse view, conflict, bounds, generations and concurrency passed\n";
     return failures ? 1 : 0;

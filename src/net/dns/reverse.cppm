@@ -409,6 +409,9 @@ export namespace dns {
             if (target_domain) if (auto f=lookup_ech_public_name(view,*target_domain,now); f && eq(*f)) return true;
             return target_address && [&](auto f){ return f && eq(*f); }(lookup_ech_public_name(view,*target_address,now,scope));
         }
+        [[nodiscard]] auto ech_hash_for_test(std::uint64_t view,std::string_view domain) const noexcept -> std::uint64_t {
+            return ech_hash(view,1,std::span(reinterpret_cast<std::uint8_t const*>(domain.data()),domain.size()));
+        }
     };
 
     // Stages both families until the resolver has accepted the entire result.

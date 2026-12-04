@@ -366,7 +366,7 @@ export namespace cli::run_detail {
             };
             for (auto const& gen : retired_tcp) {
                 if (!gen) continue;
-                auto const lim = snap.listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, snap.listeners.size());
+                auto const lim = listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, listeners.size());
                 for (std::size_t index = 0; index < gen->listeners.size(); ++index) {
                     auto const dst = std::min(index, lim - 1);
                     if (!need_connections) {

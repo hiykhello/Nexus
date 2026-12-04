@@ -105,9 +105,10 @@ export namespace cli::run_detail {
             }
             for (auto const& gen : retired_tcp) {
                 if (!gen) continue;
+                auto const lim = listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, listeners.size());
                 for (std::size_t idx = 0; idx < gen->listeners.size(); ++idx) {
                     auto snap = gen->listeners[idx].server->traffic_snapshot();
-                    for (auto const& row : snap.active) if (row.id == *id) return format_row(idx, row);
+                    for (auto const& row : snap.active) if (row.id == *id) return format_row(std::min(idx, lim - 1), row);
                 }
             }
             if (endpoint_server) {

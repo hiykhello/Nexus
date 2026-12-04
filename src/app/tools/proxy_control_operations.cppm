@@ -3,7 +3,9 @@ export module cli.proxy_control_operations;
 import std;
 import cli.outbounds;
 import config;
+import crypto;
 import platform.socket_options;
+import rulefile;
 
 export namespace cli::run_detail {
     inline auto control_number(std::string_view text) noexcept -> std::optional<std::uint64_t> {
@@ -44,19 +46,35 @@ export namespace cli::run_detail {
 
     using cli::masque_endpoints_reload_compatible;
 
-    inline auto snell_replay_key(config::SnellInbound const& s) -> std::tuple<std::string, std::uint32_t, std::size_t> {
-        return {std::filesystem::path(s.psk_file).lexically_normal().string(), s.replay_window_seconds,
-                s.replay_cache_capacity.value_or(262144u)};
+    inline auto snell_same_psk(std::string const& a_path, std::string const& b_path) -> bool {
+        if (std::filesystem::path(a_path).lexically_normal() == std::filesystem::path(b_path).lexically_normal())
+            return true;
+        auto cleanse_str = [](std::string& s) noexcept {
+            crypto::cleanse(std::span(reinterpret_cast<std::uint8_t*>(s.data()), s.size()));
+        };
+        auto ra = ::rulefile::read_password_file(a_path);
+        if (!ra) return false;
+        struct Guard { std::string& s; decltype(cleanse_str) fn; ~Guard() { fn(s); } } ga{*ra, cleanse_str};
+        auto rb = ::rulefile::read_password_file(b_path);
+        if (!rb) return false;
+        Guard gb{*rb, cleanse_str};
+        return crypto::constant_time_equal(
+            std::span(reinterpret_cast<std::uint8_t const*>(ra->data()), ra->size()),
+            std::span(reinterpret_cast<std::uint8_t const*>(rb->data()), rb->size()));
+    }
+
+    inline auto snell_replay_params(config::SnellInbound const& s) noexcept -> std::pair<std::uint32_t, std::size_t> {
+        return {s.replay_window_seconds, s.replay_cache_capacity.value_or(262144u)};
     }
 
     inline auto snell_candidate_has_internal_conflict(config::Config const& candidate) -> bool {
         for (std::size_t i = 0; i < candidate.inbounds.size(); ++i) {
             if (!candidate.inbounds[i].snell) continue;
-            auto a = snell_replay_key(*candidate.inbounds[i].snell);
+            auto a = snell_replay_params(*candidate.inbounds[i].snell);
             for (std::size_t j = i + 1; j < candidate.inbounds.size(); ++j) {
                 if (!candidate.inbounds[j].snell) continue;
-                auto b = snell_replay_key(*candidate.inbounds[j].snell);
-                if (std::get<0>(a) == std::get<0>(b) && (std::get<1>(a) != std::get<1>(b) || std::get<2>(a) != std::get<2>(b)))
+                auto b = snell_replay_params(*candidate.inbounds[j].snell);
+                if (a != b && snell_same_psk(candidate.inbounds[i].snell->psk_file, candidate.inbounds[j].snell->psk_file))
                     return true;
             }
         }
@@ -67,11 +85,11 @@ export namespace cli::run_detail {
         if (snell_candidate_has_internal_conflict(candidate)) return false;
         for (auto const& r : running.inbounds) {
             if (!r.snell) continue;
-            auto rk = snell_replay_key(*r.snell);
+            auto rk = snell_replay_params(*r.snell);
             for (auto const& c : candidate.inbounds) {
                 if (!c.snell) continue;
-                auto ck = snell_replay_key(*c.snell);
-                if (std::get<0>(ck) == std::get<0>(rk) && (std::get<1>(ck) != std::get<1>(rk) || std::get<2>(ck) != std::get<2>(rk)))
+                auto ck = snell_replay_params(*c.snell);
+                if (ck != rk && snell_same_psk(r.snell->psk_file, c.snell->psk_file))
                     return true;
             }
         }

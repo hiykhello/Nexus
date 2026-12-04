@@ -19,6 +19,8 @@ import cli.proxy_control_operations;
 import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_host;
+import cli.proxy_http_control;
+import control_api.types;
 import cli.proxy_listener;
 import cli.proxy_mode;
 import cli.proxy_providers;
@@ -461,39 +463,29 @@ routing {{
         g->bucket_cap = 2; g->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60); ret.push_back(std::move(g));
         cli::run_detail::ControlOperations ops; cli::LocalControl ctrl; std::optional<config::Config> rcfg; std::vector<relay::TrafficBytes> rec;
         auto pub = [](config::Config const&, std::string_view, std::string_view, bool) -> std::expected<bool, std::string> { return true; };
-        {
-            auto t1 = ret.front()->listeners[1].server->track_traffic(relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true); t1.count(true, 200, false);
+        { auto t1 = ret.front()->listeners[1].server->track_traffic(relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true); t1.count(true, 200, false);
             auto t1_id = std::to_string(ret.front()->listeners[1].server->traffic_snapshot().active.front().id);
+            auto hs = cli::run_detail::build_control_api_snapshot(act, rcfg, 1, {}, nullptr, nullptr, ops, ctrl, nullptr, control_api::SnapshotFields::connections, std::nullopt, ret);
             auto cw = cli::run_detail::control_request(act, rcfg, 1, {}, std::array<std::string_view, 3>{"close", "0", t1_id}, pub, std::nullopt, nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, ret);
             auto cr = cli::run_detail::control_request(act, rcfg, 1, {}, std::array<std::string_view, 3>{"close", "1", t1_id}, pub, std::nullopt, nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, ret);
-            check(!cw && cw.error() == "unknown-connection" && cr && *cr == "queued\n", "R4 close <idx> filters retired");
-        }
+            ret.front()->bucket_cap = 1;
+            auto cs = cli::run_detail::control_request(act, rcfg, 1, {}, std::array<std::string_view, 2>{"connection", t1_id}, pub, std::nullopt, nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, ret);
+            check(hs.connections.size() == 1 && hs.connections[0].listener == 1 && !cw && cw.error() == "unknown-connection" && cr && *cr == "queued\n" && cs && cs->contains("listener=0 "), "R4/R5 close, http conn, connection clamp"); }
         ret.front()->bucket_cap = 1; ret.front()->deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
         check(cli::run_detail::reclaim_retired_generations(ret, false, rec, 2) && rec.size() == 1 && rec[0].direct_upload == 300, "R4 bucket_cap");
-        config::Config zcfg{}; zcfg.direct_outbound_name = "d"; zcfg.dns = config::DnsRouting{}; zcfg.dns->servers.push_back({.name = "u"}); zcfg.dns->final = 0;
-        cli::RouteFiles zfiles{}; std::vector<cli::run_detail::Listener> no_l; auto snaps = std::make_shared<relay::RouteSnapshots>();
-        check(bool(cli::run_detail::publish_group_routes(no_l, *snaps, zcfg, zfiles)) && cli::run_detail::dns_rule_source(snaps)().view == 1, "R4 0-inbound DNS carrier");
-        (void)tmp;
+        auto ap = tmp.path / "a.psk", bp = tmp.path / "b.psk"; write_file(ap, "supersecretpsk123456\n"); write_file(bp, "supersecretpsk123456\n");
+        std::error_code pec; std::filesystem::permissions(ap, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, pec); std::filesystem::permissions(bp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, pec);
+        config::Config zcfg{}, sc{}; zcfg.direct_outbound_name = "d"; zcfg.dns = config::DnsRouting{}; zcfg.dns->servers.push_back({.name = "u"}); zcfg.dns->final = 0; cli::RouteFiles zfiles{}; std::vector<cli::run_detail::Listener> no_l; auto snaps = std::make_shared<relay::RouteSnapshots>();
+        sc.inbounds = {{.snell = config::SnellInbound{.psk_file = ap.string(), .replay_window_seconds = 60}}, {.snell = config::SnellInbound{.psk_file = bp.string(), .replay_window_seconds = 120}}};
+        check(bool(cli::run_detail::publish_group_routes(no_l, *snaps, zcfg, zfiles)) && cli::run_detail::dns_rule_source(snaps)().view == 1 && cli::run_detail::snell_candidate_has_internal_conflict(sc), "R4/R5 0-in DNS & Snell conflict");
     }
 }
 
 auto main() -> int {
-    TempDir tmp("nexus-w38-audit");
-    auto cert = tmp.path / "srv.pem", key = tmp.path / "srv.key";
+    TempDir tmp("nexus-w38-audit"); auto cert = tmp.path / "srv.pem", key = tmp.path / "srv.key";
     check(make_loopback_cert(cert, key), "generate loopback cert");
-    test_bug1_route_mode_persist_before_publish();
-    test_bug3_provider_name_credential_isolation(tmp, cert);
-    test_bug5_rejected_candidate_and_readonly_preserve_live_secrets(tmp, cert);
-    test_bug4_and_bug7_multi_tun_rollback_and_platform_error(tmp);
-    test_r4_bucket_cap_close_and_zero_inbound(tmp);
-    AuditHttpsServer srv;
-    check(srv.start(cert, key), "start loopback HTTPS audit server");
-    if (srv.port != 0) {
-        test_bug2_http_pool_authorization_rotation(tmp, srv, cert);
-        test_bug6_filtered_empty_http_200_preserves_cache(tmp, srv, cert);
-    }
-    srv.stop();
-    if (g_failures != 0) { std::cerr << g_failures << " failure(s)\n"; return 1; }
-    std::println("PASS runtime_state_audit_unit");
-    return 0;
+    test_bug1_route_mode_persist_before_publish(); test_bug3_provider_name_credential_isolation(tmp, cert); test_bug5_rejected_candidate_and_readonly_preserve_live_secrets(tmp, cert); test_bug4_and_bug7_multi_tun_rollback_and_platform_error(tmp); test_r4_bucket_cap_close_and_zero_inbound(tmp);
+    AuditHttpsServer srv; check(srv.start(cert, key), "start loopback HTTPS audit server");
+    if (srv.port != 0) { test_bug2_http_pool_authorization_rotation(tmp, srv, cert); test_bug6_filtered_empty_http_200_preserves_cache(tmp, srv, cert); }
+    srv.stop(); if (g_failures != 0) { std::cerr << g_failures << " failure(s)\n"; return 1; } std::println("PASS runtime_state_audit_unit"); return 0;
 }
