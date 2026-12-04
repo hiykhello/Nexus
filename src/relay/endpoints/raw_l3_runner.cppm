@@ -137,7 +137,6 @@ export namespace relay::raw_l3_detail {
 
         std::shared_ptr<Server> endpoint_server_;
         std::unique_ptr<Server> routing_;
-        std::unique_ptr<io::io_context> owned_io_;
         io::io_context* ctx_ = nullptr;
         std::jthread worker_;
         std::optional<std::size_t> detour_index_;
@@ -351,24 +350,17 @@ export namespace relay::raw_l3_detail {
             -> std::expected<void, std::string> override {
             endpoint_server_ = std::move(endpoint_server);
             detour_index_ = detour_idx;
-            if (endpoint_server_) {
-                auto created = Server::create_routing_only();
-                if (!created) return std::unexpected("cannot create system TUN routing context");
-                (*created)->inherit_routing(*endpoint_server_, 0, 1, std::nullopt, true);
-                if (auto p = (*created)->prepare_routing(1); !p)
-                    return std::unexpected("system TUN routing prepare failed: " + p.error().message());
-                if (auto a = (*created)->activate_context(); !a)
-                    return std::unexpected("system TUN routing activate failed: " + a.error().message());
-                routing_ = std::move(*created);
-                ctx_ = &routing_->executor_context();
-            } else {
-                if (detour_idx && *detour_idx >= 2)
-                    return std::unexpected("detoured system TUN requires endpoint routing server");
-                auto io_res = make_shared_io_context();
-                if (!io_res) return std::unexpected("system TUN io_context: " + io_res.error().message());
-                owned_io_ = std::move(*io_res);
-                ctx_ = owned_io_.get();
-            }
+            if (!endpoint_server_ && detour_idx && *detour_idx >= 2)
+                return std::unexpected("detoured system TUN requires endpoint routing server");
+            auto created = Server::create_routing_only();
+            if (!created) return std::unexpected("cannot create system TUN routing context");
+            if (endpoint_server_) (*created)->inherit_routing(*endpoint_server_, 0, 1, std::nullopt, true);
+            if (auto p = (*created)->prepare_routing(1); !p)
+                return std::unexpected("system TUN routing prepare failed: " + p.error().message());
+            if (auto a = (*created)->activate_context(); !a)
+                return std::unexpected("system TUN routing activate failed: " + a.error().message());
+            routing_ = std::move(*created);
+            ctx_ = &routing_->executor_context();
             stopped_.store(false, std::memory_order_release);
             drained_.store(false, std::memory_order_release);
             worker_ = std::jthread([this](std::stop_token) { run_on_context(); });
@@ -396,7 +388,6 @@ export namespace relay::raw_l3_detail {
             if (worker_.joinable()) worker_.join();
             if (routing_) routing_->stop();
             routing_.reset();
-            owned_io_.reset();
             ctx_ = nullptr;
         }
 

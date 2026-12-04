@@ -256,7 +256,7 @@ namespace {
         auto kdl = std::format(R"kdl(
 schema-version 1; role "client"
 dns {{ servers {{ local "dns0"; }}; final "dns0"; }}
-outbounds {{ outbound "direct" type="direct"; outbound "hop1" type="vless" {{ server host="198.51.100.50" port=443; uuid-file "{}"; }}; }}
+outbounds {{ outbound "direct" type="direct"; outbound "hop1" type="vless" {{ server host="198.51.100.50" port=443; authentication {{ uuid-file "{}"; }}; tls {{ server-name "hop.test"; ca-file "{}"; verify #true; }}; }}; }}
 endpoints {{
     wireguard "wg0" {{ system #true; interface-name "wg-s0"; detour "hop1"; private-key-file "{}"; local-address "10.1.0.2/32"; peer {{ server host="198.51.100.2" port=51820; public-key-file "{}"; }}; }}
     tailscale "ts0" {{ system #true; interface-name "ts-s0"; ephemeral #true; auth-key-file "{}"; }}
@@ -268,7 +268,7 @@ endpoints {{
 }}
 routing {{ final "direct"; }}
 )kdl",
-            kdl_path(pub), kdl_path(key), kdl_path(pub), kdl_path(crt), kdl_path(crt),
+            kdl_path(pub), kdl_path(crt), kdl_path(key), kdl_path(pub), kdl_path(crt), kdl_path(crt),
             kdl_path(crt), kdl_path(key), kdl_path(crt), kdl_path(crt), kdl_path(crt),
             kdl_path(crt), kdl_path(crt), kdl_path(crt), kdl_path(key));
 
