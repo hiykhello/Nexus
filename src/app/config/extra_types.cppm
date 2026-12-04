@@ -30,6 +30,7 @@ export namespace config {
         std::string config_file;
         bool dns = false;
         std::string query_server_name;
+        auto operator==(QuicEchOptions const&) const -> bool = default;
     };
     struct OutboundTlsFragment {
         bool enabled = false;

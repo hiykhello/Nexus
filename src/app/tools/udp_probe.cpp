@@ -330,6 +330,10 @@ namespace cli {
         auto target_hp = platform::split_host_port(target_spec, true);
         if (!target_hp) { res.error = "invalid --target host:port"; return res; }
         auto target_ip = platform::parse_ip_address(target_hp->host);
+        if (res.via_socks5 && !target_ip) {
+            res.error = "--socks5 requires a numeric IP --target (<ip:port>)";
+            return res;
+        }
         if (!target_ip && (target_hp->host.empty() || target_hp->host.size() > 255u ||
             std::ranges::any_of(target_hp->host, [](unsigned char c) noexcept { return c <= 0x20u || c == 0x7fu; }))) {
             res.error = "invalid --target hostname"; return res;
@@ -446,8 +450,9 @@ namespace cli {
 
     auto nexus_tools_udp_probe(int argc, char** argv) -> int {
         constexpr std::string_view usage =
-            "usage: nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] "
-            "[--socks5 <host:port>] [--timeout-ms 3000] [--attempts 2] [--json]\n";
+            "usage: nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] "
+            "[--socks5 <host:port>] [--timeout-ms 3000] [--attempts 2] [--json]\n"
+            "  note: --socks5 requires a numeric IP --target (<ip:port>).\n";
         if (argc >= 2 && std::string_view(argv[1]) == "--help") { std::cout << usage; return 0; }
         UdpProbeOptions opts{}; bool json_out = false;
         for (int i = 1; i < argc; ++i) {

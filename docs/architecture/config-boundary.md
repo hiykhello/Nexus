@@ -193,9 +193,9 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`sche
 
 ### 6.3 UDP Protocol Probe Suite (`nexus tools udp-probe`)
 ```sh
-nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <host:port>] [--timeout-ms 3000] [--attempts 2] [--json]
+nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] [--socks5 <host:port>] [--timeout-ms 3000] [--attempts 2] [--json]
 ```
-Supports direct UDP and RFC 1928 SOCKS5 `UDP ASSOCIATE` (`0x03`, IPv4/IPv6/domain framing) with strict protocol verifiers for NTP (48B mode-3 -> mode-4), DNS (random TXID A query -> matching TXID, `QR=1`, `RCODE=0`, `ANCOUNT>0`), and STUN (RFC 5389 Binding Request -> `0x0101` + matching magic/TXID + mapped `ip:port`).
+Supports direct UDP (hostname or IP `--target`) and RFC 1928 SOCKS5 `UDP ASSOCIATE` (`0x03`, which requires a numeric IP `--target` `<ip:port>` and rejects hostname `--target`s) with strict protocol verifiers for NTP (48B mode-3 -> mode-4), DNS (random TXID A query -> matching TXID, `QR=1`, `RCODE=0`, `ANCOUNT>0`), and STUN (RFC 5389 Binding Request -> `0x0101` + matching magic/TXID + mapped `ip:port`).
 
 ### 6.4 Workspace C API (`include/nexus/core_c_api.h`)
 - `nexus_core_compose_workspace`, `nexus_core_compose_raw_kdl_override`, `nexus_core_workspace_refresh_subscription`, `nexus_core_workspace_export_share`, `nexus_core_workspace_import_share`, `nexus_core_workspace_seal_sync`, and `nexus_core_workspace_open_sync` all follow the `-4` buffer-sizing convention (`0` success, `-2` structured error JSON, `-1` null args).

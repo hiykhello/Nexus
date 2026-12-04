@@ -14,6 +14,7 @@ export namespace cli::tailscale_endpoint {
         static constexpr std::size_t port_buckets = 512;
 
         Hub hub_{port_buckets};
+        std::shared_ptr<relay::L3PortPool> port_pool_ = std::make_shared<relay::L3PortPool>();
         std::mutex slot_mutex_;
         std::vector<bool> slot_used_;
     public:
@@ -47,8 +48,7 @@ export namespace cli::tailscale_endpoint {
                 slot_used_[chosen] = false;
                 return std::nullopt;
             }
-            auto range = Hub::port_range_for(chosen % port_buckets, port_buckets);
-            return relay::MeshWorkerBinding{chosen, range.begin, range.end};
+            return relay::MeshWorkerBinding{chosen, relay::L3PortPool::kBegin, relay::L3PortPool::kEnd, port_pool_};
         }
 
         auto unbind_worker(std::size_t worker_id) noexcept -> void {

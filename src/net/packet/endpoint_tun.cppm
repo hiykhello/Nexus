@@ -42,6 +42,8 @@ export namespace packet {
     [[nodiscard]] auto valid_endpoint_tun_name(std::string_view name) noexcept -> bool;
     [[nodiscard]] auto build_endpoint_tun_route_plan(EndpointTunConfig const& cfg)
         -> std::expected<TunRoutePlan, std::string>;
+    [[nodiscard]] auto has_physical_underlay_route(std::uint8_t family,
+        std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool>;
 
     class EndpointSystemTunDevice final : public EndpointTunPort {
     public:

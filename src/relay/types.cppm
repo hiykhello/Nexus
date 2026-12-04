@@ -14,6 +14,7 @@ import rules;
 import socks5;
 import anytls.pool;
 import platform.socket_options;
+export import relay.l3_port_pool;
 
 export namespace relay {
     inline constexpr std::uint32_t max_tunnel_outbounds = 65535u;
@@ -94,6 +95,7 @@ export namespace relay {
         std::size_t worker_id = 0;
         std::uint16_t port_begin = 32768;
         std::uint16_t port_end = 60999;
+        std::shared_ptr<L3PortPool> port_pool;
     };
     PRO_DEF_MEM_DISPATCH(MeshLinkNetwork, network);
     PRO_DEF_MEM_DISPATCH(MeshLinkFailed, failed);

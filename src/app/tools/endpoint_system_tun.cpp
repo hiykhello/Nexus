@@ -334,10 +334,10 @@ namespace cli {
             std::unique_ptr<tailscale_outbound::SystemService> svc;
             bool all_drained = true;
 
-            auto start() -> std::expected<void, std::string> {
+            auto start(std::shared_ptr<relay::Server> const& endpoint_server) -> std::expected<void, std::string> {
                 all_drained = true;
                 auto built = tailscale_outbound::make_system_service(
-                    cfg, name, dns ? &*dns : nullptr, config_generation);
+                    cfg, name, dns ? &*dns : nullptr, config_generation, endpoint_server);
                 if (!built) return std::unexpected(built.error());
                 svc = std::move(*built);
                 return {};
@@ -410,7 +410,7 @@ namespace cli {
     auto EndpointSystemTunRuntime::start(std::shared_ptr<relay::Server> endpoint_server)
         -> std::expected<void, std::string> {
         for (auto& ts : impl_->ts_slots) {
-            if (auto r = ts->start(); !r) { stop(); return r; }
+            if (auto r = ts->start(endpoint_server); !r) { stop(); return r; }
         }
         for (auto& raw : impl_->raw_slots) {
             if (auto r = raw->start(raw, endpoint_server); !r) { stop(); return r; }

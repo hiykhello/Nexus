@@ -101,6 +101,18 @@ export namespace tailscale::discovery {
             auto peer=std::ranges::find(peers_,node,&Peer::node);
             return peer==peers_.end() ? std::nullopt : peer->verified;
         }
+        [[nodiscard]] auto would_keep_verified(snapshot::Peer const& remote, Wall::time_point now) const noexcept -> bool {
+            if(!identity_ || !remote.discovery || !wireguard_routes::usable(remote,now)) return false;
+            Key node;
+            std::ranges::copy(remote.key.view(),node.begin());
+            containers::inplace_vector<Address,control_messages::max_endpoints> addresses;
+            for(auto const& endpoint:remote.endpoints)
+                addresses.push_back({endpoint.family,endpoint.address,endpoint.port});
+            auto same=std::ranges::find_if(peers_,[&](auto const& previous) {
+                return previous.node==node && previous.key==*remote.discovery && previous.candidates==addresses;
+            });
+            return same!=peers_.end() && same->verified.has_value();
+        }
 
         template<class Send>
         auto receive(Address source, Bytes packet, Clock::time_point now, Send transmit) -> bool {

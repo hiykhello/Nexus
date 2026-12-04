@@ -50,7 +50,7 @@ namespace relay {
                         return self.binding && self.revision && !self.stopped &&
                             self.link->send(self.binding->worker_id,*self.revision,packet);
                     },this) {
-                if (binding) mux.set_port_range(binding->port_begin, binding->port_end);
+                if (binding) { mux.set_port_range(binding->port_begin, binding->port_end); mux.set_port_pool(binding->port_pool); }
                 else stopped = true;
             }
             ~MeshHost() {

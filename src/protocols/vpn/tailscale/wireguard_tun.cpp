@@ -194,25 +194,22 @@ namespace tailscale::wireguard_tun {
 
         auto fail_locked() noexcept -> bool { revoke_locked(); failed_ = true; return false; }
 
-        auto attach_locked(wireguard_routes::Plan const& plan) -> bool {
+        auto attach_locked(wireguard_routes::Plan const& plan, bool paths_only = false) -> bool {
             auto const& network = plan.network;
             if (options_.interface.empty()) {
                 std::array<unsigned, 2> counts{};
-                for (auto const& item : network.addresses)
-                    if (++counts[item.family == 6] > 1) return false;
+                for (auto const& item : network.addresses) if (++counts[item.family == 6] > 1) return false;
                 if (userspace_network_ != network) ++userspace_revision_;
-                userspace_network_ = network;
-                return true;
+                userspace_network_ = network; return true;
             }
             if (netlink_.failed()) return false;
             auto next_cfg = wireguard_routes::to_endpoint_tun_config(options_.interface, plan);
-            if (!netlink_.pending() && applied_tun_cfg_ && *applied_tun_cfg_ == next_cfg && tun_ready_) {
-                desired_tun_cfg_ = std::move(next_cfg);
-                return true;
+            if (!netlink_.pending() && applied_tun_cfg_ && *applied_tun_cfg_ == next_cfg && tun_ready_ &&
+                (paths_only || !netlink_.needs_reconfigure_when_unchanged())) {
+                desired_tun_cfg_ = std::move(next_cfg); return true;
             }
             tun_ready_ = false; ++applied_tun_version_; pending_tun_tx_.clear(); pending_tun_rx_.clear();
-            desired_tun_cfg_ = next_cfg;
-            desired_network_ = network;
+            desired_tun_cfg_ = next_cfg; desired_network_ = network;
             return netlink_.request_apply(std::move(next_cfg));
         }
 
@@ -279,15 +276,18 @@ namespace tailscale::wireguard_tun {
             };
             std::optional<wireguard_routes::DiscoveryLookup> verified;
             if (options_.discover_paths) verified.emplace(lookup_verified);
+            auto underlay_ok = [this](net::UdpEndpoint const& ep) noexcept -> bool {
+                return options_.interface.empty() || packet::has_physical_underlay_route(ep.family, ep.address).value_or(true);
+            };
+            std::optional<wireguard_routes::EndpointReachable> reach_cb;
+            if (!options_.interface.empty()) reach_cb.emplace(underlay_ok);
             wireguard_routes::Policy policy{
-                .accept_routes = options_.accept_routes,
-                .exit_node = options_.exit_node,
-                .exit_node_name = exit_node_name_owned_,
-                .exit_node_allow_lan_access = options_.exit_node_allow_lan_access,
+                .accept_routes = options_.accept_routes, .exit_node = options_.exit_node,
+                .exit_node_name = exit_node_name_owned_, .exit_node_allow_lan_access = options_.exit_node_allow_lan_access,
                 .advertise_routes = advertise_routes_owned_,
             };
             auto next = wireguard_routes::plan(state, policy, options_.mtu, protected_endpoints_owned_,
-                                               Wall::now(), options_.relay_region, verified, optional_protected_endpoints_owned_);
+                                               Wall::now(), options_.relay_region, verified, optional_protected_endpoints_owned_, reach_cb);
             if (!next) return fail_locked();
             state_ = nullptr;
             ++relay_revision_;
@@ -318,7 +318,7 @@ namespace tailscale::wireguard_tun {
             }
             uses_exit_node_ = next->exit_node_peer_id.has_value();
             lan_bypass_routes_ = next->lan_bypass_routes;
-            if (!attach_locked(*next)) return fail_locked();
+            if (!attach_locked(*next, paths_only)) return fail_locked();
             expires_ = next->expires;
             state_ = &state;
             if (magic_dns_) state.sync_magic_dns(*magic_dns_);
@@ -358,13 +358,10 @@ namespace tailscale::wireguard_tun {
         auto magic_dns() const noexcept -> std::shared_ptr<magic_dns::Resolver> { return magic_dns_; }
         auto install(map_session::State const& state) -> bool { std::lock_guard lock(mutex_); return install_locked(state, false); }
         auto revoke() noexcept -> void { std::lock_guard lock(mutex_); revoke_locked(); }
-        auto relay_ready(bool ready) noexcept -> void { std::lock_guard lock(mutex_); if (!ready) { ++relay_revision_; relay_packets_.clear(); } relay_ready_ = ready; }
-        auto select_relay(std::uint16_t region) noexcept -> void {
-            std::lock_guard lock(mutex_);
-            if (std::exchange(options_.relay_region, region) != region) { ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; relay_dirty_ = true; }
-        }
+        auto relay_ready(bool r) noexcept -> void { std::lock_guard lock(mutex_); if (!r) { ++relay_revision_; relay_packets_.clear(); } relay_ready_ = r; }
+        auto select_relay(std::uint16_t region) noexcept -> void { std::lock_guard lock(mutex_); if (std::exchange(options_.relay_region, region) != region) { ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; relay_dirty_ = true; } }
         auto set_relay_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { std::lock_guard lock(mutex_); relay_wake_fn_ = fn; relay_wake_ctx_ = ctx; }
-        auto add_protected_endpoint(net::UdpEndpoint ep, bool optional = false) -> bool {
+        auto add_protected_endpoint(net::UdpEndpoint ep, bool optional = false, bool flush = true) -> bool {
             std::size_t w = ep.family == 4 ? 4u : ep.family == 6 ? 16u : 0u;
             if (!w || std::ranges::all_of(std::span(ep.address).first(w), [](auto b) { return b == 0; })) return true;
             bool need_flush = false;
@@ -381,15 +378,35 @@ namespace tailscale::wireguard_tun {
                     else need_flush = !options_.interface.empty() && netlink_.pending();
                 }
             }
-            if (!need_flush) return true;
+            if (!need_flush || !flush) return true;
             if (!netlink_.flush_sync()) return false;
             std::lock_guard lock(mutex_);
             return sync_netlink_locked() && !failed_ && (!state_ || tun_ready_);
         }
-        auto applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return netlink_.applied_excludes(); }
-        auto has_verified_path(control::NodePublic const& node) const noexcept -> bool {
-            std::lock_guard lock(mutex_); discovery::Key k; std::ranges::copy(node.view(), k.begin()); return paths_.verified(k).has_value();
+        auto exit_node_relay_region_locked(map_session::State const* next_state) const noexcept -> std::uint16_t {
+            auto const* st = next_state ? next_state : state_;
+            if (!st || (options_.exit_node_name.empty() && !options_.exit_node)) return 0;
+            wireguard_routes::Policy pol{.exit_node = options_.exit_node, .exit_node_name = exit_node_name_owned_};
+            auto now = Wall::now();
+            for (auto const& p : st->peers()) {
+                if (!wireguard_routes::usable(p, now) || !p.offers_exit_node() ||
+                    !wireguard_routes::detail::matches_exit_node(p, pol) || p.home_derp <= 0 || p.home_derp > 65535) continue;
+                bool has_direct = false;
+                if (options_.discover_paths) {
+                    if (next_state) has_direct = paths_.would_keep_verified(p, now);
+                    else { discovery::Key k; std::ranges::copy(p.key.view(), k.begin()); has_direct = paths_.verified(k).has_value(); }
+                } else {
+                    has_direct = std::ranges::any_of(p.endpoints, [&](auto const& ep) {
+                        return options_.interface.empty() || packet::has_physical_underlay_route(ep.family, ep.address).value_or(true);
+                    });
+                }
+                return has_direct ? 0 : static_cast<std::uint16_t>(p.home_derp);
+            }
+            return 0;
         }
+        auto exit_node_relay_region(map_session::State const* s) const noexcept -> std::uint16_t { std::lock_guard lock(mutex_); return exit_node_relay_region_locked(s); }
+        auto applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return netlink_.applied_excludes(); }
+        auto has_verified_path(control::NodePublic const& n) const noexcept -> bool { std::lock_guard lock(mutex_); discovery::Key k; std::ranges::copy(n.view(), k.begin()); return paths_.verified(k).has_value(); }
         auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
             if (options_.interface.empty()) return true;
             if (!netlink_.flush_sync(timeout)) return false;
@@ -405,46 +422,20 @@ namespace tailscale::wireguard_tun {
         auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { std::lock_guard lock(mutex_); auto [fd, gen] = netlink_.native_fd_with_gen(); return {{port_ ? port_->native_handle() : -1, fd}, gen}; }
         auto device_name() const -> std::string { return netlink_.device_name(); }
         auto has_active_peers() const noexcept -> bool { std::lock_guard lock(mutex_); return !peers_.empty(); }
-        auto next_relay_packet() -> std::optional<RelayPacket> {
-            std::lock_guard lock(mutex_);
-            if (!state_ || !relay_ready_ || relay_packets_.empty()) return {};
-            auto packet = std::move(relay_packets_.front()); relay_packets_.pop_front(); return packet;
-        }
-        auto valid_relay_packet(RelayPacket const& packet) const noexcept -> bool {
-            std::lock_guard lock(mutex_);
-            return state_ && relay_ready_ && packet.revision == relay_revision_;
-        }
+        auto next_relay_packet() -> std::optional<RelayPacket> { std::lock_guard lock(mutex_); if (!state_ || !relay_ready_ || relay_packets_.empty()) return {}; auto p = std::move(relay_packets_.front()); relay_packets_.pop_front(); return p; }
+        auto valid_relay_packet(RelayPacket const& p) const noexcept -> bool { std::lock_guard lock(mutex_); return state_ && relay_ready_ && p.revision == relay_revision_; }
         auto userspace_network() const noexcept -> std::optional<Device::UserspaceNetwork> {
             std::lock_guard lock(mutex_);
             if (!state_ || !userspace_network_ || (expires_ && Wall::now() >= *expires_)) return {};
-            Device::UserspaceNetwork result{.revision = userspace_revision_};
+            Device::UserspaceNetwork r{.revision = userspace_revision_};
             for (auto const& item : userspace_network_->addresses) {
-                if (item.family == 4) { result.ipv4.emplace(); std::copy_n(item.address.begin(), 4, result.ipv4->begin()); }
-                else result.ipv6 = item.address;
+                if (item.family == 4) { r.ipv4.emplace(); std::copy_n(item.address.begin(), 4, r.ipv4->begin()); } else r.ipv6 = item.address;
             }
-            return result;
+            return r;
         }
-        auto send_ip(Bytes bytes) -> bool {
-            std::lock_guard lock(mutex_);
-            if (!userspace_network_) return false;
-            auto flow = tuple(bytes); auto now = Clock::now();
-            if (!flow || !permits(*flow, false, now) || !port_->enqueue_ip(bytes, now)) return false;
-            remember(*flow, now); return true;
-        }
-        auto receive_ip() -> std::optional<std::vector<std::uint8_t>> {
-            std::lock_guard lock(mutex_);
-            if (!userspace_network_) return {};
-            auto packet = link_.receive_packet();
-            if (!packet || !*packet) return {};
-            auto view = link_.packet_bytes(**packet);
-            return std::vector<std::uint8_t>(view.begin(), view.end());
-        }
-        auto deliver_relay(wireguard::Key const& peer, Bytes bytes) -> bool {
-            std::lock_guard lock(mutex_);
-            if (!state_ || !relay_ready_ || (expires_ && Wall::now() >= *expires_)) return true;
-            if (!port_->receive_relay(peer, bytes, Clock::now())) return fail_locked();
-            return true;
-        }
+        auto send_ip(Bytes b) -> bool { std::lock_guard lock(mutex_); if (!userspace_network_) return false; auto f = tuple(b); auto n = Clock::now(); if (!f || !permits(*f, false, n) || !port_->enqueue_ip(b, n)) return false; remember(*f, n); return true; }
+        auto receive_ip() -> std::optional<std::vector<std::uint8_t>> { std::lock_guard lock(mutex_); if (!userspace_network_) return {}; auto p = link_.receive_packet(); if (!p || !*p) return {}; auto v = link_.packet_bytes(**p); return std::vector<std::uint8_t>(v.begin(), v.end()); }
+        auto deliver_relay(wireguard::Key const& peer, Bytes bytes) -> bool { std::lock_guard lock(mutex_); if (!state_ || !relay_ready_ || (expires_ && Wall::now() >= *expires_)) return true; return port_->receive_relay(peer, bytes, Clock::now()) || fail_locked(); }
         auto poll() -> bool {
             std::lock_guard lock(mutex_);
             if (failed_ || !port_) return false;
@@ -454,36 +445,40 @@ namespace tailscale::wireguard_tun {
             if (relay_dirty_) { auto state = state_; if (!install_locked(*state, true)) return false; }
             if (!port_->poll(Clock::now(), Wall::now())) return fail_locked();
             paths_.poll(Clock::now(), [this](auto target, auto wire) { return port_->send_auxiliary(target, wire); });
-            if (paths_.changed()) { auto state = state_; if (!install_locked(*state, true)) return false; }
-            if (!pump_tun_locked()) return fail_locked();
-            return true;
+            if (paths_.changed()) {
+                if (auto need = exit_node_relay_region_locked(nullptr); need != 0 && options_.relay_region != need) { options_.relay_region = need; ++relay_revision_; relay_packets_.clear(); relay_ready_ = false; }
+                auto state = state_;
+                if (!install_locked(*state, true)) return false;
+            }
+            return pump_tun_locked() || fail_locked();
         }
     };
     Device::Device(std::span<const std::uint8_t> key, Options options) : impl_(std::make_unique<Impl>(key, options)) {}
     Device::~Device() = default;
-    auto Device::select_relay(std::uint16_t region) noexcept -> void { impl_->select_relay(region); }
+    auto Device::select_relay(std::uint16_t r) noexcept -> void { impl_->select_relay(r); }
     auto Device::mapping() const noexcept -> std::optional<net::UdpEndpoint> { return impl_->mapping(); }
     auto Device::discovery_key() const noexcept -> std::optional<control_messages::DiscoKey> { return impl_->discovery_key(); }
     auto Device::userspace_network() const noexcept -> std::optional<UserspaceNetwork> { return impl_->userspace_network(); }
-    auto Device::send_ip(std::span<const std::uint8_t> bytes) -> bool { return impl_->send_ip(bytes); }
+    auto Device::send_ip(std::span<const std::uint8_t> b) -> bool { return impl_->send_ip(b); }
     auto Device::receive_ip() -> std::optional<std::vector<std::uint8_t>> { return impl_->receive_ip(); }
     auto Device::open() -> bool { return impl_->open(); }
     auto Device::local_endpoint() const -> std::optional<net::UdpEndpoint> { return impl_->local_endpoint(); }
     auto Device::healthy() const noexcept -> bool { return impl_->healthy(); }
     auto Device::drained() const noexcept -> bool { return impl_->drained(); }
     auto Device::shutdown_tun() noexcept -> bool { return impl_->shutdown_tun(); }
-    auto Device::install(map_session::State const& state) -> bool { return impl_->install(state); }
+    auto Device::install(map_session::State const& s) -> bool { return impl_->install(s); }
     auto Device::revoke() noexcept -> void { impl_->revoke(); }
     auto Device::poll() -> bool { return impl_->poll(); }
-    auto Device::relay_ready(bool ready) noexcept -> void { impl_->relay_ready(ready); }
-    auto Device::set_relay_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_relay_wake(fn, ctx); }
-    auto Device::set_tun_wake(void(*fn)(void*) noexcept, void* ctx) noexcept -> void { impl_->set_tun_wake(fn, ctx); }
-    auto Device::add_protected_endpoint(net::UdpEndpoint ep, bool optional) -> bool { return impl_->add_protected_endpoint(ep, optional); }
-    auto Device::flush_tun_sync(std::chrono::milliseconds timeout) noexcept -> bool { return impl_->flush_tun_sync(timeout); }
+    auto Device::relay_ready(bool r) noexcept -> void { impl_->relay_ready(r); }
+    auto Device::set_relay_wake(void(*f)(void*) noexcept, void* c) noexcept -> void { impl_->set_relay_wake(f, c); }
+    auto Device::set_tun_wake(void(*f)(void*) noexcept, void* c) noexcept -> void { impl_->set_tun_wake(f, c); }
+    auto Device::add_protected_endpoint(net::UdpEndpoint e, bool o, bool fl) -> bool { return impl_->add_protected_endpoint(e, o, fl); }
+    auto Device::flush_tun_sync(std::chrono::milliseconds to) noexcept -> bool { return impl_->flush_tun_sync(to); }
     auto Device::applied_tun_config() const -> std::optional<packet::EndpointTunConfig> { return impl_->applied_tun_config(); }
     auto Device::applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>> { return impl_->applied_tun_snapshot(); }
     auto Device::applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return impl_->applied_tun_excludes(); }
-    auto Device::has_verified_path(control::NodePublic const& node) const noexcept -> bool { return impl_->has_verified_path(node); }
+    auto Device::has_verified_path(control::NodePublic const& n) const noexcept -> bool { return impl_->has_verified_path(n); }
+    auto Device::exit_node_relay_region(map_session::State const* s) const noexcept -> std::uint16_t { return impl_->exit_node_relay_region(s); }
     auto Device::watch_fds() const noexcept -> std::array<int, 2> { return impl_->watch_fds(); }
     auto Device::watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { return impl_->watch_fds_with_gen(); }
     auto Device::device_name() const -> std::string { return impl_->device_name(); }
@@ -492,6 +487,6 @@ namespace tailscale::wireguard_tun {
     auto Device::lan_bypass_routes() const -> std::vector<control_messages::Prefix> { return impl_->lan_bypass_routes(); }
     auto Device::magic_dns() const noexcept -> std::shared_ptr<magic_dns::Resolver> { return impl_->magic_dns(); }
     auto Device::next_relay_packet() -> std::optional<RelayPacket> { return impl_->next_relay_packet(); }
-    auto Device::valid_relay_packet(RelayPacket const& packet) const noexcept -> bool { return impl_->valid_relay_packet(packet); }
-    auto Device::deliver_relay(wireguard::Key const& peer, std::span<const std::uint8_t> bytes) -> bool { return impl_->deliver_relay(peer, bytes); }
+    auto Device::valid_relay_packet(RelayPacket const& p) const noexcept -> bool { return impl_->valid_relay_packet(p); }
+    auto Device::deliver_relay(wireguard::Key const& k, std::span<const std::uint8_t> b) -> bool { return impl_->deliver_relay(k, b); }
 }

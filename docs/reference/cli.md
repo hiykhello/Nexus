@@ -411,10 +411,10 @@ nexus tools fetch <url> [-c <config.kdl> | --config <config.kdl>] [-o <outbound>
 
 ### `nexus tools udp-probe`
 
-验证直连或经由本地 SOCKS5 UDP ASSOCIATE 转发的 UDP 双向连通性（支持 NTP、DNS、STUN 三类探针）。
+验证直连或经由本地 SOCKS5 UDP ASSOCIATE 转发的 UDP 双向连通性（支持 NTP、DNS、STUN 三类探针；使用 `--socks5` 时 `--target` 必须为数值 IP `<ip:port>`，拒绝域名目标）。
 
 ```sh
-nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <host:port>] \
+nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] [--socks5 <host:port>] \
   [--timeout-ms <ms: 默认 3000>] [--attempts <n: 默认 2>] [--json]
 ```
 

@@ -58,6 +58,7 @@ export namespace cli::run_detail {
         cli::CertReloaderHub* cert_reloaders = nullptr;
         std::shared_ptr<relay::SharedDnsGeneration>* dns_shared = nullptr;
         std::shared_ptr<corosio::io_context> shared_io_owner{};
+        std::string system_secrets_id{};
     };
 
     inline auto provider_refresh_process_options_match(config::Config const& a, config::Config const& b) noexcept -> bool {
@@ -129,7 +130,7 @@ export namespace cli::run_detail {
             auto [listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
                 group_health, snell_replay, network, reload_identity, log, reverse_cache, remote_rulesets, runtime_mode,
                 memory_shed, ssmapi_users, shared_io, tor_service, group_hooks, acme_credential, cert_reloaders,
-                dns_shared, shared_io_owner] = running;
+                dns_shared, shared_io_owner, system_secrets_id] = running;
             auto workers = reload_config->workers;
             if (!precomputed) {
                 auto parsed_ids = config::reload_identities(input);
@@ -167,6 +168,11 @@ export namespace cli::run_detail {
             RuleFileInput rule_input(path);
             auto staged_remote = remote_rulesets.prepare_reload(*config, input, rule_input);
             if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
+            if (!system_secrets_id.empty()) {
+                auto next_msec = cli::system_endpoint_secrets_fingerprint(*config, &rule_input);
+                if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+                if (*next_msec != system_secrets_id) return std::unexpected("system endpoint credential change requires restart");
+            }
             if (config->dns) {
                 auto loaded = load_dns_rules(*config->dns, rule_input);
                 if (!loaded) return std::unexpected(std::move(loaded.error()));
@@ -277,7 +283,7 @@ export namespace cli::run_detail {
             if (candidate.routes) {
                 auto compiled = publish_group_routes(candidate.listeners, *candidate.routes, *config, *files,
                     dns_key != dns_policy_identity || (config->dns && !config->dns->rule_files.empty()), {},
-                    candidate_health ? &*candidate_health : nullptr, candidate_mode, next);
+                    candidate_health ? &*candidate_health : nullptr, candidate_mode, next, *protections);
                 if (!compiled) return compiled;
             }
             for (auto& listener : candidate.listeners) {
@@ -379,8 +385,22 @@ export namespace cli::run_detail {
         auto next_secrets = cli::outbound_secrets_fingerprint(requested);
         if (!next_secrets) return std::unexpected(std::move(next_secrets.error()));
         bool secrets_changed = (*next_secrets != outbound_secrets_id);
+        auto check_early_system_secrets = [&]() -> std::expected<void, std::string> {
+            if (running.system_secrets_id.empty()) return {};
+            cli::RuleFileInput early_input(config_path);
+            if (requested.dns && !requested.dns->rule_files.empty()) {
+                auto staged = running.remote_rulesets.prepare_reload(requested, input, early_input);
+                if (!staged) return std::unexpected(std::move(staged.error()));
+            }
+            auto next_msec = cli::system_endpoint_secrets_fingerprint(requested, &early_input);
+            if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+            if (*next_msec != running.system_secrets_id)
+                return std::unexpected("system endpoint credential change requires restart");
+            return {};
+        };
         if (!running.config || (!running.routes && !listener_reload.tcp_admission)) {
             if (key != running.identity || secrets_changed) return std::unexpected(std::string(reload_unavailable));
+            if (auto ok = check_early_system_secrets(); !ok) return ok;
             if (running.config) running.config->outbound_display_names = std::move(requested.outbound_display_names);
             sync_reload_source();
             return {};
@@ -401,7 +421,7 @@ export namespace cli::run_detail {
         auto make_tun_rt = [&]() -> TunReloadRuntime {
             return {running.listeners, running.config, running.messages, running.routes, running.group_files,
                 running.group_health, running.identity, running.log, running.reverse_cache, running.remote_rulesets,
-                listener_reload.listener_generation};
+                listener_reload.listener_generation, running.system_secrets_id};
         };
         if (listener_reload.tcp_admission) {
             if (key == running.identity && !secrets_changed && !udp->has_listeners()) {
@@ -412,6 +432,7 @@ export namespace cli::run_detail {
                     commit_pruned(); sync_reload_source(); if (*pub) sync_meta();
                     return {};
                 }
+                if (auto ok = check_early_system_secrets(); !ok) return ok;
                 running.config->outbound_display_names = std::move(requested.outbound_display_names);
                 sync_reload_source();
                 return {};

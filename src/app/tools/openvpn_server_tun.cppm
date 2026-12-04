@@ -16,6 +16,7 @@ export namespace cli::openvpn_server_detail {
         std::jthread reader_;
         std::atomic_bool stop_{false};
         std::atomic_bool reader_failed_{false};
+        std::atomic_bool open_drained_{true};
         std::mutex write_mu_;
 
     public:
@@ -31,6 +32,7 @@ export namespace cli::openvpn_server_detail {
         auto stop_reader() noexcept -> void;
         auto close() noexcept -> void;
         [[nodiscard]] auto healthy() const noexcept -> bool;
+        [[nodiscard]] auto drained() const noexcept -> bool;
         [[nodiscard]] auto device_name() const noexcept -> std::string_view;
     };
 }

@@ -35,6 +35,7 @@ export namespace cli::run_detail {
         std::shared_ptr<dns::ReverseCache>& reverse_cache;
         RemoteRulesetManager& remote_rulesets;
         std::uint64_t config_generation = 0;
+        std::string_view system_secrets_id{};
     };
 
     namespace tun_reload_detail {
@@ -269,6 +270,11 @@ export namespace cli::run_detail {
             cli::RuleFileInput rule_input(config_path);
             auto staged_remote = rt.remote_rulesets.prepare_reload(requested, input, rule_input);
             if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
+            if (!rt.system_secrets_id.empty()) {
+                auto next_msec = cli::system_endpoint_secrets_fingerprint(requested, &rule_input);
+                if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+                if (*next_msec != rt.system_secrets_id) return std::unexpected("system endpoint credential change requires restart");
+            }
             std::optional<config::Config> selection;
             if (!rt.reload_config->selectors.empty() || (rt.reload_config->dns && !rt.reload_config->dns->rule_files.empty())) {
                 auto reselected = apply_selector_choices_safely(requested, choices, &rt.logs, pruned_out, &*rt.reload_config);
@@ -358,6 +364,11 @@ export namespace cli::run_detail {
             cli::RuleFileInput rule_input(config_path);
             auto staged_remote = rt.remote_rulesets.prepare_reload(next_cfg, input, rule_input);
             if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
+            if (!rt.system_secrets_id.empty()) {
+                auto next_msec = cli::system_endpoint_secrets_fingerprint(next_cfg, &rule_input);
+                if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+                if (*next_msec != rt.system_secrets_id) return std::unexpected("system endpoint credential change requires restart");
+            }
             if (next_cfg.dns) {
                 if (auto loaded = load_dns_rules(*next_cfg.dns, rule_input); !loaded)
                     return std::unexpected(std::move(loaded.error()));
@@ -381,7 +392,7 @@ export namespace cli::run_detail {
             auto active = rt.route_snapshots->load(std::memory_order_acquire);
             auto generation = active && !active->empty() ? active->front().generation + 1 : std::uint64_t{2};
             auto prev_transports = active && !active->empty() ? active->front().dns_transports : nullptr;
-            auto transports = cli::prepare_dns_transport_snapshot(next_cfg, generation, prev_transports, true, running_outbounds, rt.config_generation);
+            auto transports = cli::prepare_dns_transport_snapshot(next_cfg, generation, prev_transports, true, running_outbounds, rt.config_generation, *protections);
             if (!transports) return std::unexpected(std::move(transports.error()));
 
             std::shared_ptr<relay::DnsRuntimeSnapshot const> dns_runtime;

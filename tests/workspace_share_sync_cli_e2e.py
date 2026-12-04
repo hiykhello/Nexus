@@ -373,6 +373,15 @@ def test_udp_probe_direct_and_socks5(nexus: str, root: Path) -> None:
             assert ps.returncode == 0, (kind, "socks5", ps.stdout, ps.stderr)
             js = json.loads(ps.stdout)
             assert js["ok"] and js["kind"] == kind and js["via_socks5"] and expected_detail in js["detail"], js
+
+        # --socks5 must reject hostname targets cleanly before connecting
+        p_host_s5 = subprocess.run([nexus, "tools", "udp-probe", "--kind", "dns", "--target", "example.com:53",
+                                    "--socks5", f"127.0.0.1:{socks_port}", "--json"],
+                                   capture_output=True, text=True, timeout=10)
+        assert p_host_s5.returncode == 1, (p_host_s5.returncode, p_host_s5.stdout, p_host_s5.stderr)
+        j_host_s5 = json.loads(p_host_s5.stdout)
+        assert not j_host_s5["ok"] and j_host_s5["via_socks5"] and "numeric IP" in j_host_s5["error"], j_host_s5
+
         # Invalid non-UTF-8 --kind must still output valid UTF-8 JSON (replaced with U+FFFD)
         p_bad_utf8 = subprocess.run([nexus.encode(), b"tools", b"udp-probe", b"--kind", b"bad\xff\xfe", b"--json"],
                                     capture_output=True, timeout=10)

@@ -55,7 +55,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] stage $PKG_NAME in $OUT_DIR/${PKG_NAME}.tar.gz"
     echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.core.daemon.plist, completions/*"
     if [ -n "$APP_BIN" ]; then
-        echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus)"
+        echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus, Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist)"
         [ "$MAKE_DMG" -eq 1 ] && echo "[dry-run] stage DMG -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.dmg"
     fi
     exit 0
@@ -92,16 +92,19 @@ tar -C "$STAGE" -czf "$TARBALL" "$PKG_NAME"
 write_sha256 "$OUT_DIR" "${PKG_NAME}.tar.gz"
 echo "Packaged: $TARBALL"
 
-# 2. Nexus.app macOS GUI bundle (Contents/MacOS/Nexus + Contents/Helpers/nexus)
+# 2. Nexus.app macOS GUI bundle (Contents/MacOS/Nexus + Contents/Helpers/nexus + Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist)
 if [ -n "$APP_BIN" ]; then
     [ -x "$APP_BIN" ] || { echo "error: executable macOS app binary not found: $APP_BIN" >&2; exit 1; }
     HELPER_CORE="${CLIENT_BIN:-$BIN}"
     [ -x "$HELPER_CORE" ] || { echo "error: executable helper core not found: $HELPER_CORE" >&2; exit 1; }
+    GUI_DAEMON_PLIST="$ROOT/packaging/launchd/org.nexus.apple.daemon.plist"
+    [ -f "$GUI_DAEMON_PLIST" ] || { echo "error: GUI daemon launchd plist not found: $GUI_DAEMON_PLIST" >&2; exit 1; }
 
     APP_ROOT="$STAGE/app-stage/Nexus.app"
-    mkdir -p "$APP_ROOT/Contents/MacOS" "$APP_ROOT/Contents/Helpers" "$APP_ROOT/Contents/Resources"
+    mkdir -p "$APP_ROOT/Contents/MacOS" "$APP_ROOT/Contents/Helpers" "$APP_ROOT/Contents/Resources" "$APP_ROOT/Contents/Library/LaunchDaemons"
     install -m 0755 "$APP_BIN" "$APP_ROOT/Contents/MacOS/Nexus"
     install -m 0755 "$HELPER_CORE" "$APP_ROOT/Contents/Helpers/nexus"
+    install -m 0644 "$GUI_DAEMON_PLIST" "$APP_ROOT/Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist"
     install -m 0644 "$ROOT/packaging/desktop/nexus-desktop.svg" "$APP_ROOT/Contents/Resources/nexus-desktop.svg"
 
     cat > "$APP_ROOT/Contents/Info.plist" <<EOF

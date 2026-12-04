@@ -176,12 +176,14 @@ export namespace tailscale::wireguard_routes {
     }
 
     using DiscoveryLookup = functional::function_ref<std::optional<net::UdpEndpoint>(control::NodePublic const&) const>;
+    using EndpointReachable = functional::function_ref<bool(net::UdpEndpoint const&) const>;
 
     [[nodiscard]] inline auto plan(map_session::State const& state, Policy const& policy, std::uint16_t mtu,
                                    std::span<const net::UdpEndpoint> protected_endpoints, Wall::time_point now,
                                    std::uint16_t relay_region = 0,
                                    std::optional<DiscoveryLookup> discovery = std::nullopt,
-                                   std::span<const net::UdpEndpoint> optional_protected_endpoints = {})
+                                   std::span<const net::UdpEndpoint> optional_protected_endpoints = {},
+                                   std::optional<EndpointReachable> endpoint_reachable = std::nullopt)
         -> std::expected<Plan, Error> {
         auto self = state.self();
         if (!self || !usable(*self, now)) return std::unexpected(Error::unauthorized);
@@ -229,8 +231,13 @@ export namespace tailscale::wireguard_routes {
             std::optional<net::UdpEndpoint> direct;
             if (discovery) direct = (*discovery)(remote.key);
             else if (!remote.endpoints.empty()) {
-                auto const& endpoint = remote.endpoints.front();
-                direct = net::UdpEndpoint{endpoint.family, endpoint.address, endpoint.port};
+                for (auto const& endpoint : remote.endpoints) {
+                    net::UdpEndpoint candidate{endpoint.family, endpoint.address, endpoint.port};
+                    if (!endpoint_reachable || (*endpoint_reachable)(candidate)) {
+                        direct = candidate;
+                        break;
+                    }
+                }
             }
             bool relay = !direct && relay_region && remote.home_derp == relay_region;
             if (!relay && !direct) continue;

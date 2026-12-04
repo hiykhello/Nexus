@@ -125,48 +125,32 @@ namespace {
             platform::launchd_service_label("nexus") == "org.nexus.core.daemon" &&
             platform::launchd_service_label("org.nexus.core.daemon") == "org.nexus.core.daemon.org.nexus.core.daemon" &&
             platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.core.daemon.org.nexus.apple.daemon" &&
+            platform::launchd_service_label("NexusDesktop") == "org.nexus.core.daemon.NexusDesktop" &&
             platform::launchd_service_label("proxy") == "org.nexus.core.daemon.proxy" &&
             platform::launchd_service_label("NexusEdge") == "org.nexus.core.daemon.NexusEdge" &&
             platform::launchd_service_label("com.example.agent") == "org.nexus.core.daemon.com.example.agent" &&
             platform::launchd_service_label("org.nexus.core.daemon.edge") == "org.nexus.core.daemon.org.nexus.core.daemon.edge" &&
             platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.core.daemon.org.nexus.apple.daemon.edge" &&
-            platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge" &&
-            platform::legacy_launchd_service_labels("org.nexus.core.daemon") == std::vector<std::string>{"org.nexus.apple.daemon.org.nexus.core.daemon"} &&
-            platform::legacy_launchd_service_labels("edge") == std::vector<std::string>{"org.nexus.apple.daemon.edge"} &&
-            platform::legacy_launchd_service_labels("org.nexus.core.daemon.edge") == std::vector<std::string>{"org.nexus.apple.daemon.org.nexus.core.daemon.edge"},
-            "canonical launchd label mapping");
+            platform::launchd_service_label("example.edge") == "org.nexus.core.daemon.example.edge",
+            "canonical launchd label mapping is strictly disjoint from GUI label");
         {
-            auto make_plist = [](std::string_view lbl, std::string_view bin) {
-                return std::format("<plist><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string></array></dict></plist>", lbl, bin);
+            platform::ServiceSpec desktop_named{
+                .name = "NexusDesktop",
+                .binary_path = "/usr/local/bin/nexus",
+                .config_path = "/Users/op/Backups/NexusDesktop/config.kdl",
+                .working_dir = "/Users/op/Backups/NexusDesktop",
             };
-            require(!platform::is_gui_helper_launchd_plist(make_plist("org.nexus.apple.daemon.NexusDesktop", "/usr/local/bin/nexus")),
-                "standalone service named NexusDesktop is not misclassified as GUI helper");
-            require(!platform::is_gui_helper_launchd_plist(
-                "<plist><dict><key>Label</key><string>org.nexus.core.daemon</string><key>ProgramArguments</key><array>"
-                "<string>/usr/local/bin/nexus</string><string>run</string><string>--config</string>"
-                "<string>/Users/op/Backups/NexusDesktop/config.kdl</string></array>"
-                "<key>WorkingDirectory</key><string>/Users/op/Backups/NexusDesktop</string></dict></plist>"),
-                "standalone service with NexusDesktop config path is not misclassified as GUI helper");
-            auto u_missing = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(!u_missing.installed && u_missing.label == "org.nexus.core.daemon", "resolve detects absent canonical plist");
-            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << make_plist("org.nexus.apple.daemon", "/Library/Application Support/NexusDesktop/bin/nexus");
-            auto u_gui = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(!u_gui.installed && u_gui.label == "org.nexus.core.daemon", "resolve ignores GUI helper plist sharing legacy label");
+            auto plist_desktop = platform::render_launchd_plist(desktop_named);
+            require(plist_desktop.has_value() &&
+                plist_desktop->contains("<string>org.nexus.core.daemon.NexusDesktop</string>"),
+                "standalone service named NexusDesktop uses canonical core launchd label");
+            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << "<plist/>";
             require(platform::uninstall_service("nexus", false, false, tmp.string()).has_value() &&
-                std::filesystem::exists(tmp / "org.nexus.apple.daemon.plist"), "uninstall preserves GUI helper plist");
-            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << make_plist("org.nexus.apple.daemon", "/usr/local/bin/nexus");
-            auto u_leg = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(u_leg.installed && u_leg.label == "org.nexus.apple.daemon", "resolve falls back to owned legacy standalone plist");
-            std::ofstream(tmp / "org.nexus.apple.daemon.org.nexus.apple.daemon.edge.plist")
-                << make_plist("org.nexus.apple.daemon.org.nexus.apple.daemon.edge", "/usr/local/bin/nexus");
-            auto u_fqdn = platform::resolve_launchd_unit("org.nexus.apple.daemon.edge", false, tmp.string());
-            require(u_fqdn.installed && u_fqdn.label == "org.nexus.apple.daemon.org.nexus.apple.daemon.edge", "resolve migrates old FQDN legacy plist");
-            std::ofstream(tmp / "org.nexus.core.daemon.plist") << "<plist/>";
-            auto u_can = platform::resolve_launchd_unit("nexus", false, tmp.string());
-            require(u_can.installed && u_can.label == "org.nexus.core.daemon", "resolve detects canonical plist");
-            std::ofstream(tmp / "org.nexus.core.daemon.example.edge.plist") << "<plist/>";
-            auto u_dcan = platform::resolve_launchd_unit("example.edge", false, tmp.string());
-            require(u_dcan.installed && u_dcan.label == "org.nexus.core.daemon.example.edge", "resolve detects dotted canonical plist");
+                std::filesystem::exists(tmp / "org.nexus.apple.daemon.plist"),
+                "uninstall never touches GUI org.nexus.apple.daemon.plist");
+            require(platform::launchd_plist_path(platform::launchd_service_label("example.edge"), false, tmp.string()) ==
+                (tmp / "org.nexus.core.daemon.example.edge.plist").string(),
+                "dotted canonical launchd plist path");
         }
         std::filesystem::remove_all(tmp);
 

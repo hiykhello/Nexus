@@ -70,7 +70,7 @@ namespace cli::tailscale_endpoint {
         extern "C" inline auto on_standalone_signal(int sig) -> void { g_standalone_sig.store(sig, std::memory_order_relaxed); }
 
         struct Runtime {
-            Config const& config;
+            Config config;
             tls::ClientProfile const& tls_profile;
             noise::MachinePrivate const& machine;
             noise::NodePublic node;
@@ -85,6 +85,7 @@ namespace cli::tailscale_endpoint {
             UserspaceLink* userspace;
             std::shared_ptr<EndpointServices> services;
             io::io_context context;
+            bootstrap_detail::BootstrapRoutingGuard bootstrap_guard_;
             Connection* active = nullptr;
             bool registered = false, done = false, fatal = false;
             RelayState relay_state;
@@ -99,10 +100,13 @@ namespace cli::tailscale_endpoint {
                 : config(cfg), tls_profile(tls_prof), machine(mach), node(nd), static_pin(pin),
                   parsed_url(std::move(url)), device(dev), auth_key(auth), bound(bnd), relays(rel),
                   node_identity(nid), shutdown(std::move(st)), userspace(us), services(std::move(svc)),
-                  relay_state(config, device, context, relays, node_identity, services, fatal) { relay_state.userspace = (us != nullptr); }
+                  relay_state(config, device, context, relays, node_identity, services, fatal) {
+                relay_state.userspace = (us != nullptr); bootstrap_guard_.init(config);
+            }
             PktWaiter pkt_wait_;
             auto notify_pkt() noexcept -> void { pkt_wait_.notify(); }
             ~Runtime() {
+                bootstrap_guard_.stop();
                 if (services) services->attach_dns01_wake({});
                 if (dns01_bridge) dns01_bridge->detach();
                 if (userspace) userspace->set_wake(nullptr, nullptr);
@@ -178,6 +182,7 @@ namespace cli::tailscale_endpoint {
                 }
                 while (!finished && !stopping()) {
                     if (!device.poll() || (!userspace && !runner_detail::sync_system_dns_tun_state(relay_state))) { fatal = true; connection.cancel(); break; }
+                    runner_detail::sync_exit_node_relay_pin(relay_state);
                     if (userspace) userspace->synchronize(device);
                     if (auto mapping = device.mapping(); mapping != published) {
                         auto endpoints = advertised(mapping);
@@ -195,28 +200,24 @@ namespace cli::tailscale_endpoint {
             }
 
             auto attempt(std::uint64_t generation) -> capy::task<> {
-                struct Complete {
-                    Runtime& r;
-                    ~Complete() {
-                        r.active = nullptr;
-                        if (r.services) r.services->set_control_connected(false);
-                        r.done = true; r.context.stop();
-                    }
-                } complete{*this};
-                auto deadline = Clock::now() + std::chrono::seconds(10);
-                platform::TcpSocketOptions binding;
-                if (config.control && (!device.add_protected_endpoint(*config.control) || !runner_detail::sync_system_dns_tun_state(relay_state))) co_return;
+                struct Complete { Runtime& r; ~Complete() { r.active = nullptr; if (r.services) r.services->set_control_connected(false); r.done = true; r.context.stop(); } } complete{*this};
+                auto deadline = Clock::now() + std::chrono::seconds(10); platform::TcpSocketOptions binding;
+                auto protect_control = [&]() -> bool {
+                    if (!config.control) return true;
+                    if (!device.add_protected_endpoint(*config.control, false, false)) return false;
+                    if (userspace) return true;
+                    (void)runner_detail::sync_system_dns_tun_state(relay_state);
+                    return device.flush_tun_sync() && runner_detail::sync_system_dns_tun_state(relay_state, true);
+                };
+                if (!protect_control()) co_return;
                 std::optional<noise::ControlPublic> control_pin = static_pin;
                 if (!control_pin) {
                     Connector key_conn(context, make_control_resolver(), tls_profile, binding);
                     auto fetched = co_await ckf::fetch_control_key(key_conn, parsed_url, deadline);
                     if (!fetched || stopping()) co_return;
-                    if (!machine.agree(fetched->public_key)) {
-                        std::cerr << "Tailscale endpoint: invalid control public key from /key\n"; fatal = true; co_return;
-                    }
-                    control_pin = fetched->public_key;
-                    if (services) services->set_control_key_discovered(true);
-                    if (config.control && (!device.add_protected_endpoint(*config.control) || !runner_detail::sync_system_dns_tun_state(relay_state))) co_return;
+                    if (!machine.agree(fetched->public_key)) { std::cerr << "Tailscale endpoint: invalid control public key from /key\n"; fatal = true; co_return; }
+                    control_pin = fetched->public_key; if (services) services->set_control_key_discovered(true);
+                    if (!protect_control()) co_return;
                 }
                 auto budget = std::make_shared<memory::Budget>(16u << 20);
                 http2::ClientLimits limits; limits.shared_bytes = budget->limit();
@@ -448,10 +449,7 @@ namespace cli::tailscale_endpoint {
                       } catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
                   }) {}
             ~Impl() { stop_worker(); }
-            auto stop_worker() noexcept -> void {
-                thread.request_stop(); if (thread.joinable()) thread.join();
-                if (prepared.device) drained_flag = prepared.device->shutdown_tun();
-            }
+            auto stop_worker() noexcept -> void { thread.request_stop(); if (thread.joinable()) thread.join(); if (prepared.device) drained_flag = prepared.device->shutdown_tun(); }
         };
     SystemService::SystemService(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
     SystemService::~SystemService() { stop(); }
@@ -472,28 +470,22 @@ namespace cli::tailscale_endpoint {
                     return pro::make_proxy_shared<relay::MeshLinkFacade, AliasedOutboundLink>(std::move(reused), std::move(alias_reg));
             }
         }
-        auto services = std::make_shared<EndpointServices>(tag, config.state_dir);
-        services->expect_startup();
-        auto reg = std::make_shared<EndpointRegistry::Registration>(
-            EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation));
-        auto owned = std::make_shared<OutboundLink>(
-            [config = std::move(config), services, reg = std::move(reg)](std::stop_token stop, UserspaceLink& link) mutable {
-                try { return run_impl(config, false, stop, &link, services); }
-                catch (...) { services->mark_startup_failed("Tailscale endpoint worker threw during startup"); throw; }
-            });
+        auto services = std::make_shared<EndpointServices>(tag, config.state_dir); services->expect_startup();
+        auto reg = std::make_shared<EndpointRegistry::Registration>(EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation));
+        auto owned = std::make_shared<OutboundLink>([config = std::move(config), services, reg = std::move(reg)](std::stop_token stop, UserspaceLink& link) mutable {
+            try { return run_impl(config, false, stop, &link, services); }
+            catch (...) { services->mark_startup_failed("Tailscale endpoint worker threw during startup"); throw; }
+        });
         if (config.config_generation != 0 && !fp.empty()) LiveUserspaceTable::instance().record(tag, std::move(fp), owned, services);
         return pro::make_proxy_shared<relay::MeshLinkFacade, AliasedOutboundLink>(std::move(owned));
     }
-
     auto make_system_service(Config config) -> std::expected<std::unique_ptr<SystemService>, std::string> {
         if (!config.system) return std::unexpected("Tailscale system service requires system = true");
         auto tag = config.tag.empty() ? config.name : config.tag;
         auto prepared = prepare_endpoint(config, false, false);
         if (!prepared) return std::unexpected(prepared.error());
-        auto services = std::make_shared<EndpointServices>(tag, config.state_dir);
-        services->set_system_mode(true);
+        auto services = std::make_shared<EndpointServices>(tag, config.state_dir); services->set_system_mode(true);
         auto reg = EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation);
-        auto impl = std::make_unique<SystemService::Impl>(std::move(*prepared), std::move(services), std::move(reg));
-        return std::make_unique<SystemService>(std::move(impl));
+        return std::make_unique<SystemService>(std::make_unique<SystemService::Impl>(std::move(*prepared), std::move(services), std::move(reg)));
     }
 }

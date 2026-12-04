@@ -378,12 +378,23 @@ namespace config {
         if (!policy::dependency_order(result.servers.size(),edges))
             return error("circular DNS domain-resolver dependency");
         if (!result.views.empty() || (result.listen && (!result.disable_cache || result.fakeip))) {
-            auto policy=node;
-            std::erase_if(policy.children,[](auto const& field) { return field.name=="listen"; });
-            auto encoded=g::write_kdl(g::KdlDocument{std::move(policy)});
-            if (!encoded) return error("cannot encode the DNS message cache policy");
-            if (!result.views.empty()) result.policy_signature=*encoded;
-            if (result.listen && (!result.disable_cache || result.fakeip)) result.message_cache_policy=std::move(*encoded);
+            if (!result.views.empty()) {
+                auto view_policy = node;
+                std::erase_if(view_policy.children, [](auto const& field) {
+                    return field.name != "rule" && field.name != "rule-set" &&
+                        field.name != "strategy" && field.name != "edns";
+                });
+                auto encoded = g::write_kdl(g::KdlDocument{std::move(view_policy)});
+                if (!encoded) return error("cannot encode the DNS bootstrap view policy");
+                result.policy_signature = std::move(*encoded);
+            }
+            if (result.listen && (!result.disable_cache || result.fakeip)) {
+                auto policy = node;
+                std::erase_if(policy.children, [](auto const& field) { return field.name == "listen"; });
+                auto encoded = g::write_kdl(g::KdlDocument{std::move(policy)});
+                if (!encoded) return error("cannot encode the DNS message cache policy");
+                result.message_cache_policy = std::move(*encoded);
+            }
         }
         if (result.fakeip) {
             if (!result.listen) return error("fake-ip requires a DNS message listen endpoint");

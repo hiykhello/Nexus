@@ -61,7 +61,10 @@ namespace cli::tailscale_outbound {
             -> std::optional<tailscale_endpoint::BootstrapDnsServer> {
             if (!dns || !cfg.bootstrap_index || *cfg.bootstrap_index >= dns->servers.size()) return std::nullopt;
             auto const& srv = dns->servers[*cfg.bootstrap_index];
-            if (!srv.upstream || !srv.upstream->host.empty() || !srv.upstream->port) return std::nullopt;
+            if (srv.kind != config::DnsServerKind::standard || !srv.upstream || !srv.upstream->host.empty() ||
+                !srv.upstream->port || srv.upstream->tls || srv.upstream->detour || srv.upstream->detour_index ||
+                srv.upstream->detour_group || srv.upstream->resolver || srv.upstream->binding.configured())
+                return std::nullopt;
             return tailscale_endpoint::BootstrapDnsServer{
                 srv.upstream->address, srv.upstream->ipv6, srv.upstream->port, srv.upstream->tcp};
         }
@@ -226,11 +229,18 @@ namespace cli::tailscale_outbound {
     }
 
     auto make_system_service(config::TailscaleEndpoint const& cfg, std::string_view tag,
-                             config::DnsRouting const* dns, std::uint64_t config_generation)
+                             config::DnsRouting const* dns, std::uint64_t config_generation,
+                             std::shared_ptr<relay::Server> endpoint_server)
         -> std::expected<std::unique_ptr<SystemService>, std::string> {
         if (!cfg.l3.system) return std::unexpected("Tailscale system service requires system = true");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
+        if (cfg.bootstrap_index && !opts->bootstrap_server) {
+            if (!endpoint_server)
+                return std::unexpected("Tailscale bootstrap resolver requires runtime DNS server");
+            opts->bootstrap_relay_server = std::move(endpoint_server);
+            opts->bootstrap_relay_index = *cfg.bootstrap_index;
+        }
         opts->config_generation = config_generation;
         auto svc = tailscale_endpoint::make_system_service(std::move(*opts));
         if (!svc) return std::unexpected(svc.error());

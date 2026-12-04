@@ -189,9 +189,8 @@ namespace platform {
                                      nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
         }
 
-        auto copy_existing_dacl_to_handle(HANDLE dir_h, std::wstring const& target_leaf,
+        auto copy_existing_dacl_to_handle(HANDLE dir_h, std::wstring& leaf,
                                           std::filesystem::path const& dst_display, HANDLE dst_tmp_h) -> std::expected<void, std::string> {
-            std::wstring leaf = target_leaf;
             HANDLE raw_dst = INVALID_HANDLE_VALUE;
             NTSTATUS st = nt_open_rel(dir_h, leaf, READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                                       FILE_ATTRIBUTE_NORMAL, kShareAll, kFileOpen, kAnyOpts, nullptr, raw_dst);
@@ -311,7 +310,7 @@ namespace platform {
             parent, false, FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, nullptr);
         if (!dir_r) return std::unexpected(dir_r.error());
         WinHandleGuard dir_h{std::exchange(dir_r->h, INVALID_HANDLE_VALUE)};
-        auto const target_name = path.filename().native();
+        std::wstring target_name = path.filename().native();
         auto const base = path.filename().string();
         if (base.empty() || base == "." || base == ".." || target_name.empty() ||
             target_name.find(L'\\') != std::wstring::npos || target_name.find(L'/') != std::wstring::npos)
@@ -323,6 +322,13 @@ namespace platform {
             if (!windows_owner_only_sd(sd)) return std::unexpected("cannot allocate Windows owner security descriptor");
             sd_guard.ptr = sd;
         }
+        std::vector<std::byte> rename_buf(offsetof(FILE_RENAME_INFO, FileName) + (target_name.size() + 1) * sizeof(wchar_t), std::byte{0});
+        auto* rinfo = reinterpret_cast<FILE_RENAME_INFO*>(rename_buf.data());
+        rinfo->RootDirectory = dir_h.h;
+        rinfo->FileNameLength = static_cast<DWORD>(target_name.size() * sizeof(wchar_t));
+        std::ranges::copy(target_name, rinfo->FileName);
+        DWORD const rename_bytes = static_cast<DWORD>(rename_buf.size());
+
         auto tmp_leaf = std::filesystem::path(std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed))).native();
         HANDLE raw_tmp = INVALID_HANDLE_VALUE;
         NTSTATUS st = nt_open_rel(dir_h.h, tmp_leaf, GENERIC_WRITE | WRITE_DAC | DELETE | SYNCHRONIZE,
@@ -330,46 +336,35 @@ namespace platform {
         if (!NT_SUCCESS(st) || raw_tmp == INVALID_HANDLE_VALUE)
             return std::unexpected("cannot create temporary file: " + path.string());
         WinHandleGuard h{raw_tmp};
-        auto cleanup_tmp = [&]() noexcept {
-            if (h.h != INVALID_HANDLE_VALUE && h.h != nullptr) {
-                FILE_DISPOSITION_INFO disp{TRUE};
-                (void)::SetFileInformationByHandle(h.h, FileDispositionInfo, &disp, sizeof(disp));
-                h.reset();
+        struct TempFileGuard {
+            WinHandleGuard& handle;
+            bool committed = false;
+            ~TempFileGuard() noexcept {
+                if (!committed && handle.h != INVALID_HANDLE_VALUE && handle.h != nullptr) {
+                    FILE_DISPOSITION_INFO disp{TRUE};
+                    (void)::SetFileInformationByHandle(handle.h, FileDispositionInfo, &disp, sizeof(disp));
+                    handle.reset();
+                }
             }
-        };
+        } temp_guard{h};
         BY_HANDLE_FILE_INFORMATION tinfo{};
-        if (!::GetFileInformationByHandle(h.h, &tinfo) || (tinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-            cleanup_tmp();
+        if (!::GetFileInformationByHandle(h.h, &tinfo) || (tinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             return std::unexpected("unsafe temporary file: " + path.string());
-        }
         for (std::size_t off = 0; off < data.size();) {
             DWORD const chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - off, 1u << 20));
             DWORD written = 0;
-            if (!::WriteFile(h.h, data.data() + off, chunk, &written, nullptr) || written == 0) {
-                cleanup_tmp();
+            if (!::WriteFile(h.h, data.data() + off, chunk, &written, nullptr) || written == 0)
                 return std::unexpected("failed writing file: " + path.string());
-            }
             off += static_cast<std::size_t>(written);
         }
-        if (!::FlushFileBuffers(h.h)) {
-            cleanup_tmp();
+        if (!::FlushFileBuffers(h.h))
             return std::unexpected("failed flushing file: " + path.string());
-        }
         if (set_windows_owner_perms) {
-            if (!apply_owner_dacl_handle(h.h)) {
-                cleanup_tmp();
+            if (!apply_owner_dacl_handle(h.h))
                 return std::unexpected("cannot apply private ACL to file: " + path.string());
-            }
         } else if (auto preserved = copy_existing_dacl_to_handle(dir_h.h, target_name, path, h.h); !preserved) {
-            cleanup_tmp();
             return std::unexpected(preserved.error());
         }
-        std::vector<std::byte> rename_buf(offsetof(FILE_RENAME_INFO, FileName) + (target_name.size() + 1) * sizeof(wchar_t), std::byte{0});
-        auto* rinfo = reinterpret_cast<FILE_RENAME_INFO*>(rename_buf.data());
-        rinfo->RootDirectory = dir_h.h;
-        rinfo->FileNameLength = static_cast<DWORD>(target_name.size() * sizeof(wchar_t));
-        std::ranges::copy(target_name, rinfo->FileName);
-        DWORD const rename_bytes = static_cast<DWORD>(rename_buf.size());
         bool renamed = false;
 #if defined(FILE_RENAME_FLAG_REPLACE_IF_EXISTS) && defined(FILE_RENAME_FLAG_POSIX_SEMANTICS)
         if constexpr (requires { FileRenameInfoEx; rinfo->Flags; }) {
@@ -391,10 +386,9 @@ namespace platform {
         rinfo->ReplaceIfExists = TRUE;
         renamed = ::SetFileInformationByHandle(h.h, FileRenameInfo, rinfo, rename_bytes) != 0;
 #endif
-        if (!renamed) {
-            cleanup_tmp();
+        if (!renamed)
             return std::unexpected("failed replacing file: " + path.string());
-        }
+        temp_guard.committed = true;
         h.reset();
         return {};
     }

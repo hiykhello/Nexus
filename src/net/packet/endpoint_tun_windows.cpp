@@ -154,6 +154,7 @@ namespace packet::endpoint_tun_detail {
                 }
                 network_.stop();
                 tun_.close();
+                (void)network_.close_final();
                 if (wake_to_close) (void)::CloseHandle(wake_to_close);
             }
         };
@@ -183,13 +184,18 @@ namespace packet::endpoint_tun_detail {
         WindowsTunNetwork network;
         if (auto st = network.start(tun->luid(), plan); !st) {
             network.stop();
-            if (!network.drained() && cleanup_drained_out) *cleanup_drained_out = false;
             tun->close();
+            if (!network.close_final() && cleanup_drained_out) *cleanup_drained_out = false;
             return std::unexpected("cannot configure Windows Wintun routes: " + st.error().message());
         }
         auto backend = std::make_unique<WindowsEndpointTunBackend>(
             std::move(*tun), std::move(network), plan, std::move(dev_name));
         backend->attach_wake(ev_guard.release());
         return backend;
+    }
+}
+namespace packet {
+    auto has_physical_underlay_route(std::uint8_t family, std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool> {
+        return has_windows_physical_underlay_route(family, address);
     }
 }

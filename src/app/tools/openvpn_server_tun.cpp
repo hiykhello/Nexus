@@ -62,10 +62,12 @@ namespace cli::openvpn_server_detail {
     auto OpenVpnServerTunBridge::start(config::OpenVpnServerEndpoint const& ep,
                                        relay::endpoints::OpenVpnServerHost& host)
         -> std::expected<void, std::string> {
+        open_drained_.store(true, std::memory_order_release);
         auto cfg = build_openvpn_server_tun_config(ep);
         if (!cfg) return std::unexpected(cfg.error());
-        auto opened = packet::EndpointSystemTunDevice::open(*cfg);
-        if (!opened) return std::unexpected(opened.error());
+        bool open_drained = true;
+        auto opened = packet::EndpointSystemTunDevice::open(*cfg, &open_drained);
+        if (!opened) { open_drained_.store(open_drained, std::memory_order_release); return std::unexpected(opened.error()); }
         tun_ = std::move(*opened);
         stop_.store(false, std::memory_order_release);
         reader_failed_.store(false, std::memory_order_release);
@@ -121,6 +123,9 @@ namespace cli::openvpn_server_detail {
 
     auto OpenVpnServerTunBridge::healthy() const noexcept -> bool {
         return !reader_failed_.load(std::memory_order_acquire) && (!tun_ || tun_->healthy());
+    }
+    auto OpenVpnServerTunBridge::drained() const noexcept -> bool {
+        return open_drained_.load(std::memory_order_acquire) && (!tun_ || tun_->drained());
     }
 
     auto OpenVpnServerTunBridge::device_name() const noexcept -> std::string_view {

@@ -21,7 +21,8 @@ export namespace cli::tailscale_outbound {
         -> std::expected<void, std::string>;
     [[nodiscard]] auto make_system_service(config::TailscaleEndpoint const&, std::string_view tag,
                                            config::DnsRouting const* dns = nullptr,
-                                           std::uint64_t config_generation = 0)
+                                           std::uint64_t config_generation = 0,
+                                           std::shared_ptr<relay::Server> endpoint_server = {})
         -> std::expected<std::unique_ptr<SystemService>, std::string>;
 
     enum class DnsAction : std::uint8_t { not_ready, answer_local, nxdomain, forward, no_default_resolvers };

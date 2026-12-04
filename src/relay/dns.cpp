@@ -448,6 +448,21 @@ namespace relay {
         -> capy::task<std::optional<std::vector<corosio::endpoint>>> { co_return co_await resolve_bootstrap_impl(s,c,sel,std::move(n),p,d,s.dns_operation,s.cancel_dns); }
     auto resolve_bootstrap_owned(Session& s, corosio::io_context& c, DnsSlot& sl, std::size_t sel, std::string n, std::uint16_t p, Clock::time_point d)
         -> capy::task<std::optional<std::vector<corosio::endpoint>>> { co_return co_await resolve_bootstrap_impl(s,c,sel,std::move(n),p,d,sl.operation,sl.cancel_operation,&sl.canceled); }
+
+    auto Server::resolve_bootstrap_host(std::size_t selected, std::string host, std::uint16_t port, Clock::time_point deadline)
+        -> capy::task<std::optional<std::vector<io::endpoint>>> {
+        if (!running || !port || host.empty()) co_return std::nullopt;
+        auto lease = acquire_session();
+        if (!lease) co_return std::nullopt;
+        Session session(context);
+        attach_session(session, std::move(*lease));
+        DnsSlot slot{};
+        utility::scope_exit cleanup([&]() noexcept {
+            slot.cancel();
+            session.close();
+        });
+        co_return co_await resolve_bootstrap_owned(session, context, slot, selected, std::move(host), port, deadline);
+    }
 #ifdef NEXUS_DNS_RESPONSE
     auto resolve_destination_race(Session& session,corosio::io_context& context,std::string name,std::uint16_t port,
         Clock::time_point deadline,policy::DnsContext input,std::span<dns::ResponseRaceMode const> modes) -> capy::task<DnsResult> {

@@ -104,7 +104,7 @@ namespace cli {
             std::cerr << "usage:\n  nexus tools connect <host:port> [--timeout-ms N]\n"
                       << "  nexus tools stun [--server host:port] [--timeout-ms N] [--full] [--json]\n"
                       << "  nexus tools fetch <url> [--config path] [--outbound tag] [--method GET|HEAD|POST] [--body text] [--header \"K: V\"] [--http auto|1.1|2|3] [--timeout-ms N] [--json]\n"
-                      << "  nexus tools udp-probe --kind <ntp|dns|stun> [--target host:port] [--socks5 host:port] [--timeout-ms 3000] [--attempts 2] [--json]\n";
+                      << "  nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] [--socks5 host:port] [--timeout-ms 3000] [--attempts 2] [--json]\n";
         };
         if (argc < 2 || std::string_view(argv[1]) == "--help") { usage(); return argc < 2 ? 2 : 0; }
         std::string_view sub = argv[1];

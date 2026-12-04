@@ -253,7 +253,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             auto const& files=active_groups ? *group_route_files : *route_files;
             if (has_routed_tun) if (auto rec = tun_live_reload.record_initial_route_sets(*config, files); !rec)
                 return log_failure(logs, logging::Domain::core, "TUN route-set", rec.error());
-            if(auto result=publish_group_routes(listeners,*route_snapshots,*config,files); !result) return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
+            if(auto result=publish_group_routes(listeners,*route_snapshots,*config,files,false,{},nullptr,{},0,*dns_transports); !result) return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
         }
         if (config->dns) if (auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache,*shared_outbounds,1); !prepared)
             return log_failure(logs,logging::Domain::core,"DNS listener",prepared.error());
@@ -271,7 +271,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!control_socket.empty() || control_http_config) route_outbound_names=cli::outbound_names(*config);
         if (auto sec=cli::outbound_secrets_fingerprint(*config); !sec) return log_failure(logs,logging::Domain::core,"outbound credentials",sec.error());
         else outbound_secrets_id=std::move(*sec);
-        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
+        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config, &rule_input); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
         else masque_secrets_id=std::move(*msec);
         if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config ||
             masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0 || system_endpoints.has_endpoints())
@@ -336,11 +336,6 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         bool const secrets_changed = (*next_sec != outbound_secrets_id);
         if (reload_config && !system_endpoints_reload_compatible(*reload_config, requested))
             return std::unexpected("system endpoint change requires restart");
-        if (secrets_changed || !masque_secrets_id.empty()) {
-            auto next_msec = cli::system_endpoint_secrets_fingerprint(requested);
-            if (!next_msec) return std::unexpected(std::move(next_msec.error()));
-            if (*next_msec != masque_secrets_id) return std::unexpected("system endpoint credential change requires restart");
-        }
         auto staged_ovpn = openvpn_servers.prepare_reload(requested, &logs, secrets_changed);
         if (!staged_ovpn) return std::unexpected(std::move(staged_ovpn.error()));
         auto staged_secrets = outbound_secrets_id;
@@ -349,7 +344,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
              group_health, snell_replay, network, reload_identity, logs, reverse_cache, remote_rulesets,
              route_mode.shared, host.memory_shed, ssmapi_users, shared_io.get(),
              host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders,
-             &dns_generation, shared_io},
+             &dns_generation, shared_io, masque_secrets_id},
             run_args.config_path, input, std::move(requested), reload_source, staged_secrets, reload_unavailable,
             traffic_stats || control.active() || http_control.active() || need_interrupt_traffic,
             provider_sync_trigger || proxy_providers.has_providers() || (staged_providers && staged_providers->has_providers()),

@@ -176,6 +176,7 @@ namespace packet::endpoint_tun_detail {
                 }
                 network_.stop();
                 tun_.close();
+                (void)network_.close_final();
                 if (rd >= 0) (void)::close(rd);
                 if (wr >= 0) (void)::close(wr);
             }
@@ -206,13 +207,18 @@ namespace packet::endpoint_tun_detail {
         DarwinTunNetwork network;
         if (auto st = network.start(dev_name, plan); !st) {
             network.stop();
-            if (!network.drained() && cleanup_drained_out) *cleanup_drained_out = false;
             tun->close();
+            if (!network.close_final() && cleanup_drained_out) *cleanup_drained_out = false;
             return std::unexpected("cannot configure macOS utun routes: " + st.error().message());
         }
         auto backend = std::make_unique<DarwinEndpointTunBackend>(
             std::move(*tun), std::move(network), plan, std::move(dev_name));
         backend->attach_wake(pipe_guard.release());
         return backend;
+    }
+}
+namespace packet {
+    auto has_physical_underlay_route(std::uint8_t family, std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool> {
+        return has_darwin_physical_underlay_route(family, address);
     }
 }

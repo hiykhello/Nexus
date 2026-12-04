@@ -50,21 +50,29 @@ namespace cli {
     }
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const& options,
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
-        dns::detail::TransportSnapshotRef snapshot,std::optional<std::string>* trust_identity_out)
+        dns::detail::TransportSnapshotRef snapshot,std::optional<std::string>* trust_identity_out,
+        tls::SharedTrustAnchors const* pinned_anchors,tls::SharedTrustAnchors* trust_anchors_out)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
         if (trust_identity_out) trust_identity_out->reset();
+        if (trust_anchors_out) trust_anchors_out->reset();
         std::optional<tls::ScopedPreloadedTrustAnchors> preloaded;
         if (!profile.ca_file.empty()) {
             if (!platform::is_absolute_path(profile.ca_file))
                 return std::unexpected("TLS CA path must be absolute");
-            auto anchors = tls::load_shared_trust_bundle(profile.ca_file);
-            if (!anchors) return std::unexpected("cannot load TLS CA bundle");
+            tls::SharedTrustAnchors anchors;
+            if (pinned_anchors && *pinned_anchors) anchors = *pinned_anchors;
+            else {
+                auto loaded = tls::load_shared_trust_bundle(profile.ca_file);
+                if (!loaded) return std::unexpected("cannot load TLS CA bundle");
+                anchors = std::move(*loaded);
+            }
             if (trust_identity_out) {
-                auto id = hash_trust_anchors(**anchors);
+                auto id = hash_trust_anchors(*anchors);
                 if (!id) return std::unexpected(std::move(id.error()));
                 *trust_identity_out = std::move(*id);
             }
-            preloaded.emplace(profile.ca_file, std::move(*anchors));
+            if (trust_anchors_out) *trust_anchors_out = anchors;
+            preloaded.emplace(profile.ca_file, std::move(anchors));
         }
         switch (profile.transport) {
         case config::DnsSecurity::tls:

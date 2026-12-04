@@ -223,15 +223,20 @@ namespace tls {
         bool hybrid_only,std::span<std::string_view const> alpn) -> std::expected<ClientProfile,std::string> {
         if (!ca.empty() && !platform::is_absolute_path(ca))
             return std::unexpected("TLS CA path must be absolute");
-        std::expected<SharedTrustAnchors, TrustBundleError> anchors;
+        std::optional<SharedTrustAnchors> preloaded;
         if (!ca.empty()) {
             for (auto const* cur = g_preloaded_trust_anchors; cur; cur = cur->prev_) {
-                if (cur->ca_path_ == ca && cur->anchors_) { anchors = cur->anchors_; break; }
+                if (cur->ca_path_ == ca && cur->anchors_) { preloaded = cur->anchors_; break; }
             }
         }
-        if (!anchors) anchors = ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
-        if (!anchors) return std::unexpected(ca.empty() ? "cannot load system TLS CA bundle" : "cannot load TLS CA bundle");
-        ClientProfile profile{std::string(name),std::move(*anchors),key_share,hybrid_only};
+        SharedTrustAnchors resolved_anchors;
+        if (preloaded) resolved_anchors = std::move(*preloaded);
+        else {
+            auto loaded = ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
+            if (!loaded) return std::unexpected(ca.empty() ? "cannot load system TLS CA bundle" : "cannot load TLS CA bundle");
+            resolved_anchors = std::move(*loaded);
+        }
+        ClientProfile profile{std::string(name),std::move(resolved_anchors),key_share,hybrid_only};
         if (alpn.size()>16) return std::unexpected("too many TLS application protocols");
         for (auto value:alpn) profile.alpn.emplace_back(value);
         if (auto checked=profile.validate(); !checked) return std::unexpected(checked.error());

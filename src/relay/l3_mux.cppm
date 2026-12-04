@@ -13,6 +13,7 @@ import tcp.send;
 import tcp.receive;
 import capy;
 import corosio;
+import relay.l3_port_pool;
 
 export namespace relay {
     struct L3Endpoint {
@@ -149,10 +150,12 @@ export namespace relay {
         void* send_ctx_;
         std::uint16_t port_begin_ = 32768, port_end_ = 60999;
         std::uint16_t next_port_ = 32768;
+        std::shared_ptr<L3PortPool> port_pool_;
         PortTable<TcpFlow> tcp_;
         PortTable<UdpFlow> udp_;
 
         auto alloc_tcp_port() -> std::optional<std::uint16_t> {
+            if (port_pool_) return port_pool_->acquire_tcp();
             std::uint32_t span = static_cast<std::uint32_t>(port_end_) - port_begin_ + 1u;
             for (std::uint32_t n = 0; n < span; ++n) {
                 std::uint16_t p = next_port_;
@@ -161,8 +164,8 @@ export namespace relay {
             }
             return std::nullopt;
         }
-
         auto alloc_udp_port() -> std::optional<std::uint16_t> {
+            if (port_pool_) return port_pool_->acquire_udp();
             std::uint32_t span = static_cast<std::uint32_t>(port_end_) - port_begin_ + 1u;
             for (std::uint32_t n = 0; n < span; ++n) {
                 std::uint16_t p = next_port_;
@@ -284,16 +287,18 @@ export namespace relay {
     public:
         L3Mux(L3Endpoint cfg, SendPacketFn send_fn, void* send_ctx) noexcept
             : cfg_(cfg), send_fn_(send_fn), send_ctx_(send_ctx) {}
+        ~L3Mux() { reset_flows(); }
 
         [[nodiscard]] auto endpoint() const noexcept -> L3Endpoint const& { return cfg_; }
         auto set_endpoint(L3Endpoint cfg) noexcept -> void { cfg_ = cfg; }
         auto set_port_range(std::uint16_t begin, std::uint16_t end) noexcept -> void {
             if (begin >= 1024 && begin <= end) { port_begin_ = begin; port_end_ = end; next_port_ = begin; }
         }
+        auto set_port_pool(std::shared_ptr<L3PortPool> pool) noexcept -> void { port_pool_ = std::move(pool); }
         auto reset_flows() -> void {
-            for (auto& f : tcp_.items()) { f->state = TcpFlow::State::closed; f->changed.set(); }
+            for (auto& f : tcp_.items()) { f->state = TcpFlow::State::closed; f->changed.set(); if (port_pool_) port_pool_->release_tcp(f->local_port); }
             tcp_.clear();
-            for (auto& f : udp_.items()) { f->closed = true; f->rx_event.set(); }
+            for (auto& f : udp_.items()) { f->closed = true; f->rx_event.set(); if (port_pool_) port_pool_->release_udp(f->local_port); }
             udp_.clear();
         }
         [[nodiscard]] auto active() const noexcept -> bool { return !tcp_.empty() || !udp_.empty(); }
@@ -301,36 +306,25 @@ export namespace relay {
         auto open_tcp(corosio::endpoint const& dst, std::uint32_t iss, std::uint64_t now) -> std::shared_ptr<TcpFlow> {
             bool is_v6 = dst.address().is_v6();
             if ((is_v6 && !cfg_.has_v6) || (!is_v6 && !cfg_.has_v4)) return nullptr;
-            auto port = alloc_tcp_port();
-            if (!port) return nullptr;
+            auto port = alloc_tcp_port(); if (!port) return nullptr;
+            struct Guard { L3PortPool* pool; std::uint16_t p; bool armed; ~Guard() { if (armed && pool) pool->release_tcp(p); } } pg{port_pool_.get(), *port, true};
             auto flow = std::make_shared<TcpFlow>();
-            flow->is_v6 = is_v6;
-            flow->local_port = *port;
-            flow->remote_port = dst.port();
-            flow->iss = iss;
-            flow->syn_deadline = now + 1000;
-            if (is_v6) {
-                auto b = dst.address().to_v6().to_bytes();
-                std::ranges::copy(b, flow->remote.begin());
-            } else {
-                auto b = dst.address().to_v4().to_bytes();
-                std::ranges::copy(b, flow->remote.begin());
-            }
-            tcp_.insert(flow);
+            flow->is_v6 = is_v6; flow->local_port = *port; flow->remote_port = dst.port();
+            flow->iss = iss; flow->syn_deadline = now + 1000;
+            if (is_v6) { auto b = dst.address().to_v6().to_bytes(); std::ranges::copy(b, flow->remote.begin()); }
+            else { auto b = dst.address().to_v4().to_bytes(); std::ranges::copy(b, flow->remote.begin()); }
+            tcp_.insert(flow); pg.armed = false;
             (void)emit_syn(*flow);
             return flow;
         }
-
         auto close_tcp(TcpFlow& f) -> void {
-            auto* found = tcp_.find(f.local_port);
-            if (!found || found != &f) return;
+            auto* found = tcp_.find(f.local_port); if (!found || found != &f) return;
             if (f.state == TcpFlow::State::established) {
                 auto s = f.fin_sent ? f.fin_seq + 1 : f.send->next();
                 (void)emit_tcp(f, s, f.recv->next(), 0x04, 0, {}, {});
             }
-            f.state = TcpFlow::State::closed;
-            f.changed.set();
-            (void)tcp_.erase(f.local_port, &f);
+            f.state = TcpFlow::State::closed; f.changed.set();
+            if (tcp_.erase(f.local_port, &f) && port_pool_) port_pool_->release_tcp(f.local_port);
         }
 
         auto request_fin(TcpFlow& f, std::uint64_t now) -> void {
@@ -373,20 +367,17 @@ export namespace relay {
         }
 
         auto open_udp() -> std::shared_ptr<UdpFlow> {
-            auto port = alloc_udp_port();
-            if (!port) return nullptr;
+            auto port = alloc_udp_port(); if (!port) return nullptr;
+            struct Guard { L3PortPool* pool; std::uint16_t p; bool armed; ~Guard() { if (armed && pool) pool->release_udp(p); } } pg{port_pool_.get(), *port, true};
             auto flow = std::make_shared<UdpFlow>();
             flow->local_port = *port;
-            udp_.insert(flow);
+            udp_.insert(flow); pg.armed = false;
             return flow;
         }
-
         auto close_udp(UdpFlow& f) -> void {
-            auto* found = udp_.find(f.local_port);
-            if (!found || found != &f) return;
-            f.closed = true;
-            f.rx_event.set();
-            (void)udp_.erase(f.local_port, &f);
+            auto* found = udp_.find(f.local_port); if (!found || found != &f) return;
+            f.closed = true; f.rx_event.set();
+            if (udp_.erase(f.local_port, &f) && port_pool_) port_pool_->release_udp(f.local_port);
         }
 
         auto send_udp(UdpFlow const& f, bool is_v6, std::span<std::uint8_t const> dst,

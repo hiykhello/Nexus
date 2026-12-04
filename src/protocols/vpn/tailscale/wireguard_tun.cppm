@@ -62,12 +62,13 @@ export namespace tailscale::wireguard_tun {
         auto relay_ready(bool) noexcept -> void;
         auto set_relay_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
         auto set_tun_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
-        auto add_protected_endpoint(net::UdpEndpoint ep, bool optional = false) -> bool;
+        auto add_protected_endpoint(net::UdpEndpoint ep, bool optional = false, bool flush = true) -> bool;
         [[nodiscard]] auto flush_tun_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool;
         [[nodiscard]] auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig>;
         [[nodiscard]] auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>>;
         [[nodiscard]] auto applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>>;
         [[nodiscard]] auto has_verified_path(control::NodePublic const&) const noexcept -> bool;
+        [[nodiscard]] auto exit_node_relay_region(map_session::State const* next_state = nullptr) const noexcept -> std::uint16_t;
         [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
         [[nodiscard]] auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t>;
         [[nodiscard]] auto device_name() const -> std::string;

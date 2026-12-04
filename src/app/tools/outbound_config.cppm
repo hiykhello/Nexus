@@ -3,6 +3,7 @@ import std;
 import config;
 import platform.socket_options;
 import cli.dns_transports;
+import cli.route_files;
 import relay;
 
 export namespace cli {
@@ -21,10 +22,10 @@ export namespace cli {
     auto configure_outbounds(relay::Server&,config::Config const&,std::span<DnsProtection const>,
         relay::SharedOutboundsHandle,std::uint64_t config_generation = 0) -> std::expected<void,std::string>;
     [[nodiscard]] auto outbound_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
-    [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
-    [[nodiscard]] inline auto masque_endpoint_secrets_fingerprint(config::Config const& cfg)
+    [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&, RuleFileInput* = nullptr) -> std::expected<std::string,std::string>;
+    [[nodiscard]] inline auto masque_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input = nullptr)
         -> std::expected<std::string,std::string> {
-        return system_endpoint_secrets_fingerprint(cfg);
+        return system_endpoint_secrets_fingerprint(cfg, rule_input);
     }
 
     namespace masque_reload_detail {
@@ -65,113 +66,13 @@ export namespace cli {
                 same_opt(a.transport, b.transport, same_http_upgrade) && same_opt(a.grpc, b.grpc, same_grpc) &&
                 same_opt(a.multiplex, b.multiplex, eq) && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;
         }
-        inline auto same_masque_client(config::MasqueClientEndpoint const& a, config::MasqueClientEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.authority == b.authority &&
-                a.server_name == b.server_name && a.ca_file == b.ca_file && a.certificate_sha256 == b.certificate_sha256 &&
-                a.remote_public_key_spki == b.remote_public_key_spki && a.key_exchange == b.key_exchange &&
-                a.fingerprint == b.fingerprint && a.version == b.version && a.disable_version_fallback == b.disable_version_fallback &&
-                a.path == b.path && a.protocol == b.protocol && a.headers == b.headers && a.bearer_file == b.bearer_file &&
-                a.basic_username == b.basic_username && a.basic_password_file == b.basic_password_file &&
-                a.local_v4 == b.local_v4 && a.local_v6 == b.local_v6 && a.local_addresses == b.local_addresses &&
-                a.advertise_routes == b.advertise_routes && a.handshake_timeout_ms == b.handshake_timeout_ms &&
-                a.idle_timeout_ms == b.idle_timeout_ms && a.connect_timeout_ms == b.connect_timeout_ms &&
-                a.native_bytes == b.native_bytes && a.bootstrap_resolver == b.bootstrap_resolver &&
-                a.bootstrap_index == b.bootstrap_index && a.detour == b.detour && a.detour_index == b.detour_index &&
-                a.tcp_options == b.tcp_options && same_ech(a.ech, b.ech) && a.alpn == b.alpn;
-        }
-        inline auto same_masque_server(config::MasqueServerEndpoint const& a, config::MasqueServerEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.listen_host == b.listen_host && a.listen_address == b.listen_address &&
-                a.listen_ipv6 == b.listen_ipv6 && a.listen_port == b.listen_port && a.certificate_file == b.certificate_file &&
-                a.private_key_file == b.private_key_file && a.certificate_provider == b.certificate_provider &&
-                a.ech_key_file == b.ech_key_file && a.alpn == b.alpn && a.cert_hot_reload == b.cert_hot_reload &&
-                a.versions == b.versions && a.path == b.path && a.authority == b.authority && a.bearer_file == b.bearer_file &&
-                a.basic_username == b.basic_username && a.basic_password_file == b.basic_password_file &&
-                a.addresses == b.addresses && a.client_addresses == b.client_addresses &&
-                a.advertise_routes == b.advertise_routes && a.allow_ips == b.allow_ips && a.native_bytes == b.native_bytes;
-        }
-        inline auto same_openvpn_client(config::OpenVpnClientEndpoint const& a, config::OpenVpnClientEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.transport == b.transport && a.cipher == b.cipher && a.data_ciphers == b.data_ciphers &&
-                a.host == b.host && a.port == b.port && a.remote_random == b.remote_random &&
-                std::ranges::equal(a.servers, b.servers, [](auto const& x, auto const& y) noexcept {
-                    return x.host == y.host && x.port == y.port && x.transport == y.transport;
-                }) &&
-                a.server_name == b.server_name && a.ca_file == b.ca_file && a.certificate_sha256 == b.certificate_sha256 &&
-                a.key_exchange == b.key_exchange && a.fingerprint == b.fingerprint && a.client_cert_file == b.client_cert_file &&
-                a.client_key_file == b.client_key_file && a.static_key_file == b.static_key_file &&
-                a.tls_auth_mode == b.tls_auth_mode && a.key_direction == b.key_direction && a.tls_auth_sha1 == b.tls_auth_sha1 &&
-                a.username == b.username && a.password_file == b.password_file && a.reneg_sec == b.reneg_sec &&
-                a.reneg_bytes == b.reneg_bytes && a.reneg_pkts == b.reneg_pkts && a.mss_fix == b.mss_fix &&
-                std::ranges::equal(a.pull_filters, b.pull_filters, [](auto const& x, auto const& y) noexcept {
-                    return x.action == y.action && x.prefix == y.prefix;
-                }) &&
-                a.route_no_pull == b.route_no_pull && a.explicit_exit_notify == b.explicit_exit_notify &&
-                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.local_v4_prefix == b.local_v4_prefix &&
-                a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 && a.local_v6_prefix == b.local_v6_prefix &&
-                a.keepalive_s == b.keepalive_s && a.keepalive_timeout_s == b.keepalive_timeout_s &&
-                a.connect_timeout_ms == b.connect_timeout_ms && a.bootstrap_resolver == b.bootstrap_resolver &&
-                a.detour == b.detour && a.bootstrap_index == b.bootstrap_index && a.detour_index == b.detour_index &&
-                a.tcp_options == b.tcp_options && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;
-        }
-        inline auto same_openconnect(config::OpenConnectEndpoint const& a, config::OpenConnectEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.server_name == b.server_name &&
-                a.ca_file == b.ca_file && a.certificate_sha256 == b.certificate_sha256 && a.key_exchange == b.key_exchange &&
-                a.fingerprint == b.fingerprint && a.client_cert_file == b.client_cert_file && a.client_key_file == b.client_key_file &&
-                a.username == b.username && a.group == b.group && a.user_agent == b.user_agent &&
-                a.password_file == b.password_file && a.cookie_file == b.cookie_file && a.token_mode == b.token_mode &&
-                a.token_secret_file == b.token_secret_file && a.dtls == b.dtls && a.dtls_fallback == b.dtls_fallback &&
-                a.has_v4 == b.has_v4 && a.local_v4 == b.local_v4 && a.local_v4_prefix == b.local_v4_prefix &&
-                a.has_v6 == b.has_v6 && a.local_v6 == b.local_v6 && a.local_v6_prefix == b.local_v6_prefix &&
-                a.dpd_s == b.dpd_s && a.keepalive_s == b.keepalive_s && a.connect_timeout_ms == b.connect_timeout_ms &&
-                a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour && a.bootstrap_index == b.bootstrap_index &&
-                a.detour_index == b.detour_index && a.tcp_options == b.tcp_options && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;
-        }
-        inline auto same_openvpn_server(config::OpenVpnServerEndpoint const& a, config::OpenVpnServerEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.listen_host == b.listen_host &&
-                a.listen_address == b.listen_address && a.listen_ipv6 == b.listen_ipv6 &&
-                a.listen_port == b.listen_port && a.transport == b.transport &&
-                a.max_clients == b.max_clients && a.addresses == b.addresses && a.users == b.users &&
-                a.certificate_file == b.certificate_file && a.private_key_file == b.private_key_file &&
-                a.certificate_provider == b.certificate_provider && a.client_ca_file == b.client_ca_file &&
-                a.verify_client_certificate == b.verify_client_certificate &&
-                a.static_key_file == b.static_key_file && a.tls_auth_mode == b.tls_auth_mode &&
-                a.key_direction == b.key_direction && a.tls_auth_sha1 == b.tls_auth_sha1 &&
-                a.data_ciphers == b.data_ciphers &&
-                a.push.routes == b.push.routes && a.push.dns == b.push.dns &&
-                a.push.search_domains == b.push.search_domains &&
-                a.push.redirect_gateway == b.push.redirect_gateway &&
-                a.push.ping_s == b.push.ping_s && a.push.ping_restart_s == b.push.ping_restart_s &&
-                a.reneg_sec == b.reneg_sec && a.mss_fix == b.mss_fix;
-        }
-        inline auto same_wireguard(config::WireGuardEndpoint const& a, config::WireGuardEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.listen_port == b.listen_port &&
-                a.private_key_file == b.private_key_file && a.peer_public_key_file == b.peer_public_key_file &&
-                a.preshared_key_file == b.preshared_key_file && a.local_v4 == b.local_v4 && a.has_v4 == b.has_v4 &&
-                a.local_v6 == b.local_v6 && a.has_v6 == b.has_v6 && a.addresses == b.addresses && a.reserved == b.reserved &&
-                a.warp == b.warp && a.keepalive_s == b.keepalive_s && a.connect_timeout_ms == b.connect_timeout_ms &&
-                a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour && a.bootstrap_index == b.bootstrap_index &&
-                a.detour_index == b.detour_index && a.tcp_options == b.tcp_options && a.route_excludes == b.route_excludes &&
-                std::ranges::equal(a.peers, b.peers, [](auto const& x, auto const& y) noexcept {
-                    return x.host == y.host && x.port == y.port && x.peer_public_key_file == y.peer_public_key_file &&
-                        x.preshared_key_file == y.preshared_key_file && x.allowed_ips == y.allowed_ips &&
-                        x.reserved == y.reserved && x.warp == y.warp && x.keepalive_s == y.keepalive_s;
-                });
-        }
-        inline auto same_tailscale(config::TailscaleEndpoint const& a, config::TailscaleEndpoint const& b) noexcept -> bool {
-            auto same_derp = [](config::TailscaleDerp const& x, config::TailscaleDerp const& y) noexcept {
-                return x.region == y.region && x.host == y.host && x.port == y.port && x.authority == y.authority &&
-                    x.server_name == y.server_name && x.ca_file == y.ca_file && x.public_key == y.public_key;
-            };
-            return same_l3(a.l3, b.l3) && a.control_url == b.control_url && a.control_address == b.control_address &&
-                a.control_port == b.control_port && a.control_server_name == b.control_server_name &&
-                a.control_key == b.control_key && a.ca_file == b.ca_file && same_opt(a.derp, b.derp, same_derp) &&
-                std::ranges::equal(a.derp_candidates, b.derp_candidates, same_derp) && a.listen_host == b.listen_host &&
-                a.listen_port == b.listen_port && a.auth_key_file == b.auth_key_file && a.state_dir == b.state_dir &&
-                a.hostname == b.hostname && a.ephemeral == b.ephemeral && a.accept_routes == b.accept_routes &&
-                a.discover_paths == b.discover_paths && a.advertise_routes == b.advertise_routes && a.exit_node == b.exit_node &&
-                a.exit_node_allow_lan_access == b.exit_node_allow_lan_access && a.stun_server == b.stun_server &&
-                a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour && a.bootstrap_index == b.bootstrap_index &&
-                a.detour_index == b.detour_index && a.tcp_options == b.tcp_options;
-        }
+        inline auto same_masque_client(config::MasqueClientEndpoint const& a, config::MasqueClientEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_masque_server(config::MasqueServerEndpoint const& a, config::MasqueServerEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_openvpn_client(config::OpenVpnClientEndpoint const& a, config::OpenVpnClientEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_openconnect(config::OpenConnectEndpoint const& a, config::OpenConnectEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_openvpn_server(config::OpenVpnServerEndpoint const& a, config::OpenVpnServerEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_wireguard(config::WireGuardEndpoint const& a, config::WireGuardEndpoint const& b) noexcept -> bool { return a == b; }
+        inline auto same_tailscale(config::TailscaleEndpoint const& a, config::TailscaleEndpoint const& b) noexcept -> bool { return a == b; }
         inline auto same_vless(config::VlessOutbound const& a, config::VlessOutbound const& b) noexcept -> bool {
             auto eq = [](auto const& x, auto const& y) noexcept { return x == y; };
             return a.host == b.host && a.port == b.port && a.uuid_file == b.uuid_file && a.server_name == b.server_name &&

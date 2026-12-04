@@ -265,6 +265,10 @@ export namespace tailscale::wireguard_tun_detail {
             return port_ ? port_->active_excludes() : std::nullopt;
         }
         auto failed() const noexcept -> bool { std::lock_guard lock(mutex_); return failed_; }
+        [[nodiscard]] auto needs_reconfigure_when_unchanged() const noexcept -> bool {
+            std::lock_guard io_lk(io_mutex_);
+            return port_ && port_->needs_reconfigure_when_unchanged();
+        }
         auto drained() const noexcept -> bool {
             std::lock_guard lock(mutex_);
             if (drain_failed_) return false;

@@ -55,6 +55,7 @@ namespace cli {
             std::atomic<bool> drain_posted{false};
             std::atomic<bool> exited{true};
             std::atomic<bool> failed{false};
+            std::atomic<bool> tun_drain_failed{false};
 
             ~EndpointEntry() { stop(); }
 
@@ -85,7 +86,8 @@ namespace cli {
 
             [[nodiscard]] auto is_drained() const noexcept -> bool {
                 return exited.load(std::memory_order_acquire) && (!host || host->quiesced()) &&
-                    !failed.load(std::memory_order_acquire) && (!tun_bridge || tun_bridge->healthy());
+                    !failed.load(std::memory_order_acquire) && !tun_drain_failed.load(std::memory_order_acquire) &&
+                    (!tun_bridge || (tun_bridge->healthy() && tun_bridge->drained()));
             }
 
             auto stop() noexcept -> void {
@@ -191,7 +193,11 @@ namespace cli {
             entry.bound_port.store(*port, std::memory_order_release);
             if (entry.cfg.l3.system) {
                 auto tun_bridge = std::make_shared<OpenVpnServerTunBridge>();
-                if (auto ok = tun_bridge->start(entry.cfg, *entry.host); !ok) { entry.stop(); return std::unexpected("OpenVPN server '" + entry.name + "' system TUN: " + ok.error()); }
+                if (auto ok = tun_bridge->start(entry.cfg, *entry.host); !ok) {
+                    if (!tun_bridge->drained()) entry.tun_drain_failed.store(true, std::memory_order_release);
+                    entry.stop();
+                    return std::unexpected("OpenVPN server '" + entry.name + "' system TUN: " + ok.error());
+                }
                 entry.tun_bridge = std::move(tun_bridge); *weak_tun = entry.tun_bridge;
             }
             entry.exited.store(false, std::memory_order_release);

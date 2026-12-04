@@ -7,6 +7,7 @@ import config;
 import cli.dns_transports;
 import dns.corosio_query;
 import relay;
+import rules;
 import rulefile;
 import state.core;
 import encoding.base64_key;
@@ -354,11 +355,11 @@ namespace cli {
     }
 
     namespace {
-        auto hash_secret_paths(std::vector<std::string>& paths) -> std::expected<std::string, std::string> {
+        auto hash_secret_paths(std::vector<std::string>& paths, std::vector<std::pair<std::string, std::string>> const& extra_hashes = {}) -> std::expected<std::string, std::string> {
             std::ranges::sort(paths);
             paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
             std::string summary;
-            summary.reserve(paths.size() * 64);
+            summary.reserve((paths.size() + extra_hashes.size()) * 64);
             for (auto const& path : paths) {
                 auto content = ::rulefile::read_regular_file(path);
                 if (!content) return std::unexpected("outbound credential file " + path + ": " + content.error());
@@ -367,6 +368,7 @@ namespace cli {
                 summary.append(path); summary.push_back('\0');
                 summary.append(reinterpret_cast<char const*>(digest.data()), digest.size());
             }
+            for (auto const& [k, d] : extra_hashes) { summary.append(k); summary.push_back('\0'); summary.append(d); }
             auto master = ::state::fingerprint(std::as_bytes(std::span(summary)));
             return std::string(reinterpret_cast<char const*>(master.data()), master.size());
         }
@@ -416,15 +418,13 @@ namespace cli {
         return hash_secret_paths(paths);
     }
 
-    auto system_endpoint_secrets_fingerprint(config::Config const& cfg) -> std::expected<std::string, std::string> {
-        std::vector<std::string> paths;
-        auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); };
-        auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
+    auto system_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input) -> std::expected<std::string, std::string> {
+        std::vector<std::string> paths; bool uses_dns_view = false;
+        auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); }; auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
         auto add_slot = [&](std::size_t idx, std::optional<std::size_t>& next_det, std::optional<std::size_t>& hop_boot) {
             std::size_t base = 2;
             auto try_list = [&](auto const& list, auto fn) -> bool {
-                if (idx < base + list.size()) { next_det = fn(list[idx - base], hop_boot); return true; }
-                base += list.size(); return false;
+                if (idx < base + list.size()) { next_det = fn(list[idx - base], hop_boot); return true; } base += list.size(); return false;
             };
             if (try_list(cfg.vless_outbounds, [&](auto const& n, auto& hb) { add(n.config.uuid_file); add(n.config.ca_file); add(n.config.effective_ech().config_file); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
                 try_list(cfg.shadowsocks_outbounds, [&](auto const& n, auto& hb) { add(n.config.key_file); for (auto const& id : n.config.identity_key_files) add(id); hb = n.config.bootstrap_index; return n.config.detour_index; }) ||
@@ -454,25 +454,21 @@ namespace cli {
                      srv.kind == config::DnsServerKind::openconnect) && !srv.endpoint_tag.empty() &&
                     masque_reload_detail::dns_endpoint_slot(cfg, srv.kind, srv.endpoint_tag, ep_slot) && ep_slot)
                     self_out(self_out, self_dns, *ep_slot);
+                if (srv.kind == config::DnsServerKind::hosts && !srv.hosts_file.empty()) add(srv.hosts_file);
                 if (!srv.upstream) return;
                 if (srv.upstream->tls) add(srv.upstream->tls->ca_file);
-                if (srv.upstream->detour_index && *srv.upstream->detour_index >= 2)
-                    self_out(self_out, self_dns, *srv.upstream->detour_index);
+                if (srv.upstream->detour_index && *srv.upstream->detour_index >= 2) self_out(self_out, self_dns, *srv.upstream->detour_index);
                 self_dns(self_dns, self_out, srv.upstream->resolver);
             } else if (std::size_t vi = *boot - cfg.dns->servers.size(); vi < cfg.dns->views.size()) {
-                for (auto const& rf : cfg.dns->rule_files) add(rf.file.path);
-                self_dns(self_dns, self_out, cfg.dns->views[vi].final);
+                uses_dns_view = true; self_dns(self_dns, self_out, cfg.dns->views[vi].final);
                 for (auto const& rule : cfg.dns->rules)
-                    if (rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate)
-                        self_dns(self_dns, self_out, rule.server);
+                    if (rule.action == policy::DnsAction::route || rule.action == policy::DnsAction::evaluate) self_dns(self_dns, self_out, rule.server);
             }
         };
         auto visit_out = [&](auto& self_out, auto& self_dns, std::size_t cur) -> void {
             if (cur < 2 || !seen_out.insert(cur).second) return;
-            std::optional<std::size_t> next_det, hop_boot;
-            add_slot(cur, next_det, hop_boot);
-            self_dns(self_dns, self_out, hop_boot);
-            if (next_det) self_out(self_out, self_dns, *next_det);
+            std::optional<std::size_t> next_det, hop_boot; add_slot(cur, next_det, hop_boot);
+            self_dns(self_dns, self_out, hop_boot); if (next_det) self_out(self_out, self_dns, *next_det);
         };
         bool has_sys_client = false;
         for (auto const& ep : cfg.endpoints) {
@@ -483,6 +479,22 @@ namespace cli {
             if (ep.detour_index()) visit_out(visit_out, visit_dns, *ep.detour_index());
         }
         if (has_sys_client && cfg.certificate) add(cfg.certificate->ca_file);
-        return hash_secret_paths(paths);
+        std::vector<std::pair<std::string, std::string>> dns_hashes;
+        if (uses_dns_view && cfg.dns) {
+            for (std::size_t i = 0; i < cfg.dns->rule_files.size(); ++i) {
+                auto const& rf = cfg.dns->rule_files[i].file;
+                std::string key = !rf.inline_kdl.empty() ? std::format("dns-inline:{}", i) : (!rf.url.empty() ? rf.url : rf.path), scratch;
+                std::string_view bytes = rf.inline_kdl;
+                if (rf.inline_kdl.empty()) {
+                    if (rule_input) { auto rd = rule_input->read(key); if (!rd) return std::unexpected("DNS rule-set " + key + ": " + rd.error()); bytes = *rd; }
+                    else if (!rf.path.empty()) { auto rd = ::rulefile::read_regular_file(rf.path, rules::max_input_bytes); if (!rd) return std::unexpected("DNS rule-set " + rf.path + ": " + rd.error()); scratch = std::move(*rd); bytes = scratch; }
+                    else return std::unexpected("DNS remote rule-set requires seeded input: " + key);
+                }
+                auto d = ::state::fingerprint(std::as_bytes(std::span(bytes)));
+                dns_hashes.emplace_back(std::move(key), std::string(reinterpret_cast<char const*>(d.data()), d.size()));
+            }
+            std::ranges::sort(dns_hashes);
+        }
+        return hash_secret_paths(paths, dns_hashes);
     }
 }

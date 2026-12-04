@@ -310,6 +310,8 @@ export namespace relay {
         auto set_shadowsocks_dynamic_users(std::shared_ptr<ShadowsocksUserDirectory> users) noexcept -> void;
         [[nodiscard]] auto set_session_limit(std::size_t maximum) -> bool;
         [[nodiscard]] auto set_principal_policy(std::shared_ptr<PrincipalPolicy const> snapshot) noexcept -> bool;
+        [[nodiscard]] auto resolve_bootstrap_host(std::size_t selected, std::string host, std::uint16_t port,
+            Clock::time_point deadline) -> capy::task<std::optional<std::vector<io::endpoint>>>;
         [[nodiscard]] auto principal_policy() const noexcept -> PrincipalPolicy const* { return principals.get(); }
         auto publish_principal_bytes(std::chrono::steady_clock::time_point now) const noexcept -> void {
             if (principals)

@@ -20,8 +20,11 @@ export namespace packet {
         [[nodiscard]] auto start(std::string_view ifname, TunRoutePlan const& plan)
             -> std::expected<void, std::error_code>;
         auto stop() noexcept -> void;
+        [[nodiscard]] auto close_final() noexcept -> bool;
         [[nodiscard]] auto active() const noexcept -> bool;
         [[nodiscard]] auto drained() const noexcept -> bool;
         [[nodiscard]] auto active_excludes() const -> std::vector<TunCidr>;
     };
+    [[nodiscard]] auto has_darwin_physical_underlay_route(std::uint8_t family,
+        std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool>;
 }

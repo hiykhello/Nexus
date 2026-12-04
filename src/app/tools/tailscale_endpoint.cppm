@@ -51,6 +51,8 @@ export namespace cli::tailscale_endpoint {
         std::vector<RelayConfig> relay_candidates;
         std::optional<BootstrapDnsServer> bootstrap_server;
         std::shared_ptr<BootstrapLookupFn> bootstrap_dns;
+        std::shared_ptr<relay::Server> bootstrap_relay_server;
+        std::optional<std::size_t> bootstrap_relay_index;
         std::uint64_t config_generation = 0;
     };
 

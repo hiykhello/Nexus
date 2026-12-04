@@ -11,6 +11,7 @@ import encoding.hex;
 import net.udp_socket;
 import platform.ip_address;
 import platform.os_fs;
+import relay;
 import rulefile;
 import tailscale.derp_selector;
 import tailscale.stun;
@@ -64,6 +65,32 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         }
         return out;
     }
+
+    struct BootstrapRoutingGuard {
+        std::shared_ptr<std::atomic_bool> alive = std::make_shared<std::atomic_bool>(true);
+        Config* owner = nullptr;
+        ~BootstrapRoutingGuard() { stop(); }
+        auto stop() noexcept -> void {
+            if (alive) alive->store(false, std::memory_order_release);
+            if (owner) { owner->bootstrap_dns.reset(); owner->bootstrap_relay_server.reset(); owner = nullptr; }
+        }
+        auto init(Config& cfg) -> void {
+            stop(); owner = &cfg;
+            if (cfg.bootstrap_dns || !cfg.bootstrap_relay_server || !cfg.bootstrap_relay_index) return;
+            std::weak_ptr<relay::Server> weak_srv = cfg.bootstrap_relay_server;
+            auto idx = *cfg.bootstrap_relay_index;
+            auto flag = alive;
+            cfg.bootstrap_dns = std::make_shared<BootstrapLookupFn>(
+                [weak_srv, idx, flag](io::io_context&, std::string_view host, std::uint16_t port,
+                    Clock::time_point deadline) -> capy::task<std::expected<std::vector<io::endpoint>, int>> {
+                    auto srv = weak_srv.lock();
+                    if (!srv || !flag->load(std::memory_order_acquire)) co_return std::unexpected(1);
+                    auto eps = co_await srv->resolve_bootstrap_host(idx, std::string(host), port, deadline);
+                    if (!flag->load(std::memory_order_acquire) || !eps || eps->empty()) co_return std::unexpected(1);
+                    co_return std::move(*eps);
+                });
+        }
+    };
 
     inline auto resolve_host_endpoints(
         io::io_context& context,
@@ -311,6 +338,9 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
                  feed_u64(cfg.bootstrap_server->tcp ? 1u : 0u);
         }
         ok = ok && feed_u64(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(cfg.bootstrap_dns.get()))) &&
+             feed_u64(cfg.bootstrap_relay_index.has_value() ? 1u : 0u) &&
+             (!cfg.bootstrap_relay_index || feed_u64(*cfg.bootstrap_relay_index)) &&
+             feed_u64(cfg.bootstrap_relay_server ? 1u : 0u) &&
              feed_file(cfg.auth_key_file) && feed_file(cfg.ca_file);
         if (cfg.relay) ok = ok && feed_file(cfg.relay->ca_file);
         for (auto const& r : cfg.relay_candidates) ok = ok && feed_file(r.ca_file);

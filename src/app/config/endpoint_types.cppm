@@ -57,6 +57,7 @@ export namespace config {
         bool on_demand = false;
         std::uint32_t idle_timeout_s = 120;
         std::string tag;
+        auto operator==(EndpointL3Options const&) const -> bool = default;
     };
 
     struct WireGuardPeer {
@@ -68,6 +69,7 @@ export namespace config {
         std::array<std::uint8_t, 3> reserved{};
         bool warp = false;
         std::uint16_t keepalive_s = 0;
+        auto operator==(WireGuardPeer const&) const -> bool = default;
     };
 
     struct WireGuardEndpoint {
@@ -91,6 +93,7 @@ export namespace config {
         platform::TcpSocketOptions tcp_options;
         std::vector<WireGuardPeer> peers;
         std::vector<std::string> route_excludes;
+        auto operator==(WireGuardEndpoint const&) const -> bool = default;
     };
 
     struct TailscaleDerp {
@@ -98,6 +101,7 @@ export namespace config {
         std::string host;
         std::uint16_t port = 443;
         std::string authority, server_name, ca_file, public_key;
+        auto operator==(TailscaleDerp const&) const -> bool = default;
     };
 
     struct TailscaleEndpoint {
@@ -121,6 +125,7 @@ export namespace config {
         std::optional<std::string> bootstrap_resolver, detour;
         std::optional<std::size_t> bootstrap_index, detour_index;
         platform::TcpSocketOptions tcp_options;
+        auto operator==(TailscaleEndpoint const&) const -> bool = default;
     };
 
     enum class OpenVpnTransport : std::uint8_t { udp, tcp };
@@ -133,11 +138,13 @@ export namespace config {
         std::string host;
         std::uint16_t port = 1194;
         std::optional<OpenVpnTransport> transport;
+        auto operator==(OpenVpnRemote const&) const -> bool = default;
     };
 
     struct OpenVpnPullFilter {
         OpenVpnPullFilterAction action = OpenVpnPullFilterAction::accept;
         std::string prefix;
+        auto operator==(OpenVpnPullFilter const&) const -> bool = default;
     };
 
     struct OpenVpnClientEndpoint {
@@ -179,12 +186,14 @@ export namespace config {
         platform::TcpSocketOptions tcp_options;
         OutboundTlsFragment tls_fragment{};
         std::vector<std::string> alpn;
+        auto operator==(OpenVpnClientEndpoint const&) const -> bool = default;
     };
 
     struct OpenVpnServerPush {
         std::vector<std::string> routes, dns, search_domains;
         bool redirect_gateway = false;
         std::uint16_t ping_s = 10, ping_restart_s = 60;
+        auto operator==(OpenVpnServerPush const&) const -> bool = default;
     };
 
     struct OpenVpnServerEndpoint {
@@ -207,6 +216,7 @@ export namespace config {
         OpenVpnServerPush push{};
         std::uint32_t reneg_sec = 3600;
         std::uint16_t mss_fix = 0;
+        auto operator==(OpenVpnServerEndpoint const&) const -> bool = default;
     };
 
     enum class OpenConnectTokenMode : std::uint8_t { none, totp, hotp };
@@ -238,6 +248,7 @@ export namespace config {
         platform::TcpSocketOptions tcp_options;
         OutboundTlsFragment tls_fragment{};
         std::vector<std::string> alpn;
+        auto operator==(OpenConnectEndpoint const&) const -> bool = default;
     };
 
     struct MasqueClientEndpoint {
@@ -264,6 +275,7 @@ export namespace config {
         platform::TcpSocketOptions tcp_options;
         QuicEchOptions ech;
         std::vector<std::string> alpn;
+        auto operator==(MasqueClientEndpoint const&) const -> bool = default;
     };
 
     struct MasqueServerEndpoint {
@@ -280,6 +292,7 @@ export namespace config {
         std::string bearer_file, basic_username, basic_password_file;
         std::vector<std::string> addresses, client_addresses, advertise_routes, allow_ips;
         std::size_t native_bytes = 8 * 1024 * 1024;
+        auto operator==(MasqueServerEndpoint const&) const -> bool = default;
     };
 
     using EndpointVariant = std::variant<
