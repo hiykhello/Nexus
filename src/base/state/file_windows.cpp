@@ -87,6 +87,7 @@ namespace state {
             std::string name;
             try { name = it->path().filename().string(); }
             catch (std::bad_alloc const&) { return std::unexpected(StateError{Stage::capacity}); }
+            catch (std::system_error const&) { continue; }
             if (!accept(name)) continue;
             std::error_code item_ec;
             auto st = it->symlink_status(item_ec);
@@ -94,6 +95,7 @@ namespace state {
                 if (item_ec == std::errc::no_such_file_or_directory) continue;
                 return std::unexpected(StateError{Stage::scan, item_ec, false});
             }
+            if (st.type() == std::filesystem::file_type::not_found) continue;
             bool ok_reg = std::filesystem::is_regular_file(st);
             std::uint64_t sz = 0;
             if (ok_reg) {
@@ -117,6 +119,13 @@ namespace state {
         HANDLE h = ::CreateFileW(full->c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) return failure(stage, static_cast<int>(::GetLastError()));
+        BY_HANDLE_FILE_INFORMATION hinfo{};
+        if (::GetFileInformationByHandle(h, &hinfo) != 0 &&
+            (hinfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+            (hinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            ::CloseHandle(h);
+            return std::unexpected(StateError{stage, std::make_error_code(std::errc::too_many_symbolic_link_levels)});
+        }
         if (!win32::verify_regular_handle(h)) { ::CloseHandle(h); return failure(stage, ERROR_ACCESS_DENIED); }
         return File(h);
     }
@@ -135,6 +144,13 @@ namespace state {
             if (sync_file(h) < 0) { ::CloseHandle(h); return failure(Stage::sync_directory, static_cast<int>(::GetLastError())); }
         }
         if (h == INVALID_HANDLE_VALUE) return failure(stage, static_cast<int>(::GetLastError()));
+        BY_HANDLE_FILE_INFORMATION hinfo{};
+        if (::GetFileInformationByHandle(h, &hinfo) != 0 &&
+            (hinfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+            (hinfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            ::CloseHandle(h);
+            return std::unexpected(StateError{stage, std::make_error_code(std::errc::too_many_symbolic_link_levels)});
+        }
         if (!win32::verify_regular_handle(h)) { ::CloseHandle(h); return failure(stage, ERROR_ACCESS_DENIED); }
         return File(h);
     }

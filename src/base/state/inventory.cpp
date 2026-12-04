@@ -117,10 +117,12 @@ namespace state {
         auto dir=folder->get();
         auto entries=directory_entries(dir,[](auto name){return name=="epoch.state" || dns_shard_fingerprint(name).has_value();});
         if (!entries) {info.health="unreadable";return info;}
+        for (auto const& item:*entries) {
+            info.bytes+=item.size;
+            if (!item.private_file) info.health="damaged";
+        }
         std::uint64_t active_epoch=0;
         if (auto it=std::ranges::find(*entries,std::string_view("epoch.state"),&DirectoryEntry::name); it!=entries->end()) {
-            info.bytes+=it->size;
-            if (!it->private_file) info.health="damaged";
             auto ep=inspect_snapshot_header(dir,{"epoch.state",".epoch.next",
                 {.magic=dns_cache_magic,.tier=Tier::cache,.max_payload=0,.fingerprint={std::byte{'E'}}}});
             if (!ep) {
@@ -139,18 +141,16 @@ namespace state {
         }
         for (auto const& item:*entries) {
             if (item.name=="epoch.state") continue;
-            info.bytes+=item.size;
-            if (!item.private_file) info.health="damaged";
             auto view=*dns_shard_fingerprint(item.name);
             auto data=inspect_snapshot(dir,{item.name,".inspect.next",{.magic=dns_cache_magic,.tier=Tier::cache,
                 .max_payload=dns_shard_payload,.fingerprint=view}});
             if (!data || !*data || (**data).payload.size()<dns_shard_prefix_bytes) {info.health="damaged";continue;}
+            if (info.health=="missing") info.health="ok";
             if ((**data).header.clear_epoch!=active_epoch) continue;
             Reader reader{(**data).payload};
             auto count=reader.number(4);
             if (count>dns_shard_max_rows_for((**data).payload.size())) {info.health="damaged";continue;}
             info.entries+=count;
-            if (info.health=="missing") info.health="ok";
         }
         return info;
     }

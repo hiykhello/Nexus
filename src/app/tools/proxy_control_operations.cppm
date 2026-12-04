@@ -44,20 +44,36 @@ export namespace cli::run_detail {
 
     using cli::masque_endpoints_reload_compatible;
 
-    inline auto snell_replay_change_requires_restart(config::Config const& running, config::Config const& candidate) noexcept -> bool {
-        auto eff_cap = [](config::SnellInbound const& s) noexcept { return s.replay_cache_capacity.value_or(262144u); };
+    inline auto snell_replay_key(config::SnellInbound const& s) -> std::tuple<std::string, std::uint32_t, std::size_t> {
+        return {std::filesystem::path(s.psk_file).lexically_normal().string(), s.replay_window_seconds,
+                s.replay_cache_capacity.value_or(262144u)};
+    }
+
+    inline auto snell_candidate_has_internal_conflict(config::Config const& candidate) -> bool {
+        for (std::size_t i = 0; i < candidate.inbounds.size(); ++i) {
+            if (!candidate.inbounds[i].snell) continue;
+            auto a = snell_replay_key(*candidate.inbounds[i].snell);
+            for (std::size_t j = i + 1; j < candidate.inbounds.size(); ++j) {
+                if (!candidate.inbounds[j].snell) continue;
+                auto b = snell_replay_key(*candidate.inbounds[j].snell);
+                if (std::get<0>(a) == std::get<0>(b) && (std::get<1>(a) != std::get<1>(b) || std::get<2>(a) != std::get<2>(b)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    inline auto snell_replay_change_requires_restart(config::Config const& running, config::Config const& candidate) -> bool {
+        if (snell_candidate_has_internal_conflict(candidate)) return false;
         for (auto const& r : running.inbounds) {
             if (!r.snell) continue;
-            bool matched_diff = false, cand_conflict = false;
-            std::optional<std::pair<std::uint32_t, std::size_t>> cand_val;
+            auto rk = snell_replay_key(*r.snell);
             for (auto const& c : candidate.inbounds) {
-                if (!c.snell || c.snell->psk_file != r.snell->psk_file) continue;
-                auto cur = std::pair{c.snell->replay_window_seconds, eff_cap(*c.snell)};
-                if (!cand_val) cand_val = cur;
-                else if (*cand_val != cur) cand_conflict = true;
-                if (cur != std::pair{r.snell->replay_window_seconds, eff_cap(*r.snell)}) matched_diff = true;
+                if (!c.snell) continue;
+                auto ck = snell_replay_key(*c.snell);
+                if (std::get<0>(ck) == std::get<0>(rk) && (std::get<1>(ck) != std::get<1>(rk) || std::get<2>(ck) != std::get<2>(rk)))
+                    return true;
             }
-            if (matched_diff && !cand_conflict) return true;
         }
         return false;
     }

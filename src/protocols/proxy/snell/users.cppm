@@ -98,7 +98,16 @@ export namespace snell {
             if (users.empty()) return std::unexpected(UserTableError::no_users);
             std::array<std::uint8_t, 16> hkey{};
             struct CleanseKey { std::array<std::uint8_t, 16>& k; ~CleanseKey() { crypto::cleanse(k); } } ck{hkey};
-            (void)crypto::random_bytes(hkey);
+            if (!crypto::random_bytes(hkey)) {
+                auto mix64 = [](std::uint64_t x) noexcept {
+                    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+                    x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+                    return x ^ (x >> 31);
+                };
+                auto t = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                std::uint64_t k[2]{mix64(t ^ reinterpret_cast<std::uintptr_t>(&hkey)), mix64(t ^ 0x9e3779b97f4a7c15ull)};
+                std::memcpy(hkey.data(), k, 16);
+            }
             std::size_t const bsz = std::bit_ceil(std::max<std::size_t>(16, users.size() * 2));
             std::size_t const mask = bsz - 1;
             std::vector<std::uint32_t> buckets(bsz, kEmpty);

@@ -33,6 +33,11 @@ namespace state {
             return (value & (std::numeric_limits<std::uint64_t>::max()>>1)) | 1;
         }
 
+        auto recoverable_open(StateError const& err) noexcept -> bool {
+            return discardable(err.stage) ||
+                (err.stage==Stage::open && err.os==std::errc::too_many_symbolic_link_levels);
+        }
+
         auto owned(std::string_view name) -> bool {
             return dns_shard_fingerprint(name).has_value() ||
                 (name.size()==70 && name.starts_with('.') && name.ends_with(".next") &&
@@ -41,8 +46,7 @@ namespace state {
 
         auto read_epoch(InstanceLock const& directory) -> std::expected<std::uint64_t,StateError> {
             auto marker=load_snapshot(directory,epoch_file);
-            bool reset=!marker && (discardable(marker.error().stage) ||
-                (marker.error().stage==Stage::open && marker.error().os==std::errc::too_many_symbolic_link_levels));
+            bool reset=!marker && recoverable_open(marker.error());
             if (!marker && !reset) return std::unexpected(marker.error());
             if (marker) {
                 if (!*marker) return 0;
@@ -51,13 +55,13 @@ namespace state {
                 reset=true;
             }
             if (!reset) return 0;
-            auto deleted=unlink_dir_file(directory.directory(),epoch_file.name,Stage::remove_blob);
-            if (!deleted) return std::unexpected(deleted.error());
             auto fresh=fresh_epoch();
             if (!fresh) return std::unexpected(fresh.error());
-            auto saved=commit_snapshot(directory,epoch_file,*fresh,*fresh,{});
-            if (!saved) return std::unexpected(saved.error());
-            if (saved->error) return std::unexpected(*saved->error);
+            auto encoded=encode_header({dns_cache_magic,current_schema_version,Tier::cache,0,0,*fresh,*fresh},
+                {},epoch_file.envelope.fingerprint);
+            if (!encoded) return std::unexpected(encoded.error());
+            if (auto saved=write_dir_file_atomic(directory.directory(),epoch_file.name,epoch_file.staging_name,*encoded,Stage::replace); !saved)
+                return std::unexpected(saved.error());
             auto entries=directory_entries(directory.directory(),owned);
             if (!entries) return std::unexpected(entries.error());
             for (auto const& item:*entries)
@@ -96,7 +100,7 @@ namespace state {
         if (!current) return std::unexpected(current.error());
         auto spec=shard(view,std::min(budget_>header_bytes ? budget_-header_bytes : 0,dns_shard_payload));
         auto loaded=load_snapshot(*lock,spec);
-        if (!loaded && !discardable(loaded.error().stage)) return std::unexpected(loaded.error());
+        if (!loaded && !recoverable_open(loaded.error())) return std::unexpected(loaded.error());
         if (!loaded || (*loaded && (**loaded).header.clear_epoch!=*current)) {
             auto deleted=unlink_dir_file(lock->directory(),spec.name,Stage::remove_blob);
             if (!deleted) return std::unexpected(deleted.error());
@@ -119,7 +123,7 @@ namespace state {
         auto spec=shard(view,std::min(budget_>header_bytes ? budget_-header_bytes : 0,dns_shard_payload));
         auto prior=load_snapshot(*lock,spec);
         if (!prior) {
-            if (!discardable(prior.error().stage)) return std::unexpected(prior.error());
+            if (!recoverable_open(prior.error())) return std::unexpected(prior.error());
             auto deleted=unlink_dir_file(lock->directory(),spec.name,Stage::remove_blob);
             if (!deleted) return deleted;
         } else if (*prior && (**prior).header.clear_epoch!=*current) {

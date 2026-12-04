@@ -183,6 +183,7 @@ export namespace cli::run_detail {
         functional::move_only_function<bool()> poll_udp;
         functional::move_only_function<bool()> finalize_udp;
         std::uint64_t vpn_dns_generation = 0;
+        std::size_t bucket_cap = std::numeric_limits<std::size_t>::max();
         bool armed = false;
         std::chrono::steady_clock::time_point deadline;
         ~RetiredTcpGeneration() {

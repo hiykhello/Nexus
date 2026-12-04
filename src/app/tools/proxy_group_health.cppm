@@ -441,9 +441,8 @@ export namespace cli::run_detail {
         std::optional<functional::function_ref<std::expected<void, std::string>()>> before_publish = {},
         OutboundGroupHealth const* health = nullptr,
         std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {},
-        std::uint64_t config_generation = 0,
-        std::span<DnsProtection const> pinned_dns_transports = {})
-        -> std::expected<void, std::string> {
+        std::uint64_t config_generation = 0, std::span<DnsProtection const> pinned_dns_transports = {},
+        relay::SharedOutboundsHandle fallback_outbounds = {}) -> std::expected<void, std::string> {
         auto routes = project_routes(config, files);
         if (health) routes.distribution = health->filter_distribution(config, std::move(routes.distribution));
         auto next = std::make_shared<std::vector<relay::RouteSnapshot>>();
@@ -454,7 +453,7 @@ export namespace cli::run_detail {
         auto dns_runtime = active && !active->empty() ? active->front().dns_runtime : nullptr;
         bool dns_disabled = active && !active->empty() && active->front().dns_disabled;
         auto previous = active && !active->empty() ? active->front().dns_transports : nullptr;
-        auto active_ob = !listeners.empty() ? listeners.front().server->shared_outbounds_handle() : relay::SharedOutboundsHandle{};
+        auto active_ob = !listeners.empty() ? listeners.front().server->shared_outbounds_handle() : std::move(fallback_outbounds);
         auto eff_cfg_gen = config_generation ? config_generation : cli::outbounds_config_generation(active_ob);
         auto transports = prepare_dns_transport_snapshot(config, generation, previous, replace_dns_policy, active_ob, eff_cfg_gen, pinned_dns_transports);
         if (!transports) return std::unexpected(std::move(transports.error()));
@@ -472,16 +471,18 @@ export namespace cli::run_detail {
             candidate->dns_disabled = dns_disabled; candidate->group_tags = group_tags; candidate->generation = generation;
             next->push_back(std::move(*candidate));
         }
+        if (next->empty() && (dns || *transports)) { relay::RouteSnapshot c{}; c.dns = dns; c.dns_transports = *transports; c.dns_runtime = dns_runtime; c.dns_disabled = dns_disabled; c.group_tags = group_tags; c.generation = generation; next->push_back(std::move(c)); }
         if (before_publish) { if (auto ready = (*before_publish)(); !ready) return ready; }
         snapshots.store(std::move(next), std::memory_order_release); return {};
     }
 
     inline auto apply_group_health_selection(auto const& listeners, relay::RouteSnapshots& snapshots,
         config::Config& running, RouteFiles const& files, OutboundGroupHealth const& health,
-        OutboundGroupHealth::Selection const& picked, RuntimeRouteModeController* route_mode = nullptr) -> std::expected<void, std::string> {
+        OutboundGroupHealth::Selection const& picked, RuntimeRouteModeController* route_mode = nullptr,
+        relay::SharedOutboundsHandle fallback_outbounds = {}) -> std::expected<void, std::string> {
         if (picked.balance_changed) {
             auto rm = route_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(route_mode->shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
-            auto ok = publish_group_routes(listeners, snapshots, running, files, false, {}, &health, std::move(rm));
+            auto ok = publish_group_routes(listeners, snapshots, running, files, false, {}, &health, std::move(rm), 0, {}, std::move(fallback_outbounds));
             if (ok) (void)interrupt_balance_demoted(listeners, running, picked.group, picked.demoted_members);
             return ok;
         }
@@ -491,7 +492,7 @@ export namespace cli::run_detail {
         std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
         if (route_mode) staged_mode.emplace(route_mode->prepare(*next, true));
         auto rm = staged_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(staged_mode->next_shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
-        auto ok = publish_group_routes(listeners, snapshots, *next, files, false, {}, &health, std::move(rm));
+        auto ok = publish_group_routes(listeners, snapshots, *next, files, false, {}, &health, std::move(rm), 0, {}, std::move(fallback_outbounds));
         if (ok) { if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode)); running = std::move(*next); (void)interrupt_group_sessions(listeners, prev, running, picked.group); }
         return ok;
     }

@@ -203,11 +203,8 @@ export namespace cli::run_detail {
                 try {
                     candidate.dns = std::make_shared<relay::SharedDnsGeneration>(
                         config->inbounds.size() + has_udp, tcp_readers + native_readers,
-                        config->dns ? config->dns->optimistic_cache_seconds : 0,
-                        config->dns ? config->dns->cache_capacity.value_or(0) : 0,
-                        config->dns ? config->dns->cache_max_bytes : std::nullopt);
-                } catch (std::bad_alloc const&) { return std::unexpected("DNS shared setup: out of memory"); }
-                  catch (std::logic_error const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
+                        config->dns ? config->dns->optimistic_cache_seconds : 0, config->dns ? config->dns->cache_capacity.value_or(0) : 0, config->dns ? config->dns->cache_max_bytes : std::nullopt);
+                } catch (std::bad_alloc const&) { return std::unexpected("DNS shared setup: out of memory"); } catch (std::logic_error const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
             }
             if (!has_udp || route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
                 (config->dns && (!config->dns->rule_files.empty() || config->dns->fakeip))) {
@@ -251,8 +248,12 @@ export namespace cli::run_detail {
                     candidate_udp->remember(index, key, users);
                 };
                 if (auto result = configure_listener(**server, *config, entry, *protections, *files,
-                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds, next); !result)
+                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds, next); !result) {
+                    if (entry.snell && candidate_replay && result.error().contains("Snell listeners sharing a PSK require the same replay window and capacity") &&
+                        !snell_candidate_has_internal_conflict(*config))
+                        return std::unexpected("changing Snell replay window or capacity requires restart");
                     return std::unexpected("invalid TCP listener " + entry.name + ": " + result.error());
+                }
                 if (tor_service) {
                     if (auto added = (*server)->add_tor(*tor_service); !added)
                         return std::unexpected("tor outbound registration failed: " + added.error());
@@ -292,7 +293,7 @@ export namespace cli::run_detail {
             if (candidate.routes) {
                 auto compiled = publish_group_routes(candidate.listeners, *candidate.routes, *config, *files,
                     dns_key != dns_policy_identity || (config->dns && !config->dns->rule_files.empty()), {},
-                    candidate_health ? &*candidate_health : nullptr, candidate_mode, next, *protections);
+                    candidate_health ? &*candidate_health : nullptr, candidate_mode, next, *protections, *shared_outbounds);
                 if (!compiled) return compiled;
             }
             for (auto& listener : candidate.listeners) {
@@ -354,16 +355,14 @@ export namespace cli::run_detail {
                 candidate.messages->begin_drain();
                 retired->messages = std::move(candidate.messages);
             }
+            auto const cap = std::max<std::size_t>(candidate.listeners.size(), 1);
+            for (auto& g : retired_tcp) if (g) g->bucket_cap = std::min(g->bucket_cap, cap);
+            retired->bucket_cap = cap;
             retired_tcp.push_back(std::move(retired));
             listeners.swap(candidate.listeners);
             if (cert_reloaders) *cert_reloaders = std::move(candidate_cert_reloaders);
-            route_snapshots = std::move(candidate.routes);
-            reload_identity = std::move(identity);
-            process_identity = std::move(key);
-            dns_policy_identity = std::move(dns_key);
-            snell_replay = std::move(candidate_replay);
-            reverse_cache = std::move(candidate_reverse);
-            reload_config = std::move(*config);
+            route_snapshots = std::move(candidate.routes); reload_identity = std::move(identity); process_identity = std::move(key); dns_policy_identity = std::move(dns_key);
+            snell_replay = std::move(candidate_replay); reverse_cache = std::move(candidate_reverse); reload_config = std::move(*config);
             if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode));
             group_health = std::move(candidate_health);
             remote_rulesets.commit_reload(std::move(*staged_remote));

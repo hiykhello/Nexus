@@ -366,18 +366,20 @@ export namespace cli::run_detail {
             };
             for (auto const& gen : retired_tcp) {
                 if (!gen) continue;
+                auto const lim = snap.listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, snap.listeners.size());
                 for (std::size_t index = 0; index < gen->listeners.size(); ++index) {
+                    auto const dst = std::min(index, lim - 1);
                     if (!need_connections) {
                         auto t = gen->listeners[index].server->traffic_totals();
-                        if (!snap.listeners.empty()) add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], t.active_sessions, t.bytes);
+                        if (!snap.listeners.empty()) add_listener(snap.listeners[dst], t.active_sessions, t.bytes);
                         else add_orphan(t.active_sessions, t.bytes);
                     } else {
                         auto traffic = gen->listeners[index].server->traffic_snapshot();
                         if (need_listeners) {
-                            if (!snap.listeners.empty()) add_listener(snap.listeners[std::min(index, snap.listeners.size() - 1)], traffic.active.size(), traffic.bytes);
+                            if (!snap.listeners.empty()) add_listener(snap.listeners[dst], traffic.active.size(), traffic.bytes);
                             else add_orphan(traffic.active.size(), traffic.bytes);
                         }
-                        if (collect_rows(index, traffic.active)) return snap;
+                        if (collect_rows(dst, traffic.active)) return snap;
                     }
                 }
             }

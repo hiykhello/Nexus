@@ -334,10 +334,10 @@ export namespace cli::run_detail {
             if (!totals.empty()) {
                 for (auto const& gen : retired_tcp) {
                     if (!gen) continue;
+                    auto const lim = std::min(gen->bucket_cap, totals.size());
                     for (std::size_t r = 0; r < gen->listeners.size(); ++r) {
                         auto rt = gen->listeners[r].server->traffic_totals();
-                        auto& slot = totals[std::min(r, totals.size() - 1)];
-                        slot.active += rt.active_sessions; slot.bytes += rt.bytes;
+                        auto& slot = totals[std::min(r, lim - 1)]; slot.active += rt.active_sessions; slot.bytes += rt.bytes;
                     }
                 }
                 if (endpoint_server) { auto et = endpoint_server->traffic_totals(); totals.front().active += et.active_sessions; totals.front().bytes += et.bytes; }
@@ -394,7 +394,13 @@ export namespace cli::run_detail {
                     return std::nullopt;
                 };
                 if (primary) if (auto r = try_close_one(*primary)) return *r;
-                for (auto const& gen : retired_tcp) if (gen) for (auto& l : gen->listeners) if (auto r = try_close_one(*l.server)) return *r;
+                for (auto const& gen : retired_tcp) {
+                    if (!gen || (listeners.empty() && *index != 0)) continue;
+                    auto const lim = listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, listeners.size());
+                    for (std::size_t r = 0; r < gen->listeners.size(); ++r)
+                        if (listeners.empty() || std::min(r, lim - 1) == *index)
+                            if (auto res = try_close_one(*gen->listeners[r].server)) return *res;
+                }
                 if (*index == 0 && endpoint_server && !listeners.empty()) if (auto r = try_close_one(*endpoint_server)) return *r;
                 return std::unexpected(unavailable ? "close-unavailable" : "unknown-connection");
             }
@@ -406,8 +412,9 @@ export namespace cli::run_detail {
             }
             for (auto const& gen : retired_tcp) {
                 if (!gen || (listeners.empty() && *index != 0)) continue;
+                auto const lim = listeners.empty() ? std::size_t{1} : std::min(gen->bucket_cap, listeners.size());
                 for (std::size_t r = 0; r < gen->listeners.size(); ++r) {
-                    if (!listeners.empty() && std::min(r, listeners.size() - 1) != *index) continue;
+                    if (!listeners.empty() && std::min(r, lim - 1) != *index) continue;
                     auto rs = gen->listeners[r].server->traffic_snapshot();
                     rows.insert(rows.end(), std::make_move_iterator(rs.active.begin()), std::make_move_iterator(rs.active.end()));
                 }
@@ -440,8 +447,7 @@ export namespace cli::run_detail {
                     line += std::format(" outbound-index={}", r.outbound);
                 }
                 if (result.size() + line.size() >= 60 * 1024) break;
-                result += line;
-                result += '\n';
+                result += line; result += '\n';
             }
             if (next != rows.end()) result += std::format("next={}\n", std::prev(next)->id);
             return result;
@@ -455,12 +461,9 @@ export namespace cli::run_detail {
             if (group->mode == config::OutboundGroupMode::url_test) {
                 if (!health) return std::unexpected("selection-unavailable");
                 auto generation = network ? std::optional(network->generation) : std::nullopt;
-                bool reset = (args[2] == "--auto");
-                std::string target_member;
-                if (reset) {
-                    auto best = health->best_up_member(*running, index, generation);
-                    target_member = best ? std::string(*best) : group->selected;
-                } else {
+                bool reset = (args[2] == "--auto"); std::string target_member;
+                if (reset) { auto best = health->best_up_member(*running, index, generation); target_member = best ? std::string(*best) : group->selected; }
+                else {
                     if (std::ranges::find(group->members, args[2]) == group->members.end())
                         return std::unexpected("unknown-group-member");
                     target_member = std::string(args[2]);
@@ -474,14 +477,11 @@ export namespace cli::run_detail {
                 else health->set_override(index, target_member);
                 *running = std::move(*candidate);
                 if (route_mode) route_mode->sync(*running);
-                operations.published();
-                operations.record(ControlOperations::EventKind::selector_changed);
-                return std::format("group={} selected={} override={}\n",
-                    control_name(args[1]), control_name(target_member), reset ? 0 : 1);
+                operations.published(); operations.record(ControlOperations::EventKind::selector_changed);
+                return std::format("group={} selected={} override={}\n", control_name(args[1]), control_name(target_member), reset ? 0 : 1);
             }
             if (group->mode != config::OutboundGroupMode::select) return std::unexpected("group-is-automatic");
-            if (std::ranges::find(group->members, args[2]) == group->members.end())
-                return std::unexpected("unknown-group-member");
+            if (std::ranges::find(group->members, args[2]) == group->members.end()) return std::unexpected("unknown-group-member");
             group->selected = args[2];
             auto candidate = config::reselect_outbounds(*running, requested);
             if (!candidate) return std::unexpected(std::move(candidate.error()));
@@ -490,8 +490,7 @@ export namespace cli::run_detail {
             if (!published) return std::unexpected(std::move(published.error()));
             *running = std::move(*candidate);
             if (route_mode) route_mode->sync(*running);
-            operations.published();
-            operations.record(ControlOperations::EventKind::selector_changed);
+            operations.published(); operations.record(ControlOperations::EventKind::selector_changed);
             if (!*published) return std::unexpected("selector-active-persistence-uncertain");
             return response;
         }

@@ -92,8 +92,8 @@ export namespace containers {
         auto ensure_insert_space() -> void {
             if (growth_left_ > 0) return;
             if (capacity_ == 0) allocate_empty(kGroupWidth);
-            else if (items_.size() * 8 < capacity_ * 5) drop_deletes_without_resize();
-            else rehash_to(capacity_ * 2);
+            else if (items_.size() < (capacity_ >> 3) * 5) drop_deletes_without_resize();
+            else { if (capacity_ >= SwissSlotIndex::kMaxCap) throw std::bad_array_new_length(); rehash_to(capacity_ * 2); }
         }
 
         [[nodiscard]] auto find_bucket(Id id) const noexcept -> std::size_t {

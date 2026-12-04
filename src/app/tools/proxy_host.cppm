@@ -85,11 +85,13 @@ export namespace cli::run_detail {
             reclaimed.resize(keep);
         }
         std::erase_if(retired, [&](auto const& generation) {
-            if (!generation->poll(shared_driven)) return false;
+            if (generation) generation->bucket_cap = std::min(generation->bucket_cap, keep);
+            if (!generation || !generation->poll(shared_driven)) return false;
+            auto const lim = std::min(generation->bucket_cap, keep);
             for (std::size_t r = 0; r < generation->listeners.size(); ++r) {
                 auto const& l = generation->listeners[r];
                 if (!l.server) continue;
-                auto const dst = active_count > 0 ? std::min(r, active_count - 1) : 0;
+                auto const dst = std::min(r, lim - 1);
                 if (reclaimed.size() <= dst) reclaimed.resize(dst + 1);
                 reclaimed[dst] += l.server->traffic_totals().bytes;
             }
@@ -310,8 +312,19 @@ export namespace cli::run_detail {
 
         auto poll_listeners(std::chrono::milliseconds wait) -> void {
             if (shared_io) {
-                for (auto& l : listeners) if (ordinary(l)) wait = std::min(wait, l.server->prepare_poll());
-                for (auto& g : retired) for (auto& l : g->listeners) if (l.server->uses_shared_context()) wait = std::min(wait, l.server->prepare_poll());
+                bool has_shared = false;
+                for (auto& l : listeners) if (ordinary(l)) { has_shared = true; wait = std::min(wait, l.server->prepare_poll()); }
+                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context()) {
+                    has_shared = true; wait = std::min(wait, l.server->prepare_poll());
+                }
+                if (!has_shared && (!control_wake || !control_wake->has_events())) {
+                    shared_io->restart();
+                    (void)shared_io->poll();
+                    if (control_wake) control_wake->wait_idle(wait);
+                    else wait_proxy_wakeup(wait);
+                    shared_dns_maint.poll(*shared_io, std::chrono::steady_clock::now());
+                    return;
+                }
                 wait = std::max(wait, std::chrono::milliseconds(0));
                 if (control_wake) control_wake->arm();
                 shared_io->restart();
@@ -320,7 +333,7 @@ export namespace cli::run_detail {
                 if (control_wake) control_wake->drain_wake_pipe();
                 auto now = std::chrono::steady_clock::now();
                 for (auto& l : listeners) if (ordinary(l)) l.server->finish_poll(now, false);
-                for (auto& g : retired) for (auto& l : g->listeners) if (l.server->uses_shared_context()) l.server->finish_poll(now, false);
+                for (auto& g : retired) if (g) for (auto& l : g->listeners) if (l.server->uses_shared_context()) l.server->finish_poll(now, false);
                 shared_dns_maint.poll(*shared_io, now);
                 return;
             }

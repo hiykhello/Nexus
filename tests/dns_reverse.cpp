@@ -213,6 +213,10 @@ int main() {
         check(https_cache.record_ech_public_name(9, "svc.example", "cover.cdn.example", 60, 5000, htok) == ReverseRecord::stored, "store ECH pub name");
         check(https_cache.matches_ech_public_name(9, "COVER.CDN.EXAMPLE.", "svc.example", std::nullopt, 5500), "match recorded ECH public name");
         check(!https_cache.matches_ech_public_name(9, "svc.example", "svc.example", std::nullopt, 5500), "GREASE real SNI does not match ECH public name");
+        check(https_cache.record_ech_public_name(9, "abcde.a", "c1.example", 60, 5000, htok) == ReverseRecord::stored &&
+              https_cache.record_ech_public_name(9, "abcde.i", "c2.example", 60, 5000, htok) == ReverseRecord::stored &&
+              https_cache.matches_ech_public_name(9, "c1.example", "abcde.a", std::nullopt, 5500) &&
+              !https_cache.matches_ech_public_name(9, "c1.example", "abcde.i", std::nullopt, 5500), "8k+7 ECH siphash collision-free");
     }
     if (!failures) std::cout << "DNS reverse view, conflict, bounds, generations and concurrency passed\n";
     return failures ? 1 : 0;

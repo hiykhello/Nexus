@@ -246,7 +246,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             auto const& files=active_groups ? *group_route_files : *route_files;
             if (has_routed_tun) if (auto rec = tun_live_reload.record_initial_route_sets(*config, files); !rec)
                 return log_failure(logs, logging::Domain::core, "TUN route-set", rec.error());
-            if(auto result=publish_group_routes(listeners,*route_snapshots,*config,files,false,{},nullptr,{},0,*dns_transports); !result) return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
+            if(auto result=publish_group_routes(listeners,*route_snapshots,*config,files,false,{},nullptr,{},0,*dns_transports,*shared_outbounds); !result) return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
         }
         if (config->dns) if (auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache,*shared_outbounds,1); !prepared)
             return log_failure(logs,logging::Domain::core,"DNS listener",prepared.error());
@@ -377,8 +377,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         };
         auto staged_mode = route_mode.prepare(candidate, true);
         auto published=persist ? publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,
-            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr,staged_mode.next_shared) :
-            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr,staged_mode.next_shared);
+            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr,staged_mode.next_shared,0,{},dns_messages.shared_outbounds_handle()) :
+            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr,staged_mode.next_shared,0,{},dns_messages.shared_outbounds_handle());
         if (!published) return std::unexpected(std::move(published.error()));
         route_mode.commit(std::move(staged_mode));
         if (reload_config) (void)interrupt_group_sessions(listeners, *reload_config, candidate);
@@ -461,7 +461,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 auto snapshot = network ? network->get() : nullptr;
                 auto net_gen = snapshot ? std::optional(snapshot->generation) : std::nullopt;
                 auto publish_sel = [&](OutboundGroupHealth::Selection const& sel) {
-                    auto ok = apply_group_health_selection(listeners, *route_snapshots, *reload_config, *group_route_files, *group_health, sel, &route_mode);
+                    auto ok = apply_group_health_selection(listeners, *route_snapshots, *reload_config, *group_route_files, *group_health, sel, &route_mode, dns_messages.shared_outbounds_handle());
                     if (ok) { control_operations.published(); control_operations.record(ControlOperations::EventKind::selector_changed); }
                     else log_failure(logs,logging::Domain::route,"outbound probe selection failed",ok.error());
                 };

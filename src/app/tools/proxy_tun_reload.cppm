@@ -242,7 +242,8 @@ export namespace cli::run_detail {
         auto publish_same_config_routes_with(auto const& listeners, relay::RouteSnapshots& snapshots,
             config::Config const& cfg, RouteFiles const& files, bool replace_dns_policy,
             OutboundGroupHealth const* health, auto&& apply_fn,
-            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {}) -> std::expected<void, std::string> {
+            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {},
+            relay::SharedOutboundsHandle fallback_outbounds = {}) -> std::expected<void, std::string> {
             auto pending = plan_route_set_updates(cfg, files);
             if (!pending) return std::unexpected(std::move(pending.error()));
             auto apply_tun = [&]() -> std::expected<void, std::string> {
@@ -250,17 +251,19 @@ export namespace cli::run_detail {
             };
             using Hook = functional::function_ref<std::expected<void, std::string>()>;
             return publish_group_routes(listeners, snapshots, cfg, files, replace_dns_policy,
-                pending->empty() ? std::optional<Hook>{} : std::optional<Hook>{apply_tun}, health, std::move(runtime_mode));
+                pending->empty() ? std::optional<Hook>{} : std::optional<Hook>{apply_tun}, health, std::move(runtime_mode),
+                0, {}, std::move(fallback_outbounds));
         }
 
         auto publish_same_config_routes(auto const& listeners, relay::RouteSnapshots& snapshots,
             config::Config const& cfg, RouteFiles const& files, bool replace_dns_policy,
             OutboundGroupHealth const* health,
-            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {}) -> std::expected<void, std::string> {
+            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {},
+            relay::SharedOutboundsHandle fallback_outbounds = {}) -> std::expected<void, std::string> {
             return publish_same_config_routes_with(listeners, snapshots, cfg, files, replace_dns_policy, health,
                 [&](std::size_t idx, config::TunInbound const& tun) {
                     return cli::tun_enabled::update_active_tun_route_sets(listeners[idx].server.get(), tun);
-                }, std::move(runtime_mode));
+                }, std::move(runtime_mode), std::move(fallback_outbounds));
         }
 
         auto apply_same_config(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
@@ -299,7 +302,7 @@ export namespace cli::run_detail {
             }
             auto replacing_dns = selection && selection->dns && !selection->dns->rule_files.empty();
             auto published = publish_same_config_routes(rt.listeners, *rt.route_snapshots, cfg, *files,
-                replacing_dns, rt.group_health ? &*rt.group_health : nullptr, std::move(pub_mode));
+                replacing_dns, rt.group_health ? &*rt.group_health : nullptr, std::move(pub_mode), rt.dns_messages.shared_outbounds_handle());
             if (!published) return std::unexpected(std::move(published.error()));
             if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode));
             rt.remote_rulesets.commit_reload(std::move(*staged_remote));
@@ -441,6 +444,7 @@ export namespace cli::run_detail {
                 candidate->dns_disabled = !next_cfg.dns.has_value(); candidate->group_tags = group_tags; candidate->generation = generation;
                 next->push_back(std::move(*candidate));
             }
+            if (next->empty() && (dns_rule_snap || *transports)) { relay::RouteSnapshot c{}; c.dns = dns_rule_snap; c.dns_transports = *transports; c.dns_runtime = dns_runtime; c.dns_disabled = !next_cfg.dns.has_value(); c.group_tags = group_tags; c.generation = generation; next->push_back(std::move(c)); }
             auto next_full_identity = compact_reload_identity(ids.full);
             if (auto committed = commit_route_set_updates(*pending_tun, next_cfg.inbounds.size(),
                     [&](std::size_t idx, config::TunInbound const& tun) {

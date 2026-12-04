@@ -195,13 +195,18 @@ namespace {
                 std::string junk(64,'Z'); bad_ep.write(junk.data(),64);
             }
             auto inv_bad = state::inspect_dns(rec_root.path);
-            check(inv_bad.health == "damaged", "inspect_dns flags corrupt epoch.state");
+            check(inv_bad.health == "damaged" && inv_bad.bytes > 64, "inspect_dns flags corrupt epoch.state and includes shard bytes");
             auto rec2 = rec.lookup(one);
             check(rec2 && !rec.lookup(two)->payload, "recovery sweeps old shards");
             check(rec.store(two, rec2->epoch, body).has_value(), "store after recovery succeeds");
             fs::remove(rec_root.path/"dns"/"epoch.state");
+            auto inv_miss = state::inspect_dns(rec_root.path);
+            check(inv_miss.health == "ok" && inv_miss.entries == 0 && inv_miss.bytes > 0, "inspect_dns reports ok/0 entries for stale shard when epoch absent");
             auto rec3 = rec.lookup(one);
             check(rec3 && rec3->epoch == 0 && rec.store(two, 0, body).has_value(), "store with missing epoch after prior epoch>0");
+            fs::create_symlink(rec_root.path/"dns"/"missing-target", rec_root.path/"dns"/"epoch.state");
+            auto rec4 = rec.lookup(one);
+            check(rec4 && rec4->epoch > 0 && rec.store(two, rec4->epoch, body).has_value(), "symlink epoch.state recovers atomically");
         }
         std::cout << "PASS NXDN04 independent views, byte budget, persisted clear and stale-writer rejection\n";
     }

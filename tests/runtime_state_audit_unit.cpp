@@ -14,8 +14,11 @@ import std;
 import capy;
 import corosio;
 import cli.control;
+import cli.proxy_control;
 import cli.proxy_control_operations;
+import cli.proxy_dns_reload;
 import cli.proxy_group_health;
+import cli.proxy_host;
 import cli.proxy_listener;
 import cli.proxy_mode;
 import cli.proxy_providers;
@@ -40,19 +43,11 @@ namespace {
 
     struct TempDir {
         std::filesystem::path path;
-        explicit TempDir(std::string_view stem) {
-            auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            path = std::filesystem::temp_directory_path() / std::format("{}-{}-{}", stem, ::getpid(), stamp);
-            std::filesystem::remove_all(path); std::filesystem::create_directories(path);
-        }
+        explicit TempDir(std::string_view stem) { path = std::filesystem::temp_directory_path() / std::format("{}-{}-{}", stem, ::getpid(), std::chrono::steady_clock::now().time_since_epoch().count()); std::filesystem::remove_all(path); std::filesystem::create_directories(path); }
         ~TempDir() { std::error_code ec; std::filesystem::remove_all(path, ec); }
     };
 
-    auto write_file(std::filesystem::path const& p, std::string_view data) -> void {
-        std::filesystem::create_directories(p.parent_path());
-        std::ofstream f(p, std::ios::out | std::ios::binary | std::ios::trunc);
-        f.write(data.data(), static_cast<std::streamsize>(data.size()));
-    }
+    auto write_file(std::filesystem::path const& p, std::string_view data) -> void { std::filesystem::create_directories(p.parent_path()); std::ofstream f(p, std::ios::out | std::ios::binary | std::ios::trunc); f.write(data.data(), static_cast<std::streamsize>(data.size())); }
 
     auto make_loopback_cert(std::filesystem::path const& cert_path, std::filesystem::path const& key_path) -> bool {
         EVP_PKEY* pkey = EVP_PKEY_new(); EC_KEY* ec = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1); X509* x = X509_new();
@@ -456,6 +451,30 @@ routing {{
               std::ranges::contains(kernel_inc[1], std::string("172.20.0.0/16")),
             "Bug7 retry updates both devices and publishes gen 2");
     }
+
+    auto test_r4_bucket_cap_close_and_zero_inbound(TempDir const& tmp) -> void {
+        std::vector<cli::run_detail::Listener> act(2); act[0].server = std::move(*relay::Server::create()); act[1].server = std::move(*relay::Server::create());
+        std::vector<std::unique_ptr<cli::run_detail::RetiredTcpGeneration>> ret;
+        auto g = std::make_unique<cli::run_detail::RetiredTcpGeneration>();
+        for (int i = 0; i < 2; ++i) { auto s = std::shared_ptr<relay::Server>(std::move(*relay::Server::create())); check(s->enable_traffic_stats(0), "stats"); g->listeners.push_back({std::move(s), static_cast<std::uint16_t>(1080 + i), relay::Inbound::socks5}); }
+        g->listeners[0].server->track_traffic(relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true).count(true, 100, false);
+        g->bucket_cap = 2; g->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60); ret.push_back(std::move(g));
+        cli::run_detail::ControlOperations ops; cli::LocalControl ctrl; std::optional<config::Config> rcfg; std::vector<relay::TrafficBytes> rec;
+        auto pub = [](config::Config const&, std::string_view, std::string_view, bool) -> std::expected<bool, std::string> { return true; };
+        {
+            auto t1 = ret.front()->listeners[1].server->track_traffic(relay::TrafficProtocol::socks5, relay::ConnectPath::direct, std::nullopt, 443, true); t1.count(true, 200, false);
+            auto t1_id = std::to_string(ret.front()->listeners[1].server->traffic_snapshot().active.front().id);
+            auto cw = cli::run_detail::control_request(act, rcfg, 1, {}, std::array<std::string_view, 3>{"close", "0", t1_id}, pub, std::nullopt, nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, ret);
+            auto cr = cli::run_detail::control_request(act, rcfg, 1, {}, std::array<std::string_view, 3>{"close", "1", t1_id}, pub, std::nullopt, nullptr, nullptr, cli::ControlRole::administrator, ops, ctrl, nullptr, nullptr, nullptr, true, ret);
+            check(!cw && cw.error() == "unknown-connection" && cr && *cr == "queued\n", "R4 close <idx> filters retired");
+        }
+        ret.front()->bucket_cap = 1; ret.front()->deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+        check(cli::run_detail::reclaim_retired_generations(ret, false, rec, 2) && rec.size() == 1 && rec[0].direct_upload == 300, "R4 bucket_cap");
+        config::Config zcfg{}; zcfg.direct_outbound_name = "d"; zcfg.dns = config::DnsRouting{}; zcfg.dns->servers.push_back({.name = "u"}); zcfg.dns->final = 0;
+        cli::RouteFiles zfiles{}; std::vector<cli::run_detail::Listener> no_l; auto snaps = std::make_shared<relay::RouteSnapshots>();
+        check(bool(cli::run_detail::publish_group_routes(no_l, *snaps, zcfg, zfiles)) && cli::run_detail::dns_rule_source(snaps)().view == 1, "R4 0-inbound DNS carrier");
+        (void)tmp;
+    }
 }
 
 auto main() -> int {
@@ -466,6 +485,7 @@ auto main() -> int {
     test_bug3_provider_name_credential_isolation(tmp, cert);
     test_bug5_rejected_candidate_and_readonly_preserve_live_secrets(tmp, cert);
     test_bug4_and_bug7_multi_tun_rollback_and_platform_error(tmp);
+    test_r4_bucket_cap_close_and_zero_inbound(tmp);
     AuditHttpsServer srv;
     check(srv.start(cert, key), "start loopback HTTPS audit server");
     if (srv.port != 0) {
