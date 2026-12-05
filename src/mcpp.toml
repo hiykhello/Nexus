@@ -15,7 +15,7 @@ utility = { path = "base/utility" }
 encoding = { path = "base/encoding" }
 platform = { path = "base/platform" }
 capy-corosio = { path = "../3rdparty/mcpp-corosio" }
-nexus.ngcpp-proxy = "=0.1.0"
+nexus.ngcpp-proxy = { version = "=0.1.0", patches = ["../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
 
 [features]
 android-sidecar = { defines = ["NEXUS_ANDROID_SIDECAR"] }

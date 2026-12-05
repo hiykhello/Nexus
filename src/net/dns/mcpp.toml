@@ -14,7 +14,7 @@ containers = { path = "../../base/containers" }
 functional = { path = "../../base/functional" }
 utility = { path = "../../base/utility" }
 platform = { path = "../../base/platform" }
-nexus.ngcpp-proxy = "=0.1.0"
+nexus.ngcpp-proxy = { version = "=0.1.0", patches = ["../../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
 
 [features]
 tls-query = { implies = ["protocols/tls"], sources = ["tls_query.cpp", "!tls_query_disabled.cpp"] }

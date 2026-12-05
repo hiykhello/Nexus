@@ -9,6 +9,7 @@
 | [capy/mcpp-exact.patch](../../3rdparty/patches/capy/mcpp-exact.patch) | Capy `0.2.10` | 将缓冲 CPO（`begin`、`end`、`buffer_size`、`buffer_empty`、`buffer_copy`、`front`）改为具名函数对象类型与 `inline constexpr`，支持在 C++26 命名模块中导出而不暴露 TU-local 匿名类型。 |
 | [corosio/mcpp-exact.patch](../../3rdparty/patches/corosio/mcpp-exact.patch) | Corosio `0.3.14` | ① 将 `thread_local_ptr<T>::ptr_` 改为类内 `inline static`，避免跨模块实现单元链接重复定义；② 移除 `uring_udp_socket::submit_send` 与 `uring_local_datagram_socket::submit_send` 在 0 字节 `iovec` 时跳过系统调用直接报成功的分支，使 `io_uring` 与 `epoll` 零长度数据报语义一致。 |
 | [boringssl/mcpp-exact.patch](../../3rdparty/patches/boringssl/mcpp-exact.patch) | BoringSSL `libcrypto` | 在 `x509_pubkey_changed` 清理不支持的 SPKI 算法错误时保留本地内存分配失败错误码（`ERR_R_MALLOC_FAILURE`），确保调用方能够区分不支持算法与本地分配失败。 |
+| [ngcpp-proxy/mcpp-exact.patch](../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch) | ngcpp/proxy `0.1.0` | 在 Clang + MSVC ABI（`defined(__clang__) && defined(_MSC_VER)`）下为 `reflection_meta`、`inplace_ptr` 与 `alloc_aware` 的空非 final 类型改用 `__declspec(empty_bases)` EBO 继承，规避 `llvm/llvm-project#143245` 对基类 `[[msvc::no_unique_address]]` 的布局计算错误，同时保留 EBO 编译期静态断言。 |
 | [ngtcp2/brutal.patch](../../3rdparty/patches/ngtcp2/brutal.patch) | ngtcp2 `1.26.0` | 在 `ngtcp2_conn` 内部集成 Hysteria 2 Brutal 拥塞控制器钩子（丢包观察、cwnd 计算、pacing 节奏与运行时切换 `nexus_ngtcp2_set_brutal`）。 |
 | [ngtcp2/pmtud-restart.patch](../../3rdparty/patches/ngtcp2/pmtud-restart.patch) | ngtcp2 `1.26.0` | 暴露 `nexus_ngtcp2_restart_pmtud`，支持在本地发送返回 `EMSGSIZE` 后重置路径确认 MTU 并重启 PMTUD 探测。 |
 

@@ -36,7 +36,7 @@ utility = { path = "src/base/utility" }
 encoding = { path = "src/base/encoding" }
 platform = { path = "src/base/platform" }
 nexus.glaze-kdl = "=0.1.2"
-nexus.ngcpp-proxy = "=0.1.0"
+nexus.ngcpp-proxy = { version = "=0.1.0", patches = ["3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
 
 [build-dependencies]
 nexus-pgo-plugin = { path = "mcpp/pgo-plugin", host-module = true }
