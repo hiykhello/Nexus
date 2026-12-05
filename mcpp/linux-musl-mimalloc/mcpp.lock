@@ -79,10 +79,10 @@ version = "1.19.0-nexus.1"
 source  = "index+nexus@1.19.0-nexus.1"
 hash    = "fnv1a:34bc2d7a7da4c569"
 
-[package."nexus.ngtcp2-source+p963d8ea0ad61"]
+[package."nexus.ngtcp2-source+pce9238859afc"]
 namespace = "nexus"
 version = "1.26.0-nexus.1"
 source  = "index+nexus@1.26.0-nexus.1"
-hash    = "fnv1a:b2fe11282d8a49d6"
-variant = "963d8ea0ad61ee9812da52147f95bbe96bf7475415eed5f3066bd41dbc89c5a7"
-patches = ["../../3rdparty/patches/ngtcp2/pmtud-restart.patch#sha256:440f7dd492f418338509f453e49f4656a0d649900e4ee7e209d7581d3b1594cf", "../../3rdparty/patches/ngtcp2/brutal.patch#sha256:bdc896c2aa22538ae649595d0802e38fd09cfa75301b1e6466b9c8cca532a697"]
+hash    = "fnv1a:4cc1a0df0d890472"
+variant = "ce9238859afcc301b7fea31c3f36c95d753e1874ac3e280f2c9c1a3580815b46"
+patches = ["../../3rdparty/patches/ngtcp2/pmtud-restart.patch#sha256:440f7dd492f418338509f453e49f4656a0d649900e4ee7e209d7581d3b1594cf", "../../3rdparty/patches/ngtcp2/brutal.patch#sha256:15a7da010fa8127b6fa037de1ecf69044a2bc7e98824cb25dd882712b2e0d550"]

@@ -235,7 +235,7 @@
                                          pktns->id, ent->ts, ent->rst.lost,
 --- /dev/null
 +++ b/ngtcp2-1.26.0/lib/nexus_brutal.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,141 @@
 +#ifndef NEXUS_NGTCP2_BRUTAL_H
 +#define NEXUS_NGTCP2_BRUTAL_H
 +
@@ -260,17 +260,36 @@
 +  int sent, compensate;
 +} brutal_controller;
 +
++/* Exact 128-by-64 unsigned division avoiding __udivti3 (unavailable on MSVC CRT). */
++static inline unsigned __int128 brutal_div128_64(unsigned __int128 num, uint64_t den) {
++  uint64_t hi = (uint64_t)(num >> 64);
++  uint64_t lo = (uint64_t)num;
++  if (hi == 0) return (unsigned __int128)(lo / den);
++  uint64_t q_hi = hi / den;
++  uint64_t rem = hi % den;
++  uint64_t q_lo = 0;
++  for (int i = 63; i >= 0; --i) {
++    uint64_t carry = rem >> 63;
++    rem = (rem << 1) | ((lo >> i) & 1u);
++    if (carry || rem >= den) {
++      rem -= den;
++      q_lo |= UINT64_C(1) << i;
++    }
++  }
++  return ((unsigned __int128)q_hi << 64) | q_lo;
++}
++
 +static inline uint64_t brutal_saturate(unsigned __int128 value) {
 +  return value > UINT64_MAX ? UINT64_MAX : (uint64_t)value;
 +}
 +
 +static inline uint64_t brutal_rate(const brutal_controller *c) {
-+  return brutal_saturate((unsigned __int128)c->bytes_per_second * c->total_ratio / c->acked_ratio);
++  return brutal_saturate(brutal_div128_64((unsigned __int128)c->bytes_per_second * c->total_ratio, c->acked_ratio));
 +}
 +
 +static inline uint64_t brutal_burst(const brutal_controller *c) {
 +  uint64_t packets = brutal_saturate((unsigned __int128)c->max_packet * 10);
-+  uint64_t timed = brutal_saturate((unsigned __int128)brutal_rate(c) * 4 / 1000);
++  uint64_t timed = brutal_saturate(brutal_div128_64((unsigned __int128)brutal_rate(c) * 4, 1000));
 +  return packets > timed ? packets : timed;
 +}
 +
@@ -292,7 +311,7 @@
 +  if (!c->compensate || a+l<50) {c->acked_ratio=1;c->total_ratio=1;return;}
 +  if (a*5 < (a+l)*4) {c->acked_ratio=4;c->total_ratio=5;return;}
 +  /* Bound the ratio operands so later window arithmetic fits in 128 bits. */
-+  while (a+l>UINT32_MAX) {a=(a+1)/2;l=(l+1)/2;}
++  while (a+l>UINT32_MAX) {a=(a+1)>>1;l=(l+1)>>1;}
 +  c->acked_ratio=(uint64_t)a;c->total_ratio=(uint64_t)(a+l);
 +}
 +
@@ -311,8 +330,8 @@
 +  unsigned __int128 product=(unsigned __int128)c->bytes_per_second*rtt;
 +  uint64_t factor=2*c->total_ratio, divisor=BRUTAL_SECOND*c->acked_ratio;
 +  /* Compare before multiplying to avoid overflowing the wide intermediate. */
-+  if (product>(unsigned __int128)UINT64_MAX*divisor/factor) return UINT64_MAX;
-+  unsigned __int128 window=product*factor/divisor;
++  if (product>brutal_div128_64((unsigned __int128)UINT64_MAX*divisor, factor)) return UINT64_MAX;
++  unsigned __int128 window=brutal_div128_64(product*factor, divisor);
 +  uint64_t result=brutal_saturate(window);
 +  return result>c->max_packet ? result : c->max_packet;
 +}
@@ -321,7 +340,7 @@
 +  uint64_t burst=brutal_burst(c);
 +  if (!c->sent) return burst;
 +  if (now<=c->last_sent) return c->budget<burst ? c->budget : burst;
-+  unsigned __int128 available=(unsigned __int128)brutal_rate(c)*(now-c->last_sent)/BRUTAL_SECOND+c->budget;
++  unsigned __int128 available=brutal_div128_64((unsigned __int128)brutal_rate(c)*(now-c->last_sent), BRUTAL_SECOND)+c->budget;
 +  return available>=burst ? burst : (uint64_t)available;
 +}
 +
@@ -352,7 +371,7 @@
 +  /* Anchor the deadline to the last send, not to each timer recheck. */
 +  uint64_t at_send=c->budget<brutal_burst(c) ? c->budget : brutal_burst(c);
 +  unsigned __int128 numerator=(unsigned __int128)(c->max_packet-at_send)*BRUTAL_SECOND;
-+  unsigned __int128 wait=(numerator+rate-1)/rate;
++  unsigned __int128 wait=brutal_div128_64(numerator+rate-1, rate);
 +  if (wait<BRUTAL_MILLISECOND) wait=BRUTAL_MILLISECOND;
 +  uint64_t due=brutal_saturate((unsigned __int128)c->last_sent+wait);
 +  return due>now ? due : now;
