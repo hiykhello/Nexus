@@ -97,7 +97,7 @@ export namespace cli::rule_fetch_detail {
         return result;
     }
 
-    inline auto pool_config_signature(config::Config const& config, std::string_view name) -> std::string {
+    auto pool_config_signature(config::Config const& config, std::string_view name) -> std::string {
         std::string raw = cli::http_client_signature(config, name);
         auto push = [&](std::string_view s) {
             raw += std::to_string(s.size());

@@ -105,7 +105,7 @@ export namespace cli::fetch {
         return FetchHeader{std::string(name), std::string(value)};
     }
 
-    inline auto parse_fetch_args(int argc, char** argv) -> std::expected<FetchOptions, std::string> {
+    auto parse_fetch_args(int argc, char** argv) -> std::expected<FetchOptions, std::string> {
         FetchOptions opts{};
         auto parse_u64 = [](std::string_view s) -> std::optional<std::uint64_t> {
             std::uint64_t v = 0;
@@ -178,7 +178,7 @@ export namespace cli::fetch {
         return opts;
     }
 
-    inline auto format_fetch_json(FetchResult const& r) -> std::string {
+    auto format_fetch_json(FetchResult const& r) -> std::string {
         std::string hdrs = "[";
         for (std::size_t i = 0; i < r.headers.size(); ++i) {
             if (i) hdrs.push_back(',');
@@ -197,7 +197,7 @@ export namespace cli::fetch {
             encoding::json_quote(r.body_preview));
     }
 
-    inline auto format_fetch_text(FetchResult const& r) -> std::string {
+    auto format_fetch_text(FetchResult const& r) -> std::string {
         std::string out = std::format(
             "URL: {}\nMethod: {}\nOutbound: {}\nProtocol: {}\nResolved IP: {}\n"
             "Status: {}\nTTFB: {:.2f} ms\nTotal: {:.2f} ms\nBody Bytes: {}\n",

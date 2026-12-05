@@ -26,7 +26,7 @@ export namespace cli {
         return static_cast<std::uint64_t>(interval_ms) - elapsed_ms;
     }
 
-    [[nodiscard]] inline auto http_client_signature(config::Config const& cfg, std::string_view requested) -> std::string {
+    [[nodiscard]] auto http_client_signature(config::Config const& cfg, std::string_view requested) -> std::string {
         std::string_view name = requested.empty() ? std::string_view(cfg.default_http_client) : requested;
         std::string raw;
         auto push = [&](std::string_view s) {
@@ -50,7 +50,7 @@ export namespace cli {
             for (auto const& [hk, hv] : c.headers) { push(hk); push(hv); }
         }
         auto fp = ::state::fingerprint(std::as_bytes(std::span(raw)));
-        static constexpr char kHex[] = "0123456789abcdef";
+        constexpr std::string_view kHex = "0123456789abcdef";
         std::string hex;
         hex.reserve(fp.size() * 2);
         for (auto b : fp) {

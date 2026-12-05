@@ -137,7 +137,7 @@ export namespace cli::run_detail {
         }
     };
 
-    inline auto control_name(std::string_view name) -> std::string {
+    auto control_name(std::string_view name) -> std::string {
         if (std::ranges::all_of(name, [](unsigned char byte) {
             return byte > 32 && byte < 127 && byte != '"' && byte != '\\';
         })) return std::string(name);

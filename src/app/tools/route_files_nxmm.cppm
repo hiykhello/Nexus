@@ -10,13 +10,13 @@ import cli.tun_route_sets;
 export namespace cli::nxmm_detail {
     inline constexpr std::uint32_t kNxmmSidecarVersion = 1u;
 
-    [[nodiscard]] inline auto blake3_hex(std::string_view data) -> std::string {
+    [[nodiscard]] auto blake3_hex(std::string_view data) -> std::string {
         blake3::blake3_hasher hasher{};
         blake3::blake3_hasher_init(&hasher);
         blake3::blake3_hasher_update(&hasher, data.data(), data.size());
         std::array<std::uint8_t, 32> digest{};
         blake3::blake3_hasher_finalize(&hasher, digest.data(), digest.size());
-        static constexpr char kHex[] = "0123456789abcdef";
+        constexpr std::string_view kHex = "0123456789abcdef";
         std::string out;
         out.reserve(64);
         for (auto b : digest) {
@@ -26,7 +26,7 @@ export namespace cli::nxmm_detail {
         return out;
     }
 
-    [[nodiscard]] inline auto sidecar_path(std::filesystem::path const& cache_dir,
+    [[nodiscard]] auto sidecar_path(std::filesystem::path const& cache_dir,
         std::string_view srs_bytes, bool ip_cidr_match_source) -> std::filesystem::path {
         return cache_dir / "nxmm" / std::format("{}-v{}-{}.nxmm",
             blake3_hex(srs_bytes), kNxmmSidecarVersion, ip_cidr_match_source ? "src" : "dst");
@@ -84,7 +84,7 @@ export namespace cli::nxmm_detail {
         } catch (...) {}
     }
 
-    inline auto write_sidecar_atomic(std::filesystem::path const& path, std::string_view data) noexcept -> bool {
+    auto write_sidecar_atomic(std::filesystem::path const& path, std::string_view data) noexcept -> bool {
         try {
             std::error_code ec;
             auto dir = path.parent_path();

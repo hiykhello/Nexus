@@ -67,7 +67,7 @@ export namespace cli {
         inline auto u32_be(std::span<std::uint8_t const> w, std::size_t o) noexcept -> std::uint32_t {
             return (std::uint32_t(u16_be(w, o)) << 16) | u16_be(w, o + 2);
         }
-        inline auto format_rdata(std::span<std::uint8_t const> wire, dns::Record const& rr) -> std::string {
+        auto format_rdata(std::span<std::uint8_t const> wire, dns::Record const& rr) -> std::string {
             if (rr.data_offset > wire.size() || rr.data_length > wire.size() - rr.data_offset) return {};
             auto rd = wire.subspan(rr.data_offset, rr.data_length);
             if (rr.type == 1 && rd.size() == 4) return platform::format_ipv4(rd.first<4>());
@@ -112,7 +112,7 @@ export namespace cli {
             }
             return encoding::hex_encode(rd);
         }
-        inline auto format_dns_response_json(std::string_view name, std::uint16_t qtype,
+        auto format_dns_response_json(std::string_view name, std::uint16_t qtype,
             dns::Response const& resp, std::uint64_t elapsed_ms) -> std::string {
             std::optional<std::uint32_t> min_ttl;
             std::string answers = "[";

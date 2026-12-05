@@ -39,7 +39,7 @@ export namespace cli::run_detail {
         return h;
     }
 
-    inline auto build_endpoints_snapshot(
+    auto build_endpoints_snapshot(
         config::Config const& cfg,
         EndpointRuntimeHealth const& rt_health) -> std::vector<control_api::EndpointStatusMetric> {
         std::vector<control_api::EndpointStatusMetric> out;
@@ -150,7 +150,7 @@ export namespace cli::run_detail {
         return out;
     }
 
-    inline auto build_endpoints_snapshot(
+    auto build_endpoints_snapshot(
         config::Config const& cfg, bool masque_ok = true, bool tun_ok = true,
         cli::OpenVpnServerRuntime const* openvpn_servers = nullptr,
         cli::EndpointSystemTunRuntime const* system_endpoints = nullptr)

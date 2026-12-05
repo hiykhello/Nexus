@@ -32,7 +32,7 @@ export namespace cli::run_detail {
         return {compact_reload_identity(ids.full), compact_reload_identity(ids.dns_policy),
                 compact_reload_identity(ids.process), compact_reload_identity(ids.tun_live)};
     }
-    inline auto print_traffic(relay::TrafficSnapshot const& snapshot, std::size_t listener, std::uint16_t port) -> void {
+    auto print_traffic(relay::TrafficSnapshot const& snapshot, std::size_t listener, std::uint16_t port) -> void {
         using relay::ConnectPath;
         std::cerr << std::format(
             "traffic listener={} listen-port={} active={} upload={} download={} direct-upload={} direct-download={} proxy-upload={} proxy-download={}\n",
@@ -50,7 +50,7 @@ export namespace cli::run_detail {
         }
     }
 
-    inline auto emit_traffic_snapshot(std::vector<Listener> const& listeners,
+    auto emit_traffic_snapshot(std::vector<Listener> const& listeners,
                                       relay::Server const* endpoint_server = nullptr) -> void {
         relay::TrafficBytes total;
         std::size_t active = 0;

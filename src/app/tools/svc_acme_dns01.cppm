@@ -160,7 +160,7 @@ export namespace cli::acme_detail {
         co_return eps->front();
     }
 
-    inline auto http_exchange_coro(corosio::io_context& io, acme::HttpRequest const& req, std::string_view ca_file)
+    auto http_exchange_coro(corosio::io_context& io, acme::HttpRequest const& req, std::string_view ca_file)
         -> capy::task<std::expected<acme::HttpResponse, std::string>> {
         using namespace std::chrono_literals;
         auto u = parse_acme_url(req.url);
@@ -250,7 +250,7 @@ export namespace cli::acme_detail {
         co_return parse_http_resp(raw, req.method == "HEAD");
     }
 
-    inline auto read_secret_line(std::string_view path, std::string_view label) -> std::expected<std::string, std::string> {
+    auto read_secret_line(std::string_view path, std::string_view label) -> std::expected<std::string, std::string> {
         auto priv = rulefile::read_private_file(path);
         if (!priv) return std::unexpected(std::format("acme {}: {}", label, priv.error()));
         std::string_view sv(priv->bytes().data(), priv->bytes().size());

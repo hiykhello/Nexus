@@ -175,7 +175,7 @@ export namespace cli::stun {
         return NatFiltering::address_and_port_dependent;
     }
 
-    inline auto format_report_json(NatBehaviorReport const& r) -> std::string {
+    auto format_report_json(NatBehaviorReport const& r) -> std::string {
         std::string out = std::format("{{\"server\":{},\"rtt_ms\":{:.2f},\"other_address_supported\":{}",
             encoding::json_quote(r.server), r.rtt_ms, r.other_address_supported ? "true" : "false");
         if (r.mapped_address) out += std::format(",\"mapped_address\":{}", encoding::json_quote(r.mapped_address->format()));
@@ -185,7 +185,7 @@ export namespace cli::stun {
         return out;
     }
 
-    inline auto format_report_text(NatBehaviorReport const& r) -> std::string {
+    auto format_report_text(NatBehaviorReport const& r) -> std::string {
         std::string out = std::format("Server: {}\nMapped Address: {}\nRTT: {:.2f} ms\n",
             r.server, r.mapped_address ? r.mapped_address->format() : "none", r.rtt_ms);
         if (r.other_address) out += std::format("Other Address: {}\n", r.other_address->format());
@@ -246,7 +246,7 @@ export namespace cli::stun {
         }
     }
 
-    inline auto probe_nat_behavior(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms = 3000)
+    auto probe_nat_behavior(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms = 3000)
         -> std::expected<NatBehaviorReport, std::string> {
         auto const endpoints = platform::resolve_socket_endpoints(host, port, true);
         if (endpoints.empty()) return std::unexpected("STUN server resolution failed");

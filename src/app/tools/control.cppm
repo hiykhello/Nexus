@@ -72,7 +72,7 @@ export namespace cli {
         }
     };
 
-    [[nodiscard]] inline auto generate_control_instance_id(std::uint64_t process_salt = 0) -> std::string {
+    [[nodiscard]] auto generate_control_instance_id(std::uint64_t process_salt = 0) -> std::string {
         static std::atomic<std::uint64_t> seq{0};
         std::uint64_t a = 0, b = 0;
         try {

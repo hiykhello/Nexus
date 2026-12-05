@@ -7,7 +7,7 @@ import rules;
 export namespace cli::detail {
     inline constexpr std::size_t max_tun_route_cidrs = 65536;
 
-    inline auto collect_ip_cidrs(rules::RuleSet const& set, std::vector<std::string>& out,
+    auto collect_ip_cidrs(rules::RuleSet const& set, std::vector<std::string>& out,
         bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> void {
         std::unordered_set<std::string> seen(out.begin(), out.end());
         auto visit = [&](auto&& self, rules::Rule const& r) -> void {
@@ -26,7 +26,7 @@ export namespace cli::detail {
         for (auto const& r : set.rules) visit(visit, r);
     }
 
-    inline auto collect_ip_cidrs_mmap(rules::MmapMatcher const& mm, std::vector<std::string>& out,
+    auto collect_ip_cidrs_mmap(rules::MmapMatcher const& mm, std::vector<std::string>& out,
         bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> std::expected<void, std::string> {
         std::unordered_set<std::string> seen(out.begin(), out.end());
         auto push = [&](std::string cidr) -> bool {

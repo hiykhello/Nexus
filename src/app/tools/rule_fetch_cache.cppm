@@ -83,7 +83,7 @@ export namespace cli::rule_fetch_detail {
         return 1;
     }
 
-    inline auto canonical_url(Url const& url) -> std::string {
+    auto canonical_url(Url const& url) -> std::string {
         auto const& peer = url.destination;
         std::string host;
         if (peer.kind != http::HostKind::domain) {
@@ -101,7 +101,7 @@ export namespace cli::rule_fetch_detail {
         return "https://" + host + url.target;
     }
 
-    inline auto cache_key(Url const& url, ::rules::InputFormat format, std::string_view source, std::string_view client)
+    auto cache_key(Url const& url, ::rules::InputFormat format, std::string_view source, std::string_view client)
         -> std::optional<::state::RulesetKey> {
         using Format = ::rules::InputFormat;
         ::state::RuleFormat type = ::state::RuleFormat::srs;
@@ -206,7 +206,7 @@ export namespace cli::rule_fetch_detail {
         return out;
     }
 
-    inline auto managed_ruleset_cache_key(Url const& url, ::rules::InputFormat format,
+    auto managed_ruleset_cache_key(Url const& url, ::rules::InputFormat format,
         config::Config const& config, config::BlockRules const& spec) -> std::optional<::state::RulesetKey> {
         using Format = ::rules::InputFormat;
         ::state::RuleFormat type = ::state::RuleFormat::srs;

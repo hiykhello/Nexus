@@ -33,7 +33,7 @@ export namespace cli::run_detail {
         return "route";
     }
 
-    inline auto summarize_rule_predicate(rules::Rule const& rule) -> std::string {
+    auto summarize_rule_predicate(rules::Rule const& rule) -> std::string {
         if (rule.children.empty())
             return rule.value.empty() ? rule.type : std::format("{}={}", rule.type, rule.value);
         std::string out = rule.type + "(";
@@ -46,7 +46,7 @@ export namespace cli::run_detail {
         return out;
     }
 
-    inline auto build_rules_snapshot(config::Config const& cfg) -> std::vector<control_api::RuleMetric> {
+    auto build_rules_snapshot(config::Config const& cfg) -> std::vector<control_api::RuleMetric> {
         std::vector<control_api::RuleMetric> out;
         auto default_target = cfg.default_outbound_name.empty()
             ? (cfg.default_outbound == 1 ? std::string("block") : cfg.direct_outbound_name)
