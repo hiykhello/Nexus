@@ -202,3 +202,16 @@
      }
    }
    auto lock() const noexcept {
+--- a/proxy-9d9749d63766cdd9affb5ea7953237e38ce5ab63/include/proxy/v4/proxy_macros.h
++++ b/proxy-9d9749d63766cdd9affb5ea7953237e38ce5ab63/include/proxy/v4/proxy_macros.h
+@@ -23,7 +23,9 @@
+ #define PRO4D_ENFORCE_EBO
+ #endif // _MSC_VER
+ 
+-#ifdef NDEBUG
++// On Clang + MSVC ABI with C++20 modules, PRO4D_DEBUG emits `&accessor::fn`
++// member-function pointers that crash CodeGen on missing MSInheritanceAttr.
++#if defined(NDEBUG) || (defined(__clang__) && defined(_MSC_VER))
+ #define PRO4D_DEBUG(...)
+ #else
+ #define PRO4D_DEBUG(...) __VA_ARGS__

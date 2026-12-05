@@ -47,10 +47,10 @@ version = "0.1.2"
 source  = "index+nexus@0.1.2"
 hash    = "fnv1a:805079be9632c7c9"
 
-[package."nexus.ngcpp-proxy+p49cd1a2754b3"]
+[package."nexus.ngcpp-proxy+pc00b42873937"]
 namespace = "nexus"
 version = "0.1.0"
 source  = "index+nexus@0.1.0"
-hash    = "fnv1a:72845fdf0e011ac9"
-variant = "49cd1a2754b3a9cc01fc55f683d133f5f93da37068233b2201136e4815614114"
-patches = ["../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch#sha256:bf84ff9a317c594fc662d465c428408034ac8e823f0c5d5d857bc95c82e1d96a"]
+hash    = "fnv1a:10860bc13506705e"
+variant = "c00b42873937fefcf526161555550041291b05f8b0ffbc4e7675959f099588ab"
+patches = ["../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch#sha256:5216faec2724ab4a1b7040b4ab77f204d87574ea8d544e4bf36152c3be1fa4b1"]
