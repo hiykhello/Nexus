@@ -139,11 +139,14 @@ command -v mcpp >/dev/null 2>&1 || { echo "error: mcpp not found in PATH" >&2; e
 
 find_darwin_llvm_profdata() {
     local mhome="${MCPP_HOME:-$HOME/.mcpp}"
-    local managed="$mhome/registry/data/xpkgs/xim-x-llvm/23.1.6/bin/llvm-profdata"
-    if [ -x "$managed" ]; then
-        printf '%s\n' "$managed"
-        return 0
-    fi
+    local ver managed
+    for ver in 23.1.3 23.1.6; do
+        managed="$mhome/registry/data/xpkgs/xim-x-llvm/${ver}/bin/llvm-profdata"
+        if [ -x "$managed" ]; then
+            printf '%s\n' "$managed"
+            return 0
+        fi
+    done
     if command -v xcrun >/dev/null 2>&1 && xcrun -f llvm-profdata >/dev/null 2>&1; then
         xcrun -f llvm-profdata
         return 0
@@ -166,7 +169,7 @@ standard = "c++26"
 mcpp = ">=2026.11.21.1"
 
 [toolchain]
-default = "llvm@23.1.6"
+default = "llvm@23.1.3"
 
 [target.aarch64-macos]
 sysroot = "macosx@system"
@@ -280,9 +283,9 @@ else
 
     PROFDATA_BIN="$(find_darwin_llvm_profdata)" || {
         if [ "$OFFLINE" -eq 1 ]; then
-            echo "error: llvm-profdata not found in offline cache or PATH (pre-fetch llvm@23.1.6 or install Xcode Command Line Tools)" >&2
+            echo "error: llvm-profdata not found in offline cache or PATH (pre-fetch llvm@23.1.3 or install Xcode Command Line Tools)" >&2
         else
-            echo "error: llvm-profdata not found (install llvm@23.1.6 via mcpp or Xcode Command Line Tools)" >&2
+            echo "error: llvm-profdata not found (install llvm@23.1.3 via mcpp or Xcode Command Line Tools)" >&2
         fi
         exit 1
     }

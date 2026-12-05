@@ -32,18 +32,46 @@ def reserve_port(kind: int) -> int:
 def reserve_dual_port() -> int:
     for _ in range(64):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as ts:
-            ts.bind(("127.0.0.1", 0))
-            port = ts.getsockname()[1]
+            ts.bind(("127.0.0.1", 0)); port = ts.getsockname()[1]
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as us:
-                try:
-                    us.bind(("127.0.0.1", port))
-                    return port
-                except OSError:
-                    continue
+                try: us.bind(("127.0.0.1", port)); return port
+                except OSError: continue
     raise RuntimeError("failed to reserve a dual TCP/UDP port")
 
 def chmod_0600(path: Path) -> None:
-    if os.name != "nt": path.chmod(0o600)
+    if os.name != "nt": path.chmod(0o600); return
+    adv, k32 = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    vp, u32, ci = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+    for fn, argt, rest in (
+        (k32.GetCurrentProcess, [], vp), (k32.CloseHandle, [vp], ci), (k32.LocalFree, [vp], vp),
+        (adv.OpenProcessToken, [vp, u32, ctypes.POINTER(vp)], ci),
+        (adv.GetTokenInformation, [vp, u32, vp, u32, ctypes.POINTER(u32)], ci),
+        (adv.ConvertSidToStringSidW, [vp, ctypes.POINTER(vp)], ci),
+        (adv.ConvertStringSecurityDescriptorToSecurityDescriptorW, [ctypes.c_wchar_p, u32, ctypes.POINTER(vp), vp], ci),
+        (adv.GetSecurityDescriptorDacl, [vp, ctypes.POINTER(ci), ctypes.POINTER(vp), ctypes.POINTER(ci)], ci),
+        (adv.SetNamedSecurityInfoW, [ctypes.c_wchar_p, u32, u32, vp, vp, vp, vp], u32),
+    ): fn.argtypes, fn.restype = argt, rest
+    tok, sd, sid_ptr = vp(), vp(), vp()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(tok)): raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        need = u32(0); adv.GetTokenInformation(tok, 1, None, 0, ctypes.byref(need))
+        if not need.value: raise ctypes.WinError(ctypes.get_last_error())
+        buf = ctypes.create_string_buffer(need.value)
+        if not adv.GetTokenInformation(tok, 1, buf, need.value, ctypes.byref(need)): raise ctypes.WinError(ctypes.get_last_error())
+        cur_sid = vp.from_buffer(buf).value
+        if not adv.ConvertSidToStringSidW(cur_sid, ctypes.byref(sid_ptr)): raise ctypes.WinError(ctypes.get_last_error())
+        sddl = f"D:P(A;;FA;;;{ctypes.wstring_at(sid_ptr.value)})"
+        if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None): raise ctypes.WinError(ctypes.get_last_error())
+        present, defaulted, dacl = ci(0), ci(0), vp()
+        if not adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)) or not present.value or not dacl.value:
+            raise OSError("failed to extract private DACL")
+        # SE_FILE_OBJECT=1, OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION|PROTECTED_DACL_SECURITY_INFORMATION=0x80000005
+        if err := adv.SetNamedSecurityInfoW(ctypes.create_unicode_buffer(str(path)), 1, 0x80000005, cur_sid, None, dacl, None):
+            raise ctypes.WinError(err)
+    finally:
+        if sid_ptr.value: k32.LocalFree(sid_ptr)
+        if sd.value: k32.LocalFree(sd)
+        k32.CloseHandle(tok)
 
 def tcp_port_ready(port: int) -> bool:
     try:
@@ -92,21 +120,14 @@ class LoopbackEchoServer:
 
     @staticmethod
     def _bind_tcp() -> socket.socket:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(("127.0.0.1", 0)); s.listen(128); s.settimeout(0.2)
-        return s
-
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", 0)); s.listen(128); s.settimeout(0.2); return s
     @staticmethod
     def _bind_udp() -> socket.socket:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.bind(("127.0.0.1", 0)); s.settimeout(0.2)
-        return s
-
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); s.settimeout(0.2); return s
     def __enter__(self) -> "LoopbackEchoServer":
         for t in self._threads: t.start()
         return self
-
     def __exit__(self, *_: object) -> None:
         self._stop.set()
         for s in (self._tcp, self._http, self._udp, self._dns):
@@ -256,17 +277,11 @@ def exercise_socks5_tcp(proxy_port: int, echo_port: int, streams: int, bytes_per
                 while recv_total < bytes_per_stream:
                     if not (data := s.recv(65536)): raise RuntimeError(f"bulk EOF at {recv_total}/{bytes_per_stream}")
                     recv_total += len(data)
-            rt = threading.Thread(target=reader)
-            rt.start()
-            remaining = bytes_per_stream
+            rt = threading.Thread(target=reader); rt.start(); remaining = bytes_per_stream
             while remaining > 0:
-                n = min(remaining, len(chunk))
-                s.sendall(chunk[:n])
-                remaining -= n
-            s.shutdown(socket.SHUT_WR)
-            rt.join(timeout=30)
-            if rt.is_alive() or recv_total != bytes_per_stream:
-                raise RuntimeError(f"bulk echo mismatch: {recv_total}/{bytes_per_stream}")
+                n = min(remaining, len(chunk)); s.sendall(chunk[:n]); remaining -= n
+            s.shutdown(socket.SHUT_WR); rt.join(timeout=30)
+            if rt.is_alive() or recv_total != bytes_per_stream: raise RuntimeError(f"bulk echo mismatch: {recv_total}/{bytes_per_stream}")
 
     def cps_worker(count: int) -> None:
         msg = b"nexus-pgo-cps-ping-0123456789abcdef"
@@ -282,19 +297,15 @@ def exercise_socks5_tcp(proxy_port: int, echo_port: int, streams: int, bytes_per
 
 def exercise_socks5_udp(proxy_port: int, udp_echo_port: int, packets: int) -> None:
     with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as ctrl:
-        ctrl.settimeout(8)
-        ctrl.sendall(b"\x05\x01\x00")
+        ctrl.settimeout(8); ctrl.sendall(b"\x05\x01\x00")
         if exact(ctrl, 2) != b"\x05\x00": raise RuntimeError("SOCKS5 UDP greeting rejected")
-        ctrl.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
-        rep = exact(ctrl, 10)
+        ctrl.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00"); rep = exact(ctrl, 10)
         if rep[1] != 0: raise RuntimeError(f"SOCKS5 UDP ASSOCIATE failed: {rep[1]}")
-        relay_port = struct.unpack("!H", rep[8:10])[0]
-        hdr = b"\x00\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", udp_echo_port)
+        relay_port, hdr = struct.unpack("!H", rep[8:10])[0], b"\x00\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", udp_echo_port)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
             udp.settimeout(5)
             for i in range(packets):
-                pkt = hdr + f"udp-pgo-{i:04d}-".encode() + (b"x" * 200)
-                udp.sendto(pkt, ("127.0.0.1", relay_port))
+                pkt = hdr + f"udp-pgo-{i:04d}-".encode() + (b"x" * 200); udp.sendto(pkt, ("127.0.0.1", relay_port))
                 if udp.recvfrom(65535)[0] != pkt: raise RuntimeError("SOCKS5 UDP echo mismatch")
 
 
@@ -314,11 +325,8 @@ def exercise_dns_and_rules(dns_port: int, proxy_port: int, echo_port: int) -> No
         s.settimeout(2)
         for r in range(6):
             for i in range(20):
-                q = build_dns_query(1000 + r * 20 + i, f"h{i}.pgo-train.invalid")
-                s.sendto(q, ("127.0.0.1", dns_port))
-                ans, _ = s.recvfrom(4096)
-                if len(ans) < 16 or ans[:2] != q[:2] or ans[-4:] != b"\x7f\x00\x00\x01":
-                    raise RuntimeError("DNS proxy response mismatch")
+                q = build_dns_query(1000 + r * 20 + i, f"h{i}.pgo-train.invalid"); s.sendto(q, ("127.0.0.1", dns_port)); ans, _ = s.recvfrom(4096)
+                if len(ans) < 16 or ans[:2] != q[:2] or ans[-4:] != b"\x7f\x00\x00\x01": raise RuntimeError("DNS proxy response mismatch")
     msg = b"nexus-pgo-domain-rule"
     for i in range(16):
         with socks5_connect(proxy_port, echo_port, domain=f"h{i}.pgo-train.invalid") as s:
@@ -336,21 +344,14 @@ def exercise_http_proxy(proxy_port: int, http_port: int, echo_port: int) -> None
         req = f"GET http://127.0.0.1:{http_port}/pgo HTTP/1.1\r\nHost: 127.0.0.1:{http_port}\r\nConnection: close\r\n\r\n".encode()
         for _ in range(count):
             with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as s:
-                s.settimeout(8)
-                s.sendall(req)
-                out = bytearray()
+                s.settimeout(8); s.sendall(req); out = bytearray()
                 while part := s.recv(16384): out.extend(part)
-                if not out.startswith(b"HTTP/1.1 200 OK") or b"nexus-pgo-http-ok" not in out:
-                    raise RuntimeError("HTTP forward response mismatch")
-
+                if not out.startswith(b"HTTP/1.1 200 OK") or b"nexus-pgo-http-ok" not in out: raise RuntimeError("HTTP forward response mismatch")
     def connect_worker(count: int, payload_bytes: int) -> None:
-        req = f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: 127.0.0.1:{echo_port}\r\n\r\n".encode()
-        data = b"H" * payload_bytes
+        req, data = f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: 127.0.0.1:{echo_port}\r\n\r\n".encode(), b"H" * payload_bytes
         for _ in range(count):
             with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as s:
-                s.settimeout(10)
-                s.sendall(req)
-                hdr = bytearray()
+                s.settimeout(10); s.sendall(req); hdr = bytearray()
                 while b"\r\n\r\n" not in hdr: hdr.extend(exact(s, 1))
                 if not hdr.startswith(b"HTTP/1.1 200"): raise RuntimeError(f"HTTP CONNECT failed: {hdr!r}")
                 s.sendall(data)
@@ -409,10 +410,8 @@ def main() -> int:
     parser.add_argument("--client-only", action="store_true", help="Skip server-inbound protocol pairs")
     parser.add_argument("--allow-empty-profraw", action="store_true", help="Allow zero .profraw files")
     args = parser.parse_args()
-
     binary, profraw_dir = args.binary.resolve(strict=True), args.profraw_dir.resolve()
-    profraw_dir.mkdir(parents=True, exist_ok=True)
-    cli_env = os.environ.copy()
+    profraw_dir.mkdir(parents=True, exist_ok=True); cli_env = os.environ.copy()
     cli_env["LLVM_PROFILE_FILE"] = str(profraw_dir / "nexus-%p-%m.profraw")
     ver = json.loads(subprocess.check_output([str(binary), "--version", "--json"], text=True, encoding="utf-8", env=cli_env))
     is_client_only = args.client_only or ("client-only" in ver.get("features", []))
