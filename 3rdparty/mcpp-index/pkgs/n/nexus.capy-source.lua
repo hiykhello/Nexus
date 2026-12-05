@@ -3,9 +3,9 @@ package = {
   spec = "1", namespace = "nexus", name = "capy-source", licenses = { "BSL-1.0" },
   description = "Pinned upstream source for Nexus", repo = "https://github.com/cppalliance/capy", type = "package",
   xpm = {
-    linux = { ["0.2.9"] = { url = "https://github.com/cppalliance/capy/archive/93e5f15ab964a64f80fa2d10e4860ae02319831f.tar.gz", sha256 = "2f22efe35fb222e01c790c595d4f617c17408af681f94a006b7960fba14fb48a" } },
-    macosx = { ["0.2.9"] = { url = "https://github.com/cppalliance/capy/archive/93e5f15ab964a64f80fa2d10e4860ae02319831f.tar.gz", sha256 = "2f22efe35fb222e01c790c595d4f617c17408af681f94a006b7960fba14fb48a" } },
-    windows = { ["0.2.9"] = { url = "https://github.com/cppalliance/capy/archive/93e5f15ab964a64f80fa2d10e4860ae02319831f.tar.gz", sha256 = "2f22efe35fb222e01c790c595d4f617c17408af681f94a006b7960fba14fb48a" } },
+    linux = { ["0.2.10"] = { url = "https://github.com/cppalliance/capy/archive/1953e17fd0f80f56fddc01e6557842ac19dee9e8.tar.gz", sha256 = "0b77023f73f90992e522ed9eb30472fca2ad3d58011b4aadfc0faf09e2449210" } },
+    macosx = { ["0.2.10"] = { url = "https://github.com/cppalliance/capy/archive/1953e17fd0f80f56fddc01e6557842ac19dee9e8.tar.gz", sha256 = "0b77023f73f90992e522ed9eb30472fca2ad3d58011b4aadfc0faf09e2449210" } },
+    windows = { ["0.2.10"] = { url = "https://github.com/cppalliance/capy/archive/1953e17fd0f80f56fddc01e6557842ac19dee9e8.tar.gz", sha256 = "0b77023f73f90992e522ed9eb30472fca2ad3d58011b4aadfc0faf09e2449210" } },
   },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*" }, private_include_dirs = { "*" },

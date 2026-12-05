@@ -6,7 +6,7 @@ version = "0.1.0"
 nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 [dependencies]
-nexus.boringssl-crypto-source = { version = "=0.1.4", patches = ["../../../3rdparty/patches/boringssl/mcpp-exact.patch"], embed = true }
+nexus.boringssl-crypto-source = { version = "=0.1.5", patches = ["../../../3rdparty/patches/boringssl/mcpp-exact.patch"], embed = true }
 
 [features]
 backend-errors = { sources = ["backend_errors.cppm"] }
@@ -21,6 +21,9 @@ sources = [
 
 [target.'cfg(os = "linux")'.build]
 ldflags = ["-Wl,-z,noexecstack"]
+
+[target.'cfg(os = "windows")'.build]
+ldflags = ["-lws2_32", "-lbcrypt"]
 
 [lib]
 path = "crypto.cppm"

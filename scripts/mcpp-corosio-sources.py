@@ -8,9 +8,9 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DESCRIPTOR = ROOT / "3rdparty/mcpp-index/pkgs/n/nexus.corosio-source.lua"
-VERSION = "0.3.13"
-REVISION = "bc952757610c8b80d82bf862af712f41ca6aca21"
-SHA256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a"
+VERSION = "0.3.14"
+REVISION = "6c1c983fa7ff1d6077878c04635ec5f74c363b63"
+SHA256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8"
 SOURCE_ROOT = f"corosio-{REVISION}"
 
 

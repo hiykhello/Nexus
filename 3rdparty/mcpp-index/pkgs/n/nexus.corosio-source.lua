@@ -3,9 +3,9 @@ package = {
   spec = "1", namespace = "nexus", name = "corosio-source", licenses = { "BSL-1.0" },
   description = "Pinned upstream source for Nexus", repo = "https://github.com/cppalliance/corosio", type = "package",
   xpm = {
-    linux = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
-    macosx = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
-    windows = { ["0.3.13"] = { url = "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz", sha256 = "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a" } },
+    linux = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
+    macosx = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
+    windows = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
   },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*/src/corosio" },

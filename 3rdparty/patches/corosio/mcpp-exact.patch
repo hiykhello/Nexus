@@ -1,5 +1,5 @@
---- a/corosio-bc952757610c8b80d82bf862af712f41ca6aca21/include/boost/corosio/detail/thread_local_ptr.hpp
-+++ b/corosio-bc952757610c8b80d82bf862af712f41ca6aca21/include/boost/corosio/detail/thread_local_ptr.hpp
+--- a/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/detail/thread_local_ptr.hpp
++++ b/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/detail/thread_local_ptr.hpp
 @@ -1,198 +1,194 @@
 -//
 -// Copyright (c) 2025 Vinnie Falco (vinnie.falco@gmail.com)
@@ -393,9 +393,9 @@
 +} // namespace boost::corosio::detail
 +
 +#endif
---- a/corosio-bc952757610c8b80d82bf862af712f41ca6aca21/include/boost/corosio/native/detail/uring/uring_types.hpp
-+++ b/corosio-bc952757610c8b80d82bf862af712f41ca6aca21/include/boost/corosio/native/detail/uring/uring_types.hpp
-@@ -2215,11 +2215,11 @@
+--- a/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/native/detail/uring/uring_types.hpp
++++ b/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/native/detail/uring/uring_types.hpp
+@@ -2208,11 +2208,11 @@
          iovec iovecs[uring_max_iov];
          int iovec_count = copy_to_iovec(buffers, iovecs);
          bool stop_now   = token.stop_possible() && token.stop_requested();
@@ -409,7 +409,7 @@
          if (!have_sync_res && spec_.may_speculate_write())
          {
              msghdr msg{};
-@@ -2878,11 +2878,11 @@
+@@ -2871,11 +2871,11 @@
          iovec iovecs[uring_max_iov];
          int iovec_count = copy_to_iovec(buffers, iovecs);
          bool stop_now   = token.stop_possible() && token.stop_requested();

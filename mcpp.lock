@@ -5,6 +5,10 @@
 # file must not change depending on which command ran last.
 version = 2
 
+[target."x86_64-linux-gnu"]
+identity = "x86_64-linux-gnu"
+provider = "glibc"
+
 [package."nexus.argon2-source"]
 namespace = "nexus"
 version = "20190702-nexus.2"
@@ -23,29 +27,29 @@ version = "1.8.9"
 source  = "index+nexus@1.8.9"
 hash    = "fnv1a:5d71eb766bb08ea3"
 
-[package."nexus.boringssl-crypto-source+p47dec4b419b9"]
+[package."nexus.boringssl-crypto-source+p19c6e21b63c8"]
 namespace = "nexus"
-version = "0.1.4"
-source  = "index+nexus@0.1.4"
-hash    = "fnv1a:e3d6083ec7146b1a"
-variant = "47dec4b419b96a1c7b93e68959f549c3670bb5bcc3a91e27caab07069749d387"
-patches = ["3rdparty/patches/boringssl/mcpp-exact.patch#sha256:eb5ae1977d90952a5455cd5a73ec28f6a94c4aee7e9e360ad3db02b550bc1b7d"]
+version = "0.1.5"
+source  = "index+nexus@0.1.5"
+hash    = "fnv1a:1b878d71b8a1a786"
+variant = "19c6e21b63c8f548f66504cd649243b69117d123d1628ce5fe1bdf1a80501d04"
+patches = ["3rdparty/patches/boringssl/mcpp-exact.patch#sha256:083ede88febcabd4b1923b529a6af6abf2c56ad05512fe29b5ce544f7809729b"]
 
-[package."nexus.capy-source+pe90d5dbe8ca7"]
+[package."nexus.capy-source+p1a6df44a3c5f"]
 namespace = "nexus"
-version = "0.2.9"
-source  = "index+nexus@0.2.9"
-hash    = "fnv1a:cf9f4b4d7820fc0d"
-variant = "e90d5dbe8ca7ccb86a5cd41e18e8bfee23ff7f404de05816aa2523df3f18921a"
-patches = ["3rdparty/patches/capy/mcpp-exact.patch#sha256:c999c21b0931b8f2e78627be5072691dc0cd8b446864276e87b95a2cb3855e94"]
+version = "0.2.10"
+source  = "index+nexus@0.2.10"
+hash    = "fnv1a:27d192be7cc8c582"
+variant = "1a6df44a3c5f76fc4e8ed97fa1663bf95e5b68aa7afb53e11dcdd6125ac55892"
+patches = ["3rdparty/patches/capy/mcpp-exact.patch#sha256:c775c12c3383e80b51c29a66a79825ad94c60c3be4e0ef86c6acbae0b0750319"]
 
-[package."nexus.corosio-source+p1f34810229bd"]
+[package."nexus.corosio-source+p1b2ac9633df1"]
 namespace = "nexus"
-version = "0.3.13"
-source  = "index+nexus@0.3.13"
-hash    = "fnv1a:bcb6beb80d619003"
-variant = "1f34810229bd05dde82e60ecc0245614a40e95ee418c968714c6499295cca4be"
-patches = ["3rdparty/patches/corosio/mcpp-exact.patch#sha256:4a0fa002754df7c8251305ee9fc43f7423dbd2f54a2829ea50b88cd5beb76277"]
+version = "0.3.14"
+source  = "index+nexus@0.3.14"
+hash    = "fnv1a:5341299316fde2f1"
+variant = "1b2ac9633df1260c5fb8cf15535531243383bebacb8a6dfcd1db46d733debc50"
+patches = ["3rdparty/patches/corosio/mcpp-exact.patch#sha256:f69a7cbab28b124590a4c75f1faf57b0f5b6d154e718811c9aac5fb2494f2df1"]
 
 [package."nexus.glaze-kdl"]
 namespace = "nexus"
