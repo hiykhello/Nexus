@@ -93,7 +93,7 @@ extension NexusAppModel {
         previousTask?.cancel()
         let task = Task { @MainActor in
             _ = await previousTask?.value
-            func isStillCurrent() -> Bool {
+            @MainActor func isStillCurrent() -> Bool {
                 guard !Task.isCancelled,
                       gen == groupSelectionGenerations[key],
                       currentActiveConfigMode == expectedConfigMode
@@ -305,7 +305,7 @@ extension NexusAppModel {
         let gen = groupSelectionGenerations[key, default: 0] &+ 1
         groupSelectionGenerations[key] = gen
         let work = Task<Bool, Never> { @MainActor in
-            func isStillCurrent() -> Bool {
+            @MainActor func isStillCurrent() -> Bool {
                 !Task.isCancelled
                     && isRunning
                     && currentActiveConfigMode == expectedMode

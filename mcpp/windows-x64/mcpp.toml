@@ -41,9 +41,6 @@ opt = "z"
 lto = false
 strip = false
 
-[targets.nexus-core-windows]
-kind = "lib"
-
 [targets.nexus]
 kind = "bin"
 main = { from = "nexus/nexus-cli" }
