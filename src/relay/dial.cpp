@@ -39,19 +39,16 @@ namespace relay {
             if (error == std::errc::timed_out || error == capy::cond::timeout) return 6;
             return 1;
         }
+        struct SocketRoutingSource {
+            auto snapshot(Session& session,rules::RouteProgram const& policy) const -> std::optional<net::UdpEndpoint> {return source_endpoint(session,policy);}
+        };
+        struct DatagramRoutingSource {
+            net::UdpEndpoint const& peer;
+            auto snapshot(Session& session,rules::RouteProgram const& policy) const -> std::optional<net::UdpEndpoint> {
+                return policy.needs_source() || session.dns_requirements().source ? std::optional(peer) : std::nullopt;
+            }
+        };
     }
-
-        namespace {
-            struct SocketRoutingSource {
-                auto snapshot(Session& session,rules::RouteProgram const& policy) const -> std::optional<net::UdpEndpoint> {return source_endpoint(session,policy);}
-            };
-            struct DatagramRoutingSource {
-                net::UdpEndpoint const& peer;
-                auto snapshot(Session& session,rules::RouteProgram const& policy) const -> std::optional<net::UdpEndpoint> {
-                    return policy.needs_source() || session.dns_requirements().source ? std::optional(peer) : std::nullopt;
-                }
-            };
-        }
         auto OrderedTcpRequest::prepare(Session& session,socks5::Request const& original) -> bool {
             if(!target.empty() || !endpoints.empty() || input.port || session.closed || !original.port ||
                 original.status!=socks5::Status::accepted)return false;
@@ -235,6 +232,7 @@ namespace relay {
                                     ? co_await corosio::timeout(session.target.connect(candidates[0]), connect_deadline)
                                     : co_await session.target.connect(candidates[0]);
                                 connect_error = result;
+                                if (!result) platform::tune_tcp_low_latency(session.target.native_handle());
                                 connected_target = candidates[0];
                             } else {
                                 connect_error = std::make_error_code(std::errc::no_such_device_or_address);
@@ -421,13 +419,9 @@ namespace relay {
         // These ordinary functions return the selected operation directly;
         // no forwarding coroutine, extra heap owner, or Session field.
         auto dial_destination(Session& session,io::io_context& context,rules::RouteProgram const& policy,
-            socks5::Request const& request,Clock::time_point limit) -> capy::task<std::uint8_t> {
-            return dial_selected_destination(session,context,policy,request,limit,SocketRoutingSource{});
-        }
+            socks5::Request const& request,Clock::time_point limit) -> capy::task<std::uint8_t> { return dial_selected_destination(session,context,policy,request,limit,SocketRoutingSource{}); }
         auto dial_destination(Session& session,io::io_context& context,rules::RouteProgram const& policy,
-            socks5::Request const& request,net::UdpEndpoint const& source,Clock::time_point limit) -> capy::task<std::uint8_t> {
-            return dial_selected_destination(session,context,policy,request,limit,DatagramRoutingSource{source});
-        }
+            socks5::Request const& request,net::UdpEndpoint const& source,Clock::time_point limit) -> capy::task<std::uint8_t> { return dial_selected_destination(session,context,policy,request,limit,DatagramRoutingSource{source}); }
 
         // Error readiness does not consume pipelined bytes or confuse a normal
         // write-side EOF with a reset. It is best effort: an error occurring
@@ -446,28 +440,22 @@ namespace relay {
             } catch (...) { session.close(); throw; }
         }
     namespace {
-        auto dial_branch(Session& session, io::io_context& context,
-                         rules::RouteProgram const& policy, socks5::Request const& request,Clock::time_point limit,
-                         std::span<std::uint8_t const> first,bool* first_sent)
+        auto dial_branch(Session& session, io::io_context& context, rules::RouteProgram const& policy,
+                         socks5::Request const& request, Clock::time_point limit, std::span<std::uint8_t const> first, bool* first_sent)
             -> capy::task<capy::results<std::uint8_t>> {
             auto code=co_await dial_selected_destination(session,context,policy,request,limit,SocketRoutingSource{},first,first_sent);
-            // The join treats this private completion signal as a stop request
-            // for the error watcher, while retaining the actual SOCKS code.
             co_return capy::results<std::uint8_t>{std::make_error_code(std::errc::operation_canceled),code};
         }
     }
-
-    auto dial(Session& session, io::io_context& context,
-              rules::RouteProgram const& policy, socks5::Request const& request,Clock::time_point limit,
-              std::span<std::uint8_t const> first,bool* first_sent) -> capy::task<std::uint8_t> {
+    auto dial(Session& session, io::io_context& context, rules::RouteProgram const& policy, socks5::Request const& request,
+              Clock::time_point limit, std::span<std::uint8_t const> first, bool* first_sent) -> capy::task<std::uint8_t> {
 #if !defined(NEXUS_TEST_FAKEIP)
         // Fast direct single-IP connect: skips when_all(watch_client_error), range-connect coro, and redundant timer.
         if ((request.address_type == 1 || request.address_type == 4) &&
 #ifdef NEXUS_ENABLE_FAKEIP
             !session.fakeip &&
 #endif
-            !session.direct_tcp_options && !policy.needs_source() &&
-            policy.default_outbound_fast() == static_cast<std::size_t>(RouteAction::direct)) {
+            !session.direct_tcp_options && !policy.needs_source()) {
             if (session.closed) co_return 1;
             io::endpoint ep;
             if (request.address_type == 1) {
@@ -478,23 +466,31 @@ namespace relay {
                 ep = io::endpoint(io::ipv6_address(raw), request.port);
             }
             if (!valid_destination(ep)) co_return 4;
-            auto const dl = std::min(limit, session.started + std::chrono::milliseconds(session.direct_connect_timeout_ms));
-            if (session.direct_connect_timeout_ms > 10000)
-                session.handshake_deadline = std::max(session.handshake_deadline, dl + std::chrono::seconds(1));
-            if (Clock::now() >= dl) co_return 6;
-            auto [err] = (dl < session.handshake_deadline || !session.registry || session.transport_owner != nullptr)
-                ? co_await corosio::timeout(session.target.connect(ep), dl)
-                : co_await session.target.connect(ep);
-            if (session.closed) { session.target.close(); co_return 1; }
-            if (err) { session.target.close(); co_return failure_code(err); }
-            session.record_traffic_route({TrafficRouteMode::indexed, 0, {}, {}, traffic_endpoint(ep)}, ConnectPath::direct);
-            co_return 0;
+            std::optional<std::size_t> rule_id, pred_id;
+            bool direct_fast = policy.default_outbound_fast() == static_cast<std::size_t>(RouteAction::direct);
+            if (!direct_fast && !policy.has_distribution()) {
+                auto minput = session.ingress.apply(rules::MatchInput{.port = request.port, .network = rules::Network::tcp,
+                    .ip_bytes = std::span<std::uint8_t const>(request.address.data(), request.address_type == 1 ? 4u : 16u)});
+                session.fill_match_input(minput);
+                auto matched = policy.match_with_rule(minput);
+                if (!matched) co_return 1;
+                if (matched->outbound == static_cast<std::size_t>(RouteAction::block)) co_return 2;
+                if (matched->outbound == static_cast<std::size_t>(RouteAction::direct)) { direct_fast = true; rule_id = matched->rule; pred_id = matched->predicate; }
+            }
+            if (direct_fast) {
+                auto const dl = std::min(limit, session.started + std::chrono::milliseconds(session.direct_connect_timeout_ms));
+                if (session.direct_connect_timeout_ms > 10000) session.handshake_deadline = std::max(session.handshake_deadline, dl + std::chrono::seconds(1));
+                if (Clock::now() >= dl) co_return 6;
+                auto [err] = (dl < session.handshake_deadline || !session.registry || session.transport_owner != nullptr)
+                    ? co_await corosio::timeout(session.target.connect(ep), dl) : co_await session.target.connect(ep);
+                if (session.closed) { session.target.close(); co_return 1; }
+                if (err) { session.target.close(); co_return failure_code(err); }
+                platform::tune_tcp_low_latency(session.target.native_handle());
+                session.record_traffic_route({TrafficRouteMode::indexed, 0, rule_id, pred_id, traffic_endpoint(ep)}, ConnectPath::direct); co_return 0;
+            }
         }
 #endif
-        auto [signal,code,watch_result]=co_await capy::when_all(
-            dial_branch(session,context,policy,request,limit,first,first_sent),watch_client_error(session));
-        (void)signal; (void)watch_result;
-        co_return session.closed ? 1 : code;
+        auto [signal,code,watch_result]=co_await capy::when_all(dial_branch(session,context,policy,request,limit,first,first_sent),watch_client_error(session));
+        (void)signal; (void)watch_result; co_return session.closed ? 1 : code;
     }
-
 }

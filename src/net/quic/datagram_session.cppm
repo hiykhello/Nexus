@@ -136,7 +136,7 @@ export namespace quic {
             if(can_gso) {
                 std::size_t const budget=std::min<std::size_t>(slab.size(),std::max<std::size_t>(quantum,seg_size));
                 std::size_t segments=1;
-                while(segments<44 && total+seg_size<=budget && total+burst_bytes_<quantum) {
+                while(segments<64 && total+seg_size<=budget && total+burst_bytes_+seg_size<=quantum) {
                     n::ngtcp2_path_storage next_path{};n::ngtcp2_path_storage_zero(&next_path);
                     auto next=application_.output(slab.subspan(total,seg_size),time(now),&next_path.path);
                     if(!next)return std::unexpected(next.error());
@@ -148,7 +148,15 @@ export namespace quic {
                     if(*next!=seg_size)break;
                 }
             }
-            pending_path_limit_=path_limit;pending_size_=total;pending_=++token_;
+            pending_path_limit_=path_limit;pending_=++token_;
+            // Anchor pacing at burst generation time (matching ngtcp2_conn_write_aggregate_pkt)
+            // so packet encryption and sendmsg latency overlap the pacing interval instead of compounding it.
+            if(!brutal_active_ && quantum>0 && (total+burst_bytes_>=quantum || (can_gso && total+burst_bytes_+seg_size>quantum))) {
+                burst_bytes_=0;pending_size_=0;
+                n::ngtcp2_conn_update_pkt_tx_time(transport_.native(),time(now));
+            } else {
+                pending_size_=total;
+            }
             bool const single=(total==seg_size);
             return net::DatagramBatchOutput{*peer,total,static_cast<std::uint16_t>(seg_size),pending_,
                 single && shaping_ && seg_size>path_limit,shaping_ && seg_size>1200};

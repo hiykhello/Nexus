@@ -452,6 +452,13 @@ export namespace net {
             if (!last) last = std::make_error_code(std::errc::no_such_device_or_address);
             co_return {last, Endpoint{}};
         }
+        template<class Socket,std::ranges::input_range Range,class Condition>
+        auto connect_unconfigured_nodelay(Socket& socket,Range endpoints,Condition condition)
+            -> capy::task<capy::results<typename Socket::endpoint_type>> {
+            auto [ec, ep]=co_await corosio::connect(socket,std::move(endpoints),std::move(condition));
+            if (!ec) platform::tune_tcp_low_latency(socket.native_handle());
+            co_return {ec, std::move(ep)};
+        }
     }
 
     // Returning the selected task directly retains one range-connect frame.
@@ -470,7 +477,7 @@ export namespace net {
                     if (v4 && v6) { dual_stack=true; break; }
                 }
             }
-            if (!dual_stack) return corosio::connect(socket,std::move(endpoints),std::move(condition));
+            if (!dual_stack) return detail::connect_unconfigured_nodelay(socket,std::move(endpoints),std::move(condition));
         }
         return detail::connect_prepared(socket,std::move(endpoints),std::move(condition),options,preparation_failed,deadline,connected_interface);
     }

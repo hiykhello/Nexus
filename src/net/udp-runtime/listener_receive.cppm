@@ -77,10 +77,9 @@ export namespace shadowsocks::detail {
 
         template<class Listener>
         static auto receive(Listener& owner, std::size_t index) -> udp_capy::task<> {
-            std::array<std::uint8_t, 65536> buffer{};
+            std::array<std::uint8_t, 65536> buffer;
 #if defined(__linux__)
             std::vector<std::uint8_t> batch_slab;
-            if (owner.ingress_) batch_slab.resize(8 * 65536);
 #endif
             auto const& cancellation = owner.receive_stops_[index];
             while (!cancellation.stop_requested() && owner.ingress_ && owner.ingress_->generation() < owner.generation_) {
@@ -91,7 +90,7 @@ export namespace shadowsocks::detail {
                 if (error && !cancellation.stop_requested()) { owner.stop(); co_return; }
             }
             while (!cancellation.stop_requested()) {
-                if (owner.ingress_) {
+                if (owner.ingress_ || platform::has_nonblock_udp_recvfrom()) {
                     if (!platform::has_nonblock_udp_recvfrom()) {
                         // Windows IOCP UDP sockets are blocking; use cancellable Corosio recv_from.
                         udp_io::endpoint source;
@@ -113,20 +112,22 @@ export namespace shadowsocks::detail {
                     if (cancellation.stop_requested()) break;
                     if (error) { owner.stop(); break; }
 #if defined(__linux__)
+                    if (batch_slab.empty()) batch_slab.resize(8 * 65536);
                     std::array<platform::UdpRecvSlot, 8> slots{};
                     std::array<std::optional<UdpListenerIngress::Datagram>, 8> dgs{};
                     for (std::size_t i = 0; i < 8; ++i) {
                         slots[i].data = batch_slab.data() + i * 65536;
                         slots[i].capacity = 65536;
                     }
-                    for (unsigned round = 0; round < 2 && !cancellation.stop_requested(); ++round) {
+                    for (unsigned round = 0; round < 4 && !cancellation.stop_requested(); ++round) {
                         auto got = UdpListenerIngress::read_batch(owner.sockets_[index]->native_handle(), slots, dgs);
                         if (!got) { owner.stop(); co_return; }
                         if (*got == 0) break;
                         for (std::size_t i = 0; i < *got && !cancellation.stop_requested(); ++i) {
                             if (!dgs[i]) continue;
-                            owner.ingress_->route(owner.endpoints_[index], owner.generation_,
-                                std::span(slots[i].data, dgs[i]->size), dgs[i]->source);
+                            auto payload = std::span(slots[i].data, dgs[i]->size);
+                            if (owner.ingress_) owner.ingress_->route(owner.endpoints_[index], owner.generation_, payload, dgs[i]->source);
+                            else (void)handle_datagram(owner, index, payload, dgs[i]->source, true);
                         }
                         if (*got < slots.size()) break;
                     }
@@ -138,8 +139,9 @@ export namespace shadowsocks::detail {
                         if (!packet) { owner.stop(); co_return; }
                         if (!*packet) break;
                         auto const& datagram = **packet;
-                        owner.ingress_->route(owner.endpoints_[index], owner.generation_,
-                            std::span(buffer).first(datagram.size), datagram.source);
+                        auto payload = std::span(buffer).first(datagram.size);
+                        if (owner.ingress_) owner.ingress_->route(owner.endpoints_[index], owner.generation_, payload, datagram.source);
+                        else (void)handle_datagram(owner, index, payload, datagram.source, true);
                     }
 #endif
                     continue;

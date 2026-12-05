@@ -19,6 +19,7 @@ import platform.socket_options;
 import capy;
 import corosio;
 import :types;
+import :relay_pool;
 import :server_interface;
 import :tunnel_facade;
 import :route_interface;
@@ -268,6 +269,7 @@ namespace relay::naive_out_detail {
         TcpSocketOptions options;
         std::unique_ptr<masque::ClientProfile> client_profile;
         quic_ech::Profile ech;
+        WorkerEpoch workers_epoch{};
         std::mutex mutex;
         std::vector<std::unique_ptr<H3Worker>> physical;
         std::vector<std::unique_ptr<H3Worker>> layered;

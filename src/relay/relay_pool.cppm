@@ -138,4 +138,81 @@ namespace relay {
         }
         auto await_resume() const noexcept -> void {}
     };
+
+    // Monotonic profile ID + epoch for lock-free thread-local worker lookup caches.
+    struct WorkerEpoch {
+        static auto next_id() noexcept -> std::uint64_t {
+            static std::atomic<std::uint64_t> counter{1};
+            return counter.fetch_add(1, std::memory_order_relaxed);
+        }
+        std::uint64_t id = next_id();
+        std::atomic<std::uint64_t> epoch{1};
+        [[nodiscard]] auto load() const noexcept -> std::uint64_t {
+            return epoch.load(std::memory_order_acquire);
+        }
+        [[nodiscard]] auto load_locked() const noexcept -> std::uint64_t {
+            return epoch.load(std::memory_order_relaxed);
+        }
+        auto bump() noexcept -> std::uint64_t {
+            return epoch.fetch_add(1, std::memory_order_release) + 1;
+        }
+    };
+
+    // Lock-free 4-slot thread_local lookup cache for non-owning Worker* (caches nullptr too).
+    template<class Worker, class Key = int, class SlowFind>
+    auto cached_worker_ptr(WorkerEpoch const& we, std::mutex& mu, void const* ctx, Key key,
+        SlowFind&& slow_find) noexcept -> Worker* {
+        struct Slot {
+            std::uint64_t id = 0, epoch = 0;
+            void const* ctx = nullptr;
+            Key key{};
+            Worker* worker = nullptr;
+        };
+        thread_local std::array<Slot, 4> cache{};
+        thread_local std::size_t next_slot = 0;
+        auto const ep = we.load();
+        for (auto const& s : cache)
+            if (s.id == we.id && s.epoch == ep && s.ctx == ctx && s.key == key) return s.worker;
+        Worker* found = nullptr;
+        std::uint64_t locked_ep = 0;
+        {
+            std::lock_guard lock(mu);
+            locked_ep = we.load_locked();
+            found = slow_find();
+        }
+        cache[next_slot++ & 3u] = Slot{we.id, locked_ep, ctx, key, found};
+        return found;
+    }
+
+    // Lock-free 4-slot thread_local lookup cache for shared_ptr<Worker> via weak_ptr.
+    // slow_find() runs under mu and returns std::pair<std::shared_ptr<Worker>, std::uint64_t> ({worker, epoch}).
+    template<class Worker, class Key = int, class SlowFind, class ValidFn>
+    auto cached_worker_weak(WorkerEpoch const& we, std::mutex& mu, void const* ctx, Key key,
+        SlowFind&& slow_find, ValidFn&& valid) -> std::shared_ptr<Worker> {
+        struct Slot {
+            std::uint64_t id = 0, epoch = 0;
+            void const* ctx = nullptr;
+            Key key{};
+            std::weak_ptr<Worker> worker;
+        };
+        thread_local std::array<Slot, 4> cache{};
+        thread_local std::size_t next_slot = 0;
+        auto const ep = we.load();
+        for (auto const& s : cache) {
+            if (s.id == we.id && s.epoch == ep && s.ctx == ctx && s.key == key) {
+                if (auto sp = s.worker.lock(); sp && valid(*sp)) return sp;
+                break;
+            }
+        }
+        std::shared_ptr<Worker> found;
+        std::uint64_t locked_ep = 0;
+        {
+            std::lock_guard lock(mu);
+            auto res = slow_find();
+            found = std::move(res.first);
+            locked_ep = res.second;
+        }
+        if (found) cache[next_slot++ & 3u] = Slot{we.id, locked_ep, ctx, key, found};
+        return found;
+    }
 }

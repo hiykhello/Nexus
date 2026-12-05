@@ -7,6 +7,7 @@ import proxy.v4;
 import net.datagram_frame;
 import net.packet_stream_socket;
 import net.udp_connect;
+import platform.socket_fast_io;
 import platform.socket_options;
 import capy;
 import corosio;
@@ -100,6 +101,29 @@ export namespace net {
 
         auto send_to(capy::const_buffer buf, corosio::endpoint to) -> capy::task<capy::results<std::size_t>> {
             if (layered_) co_return co_await layered_->send_to(buf, to);
+            if (platform::has_nonblock_udp_sendto() && udp_.is_open()) {
+                platform::SocketPeer dst{};
+                dst.port = to.port();
+                if (to.is_v4()) {
+                    dst.family = 4;
+                    auto b = to.address().to_v4().to_bytes();
+                    std::copy_n(b.begin(), 4, dst.address.begin());
+                } else if (to.is_v6()) {
+                    dst.family = 6;
+                    auto v6 = to.address().to_v6();
+                    auto b = v6.to_bytes();
+                    std::copy_n(b.begin(), 16, dst.address.begin());
+                    dst.scope_id = v6.scope_id();
+                }
+                if (dst.family == 4 || dst.family == 6) {
+                    auto res = platform::try_sendto_nonblock(platform::to_socket_handle(udp_.native_handle()),
+                        dst, {static_cast<std::byte const*>(buf.data()), buf.size()});
+                    if (res.status == platform::FastIoStatus::ok)
+                        co_return capy::results<std::size_t>{std::error_code{}, res.bytes};
+                    if (res.status == platform::FastIoStatus::error)
+                        co_return capy::results<std::size_t>{res.error, 0};
+                }
+            }
             co_return co_await udp_.send_to(buf, to);
         }
     };

@@ -325,6 +325,7 @@ namespace relay {
             if (!session.done && !session.closed && ((!session.transport_owner && (expired || now >= session.lifetime_deadline)) ||
                 session.traffic.close_requested())) session.close();
         });
+        if (sessions.size() != last_session_count) { last_session_count = sessions.size(); any_recent = true; }
         if (any_recent) { last_session_activity = now; idle_reclaim_pending = true; }
         else if (idle_reclaim_pending && !direct_buffers.has_idle() && !splice_pipe_pool.has_idle() && now - last_session_activity >= 250ms) {
             idle_reclaim_pending = false; platform::reclaim_allocator_memory(true);

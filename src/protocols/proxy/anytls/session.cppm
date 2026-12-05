@@ -201,7 +201,7 @@ export namespace anytls {
                 if (input.empty()) {
                     if (!initial_.empty()) std::vector<std::uint8_t>{}.swap(initial_);
                     std::span<std::uint8_t> target = small_buf;
-                    if (streams_.size() == 0) {
+                    if (streams_.rx_open() == 0) {
                         large_buf.reset();
                     } else if (large_buf.acquire()) {
                         target = std::span<std::uint8_t>(large_buf.get(), kReadBufSize);

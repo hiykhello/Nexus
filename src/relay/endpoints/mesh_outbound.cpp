@@ -118,6 +118,7 @@ namespace relay {
         struct MeshProfile {
             MeshLink link;
             std::uint16_t mtu;
+            WorkerEpoch workers_epoch{};
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*,std::shared_ptr<MeshHost>> hosts;
             MeshProfile(MeshLink value,std::uint16_t limit):link(std::move(value)),mtu(limit) {}
@@ -130,23 +131,22 @@ namespace relay {
         auto profile=std::make_shared<MeshProfile>(std::move(link),mtu);
         TunnelFactory factory{
             [profile](Session& session,io::io_context& context,bool relay,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-                std::lock_guard lock(profile->mutex);
-                std::shared_ptr<MeshHost> host;
-                if (auto found = profile->hosts.find(&context); found != profile->hosts.end()) host = found->second;
-                if (!host || !host->usable()) {
+                auto host = cached_worker_weak<MeshHost>(profile->workers_epoch, profile->mutex, &context, 0, [&]() {
+                    std::shared_ptr<MeshHost> cur;
+                    if (auto found = profile->hosts.find(&context); found != profile->hosts.end()) cur = found->second;
+                    if (cur && cur->usable()) return std::pair{std::move(cur), profile->workers_epoch.load_locked()};
                     auto candidate = std::make_shared<MeshHost>(profile->link, context, profile->mtu);
-                    if (!candidate->usable())
-                        return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, std::move(candidate), 10000, relay);
+                    if (!candidate->usable()) return std::pair{std::move(candidate), profile->workers_epoch.load_locked()};
                     profile->hosts.insert_or_assign(&context, candidate);
-                    host = std::move(candidate);
-                }
+                    return std::pair{std::move(candidate), profile->workers_epoch.bump()};
+                }, [](MeshHost const& h) noexcept { return h.usable(); });
                 return pro::make_proxy<TunnelFacade,L3Tunnel<MeshHost>>(session, std::move(host), 10000, relay);
             },
             10000
         };
         factory.stop_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);
-            if(auto found=profile->hosts.find(&context);found!=profile->hosts.end()&&found->second)found->second->stop();
+            if(auto found=profile->hosts.find(&context);found!=profile->hosts.end()&&found->second){found->second->stop();profile->workers_epoch.bump();}
         };
         factory.quiesced_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);
@@ -156,6 +156,7 @@ namespace relay {
         factory.finish_context=[profile](io::io_context& context) noexcept {
             std::lock_guard lock(profile->mutex);
             profile->hosts.erase(&context);
+            profile->workers_epoch.bump();
         };
         auto index=outbounds.size()+2;
         outbounds.push_back(std::move(factory));

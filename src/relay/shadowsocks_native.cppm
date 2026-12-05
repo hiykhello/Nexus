@@ -12,6 +12,7 @@ import shadowsocks.udp_client;
 import net.packet_stream_socket;
 import net.unified_datagram;
 import net.datagram_frame;
+import platform.socket_fast_io;
 import platform.socket_options;
 import platform.wall_clock;
 import capy;
@@ -26,22 +27,26 @@ namespace relay::ss_detail {
     namespace io = ::corosio;
 
     inline auto next_native_session_id() noexcept -> std::optional<std::array<std::uint8_t, 8>> {
-        static std::mutex mutex;
-        static std::optional<std::uint64_t> next;
-        static bool exhausted = false;
-        std::lock_guard guard(mutex);
-        if (exhausted) return {};
-        if (!next) {
-            std::array<std::uint8_t, 8> seed{};
-            if (!crypto::random_bytes(seed)) return {};
-            std::uint64_t value = 0;
-            for (auto byte : seed) value = (value << 8) | byte;
-            next = value;
+        static std::atomic<bool> ready{false};
+        static std::atomic<std::uint64_t> base{0};
+        static std::atomic<std::uint64_t> offset{0};
+        if (!ready.load(std::memory_order_acquire)) {
+            static std::mutex init_mu;
+            std::lock_guard guard(init_mu);
+            if (!ready.load(std::memory_order_relaxed)) {
+                std::array<std::uint8_t, 8> seed{};
+                if (!crypto::random_bytes(seed)) return {};
+                std::uint64_t value = 0;
+                for (auto byte : seed) value = (value << 8) | byte;
+                base.store(value, std::memory_order_relaxed);
+                ready.store(true, std::memory_order_release);
+            }
         }
+        auto const step = offset.fetch_add(1, std::memory_order_relaxed);
+        if (step == std::numeric_limits<std::uint64_t>::max()) return {};
+        std::uint64_t const current = base.load(std::memory_order_relaxed) + step;
         std::array<std::uint8_t, 8> id{};
-        for (std::size_t i = 0; i < id.size(); ++i) id[i] = static_cast<std::uint8_t>(*next >> (56 - 8 * i));
-        if (*next == std::numeric_limits<std::uint64_t>::max()) exhausted = true;
-        else ++*next;
+        for (std::size_t i = 0; i < id.size(); ++i) id[i] = static_cast<std::uint8_t>(current >> (56 - 8 * i));
         return id;
     }
 
@@ -180,10 +185,40 @@ namespace relay::ss_detail {
             if (!peer_.port() || canceled_ || session_.closed || output.empty()) co_return std::unexpected("native SS UDP closed");
             if (reply_.empty()) {
                 std::array<std::uint8_t, 65536> input;
+                bool const fast_rx = !detour_ && platform::has_nonblock_udp_recvfrom() &&
+                    (peer_.is_v4() || (peer_.is_v6() && peer_.address().to_v6().scope_id() == 0));
                 while (!canceled_ && !session_.closed) {
                     io::endpoint source;
-                    auto buffer = capy::mutable_buffer(input.data(), input.size());
-                    auto [error, size] = co_await socket_.recv_from(buffer, source);
+                    std::error_code error;
+                    std::size_t size = 0;
+                    bool got_fast = false;
+                    if (fast_rx) {
+                        auto h = socket_.native_handle();
+                        if (h >= 0) {
+                            auto r = platform::try_recvfrom_nonblock(platform::to_socket_handle(h),
+                                std::as_writable_bytes(std::span(input)));
+                            if (r.status == platform::FastIoStatus::ok) {
+                                if (r.truncated || (r.source.family != 4 && r.source.family != 6)) continue;
+                                if (r.source.family == 4) {
+                                    io::ipv4_address::bytes_type b{}; std::copy_n(r.source.address.begin(), 4, b.begin());
+                                    source = io::endpoint(io::ipv4_address(b), r.source.port);
+                                } else {
+                                    io::ipv6_address::bytes_type b{}; std::copy_n(r.source.address.begin(), 16, b.begin());
+                                    source = io::endpoint(io::ipv6_address(b), r.source.port);
+                                }
+                                size = r.bytes;
+                                got_fast = true;
+                            } else if (r.status == platform::FastIoStatus::error) {
+                                error = r.error;
+                                got_fast = true;
+                            }
+                        }
+                    }
+                    if (!got_fast) {
+                        auto buffer = capy::mutable_buffer(input.data(), input.size());
+                        auto [rx_err, rx_sz] = co_await socket_.recv_from(buffer, source);
+                        error = rx_err; size = rx_sz;
+                    }
                     if (error || canceled_ || session_.closed) co_return std::unexpected("native SS UDP read failed");
                     if (source != peer_ || size > input.size()) continue;
                     auto now = Clock::now();

@@ -128,12 +128,14 @@ namespace relay {
             auto upload = profile->up.endpoint.version;
             auto download = profile->down ? profile->down->endpoint.version : upload;
             struct Workers {
+                WorkerEpoch workers_epoch{};
                 std::mutex mutex;
                 containers::FlatHashMap<corosio::io_context*, std::shared_ptr<Worker>> contexts;
                 auto get(corosio::io_context& context) noexcept -> std::shared_ptr<Worker> {
-                    std::lock_guard lock(mutex);
-                    auto it = contexts.find(&context);
-                    return it == contexts.end() ? nullptr : it->second;
+                    return cached_worker_weak<Worker>(workers_epoch, mutex, &context, 0, [&]() {
+                        auto it = contexts.find(&context);
+                        return std::pair{it == contexts.end() ? std::shared_ptr<Worker>{} : it->second, workers_epoch.load_locked()};
+                    }, [](Worker const&) noexcept { return true; });
                 }
             };
             auto workers = std::make_shared<Workers>();
@@ -150,11 +152,20 @@ namespace relay {
                 auto worker = std::make_shared<Worker>(env.context, mux, upload, download);
                 std::lock_guard lock(workers->mutex);
                 if (!workers->contexts.emplace(&env.context, worker).second) return false;
+                workers->workers_epoch.bump();
                 Worker::start(std::move(worker));
                 return true;
             };
             factory.stop_context = [workers](corosio::io_context& context) noexcept {
-                if (auto worker = workers->get(context)) worker->stop();
+                std::shared_ptr<Worker> worker;
+                {
+                    std::lock_guard lock(workers->mutex);
+                    if (auto it = workers->contexts.find(&context); it != workers->contexts.end()) {
+                        worker = it->second;
+                        workers->workers_epoch.bump();
+                    }
+                }
+                if (worker) worker->stop();
             };
             factory.reap_context = [workers](corosio::io_context& context) noexcept {
                 if (auto worker = workers->get(context)) worker->reap();
@@ -166,6 +177,7 @@ namespace relay {
             factory.finish_context = [workers](corosio::io_context& context) noexcept {
                 std::lock_guard lock(workers->mutex);
                 workers->contexts.erase(&context);
+                workers->workers_epoch.bump();
             };
             factory.packet_dual_family = true;
             return factory;

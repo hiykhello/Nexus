@@ -99,6 +99,52 @@ namespace relay {
             auto* result=profile.get();
             profiles.push_back(std::move(profile)); return result;
         }
+        struct DynamicTable {
+            std::shared_ptr<std::vector<std::shared_ptr<ShadowsocksDynamicUser>> const> snap;
+            std::vector<shadowsocks::detail::TcpIdentityUser> users;
+            std::vector<std::shared_ptr<ShadowsocksDynamicUser>> dyn_refs;
+            shadowsocks::detail::IdentityTable user_index;
+        };
+
+        auto cached_dynamic_table(ShadowsocksUserDirectory const& dir, IdentityProfile const* identity,
+            std::size_t key_size) -> std::shared_ptr<DynamicTable const> {
+            struct Slot {
+                std::uint64_t dir_id = 0, rev = 0;
+                IdentityProfile const* identity = nullptr;
+                std::size_t key_size = 0;
+                std::shared_ptr<DynamicTable const> table;
+            };
+            thread_local std::array<Slot, 4> cache{};
+            thread_local std::size_t next_slot = 0;
+            auto const did = dir.id();
+            auto const rev = dir.revision();
+            for (auto const& s : cache) {
+                if (s.dir_id == did && s.rev == rev && s.identity == identity && s.key_size == key_size)
+                    return s.table;
+            }
+            auto snap = dir.snapshot();
+            auto built = std::make_shared<DynamicTable>();
+            built->snap = snap;
+            if (identity) {
+                built->users.assign(identity->users.begin(), identity->users.end());
+                built->dyn_refs.resize(built->users.size());
+            }
+            built->users.reserve(built->users.size() + snap->size());
+            built->dyn_refs.reserve(built->dyn_refs.size() + snap->size());
+            for (auto const& entry : *snap) {
+                if (entry->key_len != key_size || entry->removed.load(std::memory_order_acquire) ||
+                    !entry->enabled.load(std::memory_order_acquire)) continue;
+                auto owner = shared_profile(entry->key_span());
+                if (!owner) continue;
+                built->users.push_back({entry->key_span(), &(*owner)->replay, entry->identity_hash});
+                built->dyn_refs.push_back(entry);
+            }
+            built->user_index = shadowsocks::detail::IdentityTable(built->users);
+            std::shared_ptr<DynamicTable const> result = std::move(built);
+            if (dir.revision() == rev) cache[next_slot++ & 3u] = Slot{did, rev, identity, key_size, result};
+            return result;
+        }
+
         struct RelayInbound {
             Incoming& incoming;
             static constexpr std::size_t max_write_chunk = 65472;
@@ -143,33 +189,23 @@ namespace relay {
             nexus_test_ss_profile_frame_enter();
 #endif
             auto fail=[&] { session.close(); session.done=true; };
-            std::vector<shadowsocks::detail::TcpIdentityUser> combined;
-            std::vector<std::shared_ptr<ShadowsocksDynamicUser>> dyn_refs;
+            std::shared_ptr<DynamicTable const> dyn_table;
             std::span<shadowsocks::detail::TcpIdentityUser const> users;
+            shadowsocks::detail::IdentityTable const* user_index = nullptr;
             bool const use_dynamic = method == shadowsocks::CipherMethod::aes && session.ss_dynamic_users;
             if (use_dynamic) {
-                if (identity) {
-                    combined.assign(identity->users.begin(), identity->users.end());
-                    dyn_refs.resize(combined.size());
-                }
-                auto snap = session.ss_dynamic_users->snapshot();
-                for (auto const& entry : *snap) {
-                    if (entry->key_len != key.size() || !entry->admits()) continue;
-                    auto owner = shared_profile(entry->key_span());
-                    if (!owner) continue;
-                    combined.push_back({entry->key_span(), &(*owner)->replay, entry->identity_hash});
-                    dyn_refs.push_back(entry);
-                }
-                if (combined.empty()) {
+                dyn_table = cached_dynamic_table(*session.ss_dynamic_users, identity, key.size());
+                if (!dyn_table || dyn_table->users.empty()) {
                     (void)shadowsocks::detail::prepare_probe_reset(session.client.native_handle());
                     fail(); co_return;
                 }
-                users = combined;
+                users = dyn_table->users;
+                user_index = &dyn_table->user_index;
                 replay = nullptr;
             } else if (identity) {
                 users = identity->users;
+                user_index = &identity->user_index;
             }
-            auto const* user_index = (!use_dynamic && identity) ? &identity->user_index : nullptr;
             auto request=co_await shadowsocks::detail::receive_request(session.client,key,replay,
                                                                         session.started+std::chrono::seconds(10),users,method,user_index);
             if (!request || session.closed) {
@@ -180,9 +216,12 @@ namespace relay {
             DynamicTcpGuard dyn_guard;
             if (request->user) {
                 key=users[*request->user].key;
-                if (use_dynamic && dyn_refs[*request->user]) {
-                    auto const& dyn = dyn_refs[*request->user];
-                    if (!dyn->admits()) { fail(); co_return; }
+                if (use_dynamic && dyn_table->dyn_refs[*request->user]) {
+                    auto const& dyn = dyn_table->dyn_refs[*request->user];
+                    if (!dyn->admits()) {
+                        (void)shadowsocks::detail::prepare_probe_reset(session.client.native_handle());
+                        fail(); co_return;
+                    }
                     session.user_accounting = dyn;
                     session.auth_user = dyn->username;
                     dyn->tcp_sessions.fetch_add(1, std::memory_order_relaxed);

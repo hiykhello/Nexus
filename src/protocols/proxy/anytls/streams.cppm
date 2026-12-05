@@ -26,7 +26,7 @@ export namespace anytls {
         };
         std::array<Stream,64> streams_;
         StreamLimits limits_;
-        std::size_t count_=0,buffered_=0,queued_=0;
+        std::size_t count_=0,rx_open_=0,buffered_=0,queued_=0;
         std::uint64_t next_=1;
         std::uint32_t highest_=0;
         bool closed_=false;
@@ -60,7 +60,7 @@ export namespace anytls {
             if (id<=highest_) return std::unexpected(StreamError::duplicate);
             if (count_>=limits_.max_streams) return std::unexpected(StreamError::full);
             for (auto& stream:streams_) if (!stream.id) {
-                stream.id=id; highest_=id; ++count_;
+                stream.id=id; highest_=id; ++count_; ++rx_open_;
                 next_=std::max(next_,std::uint64_t(id)+1); return {};
             }
             return std::unexpected(StreamError::full);
@@ -93,14 +93,15 @@ export namespace anytls {
         auto finish(std::uint32_t id) noexcept -> bool {
             auto* stream=find(id);
             if (!stream) return false;
-            stream->ended=true; return true;
+            if (!stream->ended) { stream->ended=true; if (rx_open_) --rx_open_; }
+            return true;
         }
         auto acknowledge(std::uint32_t id,bool success=true) noexcept -> bool {
             auto* stream=find(id);
             if (!stream || stream->ended || closed_) return false;
             stream->acknowledged=success;
             if (!success) {
-                stream->rejected=true; stream->ended=true;
+                stream->rejected=true; stream->ended=true; if (rx_open_) --rx_open_;
                 buffered_-=stream->buffered; queued_-=stream->pending.size();
                 std::deque<std::vector<std::uint8_t>>{}.swap(stream->pending);
                 stream->buffered=stream->offset=0;
@@ -113,6 +114,7 @@ export namespace anytls {
         auto release(std::uint32_t id) noexcept -> bool {
             auto* stream=find(id);
             if (!stream) return false;
+            if (!stream->ended && rx_open_) --rx_open_;
             buffered_-=stream->buffered; queued_-=stream->pending.size();
             std::deque<std::vector<std::uint8_t>>{}.swap(stream->pending);
             stream->id=0; stream->buffered=stream->offset=0; stream->ended=stream->acknowledged=stream->rejected=false;
@@ -121,9 +123,10 @@ export namespace anytls {
         auto close() noexcept -> void {
             closed_=true;
             for (auto& stream:streams_) { std::deque<std::vector<std::uint8_t>>{}.swap(stream.pending); stream.buffered=stream.offset=0; stream.ended=true; }
-            buffered_=queued_=0;
+            rx_open_=buffered_=queued_=0;
         }
         auto size() const noexcept -> std::size_t { return count_; }
+        auto rx_open() const noexcept -> std::size_t { return rx_open_; }
         auto buffered() const noexcept -> std::size_t { return buffered_; }
         auto buffered(std::uint32_t id) const noexcept -> std::size_t { auto* stream=find(id); return stream ? stream->buffered : 0; }
         auto exhausted() const noexcept -> bool { return next_>std::numeric_limits<std::uint32_t>::max(); }

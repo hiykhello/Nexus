@@ -22,6 +22,7 @@ import platform.socket_options;
 import capy;
 import corosio;
 import :types;
+import :relay_pool;
 import :tunnel_facade;
 import :session_interface;
 import :quic_ech;
@@ -147,6 +148,7 @@ namespace relay::masque_detail {
         masque::ConnectIpScope scope;
         quic_ech::Profile ech;
         MasqueEndpointMeta endpoint_meta;
+        WorkerEpoch workers_epoch{};
         std::mutex mutex;
         containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> physical_hosts;
         containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> packet_hosts;
@@ -158,7 +160,7 @@ namespace relay::masque_detail {
 
         auto get_host(io::io_context&, platform::SocketBinding const&, TunnelFactory const* = nullptr)
             -> std::shared_ptr<MasqueIpHost>;
-        auto get_udp_pool(io::io_context&) -> std::shared_ptr<MasqueUdpPool>;
+        auto get_udp_pool(io::io_context& ctx) -> std::shared_ptr<MasqueUdpPool>;
     };
 
     struct MasqueConnection {
@@ -253,6 +255,16 @@ namespace relay::masque_detail {
             return std::ranges::all_of(entries, [](auto const& e) { return !e || !e->active_streams; });
         }
     };
+
+    inline auto MasqueOutProfile::get_udp_pool(io::io_context& ctx) -> std::shared_ptr<MasqueUdpPool> {
+        return cached_worker_weak<MasqueUdpPool>(workers_epoch, mutex, &ctx, 0, [&]() {
+            if (auto it = udp_pools.find(&ctx); it != udp_pools.end())
+                return std::pair{it->second, workers_epoch.load_locked()};
+            auto p = std::make_shared<MasqueUdpPool>();
+            udp_pools.emplace(&ctx, p);
+            return std::pair{std::move(p), workers_epoch.bump()};
+        }, [](MasqueUdpPool const& p) noexcept { return !p.stopped; });
+    }
 
     auto start_masque_connection(Session& session, io::io_context& context, MasqueOutProfile const& profile,
         platform::SocketBinding binding, TunnelFactory const* lower, io::endpoint peer, quic::EchConfig const* ech,

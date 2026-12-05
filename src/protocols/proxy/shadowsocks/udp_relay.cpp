@@ -119,7 +119,7 @@ namespace shadowsocks {
     auto UdpRelay::poll_session(std::uint64_t key) -> std::expected<std::optional<UdpRelayReply>,UdpRelayFailure> {
         auto found=sockets_.find(key);
         if (!found) return std::optional<UdpRelayReply>{};
-        std::array<std::uint8_t,65536> buffer{};
+        std::array<std::uint8_t,65536> buffer;
         return poll_entry(*found, buffer);
     }
     auto UdpRelay::poll() -> std::expected<std::optional<UdpRelayReply>,UdpRelayFailure> {
@@ -127,7 +127,7 @@ namespace shadowsocks {
         if (sockets_.empty()) return std::optional<UdpRelayReply>{};
         auto cur=cursor_!=kNull ? cursor_ : sockets_.head();
         auto count=std::min<std::size_t>(sockets_.size(),64);
-        std::array<std::uint8_t,65536> buffer{};
+        std::array<std::uint8_t,65536> buffer;
         for (std::size_t i=0;i<count;++i) {
             auto next=sockets_.next_of(cur);
             if (next==kNull) next=sockets_.head();

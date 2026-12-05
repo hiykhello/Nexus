@@ -32,6 +32,7 @@ namespace relay {
             TcpSocketOptions options;
             snell::ObfsMode obfs_mode;
             std::string obfs_host, obfs_uri;
+            WorkerEpoch workers_epoch{};
             std::mutex mutex;
             std::vector<std::unique_ptr<SnellWorker>> physical;
             std::vector<std::unique_ptr<SnellWorker>> layered;
@@ -268,6 +269,11 @@ namespace relay {
                 if (worker && &worker->env.context == &context) return worker.get();
             return nullptr;
         }
+        auto snell_find_cached(SnellProfile& profile, SnellMode mode, corosio::io_context& context) noexcept -> SnellWorker* {
+            return cached_worker_ptr<SnellWorker, SnellMode>(profile.workers_epoch, profile.mutex, &context, mode, [&]() noexcept {
+                return snell_find(profile, mode, context);
+            });
+        }
         auto snell_initialize(SnellProfile& profile, SnellMode mode, OutboundContext const& env,
                               TunnelFactory const* detour, bool direct) -> bool {
             std::lock_guard lock(profile.mutex);
@@ -279,12 +285,13 @@ namespace relay {
             auto worker = std::make_unique<SnellWorker>(mode, env, profile, direct ? *env.direct_options : profile.options, detour);
             worker->pool.start();
             if (!append) *slot = std::move(worker); else slots.push_back(std::move(worker));
+            profile.workers_epoch.bump();
             return true;
         }
         auto snell_stop(SnellProfile& profile, corosio::io_context& context) noexcept -> void {
             for (auto mode : {SnellMode::physical, SnellMode::layered, SnellMode::fast_open}) {
                 SnellWorker* worker = nullptr;
-                { std::lock_guard lock(profile.mutex); worker = snell_find(profile, mode, context); }
+                { std::lock_guard lock(profile.mutex); worker = snell_find(profile, mode, context); if (worker) profile.workers_epoch.bump(); }
                 if (worker) worker->pool.stop();
             }
         }
@@ -294,7 +301,7 @@ namespace relay {
                 for (auto& worker : snell_slots(profile, mode))
                     if (worker && &worker->env.context == &context) {
                         if (!worker->pool.drained()) std::terminate();
-                        worker.reset(); break;
+                        worker.reset(); profile.workers_epoch.bump(); break;
                     }
         }
 
@@ -409,17 +416,15 @@ namespace relay {
         auto* borrowed = profile.get();
         TunnelFactory factory{[profile = std::move(profile), fast_open, reuse](Session& s, corosio::io_context& c, bool local, TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
             if (reuse) {
-                std::lock_guard lock(profile->mutex);
-                if (auto w = snell_find(*profile, SnellMode::fast_open, c)) return pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local);
-                if (auto w = snell_find(*profile, SnellMode::physical, c)) return pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local);
+                if (auto w = snell_find_cached(*profile, SnellMode::fast_open, c)) return pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local);
+                if (auto w = snell_find_cached(*profile, SnellMode::physical, c)) return pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local);
                 return {};
             }
             auto mode = (inherited ? inherited->tcp_fast_open.value_or(false) : fast_open) ? SnellMode::fast_open : SnellMode::physical;
             return pro::make_proxy<TunnelFacade, SnellDirectTunnel>(mode, s, c, *profile, local, inherited ? *inherited : profile->options);
         }, cfg.connect_timeout_ms, [borrowed, reuse](Session& s, corosio::io_context& c, TunnelFactory const& detour, bool local) -> pro::proxy<TunnelFacade> {
             if (reuse) {
-                std::lock_guard lock(borrowed->mutex);
-                auto w = snell_find(*borrowed, SnellMode::layered, c);
+                auto w = snell_find_cached(*borrowed, SnellMode::layered, c);
                 return w ? pro::make_proxy<TunnelFacade, SnellPooledTunnel>(s, *w, local) : pro::proxy<TunnelFacade>{};
             }
             return pro::make_proxy<TunnelFacade, SnellDirectTunnel>(SnellMode::layered, s, c, *borrowed, local, borrowed->options, &detour);

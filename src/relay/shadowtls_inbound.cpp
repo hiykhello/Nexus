@@ -11,6 +11,7 @@ import crypto;
 import shadowtls.v3;
 import shadowtls.stream;
 import relay.stream_relay;
+import platform.socket_options;
 import capy;
 import corosio;
 
@@ -25,18 +26,24 @@ namespace relay {
                 }
             };
             static constexpr std::size_t max_replay_entries = 8192;
+            static constexpr std::size_t kReplayShards = 32;
+            static constexpr std::size_t kShardReplayCap = max_replay_entries / kReplayShards;
+            struct alignas(64) ReplayShard {
+                std::mutex mu;
+                std::unordered_set<std::array<std::uint8_t, 64>, ReplayKeyHash> seen;
+                std::deque<std::array<std::uint8_t, 64>> fifo;
+            };
             std::string handshake_host;
             std::uint16_t handshake_port = 0;
             std::string target_host;
             std::uint16_t target_port = 0;
             std::vector<std::string> passwords;
+            std::vector<std::string_view> password_views;
             std::vector<std::string> names;
             bool strict_tls13 = true;
             std::vector<shadowtls::SniHandshakeEntry> handshake_for_server_name;
             shadowtls::WildcardSniMode wildcard_sni = shadowtls::WildcardSniMode::off;
-            mutable std::mutex replay_mu;
-            mutable std::unordered_set<std::array<std::uint8_t, 64>, ReplayKeyHash> replay_seen;
-            mutable std::deque<std::array<std::uint8_t, 64>> replay_fifo;
+            mutable std::array<ReplayShard, kReplayShards> replay_shards;
 
             auto record_fresh_client_hello(std::span<std::uint8_t const> rec) const -> bool {
                 constexpr std::size_t rnd_off = shadowtls::tls_header_size + 6;
@@ -45,12 +52,13 @@ namespace relay {
                 std::array<std::uint8_t, 64> key{};
                 std::copy_n(rec.begin() + rnd_off, shadowtls::tls_random_size, key.begin());
                 std::copy_n(rec.begin() + sid_off, shadowtls::tls_session_id_size, key.begin() + shadowtls::tls_random_size);
-                std::lock_guard lk(replay_mu);
-                if (!replay_seen.insert(key).second) return false;
-                replay_fifo.push_back(key);
-                if (replay_fifo.size() > max_replay_entries) {
-                    replay_seen.erase(replay_fifo.front());
-                    replay_fifo.pop_front();
+                auto& shard = replay_shards[ReplayKeyHash{}(key) & (kReplayShards - 1)];
+                std::lock_guard lk(shard.mu);
+                if (!shard.seen.insert(key).second) return false;
+                shard.fifo.push_back(key);
+                if (shard.fifo.size() > kShardReplayCap) {
+                    shard.seen.erase(shard.fifo.front());
+                    shard.fifo.pop_front();
                 }
                 return true;
             }
@@ -78,7 +86,7 @@ namespace relay {
                 sock.close();
                 if (sock.open(ep.address().family())) continue;
                 auto [err] = co_await io::timeout(sock.connect(ep), deadline);
-                if (!err) co_return true;
+                if (!err) { platform::tune_tcp_low_latency(sock.native_handle()); co_return true; }
             }
             co_return false;
         }
@@ -108,10 +116,7 @@ namespace relay {
                 }
             }
 
-            std::vector<std::string_view> views;
-            views.reserve(profile.passwords.size());
-            for (auto const& p : profile.passwords) views.push_back(p);
-            auto matched = shadowtls::verify_client_hello(first_rec, views);
+            auto matched = shadowtls::verify_client_hello(first_rec, profile.password_views);
             if (matched && !profile.record_fresh_client_hello(first_rec)) matched.reset();
             if (matched && *matched < profile.names.size() && !session.admit_principal(profile.names[*matched])) {
                 finish(); co_return;
@@ -200,11 +205,14 @@ namespace relay {
             profile->handshake_for_server_name.push_back({std::move(norm), target.host, target.port});
         }
         profile->names.assign(names.begin(), names.end());
+        profile->passwords.reserve(password_files.size());
+        profile->password_views.reserve(password_files.size());
         for (auto const& f : password_files) {
             auto p = rulefile::read_password_file(f);
             if (!p || p->empty()) return std::unexpected("invalid ShadowTLS password file");
             profile->passwords.push_back(std::move(*p));
         }
+        for (auto const& p : profile->passwords) profile->password_views.push_back(p);
         return InboundFactory{[profile = std::move(profile)](Session& s, io::io_context& ctx, rules::RouteProgram const& policy) {
             return serve_shadowtls(s, ctx, policy, *profile);
         }};

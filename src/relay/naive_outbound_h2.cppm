@@ -17,6 +17,7 @@ import quic.ech_config;
 import capy;
 import corosio;
 import :types;
+import :relay_pool;
 import :server_interface;
 import :tunnel_facade;
 import :route_interface;
@@ -189,6 +190,7 @@ namespace relay::naive_out_detail {
         TcpSocketOptions options;
         tls::ShapedClientProfile tls;
         quic_ech::Profile ech;
+        WorkerEpoch workers_epoch{};
         std::mutex mutex;
         std::vector<std::unique_ptr<H2Worker>> physical;
         std::vector<std::unique_ptr<H2Worker>> layered;

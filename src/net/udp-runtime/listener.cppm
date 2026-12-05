@@ -1,6 +1,7 @@
 export module ss_udp.listener;
 import std;
 import containers.ring_queue;
+import platform.socket_fast_io;
 import platform.socket_options;
 import platform.udp_batch;
 import platform.wall_clock;
@@ -385,6 +386,20 @@ export namespace shadowsocks::detail {
             auto index=response.peer.ingress;
             if (index>=senders_.size()) return true;
             auto& sender=senders_[index];
+#ifndef NEXUS_TEST_UDP_SEND_DELAY
+            if (!sender.active && sender.slots.empty() && platform::has_nonblock_udp_sendto()) {
+                if (traffic_ && !state_.dispatcher().current(response.session)) return !stopped_;
+                auto credit = state_.dispatcher().reserve_bytes(response.session, false, response.payload_size, Clock::now());
+                if (!credit) return !stopped_;
+                platform::SocketPeer dst{response.peer.family, response.peer.address, response.peer.port, 0};
+                auto res = platform::try_sendto_nonblock(platform::to_socket_handle(sockets_[index]->native_handle()), dst, std::as_bytes(std::span(response.wire)));
+                if (res.status == platform::FastIoStatus::ok) {
+                    if (res.bytes == response.wire.size()) { credit->submit(); credit->complete(response.payload_size); state_.dispatcher().delivered(response.session, false, response.payload_size, response.is_proxy); }
+                    return !stopped_;
+                }
+                if (res.status == platform::FastIoStatus::error) return !stopped_;
+            }
+#endif
             sender.push(std::move(response)); ++send_pending_;
 #ifdef NEXUS_TEST_UDP_SEND_DELAY
             nexus_test_udp_send_queue(sender.slots.size(),send_pending_);

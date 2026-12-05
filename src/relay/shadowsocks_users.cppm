@@ -87,6 +87,11 @@ export namespace relay {
     class ShadowsocksUserDirectory {
         using List = std::vector<std::shared_ptr<ShadowsocksDynamicUser>>;
         using Index = containers::FlatHashMap<std::string, std::size_t, containers::FlatStringHash, std::equal_to<>>;
+        static auto next_id() noexcept -> std::uint64_t {
+            static std::atomic<std::uint64_t> counter{1};
+            return counter.fetch_add(1, std::memory_order_relaxed);
+        }
+        std::uint64_t id_{next_id()};
         mutable std::mutex mu_;
         List entries_;
         Index index_;
@@ -178,6 +183,7 @@ export namespace relay {
             return snap_;
         }
 
+        [[nodiscard]] auto id() const noexcept -> std::uint64_t { return id_; }
         [[nodiscard]] auto revision() const noexcept -> std::uint64_t {
             return revision_.load(std::memory_order_acquire);
         }

@@ -55,10 +55,11 @@ namespace relay::naive_out_detail {
             using Mode = tls::detail::TransportMode;
             auto* raw = owner.get();
             auto get_slot = [](H2Profile& prof, Mode m, corosio::io_context& ctx) noexcept -> H2Worker* {
-                std::lock_guard lock(prof.mutex);
-                auto& vec = m == Mode::layered ? prof.layered : m == Mode::fast_open ? prof.fast : prof.physical;
-                for (auto& x : vec) if (x && &x->environment.context == &ctx) return x.get();
-                return nullptr;
+                return cached_worker_ptr<H2Worker, Mode>(prof.workers_epoch, prof.mutex, &ctx, m, [&]() noexcept -> H2Worker* {
+                    auto& vec = m == Mode::layered ? prof.layered : m == Mode::fast_open ? prof.fast : prof.physical;
+                    for (auto& x : vec) if (x && &x->environment.context == &ctx) return x.get();
+                    return nullptr;
+                });
             };
             TunnelFactory factory{
                 [owner = std::move(owner), get_slot](Session& session, corosio::io_context& ctx, bool relay_local,
@@ -90,6 +91,7 @@ namespace relay::naive_out_detail {
                 auto w = std::make_unique<H2Worker>(m, env, *raw, detour, opts, raw->max_sessions);
                 w->start_reaper();
                 if (!append) *it = std::move(w); else vec.push_back(std::move(w));
+                raw->workers_epoch.bump();
                 return true;
             };
             factory.pinned_egress = PinnedEgress::from(raw->options.binding);
@@ -98,6 +100,7 @@ namespace relay::naive_out_detail {
                 for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) w->stop();
                 for (auto& w : raw->layered) if (w && &w->environment.context == &ctx) w->stop();
                 for (auto& w : raw->fast) if (w && &w->environment.context == &ctx) w->stop();
+                raw->workers_epoch.bump();
             };
             factory.reap_context = [raw](corosio::io_context& ctx) noexcept {
                 std::lock_guard lock(raw->mutex);
@@ -120,22 +123,28 @@ namespace relay::naive_out_detail {
                 drain(raw->physical);
                 drain(raw->layered);
                 drain(raw->fast);
+                raw->workers_epoch.bump();
             };
             return factory;
         }
 
         auto make_h3_factory(std::unique_ptr<H3Profile> owner, std::uint32_t timeout_ms, bool direct_only, bool enable_datagrams) -> TunnelFactory {
             auto* raw = owner.get();
+            auto get_h3 = [](H3Profile& prof, bool layered, corosio::io_context& ctx) noexcept -> H3Worker* {
+                return cached_worker_ptr<H3Worker, bool>(prof.workers_epoch, prof.mutex, &ctx, layered, [&]() noexcept -> H3Worker* {
+                    auto& arr = layered ? prof.layered : prof.physical;
+                    for (auto& x : arr) if (x && &x->environment.context == &ctx) return x.get();
+                    return nullptr;
+                });
+            };
             TunnelFactory f{
-                [owner = std::move(owner)](Session& s, corosio::io_context& ctx, bool rl, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-                    H3Worker* w = nullptr;
-                    { std::lock_guard lock(owner->mutex); for (auto& x : owner->physical) if (x && &x->environment.context == &ctx) w = x.get(); }
+                [owner = std::move(owner), get_h3](Session& s, corosio::io_context& ctx, bool rl, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
+                    auto* w = get_h3(*owner, false, ctx);
                     return w ? pro::make_proxy<TunnelFacade, H3Tunnel>(s, *w, *owner, rl) : pro::proxy<TunnelFacade>{};
                 },
                 timeout_ms,
-                [raw](Session& s, corosio::io_context& ctx, TunnelFactory const&, bool rl) -> pro::proxy<TunnelFacade> {
-                    H3Worker* w = nullptr;
-                    { std::lock_guard lock(raw->mutex); for (auto& x : raw->layered) if (x && &x->environment.context == &ctx) w = x.get(); }
+                [raw, get_h3](Session& s, corosio::io_context& ctx, TunnelFactory const&, bool rl) -> pro::proxy<TunnelFacade> {
+                    auto* w = get_h3(*raw, true, ctx);
                     return w ? pro::make_proxy<TunnelFacade, H3Tunnel>(s, *w, *raw, rl) : pro::proxy<TunnelFacade>{};
                 },
                 std::nullopt, direct_only
@@ -155,6 +164,7 @@ namespace relay::naive_out_detail {
                     opts, detour, raw->max_sessions, enable_datagrams);
                 w->start_reaper();
                 if (!append) *it = std::move(w); else arr.push_back(std::move(w));
+                raw->workers_epoch.bump();
                 return true;
             };
             f.pinned_egress = PinnedEgress::from(raw->options.binding);
@@ -162,6 +172,7 @@ namespace relay::naive_out_detail {
                 std::lock_guard lock(raw->mutex);
                 for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) w->stop();
                 for (auto& w : raw->layered) if (w && &w->environment.context == &ctx) w->stop();
+                raw->workers_epoch.bump();
             };
             f.reap_context = [raw](corosio::io_context& ctx) noexcept {
                 std::lock_guard lock(raw->mutex);
@@ -179,6 +190,7 @@ namespace relay::naive_out_detail {
                 std::lock_guard lock(raw->mutex);
                 for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) { if (!w->drained()) std::terminate(); w.reset(); }
                 for (auto& w : raw->layered) if (w && &w->environment.context == &ctx) { if (!w->drained()) std::terminate(); w.reset(); }
+                raw->workers_epoch.bump();
             };
             return f;
         }

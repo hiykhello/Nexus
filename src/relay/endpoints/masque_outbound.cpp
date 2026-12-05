@@ -93,20 +93,14 @@ namespace relay {
 
         auto MasqueOutProfile::get_host(io::io_context& ctx, platform::SocketBinding const& binding, TunnelFactory const* lower)
             -> std::shared_ptr<MasqueIpHost> {
-            std::lock_guard lock(mutex);
-            auto& list = hosts(lower != nullptr)[&ctx];
-            for (auto const& h : list) if (h && h->binding == binding && h->lower == lower) return h;
-            auto h = std::make_shared<MasqueIpHost>(ctx, *this, binding, lower);
-            list.push_back(h);
-            return h;
-        }
-
-        auto MasqueOutProfile::get_udp_pool(io::io_context& ctx) -> std::shared_ptr<MasqueUdpPool> {
-            std::lock_guard lock(mutex);
-            if (auto it = udp_pools.find(&ctx); it != udp_pools.end()) return it->second;
-            auto p = std::make_shared<MasqueUdpPool>();
-            udp_pools.emplace(&ctx, p);
-            return p;
+            return cached_worker_weak<MasqueIpHost, bool>(workers_epoch, mutex, &ctx, lower != nullptr, [&]() {
+                auto& list = hosts(lower != nullptr)[&ctx];
+                for (auto const& h : list) if (h && h->binding == binding && h->lower == lower)
+                    return std::pair{h, workers_epoch.load_locked()};
+                auto h = std::make_shared<MasqueIpHost>(ctx, *this, binding, lower);
+                list.push_back(h);
+                return std::pair{std::move(h), workers_epoch.bump()};
+            }, [&](MasqueIpHost const& h) noexcept { return h.binding == binding && h.lower == lower; });
         }
     }
 
@@ -464,6 +458,7 @@ namespace relay {
                 std::lock_guard lock(profile->mutex);
                 (void)visit_hosts(*profile,ctx,[](auto const& host) {host->stop();return true;});
                 if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) pool = it->second;
+                profile->workers_epoch.bump();
             }
             if (pool) pool->stop_all();
         };
@@ -487,6 +482,7 @@ namespace relay {
                 if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) {
                     pool = std::move(it->second); profile->udp_pools.erase(it);
                 }
+                profile->workers_epoch.bump();
             }
             if (pool) pool->stop_all();
         };

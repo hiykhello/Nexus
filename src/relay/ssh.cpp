@@ -33,6 +33,7 @@ namespace relay {
             std::size_t max_sessions = 16;
             TcpSocketOptions options;
             bool fast_open = false;
+            WorkerEpoch workers_epoch{};
             std::mutex mutex;
             std::vector<std::unique_ptr<SshWorker<0>>> physical;
             std::vector<std::unique_ptr<SshWorker<1>>> layered;
@@ -211,6 +212,12 @@ namespace relay {
             return nullptr;
         }
         template<int Mode>
+        auto ssh_find_cached(SshProfile& profile, corosio::io_context& context) noexcept -> SshWorker<Mode>* {
+            return cached_worker_ptr<SshWorker<Mode>, int>(profile.workers_epoch, profile.mutex, &context, Mode, [&]() noexcept {
+                return ssh_find<Mode>(profile, context);
+            });
+        }
+        template<int Mode>
         auto ssh_initialize(SshProfile& profile, OutboundContext const& env, TunnelFactory const* detour, bool direct) -> bool {
             std::lock_guard lock(profile.mutex);
             if (ssh_find<Mode>(profile, env.context)) return false;
@@ -222,12 +229,13 @@ namespace relay {
             auto worker = std::make_unique<SshWorker<Mode>>(env, profile, detour, direct ? *env.direct_options : profile.options);
             worker->start_reaper();
             if (!append) *slot = std::move(worker); else entries.push_back(std::move(worker));
+            profile.workers_epoch.bump();
             return true;
         }
         template<int Mode>
         auto ssh_stop(SshProfile& profile, corosio::io_context& context) noexcept -> void {
             SshWorker<Mode>* worker = nullptr;
-            { std::lock_guard lock(profile.mutex); worker = ssh_find<Mode>(profile, context); }
+            { std::lock_guard lock(profile.mutex); worker = ssh_find<Mode>(profile, context); if (worker) profile.workers_epoch.bump(); }
             if (worker) worker->stop();
         }
         template<int Mode>
@@ -244,6 +252,7 @@ namespace relay {
                 if (worker && &worker->environment.context == &context) {
                     if (!worker->drained()) std::terminate();
                     worker.reset();
+                    profile.workers_epoch.bump();
                     return;
                 }
             }
@@ -392,17 +401,14 @@ namespace relay {
         auto* borrowed = profile.get();
         TunnelFactory factory{
             [profile = std::move(profile)](Session& session, corosio::io_context& context, bool local, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-                SshWorker<2>* fast = nullptr;
-                { std::lock_guard lock(profile->mutex); fast = ssh_find<2>(*profile, context); }
-                if (fast) return pro::make_proxy<TunnelFacade, SshTunnel<2>>(session, *fast, profile->timeout_ms, local);
-                SshWorker<0>* worker = nullptr;
-                { std::lock_guard lock(profile->mutex); worker = ssh_find<0>(*profile, context); }
+                if (auto* fast = ssh_find_cached<2>(*profile, context))
+                    return pro::make_proxy<TunnelFacade, SshTunnel<2>>(session, *fast, profile->timeout_ms, local);
+                auto* worker = ssh_find_cached<0>(*profile, context);
                 return worker ? pro::make_proxy<TunnelFacade, SshTunnel<0>>(session, *worker, profile->timeout_ms, local) : pro::proxy<TunnelFacade>{};
             },
             timeout_ms,
             [borrowed](Session& session, corosio::io_context& context, TunnelFactory const&, bool local) -> pro::proxy<TunnelFacade> {
-                SshWorker<1>* worker = nullptr;
-                { std::lock_guard lock(borrowed->mutex); worker = ssh_find<1>(*borrowed, context); }
+                auto* worker = ssh_find_cached<1>(*borrowed, context);
                 return worker ? pro::make_proxy<TunnelFacade, SshTunnel<1>>(session, *worker, borrowed->timeout_ms, local) : pro::proxy<TunnelFacade>{};
             },
             std::nullopt,

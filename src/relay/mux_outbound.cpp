@@ -56,6 +56,9 @@ namespace relay {
             Clock::time_point idle_since{};
             struct ReaderGuard {
                 std::shared_ptr<MuxCarrier> owner;
+                explicit ReaderGuard(std::shared_ptr<MuxCarrier> o) noexcept : owner(std::move(o)) {}
+                ReaderGuard(ReaderGuard const&) = delete;
+                ReaderGuard(ReaderGuard&& o) noexcept : owner(std::move(o.owner)) {}
                 ~ReaderGuard() { if (owner) { owner->running = false; owner->cancel(); } }
             };
             static auto reader(ReaderGuard guard) -> capy::task<> { (void)co_await guard.owner->proto.run(); }
@@ -205,15 +208,18 @@ namespace relay {
         struct MuxProfile {
             std::shared_ptr<TunnelFactory> inner;
             config::MultiplexConfig cfg;
+            WorkerEpoch workers_epoch{};
             std::mutex mutex;
             std::vector<std::unique_ptr<MuxWorker>> workers;
             MuxProfile(std::shared_ptr<TunnelFactory> in, config::MultiplexConfig c)
                 : inner(std::move(in)), cfg(c) {}
 
-            auto find(corosio::io_context& ctx) noexcept -> MuxWorker* {
-                std::lock_guard lock(mutex);
+            auto find_locked(corosio::io_context& ctx) noexcept -> MuxWorker* {
                 for (auto const& w : workers) if (w && &w->env.context == &ctx) return w.get();
                 return nullptr;
+            }
+            auto find(corosio::io_context& ctx) noexcept -> MuxWorker* {
+                return cached_worker_ptr<MuxWorker>(workers_epoch, mutex, &ctx, 0, [&]() noexcept { return find_locked(ctx); });
             }
         };
 
@@ -250,7 +256,7 @@ namespace relay {
                 return out;
             }
 
-            auto open_stream(bool udp, bool paddr, net::ProxyAddress const& dest, Clock::time_point deadline)
+            auto open_stream(bool udp, bool paddr, net::ProxyAddress dest, Clock::time_point deadline)
                 -> capy::task<TunnelConnectResult> {
                 if (ready_ || stop_.stop_requested() || session_.closed || !worker_ || worker_->stopped)
                     co_return TunnelConnectResult::failed;
@@ -452,10 +458,13 @@ namespace relay {
             auto w = std::make_unique<MuxWorker>(env, *profile->inner, profile->cfg, d, dir);
             w->start_reaper();
             if (!append) *slot = std::move(w); else profile->workers.push_back(std::move(w));
+            profile->workers_epoch.bump();
             return true;
         };
         out.stop_context = [profile](io::io_context& ctx) noexcept {
-            if (auto* w = profile->find(ctx)) w->stop();
+            MuxWorker* w = nullptr;
+            { std::lock_guard lock(profile->mutex); w = profile->find_locked(ctx); if (w) profile->workers_epoch.bump(); }
+            if (w) w->stop();
             if (profile->inner->stop_context) profile->inner->stop_context(ctx);
         };
         out.reap_context = [profile](io::io_context& ctx) noexcept {
@@ -470,7 +479,7 @@ namespace relay {
         };
         out.finish_context = [profile](io::io_context& ctx) noexcept {
             { std::lock_guard lock(profile->mutex);
-              for (auto& w : profile->workers) if (w && &w->env.context == &ctx) { w.reset(); break; } }
+              for (auto& w : profile->workers) if (w && &w->env.context == &ctx) { w.reset(); profile->workers_epoch.bump(); break; } }
             if (profile->inner->finish_context) profile->inner->finish_context(ctx);
         };
         return std::expected<TunnelFactory, std::string>(std::move(out));

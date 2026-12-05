@@ -33,6 +33,7 @@ namespace relay {
             grpc::Limits limits; std::size_t max_sessions;
             std::optional<std::size_t> bootstrap; std::uint32_t timeout; TcpSocketOptions options; bool fast_open;
             quic_ech::Profile ech;
+            WorkerEpoch workers_epoch{};
             std::mutex mutex;
             std::vector<std::unique_ptr<Worker>> physical;
             std::vector<std::unique_ptr<Worker>> layered;
@@ -57,6 +58,7 @@ namespace relay {
                                                  direct ? *environment.direct_options : profile.options, mode);
             worker->start_reaper();
             if (!append) *slot = std::move(worker); else entries.push_back(std::move(worker));
+            profile.workers_epoch.bump();
             return true;
         }
 
@@ -174,12 +176,12 @@ namespace relay {
         auto profile = std::make_unique<v::Profile>(std::string(host), port, *user, std::move(*shaped), std::move(*request), response, limits, transport.max_sessions, bootstrap, timeout, options, transport.tcp_fast_open, std::move(*ech_profile));
         auto* borrowed = profile.get();
         TunnelFactory factory{[profile = std::move(profile)](Session& session, corosio::io_context& context, bool local, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-            v::Worker* fast = nullptr; { std::lock_guard lock(profile->mutex); fast = grpc_pool::find(*profile, v::Mode::fast_open, context); }
-            if (fast) return pro::make_proxy<TunnelFacade, v::Tunnel>(session, *fast, *profile, local);
-            v::Worker* worker = nullptr; { std::lock_guard lock(profile->mutex); worker = grpc_pool::find(*profile, v::Mode::physical, context); }
+            if (auto* fast = grpc_pool::find_cached(*profile, v::Mode::fast_open, context))
+                return pro::make_proxy<TunnelFacade, v::Tunnel>(session, *fast, *profile, local);
+            auto* worker = grpc_pool::find_cached(*profile, v::Mode::physical, context);
             return worker ? pro::make_proxy<TunnelFacade, v::Tunnel>(session, *worker, *profile, local) : pro::proxy<TunnelFacade>{};
         }, timeout, [borrowed](Session& session, corosio::io_context& context, TunnelFactory const&, bool local) -> pro::proxy<TunnelFacade> {
-            v::Worker* worker = nullptr; { std::lock_guard lock(borrowed->mutex); worker = grpc_pool::find(*borrowed, v::Mode::layered, context); }
+            auto* worker = grpc_pool::find_cached(*borrowed, v::Mode::layered, context);
             return worker ? pro::make_proxy<TunnelFacade, v::Tunnel>(session, *worker, *borrowed, local) : pro::proxy<TunnelFacade>{};
         }, std::nullopt, options.configured() || transport.tcp_fast_open};
         factory.pinned_egress = PinnedEgress::from(options.binding);

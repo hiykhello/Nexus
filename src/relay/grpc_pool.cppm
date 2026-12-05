@@ -15,6 +15,7 @@ import net.operation_token;
 import capy;
 import corosio;
 import :types;
+import :relay_pool;
 import :server_interface;
 import :tunnel_facade;
 import :route_interface;
@@ -223,10 +224,18 @@ namespace relay::grpc_pool {
     }
 
     template<class Profile>
+    auto find_cached(Profile& profile, Mode mode, corosio::io_context& context) noexcept {
+        using Worker = typename std::remove_reference_t<decltype(slots(profile, mode))>::value_type::element_type;
+        return cached_worker_ptr<Worker, Mode>(profile.workers_epoch, profile.mutex, &context, mode, [&]() noexcept {
+            return find(profile, mode, context);
+        });
+    }
+
+    template<class Profile>
     auto stop(Profile& profile, corosio::io_context& context) noexcept -> void {
         for (auto mode : {Mode::physical, Mode::layered, Mode::fast_open}) {
             typename std::remove_reference_t<decltype(slots(profile, mode))>::value_type::element_type* worker = nullptr;
-            { std::lock_guard lock(profile.mutex); worker = find(profile, mode, context); }
+            { std::lock_guard lock(profile.mutex); worker = find(profile, mode, context); if (worker) profile.workers_epoch.bump(); }
             if (worker) worker->stop();
         }
     }
@@ -261,6 +270,7 @@ namespace relay::grpc_pool {
                 if (worker && &worker->environment().context == &context) {
                     if (!worker->drained()) std::terminate();
                     worker.reset();
+                    profile.workers_epoch.bump();
                     break;
                 }
     }

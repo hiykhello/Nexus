@@ -138,7 +138,7 @@ export namespace relay {
         DirectBufferPool direct_buffers;
         SplicePipePool splice_pipe_pool;
         std::size_t splice_max_idle_pipes = SplicePipePool::kMaxIdlePipes;
-        bool idle_reclaim_pending = false;
+        bool idle_reclaim_pending = false; std::size_t last_session_count = 0;
         Clock::time_point last_session_activity{};
         struct WorkerContext {};
         std::optional<io::io_context> owned_context;
