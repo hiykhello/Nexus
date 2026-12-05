@@ -121,6 +121,10 @@ function Invoke-McppWindowsBuild([string]$PkgDir, [string]$DestExe, [string]$Pgo
     Push-Location $PkgDir
     try {
         & mcpp @args 2>&1 | Tee-Object -FilePath $LogPath
+        if ($LASTEXITCODE -ne 0 -and (Select-String -Path $LogPath -Pattern 'PLEASE submit a bug report|Exception Code: 0xC0000005' -Quiet)) {
+            Write-Warning "Transient clang++ crash detected; retrying incremental mcpp build once..."
+            & mcpp @args 2>&1 | Tee-Object -FilePath $LogPath
+        }
         if ($LASTEXITCODE -ne 0) { throw "mcpp build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location

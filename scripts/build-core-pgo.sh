@@ -171,9 +171,6 @@ mcpp = ">=2026.11.21.1"
 [toolchain]
 default = "llvm@23.1.3"
 
-[target.aarch64-macos]
-sysroot = "macosx@system"
-
 [indices]
 nexus = { path = "$ROOT/3rdparty/mcpp-index" }
 

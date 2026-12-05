@@ -16,9 +16,6 @@ sysroot = "glibc@system"
 [target.x86_64-windows-msvc]
 sysroot = "msvc@system"
 
-[target.aarch64-macos]
-sysroot = "macosx@system"
-
 [indices]
 nexus = { path = "../3rdparty/mcpp-index" }
 
