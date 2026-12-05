@@ -15,7 +15,8 @@ namespace cli {
 
         struct PipeHandle {
             HANDLE handle = INVALID_HANDLE_VALUE;
-            explicit PipeHandle(HANDLE h = INVALID_HANDLE_VALUE) noexcept : handle(h) {}
+            PipeHandle() noexcept = default;
+            explicit PipeHandle(HANDLE h) noexcept : handle(h) {}
             ~PipeHandle() { reset(); }
             PipeHandle(PipeHandle const&) = delete;
             auto operator=(PipeHandle const&) -> PipeHandle& = delete;
