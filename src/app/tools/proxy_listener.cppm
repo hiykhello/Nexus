@@ -440,21 +440,28 @@ export namespace cli::run_detail {
     }
 
     inline auto init_run_listeners(config::Config const& cfg, unsigned workers, std::vector<Listener>& listeners,
-        std::unique_ptr<corosio::io_context>& shared_io) -> std::expected<void, std::string> {
+        std::unique_ptr<corosio::io_context>& shared_io,
+        std::unique_ptr<relay::SharedWorkerPool>* shared_pool = nullptr) -> std::expected<void, std::string> {
         auto is_ord = [](config::InboundConfig const& e) { return !e.hysteria2 && !e.masque && !e.tuic && !e.tun; };
-        auto mk = [&](config::InboundConfig const& e) {
-            return (workers == 1 && shared_io && is_ord(e)) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
-        };
-        if (workers == 1 && std::ranges::any_of(cfg.inbounds, is_ord)) {
+        bool const has_ord = std::ranges::any_of(cfg.inbounds, is_ord);
+        if (workers == 1 && has_ord) {
             auto sio = relay::make_shared_io_context();
             if (!sio) return std::unexpected(sio.error().message());
             shared_io = std::move(*sio);
+        } else if (workers > 1 && shared_pool && has_ord) {
+            auto sp = relay::SharedWorkerPool::create(workers);
+            if (!sp) return std::unexpected(sp.error().message());
+            *shared_pool = std::move(*sp);
         }
         listeners.clear();
         listeners.reserve(cfg.inbounds.size());
         for (auto const& entry : cfg.inbounds) {
-            auto next = mk(entry);
+            auto next = (workers == 1 && shared_io && is_ord(entry))
+                ? relay::Server::create_shared(*shared_io)
+                : relay::Server::create();
             if (!next) return std::unexpected(next.error().message());
+            if (workers > 1 && shared_pool && *shared_pool && is_ord(entry))
+                (*next)->set_shared_worker_pool(shared_pool->get());
             listeners.push_back(make_listener(std::move(*next), entry));
         }
         wire_listener_detours(cfg, listeners);

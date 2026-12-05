@@ -164,8 +164,8 @@ export namespace shadowsocks::detail {
         guard.done=true; co_return StartedResponse{std::move(decoded->cipher),std::move(decoded->payload),std::move(unread)};
     }
 
-    class PooledBuffer64K {
-        static constexpr std::size_t kMaxCached = 32;
+    class PooledBuffer128K {
+        static constexpr std::size_t kMaxCached = 16;
         struct Pool {
             std::vector<std::unique_ptr<std::uint8_t[]>> free;
             static auto reclaim(void* p) noexcept -> void { static_cast<Pool*>(p)->free.clear(); }
@@ -178,13 +178,13 @@ export namespace shadowsocks::detail {
         }
         std::unique_ptr<std::uint8_t[]> ptr_;
     public:
-        static constexpr std::size_t size = 65536;
-        PooledBuffer64K() noexcept = default;
-        ~PooledBuffer64K() { reset(); }
-        PooledBuffer64K(PooledBuffer64K const&) = delete;
-        auto operator=(PooledBuffer64K const&) -> PooledBuffer64K& = delete;
-        PooledBuffer64K(PooledBuffer64K&& o) noexcept : ptr_(std::move(o.ptr_)) {}
-        auto operator=(PooledBuffer64K&& o) noexcept -> PooledBuffer64K& {
+        static constexpr std::size_t size = 131072;
+        PooledBuffer128K() noexcept = default;
+        ~PooledBuffer128K() { reset(); }
+        PooledBuffer128K(PooledBuffer128K const&) = delete;
+        auto operator=(PooledBuffer128K const&) -> PooledBuffer128K& = delete;
+        PooledBuffer128K(PooledBuffer128K&& o) noexcept : ptr_(std::move(o.ptr_)) {}
+        auto operator=(PooledBuffer128K&& o) noexcept -> PooledBuffer128K& {
             if (this != &o) { reset(); ptr_ = std::move(o.ptr_); }
             return *this;
         }
@@ -218,7 +218,7 @@ export namespace shadowsocks::detail {
         Socket& socket_;
         FrameDecoder decoder_;
         std::array<std::uint8_t, 4096> small_input_;
-        PooledBuffer64K large_input_;
+        PooledBuffer128K large_input_;
         std::vector<std::uint8_t> extra_input_;
         std::vector<std::uint8_t> output_;
         std::size_t input_offset_=0, input_len_=0, output_offset_=0, total_read_=0;
@@ -230,7 +230,7 @@ export namespace shadowsocks::detail {
         }
         [[nodiscard]] auto input_capacity() const noexcept -> std::size_t {
             if (using_extra_) return extra_input_.size();
-            return large_input_ ? PooledBuffer64K::size : small_input_.size();
+            return large_input_ ? PooledBuffer128K::size : small_input_.size();
         }
     public:
         FrameReader(Socket& socket, StartedResponse response)
@@ -240,7 +240,7 @@ export namespace shadowsocks::detail {
             if (n <= small_input_.size()) {
                 std::memcpy(small_input_.data(), response.unread.data(), n);
                 input_len_ = n;
-            } else if (n <= PooledBuffer64K::size && large_input_.acquire()) {
+            } else if (n <= PooledBuffer128K::size && large_input_.acquire()) {
                 std::memcpy(large_input_.get(), response.unread.data(), n);
                 input_len_ = n;
             } else {

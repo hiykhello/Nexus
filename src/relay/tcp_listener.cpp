@@ -447,6 +447,8 @@ namespace relay {
 #endif
             return tcp_port;
         }
+        if (state.shared_pool && state.shared_pool->worker_count() == count)
+            return start_pooled_listeners(endpoint, inbound, count, previous, single_acceptor);
         state.stopping=false; state.failed=false; state.handoff_active=false;
         auto bound=endpoint.port();
         try {

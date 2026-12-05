@@ -69,7 +69,7 @@
 | --- | --- |
 | [跨平台 OS 边界矩阵](platform/cross-platform-os-boundaries.md) | Linux / Android / Windows / Apple OS 原语、路径隔离边界与移植对照 |
 | [平台抽象与宿主集成](platform/abstraction.md) · [跨平台 TUN 防环回](platform/tun-routing-and-loopback.md) | 窄平台能力、句柄所有权与路由防环策略 |
-| [Linux 网络集成](platform/linux/networking.md) · [Linux 服务运维](operations/linux-service.md) · [发行打包与补全](../packaging/README.md) | nftables、策略路由、systemd 单元（仅独立 Core）、OpenWrt `procd` 与 Shell 补全 |
+| [Linux 网络集成](platform/linux/networking.md) · [Linux 服务运维](operations/linux-service.md) · [内核性能基准记录](operations/benchmarks.md) · [发行打包与补全](../packaging/README.md) | nftables、策略路由、systemd 单元（仅独立 Core）、Nexus 自身实机基准基线、OpenWrt `procd` 与 Shell 补全 |
 | [Android 免 Root 指南](platform/android/non-root-integration-guide.md) | `VpnService`、`DnsResolver`、UDS `SCM_RIGHTS` 与 `aarch64-linux-musl` 适配 |
 | [Windows 与 macOS 架构蓝图](platform/desktop-windows-macos-design.md) | Slint v1.19 C++26 桌面端、Swift 6 / SwiftUI 与 `NetworkExtension` |
 

@@ -217,18 +217,18 @@ namespace rules {
                     rule.mmap_match_source || rule.mmap->ip_cidr_match_source(), 0, 0, no_index, no_index, 0, src_idx});
                 continue;
             }
+            if (rule.predicates.version != 2)
+                return std::unexpected(Error{ErrorCode::invalid_rule, "unsupported rule schema version"});
             for (auto const& predicate : rule.predicates.rules)
                 if (!count(count, predicate, 1)) return std::unexpected(Error{ErrorCode::limit, "program rule count exceeds limit"});
-            auto normalized = normalize_set(rule.predicates);
-            if (!normalized) return std::unexpected(std::move(normalized.error()));
             auto first = flattened.rules.size();
-            flattened.version = std::max(flattened.version, normalized->version);
-            for (auto& predicate : normalized->rules) flattened.rules.push_back(std::move(predicate));
+            flattened.rules.reserve(first + rule.predicates.rules.size());
+            for (auto const& predicate : rule.predicates.rules) flattened.rules.push_back(predicate);
             auto src_idx = rule.source_index.value_or(program.instructions_.size());
             program.instructions_.push_back({first, flattened.rules.size(), act, rule.domain_source, {}, {}, false,
                 0, 0, no_index, no_index, 0, src_idx});
         }
-        auto compiled = Matcher::compile(flattened);
+        auto compiled = Matcher::compile(std::move(flattened));
         if (!compiled) return std::unexpected(std::move(compiled.error()));
         compiled->uses_process_ |= tail_proc;
         compiled->uses_source_uid_ |= tail_uid;

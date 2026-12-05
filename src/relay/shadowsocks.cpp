@@ -184,12 +184,12 @@ namespace relay {
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (packets_) co_return co_await packets_->send(bytes);
                 if (!relay_ || stop_.stop_requested()) co_return false;
-                co_return co_await relay_->write(bytes,Clock::now()+std::chrono::seconds(300));
+                co_return co_await relay_->write(bytes,Clock::time_point::max());
             }
             auto read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t,std::string>> {
                 if (packets_) co_return co_await packets_->read(bytes);
                 if (!relay_ || stop_.stop_requested()) co_return std::unexpected("tunnel closed");
-                auto result=co_await relay_->read(bytes,Clock::now()+std::chrono::seconds(300));
+                auto result=co_await relay_->read(bytes,Clock::time_point::max());
                 if (!result) co_return std::unexpected("tunnel read failed");
                 co_return *result;
             }
@@ -331,12 +331,12 @@ namespace relay {
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (packets_) co_return co_await packets_->send(bytes);
                 if (!relay_ || stop_.stop_requested()) co_return false;
-                co_return co_await relay_->write(bytes,Clock::now()+std::chrono::seconds(300));
+                co_return co_await relay_->write(bytes,Clock::time_point::max());
             }
             auto read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t,std::string>> {
                 if (packets_) co_return co_await packets_->read(bytes);
                 if (!relay_ || stop_.stop_requested()) co_return std::unexpected("tunnel closed");
-                auto result=co_await relay_->read(bytes,Clock::now()+std::chrono::seconds(300));
+                auto result=co_await relay_->read(bytes,Clock::time_point::max());
                 if (!result) co_return std::unexpected("tunnel read failed");
                 co_return *result;
             }

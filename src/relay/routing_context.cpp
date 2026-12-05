@@ -6,6 +6,7 @@ module relay;
 import std;
 import dns.tls_query;
 import dns.https_query;
+import dns.quic_query;
 import relay.dns_state;
 import rules.rule_input;
 import platform.network_state;
@@ -354,6 +355,7 @@ namespace relay {
         this->local_dns=std::make_unique<LocalDnsState>();
         dns::resume_tls_queries(context);
         dns::resume_https_queries(context);
+        dns::resume_quic_queries(context);
         if(!start_outbound_contexts())return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         register_context_server(context, this, (dns_routing && std::ranges::any_of(dns_routing->servers,&DnsServer::proxy_detour)) || route_snapshots!=nullptr);
         context_registered=true;

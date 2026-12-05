@@ -128,6 +128,7 @@ export namespace rules {
         ~Matcher();
 
         [[nodiscard]] static auto compile(RuleSet const& set) -> std::expected<Matcher, Error>;
+        [[nodiscard]] static auto compile(RuleSet&& set) -> std::expected<Matcher, Error>;
         [[nodiscard]] static auto compile_nxmm(std::shared_ptr<MmapMatcher const> mmap) -> std::expected<Matcher, Error>;
         [[nodiscard]] auto empty() const noexcept -> bool { return roots_.empty() && !mmap_; }
         [[nodiscard]] auto match(MatchInput input) const -> std::expected<std::optional<std::size_t>, Error>;

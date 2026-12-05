@@ -5,7 +5,8 @@ import std;
 export namespace tuic::detail {
     inline constexpr auto ring_next_capacity(std::size_t needed, std::size_t limit) noexcept -> std::size_t {
         for (std::size_t tier : {std::size_t{1024}, std::size_t{4096}, std::size_t{16384},
-                                 std::size_t{32768}, std::size_t{65536}, std::size_t{262144}, std::size_t{1048576}}) {
+                                 std::size_t{32768}, std::size_t{65536}, std::size_t{262144},
+                                 std::size_t{1048576}, std::size_t{2097152}}) {
             if (tier >= limit) return limit;
             if (tier >= needed) return tier;
         }
@@ -16,7 +17,7 @@ export namespace tuic::detail {
     // addresses until QUIC ACKs them, with OOM rollback and 0-RTT rewind support.
     template<std::size_t Capacity>
     class StreamOutput {
-        static_assert(Capacity && Capacity <= 1048576);
+        static_assert(Capacity && Capacity <= 2097152);
         static constexpr auto max_offset = (std::uint64_t{1} << 62) - 1;
         static constexpr std::size_t kMaxRetired = 6;
 
@@ -93,9 +94,14 @@ export namespace tuic::detail {
 
         [[nodiscard]] auto empty(this StreamOutput const& self) noexcept -> bool { return self.released_ == self.end_; }
         [[nodiscard]] auto pending(this StreamOutput const& self) noexcept -> bool { return self.sent_ != self.end_; }
+        [[nodiscard]] auto available_bytes(this StreamOutput const& self) noexcept -> std::size_t {
+            auto const used = static_cast<std::size_t>(self.end_ - self.released_);
+            auto const cap_rem = used < Capacity ? Capacity - used : std::size_t{0};
+            auto const off_rem = self.end_ < max_offset ? max_offset - self.end_ : std::uint64_t{0};
+            return static_cast<std::size_t>(std::min<std::uint64_t>(cap_rem, off_rem));
+        }
         [[nodiscard]] auto available(this StreamOutput const& self, std::size_t size) noexcept -> bool {
-            return size <= Capacity - static_cast<std::size_t>(self.end_ - self.released_) &&
-                   size <= max_offset - self.end_;
+            return size <= self.available_bytes();
         }
         auto append(this StreamOutput& self, std::span<std::uint8_t const> bytes) noexcept -> bool {
             if (!self.available(bytes.size())) return false;
@@ -168,7 +174,7 @@ export namespace tuic::detail {
     // Lazy-growing power-of-2 FIFO receive ring avoiding O(N) memmove and size-class cliffs.
     template<std::size_t Capacity>
     class StreamRx {
-        static_assert(Capacity && Capacity <= 1048576);
+        static_assert(Capacity && Capacity <= 2097152);
         std::unique_ptr<std::uint8_t[]> data_;
         std::size_t cap_ = 0, head_ = 0, size_ = 0;
 

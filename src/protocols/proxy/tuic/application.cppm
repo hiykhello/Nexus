@@ -29,6 +29,8 @@ export namespace tuic {
     public:
         using Transport = quic::Connection<Tls, Application>;
         static constexpr std::size_t max_streams = Streams, stream_window = Window, max_datagram_queue = 256;
+        static constexpr std::size_t buffer_capacity = Window * 2;
+        static constexpr std::size_t rx_buffer_capacity = Window >= 262144 ? std::size_t{2 * 1024 * 1024} : Window * 2;
 
         enum class Phase : std::uint8_t { header, ready, closed };
 
@@ -38,8 +40,8 @@ export namespace tuic {
             std::uint16_t slot = 0, active_pos = 0;
             bool uni = false, local = false, window_expanded = false;
             Phase phase = Phase::ready;
-            detail::StreamRx<Window * 2> rx;
-            detail::StreamOutput<Window * 2> tx;
+            detail::StreamRx<rx_buffer_capacity> rx;
+            detail::StreamOutput<buffer_capacity> tx;
             std::size_t deferred_rx_credit = 0; std::uint64_t pre_auth_max_offset = 0;
             bool local_fin = false, fin_queued = false, peer_fin = false, reset_flag = false;
             bool accepted_connect = false, pending_connect = false, uni_done = false, released = false, needs_reopen = false;
@@ -278,6 +280,7 @@ export namespace tuic {
         auto stream_failed(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return !s || s->reset_flag; }
         auto stream_fin_flushed(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return s && !s->reset_flag && s->fin_queued && s->tx.empty(); }
         auto writable(StreamHandle h, std::size_t pending_bytes = 1) const noexcept -> bool { auto const* s = get(h); return s && !stopping_ && !s->reset_flag && !s->local_fin && s->tx.available(pending_bytes); }
+        auto writable_bytes(StreamHandle h) const noexcept -> std::size_t { auto const* s = get(h); return (s && !stopping_ && !s->reset_flag && !s->local_fin) ? s->tx.available_bytes() : std::size_t{0}; }
         auto close_stream_write(StreamHandle h) -> bool { auto* s = get(h); if (!s) return false; s->local_fin = true; signal(); return true; }
         auto release_stream(StreamHandle h) noexcept -> void {
             auto* s = get(h); if (!s) return;
@@ -346,7 +349,7 @@ export namespace tuic {
                 if (server_ && authenticated_) detail::UniInput::expand_peer_stream_window(*this, *s);
             }
             if (server_ && !authenticated_) s->pre_auth_max_offset = std::max(s->pre_auth_max_offset, off + bytes.size());
-            if (s->rx.size() + bytes.size() > Window * 2) return ngtcp2::err_callback_failure;
+            if (s->rx.size() + bytes.size() > rx_buffer_capacity) return ngtcp2::err_callback_failure;
             if (uni) {
                 if (s->uni_done) { if (!bytes.empty()) return ngtcp2::err_callback_failure; if (fin) free_slot(streams_[s->slot]); return 0; }
                 if (!s->rx.append(bytes)) return ngtcp2::err_callback_failure;

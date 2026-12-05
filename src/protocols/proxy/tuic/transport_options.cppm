@@ -50,6 +50,10 @@ export namespace tuic {
         settings.cc_algo = opts.cc == CongestionControl::bbr ? n::NGTCP2_CC_ALGO_BBR :
                            opts.cc == CongestionControl::reno ? n::NGTCP2_CC_ALGO_RENO :
                            n::NGTCP2_CC_ALGO_CUBIC;
+        if (window >= 262144) {
+            settings.max_stream_window = std::min<std::size_t>(2 * 1024 * 1024, std::max<std::size_t>(window, opts.native_bytes / 4));
+            settings.max_window = std::min<std::size_t>(6 * 1024 * 1024, std::max<std::size_t>(window * 2, (opts.native_bytes * 3) / 4));
+        }
         n::ngtcp2_transport_params_default_versioned(n::transport_params_version, &params);
         params.initial_max_stream_data_bidi_local = window;
         if (server) {

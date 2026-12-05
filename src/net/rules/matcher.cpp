@@ -121,13 +121,18 @@ namespace rules {
     }
 
     auto Matcher::compile(RuleSet const& set) -> std::expected<Matcher, Error> {
+        return compile(RuleSet(set));
+    }
+
+    auto Matcher::compile(RuleSet&& set) -> std::expected<Matcher, Error> {
         if (set.rules.size() > max_rules)
             return std::unexpected(Error{ErrorCode::limit, "rule nesting or count exceeds limit"});
         Matcher result;
-        auto normalized = normalize_matcher_set(set, result.regexes_);
+        auto normalized = normalize_matcher_set(std::move(set), result.regexes_);
         if (!normalized) return std::unexpected(std::move(normalized.error()));
         static_assert(max_rules <= std::numeric_limits<std::uint32_t>::max());
         result.roots_.reserve(normalized->rules.size());
+        result.entries_.reserve(normalized->rules.size());
         std::size_t text_count = 0, text_bytes = 0;
         auto count_texts = [&](auto&& self, Rule const& rule) -> void {
             if (text_rule_kind(rule.type)) {
@@ -247,6 +252,7 @@ namespace rules {
             return index;
         };
         for (auto const& rule : normalized->rules) result.roots_.push_back(append(append, rule));
+        normalized->rules = {};
         for (std::size_t i = 0; i < result.roots_.size(); ++i) {
             auto const& entry = result.entries_[result.roots_[i]];
             if (entry.kind == Kind::domain) { result.domains_.push_back({entry.text, i}); result.domain_roots_.push_back(i); }

@@ -82,6 +82,7 @@ namespace relay {
     auto Server::get_failure() const -> std::optional<RuntimeFailure> { std::lock_guard lock(failure_mutex); return failure_state; }
     Server::Server() : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), std::nullopt}), context(*owned_context), listener(std::in_place, *owned_context) {}
     Server::Server(WorkerContext) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
+    Server::Server(io::io_context& external_context, WorkerContext) : owned_context(std::nullopt), context(external_context), shared_context(true), worker_context(true), listener(std::in_place, external_context) {}
     Server::Server(RoutingOnly) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context) {}
     Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
@@ -360,6 +361,7 @@ namespace relay {
         auto& state = *this;
         publish_detour(false); detour_target.reset(); detour_enabled = false; retained_listeners.clear();
         if (!state.workers.empty()) {
+            if (state.pooled_workers) { state.stop_pooled_workers(); return; }
             if (state.handoff_active && !state.threads.empty()) {
                 state.workers[0]->worker_stop_requested.store(true, std::memory_order_release);
                 state.workers[0]->context.stop();

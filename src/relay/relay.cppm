@@ -13,5 +13,6 @@ export import :relay_pool;
 export import :shadowsocks_users;
 export import :session_interface;
 export import :internal_decls;
+export import :shared_worker_pool;
 export import :server_interface;
 export import :raw_l3_host;

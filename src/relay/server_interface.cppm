@@ -34,6 +34,7 @@ import :route_interface;
 import :traffic_interface;
 import :relay_pool;
 import :session_interface;
+import :shared_worker_pool;
 
 export namespace relay {
     // One publication point for every ordinary TCP listener in a host.
@@ -54,7 +55,7 @@ export namespace relay {
     // TCP proxy server; one worker runs in the caller, multiple workers use threads.
     // Public methods must be called from one controlling thread.
     class Server {
-        friend class TcpAdmission;
+        friend class TcpAdmission; friend class SharedWorkerPool;
         // The registry outlives context shutdown, which can destroy task frames.
         std::vector<Session*> sessions;
         std::shared_ptr<platform::network::Monitor const> network_monitor;
@@ -145,7 +146,8 @@ export namespace relay {
         bool shared_context = false;
         bool accept_task_active = false;
         bool context_registered = false;
-        bool worker_context = false, worker_stopped = false;
+        bool worker_context = false, worker_stopped = false, pooled_workers = false;
+        SharedWorkerPool* shared_pool = nullptr;
         std::optional<io::tcp_acceptor> listener;
         std::optional<ListenerReadiness> listener_readiness;
         using NativeSocketHandle = decltype(std::declval<io::tcp_socket const&>().native_handle());
@@ -253,7 +255,8 @@ export namespace relay {
         auto start_one(io::endpoint endpoint, Inbound inbound, bool reuse, NativeSocketHandle shared_fd = kInvalidSocket, bool threaded = false) -> std::expected<std::uint16_t, std::error_code>;
         auto start_handoff_worker(io::endpoint bound_ep, Inbound inbound, std::shared_ptr<TcpAdmission> gate, std::uint64_t generation) -> std::expected<void, std::error_code>;
         [[nodiscard]] auto use_single_acceptor_handoff(unsigned count) const noexcept -> bool;
-        auto run_worker_thread(Server* ptr) -> void;
+        auto run_worker_thread(Server* ptr) -> void; auto stop_pooled_workers() noexcept -> void;
+        auto start_pooled_listeners(io::endpoint endpoint, Inbound inbound, unsigned count, Server const* previous, bool single_acceptor) -> std::expected<std::uint16_t, std::error_code>;
         auto start_listeners(io::endpoint endpoint, Inbound inbound, unsigned count, Server const* previous) -> std::expected<std::uint16_t, std::error_code>;
 #ifdef NEXUS_ENABLE_XHTTP_VLESS
         std::shared_ptr<class Xhttp3Inbound> xhttp3_inbound;
@@ -267,11 +270,10 @@ export namespace relay {
             nullptr, +[](ModernHttp3Inbound*) {}
         };
 #endif
-        explicit Server(WorkerContext);
+        explicit Server(WorkerContext); Server(io::io_context& external_context, WorkerContext);
     public:
-        Server();
-        explicit Server(RoutingOnly);
-        explicit Server(io::io_context& external_context);
+        Server(); explicit Server(RoutingOnly); explicit Server(io::io_context& external_context);
+        auto set_shared_worker_pool(SharedWorkerPool* pool) noexcept -> void { if (!running && workers.empty()) shared_pool = pool; }
         [[nodiscard]] auto start_tun_redirect(bool ipv4, bool ipv6, bool dns) -> std::expected<std::uint16_t, std::error_code>;
         auto set_network_monitor(std::shared_ptr<platform::network::Monitor const>) noexcept -> void;
         [[nodiscard]] auto transparent_metadata(net::UdpEndpoint const&, std::optional<std::uint8_t> dscp = {},
@@ -477,8 +479,7 @@ export namespace relay {
             -> std::expected<std::uint16_t, std::error_code>;
         auto enable_single_acceptor_handoff_for_test(bool enabled = true) noexcept -> void { force_single_acceptor_handoff = enabled; }
         [[nodiscard]] auto worker_session_counts_for_test() const -> std::vector<std::uint64_t>;
-        [[nodiscard]] auto healthy() const noexcept -> bool;
-        [[nodiscard]] auto failure() const -> std::optional<RuntimeFailure>;
+        [[nodiscard]] auto healthy() const noexcept -> bool; [[nodiscard]] auto failure() const -> std::optional<RuntimeFailure>;
         auto poll(std::chrono::milliseconds maximum_wait) -> void; auto stop() noexcept -> void;
     };
 
@@ -490,8 +491,7 @@ export namespace relay {
     class ScopedOutboundLoadCache {
         void* state_ = nullptr;
     public:
-        ScopedOutboundLoadCache() noexcept;
-        ~ScopedOutboundLoadCache() noexcept;
+        ScopedOutboundLoadCache() noexcept; ~ScopedOutboundLoadCache() noexcept;
         ScopedOutboundLoadCache(ScopedOutboundLoadCache const&) = delete;
         auto operator=(ScopedOutboundLoadCache const&) -> ScopedOutboundLoadCache& = delete;
     };

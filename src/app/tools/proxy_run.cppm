@@ -80,7 +80,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     bool traffic_stats = run_args.traffic_stats, config_is_dir = run_args.config_is_dir;
     unsigned workers = 1, host_parallelism = 1; std::optional<unsigned> workers_clamped_from;
     std::chrono::milliseconds shutdown_grace{}; logging::Runtime logs;
-    std::unique_ptr<corosio::io_context> shared_io;
+    std::unique_ptr<corosio::io_context> shared_io; std::unique_ptr<relay::SharedWorkerPool> shared_pool;
     utility::scope_exit retain_shared_io([&]() noexcept { if (shared_io && UdpRuntime::has_retained_shared_context(shared_io.get())) (void)shared_io.release(); });
     std::unique_ptr<relay::SharedDnsGeneration> dns_generation; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
     std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
@@ -157,7 +157,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if(!dns_transports) {return log_failure(logs,logging::Domain::core,"proxy configuration failed",dns_transports.error());}
         if(auto supported=hy2.configure_outbound(*config);!supported){return log_failure(logs,logging::Domain::core,"proxy configuration failed",supported.error());}
         hy2.resize(config->inbounds.size());masque.resize(config->inbounds.size());tuic.resize(config->inbounds.size());tun.resize(config->inbounds.size());
-        if (auto ok = init_run_listeners(*config, workers, listeners, shared_io); !ok) return log_failure(logs,logging::Domain::core,"cannot initialize proxy",ok.error());
+        if (auto ok = init_run_listeners(*config, workers, listeners, shared_io, &shared_pool); !ok) return log_failure(logs,logging::Domain::core,"cannot initialize proxy",ok.error());
         if (auto pipes=config->tcp_splice_pipes.value_or(default_tcp_splice_pipes()); pipes && !configure_splice(listeners,pipes)) return log_failure(logs,logging::Domain::core,"cannot configure TCP splice");
         auto route_files=cli::load_route_files(*config,rule_input);
         if(!route_files) {return log_failure(logs,logging::Domain::core,"routing rules",route_files.error());}
@@ -355,7 +355,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
              group_health, snell_replay, network, reload_identity, logs, reverse_cache, remote_rulesets,
              route_mode.shared, host.memory_shed, ssmapi_users, shared_io.get(),
              host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders,
-             masque_secrets_id},
+             masque_secrets_id, shared_pool.get()},
             run_args.config_path, input, std::move(requested), reload_source, staged_secrets, reload_unavailable,
             traffic_stats || control.active() || http_control.active() || need_interrupt_traffic,
             provider_sync_trigger || proxy_providers.has_providers() || (staged_providers && staged_providers->has_providers()),

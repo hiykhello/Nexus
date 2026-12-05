@@ -13,6 +13,14 @@ export namespace tuic {
         capy::async_mutex write_lock_;
         bool canceled_ = false;
         bool output_closed_ = false;
+        using Deadline = std::optional<std::chrono::steady_clock::time_point>;
+
+        auto wait_changed(Deadline deadline) -> capy::task<bool> {
+            driver_.changed().clear();
+            auto op = driver_.changed().wait();
+            auto [werr] = deadline ? co_await corosio::timeout(std::move(op), *deadline) : co_await std::move(op);
+            co_return !werr;
+        }
     public:
         TcpStream(App& app, Driver& driver, StreamHandle handle) noexcept
             : app_(app), driver_(driver), handle_(handle) {}
@@ -22,27 +30,26 @@ export namespace tuic {
 
         auto cancel() noexcept -> void { canceled_ = true; driver_.notify(); }
 
-        auto send(std::span<std::uint8_t const> data) -> capy::task<bool> {
+        auto send(std::span<std::uint8_t const> data, Deadline deadline = std::nullopt) -> capy::task<bool> {
             auto [ec, guard] = co_await write_lock_.scoped_lock();
             if (ec || canceled_ || output_closed_) co_return false;
             std::size_t off = 0;
             while (off < data.size()) {
                 if (canceled_ || output_closed_ || app_.stopping() || app_.stream_failed(handle_) || !driver_.running()) co_return false;
-                auto chunk = std::min<std::size_t>(data.size() - off, 16384);
-                if (app_.writable(handle_, chunk)) {
+                auto const avail = app_.writable_bytes(handle_);
+                if (avail > 0) {
+                    auto const chunk = std::min(data.size() - off, avail);
                     if (!app_.send_stream(handle_, data.subspan(off, chunk))) co_return false;
                     driver_.notify();
                     off += chunk;
                     continue;
                 }
-                driver_.changed().clear();
-                auto [werr] = co_await corosio::timeout(driver_.changed().wait(), std::chrono::steady_clock::now() + std::chrono::seconds(300));
-                if (werr) co_return false;
+                if (!co_await wait_changed(deadline)) co_return false;
             }
             co_return true;
         }
 
-        auto read(std::span<std::uint8_t> out) -> capy::task<std::expected<std::size_t, std::string>> {
+        auto read(std::span<std::uint8_t> out, Deadline deadline = std::nullopt) -> capy::task<std::expected<std::size_t, std::string>> {
             for (;;) {
                 if (canceled_) co_return std::unexpected("TUIC stream canceled");
                 auto n = app_.read_stream(handle_, out);
@@ -51,9 +58,7 @@ export namespace tuic {
                 if (app_.stream_eof(handle_)) co_return std::size_t{0};
                 if (app_.stream_failed(handle_) || app_.stopping() || !driver_.running())
                     co_return std::unexpected("TUIC stream closed");
-                driver_.changed().clear();
-                auto [werr] = co_await corosio::timeout(driver_.changed().wait(), std::chrono::steady_clock::now() + std::chrono::seconds(300));
-                if (werr) co_return std::unexpected("TUIC stream read timeout");
+                if (!co_await wait_changed(deadline)) co_return std::unexpected("TUIC stream read timeout");
             }
         }
 

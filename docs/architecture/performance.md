@@ -1,6 +1,6 @@
 # 性能与资源设计
 
-本文阐述 Nexus 数据面转发、加速通道、多 worker QUIC/UDP 路径、规则索引与内存回收的核心设计。工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，并发架构见[并发与多线程架构](concurrency.md)，验收方法见[验证体系与验收准则](../planning/validation.md#4-性能验证准则与压测方法)。
+本文阐述 Nexus 数据面转发、加速通道、多 worker QUIC/UDP 路径、规则索引与内存回收的核心设计。工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，并发架构见[并发与多线程架构](concurrency.md)，验收方法见[验证体系与验收准则](../planning/validation.md#4-性能验证准则与压测方法)，版本演进实测基线见[Nexus 内核性能基准记录](../operations/benchmarks.md)。
 
 ## 设计目标
 
@@ -44,7 +44,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
   - 管道生命周期由 RAII `PipeLease` 管理：仅当管道内零残余字节（`remaining == 0`）且读写两端均无错误（`!dirty`）时才清洁归还池中复用，否则立即关闭销毁。
   - 在 `io_uring` 后端下，若反向协程正占用同一 socket 的单等待槽（`splice_wait_busy`），自动切换至 `read_wait_fallback` / `write_backpressure_head` 直接执行异步 `read_some` / `write_some`，避免 `POLL_ADD` 等待队列争用；遇到 `EINVAL` / `ENOSYS` 等后端不支持错误时，经 `drain_splice_pipe` 无损排空管道内已读数据并回退常规缓冲转发。
 - **自适应让出阈值**：连续零拷贝转发达到单轮字节预算后，通过无定时器 `YieldToExecutor`（向当前执行器 `post` 续体）主动让出事件循环。低并发场景（当前 worker 活跃会话数 `<= 32`）让出阈值取 `8 × 256 KiB`（`2 MiB`）以兼顾单流大吞吐；高并发场景（`> 32`）取 `256 KiB`（`kYieldBurst`）以保障多流公平性与尾延迟。
-- **每 Worker `DirectBufferPool`**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）、HTTP 转发大块载荷（`src/relay/http_forward.cpp`）及 splice 背压排空复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。
+- **每 Worker `DirectBufferPool` 与 `128 KiB` 转发缓冲对齐**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）、HTTP 转发大块载荷（`src/relay/http_forward.cpp`）及 splice 背压排空复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。通用流转发大块池 `net.stream_relay`（`src/net/socket/stream_relay.cppm`，`4 × 128 KiB`）与 Shadowsocks 2022 缓冲池 `PooledBuffer128K`（`src/protocols/proxy/shadowsocks/corosio_client.cppm`，`16 × 128 KiB`）同步对齐至 `128 KiB` 单次 I/O 粒度，同时 Shadowsocks 稳态读写路径向底层传递 `Clock::time_point::max()` 以免除每帧定时器装卸并激活 `try_send_nonblock` / `try_recv_nonblock` 零挂起快路径（会话空闲超时仍由 worker 轮询统一接管）。
 
 ## 2. 事件驱动多 Worker QUIC 与零分配 UDP 路径
 
@@ -61,6 +61,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
   - **入站单包直发与同步上行快路径**：TUIC 入站 `TuicHooks::udp_packet`（`src/relay/tuic_inbound_hooks.cppm`）在稳态关联上避免每包 `shared_ptr` 拷贝，POSIX 平台单包上行直接使用非阻塞 `::sendto`（避免单槽 `sendmmsg` 封装开销与冗余 128 字节 `sockaddr_storage` 零初始化）；Hysteria2 入站 `Hysteria2Business::UdpOwner::input`（`src/relay/hysteria2_business.cpp`）对无积压、非有序路由的直连 IP 目标提供同步上行快路径，绕过载荷堆拷贝、`pending` 队列与额外协程唤醒。
 - **内核批量 UDP 与高容量接收队列**（`src/net/socket/datagram_driver.cppm`、`src/base/platform/udp_batch_posix.cppm`、`src/base/platform/udp_batch_linux.cpp`）：
   - `DatagramDriver` 在 Linux 上自动尝试启用 `UDP_GRO`（`64 KiB` 合并接收缓冲 + `split_udp_gro` 顺序切分），不可用时使用 `recvmmsg`（单次最多 `kUdpBatchMax = 32` 包）；发包侧结合 `UDP_GSO`（`UDP_SEGMENT`，内核/网卡返回 `EIO`/`EINVAL`/`EOPNOTSUPP` 时由 `UdpGsoSender` 无损回退 `sendmmsg`）与 `4 MiB` `SO_RCVBUF`/`SO_SNDBUF` 缓冲调优。
+  - **TUIC v5 流控与零定时器流转发**（`src/protocols/proxy/tuic/transport_options.cppm`、`application.cppm`、`stream_output.cppm`、`stream.cppm`）：当初始流窗口 `>= 256 KiB` 时开启 `ngtcp2` 自动窗口调优（`max_stream_window = 2 MiB`、`max_window = 6 MiB`），接收缓冲 `StreamRx` 惰性扩展至 `2 MiB`、发送缓冲 `StreamOutput` 保持 `512 KiB`（`Window × 2`）以在吞吐与客户端 RSS 间取得平衡；`TcpStream::send()` 按 `writable_bytes()` 整块写入并通知驱动，稳态收发省略 `300 s` 每块 `corosio::timeout` 定时器包装（仅在显式提供 `Deadline` 或关闭写侧时启用）。
   - TUIC 客户端 `udp_rx` 队列总上界为 `1024` 包 / `1 MiB`，仅在同时打开多于 1 个活跃 UDP 关联（`udp_associations.size() > 1`）时额外施加单关联 `512` 包上限（`kMaxUdpRxPerAssoc`）以防单一关联独占队列；Hysteria2 客户端 `UdpReceiver` 就绪队列容量为 `64`，用于吸收突发 UDP 流量并降低队列背压丢包。
 
 ## 3. SOCKS5 UDP 内联直连 IPv4/IPv6 快路径
@@ -72,7 +73,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 
 ## 4. 规则索引与缓存
 
-配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
+配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。平铺型 `schema-version 2` / `kind "predicate"` KDL 规则集在 `src/net/rules/kdl.cpp` 走零 DOM 单遍扫描快路径（遇嵌套逻辑、转义或非法语法无缝回退 Glaze 全量解析），`RouteProgram::compile()` 与 `Matcher::compile(RuleSet&&)`（`src/net/rules/program.cpp`、`matcher.cpp`）以移动语义单次规范化并在构树后即刻释放中间规则向量，降低大规模规则集冷启动耗时与峰值 HWM。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
 
 首个命中与信息不足语义始终优先于索引加速；缓存按代次隔离配置变化，DNS TTL、负缓存、同键合并及乐观后台刷新见[DNS 设计](dns.md)，批写阈值与持久化边界见[缓存与状态](state-and-cache.md)。
 

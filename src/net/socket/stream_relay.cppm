@@ -92,7 +92,7 @@ export namespace net::stream_relay {
             if (adapter.delegates()) co_return co_await adapter.delegate();
         if (!adapter.start()) co_return false;
         PooledRelayBuffer<16384, 16> small_buf;
-        PooledRelayBuffer<65536, 8> large_buf;
+        PooledRelayBuffer<131072, 4> large_buf;
         if (!small_buf.acquire()) { adapter.read_failed(); co_return false; }
         std::size_t total_bytes=0;
         bool large_failed=false;

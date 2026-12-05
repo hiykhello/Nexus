@@ -55,6 +55,7 @@ export namespace cli::run_detail {
         std::shared_ptr<void> acme_credential{};
         cli::CertReloaderHub* cert_reloaders = nullptr;
         std::string system_secrets_id{};
+        relay::SharedWorkerPool* shared_pool = nullptr;
     };
 
     inline auto provider_refresh_process_options_match(config::Config const& a, config::Config const& b) noexcept -> bool {
@@ -125,7 +126,7 @@ export namespace cli::run_detail {
             auto [listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
                 group_health, snell_replay, network, reload_identity, log, reverse_cache, remote_rulesets, runtime_mode,
                 memory_shed, ssmapi_users, shared_io, tor_service, group_hooks, acme_credential, cert_reloaders,
-                system_secrets_id] = running;
+                system_secrets_id, shared_pool] = running;
             auto workers = reload_config->workers;
             if (!precomputed) {
                 auto parsed_ids = config::reload_identities(input);
@@ -237,6 +238,7 @@ export namespace cli::run_detail {
             for (auto const& entry : config->inbounds) {
                 auto server = (workers == 1 && shared_io) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
                 if (!server) return std::unexpected(server.error().message());
+                if (workers > 1 && shared_pool) (*server)->set_shared_worker_pool(shared_pool);
                 if (monitor) (*server)->set_network_monitor(monitor);
                 if (config->defaults.find_process) (*server)->set_find_process(true);
                 if (group_hooks) (*server)->set_group_hooks(group_hooks);

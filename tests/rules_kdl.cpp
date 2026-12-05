@@ -104,6 +104,38 @@ rule type="ip-cidr" value="2001:db8::/32"
         auto content = read(path);
         check(!content.empty() && bool(parse_kdl(content)), "documented example rule sets parse");
     }
+    // Fast-path flat KDL scanner & seamless Glaze fallback edge cases.
+    {
+        constexpr auto flat = "schema-version 2; // hdr\r\n"
+            "  kind \"predicate\"\r\n"
+            "  // comment line\r\n"
+            "  rule value=\"Foo.Example.COM\" type=\"domain-suffix\"; // trailing\r\n"
+            "  domain-suffix \"Bar.Test\"\r\n"
+            "  ip-cidr \"10.0.0.0/8\";\r\n";
+        auto r = parse_kdl(flat);
+        check(bool(r) && r->rules.size() == 3 &&
+              r->rules[0].type == "domain-suffix" && r->rules[0].value == "foo.example.com" &&
+              r->rules[1].type == "domain-suffix" && r->rules[1].value == "bar.test" &&
+              r->rules[2].type == "ip-cidr" && r->rules[2].value == "10.0.0.0/8",
+              "fast-path flat KDL handles CRLF, reversed props, inline predicates, comments");
+        check(fails("schema-version 20\nkind \"predicate\"\nrule type=\"domain\" value=\"a.test\"\n"),
+              "schema-version 20 rejected");
+        check(fails("schema-version 2\nkind \"predicate\"\nrule type=\"domain\"value=\"a.test\"\n"),
+              "missing whitespace between rule properties rejected");
+        auto bom = parse_kdl(std::string("\xef\xbb\xbf") + "schema-version 2\nkind \"predicate\"\nrule type=\"domain\" value=\"bom.test\"\n");
+        check(bool(bom) && bom->rules.size() == 1 && bom->rules[0].value == "bom.test",
+              "UTF-8 BOM falls back cleanly");
+        auto nested = parse_kdl("schema-version 2\nkind \"predicate\"\nrule type=\"and\" {\n  domain \"a.test\"\n  port 443\n}\n");
+        check(bool(nested) && nested->rules.size() == 1 && nested->rules[0].type == "and" && nested->rules[0].children.size() == 2,
+              "nested logical KDL falls back cleanly");
+        std::string large = "schema-version 2\nkind \"predicate\"\n";
+        large.reserve(10000 * 64);
+        for (int i = 0; i < 10000; ++i)
+            large += "rule type=\"domain-suffix\" value=\"d" + std::to_string(i) + ".bench.test\"\n";
+        auto lr = parse_kdl(large);
+        check(bool(lr) && lr->rules.size() == 10000 && lr->rules[9999].value == "d9999.bench.test",
+              "10k flat KDL rules parse accurately via fast path");
+    }
     if (!failures) std::cout << "KDL rule tests passed\n";
     return failures ? 1 : 0;
 }

@@ -265,6 +265,54 @@ namespace {
         require(probe_socks5(*port1), std::string(label) + ": gen3 accepts after gen1 stopped");
         gen3.stop();
     }
+
+    auto test_shared_worker_pool_multi_listener_and_reload() -> void {
+        auto pool_res = relay::SharedWorkerPool::create(4);
+        require(pool_res.has_value() && *pool_res, "SharedWorkerPool::create(4)");
+        auto& pool = **pool_res;
+        require(pool.worker_count() == 4 && !pool.running(), "pool starts lazily");
+
+        auto admission = std::make_shared<relay::TcpAdmission>();
+        relay::Server s1, s2;
+        s1.set_shared_worker_pool(&pool);
+        s2.set_shared_worker_pool(&pool);
+        auto p1 = s1.stage_tcp(admission, 1, 0, relay::Inbound::socks5, 4, false, {});
+        require(p1.has_value() && *p1 != 0 && pool.running(), "s1 staged on shared pool and starts pool");
+        auto p2 = s2.start(0, relay::Inbound::socks5, 4, false, {});
+        require(p2.has_value() && *p2 != 0 && *p2 != *p1, "s2 attached to already-running shared pool");
+        require(admission->publish(1), "publish gen1 on shared pool");
+        require(probe_socks5(*p1), "s1 serves live traffic on shared pool");
+        require(probe_socks5(*p2), "s2 serves live traffic on shared pool");
+
+        // Live hot-reload of s1 while s2 stays active on the exact same 4 worker threads.
+        relay::Server s1_gen2;
+        s1_gen2.set_shared_worker_pool(&pool);
+        auto p1_g2 = s1_gen2.stage_tcp(admission, 2, *p1, relay::Inbound::socks5, 4, false, {}, &s1);
+        require(p1_g2.has_value() && *p1_g2 == *p1, "s1 gen2 staged on shared pool");
+        require(admission->publish(2), "publish gen2 on shared pool");
+        s1.begin_drain();
+        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!s1.drained() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        require(s1.drained(), "s1 drained cleanly on shared pool");
+        s1.stop();
+        require(probe_socks5(*p1), "s1 gen2 serves live traffic after s1 stopped");
+        require(probe_socks5(*p2), "s2 unaffected while s1 reloaded and stopped");
+
+        // Also exercise single-acceptor handoff mode on the live shared pool.
+        relay::Server handoff;
+        handoff.set_shared_worker_pool(&pool);
+        handoff.enable_single_acceptor_handoff_for_test(true);
+        auto ph = handoff.start(0, relay::Inbound::socks5, 4, false, {});
+        require(ph.has_value() && *ph != 0, "pooled single-acceptor handoff listener started");
+        require(probe_socks5(*ph), "pooled single-acceptor handoff listener serves live traffic");
+        handoff.stop();
+
+        s1_gen2.stop();
+        s2.stop();
+        pool.stop();
+        require(!pool.running(), "pool stopped cleanly");
+    }
 }
 
 auto main() -> int {
@@ -274,6 +322,7 @@ auto main() -> int {
     test_handoff_rollback_rearm_and_admission(1, 30, "R2B1-H1 pending-cancel timeout rollback");
     test_handoff_rollback_rearm_and_admission(2, 30, "R2B1-H1 late-finish deferred worker rearm");
     test_handoff_rollback_rearm_and_admission(3, 0, "R2B1-H1 adopt-failure rollback + admission");
+    test_shared_worker_pool_multi_listener_and_reload();
     std::println("tcp_handoff_audit_unit: ALL PASSED");
     return 0;
 }
