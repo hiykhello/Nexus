@@ -477,7 +477,7 @@ def main() -> int:
                      lambda sp: f'inbound "edge" type="tuic" {{ listen host="127.0.0.1" port={sp}; congestion-control "bbr"; authentication {{ user "pgo" uuid-file={kdl_str(uid_file)} password-file={kdl_str(pw_file)}; }}; {tls_srv}; }}',
                      lambda sp: f'outbound "edge" type="tuic" {{ server host="127.0.0.1" port={sp}; congestion-control "bbr"; authentication {{ uuid-file {kdl_str(uid_file)}; password-file {kdl_str(pw_file)}; }}; {tls_cli}; }}'),
                 ):
-                    run_tunnel_pair(binary, profraw_dir, root, tag, label, kind, echo, st, mb, cps, up, mi, mo, srv_workers=1 if tag == "tuic" else 2)
+                    run_tunnel_pair(binary, profraw_dir, root, tag, label, kind, echo, st, mb, cps, up, mi, mo, srv_workers=1 if (tag == "tuic" or (tag == "hy2" and sys.platform != "linux")) else 2)
             else:
                 print("  [train] Phases 4-7 skipped (openssl not found in PATH)", flush=True)
         else:

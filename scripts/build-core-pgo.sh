@@ -222,11 +222,15 @@ build_darwin_stage() {
     if [ "$pgo_mode" = "generate" ] && { [ "$PROFILE" = "release" ] || [ "$PROFILE" = "size" ]; }; then
         stage_profile="pgo-gen"
     fi
-    local mcpp_flags=()
-    [ "$OFFLINE" -eq 1 ] && mcpp_flags+=(--offline)
-    local build_args=(build --profile "$stage_profile" --print-fingerprint --cache=off)
-    [ -n "$FEATURES" ] && build_args+=(--features "$FEATURES")
-    build_args+=(nexus)
+    local mcpp_cmd=(mcpp)
+    if [ "$OFFLINE" -eq 1 ]; then
+        mcpp_cmd+=(--offline)
+    fi
+    mcpp_cmd+=(build --profile "$stage_profile" --print-fingerprint --cache=off)
+    if [ -n "$FEATURES" ]; then
+        mcpp_cmd+=(--features "$FEATURES")
+    fi
+    mcpp_cmd+=(nexus)
     local pgo_env=(NEXUS_PGO_GENERATE= NEXUS_PGO_USE=)
     if [ "$pgo_mode" = "generate" ]; then
         pgo_env=(NEXUS_PGO_GENERATE="$pgo_path" NEXUS_PGO_USE=)
@@ -235,7 +239,7 @@ build_darwin_stage() {
     fi
     (
         cd "$pkg_dir"
-        env MCPP_HOME="$HOST_MCPP_HOME" "${pgo_env[@]}" mcpp "${mcpp_flags[@]}" "${build_args[@]}" 2>&1 | tee "$build_log"
+        env MCPP_HOME="$HOST_MCPP_HOME" "${pgo_env[@]}" "${mcpp_cmd[@]}" 2>&1 | tee "$build_log"
     )
     local lineage built_bin
     lineage="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' "$build_log")"
@@ -285,7 +289,9 @@ else
 
     PROFRAW_FILES=()
     for f in "$PROFRAW_DIR"/*.profraw; do
-        [ -s "$f" ] && PROFRAW_FILES+=("$f")
+        if [ -s "$f" ]; then
+            PROFRAW_FILES+=("$f")
+        fi
     done
     [ "${#PROFRAW_FILES[@]}" -gt 0 ] || { echo "error: zero .profraw files produced" >&2; exit 1; }
     "$PROFDATA_BIN" merge -output="$MERGED_PROF" "${PROFRAW_FILES[@]}"

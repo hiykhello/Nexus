@@ -155,17 +155,30 @@ namespace net {
     }
 
     auto UdpSocket::peek(std::span<std::uint8_t> buffer) -> std::expected<std::optional<UdpPacket>, std::error_code> {
+#ifdef __linux__
         return receive_impl(buffer, MSG_TRUNC | MSG_PEEK);
+#else
+        return receive_impl(buffer, MSG_PEEK);
+#endif
     }
 
     auto UdpSocket::receive(std::span<std::uint8_t> buffer) -> std::expected<std::optional<UdpPacket>, std::error_code> {
+#ifdef __linux__
         return receive_impl(buffer, MSG_TRUNC);
+#else
+        return receive_impl(buffer, 0);
+#endif
     }
 
     auto UdpSocket::consume() -> std::expected<std::optional<std::size_t>, std::error_code> {
         int const fd = to_fd(handle_);
         if (closed_ || fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+#ifdef __linux__
         auto n = ::recvfrom(fd, nullptr, 0, MSG_TRUNC, nullptr, nullptr);
+#else
+        std::array<std::uint8_t, 65536> discard;
+        auto n = ::recvfrom(fd, discard.data(), discard.size(), 0, nullptr, nullptr);
+#endif
         if (n < 0) {
             int const err = errno;
             if (is_retryable(err)) return std::optional<std::size_t>{};

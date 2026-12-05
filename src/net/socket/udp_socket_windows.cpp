@@ -25,7 +25,7 @@ namespace net {
 
         auto error(int code = last_socket_error_code()) -> std::error_code {
             switch (code) {
-            case WSAEWOULDBLOCK: return std::make_error_code(std::errc::operation_would_block);
+            case WSAEWOULDBLOCK: return std::make_error_code(std::errc::resource_unavailable_try_again);
             case WSAEMSGSIZE: return std::make_error_code(std::errc::message_size);
             case WSAEINTR: return std::make_error_code(std::errc::interrupted);
             default: return {code, std::system_category()};
@@ -81,6 +81,7 @@ namespace net {
             platform::close_unadopted_socket(handle_);
             handle_ = platform::kInvalidSocketHandle;
         }
+        bound_ = false;
     }
 
     auto UdpSocket::open(bool ipv6_only, std::string const& network_namespace) -> std::expected<void, std::error_code> {
@@ -128,6 +129,7 @@ namespace net {
         auto selected = address(local);
         if (::bind(static_cast<SOCKET>(handle_), reinterpret_cast<sockaddr*>(&selected), static_cast<int>(sizeof(selected))) != 0)
             return std::unexpected(error());
+        bound_ = true;
         return {};
     }
 
@@ -140,6 +142,16 @@ namespace net {
             return std::unexpected(std::make_error_code(std::errc::message_size));
         auto opened = open();
         if (!opened) return std::unexpected(opened.error());
+        // Winsock2 requires a dual-stack AF_INET6 UDP socket to be explicitly bound
+        // (e.g., to [::]:0) before sendto() with an IPv4-mapped IPv6 destination.
+        if (!bound_) {
+            sockaddr_in6 any{};
+            any.sin6_family = AF_INET6;
+            if (::bind(static_cast<SOCKET>(handle_), reinterpret_cast<sockaddr const*>(&any),
+                static_cast<int>(sizeof(any))) != 0)
+                return std::unexpected(error());
+            bound_ = true;
+        }
         auto destination = address(target);
         static constexpr char kEmpty = 0;
         int const n = ::sendto(static_cast<SOCKET>(handle_),
@@ -154,7 +166,7 @@ namespace net {
     auto UdpSocket::receive_impl(std::span<std::uint8_t> buffer, int flags)
         -> std::expected<std::optional<UdpPacket>, std::error_code> {
         if (closed_) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
-        if (handle_ == platform::kInvalidSocketHandle) return std::optional<UdpPacket>{};
+        if (handle_ == platform::kInvalidSocketHandle || !bound_) return std::optional<UdpPacket>{};
         sockaddr_in6 from{};
         int length = static_cast<int>(sizeof(from));
         char dummy = 0;
@@ -185,6 +197,7 @@ namespace net {
     auto UdpSocket::consume() -> std::expected<std::optional<std::size_t>, std::error_code> {
         if (closed_ || handle_ == platform::kInvalidSocketHandle)
             return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+        if (!bound_) return std::optional<std::size_t>{};
         std::array<char, 65536> discard;
         int const n = ::recvfrom(static_cast<SOCKET>(handle_), discard.data(),
             static_cast<int>(discard.size()), 0, nullptr, nullptr);

@@ -18,6 +18,7 @@ export namespace net {
     class UdpSocket {
         std::uintptr_t handle_=platform::kInvalidSocketHandle;
         bool closed_=false;
+        [[maybe_unused]] bool bound_=false;
         auto receive_impl(std::span<std::uint8_t> buffer,int flags)
             -> std::expected<std::optional<UdpPacket>,std::error_code>;
     public:
