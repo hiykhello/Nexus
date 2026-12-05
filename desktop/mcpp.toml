@@ -109,6 +109,7 @@ ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now"]
 
 [target.'cfg(os = "windows")'.build]
 defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]
+cxxflags = ["-fno-modules-reduced-bmi"]
 
 [test]
 discover = [

@@ -19,6 +19,9 @@ nexus = { path = "../../3rdparty/mcpp-index" }
 nexus = { path = "../..", default-features = false, features = ["profile-sidecar"] }
 
 [build]
+# Disable Clang's reduced BMI on MSVC ABI so diamond module imports do not lose
+# implicitly-synthesized field destructors (MicrosoftCXXABI::EmitDestructorCall crash).
+dialect_cxxflags = ["-fno-modules-reduced-bmi"]
 sources = []
 
 [profile.release]
