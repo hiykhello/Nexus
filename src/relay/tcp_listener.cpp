@@ -308,7 +308,7 @@ namespace relay {
             endpoint=listener->local_endpoint();
         }
         if (admission) {
-            // Keep fd staged until generation is published so io_uring multishot accept does not steal connections.
+            // Keep fd staged until generation is published so reload cutover and rollback stay atomic.
             RetainedListener socket;
             if (is_valid_native_socket(shared_fd)) {
                 auto dup=duplicate_native_socket(shared_fd);

@@ -54,8 +54,8 @@ namespace relay {
     auto serve_transparent_tcp(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         io::endpoint listener, bool tproxy, bool redirect_dns) -> capy::task<> {
         auto fail = [&] { session.close(); session.done = true; };
-        // The epoll acceptor may retain its listening endpoint in the child
-        // socket metadata. TPROXY preserves the destination on the accepted fd.
+        // Corosio 0.3.14+ reports the accepted socket's kernel local endpoint
+        // (including TPROXY destinations); normalize IPv4-mapped IPv6 addresses.
         auto bound = accepted_local(session.client);
         if (!bound.port()) { fail(); co_return; }
         auto original = tproxy ? std::optional(bound) : redirected_target(session.client, bound, redirect_dns);

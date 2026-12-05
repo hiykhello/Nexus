@@ -24,15 +24,12 @@ namespace relay {
             return static_cast<int>(handle);
         }
 
-        auto accepted_endpoint(io::tcp_socket const& socket, bool peer_name) noexcept -> io::endpoint {
+        auto accepted_peer_endpoint(io::tcp_socket const& socket) noexcept -> io::endpoint {
             auto const raw = socket.native_handle();
             if (raw < 0) return {};
             sockaddr_storage storage{};
             socklen_t size = sizeof(storage);
-            int const rc = peer_name
-                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
-                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
-            if (rc != 0) return {};
+            if (::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size) != 0) return {};
             if (storage.ss_family == AF_INET && size >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
                 sockaddr_in peer{};
                 std::memcpy(&peer, &storage, sizeof(peer));
@@ -45,13 +42,8 @@ namespace relay {
                 std::memcpy(&peer, &storage, sizeof(peer));
                 io::ipv6_address::bytes_type bytes;
                 std::memcpy(bytes.data(), &peer.sin6_addr, bytes.size());
-                if (std::ranges::all_of(std::span(bytes).first<10>(), [](auto byte) { return byte == 0; }) &&
-                    bytes[10] == 255 && bytes[11] == 255) {
-                    io::ipv4_address::bytes_type ipv4;
-                    std::ranges::copy(std::span(bytes).last<4>(), ipv4.begin());
-                    return {io::ipv4_address(ipv4), platform::net_to_host16(peer.sin6_port)};
-                }
-                return {io::ipv6_address(bytes, peer.sin6_scope_id), platform::net_to_host16(peer.sin6_port)};
+                return normalize_v4_mapped_endpoint(
+                    {io::ipv6_address(bytes, peer.sin6_scope_id), platform::net_to_host16(peer.sin6_port)});
             }
             return {};
         }
@@ -97,14 +89,10 @@ namespace relay {
         }
     }
 
-    auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        return accepted_endpoint(socket, false);
-    }
-
     auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        // Linux multishot accept can overwrite its shared sockaddr before
-        // the corresponding CQE is dispatched. Read the accepted fd instead.
-        return accepted_endpoint(socket, true);
+        // Linux io_uring multishot accept shares one peer_storage across CQEs;
+        // read the accepted fd via getpeername instead of trusting cached peer.
+        return accepted_peer_endpoint(socket);
     }
 
     namespace tcp_listener_detail {

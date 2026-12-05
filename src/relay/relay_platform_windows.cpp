@@ -5,9 +5,7 @@ module;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <cstring>
 #include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #if defined(_MSC_VER)
 #pragma comment(lib, "ws2_32.lib")
@@ -16,53 +14,14 @@ module;
 module relay;
 import std;
 import corosio;
-import platform.ip_address;
 import platform.socket_options;
 import :tcp_listener_helpers;
 import :platform;
 
 namespace relay {
-    namespace {
-        auto accepted_endpoint(io::tcp_socket const& socket, bool peer_name) noexcept -> io::endpoint {
-            auto const raw = static_cast<SOCKET>(socket.native_handle());
-            if (raw == INVALID_SOCKET) return {};
-            sockaddr_storage storage{};
-            int size = static_cast<int>(sizeof(storage));
-            int const rc = peer_name
-                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
-                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
-            if (rc != 0) return {};
-            if (storage.ss_family == AF_INET && size >= static_cast<int>(sizeof(sockaddr_in))) {
-                sockaddr_in peer{};
-                std::memcpy(&peer, &storage, sizeof(peer));
-                io::ipv4_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin_addr, bytes.size());
-                return {io::ipv4_address(bytes), platform::net_to_host16(peer.sin_port)};
-            }
-            if (storage.ss_family == AF_INET6 && size >= static_cast<int>(sizeof(sockaddr_in6))) {
-                sockaddr_in6 peer{};
-                std::memcpy(&peer, &storage, sizeof(peer));
-                io::ipv6_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin6_addr, bytes.size());
-                if (std::ranges::all_of(std::span(bytes).first<10>(), [](auto byte) { return byte == 0; }) &&
-                    bytes[10] == 255 && bytes[11] == 255) {
-                    io::ipv4_address::bytes_type ipv4;
-                    std::ranges::copy(std::span(bytes).last<4>(), ipv4.begin());
-                    return {io::ipv4_address(ipv4), platform::net_to_host16(peer.sin6_port)};
-                }
-                return {io::ipv6_address(bytes, static_cast<std::uint32_t>(peer.sin6_scope_id)),
-                        platform::net_to_host16(peer.sin6_port)};
-            }
-            return {};
-        }
-    }
-
-    auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        return accepted_endpoint(socket, false);
-    }
-
     auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        return accepted_endpoint(socket, true);
+        if (!socket.is_open()) return {};
+        return normalize_v4_mapped_endpoint(socket.remote_endpoint());
     }
 
     namespace tcp_listener_detail {

@@ -344,7 +344,21 @@ namespace relay {
         std::span<TunnelChainStep const> steps, io::endpoint destination, TunnelChainMode mode, Clock::time_point deadline)
         -> capy::task<TunnelConnectResult>;
 
-    [[nodiscard]] auto accepted_local(io::tcp_socket const&) noexcept -> io::endpoint;
+    [[nodiscard]] inline auto normalize_v4_mapped_endpoint(io::endpoint const& endpoint) noexcept -> io::endpoint {
+        if (!endpoint.address().is_v6()) return endpoint;
+        auto const bytes = endpoint.address().to_v6().to_bytes();
+        if (std::ranges::all_of(std::span(bytes).first<10>(), [](auto byte) { return byte == 0; }) &&
+            bytes[10] == 255 && bytes[11] == 255) {
+            io::ipv4_address::bytes_type ipv4{};
+            std::ranges::copy(std::span(bytes).last<4>(), ipv4.begin());
+            return {io::ipv4_address(ipv4), endpoint.port()};
+        }
+        return endpoint;
+    }
+    [[nodiscard]] inline auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
+        if (!socket.is_open()) return {};
+        return normalize_v4_mapped_endpoint(socket.local_endpoint());
+    }
     [[nodiscard]] auto accepted_peer(io::tcp_socket const&) noexcept -> io::endpoint;
     inline auto traffic_endpoint(io::endpoint const& endpoint) noexcept -> net::UdpEndpoint {
         auto address = endpoint.address();
