@@ -1,5 +1,6 @@
 export module vless.server_profile;
 import std;
+import platform.os_fs;
 import vless;
 import rulefile;
 import tls.server_handshake_io;
@@ -34,7 +35,7 @@ export namespace vless {
         // and key are DER or PEM; the PEM certificate file may include a leaf-first chain.
         [[nodiscard]] static auto load(std::string_view certificate_path,std::string_view key_path,
             std::span<std::string const> user_paths) -> std::expected<ServerProfile,std::string> {
-            if (certificate_path.empty() || certificate_path.front()!='/' || certificate_path.find('\0')!=certificate_path.npos)
+            if (!platform::is_absolute_path(certificate_path))
                 return std::unexpected("certificate path must be absolute");
             if (user_paths.empty() || user_paths.size()>max_users) return std::unexpected("invalid VLESS users");
             auto certificate=rulefile::read_regular_file(certificate_path);
@@ -46,7 +47,10 @@ export namespace vless {
                 auto content=rulefile::read_private_file(path);
                 if (!content) return std::unexpected("UUID file: " + content.error());
                 auto bytes=content->bytes();
-                if (!bytes.empty() && bytes.back()=='\n') bytes=bytes.first(bytes.size()-1);
+                if (!bytes.empty() && bytes.back()=='\n') {
+                    bytes=bytes.first(bytes.size()-1);
+                    if (!bytes.empty() && bytes.back()=='\r') bytes=bytes.first(bytes.size()-1);
+                }
                 auto user=parse_user_id(std::string_view(bytes.data(),bytes.size()));
                 if (!user) return std::unexpected("UUID file must contain a canonical UUID");
                 users.push_back(*user);
@@ -75,7 +79,11 @@ export namespace vless {
             std::vector<UserId> users; users.reserve(paths.size());
             for (auto const& path:paths) {
                 auto content=rulefile::read_private_file(path); if (!content) return std::unexpected("UUID file: "+content.error());
-                auto bytes=content->bytes(); if (!bytes.empty() && bytes.back()=='\n') bytes=bytes.first(bytes.size()-1);
+                auto bytes=content->bytes();
+                if (!bytes.empty() && bytes.back()=='\n') {
+                    bytes=bytes.first(bytes.size()-1);
+                    if (!bytes.empty() && bytes.back()=='\r') bytes=bytes.first(bytes.size()-1);
+                }
                 auto user=parse_user_id(std::string_view(bytes.data(),bytes.size()));
                 if (!user) return std::unexpected("UUID file must contain a canonical UUID");
                 users.push_back(*user);

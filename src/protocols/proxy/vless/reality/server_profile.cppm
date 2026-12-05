@@ -43,7 +43,11 @@ export namespace reality {
                 return std::unexpected("invalid Reality server name");
             auto secret=rulefile::read_private_file(secret_path);
             if (!secret) return std::unexpected("Reality private key: "+secret.error());
-            auto text=secret->bytes(); if (!text.empty() && text.back()=='\n') text=text.first(text.size()-1);
+            auto text=secret->bytes();
+            if (!text.empty() && text.back()=='\n') {
+                text=text.first(text.size()-1);
+                if (!text.empty() && text.back()=='\r') text=text.first(text.size()-1);
+            }
             if (text.size()!=64) return std::unexpected("Reality private key must be 64 hexadecimal digits");
             std::array<std::uint8_t,32> raw{};
             struct Wipe { std::array<std::uint8_t,32>& data; ~Wipe() { crypto::cleanse(data); } } wipe{raw};

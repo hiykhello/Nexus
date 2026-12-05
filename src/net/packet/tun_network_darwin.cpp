@@ -10,7 +10,6 @@ module;
 #include <net/route.h>
 #include <netinet/in.h>
 #include <netinet6/in6_var.h>
-#include <netinet6/nd6.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -331,7 +330,7 @@ namespace packet {
                     std::memcpy(&sin.sin_addr, addr.address.data(), 4);
                     mask_from_prefix(addr.prefix, mask);
                     std::memcpy(&a4.ifra_addr, &sin, sizeof(sin));
-                    std::memcpy(&a4.ifra_dstaddr, &sin, sizeof(sin));
+                    std::memcpy(&a4.ifra_broadaddr, &sin, sizeof(sin));
                     std::memcpy(&a4.ifra_mask, &mask, sizeof(mask));
                     if (::ioctl(s4, SIOCAIFADDR, &a4) < 0) {
                         if (errno != EEXIST || !has_matching_ifaddr(impl_->ifname, addr))
@@ -350,8 +349,9 @@ namespace packet {
                     a6.ifra_addr.sin6_len = sizeof(sockaddr_in6); a6.ifra_addr.sin6_family = AF_INET6;
                     std::memcpy(&a6.ifra_addr.sin6_addr, addr.address.data(), 16);
                     mask_from_prefix6(addr.prefix, a6.ifra_prefixmask);
-                    a6.ifra_lifetime.ia6t_vltime = ND6_INFINITE_LIFETIME;
-                    a6.ifra_lifetime.ia6t_pltime = ND6_INFINITE_LIFETIME;
+                    constexpr std::uint32_t kNd6InfiniteLifetime = 0xffffffffU;
+                    a6.ifra_lifetime.ia6t_vltime = kNd6InfiniteLifetime;
+                    a6.ifra_lifetime.ia6t_pltime = kNd6InfiniteLifetime;
                     if (::ioctl(s6, SIOCAIFADDR_IN6, &a6) < 0) {
                         if (errno != EEXIST || !has_matching_ifaddr(impl_->ifname, addr))
                             return {errno ? errno : EEXIST, std::generic_category()};

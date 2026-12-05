@@ -35,7 +35,10 @@ export namespace trojan {
             auto secret=rulefile::read_private_file(path);
             if (!secret) return std::unexpected("Trojan password file: "+secret.error());
             auto bytes=secret->bytes();
-            if (!bytes.empty() && bytes.back()=='\n') bytes=bytes.first(bytes.size()-1);
+            if (!bytes.empty() && bytes.back()=='\n') {
+                bytes=bytes.first(bytes.size()-1);
+                if (!bytes.empty() && bytes.back()=='\r') bytes=bytes.first(bytes.size()-1);
+            }
             return from_password({reinterpret_cast<std::uint8_t const*>(bytes.data()),bytes.size()});
         }
     };

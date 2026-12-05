@@ -1,6 +1,7 @@
 module config;
 import std;
 import glaze;
+import config.kdl_common;
 import platform.ip_address;
 
 namespace config {
@@ -39,7 +40,7 @@ namespace config {
             return flag ? std::optional(*flag) : std::nullopt;
         }
         auto name(std::string_view value) -> bool { return !value.empty() && value.size()<=255 && value.find('\0')==value.npos; }
-        auto path(std::string_view value) -> bool { return !value.empty() && value.front()=='/' && value.find('\0')==value.npos; }
+        auto path(std::string_view value) -> bool { return config::kdl::absolute_path(value); }
         auto endpoint(std::string_view value) -> bool {
             return !value.empty() && value.size()<=253 && std::ranges::all_of(value,[](unsigned char c) { return c>=33 && c<=126; });
         }

@@ -454,7 +454,7 @@ namespace config {
                     auto valid_user = username && !username->empty() && username->size() <= 255 &&
                         std::all_of(username->begin(), username->end(), [](unsigned char c) { return c >= 32 && c <= 126; }) &&
                         (*type == "socks5" || !username->contains(':'));
-                    if (!valid_user || !path || path->empty() || path->front() != '/' || path->find('\0') != path->npos)
+                    if (!valid_user || !path || !absolute_path(*path))
                         return error("password authentication requires username and absolute password-file");
                     result.password_auth = PasswordAuth{*username, *path};
                 } else return error("unsupported authentication for inbound");
