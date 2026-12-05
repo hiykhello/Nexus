@@ -1,5 +1,6 @@
 module;
 #include <cstring>
+#include <boost/corosio/wait_type.hpp>
 export module tls.corosio_application_io;
 import std;
 export import tls.application_io;
@@ -68,6 +69,7 @@ export namespace tls::detail {
         [[nodiscard]] auto get() const noexcept -> std::uint8_t* { return ptr_.get(); }
         [[nodiscard]] explicit operator bool() const noexcept { return ptr_ != nullptr; }
     };
+    using TlsIoBuffer = TlsPooledBuffer<133120, 4>;
 
     enum class NonblockWriteStatus { done, would_block, error };
     template<class Socket>
@@ -94,9 +96,12 @@ export namespace tls::detail {
         static constexpr std::size_t kMaxUnreadSuffix = 4096;
         static constexpr std::size_t kReadBufferSize = 133120;
         std::array<std::uint8_t,kMaxUnreadSuffix> buffered_;
-        TlsPooledBuffer<kReadBufferSize, 16> large_buf_;
+        TlsIoBuffer large_buf_;
         std::size_t offset_=0, size_=0, total_read_=0;
         bool valid_=true, large_failed_=false;
+        auto release_if_empty() noexcept -> void {
+            if (offset_ == size_) { offset_ = size_ = 0; large_buf_.reset(); }
+        }
         [[nodiscard]] auto active_data() const noexcept -> std::uint8_t const* {
             return large_buf_ ? large_buf_.get() : buffered_.data();
         }
@@ -157,28 +162,57 @@ export namespace tls::detail {
                     ensure_large_buffer();
                     auto* buf=active_data();
                     auto const cap=active_capacity();
+#ifndef _WIN32
+                    if constexpr (requires(Socket& s) { s.native_handle(); }) {
+                        if (!deadline && large_buf_) {
+                            auto const handle = platform::to_socket_handle(socket.native_handle());
+                            if (handle != platform::kInvalidSocketHandle) {
+                                auto const r = platform::try_recv_nonblock(handle,
+                                    std::as_writable_bytes(std::span<std::uint8_t>{buf, cap}));
+                                if (r.status == platform::FastIoStatus::ok) { size_ = r.bytes; total_read_ += r.bytes; goto feed_read; }
+                                if (r.status == platform::FastIoStatus::eof) {
+                                    large_buf_.reset();
+                                    if (!app.finish_input()) co_return std::unexpected(AsyncApplicationError::truncated);
+                                    co_return AsyncReadResult{AsyncReadKind::eof,{}};
+                                }
+                                if (r.status == platform::FastIoStatus::error) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                                if constexpr (requires(Socket& s) { s.wait(corosio::wait_type::read); }) {
+                                    if (r.status == platform::FastIoStatus::would_block) {
+                                        large_buf_.reset();
+                                        auto [werr] = co_await socket.wait(corosio::wait_type::read);
+                                        if (werr) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+#endif
                     auto operation=socket.read_some(capy::mutable_buffer(buf,cap));
                     auto [error,n]=deadline ? co_await corosio::timeout(std::move(operation),*deadline) : co_await std::move(operation);
-                    if (n>cap) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                    if (n>cap) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
                     if (capy::is_timeout(error) || (!error && expired(deadline))) {
-                        if(policy==ReadTimeoutPolicy::cancel_connection)app.cancel();
+                        if(policy==ReadTimeoutPolicy::cancel_connection) { large_buf_.reset(); app.cancel(); }
                         else if(!error)size_=n; // A completed read at the deadline remains owned here.
                         co_return std::unexpected(AsyncApplicationError::timeout);
                     }
                     if (capy::is_eof(error) || (!error && !n)) {
+                        large_buf_.reset();
                         if (!app.finish_input()) co_return std::unexpected(AsyncApplicationError::truncated);
                         co_return AsyncReadResult{AsyncReadKind::eof,{}};
                     }
-                    if (error) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                    if (error) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
                     size_=n;
                     total_read_+=n;
                 }
+            feed_read:
                 auto result=app.feed(std::span{active_data(),size_}.subspan(offset_,size_-offset_));
                 if (!result) {
                     if (result.error()==ApplicationIoError::record_overflow) co_return std::unexpected(AsyncApplicationError::record_overflow);
-                    app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
+                    large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
                 }
                 offset_+=result->consumed;
+                release_if_empty();
                 if (result->event) co_return AsyncReadResult{AsyncReadKind::event,std::move(result->event)};
                 if (!result->consumed) co_return AsyncReadResult{AsyncReadKind::backpressure,{}};
             }
@@ -206,8 +240,9 @@ export namespace tls::detail {
                     auto* buf = active_data();
                     auto const cap = active_capacity();
                     auto const free_cap = cap - size_;
+#ifndef _WIN32
                     if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                        if (!deadline && large_buf_) {
+                        if (!deadline && large_buf_ && free_cap > 0) {
                             auto const handle = platform::to_socket_handle(socket.native_handle());
                             if (handle != platform::kInvalidSocketHandle) {
                                 auto const r = platform::try_recv_nonblock(handle,
@@ -218,35 +253,48 @@ export namespace tls::detail {
                                     continue;
                                 }
                                 if (r.status == platform::FastIoStatus::eof) {
-                                    if (size_ > offset_ || !app.finish_input()) {
-                                        app.cancel();
+                                    bool const had_unread = size_ > offset_;
+                                    if (!had_unread) large_buf_.reset();
+                                    if (had_unread || !app.finish_input()) {
+                                        large_buf_.reset(); app.cancel();
                                         co_return std::unexpected(AsyncApplicationError::truncated);
                                     }
                                     co_return AsyncReadIntoResult{AsyncReadKind::eof, 0, {}, {}};
                                 }
                                 if (r.status == platform::FastIoStatus::error) {
-                                    app.cancel();
+                                    large_buf_.reset(); app.cancel();
                                     co_return std::unexpected(AsyncApplicationError::transport);
+                                }
+                                if constexpr (requires(Socket& s) { s.wait(corosio::wait_type::read); }) {
+                                    if (r.status == platform::FastIoStatus::would_block && size_ == 0) {
+                                        large_buf_.reset();
+                                        auto [werr] = co_await socket.wait(corosio::wait_type::read);
+                                        if (werr) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                                        continue;
+                                    }
                                 }
                             }
                         }
                     }
+#endif
                     auto operation = socket.read_some(capy::mutable_buffer(buf + size_, free_cap));
                     auto [error, n] = deadline ? co_await corosio::timeout(std::move(operation), *deadline) : co_await std::move(operation);
-                    if (n > free_cap) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                    if (n > free_cap) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
                     if (capy::is_timeout(error) || (!error && expired(deadline))) {
-                        if (policy == ReadTimeoutPolicy::cancel_connection) app.cancel();
+                        if (policy == ReadTimeoutPolicy::cancel_connection) { large_buf_.reset(); app.cancel(); }
                         else if (!error) size_ += n;
                         co_return std::unexpected(AsyncApplicationError::timeout);
                     }
                     if (capy::is_eof(error) || (!error && !n)) {
-                        if (size_ > offset_ || !app.finish_input()) {
-                            app.cancel();
+                        bool const had_unread = size_ > offset_;
+                        if (!had_unread) large_buf_.reset();
+                        if (had_unread || !app.finish_input()) {
+                            large_buf_.reset(); app.cancel();
                             co_return std::unexpected(AsyncApplicationError::truncated);
                         }
                         co_return AsyncReadIntoResult{AsyncReadKind::eof, 0, {}, {}};
                     }
-                    if (error) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
+                    if (error) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
                     size_ += n;
                     total_read_ += n;
                     continue;
@@ -254,10 +302,10 @@ export namespace tls::detail {
                 auto first = app.feed_into(avail, output);
                 if (!first) {
                     if (first.error() == ApplicationIoError::record_overflow) co_return std::unexpected(AsyncApplicationError::record_overflow);
-                    app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
+                    large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
                 }
                 offset_ += first->consumed;
-                if (first->event) co_return AsyncReadIntoResult{AsyncReadKind::event, 0, std::move(first->event), {}};
+                if (first->event) { release_if_empty(); co_return AsyncReadIntoResult{AsyncReadKind::event, 0, std::move(first->event), {}}; }
                 if (first->data_size > 0) {
                     std::size_t total = first->data_size;
                     std::optional<ApplicationEvent> deferred;
@@ -267,15 +315,17 @@ export namespace tls::detail {
                         auto next = app.feed_into(rem, output.subspan(total));
                         if (!next) {
                             if (next.error() == ApplicationIoError::record_overflow) co_return std::unexpected(AsyncApplicationError::record_overflow);
-                            app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
+                            large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::protocol);
                         }
                         if (!next->consumed) break;
                         offset_ += next->consumed;
                         if (next->event) { deferred = std::move(*next->event); break; }
                         total += next->data_size;
                     }
+                    release_if_empty();
                     co_return AsyncReadIntoResult{AsyncReadKind::event, total, {}, std::move(deferred)};
                 }
+                release_if_empty();
                 if (!first->consumed) co_return AsyncReadIntoResult{AsyncReadKind::backpressure, 0, {}, {}};
             }
         }

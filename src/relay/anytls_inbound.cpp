@@ -217,7 +217,7 @@ namespace relay {
         }
 
         auto serve_stream(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
-            Protocol& protocol, std::uint32_t id) -> capy::task<> {
+            Protocol& protocol, std::uint32_t id, std::stop_token parent_stop) -> capy::task<> {
             auto lease = parent.quota ? parent.quota->try_acquire() : std::nullopt;
             if (parent.quota && !lease) {
                 (void)co_await protocol.acknowledge(id, false, Clock::now() + std::chrono::seconds(5));
@@ -233,7 +233,7 @@ namespace relay {
             Incoming incoming(protocol, parent, id);
             ChildGuard guard{child, protocol, id};
             std::stop_callback cancel_channel(child.stop.get_token(), [&]() noexcept { incoming.cancel(); });
-            std::stop_callback stop(parent.stop.get_token(), [&]() noexcept { child.close(); });
+            std::stop_callback stop(parent_stop, [&]() noexcept { child.close(); });
             if (child.closed) co_return;
             auto address = co_await destination(incoming, child.handshake_deadline);
             if (!address || child.closed) co_return;
@@ -258,18 +258,50 @@ namespace relay {
                 stream_relay::direction(child, stream_relay::download(child, incoming)));
         }
 
-        auto worker(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
-            Protocol& protocol) -> capy::task<capy::results<>> {
-            while (!parent.closed) {
+        struct StreamPool {
+            std::size_t active = 0;
+            capy::async_event changed;
+            std::stop_source stop_children;
+        };
+
+        auto accept_streams(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
+            Protocol& protocol, StreamPool& pool, unsigned max_streams) -> capy::task<capy::results<>> {
+            while (!parent.closed && !pool.stop_children.stop_requested()) {
+                while (pool.active >= max_streams && !parent.closed && !pool.stop_children.stop_requested()) {
+                    pool.changed.clear();
+                    if (pool.active < max_streams || parent.closed || pool.stop_children.stop_requested()) break;
+                    auto [err] = co_await pool.changed.wait();
+                    if (err) co_return capy::results<>{};
+                }
+                if (parent.closed || pool.stop_children.stop_requested()) break;
                 auto accepted = co_await protocol.accept();
                 if (!accepted) break;
-                co_await serve_stream(parent, context, policy, protocol, *accepted);
+                auto const sid = *accepted;
+                ++pool.active;
+                try {
+                    capy::run_async(context.get_executor(),
+                        [&pool]() noexcept { if (pool.active > 0) --pool.active; pool.changed.set(); },
+                        [&pool, &protocol, sid](std::exception_ptr) noexcept {
+                            protocol.cancel_stream(sid);
+                            protocol.release(sid);
+                            if (pool.active > 0) --pool.active;
+                            pool.changed.set();
+                        })(serve_stream(parent, context, policy, protocol, sid, pool.stop_children.get_token()));
+                } catch (...) {
+                    if (pool.active > 0) --pool.active;
+                    pool.changed.set();
+                    protocol.cancel_stream(sid);
+                    protocol.release(sid);
+                }
             }
             co_return capy::results<>{};
         }
 
-        auto run_protocol(Session& parent, Protocol& protocol, bool close_parent) -> capy::task<capy::results<>> {
-            struct Guard { Session& p; bool active; ~Guard() { if (active) { p.done = true; p.close(); } } } g{parent, close_parent};
+        auto run_protocol(Session& parent, Protocol& protocol, StreamPool& pool, bool close_parent) -> capy::task<capy::results<>> {
+            struct Guard {
+                Session& p; StreamPool& pool; bool active;
+                ~Guard() { pool.stop_children.request_stop(); if (active) { p.done = true; p.close(); } }
+            } g{parent, pool, close_parent};
             co_return co_await protocol.run();
         }
 
@@ -283,10 +315,25 @@ namespace relay {
             if (!accepted || parent.closed || *accepted >= profile.users.size()) co_return;
             if (!profile.names.empty() && !parent.admit_principal(profile.names[*accepted])) co_return;
             parent.relaying = true; parent.touched = Clock::now();
-            std::vector<capy::task<capy::results<>>> tasks;
-            tasks.reserve(workers_n + 1); tasks.push_back(run_protocol(parent, protocol, close_parent));
-            for (unsigned i = 0; i < workers_n; ++i) tasks.push_back(worker(parent, context, policy, protocol));
-            (void)co_await capy::when_all(std::move(tasks));
+            StreamPool pool;
+            std::stop_callback forward_stop(parent.stop.get_token(), [&]() noexcept { pool.stop_children.request_stop(); });
+            std::exception_ptr err_ptr;
+            try {
+                (void)co_await capy::when_all(
+                    run_protocol(parent, protocol, pool, close_parent),
+                    accept_streams(parent, context, policy, protocol, pool, workers_n));
+            } catch (...) {
+                err_ptr = std::current_exception();
+            }
+            protocol.cancel();
+            pool.stop_children.request_stop();
+            while (pool.active > 0) {
+                pool.changed.clear();
+                if (pool.active == 0) break;
+                auto [err] = co_await pool.changed.wait();
+                if (err) break;
+            }
+            if (err_ptr) std::rethrow_exception(err_ptr);
         }
 
         auto serve(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy, Profile const& profile)
@@ -326,6 +373,11 @@ namespace relay {
             if (!established || parent.closed) co_return;
             Application application(parent.client, std::move(established->records), std::move(established->unread));
             if (!established->release_unread_reservation()) co_return;
+            // Release TLS handshake transcript/credential buffers before entering long-lived pooled session loop.
+            established = std::unexpected(tls::detail::ServerAsyncError::transport);
+            handshake = std::unexpected(std::string{});
+            dyn_cred.reset();
+            budget.reset();
             if (profile.grpc) {
                 using Lower = tls::detail::ByteStream<corosio::tcp_socket>;
                 using Channel = grpc::MultiplexChannel<Lower, 16, grpc::detail::ByteStreamReadPolicy>;

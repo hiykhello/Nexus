@@ -248,8 +248,13 @@ export namespace platform::network {
     // view until a complete, consistent readback succeeds.
     class Monitor {
         struct Impl;
+        static auto next_monitor_id() noexcept -> std::uint64_t {
+            static std::atomic<std::uint64_t> counter{1};
+            return counter.fetch_add(1, std::memory_order_relaxed);
+        }
         std::unique_ptr<Impl> impl_;
         utility::atomic_shared_ptr<Snapshot const> live_;
+        std::uint64_t id_ = next_monitor_id();
         std::uint64_t generation_ = 0;
         std::size_t neighbor_limit_ = default_neighbor_limit;
         bool include_neighbors_ = false;
@@ -261,6 +266,10 @@ export namespace platform::network {
         Monitor(Monitor const&) = delete;
         auto operator=(Monitor const&) -> Monitor& = delete;
 
+        [[nodiscard]] auto id() const noexcept -> std::uint64_t { return id_; }
+        [[nodiscard]] auto version() const noexcept -> std::uint64_t {
+            return live_.version(std::memory_order_acquire);
+        }
         [[nodiscard]] auto started() const noexcept -> bool;
         auto enable_neighbors() noexcept -> void;
         auto set_neighbor_limit(std::size_t limit) noexcept -> void {

@@ -13,6 +13,7 @@ import tls.ech_server;
 import tls.server_credential;
 import quic.cid_registry;
 import platform.socket_fast_io;
+import platform.socket_options;
 import platform.udp_batch;
 import platform.worker_affinity;
 import socks5;
@@ -278,6 +279,8 @@ namespace relay {
 
         auto maintain_worker(Worker& w) -> capy::task<> {
             auto next_housekeeping = Clock::now();
+            bool reclaim_pending = false;
+            auto last_tasks = next_housekeeping;
             while (!stop_flag.load(std::memory_order_acquire) && !failed_flag.load(std::memory_order_acquire) &&
                    (!w.listener_launched || !w.listener_done)) {
                 w.wake->ev.clear();
@@ -286,13 +289,19 @@ namespace relay {
                 if (w.probe_pending.exchange(false, std::memory_order_acq_rel)) w.routing.start_pending_probe();
                 launch_pending(w);
                 auto const now = Clock::now();
-                bool const active = w.listener.sessions() > 0 || w.hooks.total_active_tasks > 0 || !w.hooks.udp_sockets.empty();
+                bool const has_tasks = w.hooks.total_active_tasks > 0 || !w.hooks.udp_sockets.empty();
+                bool const active = w.listener.sessions() > 0 || has_tasks;
+                if (has_tasks) { reclaim_pending = true; last_tasks = now; }
                 if (active && next_housekeeping > now + std::chrono::milliseconds(50))
                     next_housekeeping = now + std::chrono::milliseconds(50);
                 if (now >= next_housekeeping) {
                     w.routing.start_pending_probe(); w.routing.maintain_dns_transports();
                     w.routing.process_traffic_closes(); w.hooks.expire_udp(now);
-                    next_housekeeping = now + (active ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
+                    if (!has_tasks && reclaim_pending && now - last_tasks >= std::chrono::milliseconds(500)) {
+                        reclaim_pending = false;
+                        platform::reclaim_allocator_memory(true);
+                    }
+                    next_housekeeping = now + ((active || reclaim_pending) ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
                 }
                 w.listener.maintain();
                 if (w.listener.failed()) { failed_flag.store(true, std::memory_order_release); break; }

@@ -290,7 +290,7 @@ namespace relay {
         if (net_curr) apply_memory_reclaim(2, net_prev.get(), net_curr.get());
         start_pending_probe();
         auto cap = std::chrono::milliseconds::max();
-        if (splice_pipe_pool.has_idle() || direct_buffers.has_idle() || (idle_reclaim_pending && sessions.empty()))
+        if (splice_pipe_pool.has_idle() || direct_buffers.has_idle() || idle_reclaim_pending)
             cap = std::min(cap, std::chrono::milliseconds(100));
 #ifdef NEXUS_TPROXY_UDP
         if (transparent_udp) {
@@ -314,7 +314,9 @@ namespace relay {
             direct_buffers.reap(now);
             splice_pipe_pool.reap(now);
         }
-        visit_sessions(sessions, [now](Session& session) {
+        bool any_recent = false;
+        visit_sessions(sessions, [now, &any_recent](Session& session) {
+            if (now - session.touched < 250ms) any_recent = true;
             auto const half_close_idle = session.half_closed &&
                 now - std::max(session.touched, session.half_close_started) >= session.half_close_timeout;
             auto const expired = session.http_draining ? now - session.http_drain_started >= 5s :
@@ -323,7 +325,7 @@ namespace relay {
             if (!session.done && !session.closed && ((!session.transport_owner && (expired || now >= session.lifetime_deadline)) ||
                 session.traffic.close_requested())) session.close();
         });
-        if (!sessions.empty()) last_session_activity = now;
+        if (any_recent) { last_session_activity = now; idle_reclaim_pending = true; }
         else if (idle_reclaim_pending && !direct_buffers.has_idle() && !splice_pipe_pool.has_idle() && now - last_session_activity >= 250ms) {
             idle_reclaim_pending = false; platform::reclaim_allocator_memory(true);
         }

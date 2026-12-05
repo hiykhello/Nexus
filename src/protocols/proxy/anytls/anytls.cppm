@@ -67,10 +67,12 @@ export namespace anytls {
         }
         auto consume() noexcept -> bool {
             if (status_!=Status::accepted) return false;
-            size_=0; parsed_.reset(); payload_.clear(); status_=Status::incomplete; return true;
+            size_=0; parsed_.reset(); payload_.clear();
+            if (payload_.capacity()>4096) std::vector<std::uint8_t>{}.swap(payload_);
+            status_=Status::incomplete; return true;
         }
         auto at_boundary() const noexcept -> bool { return status_==Status::incomplete && !size_; }
-        auto close() noexcept -> void { status_=Status::closed; payload_.clear(); }
+        auto close() noexcept -> void { status_=Status::closed; std::vector<std::uint8_t>{}.swap(payload_); }
     };
     inline auto encode_authentication(std::span<std::uint8_t const> key,std::size_t padding)
         -> std::expected<std::vector<std::uint8_t>,Status> {

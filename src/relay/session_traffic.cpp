@@ -9,21 +9,22 @@ import rules;
 
 namespace relay {
     namespace {
-        auto cached_network_metadata(std::shared_ptr<platform::network::Snapshot const> const& snap) noexcept
+        auto cached_network_metadata(platform::network::Monitor const& monitor) noexcept
             -> std::shared_ptr<NetworkMetadataSnapshot const> {
-            if (!snap) return {};
-            struct CacheEntry {
-                std::weak_ptr<platform::network::Snapshot const> source;
-                std::shared_ptr<NetworkMetadataSnapshot const> metadata;
-            };
+            struct CacheEntry { std::uint64_t monitor_id = 0, version = 0; std::shared_ptr<NetworkMetadataSnapshot const> metadata; };
             thread_local CacheEntry cache{};
-            if (!cache.source.owner_before(snap) && !snap.owner_before(cache.source))
-                return cache.metadata;
+            auto const mid = monitor.id(), ver = monitor.version();
+            if (ver == 0) return {};
+            if (cache.monitor_id == mid && cache.version == ver) return cache.metadata;
+            auto snap = monitor.get();
+            if (!snap) {
+                if (auto const ver2 = monitor.version(); ver2 == ver) cache = {mid, ver, {}};
+                return {};
+            }
             try {
                 auto built = std::make_shared<NetworkMetadataSnapshot>();
                 if (snap->default_network_type) {
-                    using P = platform::network::NetworkType;
-                    using R = rules::NetworkType;
+                    using P = platform::network::NetworkType; using R = rules::NetworkType;
                     switch (*snap->default_network_type) {
                     case P::wifi: built->network_type = R::wifi; break;
                     case P::cellular: built->network_type = R::cellular; break;
@@ -37,20 +38,14 @@ namespace relay {
                 built->wifi_bssid = snap->wifi_bssid;
                 auto addrs = snap->default_interface_addresses();
                 built->default_interface_addresses.reserve(addrs.size());
-                for (auto const& [bytes, size] : addrs)
-                    built->default_interface_addresses.push_back({bytes, size});
-                bool const has_any = built->network_type.has_value() ||
-                    built->network_is_expensive.has_value() ||
-                    built->network_is_constrained.has_value() ||
-                    !built->wifi_ssid.empty() ||
-                    built->wifi_bssid.has_value() ||
-                    !built->default_interface_addresses.empty();
-                cache.source = snap;
-                cache.metadata = has_any ? std::move(built) : std::shared_ptr<NetworkMetadataSnapshot const>{};
-                return cache.metadata;
-            } catch (...) {
-                return {};
-            }
+                for (auto const& [bytes, size] : addrs) built->default_interface_addresses.push_back({bytes, size});
+                bool const has_any = built->network_type || built->network_is_expensive || built->network_is_constrained ||
+                    !built->wifi_ssid.empty() || built->wifi_bssid || !built->default_interface_addresses.empty();
+                auto result = has_any ? std::shared_ptr<NetworkMetadataSnapshot const>(std::move(built))
+                                      : std::shared_ptr<NetworkMetadataSnapshot const>{};
+                if (monitor.version() == ver) cache = {mid, ver, result};
+                return result;
+            } catch (...) { return {}; }
         }
 
         auto next_traffic_id() noexcept -> std::uint64_t {
@@ -369,9 +364,8 @@ namespace relay {
     }
 
     auto Session::populate_network_metadata() noexcept -> void {
-        auto snap = network_monitor ? network_monitor->get() : nullptr;
-        if (!snap) return;
-        network_metadata = cached_network_metadata(snap);
+        if (!network_monitor) return;
+        network_metadata = cached_network_metadata(*network_monitor);
     }
 
     auto Session::begin_traffic(TrafficProtocol protocol, std::uint16_t port,

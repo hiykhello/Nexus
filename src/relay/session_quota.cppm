@@ -11,7 +11,7 @@ export namespace relay {
             static constexpr std::uint64_t kMaxUsed = 0xffffff00ull;
             static constexpr std::uint64_t kClosingBit = std::uint64_t{1} << 32;
             static constexpr std::uint64_t kOwnerUnit = std::uint64_t{1} << 33;
-            static constexpr std::size_t kShards = 16;
+            static constexpr std::size_t kShards = 32;
             static constexpr std::size_t kShardThreshold = 64;
             static constexpr std::uint32_t kMaxLocalFree = 64;
 

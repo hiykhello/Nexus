@@ -5,6 +5,7 @@ import anytls;
 import anytls.auth;
 import anytls.settings;
 import anytls.padding;
+import tls.corosio_application_io;
 import crypto;
 import capy;
 import corosio;
@@ -27,6 +28,10 @@ export namespace anytls {
         struct Guard { Writer& owner; bool done=false; ~Guard() { if (!done) owner.cancel(); } };
         auto expired(Deadline deadline) const noexcept -> bool { return deadline && IoClock::now()>=*deadline; }
         auto fail() noexcept -> bool { cancel(); return false; }
+        auto shrink_scratch() noexcept -> void {
+            scratch_.clear();
+            if (scratch_.capacity() > 4096) std::vector<std::uint8_t>{}.swap(scratch_);
+        }
         auto encode_into(Command command,std::uint32_t id,std::span<std::uint8_t const> payload) -> bool {
             if (payload.size()>max_payload) return false;
             scratch_.clear();
@@ -113,7 +118,7 @@ export namespace anytls {
                 settings_.insert(settings_.end(),syn->begin(),syn->end());
                 settings_.insert(settings_.end(),address_frame->begin(),address_frame->end());
                 if (!co_await write(settings_,deadline)) co_return false;
-                settings_.clear(); pending_settings_=false;
+                std::vector<std::uint8_t>{}.swap(settings_); pending_settings_=false;
             } else if (!co_await write(*syn,deadline) || !co_await write(*address_frame,deadline)) co_return false;
             operation_guard.done=true; co_return true;
         }
@@ -126,6 +131,7 @@ export namespace anytls {
             if (!encode_into(command,id,payload)) co_return false;
             Guard operation_guard{*this};
             auto sent=co_await write(scratch_,deadline);
+            shrink_scratch();
             operation_guard.done=sent; co_return sent;
         }
         auto frame_timeout(Command command,std::uint32_t id,std::span<std::uint8_t const> payload={},
@@ -139,6 +145,7 @@ export namespace anytls {
             if (!encode_into(command,id,payload)) co_return false;
             Guard operation_guard{*this};
             auto sent=co_await write(scratch_,IoClock::now()+write_timeout);
+            shrink_scratch();
             operation_guard.done=sent; co_return sent;
         }
         template<class Pred>
@@ -151,28 +158,44 @@ export namespace anytls {
             Guard operation_guard{*this};
             if (!client_ || !padding_) {
                 constexpr std::size_t kMaxBatchPayload = 131072;
-                while (!input.empty()) {
-                    auto const batch = std::min(input.size(), kMaxBatchPayload);
-                    auto const frames = (batch + max_payload - 1) / max_payload;
-                    auto const total = batch + frames * header_size;
-                    scratch_.clear();
-                    if (scratch_.capacity() < total) scratch_.reserve(total);
-                    std::size_t packed = 0;
-                    while (packed < batch) {
-                        auto const chunk = input.subspan(packed, std::min(batch - packed, max_payload));
-                        append_header(scratch_, {Command::push, id, static_cast<std::uint16_t>(chunk.size())});
-                        scratch_.insert(scratch_.end(), chunk.begin(), chunk.end());
-                        packed += chunk.size();
+                tls::detail::TlsIoBuffer batch_buf;
+                if (batch_buf.acquire()) {
+                    auto* dst = batch_buf.get();
+                    while (!input.empty()) {
+                        auto const batch = std::min(input.size(), kMaxBatchPayload);
+                        std::size_t out_len = 0, packed = 0;
+                        while (packed < batch) {
+                            auto const chunk = input.subspan(packed, std::min(batch - packed, max_payload));
+                            auto const len = static_cast<std::uint16_t>(chunk.size());
+                            dst[out_len] = static_cast<std::uint8_t>(Command::push);
+                            dst[out_len + 1] = static_cast<std::uint8_t>(id >> 24);
+                            dst[out_len + 2] = static_cast<std::uint8_t>(id >> 16);
+                            dst[out_len + 3] = static_cast<std::uint8_t>(id >> 8);
+                            dst[out_len + 4] = static_cast<std::uint8_t>(id);
+                            dst[out_len + 5] = static_cast<std::uint8_t>(len >> 8);
+                            dst[out_len + 6] = static_cast<std::uint8_t>(len);
+                            std::memcpy(dst + out_len + header_size, chunk.data(), chunk.size());
+                            out_len += header_size + chunk.size();
+                            packed += chunk.size();
+                        }
+                        if (!co_await write(std::span<std::uint8_t const>(dst, out_len), deadline)) co_return false;
+                        input = input.subspan(batch);
                     }
-                    if (!co_await write(scratch_, deadline)) co_return false;
-                    input = input.subspan(batch);
+                    operation_guard.done=true; co_return true;
                 }
+                while (!input.empty()) {
+                    auto amount=std::min(input.size(),max_payload);
+                    if (!encode_into(Command::push,id,input.first(amount)) || !co_await write(scratch_,deadline)) { shrink_scratch(); co_return false; }
+                    input=input.subspan(amount);
+                }
+                shrink_scratch();
             } else {
                 while (!input.empty()) {
                     auto amount=std::min(input.size(),max_payload);
-                    if (!encode_into(Command::push,id,input.first(amount)) || !co_await write(scratch_,deadline)) co_return false;
+                    if (!encode_into(Command::push,id,input.first(amount)) || !co_await write(scratch_,deadline)) { shrink_scratch(); co_return false; }
                     input=input.subspan(amount);
                 }
+                shrink_scratch();
             }
             operation_guard.done=true; co_return true;
         }

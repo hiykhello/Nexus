@@ -6,6 +6,7 @@ import anytls.settings;
 import anytls.padding;
 import anytls.streams;
 import anytls.writer;
+import tls.corosio_application_io;
 import crypto;
 import capy;
 import corosio;
@@ -24,7 +25,13 @@ export namespace anytls {
         capy::async_event changed_,space_,opened_,controls_;
         std::deque<std::uint32_t> accepted_;
         std::vector<std::uint8_t> initial_;
-        std::array<std::uint32_t,64> readers_{};
+        struct DirectReader {
+            std::uint32_t id = 0;
+            std::span<std::uint8_t> output{};
+            std::size_t filled = 0;
+            bool waiting = false;
+        };
+        std::array<DirectReader,64> readers_{};
         std::array<std::uint32_t,64> finishes_{};
         std::size_t finish_begin_=0,finish_count_=0;
         bool client_,started_=false,closed_=false,running_=false,settings_=false;
@@ -34,7 +41,12 @@ export namespace anytls {
         struct RunGuard { Session& owner; ~RunGuard() { owner.running_=false; owner.cancel(); } };
         struct PartGuard { Session& owner; ~PartGuard() { owner.cancel(); } };
         struct OpenGuard { Session& owner; std::uint32_t id; bool done=false; ~OpenGuard() { if (!done) { (void)owner.streams_.release(id); if (owner.writer_.failed()) owner.cancel(); } } };
-        struct ReaderGuard { std::uint32_t& slot; ~ReaderGuard() { slot=0; } };
+        struct ReaderGuard { DirectReader& slot; ~ReaderGuard() { slot = {}; } };
+        auto discard_reader(std::uint32_t id) noexcept -> void {
+            for (auto& r : readers_) {
+                if (r.id == id) { r.output = {}; r.filled = 0; r.waiting = false; break; }
+            }
+        }
         struct EraseInput { std::array<std::uint8_t,4096>& bytes; ~EraseInput() { crypto::cleanse(bytes); } };
         auto failure(SessionError error) noexcept -> std::unexpected<SessionError> { cancel(); return std::unexpected(error); }
         auto wait(capy::async_event& event,Deadline deadline) -> capy::task<bool> {
@@ -78,6 +90,16 @@ export namespace anytls {
             auto const& header=frame.header;
             if (header.command==Command::push) {
                 if (frame.payload.size()>streams_.max_frame_payload()) return false;
+                if (!frame.payload.empty() && streams_.writable(header.stream) && streams_.buffered(header.stream)==0) {
+                    for (auto& r : readers_) {
+                        if (r.id==header.stream && r.waiting && r.output.size()-r.filled>=frame.payload.size()) {
+                            std::memcpy(r.output.data()+r.filled,frame.payload.data(),frame.payload.size());
+                            r.filled+=frame.payload.size();
+                            changed_.set();
+                            return !closed_;
+                        }
+                    }
+                }
                 auto pushed=streams_.push(header.stream,frame.payload);
                 if (pushed==PushResult::backpressure) return std::nullopt;
                 if (pushed==PushResult::queued) changed_.set();
@@ -95,6 +117,7 @@ export namespace anytls {
                 return !closed_;
             }
             if (header.command==Command::syn_ack && client_) {
+                if (!frame.payload.empty()) discard_reader(header.stream);
                 (void)streams_.acknowledge(header.stream,frame.payload.empty()); changed_.set();
                 return !closed_;
             }
@@ -171,14 +194,21 @@ export namespace anytls {
             PartGuard guard{*this};
             FrameDecoder decoder;
             constexpr std::size_t kReadBufSize = 131072;
-            auto buffer = std::make_unique_for_overwrite<std::uint8_t[]>(kReadBufSize);
+            std::array<std::uint8_t, 4096> small_buf{};
+            tls::detail::TlsIoBuffer large_buf;
             auto input=std::span<std::uint8_t const>(initial_);
             while (!closed_) {
                 if (input.empty()) {
-                    initial_.clear();
-                    auto received=co_await stream_.read(std::span<std::uint8_t>(buffer.get(),kReadBufSize));
-                    if (!received || !*received || *received>kReadBufSize) break;
-                    input=std::span<std::uint8_t const>(buffer.get(),*received);
+                    if (!initial_.empty()) std::vector<std::uint8_t>{}.swap(initial_);
+                    std::span<std::uint8_t> target = small_buf;
+                    if (streams_.size() == 0) {
+                        large_buf.reset();
+                    } else if (large_buf.acquire()) {
+                        target = std::span<std::uint8_t>(large_buf.get(), kReadBufSize);
+                    }
+                    auto received=co_await stream_.read(target);
+                    if (!received || !*received || *received>target.size()) break;
+                    input=std::span<std::uint8_t const>(target.data(),*received);
                 }
                 while (!input.empty() && !closed_) {
                     if (decoder.at_boundary() && input.size()>=header_size) {
@@ -292,6 +322,7 @@ export namespace anytls {
                 if (writer_.failed()) cancel();
                 else if (!success) cancel_stream(id);
             } else if (!success) {
+                discard_reader(id);
                 (void)streams_.acknowledge(id,false); changed_.set(); space_.set();
             }
             co_return sent;
@@ -306,16 +337,29 @@ export namespace anytls {
         }
         auto read(std::uint32_t id,std::span<std::uint8_t> output,Deadline deadline={})
             -> capy::task<std::expected<std::size_t,SessionError>> {
-            auto slot=std::ranges::find(readers_,0u);
-            if (!id || slot==readers_.end() || std::ranges::find(readers_,id)!=readers_.end()) co_return std::unexpected(SessionError::state);
-            *slot=id;
+            DirectReader* slot=nullptr;
+            for (auto& r : readers_) {
+                if (r.id==id) co_return std::unexpected(SessionError::state);
+                if (!slot && !r.id) slot=&r;
+            }
+            if (!id || !slot) co_return std::unexpected(SessionError::state);
+            slot->id=id; slot->output={}; slot->filled=0; slot->waiting=false;
             ReaderGuard guard{*slot};
             while (!closed_) {
+                if (slot->filled>0) {
+                    auto const n=std::exchange(slot->filled,0);
+                    slot->waiting=false; slot->output={};
+                    co_return n;
+                }
                 auto read=streams_.read(id,output);
                 if (read) { if (*read) space_.set(); co_return *read; }
                 if (read.error()!=StreamError::backpressure) co_return std::unexpected(streams_.rejected(id) ? SessionError::remote : SessionError::closed);
+                slot->output=output; slot->filled=0; slot->waiting=true;
                 changed_.clear();
-                if (!co_await wait(changed_,deadline)) co_return std::unexpected(deadline && IoClock::now()>=*deadline ? SessionError::timeout : SessionError::closed);
+                auto const ok=co_await wait(changed_,deadline);
+                slot->waiting=false; slot->output={};
+                if (slot->filled>0) co_return std::exchange(slot->filled,0);
+                if (!ok) co_return std::unexpected(deadline && IoClock::now()>=*deadline ? SessionError::timeout : SessionError::closed);
             }
             co_return std::unexpected(SessionError::closed);
         }
@@ -337,6 +381,7 @@ export namespace anytls {
         }
         auto cancel_stream(std::uint32_t id) noexcept -> void {
             if (closed_ || !streams_.writable(id)) return;
+            discard_reader(id);
             (void)streams_.acknowledge(id,false); changed_.set(); space_.set();
             if (finish_count_==finishes_.size()) { cancel(); return; }
             finishes_[(finish_begin_+finish_count_)%finishes_.size()]=id; ++finish_count_; controls_.set();

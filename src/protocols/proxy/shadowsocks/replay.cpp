@@ -200,6 +200,44 @@ namespace shadowsocks {
         }
     }
 
+    auto ReplayTable::try_fast_clock_current(std::chrono::steady_clock::time_point& now, std::uint64_t wall_seconds) const noexcept -> bool {
+        auto const s1 = fast_clock_.seq.load(std::memory_order_acquire);
+        if (s1 == 0 || (s1 & 1u) != 0) return false;
+        auto const w = fast_clock_.wall_sec.load(std::memory_order_relaxed);
+        auto const lo = fast_clock_.min_mono_ticks.load(std::memory_order_relaxed);
+        auto const hi = fast_clock_.valid_until_ticks.load(std::memory_order_relaxed);
+        auto const gen = fast_clock_.gen.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        auto const s2 = fast_clock_.seq.load(std::memory_order_relaxed);
+        if (s1 != s2 || gen == 0) return false;
+        auto const now_ticks = now.time_since_epoch().count();
+        if (wall_seconds != w || now_ticks < lo || now_ticks >= hi) return false;
+        auto const offset = static_cast<std::uint64_t>(now_ticks) - static_cast<std::uint64_t>(lo);
+        if (offset > 0xffffffffull) return false;
+        auto cur = fast_clock_.hwm.load(std::memory_order_acquire);
+        if ((cur >> 32) != gen) return false;
+        auto const cur_off = cur & 0xffffffffull;
+        if (offset <= cur_off) {
+            // Another worker already sampled slightly later on the monotonic clock;
+            // clamp upward instead of invalidating the shared fast-clock window.
+            now = std::chrono::steady_clock::time_point(
+                std::chrono::steady_clock::duration(lo + static_cast<std::int64_t>(cur_off)));
+            return true;
+        }
+        constexpr std::uint64_t kHwmAdvanceStrideNs = 250'000ull;
+        if (offset - cur_off < kHwmAdvanceStrideNs) return true;
+        auto const target = (static_cast<std::uint64_t>(gen) << 32) | offset;
+        if (fast_clock_.hwm.compare_exchange_strong(cur, target, std::memory_order_acq_rel, std::memory_order_acquire))
+            return true;
+        if ((cur >> 32) != gen) return false;
+        auto const latest_off = cur & 0xffffffffull;
+        if (offset < latest_off) {
+            now = std::chrono::steady_clock::time_point(
+                std::chrono::steady_clock::duration(lo + static_cast<std::int64_t>(latest_off)));
+        }
+        return true;
+    }
+
     auto ReplayTable::check_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds)
         -> std::expected<void,ReplayError> {
         if (auto current_last = fold_fast_hwm_locked(); current_last && now < *current_last)
@@ -380,7 +418,7 @@ namespace shadowsocks {
         auto seconds = static_cast<std::uint64_t>(wall);
         if ((timestamp > seconds ? timestamp - seconds : seconds - timestamp) > 30)
             return std::unexpected(ReplayError::invalid_timestamp);
-        if (!try_fast_clock(now, seconds)) {
+        if (!try_fast_clock_current(now, seconds)) {
             std::lock_guard lock(clock_mutex_);
             // Close the lock-free fast-clock window BEFORE resampling so no concurrent
             // try_fast_clock() can advance hwm past our fresh monotonic sample.

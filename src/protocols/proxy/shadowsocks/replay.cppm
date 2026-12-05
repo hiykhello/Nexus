@@ -8,7 +8,7 @@ export namespace shadowsocks {
     // Wall clock regressions or excessive slowdowns fail closed until time catches up.
     // Out-of-order samples from concurrent callers are rejected as time reversed.
     class ReplayTable {
-        static constexpr std::size_t kShards = 16;
+        static constexpr std::size_t kShards = 32;
         static constexpr std::size_t kBatchThreshold = 256;
         static constexpr std::size_t kBatchSize = 16;
         static constexpr std::size_t kMaxLocalReserved = 32;
@@ -68,6 +68,7 @@ export namespace shadowsocks {
         auto publish_fast_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) noexcept -> void;
         auto invalidate_fast_clock_locked() noexcept -> void;
         [[nodiscard]] auto try_fast_clock(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) const noexcept -> bool;
+        [[nodiscard]] auto try_fast_clock_current(std::chrono::steady_clock::time_point& now, std::uint64_t wall_seconds) const noexcept -> bool;
         auto check_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) -> std::expected<void,ReplayError>;
         auto insert_salt(std::span<std::uint8_t const> salt, std::chrono::steady_clock::time_point now) -> std::expected<void,ReplayError>;
         auto sweep_expired(std::chrono::steady_clock::time_point now, bool drain_reserved = false) const noexcept -> void;

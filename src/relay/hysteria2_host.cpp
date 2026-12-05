@@ -4,6 +4,7 @@ import capy;
 import corosio;
 import tls.ech_server;
 import tls.server_credential;
+import platform.socket_options;
 import platform.worker_affinity;
 import ngtcp2;
 namespace relay {
@@ -48,12 +49,16 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
     auto maintain=[&]() -> capy::task<> {
         using Clock=std::chrono::steady_clock;
         auto next_housekeeping=Clock::now();
+        bool reclaim_pending=false;
+        auto last_business=next_housekeeping;
         while(!stop_.load(std::memory_order_acquire)) {
             worker.wake->ev.clear();
             if(stop_.load(std::memory_order_acquire)) break;
             if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) worker.routing.start_pending_probe();
             auto const now=Clock::now();
-            bool const active=worker.listener.size()>0 || worker.listener.business()>0;
+            bool const has_business=worker.listener.business()>0;
+            bool const active=worker.listener.size()>0 || has_business;
+            if(has_business) { reclaim_pending=true; last_business=now; }
             if(active && next_housekeeping>now+std::chrono::milliseconds(50))
                 next_housekeeping=now+std::chrono::milliseconds(50);
             if(now>=next_housekeeping) {
@@ -61,7 +66,11 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
                 worker.routing.maintain_dns_transports();
                 worker.routing.process_traffic_closes();
                 worker.hooks.maintain_udp();
-                next_housekeeping=now+(active ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
+                if(!has_business && reclaim_pending && now-last_business>=std::chrono::milliseconds(500)) {
+                    reclaim_pending=false;
+                    platform::reclaim_allocator_memory(true);
+                }
+                next_housekeeping=now+((active || reclaim_pending) ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
             }
             worker.listener.maintain();
             capture();

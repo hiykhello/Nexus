@@ -101,7 +101,9 @@ export namespace anytls {
             stream->acknowledged=success;
             if (!success) {
                 stream->rejected=true; stream->ended=true;
-                buffered_-=stream->buffered; queued_-=stream->pending.size(); stream->pending.clear(); stream->buffered=stream->offset=0;
+                buffered_-=stream->buffered; queued_-=stream->pending.size();
+                std::deque<std::vector<std::uint8_t>>{}.swap(stream->pending);
+                stream->buffered=stream->offset=0;
             }
             return true;
         }
@@ -111,13 +113,14 @@ export namespace anytls {
         auto release(std::uint32_t id) noexcept -> bool {
             auto* stream=find(id);
             if (!stream) return false;
-            buffered_-=stream->buffered; queued_-=stream->pending.size(); stream->pending.clear();
+            buffered_-=stream->buffered; queued_-=stream->pending.size();
+            std::deque<std::vector<std::uint8_t>>{}.swap(stream->pending);
             stream->id=0; stream->buffered=stream->offset=0; stream->ended=stream->acknowledged=stream->rejected=false;
             --count_; return true;
         }
         auto close() noexcept -> void {
             closed_=true;
-            for (auto& stream:streams_) { stream.pending.clear(); stream.buffered=stream.offset=0; stream.ended=true; }
+            for (auto& stream:streams_) { std::deque<std::vector<std::uint8_t>>{}.swap(stream.pending); stream.buffered=stream.offset=0; stream.ended=true; }
             buffered_=queued_=0;
         }
         auto size() const noexcept -> std::size_t { return count_; }
