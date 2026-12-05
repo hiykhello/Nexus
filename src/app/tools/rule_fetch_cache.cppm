@@ -66,7 +66,7 @@ export namespace cli::rule_fetch_detail {
             } else if (name == "--ruleset-cache-max-bytes" && !options.max_bytes) {
                 std::uint64_t bytes = 0;
                 auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), bytes);
-                if (error != std::errc{} || end != value.end() || !bytes)
+                if (error != std::errc{} || end != value.data() + value.size() || !bytes)
                     return std::unexpected("invalid ruleset-cache-max-bytes");
                 options.max_bytes = bytes;
             } else return std::unexpected("unknown or repeated rule fetch option");
