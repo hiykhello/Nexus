@@ -222,7 +222,6 @@ namespace relay {
             if (!net::valid_proxy_address(addr) || payload_size > 65535) return {};
             return ((addr.family == net::ProxyAddressFamily::domain ? std::size_t{4} : std::size_t{3}) + addr.length) + 2 + payload_size;
         }
-
         auto write_uot_frame(std::uint8_t* out, net::ProxyAddress const& addr, std::span<std::uint8_t const> payload) noexcept -> std::size_t {
             auto pos = net::write_proxy_address(out, addr, net::AddressWire::uot);
             out[pos++] = static_cast<std::uint8_t>(payload.size() >> 8);
@@ -307,9 +306,9 @@ namespace relay {
 
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_, true)) return;
-                dns_.cancel();
-                if (channel_) channel_->cancel();
+                dns_.cancel(); if (channel_) channel_->cancel();
                 if (assoc_ && worker_ && worker_->current) { (void)worker_->client().dissociate(*assoc_); assoc_.reset(); }
+                if (worker_ && worker_->current) worker_->client().driver().changed().set();
                 if (!pooled_ && worker_) worker_->stop();
             }
 
@@ -324,8 +323,8 @@ namespace relay {
                 if (canceled_ || session_.closed || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 if (auto st = co_await ensure_connected(deadline); st != TunnelConnectResult::connected) co_return st;
-                auto ch = worker_->client().open_channel(target);
-                if (!ch) co_return TunnelConnectResult::failed;
+                auto ch = co_await worker_->client().open_channel_wait(target, deadline, &canceled_);
+                if (!ch || canceled_ || session_.closed) co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 channel_ = std::move(*ch); ready_ = true; co_return TunnelConnectResult::connected;
             }
             auto connect(io::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(profile_.timeout)); }

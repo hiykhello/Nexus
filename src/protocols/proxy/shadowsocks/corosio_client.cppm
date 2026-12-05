@@ -306,7 +306,7 @@ export namespace shadowsocks::detail {
                 auto* buf = input_data();
                 auto const cap = input_capacity();
                 if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
-                    if (!bounded) {
+                    if (!bounded && large_input_) {
                         auto const handle = platform::to_socket_handle(socket_.native_handle());
                         if (handle != platform::kInvalidSocketHandle) {
                             auto const res = platform::try_recv_nonblock(

@@ -170,7 +170,7 @@ export namespace anytls {
         auto read_loop() -> capy::task<capy::results<>> {
             PartGuard guard{*this};
             FrameDecoder decoder;
-            constexpr std::size_t kReadBufSize = 32768;
+            constexpr std::size_t kReadBufSize = 131072;
             auto buffer = std::make_unique_for_overwrite<std::uint8_t[]>(kReadBufSize);
             auto input=std::span<std::uint8_t const>(initial_);
             while (!closed_) {
@@ -181,6 +181,20 @@ export namespace anytls {
                     input=std::span<std::uint8_t const>(buffer.get(),*received);
                 }
                 while (!input.empty() && !closed_) {
+                    if (decoder.at_boundary() && input.size()>=header_size) {
+                        auto hdr=parse_header(input);
+                        auto const total=header_size+std::size_t(hdr->length);
+                        if (input.size()>=total) {
+                            Frame direct{*hdr,input.subspan(header_size,hdr->length)};
+                            if (auto sync=try_dispatch_sync(direct)) {
+                                ++received_frames_;
+                                if (open_deadline_) { open_deadline_.reset(); controls_.set(); }
+                                if (!*sync) co_return capy::results<>{std::make_error_code(std::errc::protocol_error)};
+                                input=input.subspan(total);
+                                continue;
+                            }
+                        }
+                    }
                     auto fed=decoder.feed(input); input=input.subspan(fed.consumed);
                     if (fed.status==Status::incomplete) break;
                     auto frame=decoder.frame();

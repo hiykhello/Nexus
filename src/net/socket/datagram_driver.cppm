@@ -74,7 +74,7 @@ export namespace net {
     public:
         using Failure=std::variant<DatagramFailure,typename Protocol::Failure>;
     private:
-        static constexpr std::size_t kRecvBatch=32,kMaxSyncSendBurst=64,kSendBatchSlabSize=65536;
+        static constexpr std::size_t kRecvBatch=32,kMaxSyncSendBurst=128,kSendBatchSlabSize=65536;
         static auto is_transient_peer_send_error(std::error_code const& e) noexcept -> bool {
             return datagram_detail::is_transient_peer_send_error(e);
         }
@@ -149,9 +149,9 @@ export namespace net {
         auto drain_gro_batch(int fd) noexcept -> bool {
             auto slab=datagram_detail::recv_batch_slab(platform::kUdpGroBufferSize);
             if (!slab) { fail({DatagramError::allocation}); return false; }
-            constexpr std::size_t kMaxGroDrain=64;
+            constexpr std::size_t kMaxGroPackets=512,kMaxGroSyscalls=32;
             std::size_t delivered=0,syscalls=0;
-            while (!stopped_ && delivered<kMaxGroDrain && syscalls<kMaxGroDrain) {
+            while (!stopped_ && delivered<kMaxGroPackets && syscalls<kMaxGroSyscalls) {
                 ++syscalls;
                 auto rx=platform::recv_udp_gro(fd,{slab.data,platform::kUdpGroBufferSize});
                 if (!rx) {
@@ -165,6 +165,7 @@ export namespace net {
                 }
                 auto peer=datagram_detail::decode_udp_peer(&rx->peer,rx->peer_len>0 ? static_cast<std::size_t>(rx->peer_len) : 0u);
                 if (!peer) continue;
+                auto const now=DatagramClock::now(); if (stopped_ || expired(now)) return false;
                 std::array<platform::UdpGroSegment,64> segs{}; std::size_t offset=0;
                 std::span<std::uint8_t> const payload(rx->data,rx->received);
                 while (!stopped_) {
@@ -175,7 +176,6 @@ export namespace net {
                             if (unconnected_socket()) continue;
                             fail({DatagramError::receive,std::make_error_code(std::errc::message_size)}); return false;
                         }
-                        auto const now=DatagramClock::now(); if (stopped_ || expired(now)) return false;
                         if (!invoke([&] { return protocol_.receive(*peer,std::span(segs[i].data,segs[i].size),now); })) return false;
                         ++delivered;
                     }

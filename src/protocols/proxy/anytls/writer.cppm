@@ -149,10 +149,30 @@ export namespace anytls {
             if (error || failed_ || expired(deadline) || (client_ && (!authenticated_ || pending_settings_)) || !can_send())
                 co_return false;
             Guard operation_guard{*this};
-            while (!input.empty()) {
-                auto amount=std::min(input.size(),max_payload);
-                if (!encode_into(Command::push,id,input.first(amount)) || !co_await write(scratch_,deadline)) co_return false;
-                input=input.subspan(amount);
+            if (!client_ || !padding_) {
+                constexpr std::size_t kMaxBatchPayload = 131072;
+                while (!input.empty()) {
+                    auto const batch = std::min(input.size(), kMaxBatchPayload);
+                    auto const frames = (batch + max_payload - 1) / max_payload;
+                    auto const total = batch + frames * header_size;
+                    scratch_.clear();
+                    if (scratch_.capacity() < total) scratch_.reserve(total);
+                    std::size_t packed = 0;
+                    while (packed < batch) {
+                        auto const chunk = input.subspan(packed, std::min(batch - packed, max_payload));
+                        append_header(scratch_, {Command::push, id, static_cast<std::uint16_t>(chunk.size())});
+                        scratch_.insert(scratch_.end(), chunk.begin(), chunk.end());
+                        packed += chunk.size();
+                    }
+                    if (!co_await write(scratch_, deadline)) co_return false;
+                    input = input.subspan(batch);
+                }
+            } else {
+                while (!input.empty()) {
+                    auto amount=std::min(input.size(),max_payload);
+                    if (!encode_into(Command::push,id,input.first(amount)) || !co_await write(scratch_,deadline)) co_return false;
+                    input=input.subspan(amount);
+                }
             }
             operation_guard.done=true; co_return true;
         }

@@ -313,6 +313,51 @@ auto main() -> int {
             if (result) co_return;
         }
 
+        // 3. Cold-connection multi-stream burst (> kTuicPreAuthMaxStreamsBidi = 4) using open_channel_wait.
+        {
+            auto prof = tuic::ClientProfile::load(
+                "localhost", tmp->cert_file, tmp->uuid_file, tmp->pass_file, 0x001d, false,
+                tuic::ClientTransportOptions{.cc = tuic::CongestionControl::bbr, .udp_over_stream = false},
+                tls::Fingerprint::native);
+            if (!prof) { result = 31; co_return; }
+            tuic::Client<> client(ctx, **prof);
+            if (!client.start(*bound)) { result = 32; co_return; }
+            auto ops = [&]() -> capy::task<capy::results<>> {
+                struct Fin { tuic::Client<>& c; ~Fin() { c.finish(); } } fin{client};
+                if (!co_await client.ready(deadline)) { result = 33; co_return capy::results<>{}; }
+                tuic::TargetAddress tgt{tuic::AddressType::domain, "echo.local", {}, 9002};
+                constexpr int kBurst = 12;
+                std::vector<std::unique_ptr<tuic::Client<>::Channel>> chans;
+                chans.reserve(kBurst);
+                for (int i = 0; i < kBurst; ++i) {
+                    auto c = co_await client.open_channel_wait(tgt, deadline);
+                    if (!c) { result = 34; co_return capy::results<>{}; }
+                    chans.push_back(std::move(*c));
+                }
+                for (int i = 0; i < kBurst; ++i) {
+                    std::string payload = std::format("tuic-cold-burst-stream-{}", i);
+                    if (!co_await chans[i]->send(as_u8(payload)) || !co_await chans[i]->close_output()) {
+                        result = 35; co_return capy::results<>{};
+                    }
+                }
+                for (int i = 0; i < kBurst; ++i) {
+                    std::string expected = std::format("tuic-cold-burst-stream-{}", i);
+                    std::string got;
+                    std::array<std::uint8_t, 64> rbuf{};
+                    for (;;) {
+                        auto r = co_await chans[i]->read(rbuf);
+                        if (!r) { result = 36; co_return capy::results<>{}; }
+                        if (*r == 0) break;
+                        got.append(reinterpret_cast<char const*>(rbuf.data()), *r);
+                    }
+                    if (got != expected) { result = 37; co_return capy::results<>{}; }
+                }
+                co_return capy::results<>{};
+            };
+            (void)co_await capy::when_all(client.run(), ops());
+            if (result) co_return;
+        }
+
         stop_server = true;
         hooks.ev.set();
         listener.stop();

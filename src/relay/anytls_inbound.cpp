@@ -96,11 +96,11 @@ namespace relay {
 
             auto read(std::span<std::uint8_t> bytes, anytls::Deadline deadline = {}) {
                 parent.touched = Clock::now();
-                return channel.read(bytes, deadline ? deadline : Clock::now() + std::chrono::seconds(300));
+                return channel.read(bytes, deadline);
             }
             auto send(std::span<std::uint8_t const> bytes, anytls::Deadline deadline = {}) {
                 parent.touched = Clock::now();
-                return channel.send(bytes, deadline ? deadline : Clock::now() + std::chrono::seconds(300));
+                return channel.send(bytes, deadline);
             }
             auto close_output(anytls::Deadline deadline = {}) { return channel.close_output(deadline); }
             auto cancel() noexcept -> void { channel.cancel(); }

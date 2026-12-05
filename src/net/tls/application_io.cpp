@@ -77,7 +77,7 @@ namespace tls {
         if (!limit) return std::unexpected(ApplicationIoError::invalid_state);
         auto const overhead=records_->sealed_record_size(0);
         if (dest.size()<=overhead) return std::unexpected(ApplicationIoError::invalid_input);
-        auto const batch_len=std::min(data.size(),std::size_t{65536});
+        auto const batch_len=std::min(data.size(),std::size_t{131072});
         try {
             std::size_t consumed=0, wire_off=0;
             while (consumed<batch_len) {
@@ -108,7 +108,7 @@ namespace tls {
         if (data.empty()) return std::unexpected(ApplicationIoError::invalid_input);
         auto const limit=max_write_size();
         if (!limit) return std::unexpected(ApplicationIoError::invalid_state);
-        auto const batch_len=std::min(data.size(),std::size_t{65536});
+        auto const batch_len=std::min(data.size(),std::size_t{131072});
         auto const overhead=records_->sealed_record_size(0);
         auto const max_records=(batch_len+limit-1)/limit;
         try {

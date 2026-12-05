@@ -49,7 +49,7 @@
 | `role` | 是 | `"client"` 或 `"server"`，校验与启用组件角色一致。 |
 | `workers` | 否 | 正整数（自动夹紧至宿主可用并行度 `H`）或 `"auto"` / `"max"` / `"auto-<K>"` / `"max-<K>"`（可选 `max=<M>`；异构 CPU 下 `"auto"` 优先对齐性能核 P-Core 数量，`"max"` 使用全部逻辑核 `H`）；含 `tailscale` 端点时上限为 `16`。 |
 | `shutdown-grace-ms` | 否 | 优雅停机排空毫秒数，`0..30000`（默认 `0`；统一监听器热换代内部默认 `5000` ms）。 |
-| `sessions-per-listener` | 否 | 每监听器最大活跃会话预算，`1..4096`（默认 `64`）。 |
+| `sessions-per-listener` | 否 | 每监听器最大活跃会话预算，`1..65536`（默认 `64`；多 worker 或高并发连接池如 AnyTLS 建议设为 `1024..4096`）。 |
 | `tcp-splice-pipes` | 否 | Linux `splice(2)` 管道池大小，`0..65535`（Linux 默认 `64`，`0` 禁用）。 |
 | `certificate` | 否 | 全局 TLS 根证书库：`certificate { ca-file "/path/ca.pem"; store "system"\|"custom"; }`。 |
 | `ntp` | 否 | 内置 SNTPv4 时钟偏移校准：`ntp { server host="pool.ntp.org" port=123; interval-ms 1800000; timeout-ms 5000; }`。 |

@@ -296,6 +296,28 @@ export namespace tuic {
             return std::make_unique<Channel>(factory_.bundle->app, driver_, *h);
         }
 
+        // Wait for server MAX_STREAMS expansion (post-auth) or stream slot release
+        // instead of hard-failing concurrent cold bursts above kTuicPreAuthMaxStreamsBidi.
+        auto open_channel_wait(TargetAddress const& target, Clock::time_point deadline, bool const* canceled = nullptr)
+            -> capy::task<std::expected<std::unique_ptr<Channel>, std::string>> {
+            while (active() && (!canceled || !*canceled)) {
+                auto h = factory_.bundle->app.open_connect(target);
+                if (h) {
+                    driver_.notify();
+                    co_return std::make_unique<Channel>(factory_.bundle->app, driver_, *h);
+                }
+                if (h.error() != ngtcp2::err_stream_id_blocked && h.error() != ngtcp2::err_nomem)
+                    co_return std::unexpected("failed opening TUIC TCP stream");
+                if (Clock::now() >= deadline) co_return std::unexpected("TUIC stream open timed out");
+                driver_.notify();
+                driver_.changed().clear();
+                auto [err] = co_await corosio::timeout(driver_.changed().wait(), deadline);
+                if (err || !active() || (canceled && *canceled))
+                    co_return std::unexpected("TUIC stream open timed out");
+            }
+            co_return std::unexpected("TUIC client not ready");
+        }
+
         auto open_udp() noexcept -> std::optional<std::uint16_t> {
             if (!active()) return {};
             auto& hooks=factory_.bundle->hooks;

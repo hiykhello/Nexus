@@ -92,9 +92,9 @@ export namespace tls::detail {
     // One reader owns the buffered transport suffix, including any bytes read during handshake.
     class ApplicationInput {
         static constexpr std::size_t kMaxUnreadSuffix = 4096;
-        static constexpr std::size_t kReadBufferSize = 65536;
+        static constexpr std::size_t kReadBufferSize = 133120;
         std::array<std::uint8_t,kMaxUnreadSuffix> buffered_;
-        TlsPooledBuffer<kReadBufferSize> large_buf_;
+        TlsPooledBuffer<kReadBufferSize, 16> large_buf_;
         std::size_t offset_=0, size_=0, total_read_=0;
         bool valid_=true, large_failed_=false;
         [[nodiscard]] auto active_data() const noexcept -> std::uint8_t const* {
@@ -207,7 +207,7 @@ export namespace tls::detail {
                     auto const cap = active_capacity();
                     auto const free_cap = cap - size_;
                     if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                        if (!deadline) {
+                        if (!deadline && large_buf_) {
                             auto const handle = platform::to_socket_handle(socket.native_handle());
                             if (handle != platform::kInvalidSocketHandle) {
                                 auto const r = platform::try_recv_nonblock(handle,

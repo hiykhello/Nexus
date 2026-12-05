@@ -6,8 +6,8 @@ export namespace anytls {
     enum class StreamError { closed,full,exhausted,invalid,duplicate,backpressure };
     enum class PushResult { queued,discarded,backpressure };
     struct StreamLimits {
-        std::size_t max_streams=64,per_stream_bytes=65535,total_bytes=1024*1024;
-        std::size_t per_stream_frames=64,total_frames=256;
+        std::size_t max_streams=64,per_stream_bytes=524288,total_bytes=4*1024*1024;
+        std::size_t per_stream_frames=64,total_frames=512;
         auto valid() const noexcept -> bool {
             return max_streams && max_streams<=64 && per_stream_bytes && per_stream_bytes<=1024*1024 &&
                 total_bytes>=per_stream_bytes && total_bytes<=16*1024*1024 &&
@@ -80,12 +80,15 @@ export namespace anytls {
             if (stream->rejected || closed_) return std::unexpected(StreamError::closed);
             if (output.empty()) return 0;
             if (stream->pending.empty()) return stream->ended ? std::expected<std::size_t,StreamError>{0} : std::unexpected(StreamError::backpressure);
-            auto& bytes=stream->pending.front();
-            auto count=std::min(output.size(),bytes.size()-stream->offset);
-            std::copy_n(bytes.begin()+stream->offset,count,output.begin());
-            stream->offset+=count; stream->buffered-=count; buffered_-=count;
-            if (stream->offset==bytes.size()) { stream->pending.pop_front(); stream->offset=0; --queued_; }
-            return count;
+            std::size_t copied=0;
+            while (!stream->pending.empty() && copied<output.size()) {
+                auto& bytes=stream->pending.front();
+                auto count=std::min(output.size()-copied,bytes.size()-stream->offset);
+                std::copy_n(bytes.begin()+stream->offset,count,output.begin()+copied);
+                copied+=count; stream->offset+=count; stream->buffered-=count; buffered_-=count;
+                if (stream->offset==bytes.size()) { stream->pending.pop_front(); stream->offset=0; --queued_; }
+            }
+            return copied;
         }
         auto finish(std::uint32_t id) noexcept -> bool {
             auto* stream=find(id);
@@ -121,6 +124,6 @@ export namespace anytls {
         auto buffered() const noexcept -> std::size_t { return buffered_; }
         auto buffered(std::uint32_t id) const noexcept -> std::size_t { auto* stream=find(id); return stream ? stream->buffered : 0; }
         auto exhausted() const noexcept -> bool { return next_>std::numeric_limits<std::uint32_t>::max(); }
-        auto max_frame_payload() const noexcept -> std::size_t { return std::min(limits_.per_stream_bytes,limits_.total_bytes); }
+        auto max_frame_payload() const noexcept -> std::size_t { return std::min({limits_.per_stream_bytes,limits_.total_bytes,max_payload}); }
     };
 }

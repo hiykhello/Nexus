@@ -18,7 +18,7 @@ export namespace tls::detail {
         ApplicationIo app_;
         ApplicationInput input_;
         crypto::Bytes write_scratch_;
-        TlsPooledBuffer<66560> write_buf_;
+        TlsPooledBuffer<133120, 16> write_buf_;
 #ifdef NEXUS_ENABLE_KTLS
         std::optional<KtlsSession> ktls_;
         bool ktls_rekey_pending_ = false, ktls_rekey_writing_ = false;
@@ -254,7 +254,7 @@ export namespace tls::detail {
                 if (expired(deadline)) { cancel(); stream_writing_=false; co_return std::unexpected(AsyncApplicationError::timeout); }
                 if (writing_ || canceled_ || app_.output_detached()) { stream_writing_=false; co_return std::unexpected(AsyncApplicationError::state); }
                 if (!write_buf_.acquire()) { cancel(); stream_writing_=false; co_return std::unexpected(AsyncApplicationError::transport); }
-                auto sealed=app_.seal_batch_into(data,std::span<std::uint8_t>(write_buf_.get(),TlsPooledBuffer<66560>::size));
+                auto sealed=app_.seal_batch_into(data,std::span<std::uint8_t>(write_buf_.get(),TlsPooledBuffer<133120, 16>::size));
                 if (!sealed) {
                     if (sealed.error()==ApplicationIoError::key_update_required) {
                         writing_=true; LockGuard guard{writing_,writer_changed_};

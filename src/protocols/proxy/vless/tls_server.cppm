@@ -9,6 +9,8 @@ import tls.corosio_application;
 import tls.application_io;
 import tls.byte_stream;
 import net.stream_relay;
+import platform.socket_fast_io;
+import platform.socket_options;
 import capy;
 import corosio;
 export namespace vless::detail {
@@ -253,7 +255,7 @@ export namespace vless::detail {
         auto upload() -> capy::task<bool> {
             if (uploading_ || canceled_) co_return false; uploading_=true;
             net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
-            net::stream_relay::PooledRelayBuffer<65536,8> large_buf;
+            net::stream_relay::PooledRelayBuffer<131072,4> large_buf;
             if (!small_buf.acquire()) { cancel(); co_return false; }
             std::size_t total_bytes=0; bool large_failed=false;
             for (;;) {
@@ -269,6 +271,18 @@ export namespace vless::detail {
                 total_bytes+=*received;
                 if (touch_) touch_();
                 std::size_t sent=0;
+                if constexpr (requires(Target& s) { { s.native_handle() } -> std::integral; }) {
+                    auto const handle=platform::to_socket_handle(target_.native_handle());
+                    if (handle!=platform::kInvalidSocketHandle) {
+                        while (sent<*received && !canceled_) {
+                            auto const res=platform::try_send_nonblock(
+                                handle,std::as_bytes(std::span<std::uint8_t const>(buffer.data()+sent,*received-sent)));
+                            if (res.status==platform::FastIoStatus::ok && res.bytes>0) { sent+=res.bytes; continue; }
+                            if (res.status==platform::FastIoStatus::would_block) break;
+                            cancel(); co_return false;
+                        }
+                    }
+                }
                 while (sent<*received) {
                     auto [error,count]=co_await target_.write_some(capy::const_buffer(buffer.data()+sent,*received-sent));
                     if (error || !count || count>*received-sent || canceled_) { cancel(); co_return false; } sent+=count;
@@ -278,9 +292,9 @@ export namespace vless::detail {
         auto download() -> capy::task<bool> {
             if (downloading_ || canceled_) co_return false; downloading_=true;
             net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
-            net::stream_relay::PooledRelayBuffer<65536,8> large_buf;
+            net::stream_relay::PooledRelayBuffer<131072,4> large_buf;
             if (!small_buf.acquire()) { cancel(); co_return false; }
-            std::size_t total_bytes=0; bool large_failed=false;
+            std::size_t total_bytes=0; bool large_failed=false,try_nonblock=false;
             for (;;) {
                 if (!large_buf && !large_failed && total_bytes>=65536) {
                     if (large_buf.acquire()) small_buf.reset();
@@ -288,11 +302,31 @@ export namespace vless::detail {
                 }
                 auto buffer=large_buf ? std::span<std::uint8_t>(large_buf.get(),large_buf.size)
                                       : std::span<std::uint8_t>(small_buf.get(),small_buf.size);
-                auto [error,size]=co_await target_.read_some(capy::mutable_buffer(buffer.data(),buffer.size()));
-                if (capy::is_eof(error) && !canceled_) {
-                    auto closed=co_await inbound_.close_output(); if (!closed || canceled_) { cancel(); co_return false; } co_return true;
+                std::size_t size=0;
+                bool need_async=true;
+                if constexpr (requires(Target& s) { { s.native_handle() } -> std::integral; }) {
+                    if (try_nonblock) {
+                        auto const handle=platform::to_socket_handle(target_.native_handle());
+                        if (handle!=platform::kInvalidSocketHandle) {
+                            auto const res=platform::try_recv_nonblock(handle,std::as_writable_bytes(buffer));
+                            if (res.status==platform::FastIoStatus::ok) {
+                                size=res.bytes; try_nonblock=(size==buffer.size()); need_async=false;
+                            } else if (res.status==platform::FastIoStatus::eof && !canceled_) {
+                                auto closed=co_await inbound_.close_output(); if (!closed || canceled_) { cancel(); co_return false; } co_return true;
+                            } else if (res.status==platform::FastIoStatus::error) {
+                                cancel(); co_return false;
+                            }
+                        }
+                    }
                 }
-                if (error || !size || size>buffer.size() || canceled_) { cancel(); co_return false; }
+                if (need_async) {
+                    auto [error,n]=co_await target_.read_some(capy::mutable_buffer(buffer.data(),buffer.size()));
+                    if (capy::is_eof(error) && !canceled_) {
+                        auto closed=co_await inbound_.close_output(); if (!closed || canceled_) { cancel(); co_return false; } co_return true;
+                    }
+                    if (error || !n || n>buffer.size() || canceled_) { cancel(); co_return false; }
+                    size=n; try_nonblock=(size==buffer.size());
+                }
                 total_bytes+=size;
                 if (touch_) touch_();
                 if (!co_await inbound_.send(buffer.first(size))) { cancel(); co_return false; }
