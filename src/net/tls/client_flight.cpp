@@ -212,6 +212,15 @@ namespace tls {
         }
         return {};
     }
+    auto ClientFlight::certificate(std::span<std::uint8_t const> message,SharedTrustAnchors const& anchors,PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,ClientFlightError> {
+        auto result=raw_.certificate(message,anchors,kind,name,time);
+        if (!result) {
+            if (result.error().kind==ClientFlightError::illegal_parameter || result.error().kind==ClientFlightError::bad_certificate)
+                handshake_terminal_alert_=result.error().alert;
+            return std::unexpected(result.error().kind);
+        }
+        return {};
+    }
     auto ClientFlight::certificate(std::span<std::uint8_t const> message,CertificateVerifier const& verifier) -> std::expected<void,ClientFlightError> {
         auto result=raw_.certificate(message,verifier);
         if (!result) {

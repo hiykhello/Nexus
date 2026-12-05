@@ -8,6 +8,7 @@ module;
 module config;
 import std;
 import config.kdl_common;
+import platform.worker_affinity;
 
 namespace config {
     using namespace config::kdl;
@@ -217,19 +218,30 @@ namespace config {
         return result > 0 ? result : 1u;
     }
 
+    auto detect_auto_parallelism() noexcept -> unsigned {
+        unsigned const host = detect_host_parallelism();
+        unsigned const pcores = platform::detect_pcore_parallelism();
+        if (pcores > 0 && pcores < host) return pcores;
+        return host;
+    }
+
     auto validate_workers_spec(std::string_view spec) noexcept -> bool {
         return parse_spec_offset(spec).has_value();
     }
 
-    auto resolve_workers_spec(std::string_view spec, std::optional<unsigned> max_cap, unsigned host_parallelism)
+    auto resolve_workers_spec(std::string_view spec, std::optional<unsigned> max_cap, unsigned host_parallelism,
+        std::optional<unsigned> auto_parallelism)
         -> std::expected<unsigned, std::string> {
         auto offset = parse_spec_offset(spec);
         if (!offset)
             return error("workers must be a positive integer or \"auto\", \"max\", \"auto-<N>\", or \"max-<N>\"");
         if (max_cap && *max_cap == 0)
             return error("workers max must be an integer >= 1");
-        unsigned h = std::max(1u, host_parallelism);
-        unsigned resolved = h > *offset ? (h - *offset) : 1u;
+        bool const is_auto = spec == "auto" || spec.starts_with("auto-");
+        unsigned const base = (is_auto && auto_parallelism && *auto_parallelism > 0)
+            ? std::min(std::max(1u, host_parallelism), *auto_parallelism)
+            : std::max(1u, host_parallelism);
+        unsigned resolved = base > *offset ? (base - *offset) : 1u;
         if (max_cap) resolved = std::min(resolved, *max_cap);
         return std::max(1u, resolved);
     }
@@ -270,7 +282,7 @@ namespace config {
                     return error("workers max must be an integer >= 1");
                 max_cap = static_cast<unsigned>(*max_val);
             }
-            auto resolved = resolve_workers_spec(*text, max_cap, result.host_parallelism);
+            auto resolved = resolve_workers_spec(*text, max_cap, result.host_parallelism, detect_auto_parallelism());
             if (!resolved) return std::unexpected(std::move(resolved.error()));
             result.workers = *resolved;
             result.workers_clamped_from.reset();

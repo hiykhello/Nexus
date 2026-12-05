@@ -12,6 +12,7 @@ export namespace tls {
         std::vector<std::vector<std::uint8_t>> certificates;
         std::vector<std::span<std::uint8_t const>> views;
         std::size_t total_bytes = 0;
+        std::uint64_t cache_id = 0;
         bool valid_limits = false;
 
         TrustAnchors() = default;
@@ -46,6 +47,12 @@ export namespace tls {
     [[nodiscard]] auto verify_server_certificate_chain(
         std::span<std::span<std::uint8_t const> const> chain,
         std::span<std::span<std::uint8_t const> const> anchors,
+        PeerNameKind name_kind, std::span<std::uint8_t const> name, std::int64_t verification_time,
+        std::span<std::array<std::uint8_t,32> const> pins={})
+        -> std::expected<void, CertificateTrustError>;
+    [[nodiscard]] auto verify_server_certificate_chain(
+        std::span<std::span<std::uint8_t const> const> chain,
+        SharedTrustAnchors const& anchors,
         PeerNameKind name_kind, std::span<std::uint8_t const> name, std::int64_t verification_time,
         std::span<std::array<std::uint8_t,32> const> pins={})
         -> std::expected<void, CertificateTrustError>;

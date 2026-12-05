@@ -132,7 +132,7 @@ namespace tls {
             chain.push_back(body.subspan(offset,length));
             offset+=length;
         }
-        auto trusted=verify_server_certificate_chain(chain,trust_anchor_views(anchors_),kind_,name_,verification_time_,pins_);
+        auto trusted=verify_server_certificate_chain(chain,anchors_,kind_,name_,verification_time_,pins_);
         if (!trusted) return std::unexpected(trusted.error()==CertificateTrustError::crypto_error ? Error::crypto : Error::authentication);
         leaf_.assign(chain.front().begin(),chain.front().end());
         anchors_.reset();

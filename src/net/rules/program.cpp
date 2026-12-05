@@ -228,22 +228,16 @@ namespace rules {
             program.instructions_.push_back({first, flattened.rules.size(), act, rule.domain_source, {}, {}, false,
                 0, 0, no_index, no_index, 0, src_idx});
         }
-        auto compiled = Matcher::compile(std::move(flattened));
+        auto compiled = Matcher::compile_raw(std::move(flattened));
         if (!compiled) return std::unexpected(std::move(compiled.error()));
         compiled->uses_process_ |= tail_proc;
         compiled->uses_source_uid_ |= tail_uid;
         compiled->uses_dns_context_ |= tail_dns;
         program.matcher_ = std::move(*compiled);
-        auto const& m = program.matcher_;
-        std::size_t unidx_pos = 0;
+        auto& m = program.matcher_;
         for (std::size_t idx = 0; idx < program.instructions_.size(); ++idx) {
             auto& inst = program.instructions_[idx];
             if (inst.mmap || inst.first == inst.last) continue;
-            while (unidx_pos < m.unindexed_.size() && m.unindexed_[unidx_pos] < inst.first) ++unidx_pos;
-            inst.unindexed_begin = static_cast<std::uint32_t>(unidx_pos);
-            while (unidx_pos < m.unindexed_.size() && m.unindexed_[unidx_pos] < inst.last) ++unidx_pos;
-            inst.unindexed_end = static_cast<std::uint32_t>(unidx_pos);
-            if (inst.unindexed_begin < inst.unindexed_end) inst.flags |= flag_unindexed;
             for (std::size_t r = inst.first; r < inst.last; ++r) {
                 auto const& e = m.entries_[m.roots_[r]];
                 if (e.kind == Matcher::Kind::domain) inst.flags |= flag_domain_idx | flag_domain_root;
@@ -259,9 +253,16 @@ namespace rules {
                         Matcher::Kind::ip, Matcher::Kind::domain, Matcher::Kind::suffix)) {
                     inst.local_any_index = static_cast<std::uint32_t>(program.local_any_indexes_.size());
                     program.local_any_indexes_.push_back(std::move(*built));
+                    continue;
                 }
             }
+            auto const unidx_begin = m.unindexed_.size();
+            m.index_root_range(inst.first, inst.last);
+            inst.unindexed_begin = static_cast<std::uint32_t>(unidx_begin);
+            inst.unindexed_end = static_cast<std::uint32_t>(m.unindexed_.size());
+            if (inst.unindexed_begin < inst.unindexed_end) inst.flags |= flag_unindexed;
         }
+        m.finalize_root_index();
         auto run_eligible = [](Instruction const& inst) noexcept {
             return !inst.mmap && inst.first < inst.last && inst.local_any_index == no_index &&
                 !(inst.flags & flag_unindexed) &&

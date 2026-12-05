@@ -47,7 +47,7 @@
 | --- | --- | --- |
 | `schema-version` | 是 | 固定整数 `1`（与规则集 `schema-version 2` 独立版本化）。 |
 | `role` | 是 | `"client"` 或 `"server"`，校验与启用组件角色一致。 |
-| `workers` | 否 | 正整数（自动夹紧至宿主可用并行度 `H`）或 `"auto"` / `"max"` / `"auto-<K>"` / `"max-<K>"`（可选 `max=<M>`）；含 `tailscale` 端点时上限为 `16`。 |
+| `workers` | 否 | 正整数（自动夹紧至宿主可用并行度 `H`）或 `"auto"` / `"max"` / `"auto-<K>"` / `"max-<K>"`（可选 `max=<M>`；异构 CPU 下 `"auto"` 优先对齐性能核 P-Core 数量，`"max"` 使用全部逻辑核 `H`）；含 `tailscale` 端点时上限为 `16`。 |
 | `shutdown-grace-ms` | 否 | 优雅停机排空毫秒数，`0..30000`（默认 `0`；统一监听器热换代内部默认 `5000` ms）。 |
 | `sessions-per-listener` | 否 | 每监听器最大活跃会话预算，`1..4096`（默认 `64`）。 |
 | `tcp-splice-pipes` | 否 | Linux `splice(2)` 管道池大小，`0..65535`（Linux 默认 `64`，`0` 禁用）。 |

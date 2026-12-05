@@ -238,6 +238,8 @@ export namespace tls {
         [[nodiscard]] auto certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,ClientFlightError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message, std::span<std::span<std::uint8_t const> const> anchors,
             PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<void,ClientFlightError>;
+        [[nodiscard]] auto certificate(std::span<std::uint8_t const> message, SharedTrustAnchors const& anchors,
+            PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<void,ClientFlightError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message, CertificateVerifier const& verifier) -> std::expected<void,ClientFlightError>;
         [[nodiscard]] auto certificate_verify(std::span<std::uint8_t const> message) -> std::expected<void,ClientFlightError>;
         // Returns a handshake-epoch TLSCiphertext containing the client Finished.

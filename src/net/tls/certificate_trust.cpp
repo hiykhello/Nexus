@@ -32,6 +32,7 @@ namespace tls {
 
     TrustAnchors::TrustAnchors(std::vector<std::vector<std::uint8_t>> certs)
         : certificates(std::move(certs)) {
+        static std::atomic<std::uint64_t> next_cache_id{1};
         views.reserve(certificates.size());
         bool ok = !certificates.empty() && certificates.size() <= 1024;
         std::size_t sum = 0;
@@ -42,6 +43,7 @@ namespace tls {
         }
         total_bytes = sum;
         valid_limits = ok;
+        cache_id = ok ? next_cache_id.fetch_add(1, std::memory_order_relaxed) : 0;
     }
 
     auto make_shared_trust_anchors(std::vector<std::vector<std::uint8_t>> certificates) -> SharedTrustAnchors {
@@ -121,9 +123,79 @@ namespace tls {
         if (!parsed) return std::unexpected(parsed.error());
         return std::move(parsed->certificates);
     }
-    auto verify_server_certificate_chain(std::span<std::span<std::uint8_t const> const> chain,
-        std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
-        std::span<std::uint8_t const> name, std::int64_t now,std::span<std::array<std::uint8_t,32> const> pins) -> std::expected<void, CertificateTrustError> {
+    namespace {
+        using StorePtr = std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)>;
+        struct CachedTrustStore {
+            std::uint64_t id = 0;
+            std::uint64_t stamp = 0;
+            std::weak_ptr<TrustAnchors const> owner;
+            StorePtr store{nullptr, X509_STORE_free};
+        };
+
+        auto build_x509_store(std::span<std::span<std::uint8_t const> const> anchors,
+                              crypto::BackendErrors& backend_errors)
+            -> std::expected<StorePtr, CertificateTrustError> {
+            using Cert = std::unique_ptr<X509, decltype(&X509_free)>;
+            StorePtr store(X509_STORE_new(), X509_STORE_free);
+            if (!store) return std::unexpected(CertificateTrustError::crypto_error);
+            for (auto der : anchors) {
+                auto cursor = der.data();
+                Cert cert(d2i_X509(nullptr, &cursor, static_cast<long>(der.size())), X509_free);
+                bool const alloc_fail = backend_errors.allocation_failed();
+                if (alloc_fail || !cert || cursor != der.data() + der.size()) {
+                    return std::unexpected(alloc_fail || backend_errors.allocation_failed()
+                        ? CertificateTrustError::crypto_error : CertificateTrustError::invalid_certificate);
+                }
+                if (X509_STORE_add_cert(store.get(), cert.get()) != 1)
+                    return std::unexpected(CertificateTrustError::crypto_error);
+            }
+            return store;
+        }
+
+        auto cached_x509_store(SharedTrustAnchors const& anchors, crypto::BackendErrors& backend_errors)
+            -> std::expected<X509_STORE*, CertificateTrustError> {
+            thread_local std::array<CachedTrustStore, 4> cache;
+            thread_local std::uint64_t clock = 0;
+            auto const id = anchors->cache_id;
+            std::size_t victim = 0;
+            std::uint64_t oldest = std::numeric_limits<std::uint64_t>::max();
+            for (std::size_t i = 0; i < cache.size(); ++i) {
+                auto& entry = cache[i];
+                if (entry.store && entry.owner.expired()) {
+                    entry.store.reset();
+                    entry.id = 0;
+                    entry.stamp = 0;
+                }
+                if (entry.store && entry.id == id) {
+                    entry.stamp = ++clock;
+                    return entry.store.get();
+                }
+                if (!entry.store) {
+                    victim = i;
+                    oldest = 0;
+                } else if (entry.stamp < oldest) {
+                    oldest = entry.stamp;
+                    victim = i;
+                }
+            }
+            auto built = build_x509_store(anchors->views, backend_errors);
+            if (!built) return std::unexpected(built.error());
+            auto& slot = cache[victim];
+            slot.id = id;
+            slot.stamp = ++clock;
+            slot.owner = anchors;
+            slot.store = std::move(*built);
+            return slot.store.get();
+        }
+
+        auto verify_server_certificate_chain_impl(
+            std::span<std::span<std::uint8_t const> const> chain,
+            std::span<std::span<std::uint8_t const> const> anchors,
+            SharedTrustAnchors const* shared_anchors,
+            PeerNameKind kind,
+            std::span<std::uint8_t const> name,
+            std::int64_t now,
+            std::span<std::array<std::uint8_t,32> const> pins) -> std::expected<void, CertificateTrustError> {
         constexpr std::size_t max_cert = 1048576, max_total = 4194304;
         if (chain.empty() || chain.size() > 16 || anchors.empty() || anchors.size() > 1024 || name.empty())
             return std::unexpected(CertificateTrustError::invalid_input);
@@ -140,10 +212,16 @@ namespace tls {
             total += der.size();
         }
         if (!os_delegated) {
-            for (auto der : anchors) {
-                if (der.empty() || der.size() > max_cert || der.size() > max_total - total)
+            if (shared_anchors && *shared_anchors && (*shared_anchors)->valid_limits) {
+                if ((*shared_anchors)->total_bytes > max_total - total)
                     return std::unexpected(CertificateTrustError::invalid_input);
-                total += der.size();
+                total += (*shared_anchors)->total_bytes;
+            } else {
+                for (auto der : anchors) {
+                    if (der.empty() || der.size() > max_cert || der.size() > max_total - total)
+                        return std::unexpected(CertificateTrustError::invalid_input);
+                    total += der.size();
+                }
             }
         }
         crypto::BackendErrors backend_errors;
@@ -207,16 +285,24 @@ namespace tls {
             return check_pins([&]() { return verified_certs.size(); }, [&](std::size_t i) { return verified_certs[i].get(); });
         }
         auto chain_size = certs.size();
-        for (auto der : anchors) if (!parse(der)) return std::unexpected(parse_allocation_failed || backend_errors.allocation_failed() ? CertificateTrustError::crypto_error : CertificateTrustError::invalid_certificate);
-        std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> store(X509_STORE_new(), X509_STORE_free);
+        StorePtr owned_store(nullptr, X509_STORE_free);
+        X509_STORE* active_store = nullptr;
+        if (shared_anchors && *shared_anchors && (*shared_anchors)->cache_id != 0) {
+            auto cached = cached_x509_store(*shared_anchors, backend_errors);
+            if (!cached) return std::unexpected(cached.error());
+            active_store = *cached;
+        } else {
+            auto built = build_x509_store(anchors, backend_errors);
+            if (!built) return std::unexpected(built.error());
+            owned_store = std::move(*built);
+            active_store = owned_store.get();
+        }
         std::unique_ptr<STACK_OF(X509), decltype(&sk_X509_free)> intermediates(sk_X509_new_null(), sk_X509_free);
         std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> ctx(X509_STORE_CTX_new(), X509_STORE_CTX_free);
-        if (!store || !intermediates || !ctx) return std::unexpected(CertificateTrustError::crypto_error);
-        for (std::size_t i = chain_size; i < certs.size(); ++i)
-            if (X509_STORE_add_cert(store.get(), certs[i].get()) != 1) return std::unexpected(CertificateTrustError::crypto_error);
+        if (!active_store || !intermediates || !ctx) return std::unexpected(CertificateTrustError::crypto_error);
         for (std::size_t i = 1; i < chain_size; ++i)
             if (!sk_X509_push(intermediates.get(), certs[i].get())) return std::unexpected(CertificateTrustError::crypto_error);
-        if (X509_STORE_CTX_init(ctx.get(), store.get(), certs[0].get(), intermediates.get()) != 1)
+        if (X509_STORE_CTX_init(ctx.get(), active_store, certs[0].get(), intermediates.get()) != 1)
             return std::unexpected(CertificateTrustError::crypto_error);
         auto param = X509_STORE_CTX_get0_param(ctx.get());
         X509_VERIFY_PARAM_set_depth(param, 8);
@@ -237,5 +323,20 @@ namespace tls {
                 [verified](std::size_t i) -> X509* { return sk_X509_value(verified, static_cast<int>(i)); });
         }
         return {};
+        }
+    }
+
+    auto verify_server_certificate_chain(std::span<std::span<std::uint8_t const> const> chain,
+        std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
+        std::span<std::uint8_t const> name, std::int64_t now, std::span<std::array<std::uint8_t,32> const> pins)
+        -> std::expected<void, CertificateTrustError> {
+        return verify_server_certificate_chain_impl(chain, anchors, nullptr, kind, name, now, pins);
+    }
+
+    auto verify_server_certificate_chain(std::span<std::span<std::uint8_t const> const> chain,
+        SharedTrustAnchors const& anchors, PeerNameKind kind,
+        std::span<std::uint8_t const> name, std::int64_t now, std::span<std::array<std::uint8_t,32> const> pins)
+        -> std::expected<void, CertificateTrustError> {
+        return verify_server_certificate_chain_impl(chain, trust_anchor_views(anchors), &anchors, kind, name, now, pins);
     }
 }

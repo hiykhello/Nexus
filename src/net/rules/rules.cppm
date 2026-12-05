@@ -117,6 +117,9 @@ export namespace rules {
         [[nodiscard]] auto first_match(Prepared const&) const noexcept -> std::optional<std::size_t>;
         [[nodiscard]] auto first_match(Prepared const&, std::size_t, std::size_t) const noexcept -> std::optional<std::size_t>;
         auto rebind_text_views() noexcept -> void;
+        [[nodiscard]] static auto compile_raw(RuleSet&& set) -> std::expected<Matcher, Error>;
+        auto index_root_range(std::size_t first, std::size_t last) -> void;
+        auto finalize_root_index() -> void;
         friend class RouteProgram;
 
     public:

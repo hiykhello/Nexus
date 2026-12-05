@@ -27,14 +27,14 @@ namespace hysteria2 {
         auto const& name=profile_.tls_.server_name;
         auto ip=platform::parse_ip_address(name);
         auto identity=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(name.data()),name.size());
-        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchors,ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
     }
 
     auto ClientProfile::CertificatePolicy::verify_outer_dns(std::span<std::span<std::uint8_t const> const> chain,std::string_view dns_name) const
         -> std::expected<void,tls::CertificateTrustError> {
         auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         auto identity=std::span(reinterpret_cast<std::uint8_t const*>(dns_name.data()),dns_name.size());
-        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),tls::PeerNameKind::dns,identity,now);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchors,tls::PeerNameKind::dns,identity,now);
     }
 
     auto ClientProfile::load(std::string_view server_name,std::string_view ca_file,std::string_view password_file,

@@ -324,11 +324,13 @@ routing { final "edge"; }
     auto w_m25 = config::parse_kdl("workers \"max-25\"\n" + complete);
     auto w_cap8 = config::parse_kdl("workers \"auto\" max=8\n" + complete);
     auto w_m2c12 = config::parse_kdl("workers \"max-2\" max=12\n" + complete);
+    auto const auto_h = config::detect_auto_parallelism();
     auto want_m2 = host_h > 2 ? host_h - 2 : 1u;
-    if (!w_auto || w_auto->workers != host_h || w_auto->workers_clamped_from ||
+    auto want_a2 = auto_h > 2 ? auto_h - 2 : 1u;
+    if (!w_auto || w_auto->workers != auto_h || w_auto->workers_clamped_from ||
         !w_max || w_max->workers != host_h || !w_m2 || w_m2->workers != want_m2 ||
-        !w_a2 || w_a2->workers != want_m2 || !w_m25 || w_m25->workers != (host_h > 25 ? host_h - 25 : 1u) ||
-        !w_cap8 || w_cap8->workers != std::min(host_h, 8u) ||
+        !w_a2 || w_a2->workers != want_a2 || !w_m25 || w_m25->workers != (host_h > 25 ? host_h - 25 : 1u) ||
+        !w_cap8 || w_cap8->workers != std::min(auto_h, 8u) ||
         !w_m2c12 || w_m2c12->workers != std::min(want_m2, 12u)) return 1;
     for (auto bad_w : {"workers 0\n", "workers -1\n", "workers 4 max=2\n", "workers \"auto\" max=0\n",
                        "workers \"auto\" max=-1\n", "workers \"auto\" other=1\n", "workers \"\"\n",

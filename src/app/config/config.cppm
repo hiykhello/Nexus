@@ -376,8 +376,10 @@ export namespace config {
     [[nodiscard]] auto reload_identity(std::string_view input,ReloadIdentity scope=ReloadIdentity::full) -> std::expected<std::string,std::string>;
     [[nodiscard]] auto reload_identities(std::string_view input) -> std::expected<ReloadIdentities,std::string>;
     [[nodiscard]] auto detect_host_parallelism() noexcept -> unsigned;
+    [[nodiscard]] auto detect_auto_parallelism() noexcept -> unsigned;
     [[nodiscard]] auto validate_workers_spec(std::string_view spec) noexcept -> bool;
-    [[nodiscard]] auto resolve_workers_spec(std::string_view spec, std::optional<unsigned> max_cap, unsigned host_parallelism) -> std::expected<unsigned, std::string>;
+    [[nodiscard]] auto resolve_workers_spec(std::string_view spec, std::optional<unsigned> max_cap, unsigned host_parallelism,
+        std::optional<unsigned> auto_parallelism = {}) -> std::expected<unsigned, std::string>;
     [[nodiscard]] auto parse_kdl(std::string_view input) -> std::expected<Config, std::string>; [[nodiscard]] auto parse_provider_manifest(std::string_view input) -> std::expected<Config, std::string>;
     auto outbound_index(Config const&,std::string_view,std::optional<std::string> const&,std::string_view) -> std::optional<std::size_t>;
     auto bind_outbound_selectors(Config&,std::string_view,std::optional<std::string> const&) -> std::expected<void,std::string>;

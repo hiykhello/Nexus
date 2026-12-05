@@ -1,10 +1,14 @@
 // Thread-per-core SharedWorkerPool and Server pooled-worker lifecycle implementation.
 module;
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/task.hpp>
+#include <boost/corosio/delay.hpp>
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/endpoint.hpp>
 
 module relay;
 import std;
+import capy;
 import corosio;
 import functional;
 import dns.tls_query;
@@ -84,6 +88,34 @@ namespace relay {
             }
         }
 
+        static auto run_slot_bounded(Slot& slot, std::chrono::milliseconds wait) -> void {
+            struct Guard {
+                io::io_context& ctx;
+                std::stop_source stop{};
+                bool armed = false, done = false;
+                ~Guard() {
+                    if (!armed || done) return;
+                    stop.request_stop();
+                    while (!done) {
+                        ctx.restart();
+                        try { if (!ctx.run_one()) break; } catch (...) {}
+                    }
+                }
+            } guard{*slot.io};
+            auto finish = [&]() noexcept { guard.done = true; slot.io->stop(); };
+            capy::run_async(slot.io->get_executor(), guard.stop.get_token(), finish,
+                [finish](std::exception_ptr) noexcept { finish(); })(
+                [](std::chrono::milliseconds d) -> capy::task<> { (void)co_await io::delay(d); }(wait));
+            guard.armed = true;
+            slot.io->restart();
+            if (slot.has_cmds.load(std::memory_order_seq_cst) ||
+                slot.stop_requested.load(std::memory_order_seq_cst)) {
+                guard.stop.request_stop();
+                return;
+            }
+            (void)slot.io->run();
+        }
+
         static auto run_slot(Slot& slot, std::size_t index, std::size_t count) noexcept -> void {
             platform::apply_worker_affinity(index, count);
             try {
@@ -119,11 +151,15 @@ namespace relay {
                         });
                         continue;
                     }
-                    slot.io->restart();
-                    if (slot.has_cmds.load(std::memory_order_seq_cst) || slot.stop_requested.load(std::memory_order_seq_cst))
-                        continue;
-                    if (wait <= 0ms) (void)slot.io->poll();
-                    else (void)slot.io->run_for(wait);
+                    if (wait <= 0ms) {
+                        slot.io->restart();
+                        if (slot.has_cmds.load(std::memory_order_seq_cst) ||
+                            slot.stop_requested.load(std::memory_order_seq_cst))
+                            continue;
+                        (void)slot.io->poll();
+                    } else {
+                        run_slot_bounded(slot, wait);
+                    }
                     auto const now = Clock::now();
                     for (auto& e : slot.servers) {
                         if (!e.worker || e.failed_reported) continue;

@@ -77,6 +77,8 @@ export namespace tls {
         [[nodiscard]] auto certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,RawClientError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,std::span<std::span<std::uint8_t const> const> anchors,
             PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,RawClientError>;
+        [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,SharedTrustAnchors const& anchors,
+            PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,RawClientError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,CertificateVerifier const& verifier) -> std::expected<void,RawClientError>;
         template<class Verifier>
         [[nodiscard]] auto certificate_with(std::span<std::uint8_t const> message,Verifier&& verifier,std::size_t maximum_body=4194300) -> std::expected<void,RawClientError> {

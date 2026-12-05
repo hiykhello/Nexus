@@ -215,6 +215,28 @@ namespace platform {
         }
     }
 
+    auto detect_pcore_parallelism() noexcept -> unsigned {
+        try {
+            if (char const* disable = std::getenv("NEXUS_NO_WORKER_AFFINITY")) {
+                std::string_view val(disable);
+                if (val == "1" || val == "true") return 0;
+            }
+            CpuSet inherited;
+            if (!get_thread_affinity(inherited)) return 0;
+            int const inherited_count = inherited.count();
+            if (inherited_count <= 1) return 0;
+            auto const& topo = cached_hybrid_topology();
+            if (topo.pcores.empty()) return 0;
+            std::size_t allowed = 0;
+            for (unsigned cpu : topo.pcores)
+                if (inherited.is_set(cpu)) ++allowed;
+            if (allowed == 0 || allowed >= static_cast<std::size_t>(inherited_count)) return 0;
+            return static_cast<unsigned>(allowed);
+        } catch (...) {
+            return 0;
+        }
+    }
+
     auto apply_worker_affinity(std::size_t worker_index, std::size_t worker_count) noexcept -> void {
         if (worker_count == 0) return;
         try {

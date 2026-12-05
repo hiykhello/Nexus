@@ -125,6 +125,14 @@ namespace rules {
     }
 
     auto Matcher::compile(RuleSet&& set) -> std::expected<Matcher, Error> {
+        auto result = compile_raw(std::move(set));
+        if (!result) return result;
+        result->index_root_range(0, result->roots_.size());
+        result->finalize_root_index();
+        return result;
+    }
+
+    auto Matcher::compile_raw(RuleSet&& set) -> std::expected<Matcher, Error> {
         if (set.rules.size() > max_rules)
             return std::unexpected(Error{ErrorCode::limit, "rule nesting or count exceeds limit"});
         Matcher result;
@@ -253,28 +261,35 @@ namespace rules {
         };
         for (auto const& rule : normalized->rules) result.roots_.push_back(append(append, rule));
         normalized->rules = {};
-        for (std::size_t i = 0; i < result.roots_.size(); ++i) {
-            auto const& entry = result.entries_[result.roots_[i]];
-            if (entry.kind == Kind::domain) { result.domains_.push_back({entry.text, i}); result.domain_roots_.push_back(i); }
-            else if (entry.kind == Kind::suffix) { result.suffixes_.push_back({entry.text, i}); result.domain_roots_.push_back(i); }
+        return result;
+    }
+
+    auto Matcher::index_root_range(std::size_t first, std::size_t last) -> void {
+        for (std::size_t i = first; i < last; ++i) {
+            auto const& entry = entries_[roots_[i]];
+            if (entry.kind == Kind::domain) { domains_.push_back({entry.text, i}); domain_roots_.push_back(i); }
+            else if (entry.kind == Kind::suffix) { suffixes_.push_back({entry.text, i}); domain_roots_.push_back(i); }
             else if (entry.kind == Kind::ip) {
-                result.ip_roots_.push_back(i);
-                auto& index = entry.ip.family == matcher_detail::af_inet ? result.ipv4_ : result.ipv6_;
-                auto group = std::ranges::find(index, entry.ip.prefix, &IpGroup::prefix);
+                ip_roots_.push_back(i);
+                auto& index = entry.ip.family == matcher_detail::af_inet ? ipv4_ : ipv6_;
+                auto group = std::ranges::find_if(index, [&](IpGroup const& g) noexcept { return g.prefix == entry.ip.prefix; });
                 if (group == index.end()) {
                     index.push_back({entry.ip.prefix, {}});
                     group = std::prev(index.end());
                 }
                 group->entries.push_back({matcher_detail::network_address(entry.ip.address, entry.ip.prefix), i});
-            } else result.unindexed_.push_back(i);
+            } else unindexed_.push_back(i);
         }
+    }
+
+    auto Matcher::finalize_root_index() -> void {
         auto sort_domain = [&](auto& index) {
             std::ranges::sort(index, [&](IndexedDomain const& a, IndexedDomain const& b) {
                 return std::tie(a.text, a.rule) < std::tie(b.text, b.rule);
             });
         };
-        sort_domain(result.domains_);
-        sort_domain(result.suffixes_);
+        sort_domain(domains_);
+        sort_domain(suffixes_);
         auto sort_ip = [](IpIndex& index) {
             for (auto& group : index) {
                 std::ranges::sort(group.entries, [](IndexedIp const& a, IndexedIp const& b) {
@@ -282,8 +297,7 @@ namespace rules {
                 });
             }
         };
-        sort_ip(result.ipv4_);
-        sort_ip(result.ipv6_);
-        return result;
+        sort_ip(ipv4_);
+        sort_ip(ipv6_);
     }
 }

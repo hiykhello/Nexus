@@ -73,7 +73,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 
 ## 4. 规则索引与缓存
 
-配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。平铺型 `schema-version 2` / `kind "predicate"` KDL 规则集在 `src/net/rules/kdl.cpp` 走零 DOM 单遍扫描快路径（遇嵌套逻辑、转义或非法语法无缝回退 Glaze 全量解析），`RouteProgram::compile()` 与 `Matcher::compile(RuleSet&&)`（`src/net/rules/program.cpp`、`matcher.cpp`）以移动语义单次规范化并在构树后即刻释放中间规则向量，降低大规模规则集冷启动耗时与峰值 HWM。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
+配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。平铺型 `schema-version 2` / `kind "predicate"` KDL 规则集在 `src/net/rules/kdl.cpp` 走零 DOM 单遍扫描快路径（遇嵌套逻辑、转义或非法语法无缝回退 Glaze 全量解析）；`RouteProgram::compile()` 与 `Matcher::compile_raw(RuleSet&&)`（`src/net/rules/program.cpp`、`matcher.cpp`）以移动语义单次规范化、在构树后即刻释放中间规则向量，并对已建立 `local_any_indexes_` 的大规模规则集指令按需跳过全局重复索引与排序，同步压缩冷启动耗时、常驻 RSS 与峰值 HWM。TLS 服务端证书链验签路径（`src/net/tls/certificate_trust.cpp`）基于不可变 `SharedTrustAnchors` 维护无锁 `thread_local` `X509_STORE` 缓存，消除每连接重复 `d2i_X509` 解析与信任库重建。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
 
 首个命中与信息不足语义始终优先于索引加速；缓存按代次隔离配置变化，DNS TTL、负缓存、同键合并及乐观后台刷新见[DNS 设计](dns.md)，批写阈值与持久化边界见[缓存与状态](state-and-cache.md)。
 
