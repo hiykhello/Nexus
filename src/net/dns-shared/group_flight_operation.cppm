@@ -39,6 +39,41 @@ export namespace dns_shared {
             }
             co_return capy::results<>{};
         }
+        [[gnu::noinline]] auto begin_cache_token(Entry& entry) noexcept -> std::optional<Token> {
+            auto const& key = entry.flight->key;
+            try {
+                if (entry.flight->started_background) {
+                    auto registered = cache_.begin_refresh(key.cache, time_ms(Clock::now()), 256);
+                    if (registered && *registered) return **registered;
+                } else {
+                    auto registered = cache_.begin_query(key.cache);
+                    if (registered) return *registered;
+                }
+            } catch (std::bad_alloc const&) {}
+            return std::nullopt;
+        }
+        [[gnu::noinline]] auto publish_cache_result(
+            Entry& entry, FlightGroup::Result const& answer, Clock::time_point available, Token const& token) noexcept -> void {
+            using Error = d::detail::ResolveError;
+            auto const& key = entry.flight->key;
+            try {
+                group_.while_live(entry.flight, [&] {
+                    if (answer) {
+                        if constexpr (requires { cache_.publish_from(key.cache, *answer, time_ms(available), time_ms(Clock::now()), token); })
+                            (void)cache_.publish_from(key.cache, *answer, time_ms(available), time_ms(Clock::now()), token);
+                        else (void)cache_.publish(key.cache, *answer, time_ms(Clock::now()), token);
+                    } else if (answer.error() == Error::name_not_found || answer.error() == Error::no_data) {
+                        auto ttl = entry.resolver.negative_cache_ttl();
+                        auto kind = answer.error() == Error::name_not_found ? d::NegativeKind::name_not_found : d::NegativeKind::no_data;
+                        if (ttl) {
+                            if constexpr (requires { cache_.publish_negative_from(key.cache, kind, *ttl, time_ms(available), time_ms(Clock::now()), token); })
+                                (void)cache_.publish_negative_from(key.cache, kind, *ttl, time_ms(available), time_ms(Clock::now()), token);
+                            else (void)cache_.publish_negative(key.cache, kind, *ttl, time_ms(Clock::now()), token);
+                        } else (void)cache_.invalidate(key.cache, time_ms(Clock::now()), token);
+                    }
+                });
+            } catch (std::bad_alloc const&) {}
+        }
         auto work(Entry& entry) -> capy::task<capy::results<>> {
             using Error = d::detail::ResolveError;
             FlightGroup::Result answer = std::unexpected(Error::state);
@@ -46,15 +81,7 @@ export namespace dns_shared {
             try {
                 auto const& key = entry.flight->key;
                 std::optional<Token> token;
-                if (key.use_cache) try {
-                    if (entry.flight->started_background) {
-                        auto registered = cache_.begin_refresh(key.cache, time_ms(Clock::now()), 256);
-                        if (registered && *registered) token = **registered;
-                    } else {
-                        auto registered = cache_.begin_query(key.cache);
-                        if (registered) token = *registered;
-                    }
-                } catch (std::bad_alloc const&) {}
+                if (key.use_cache) token = begin_cache_token(entry);
                 struct Registration {
                     Cache& cache;
                     std::optional<Token>& token;
@@ -68,25 +95,7 @@ export namespace dns_shared {
                 }
                 answer = co_await entry.resolver.resolve_random(key.upstream, {key.cache.name, key.cache.type}, Clock::now() + network_timeout_);
                 available = Clock::now();
-                if (token) {
-                    try {
-                        group_.while_live(entry.flight, [&] {
-                            if (answer) {
-                                if constexpr (requires { cache_.publish_from(key.cache, *answer, time_ms(available), time_ms(Clock::now()), *token); })
-                                    (void)cache_.publish_from(key.cache, *answer, time_ms(available), time_ms(Clock::now()), *token);
-                                else (void)cache_.publish(key.cache, *answer, time_ms(Clock::now()), *token);
-                            } else if (answer.error() == Error::name_not_found || answer.error() == Error::no_data) {
-                                auto ttl = entry.resolver.negative_cache_ttl();
-                                auto kind = answer.error() == Error::name_not_found ? d::NegativeKind::name_not_found : d::NegativeKind::no_data;
-                                if (ttl) {
-                                    if constexpr (requires { cache_.publish_negative_from(key.cache, kind, *ttl, time_ms(available), time_ms(Clock::now()), *token); })
-                                        (void)cache_.publish_negative_from(key.cache, kind, *ttl, time_ms(available), time_ms(Clock::now()), *token);
-                                    else (void)cache_.publish_negative(key.cache, kind, *ttl, time_ms(Clock::now()), *token);
-                                } else (void)cache_.invalidate(key.cache, time_ms(Clock::now()), *token);
-                            }
-                        });
-                    } catch (std::bad_alloc const&) {}
-                }
+                if (token) publish_cache_result(entry, answer, available, *token);
             } catch (...) { answer = std::unexpected(Error::state); }
             auto negative_ttl = !answer && (answer.error() == Error::name_not_found || answer.error() == Error::no_data) ?
                 entry.resolver.negative_cache_ttl() : std::optional<std::uint32_t>{};

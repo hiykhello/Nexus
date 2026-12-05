@@ -23,6 +23,29 @@ namespace dns_shared {
         }
         co_return capy::results<>{};
     }
+    namespace {
+        auto to_ms(std::chrono::steady_clock::time_point t) noexcept -> std::uint64_t {
+            auto n = std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count();
+            return n < 0 ? 0 : static_cast<std::uint64_t>(n);
+        }
+        [[gnu::noinline]] auto begin_response_cache_token(
+            d::ResponseCache& cache, auto const& cache_key, bool edns) noexcept -> std::optional<d::CacheToken> {
+            try {
+                if (auto t = cache.begin(cache_key, edns)) return *t;
+            } catch (std::bad_alloc const&) {}
+            return std::nullopt;
+        }
+        [[gnu::noinline]] auto publish_response_cache_token(
+            FlightGroup& group, FlightGroup::Flight* flight, d::ResponseCache& cache,
+            auto const& cache_key, auto const& response,
+            std::chrono::steady_clock::time_point completed, d::CacheToken const& token) noexcept -> void {
+            try {
+                group.while_live(flight, [&] {
+                    (void)cache.publish_from(cache_key, response, to_ms(completed), to_ms(std::chrono::steady_clock::now()), token);
+                });
+            } catch (std::bad_alloc const&) {}
+        }
+    }
     auto ResponseFlightOwner::work(Entry& entry) -> capy::task<capy::results<>> {
         using Error=d::detail::ResolveError;
         FlightGroup::RawResult answer=std::unexpected(Error::state);
@@ -31,7 +54,7 @@ namespace dns_shared {
         try {
             auto const& key=entry.flight->key;
             std::optional<d::CacheToken> token;
-            if (key.use_cache) try { auto t=cache_.begin(key.cache,key.edns);if (t) token=*t; } catch (std::bad_alloc const&) {}
+            if (key.use_cache) token=begin_response_cache_token(cache_,key.cache,key.edns);
             struct Registration { d::ResponseCache& cache;std::optional<d::CacheToken>& token;
                 ~Registration() { if (token) (void)cache.cancel(*token); } } registration{cache_,token};
             answer=co_await entry.query.run(key.upstream,key.cache.view,{key.cache.name,key.cache.type},Clock::now()+timeout_,key.tcp,key.edns,true,key.subnet,key.protection.get());
@@ -39,8 +62,7 @@ namespace dns_shared {
             if (answer) {
                 auto ttl=d::ResponseCache::lifetime(*answer,{key.cache.name,key.cache.type});
                 if (ttl) expires=completed+std::chrono::seconds(*ttl);
-                if (token) try { group_.while_live(entry.flight,[&] { (void)cache_.publish_from(key.cache,*answer,ms(completed),ms(Clock::now()),*token); }); }
-                    catch (std::bad_alloc const&) {}
+                if (token) publish_response_cache_token(group_,entry.flight,cache_,key.cache,*answer,completed,*token);
             }
         } catch (...) { answer=std::unexpected(Error::state); }
         entry.finished=true;group_.complete_raw(entry.flight,std::move(answer),completed,expires);entry.flight->control.wake();
