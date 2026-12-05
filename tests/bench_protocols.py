@@ -75,6 +75,30 @@ class EchoServer:
         self.sock.close()
 
 
+def _echo_full_duplex(s: socket.socket, payload: bytes) -> None:
+    send_err: list[BaseException] = []
+
+    def _sender() -> None:
+        try:
+            s.sendall(payload)
+        except BaseException as exc:
+            send_err.append(exc)
+
+    th = threading.Thread(target=_sender, daemon=True)
+    th.start()
+    got = 0
+    view = memoryview(payload)
+    while got < len(payload):
+        chunk = s.recv(65536)
+        assert chunk, "unexpected EOF"
+        assert chunk == view[got : got + len(chunk)].tobytes(), "payload corruption"
+        got += len(chunk)
+    th.join(timeout=10.0)
+    assert not th.is_alive(), "sender thread stalled"
+    if send_err:
+        raise send_err[0]
+
+
 def socks5_transfer(proxy_port: int, dst_port: int, payload: bytes) -> float:
     t0 = time.perf_counter()
     with socket.create_connection(("127.0.0.1", proxy_port), timeout=10.0) as s:
@@ -85,14 +109,7 @@ def socks5_transfer(proxy_port: int, dst_port: int, payload: bytes) -> float:
         rep = s.recv(10)
         assert len(rep) >= 4 and rep[1] == 0
         lat_ms = (time.perf_counter() - t0) * 1000.0
-        s.sendall(payload)
-        got = 0
-        view = memoryview(payload)
-        while got < len(payload):
-            chunk = s.recv(65536)
-            assert chunk, "unexpected EOF"
-            assert chunk == view[got : got + len(chunk)].tobytes(), "payload corruption"
-            got += len(chunk)
+        _echo_full_duplex(s, payload)
     return lat_ms
 
 
@@ -107,14 +124,7 @@ def http_connect_transfer(proxy_port: int, dst_port: int, payload: bytes) -> flo
             buf += c
         assert b"200" in buf.split(b"\r\n", 1)[0]
         lat_ms = (time.perf_counter() - t0) * 1000.0
-        s.sendall(payload)
-        got = 0
-        view = memoryview(payload)
-        while got < len(payload):
-            chunk = s.recv(65536)
-            assert chunk
-            assert chunk == view[got : got + len(chunk)].tobytes()
-            got += len(chunk)
+        _echo_full_duplex(s, payload)
     return lat_ms
 
 
@@ -184,7 +194,8 @@ def run_benchmark(nexus: pathlib.Path, payload_mib: int, iterations: int) -> dic
                         "p50_connect_ms": round(statistics.median(lats_sorted), 3),
                         "p95_connect_ms": round(p95, 3),
                     })
-                time.sleep(0.1)
+                # Wait past SplicePipePool's 500 ms idle TTL so pooled pipes are reclaimed before FD leak check.
+                time.sleep(0.8)
                 rss_end, fds_end = read_rss_mib_and_fds(proc.pid)
             finally:
                 proc.terminate()

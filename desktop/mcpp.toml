@@ -42,7 +42,8 @@ tun-helper-macos = ["tun-helper"]
 nexus.slint-cpp-sdk = "=1.19.1"
 
 [profile.release]
-opt = 3
+opt = "z"
+lto = true
 strip = true
 
 [build]
@@ -105,7 +106,8 @@ sources = [
 ]
 
 [target.'cfg(os = "linux")'.build]
-ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now"]
+cxxflags = ["-fmerge-all-constants"]
+ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
 [target.'cfg(os = "windows")'.build]
 defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]
