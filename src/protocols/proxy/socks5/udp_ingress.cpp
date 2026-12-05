@@ -176,8 +176,15 @@ namespace socks5 {
                 if (fd>=0) ready.emplace_back(fd,Direction::read);
         }
 
+        // Keep watches alive for the lifetime of each underlying socket so Windows IOCP
+        // never re-duplicates and re-assigns a handle whose kernel object is already bound.
         std::erase_if(watches_,[&](auto const& watch) {
-            return std::ranges::none_of(ready,[&](auto const& item) {return item.first==watch.fd;});
+            if (watch.fd==fd_) return false;
+            if (std::ranges::find(direct,watch.fd)!=direct.end()) return false;
+            return std::ranges::none_of(aliases_,[&](auto const& relay) {
+                auto d=relay.socket->native_handles();
+                return std::ranges::find(d,watch.fd)!=d.end();
+            });
         });
         for (auto [fd,direction]:ready) {
             (void)direction;

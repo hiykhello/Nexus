@@ -33,13 +33,13 @@ hash    = "fnv1a:27d192be7cc8c582"
 variant = "1a6df44a3c5f76fc4e8ed97fa1663bf95e5b68aa7afb53e11dcdd6125ac55892"
 patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:c775c12c3383e80b51c29a66a79825ad94c60c3be4e0ef86c6acbae0b0750319"]
 
-[package."nexus.corosio-source+p1b2ac9633df1"]
+[package."nexus.corosio-source+p7e9ec9cdcf99"]
 namespace = "nexus"
 version = "0.3.14"
 source  = "index+nexus@0.3.14"
-hash    = "fnv1a:5341299316fde2f1"
-variant = "1b2ac9633df1260c5fb8cf15535531243383bebacb8a6dfcd1db46d733debc50"
-patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:f69a7cbab28b124590a4c75f1faf57b0f5b6d154e718811c9aac5fb2494f2df1"]
+hash    = "fnv1a:ebb72e976266111a"
+variant = "7e9ec9cdcf99db554cfbd8e4f1b0a1a2247a504ce528b0c7c6debf3d2eb228e1"
+patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:3fe82e8c33b8d674011a9824dce0a3be8070a2b311b5aec46efa3206d2cdcb65"]
 
 [package."nexus.glaze-kdl"]
 namespace = "nexus"

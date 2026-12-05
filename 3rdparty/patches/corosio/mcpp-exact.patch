@@ -395,7 +395,312 @@
 +#endif
 --- a/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/native/detail/uring/uring_types.hpp
 +++ b/corosio-6c1c983fa7ff1d6077878c04635ec5f74c363b63/include/boost/corosio/native/detail/uring/uring_types.hpp
-@@ -2208,11 +2208,11 @@
+@@ -107,7 +107,9 @@
+     uring_read_op rd_;
+     uring_write_op wr_;
+     uring_connect_op conn_;
+-    uring_wait_op wait_op_;
++    uring_wait_op wait_rd_;
++    uring_wait_op wait_wr_;
++    uring_wait_op wait_er_;
+ 
+     mutable detail::speculative_state spec_;
+ 
+@@ -348,30 +350,35 @@
+         std::stop_token token,
+         std::error_code* ec) override
+     {
+-        int poll_flags = 0;
++        uring_wait_op* op_ptr = &wait_er_;
++        int poll_flags        = POLLPRI | POLLERR | POLLHUP;
+         switch (w)
+         {
+         case wait_type::read:
++            op_ptr     = &wait_rd_;
+             poll_flags = POLLIN;
+             break;
+         case wait_type::write:
++            op_ptr     = &wait_wr_;
+             poll_flags = POLLOUT;
+             break;
+         case wait_type::error:
++            op_ptr     = &wait_er_;
+             poll_flags = POLLPRI | POLLERR | POLLHUP;
+             break;
+         }
+-        wait_op_.prepare(
++        auto& op = *op_ptr;
++        op.prepare(
+             cont, ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
+             token);
+         sched_->work_started();
+-        if (wait_op_.cancelled.load(std::memory_order_acquire))
++        if (op.cancelled.load(std::memory_order_acquire))
+         {
+             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
+-            sched_->push_completed_locked(&wait_op_);
++            sched_->push_completed_locked(&op);
+             return std::noop_coroutine();
+         }
+-        uring_submit_op(*sched_, &wait_op_);
++        uring_submit_op(*sched_, &op);
+         return std::noop_coroutine();
+     }
+ 
+@@ -393,9 +400,11 @@
+         // A connect completing after this belongs to the descriptor
+         // the caller takes; see close_socket().
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+-            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_op_});
++            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+         int fd           = fd_;
+         fd_              = -1;
+         family_          = AF_UNSPEC;
+@@ -409,7 +418,7 @@
+     void cancel() noexcept override
+     {
+         if (fd_ >= 0)
+-            sched_->cancel_ops({&rd_, &wr_, &conn_, &wait_op_});
++            sched_->cancel_ops({&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+     }
+ 
+     /// Cancel in-flight ops, close the fd, and reset cached endpoints.
+@@ -420,10 +429,12 @@
+         // A connect completing after this must not write endpoints into
+         // a closed impl that may be recycled.
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+         {
+-            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_op_});
++            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+             ::close(fd_);
+             fd_ = -1;
+         }
+@@ -471,7 +482,9 @@
+         BOOST_COROSIO_ASSERT(!rd_.stop_cb);
+         BOOST_COROSIO_ASSERT(!wr_.stop_cb);
+         BOOST_COROSIO_ASSERT(!conn_.stop_cb);
+-        BOOST_COROSIO_ASSERT(!wait_op_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_rd_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_wr_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_er_.stop_cb);
+         family_ = AF_UNSPEC;
+         spec_.reset();
+     }
+@@ -1071,7 +1084,9 @@
+     uring_read_op rd_;
+     uring_write_op wr_;
+     uring_local_connect_op conn_;
+-    uring_wait_op wait_op_;
++    uring_wait_op wait_rd_;
++    uring_wait_op wait_wr_;
++    uring_wait_op wait_er_;
+ 
+     mutable detail::speculative_state spec_;
+ 
+@@ -1309,30 +1324,35 @@
+         std::stop_token token,
+         std::error_code* ec) override
+     {
+-        int poll_flags = 0;
++        uring_wait_op* op_ptr = &wait_er_;
++        int poll_flags        = POLLPRI | POLLERR | POLLHUP;
+         switch (w)
+         {
+         case wait_type::read:
++            op_ptr     = &wait_rd_;
+             poll_flags = POLLIN;
+             break;
+         case wait_type::write:
++            op_ptr     = &wait_wr_;
+             poll_flags = POLLOUT;
+             break;
+         case wait_type::error:
++            op_ptr     = &wait_er_;
+             poll_flags = POLLPRI | POLLERR | POLLHUP;
+             break;
+         }
+-        wait_op_.prepare(
++        auto& op = *op_ptr;
++        op.prepare(
+             cont, ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
+             token);
+         sched_->work_started();
+-        if (wait_op_.cancelled.load(std::memory_order_acquire))
++        if (op.cancelled.load(std::memory_order_acquire))
+         {
+             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
+-            sched_->push_completed_locked(&wait_op_);
++            sched_->push_completed_locked(&op);
+             return std::noop_coroutine();
+         }
+-        uring_submit_op(*sched_, &wait_op_);
++        uring_submit_op(*sched_, &op);
+         return std::noop_coroutine();
+     }
+ 
+@@ -1355,9 +1375,11 @@
+         // A connect completing after this belongs to the descriptor
+         // the caller takes; see close_socket().
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+-            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_op_});
++            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+         int fd           = fd_;
+         fd_              = -1;
+         family_          = AF_UNSPEC;
+@@ -1369,7 +1391,7 @@
+     void cancel() noexcept override
+     {
+         if (fd_ >= 0)
+-            sched_->cancel_ops({&rd_, &wr_, &conn_, &wait_op_});
++            sched_->cancel_ops({&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+     }
+ 
+     /// Cancel in-flight ops, close the fd, and reset cached endpoints.
+@@ -1379,10 +1401,12 @@
+         // A connect completing after this must not write endpoints into
+         // a closed impl that may be recycled.
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+         {
+-            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_op_});
++            sched_->flush_after_cancel(fd_, {&rd_, &wr_, &conn_, &wait_rd_, &wait_wr_, &wait_er_});
+             ::close(fd_);
+             fd_ = -1;
+         }
+@@ -1410,7 +1434,9 @@
+         BOOST_COROSIO_ASSERT(!rd_.stop_cb);
+         BOOST_COROSIO_ASSERT(!wr_.stop_cb);
+         BOOST_COROSIO_ASSERT(!conn_.stop_cb);
+-        BOOST_COROSIO_ASSERT(!wait_op_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_rd_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_wr_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_er_.stop_cb);
+         spec_.reset();
+     }
+ 
+@@ -1936,7 +1962,9 @@
+     uring_connect_op conn_;
+     uring_dgram_send_op send_;
+     uring_dgram_recv_op recv_;
+-    uring_wait_op wait_op_;
++    uring_wait_op wait_rd_;
++    uring_wait_op wait_wr_;
++    uring_wait_op wait_er_;
+ 
+     mutable detail::speculative_state spec_;
+ 
+@@ -2077,30 +2105,35 @@
+         std::stop_token token,
+         std::error_code* ec) override
+     {
+-        int poll_flags = 0;
++        uring_wait_op* op_ptr = &wait_er_;
++        int poll_flags        = POLLPRI | POLLERR | POLLHUP;
+         switch (w)
+         {
+         case wait_type::read:
++            op_ptr     = &wait_rd_;
+             poll_flags = POLLIN;
+             break;
+         case wait_type::write:
++            op_ptr     = &wait_wr_;
+             poll_flags = POLLOUT;
+             break;
+         case wait_type::error:
++            op_ptr     = &wait_er_;
+             poll_flags = POLLPRI | POLLERR | POLLHUP;
+             break;
+         }
+-        wait_op_.prepare(
++        auto& op = *op_ptr;
++        op.prepare(
+             cont, ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
+             token);
+         sched_->work_started();
+-        if (wait_op_.cancelled.load(std::memory_order_acquire))
++        if (op.cancelled.load(std::memory_order_acquire))
+         {
+             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
+-            sched_->push_completed_locked(&wait_op_);
++            sched_->push_completed_locked(&op);
+             return std::noop_coroutine();
+         }
+-        uring_submit_op(*sched_, &wait_op_);
++        uring_submit_op(*sched_, &op);
+         return std::noop_coroutine();
+     }
+ 
+@@ -2122,10 +2155,12 @@
+         // A connect completing after this belongs to the descriptor
+         // the caller takes; see close_socket().
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+             sched_->flush_after_cancel(
+-                fd_, {&conn_, &send_, &recv_, &wait_op_});
++                fd_, {&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+         int fd           = fd_;
+         fd_              = -1;
+         family_          = AF_UNSPEC;
+@@ -2137,7 +2172,7 @@
+     void cancel() noexcept override
+     {
+         if (fd_ >= 0)
+-            sched_->cancel_ops({&conn_, &send_, &recv_, &wait_op_});
++            sched_->cancel_ops({&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+     }
+ 
+     /// Cancel in-flight ops, close the fd, and reset cached endpoints.
+@@ -2147,11 +2182,13 @@
+         // A connect completing after this must not write endpoints into
+         // a closed impl that may be recycled.
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+         {
+             sched_->flush_after_cancel(
+-                fd_, {&conn_, &send_, &recv_, &wait_op_});
++                fd_, {&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+             ::close(fd_);
+             fd_ = -1;
+         }
+@@ -2183,7 +2220,9 @@
+         BOOST_COROSIO_ASSERT(!conn_.stop_cb);
+         BOOST_COROSIO_ASSERT(!send_.stop_cb);
+         BOOST_COROSIO_ASSERT(!recv_.stop_cb);
+-        BOOST_COROSIO_ASSERT(!wait_op_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_rd_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_wr_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_er_.stop_cb);
+         family_ = AF_UNSPEC;
+         spec_.reset();
+     }
+@@ -2208,11 +2247,11 @@
          iovec iovecs[uring_max_iov];
          int iovec_count = copy_to_iovec(buffers, iovecs);
          bool stop_now   = token.stop_possible() && token.stop_requested();
@@ -409,7 +714,110 @@
          if (!have_sync_res && spec_.may_speculate_write())
          {
              msghdr msg{};
-@@ -2871,11 +2871,11 @@
+@@ -2584,7 +2623,9 @@
+     uring_local_connect_op conn_;
+     uring_dgram_send_op send_;
+     uring_dgram_recv_op recv_;
+-    uring_wait_op wait_op_;
++    uring_wait_op wait_rd_;
++    uring_wait_op wait_wr_;
++    uring_wait_op wait_er_;
+ 
+     mutable detail::speculative_state spec_;
+ 
+@@ -2725,30 +2766,35 @@
+         std::stop_token token,
+         std::error_code* ec) override
+     {
+-        int poll_flags = 0;
++        uring_wait_op* op_ptr = &wait_er_;
++        int poll_flags        = POLLPRI | POLLERR | POLLHUP;
+         switch (w)
+         {
+         case wait_type::read:
++            op_ptr     = &wait_rd_;
+             poll_flags = POLLIN;
+             break;
+         case wait_type::write:
++            op_ptr     = &wait_wr_;
+             poll_flags = POLLOUT;
+             break;
+         case wait_type::error:
++            op_ptr     = &wait_er_;
+             poll_flags = POLLPRI | POLLERR | POLLHUP;
+             break;
+         }
+-        wait_op_.prepare(
++        auto& op = *op_ptr;
++        op.prepare(
+             cont, ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
+             token);
+         sched_->work_started();
+-        if (wait_op_.cancelled.load(std::memory_order_acquire))
++        if (op.cancelled.load(std::memory_order_acquire))
+         {
+             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
+-            sched_->push_completed_locked(&wait_op_);
++            sched_->push_completed_locked(&op);
+             return std::noop_coroutine();
+         }
+-        uring_submit_op(*sched_, &wait_op_);
++        uring_submit_op(*sched_, &op);
+         return std::noop_coroutine();
+     }
+ 
+@@ -2771,10 +2817,12 @@
+         // A connect completing after this belongs to the descriptor
+         // the caller takes; see close_socket().
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+             sched_->flush_after_cancel(
+-                fd_, {&conn_, &send_, &recv_, &wait_op_});
++                fd_, {&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+         int fd           = fd_;
+         fd_              = -1;
+         family_          = AF_UNSPEC;
+@@ -2786,7 +2834,7 @@
+     void cancel() noexcept override
+     {
+         if (fd_ >= 0)
+-            sched_->cancel_ops({&conn_, &send_, &recv_, &wait_op_});
++            sched_->cancel_ops({&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+     }
+ 
+     /// Cancel in-flight ops, close the fd, and reset cached endpoints.
+@@ -2796,11 +2844,13 @@
+         // A connect completing after this must not write endpoints into
+         // a closed impl that may be recycled.
+         conn_.request_cancel();
+-        wait_op_.request_cancel();
++        wait_rd_.request_cancel();
++        wait_wr_.request_cancel();
++        wait_er_.request_cancel();
+         if (fd_ >= 0)
+         {
+             sched_->flush_after_cancel(
+-                fd_, {&conn_, &send_, &recv_, &wait_op_});
++                fd_, {&conn_, &send_, &recv_, &wait_rd_, &wait_wr_, &wait_er_});
+             ::close(fd_);
+             fd_ = -1;
+         }
+@@ -2828,7 +2878,9 @@
+         BOOST_COROSIO_ASSERT(!conn_.stop_cb);
+         BOOST_COROSIO_ASSERT(!send_.stop_cb);
+         BOOST_COROSIO_ASSERT(!recv_.stop_cb);
+-        BOOST_COROSIO_ASSERT(!wait_op_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_rd_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_wr_.stop_cb);
++        BOOST_COROSIO_ASSERT(!wait_er_.stop_cb);
+         spec_.reset();
+     }
+ 
+@@ -2871,11 +2923,11 @@
          iovec iovecs[uring_max_iov];
          int iovec_count = copy_to_iovec(buffers, iovecs);
          bool stop_now   = token.stop_possible() && token.stop_requested();

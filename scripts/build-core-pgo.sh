@@ -169,7 +169,7 @@ mcpp = ">=2026.11.21.1"
 default = "llvm@23.1.6"
 
 [target.aarch64-macos]
-sysroot = "darwin@system"
+sysroot = "macosx@system"
 
 [indices]
 nexus = { path = "$ROOT/3rdparty/mcpp-index" }
