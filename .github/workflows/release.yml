@@ -31,6 +31,7 @@ concurrency:
 env:
   MCPP_VER: "2026.11.27.1"
   MCPP_LINUX_X64_SHA256: "e9f6477c10f64cdb30ae06cbed2173b523d63e4ddf3381adc50d2f9c08a537c0"
+  MCPP_LINUX_ARM64_SHA256: "bfdac6df71efe1fcf892f5ce206573a07783d7ab57881a145b7a6ddb9f43e06f"
   MCPP_WINDOWS_X64_SHA256: "0db0038c069fe25cc60b6bbe06af133ec6c4c2783f993f28e70713dfb6a17ced"
   MCPP_MACOS_ARM64_SHA256: "7de9986721801a4efc881dc5a76a0fdac7aaec0e71e638fe1a03e392a82e696e"
   SLINT_VER: "1.19.1"
@@ -320,6 +321,9 @@ jobs:
               tar -xzf "$TMP_TGZ" --strip-components=1 -C "$HOME/.local/opt/mcpp"
               rm -f "$TMP_TGZ"
               echo "$HOME/.local/opt/mcpp/bin" >> "$GITHUB_PATH"
+              if [ -x "$HOME/.local/opt/mcpp/registry/bin/xlings" ]; then
+                echo "MCPP_VENDORED_XLINGS=$HOME/.local/opt/mcpp/registry/bin/xlings" >> "$GITHUB_ENV"
+              fi
             else
               curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
               export PATH="$HOME/.xlings_data/bin:$HOME/.local/bin:$PATH"
@@ -379,17 +383,21 @@ jobs:
       - name: Install mcpp on Linux arm64
         run: |
           TMP_TGZ="/tmp/mcpp-${MCPP_VER}-arm64.tar.gz"
-          if curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-aarch64.tar.gz" \
-            || curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-arm64.tar.gz"; then
-            sudo rm -rf /opt/mcpp && sudo mkdir -p /opt/mcpp && sudo tar -xzf "$TMP_TGZ" --strip-components=1 -C /opt/mcpp && rm -f "$TMP_TGZ"
-            printf '#!/bin/sh\nset -eu\nexport MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"\nexport MCPP_VENDORED_XLINGS="${MCPP_VENDORED_XLINGS:-/opt/mcpp/registry/bin/xlings}"\nexec /opt/mcpp/bin/mcpp "$@"\n' | sudo tee /usr/local/bin/mcpp >/dev/null
-            sudo chmod 0755 /usr/local/bin/mcpp
-          else
-            curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
-            export PATH="$HOME/.xlings_data/bin:$HOME/.local/bin:$PATH"
-            xlings install mcpp -y
-            echo "$HOME/.xlings_data/bin" >> "$GITHUB_PATH"
-          fi
+          curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-aarch64.tar.gz"
+          echo "${MCPP_LINUX_ARM64_SHA256}  ${TMP_TGZ}" | sha256sum -c -
+          sudo rm -rf /opt/mcpp && sudo mkdir -p /opt/mcpp && sudo tar -xzf "$TMP_TGZ" --strip-components=1 -C /opt/mcpp && rm -f "$TMP_TGZ"
+          printf '#!/bin/sh\nset -eu\nexport MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"\nexport MCPP_VENDORED_XLINGS="${MCPP_VENDORED_XLINGS:-/opt/mcpp/registry/bin/xlings}"\nexec /opt/mcpp/bin/mcpp "$@"\n' | sudo tee /usr/local/bin/mcpp >/dev/null
+          sudo chmod 0755 /usr/local/bin/mcpp && mcpp --version
+      - name: Cache mcpp toolchain & upstream archives (arm64)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/registry
+            ~/.mcpp/cache
+            ~/.mcpp/indices
+            ~/.mcpp/musl-xpkgs
+          key: release-musl-arm64-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
+          restore-keys: release-musl-arm64-mcpp-${{ env.MCPP_VER }}-
       - name: Build static aarch64-linux-musl client-only PGO core (epoll locked for Android seccomp)
         run: |
           mkdir -p dist-android-core
@@ -426,6 +434,7 @@ jobs:
         working-directory: android
         env:
           NEXUS_CORE_BIN: ${{ github.workspace }}/dist-android-core/nexus-arm64
+          NEXUS_VERSION_NAME: ${{ needs.resolve-version.outputs.version }}
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -542,8 +551,13 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-final/* --clobber
           else
+            TARGET_ARGS=()
+            if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+              TARGET_ARGS=(--target "${GITHUB_SHA}")
+            fi
             gh release create "$TAG" release-final/* \
               --title "Nexus ${TAG}" \
               --generate-notes \
+              "${TARGET_ARGS[@]}" \
               "${DRAFT_ARGS[@]}"
           fi

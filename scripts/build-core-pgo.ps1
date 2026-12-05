@@ -75,6 +75,9 @@ nexus = { path = "$RepoRootFwd", default-features = false, features = [
 ] }
 
 [build]
+# Disable Clang's reduced BMI on MSVC ABI so diamond module imports do not lose
+# implicitly-synthesized field destructors (MicrosoftCXXABI::EmitDestructorCall crash).
+dialect_cxxflags = ["-fno-modules-reduced-bmi"]
 sources = []
 
 [profile.release]
@@ -158,22 +161,6 @@ try {
     if ($NoPgo) {
         Invoke-McppWindowsBuild $pkgDir $Out "none" "" (Join-Path $workRoot "mcpp-build.log")
     } else {
-        if (-not (Test-Path (Join-Path $origReg "data\xpkgs\xim-x-llvm\23.1.6") -PathType Container)) {
-            $fetchArgs = if ($Offline) { @("--offline", "fetch", "--profile", $Profile) } else { @("fetch", "--profile", $Profile) }
-            $prevHome = $env:MCPP_HOME
-            Push-Location $pkgDir
-            try {
-                $env:MCPP_HOME = $McppHome
-                & mcpp @fetchArgs | Out-Null
-                if ($LASTEXITCODE -ne 0 -and -not $Offline) {
-                    throw "mcpp fetch failed with exit code $LASTEXITCODE"
-                }
-            } finally {
-                Pop-Location
-                $env:MCPP_HOME = $prevHome
-            }
-        }
-        $profdataBin = Find-LlvmProfdata $origReg
         $profrawDir = Join-Path $workRoot "profraw"
         $stage1Exe = Join-Path $workRoot "nexus-pgo-gen.exe"
         $mergedProf = Join-Path $workRoot "merged.profdata"
@@ -189,6 +176,7 @@ try {
         & $py @trainArgs
         if ($LASTEXITCODE -ne 0) { throw "PGO loopback training failed with exit code $LASTEXITCODE" }
 
+        $profdataBin = Find-LlvmProfdata $origReg
         $profrawFiles = Get-ChildItem -Path $profrawDir -Filter "*.profraw" | Where-Object { $_.Length -gt 0 }
         if ($profrawFiles.Count -eq 0) { throw "Zero non-empty .profraw files generated in $profrawDir" }
         & $profdataBin merge "-output=$mergedProf" @($profrawFiles.FullName)

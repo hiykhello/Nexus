@@ -21,7 +21,9 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0-alpha"
+        versionName = providers.gradleProperty("nexusVersionName")
+            .orElse(providers.environmentVariable("NEXUS_VERSION_NAME"))
+            .getOrElse("0.1.0")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
