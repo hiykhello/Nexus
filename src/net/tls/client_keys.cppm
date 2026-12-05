@@ -64,7 +64,7 @@ export namespace tls {
         auto public_key=key.public_key(); if (!public_key) return std::unexpected(public_key.error()==crypto::Error::backend_failure ? ClientKeyError::crypto_error : ClientKeyError::key_mismatch);
         auto ext=client->extension(51); if (!ext) return std::unexpected(ClientKeyError::invalid_offer);
         auto offered=KeyShare::parse_client(ext->data); if (!offered) return std::unexpected(ClientKeyError::invalid_offer);
-        auto found=std::ranges::find(*offered,group,&KeyShareEntry::group);
+        auto found=std::ranges::find(*offered,group,[](auto const& x) noexcept { return x.group; });
         auto public_bytes=[&] { if constexpr (std::same_as<Private,crypto::X25519Private>) return std::span<std::uint8_t const>(*public_key); else return public_key->view(); }();
         if (found==offered->end() || !std::ranges::equal(found->key_exchange,public_bytes)) return std::unexpected(ClientKeyError::key_mismatch);
         auto shared=key.agree(peer->key_exchange); if (!shared) return std::unexpected(shared.error()==crypto::Error::backend_failure ? ClientKeyError::crypto_error : ClientKeyError::invalid_peer);

@@ -369,7 +369,7 @@ export namespace relay::udp_runtime {
                 state=*created;
                 g.groups.push_back({state,{},{}});
             }
-            auto group=std::ranges::find(g.groups,state,&Group::state);
+            auto group=std::ranges::find(g.groups,state,[](auto const& x) noexcept { return x.state; });
             if (group==g.groups.end()) return std::unexpected("too many UDP listeners for one key");
             group->policies.push_back(policy);
             group->endpoints.push_back(listen);

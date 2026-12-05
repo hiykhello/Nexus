@@ -45,7 +45,7 @@ export namespace anytls {
                 }
                 auto packet=number(key);
                 if (!packet || (key.size()>1 && key.front()=='0')) return std::unexpected(PaddingError::invalid);
-                if (std::ranges::find(result.records_,*packet,&Record::packet)!=result.records_.end()) return std::unexpected(PaddingError::duplicate);
+                if (std::ranges::find(result.records_,*packet,[](auto const& x) noexcept { return x.packet; })!=result.records_.end()) return std::unexpected(PaddingError::duplicate);
                 if (result.records_.size()>=64) return std::unexpected(PaddingError::too_large);
                 Record record{*packet,{}};
                 for (;;) {
@@ -73,7 +73,7 @@ export namespace anytls {
         auto stop() const noexcept -> std::uint32_t { return stop_; }
         auto steps(std::uint32_t packet) const noexcept -> std::span<PaddingStep const> {
             if (packet && packet>=stop_) return {};
-            auto record=std::ranges::find(records_,packet,&Record::packet);
+            auto record=std::ranges::find(records_,packet,[](auto const& x) noexcept { return x.packet; });
             return record==records_.end() ? std::span<PaddingStep const>{} : std::span<PaddingStep const>(record->steps);
         }
     };

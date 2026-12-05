@@ -88,7 +88,7 @@ export namespace packet {
             if (raw.family != 4 && raw.family != 6) return false;
             auto const c = mask_tun_cidr(raw);
             auto const& v = by_fam_[c.family == 4 ? 0 : 1];
-            auto it = std::ranges::upper_bound(v, c.address, {}, &TunCidr::address);
+            auto it = std::ranges::upper_bound(v, c.address, {}, [](auto const& x) noexcept -> auto const& { return x.address; });
             return it != v.begin() && tun_cidr_covers(*std::prev(it), c);
         }
     };

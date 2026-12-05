@@ -74,7 +74,7 @@ export namespace platform::network {
         if (!policy.interfaces.empty()) {
             for (std::size_t i = 0; i < policy.interfaces.size(); ++i) {
                 auto const& allowed = policy.interfaces[i];
-                auto link = std::ranges::find(snapshot.links, allowed.name, &Link::name);
+                auto link = std::ranges::find(snapshot.links, allowed.name, [](auto const& x) noexcept -> auto const& { return x.name; });
                 if (link != snapshot.links.end()) consider_link(*link, allowed.type, i);
             }
         } else {

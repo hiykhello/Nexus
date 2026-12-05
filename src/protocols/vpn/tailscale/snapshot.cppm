@@ -121,10 +121,10 @@ export namespace tailscale::snapshot {
             } else if (view.mode==cm::MapMode::delta) {
                 for (auto id:view.removed) {
                     if (id<=0 || id==self_id) return std::unexpected(Error::invalid);
-                    auto pos=std::ranges::find(next,id,&Peer::id);if (pos!=next.end()) next.erase(pos);
+                    auto pos=std::ranges::find(next,id,[](auto const& x) noexcept { return x.id; });if (pos!=next.end()) next.erase(pos);
                 }
                 for (auto const& p:view.changed) {
-                    auto pos=std::ranges::find(next,p.id,&Peer::id);
+                    auto pos=std::ranges::find(next,p.id,[](auto const& x) noexcept { return x.id; });
                     if (pos!=next.end()) *pos=own(p);
                     else {if (next.size()==next.capacity()) return std::unexpected(Error::capacity);next.push_back(own(p));}
                 }

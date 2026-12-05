@@ -471,7 +471,7 @@ export namespace config::routing_detail {
         }
         bool can_have_external_refs = false;
         for (std::size_t i = 0; i < used.size(); ++i) {
-            auto f = std::ranges::find(route.files, used[i], &NamedRouteFile::name);
+            auto f = std::ranges::find(route.files, used[i], [](auto const& x) noexcept -> auto const& { return x.name; });
             if (f == route.files.end()) continue;
             if (f->file.inline_rules) {
                 std::vector<std::string> nested;
@@ -489,7 +489,7 @@ export namespace config::routing_detail {
         for (auto& rule : result.ordered_tcp->rules) {
             if (!rule.extra.resolve_server_name) continue;
             if (!result.dns) return error("resolve server requires dns configuration");
-            auto it = std::ranges::find(result.dns->servers, *rule.extra.resolve_server_name, &DnsServer::name);
+            auto it = std::ranges::find(result.dns->servers, *rule.extra.resolve_server_name, [](auto const& x) noexcept -> auto const& { return x.name; });
             if (it == result.dns->servers.end())
                 return error("resolve DNS server not found: " + *rule.extra.resolve_server_name);
             rule.extra.resolve_server = static_cast<std::size_t>(it - result.dns->servers.begin());

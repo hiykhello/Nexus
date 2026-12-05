@@ -128,7 +128,7 @@ export namespace tuic {
                 auto const sz = pkt.payload.size();
                 if (udp_rx.size()>=kMaxUdpRxPackets || udp_rx_bytes+sz>kMaxUdpRxBytes || !has_udp(pkt.assoc_id)) return;
                 if (udp_associations.size()>1 &&
-                    std::ranges::count(udp_rx,pkt.assoc_id,&IncomingUdpPacket::assoc_id)>=static_cast<std::ptrdiff_t>(kMaxUdpRxPerAssoc))
+                    std::ranges::count(udp_rx,pkt.assoc_id,[](auto const& x) noexcept { return x.assoc_id; })>=static_cast<std::ptrdiff_t>(kMaxUdpRxPerAssoc))
                     return;
                 udp_rx_bytes += sz;
                 udp_rx.push_back(std::move(pkt));
@@ -327,7 +327,7 @@ export namespace tuic {
             auto const& queue=factory_.bundle->hooks.udp_rx;
             if (queue.empty()) return nullptr;
             if (!assoc_id || queue.front().assoc_id==*assoc_id) return &queue.front();
-            auto selected=std::ranges::find(queue,*assoc_id,&IncomingUdpPacket::assoc_id);
+            auto selected=std::ranges::find(queue,*assoc_id,[](auto const& x) noexcept { return x.assoc_id; });
             return selected==queue.end() ? nullptr : &*selected;
         }
 
@@ -342,7 +342,7 @@ export namespace tuic {
                 queue.pop_front();
                 return packet;
             }
-            auto selected=std::ranges::find(queue,*assoc_id,&IncomingUdpPacket::assoc_id);
+            auto selected=std::ranges::find(queue,*assoc_id,[](auto const& x) noexcept { return x.assoc_id; });
             if (selected==queue.end()) return {};
             auto packet=std::move(*selected);
             hooks.udp_rx_bytes-=packet.payload.size();

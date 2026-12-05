@@ -61,7 +61,7 @@ export namespace packet {
             }
             [[nodiscard]] auto covers(TunAddress const& c) const noexcept -> bool {
                 if (c.family!=4 && c.family!=6) return false;
-                auto const& v=by_fam[c.family==4?0:1]; auto it=std::ranges::upper_bound(v,c.bytes,{},&TunAddress::bytes);
+                auto const& v=by_fam[c.family==4?0:1]; auto it=std::ranges::upper_bound(v,c.bytes,{},[](auto const& x) noexcept -> auto const& { return x.bytes; });
                 return it!=v.begin() && cidr_covers(*std::prev(it),c);
             }
         };

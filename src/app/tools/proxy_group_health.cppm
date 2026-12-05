@@ -53,15 +53,15 @@ export namespace cli::run_detail {
         std::optional<std::uint64_t> network_generation_, round_network_generation_;
 
         auto find_job(std::size_t group) noexcept -> Job* {
-            auto it = std::ranges::find(jobs_, group, &Job::group);
+            auto it = std::ranges::find(jobs_, group, [](auto const& x) noexcept { return x.group; });
             return it == jobs_.end() ? nullptr : &*it;
         }
         auto find_job(std::size_t group) const noexcept -> Job const* {
-            auto it = std::ranges::find(jobs_, group, &Job::group);
+            auto it = std::ranges::find(jobs_, group, [](auto const& x) noexcept { return x.group; });
             return it == jobs_.end() ? nullptr : &*it;
         }
         auto find_job_by_name(std::string_view name) noexcept -> Job* {
-            auto it = std::ranges::find(jobs_, name, &Job::group_name);
+            auto it = std::ranges::find(jobs_, name, [](auto const& x) noexcept -> auto const& { return x.group_name; });
             return it == jobs_.end() ? nullptr : &*it;
         }
         auto reset_cursor(std::size_t next_cursor) noexcept -> void {
@@ -305,7 +305,7 @@ export namespace cli::run_detail {
             if (!next) return next;
             next->network_generation_ = network_generation_;
             for (auto& dst : next->jobs_) {
-                auto old = std::ranges::find(jobs_, dst.group_name, &Job::group_name);
+                auto old = std::ranges::find(jobs_, dst.group_name, [](auto const& x) noexcept -> auto const& { return x.group_name; });
                 if (old == jobs_.end()) continue;
                 dst.last_activity = old->last_activity; dst.idle_paused = old->idle_paused;
                 if (old->manual_override && std::ranges::contains(dst.member_names, *old->manual_override))

@@ -62,7 +62,7 @@ export namespace cli::run_detail {
         logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr) -> std::size_t {
         std::size_t pruned = 0;
         for (auto const& choice : choices) {
-            auto group = std::ranges::find(candidate.selectors, choice.group, &config::OutboundSelector::name);
+            auto group = std::ranges::find(candidate.selectors, choice.group, [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == candidate.selectors.end() || group->mode != config::OutboundGroupMode::select ||
                 std::ranges::find(group->members, choice.member) == group->members.end()) {
                 ++pruned;
@@ -84,14 +84,14 @@ export namespace cli::run_detail {
         if (automatic_source) {
             for (auto& group : requested.selectors) {
                 if (group.mode == config::OutboundGroupMode::select) continue;
-                auto active = std::ranges::find(automatic_source->selectors, group.name, &config::OutboundSelector::name);
+                auto active = std::ranges::find(automatic_source->selectors, group.name, [](auto const& x) noexcept -> auto const& { return x.name; });
                 if (active != automatic_source->selectors.end() && std::ranges::contains(group.members, active->selected))
                     group.selected = active->selected;
             }
         }
         std::vector<SelectorChoice> applied_manual;
         for (auto const& choice : choices) {
-            auto group = std::ranges::find(requested.selectors, choice.group, &config::OutboundSelector::name);
+            auto group = std::ranges::find(requested.selectors, choice.group, [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == requested.selectors.end() || group->mode != config::OutboundGroupMode::select ||
                 std::ranges::find(group->members, choice.member) == group->members.end()) {
                 if (stale_out) stale_out->push_back(choice);
@@ -109,7 +109,7 @@ export namespace cli::run_detail {
             auto auto_only = base;
             for (auto& group : auto_only.selectors) {
                 if (group.mode == config::OutboundGroupMode::select) continue;
-                auto active = std::ranges::find(automatic_source->selectors, group.name, &config::OutboundSelector::name);
+                auto active = std::ranges::find(automatic_source->selectors, group.name, [](auto const& x) noexcept -> auto const& { return x.name; });
                 if (active != automatic_source->selectors.end() && std::ranges::contains(group.members, active->selected))
                     group.selected = active->selected;
             }
@@ -117,7 +117,7 @@ export namespace cli::run_detail {
         }
         for (auto const& choice : applied_manual) {
             auto trial = safe;
-            auto group = std::ranges::find(trial.selectors, choice.group, &config::OutboundSelector::name);
+            auto group = std::ranges::find(trial.selectors, choice.group, [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == trial.selectors.end()) continue;
             group->selected = choice.member;
             if (auto next = config::reselect_outbounds(safe, trial)) {
@@ -156,7 +156,7 @@ export namespace cli::run_detail {
         auto map = std::make_shared<relay::GroupTagMap>();
         map->selector_names.reserve(config.selectors.size());
         auto find_sel = [&](std::string_view name) -> std::optional<std::size_t> {
-            auto it = std::ranges::find(config.selectors, name, &config::OutboundSelector::name);
+            auto it = std::ranges::find(config.selectors, name, [](auto const& x) noexcept -> auto const& { return x.name; });
             return it == config.selectors.end() ? std::nullopt :
                 std::optional<std::size_t>(static_cast<std::size_t>(it - config.selectors.begin()));
         };

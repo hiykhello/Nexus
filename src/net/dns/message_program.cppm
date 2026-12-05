@@ -400,7 +400,7 @@ export namespace dns {
                     auto* selected=&evaluated_query;
                     bool record_reverse=evaluated_record_reverse;
                     if(step->response_tag) {
-                        auto found=std::ranges::find(named_queries,*step->response_tag,&NamedEval::tag);
+                        auto found=std::ranges::find(named_queries,*step->response_tag,[](auto const& x) noexcept -> auto const& { return x.tag; });
                         if(found==named_queries.end())co_return std::unexpected(Error::state);
                         selected=&found->ecs;
                         record_reverse=found->record_reverse;

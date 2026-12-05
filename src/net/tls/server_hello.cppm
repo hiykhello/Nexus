@@ -71,7 +71,7 @@ export namespace tls {
             auto encoded=KeyShare::encode_client(std::span{&*replacement,1}); if (!encoded) return std::unexpected(ServerHelloError::invalid_length);
             for (auto& e:second.extensions) if (e.type==51) e.data=std::move(*encoded);
         }
-        auto cookie=std::ranges::find(extensions,std::uint16_t{44},&Extension::type);
+        auto cookie=std::ranges::find(extensions,std::uint16_t{44},[](auto const& x) noexcept { return x.type; });
         if (cookie!=extensions.end()) second.extensions.push_back(*cookie);
         if (!second.validate_encoding()) return std::unexpected(ServerHelloError::invalid_length);
         return second;
@@ -115,7 +115,7 @@ export namespace tls {
             group=*selected;
         } else {
             if (first_share->data!=second_share->data) return std::unexpected(ServerHelloError::group_mismatch);
-            auto final_share=std::ranges::find(final_hello.extensions,std::uint16_t{51},&Extension::type);
+            auto final_share=std::ranges::find(final_hello.extensions,std::uint16_t{51},[](auto const& x) noexcept { return x.type; });
             if (final_share==final_hello.extensions.end()) return std::unexpected(ServerHelloError::group_mismatch);
             auto selected=KeyShare::view_server(final_share->data); if (!selected) return std::unexpected(ServerHelloError::group_mismatch); group=selected->group;
         }

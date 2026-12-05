@@ -36,7 +36,7 @@ export namespace cli {
             raw.push_back(';');
         };
         push(name);
-        auto it = std::ranges::find(cfg.http_clients, name, &config::NamedHttpClient::name);
+        auto it = std::ranges::find(cfg.http_clients, name, [](auto const& x) noexcept -> auto const& { return x.name; });
         if (it == cfg.http_clients.end()) {
             push("<missing>");
         } else {

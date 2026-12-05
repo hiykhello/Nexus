@@ -210,7 +210,7 @@ export namespace quic {
                     !std::ranges::all_of(hello.cipher_suites,[](auto suite) { return std::ranges::contains(tls_packet_ciphers,suite) || tls::is_grease(suite); })) return fail(connection,47,ngtcp2::err_crypto,recovery...);
                 auto template_size=hello.encoding_size(); if (!template_size) return fail(connection,47,ngtcp2::err_crypto,recovery...);
                 auto parameters=local_quic_parameters(connection); if (!parameters) return fail(connection,80,parameters.error(),recovery...);
-                auto existing=std::ranges::find(hello.extensions,std::uint16_t{0x39},&tls::Extension::type);
+                auto existing=std::ranges::find(hello.extensions,std::uint16_t{0x39},[](auto const& x) noexcept { return x.type; });
                 if (existing==hello.extensions.end()) hello.extensions.push_back({0x39,std::move(*parameters)}); else existing->data=std::move(*parameters);
                 if (hello.extension(21) && !tls::repad_client_hello(hello,*template_size)) return fail(connection,47,ngtcp2::err_crypto,recovery...);
                 if (ech_) {

@@ -441,7 +441,7 @@ export namespace shadowsocks::detail {
                 auto* selected = evaluated ? &*evaluated : nullptr;
                 if (step->response_tag) {
                     auto found = std::ranges::find(named_evaluations, *step->response_tag,
-                        &std::pair<std::string_view, dns::detail::EvaluatedResponseMeta>::first);
+                        [](auto const& x) noexcept -> auto const& { return x.first; });
                     selected = found == named_evaluations.end() ? nullptr : &found->second;
                 }
                 if (!selected) co_return std::unexpected(Error::state);

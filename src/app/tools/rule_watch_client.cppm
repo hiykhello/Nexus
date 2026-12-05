@@ -67,8 +67,7 @@ export namespace cli::rule_fetch_detail {
 
     inline auto watch_dependencies(config::Config const& config, std::string_view name)
         -> std::optional<WatchDependencies> {
-        using config::NamedHttpClient;
-        auto selected = std::ranges::find(config.http_clients, name, &NamedHttpClient::name);
+        auto selected = std::ranges::find(config.http_clients, name, [](auto const& x) noexcept -> auto const& { return x.name; });
         // Proxied clients also own outbound credentials and state. Rebuild
         // those clients each refresh until their dependencies can be tracked.
         if (selected == config.http_clients.end() || selected->outbound_index || !config.dns ||
@@ -112,7 +111,7 @@ export namespace cli::rule_fetch_detail {
             if (b.inet6_bind_address) raw.append(reinterpret_cast<char const*>(b.inet6_bind_address->data()), 16);
         };
         std::string_view eff = name.empty() ? std::string_view(config.default_http_client) : name;
-        if (auto it = std::ranges::find(config.http_clients, eff, &config::NamedHttpClient::name);
+        if (auto it = std::ranges::find(config.http_clients, eff, [](auto const& x) noexcept -> auto const& { return x.name; });
             it != config.http_clients.end()) {
             auto const& t = config.direct_tcp_options;
             raw += std::format("to={};dct={};tfo={};ka={};mp={};", it->timeout_ms, config.direct_connect_timeout_ms,
@@ -195,7 +194,7 @@ export namespace cli::rule_fetch_detail {
             if (deps) {
                 auto key = make_key(name, authority);
                 std::lock_guard lock(mutex_);
-                auto it = std::ranges::find(entries_, key, &Entry::key);
+                auto it = std::ranges::find(entries_, key, [](auto const& x) noexcept -> auto const& { return x.key; });
                 if (it != entries_.end()) {
                     if (it->config_sig == sig && it->deps == *deps && it->client) {
                         auto client = std::move(it->client);
@@ -214,7 +213,7 @@ export namespace cli::rule_fetch_detail {
             if (!deps || !client) return;
             auto key = make_key(name, authority);
             std::lock_guard lock(mutex_);
-            if (auto it = std::ranges::find(entries_, key, &Entry::key); it != entries_.end()) {
+            if (auto it = std::ranges::find(entries_, key, [](auto const& x) noexcept -> auto const& { return x.key; }); it != entries_.end()) {
                 it->config_sig = std::move(config_sig);
                 it->deps = std::move(*deps);
                 it->client = std::move(client);
@@ -222,7 +221,7 @@ export namespace cli::rule_fetch_detail {
                 return;
             }
             if (entries_.size() >= max_entries) {
-                auto oldest = std::ranges::min_element(entries_, {}, &Entry::seq);
+                auto oldest = std::ranges::min_element(entries_, {}, [](auto const& x) noexcept { return x.seq; });
                 if (oldest != entries_.end()) entries_.erase(oldest);
             }
             entries_.push_back(Entry{std::move(key), std::move(config_sig), std::move(*deps), std::move(client), ++seq_});

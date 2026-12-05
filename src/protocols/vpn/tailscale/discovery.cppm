@@ -80,7 +80,7 @@ export namespace tailscale::discovery {
             auto now=Wall::now();
             for(auto const& remote:state.peers()) {
                 if(!remote.discovery || !wireguard_routes::usable(remote,now) ||
-                   std::ranges::count(state.peers(),remote.discovery,&snapshot::Peer::discovery)!=1)continue;
+                   std::ranges::count(state.peers(),remote.discovery,[](auto const& x) noexcept -> auto const& { return x.discovery; })!=1)continue;
                 Key node;
                 std::ranges::copy(remote.key.view(),node.begin());
                 containers::inplace_vector<Address,control_messages::max_endpoints> addresses;
@@ -98,12 +98,12 @@ export namespace tailscale::discovery {
         }
 
         auto verified(Key const& node) const noexcept -> std::optional<Address> {
-            auto peer=std::ranges::find(peers_,node,&Peer::node);
+            auto peer=std::ranges::find(peers_,node,[](auto const& x) noexcept -> auto const& { return x.node; });
             return peer==peers_.end() ? std::nullopt : peer->verified;
         }
         [[nodiscard]] auto would_keep_verified(snapshot::Peer const& remote, std::span<snapshot::Peer const> peers, Wall::time_point now) const noexcept -> bool {
             if(!identity_ || !remote.discovery || !wireguard_routes::usable(remote,now) ||
-               std::ranges::count(peers,remote.discovery,&snapshot::Peer::discovery)!=1) return false;
+               std::ranges::count(peers,remote.discovery,[](auto const& x) noexcept -> auto const& { return x.discovery; })!=1) return false;
             Key node;
             std::ranges::copy(remote.key.view(),node.begin());
             containers::inplace_vector<Address,control_messages::max_endpoints> addresses;

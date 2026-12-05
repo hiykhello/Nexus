@@ -359,7 +359,7 @@ export namespace cli::nxmm_detail {
             if (!in.tun) continue;
             for (auto const* list : {&in.tun->route_address_sets, &in.tun->route_exclude_address_sets}) {
                 for (auto const& tag : *list) {
-                    if (std::ranges::contains(tun_cidrs, tag, &std::pair<std::string, std::vector<std::string>>::first))
+                    if (std::ranges::contains(tun_cidrs, tag, [](auto const& x) noexcept -> auto const& { return x.first; }))
                         continue;
                     std::vector<std::string> cidrs;
                     if (auto found = find_entry(tag); found != sets.end()) {
@@ -394,7 +394,7 @@ export namespace cli::nxmm_detail {
             -> std::expected<void, std::string> {
             std::unordered_set<std::string> seen(dst.begin(), dst.end());
             for (auto const& tag : tags) {
-                auto it = std::ranges::find(tun_cidrs, tag, &std::pair<std::string, std::vector<std::string>>::first);
+                auto it = std::ranges::find(tun_cidrs, tag, [](auto const& x) noexcept -> auto const& { return x.first; });
                 if (it == tun_cidrs.end()) continue;
                 for (auto const& cidr : it->second) {
                     if (dst.size() >= cap) break;

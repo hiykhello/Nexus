@@ -415,7 +415,7 @@ export namespace cli {
             std::size_t server_idx = running->dns->final;
             bool force_server = false;
             if (!server.empty()) {
-                auto it = std::ranges::find(running->dns->servers, server, &config::DnsServer::name);
+                auto it = std::ranges::find(running->dns->servers, server, [](auto const& x) noexcept -> auto const& { return x.name; });
                 if (it == running->dns->servers.end()) return std::unexpected("unknown-server");
                 server_idx = static_cast<std::size_t>(it - running->dns->servers.begin());
                 force_server = true;
@@ -430,7 +430,7 @@ export namespace cli {
                 reap_locked(now);
                 if (in_flight_ >= kMaxInFlight) return std::unexpected("dns-query-busy");
                 while (entries_.size() >= kMaxEntries) {
-                    auto it = std::ranges::find_if(entries_, &Entry::done);
+                    auto it = std::ranges::find_if(entries_, [](auto const& x) noexcept { return x.done; });
                     if (it == entries_.end()) return std::unexpected("dns-query-busy");
                     entries_.erase(it);
                 }

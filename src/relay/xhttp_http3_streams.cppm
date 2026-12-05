@@ -153,7 +153,7 @@ namespace relay::vless_xhttp {
                     stream->complete = true;
                     if constexpr (!ServerSide) {
                         stream->status_code = 0;
-                        auto status = std::ranges::find(stream->headers, std::string_view(":status"), &http2::Header::name);
+                        auto status = std::ranges::find(stream->headers, std::string_view(":status"), [](auto const& x) noexcept -> auto const& { return x.name; });
                         if (status != stream->headers.end()) {
                             std::uint16_t code = 0;
                             auto const& v = status->value;

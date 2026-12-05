@@ -183,7 +183,7 @@ export namespace control_api::http_detail {
             resolved = std::move(*parsed);
         } else if (is_auto) {
             auto snap = fetch(SnapshotFields::groups, std::nullopt);
-            if (auto it = std::ranges::find(snap.groups, *tag, &control_api::GroupMetric::name);
+            if (auto it = std::ranges::find(snap.groups, *tag, [](auto const& x) noexcept -> auto const& { return x.name; });
                 it != snap.groups.end() && it->selected != "--auto") {
                 resolved = it->selected;
             }

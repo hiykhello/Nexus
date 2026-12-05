@@ -297,7 +297,7 @@ export namespace control_api::http_detail {
         std::vector<control_api::ConnectionMetric const*> ptrs;
         ptrs.reserve(snap.connections.size());
         for (auto const& c : snap.connections) if (!cursor || c.id > *cursor) ptrs.push_back(&c);
-        if (cursor || ptrs.size() > max_count || (max_page > 0 && max_page <= kMaxConnectionsPerPage)) std::ranges::sort(ptrs, {}, &control_api::ConnectionMetric::id);
+        if (cursor || ptrs.size() > max_count || (max_page > 0 && max_page <= kMaxConnectionsPerPage)) std::ranges::sort(ptrs, {}, [](auto const* x) noexcept { return x->id; });
         std::string out = "{\"connections\":[";
         std::size_t emitted = 0;
         std::optional<std::uint64_t> last_id;

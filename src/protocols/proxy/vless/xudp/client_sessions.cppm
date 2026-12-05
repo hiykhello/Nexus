@@ -22,7 +22,7 @@ export namespace xudp {
         std::uint64_t serial_=0;
         PendingFrame pending_{};
         bool closed_=false;
-        auto find(std::uint16_t id) noexcept { return std::ranges::find(entries_,id,&Entry::id); }
+        auto find(std::uint16_t id) noexcept { return std::ranges::find(entries_,id,[](auto const& x) noexcept { return x.id; }); }
         auto authorize(std::uint16_t id,Address const& target,std::uint64_t serial) noexcept -> void {
             auto end=authorized_.begin()+authorized_count_;
             auto found=std::find_if(authorized_.begin(),end,[&](auto const& entry){return entry.id==id && entry.target==target;});

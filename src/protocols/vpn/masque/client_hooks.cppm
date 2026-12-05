@@ -298,7 +298,7 @@ export namespace masque::detail {
             if (response.rejected) return 0;
             if (trailers) return response.headers ? 0 : reject_http(response);
             auto& fields = response.fields;
-            auto status = std::ranges::find(fields, std::string(":status"), &std::pair<std::string, std::string>::first);
+            auto status = std::ranges::find(fields, std::string(":status"), [](auto const& x) noexcept -> auto const& { return x.first; });
             if (status == fields.end() || status->second.size() != 3)
                 return reject_http(response);
             auto const& value = status->second;

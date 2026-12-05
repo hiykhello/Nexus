@@ -132,7 +132,7 @@ export namespace tls {
         state_=State::failed;
         try {
             auto server=ServerHello::parse(std::span(server_wire_).subspan(4)); if (!server) { cancel(); return std::unexpected(ClientHelloDriverError::invalid_hello); }
-            auto share=std::ranges::find(server->extensions,std::uint16_t{51},&Extension::type);
+            auto share=std::ranges::find(server->extensions,std::uint16_t{51},[](auto const& x) noexcept { return x.type; });
             if (share==server->extensions.end()) { cancel(); return std::unexpected(ClientHelloDriverError::invalid_hello); }
             auto peer=KeyShare::parse_server(share->data); if (!peer) { cancel(); return std::unexpected(ClientHelloDriverError::invalid_hello); }
             std::optional<RawClientFlight> result;
@@ -154,7 +154,7 @@ export namespace tls {
                 }();
                 retain(std::move(raw));
             } else if (crypto::nist_curve(peer->group)) {
-                auto key=std::ranges::find(ec_,peer->group,&crypto::EcPrivate::group);
+                auto key=std::ranges::find(ec_,peer->group,[](auto const& x) noexcept { return x.group(); });
                 if (key!=ec_.end()) {
                     auto raw=[&]() {
                     if constexpr(Policy::enabled) return RawClientFlight::create_psk<Policy>(current_wire_,server_wire_,std::move(*key),retry_wire_.empty() ? std::span<std::uint8_t const>{} : std::span<std::uint8_t const>(first_wire_),retry_wire_,transport_,recovery...);

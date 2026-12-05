@@ -276,9 +276,9 @@ export namespace config {
         std::optional<std::size_t> cache_max_bytes;
         std::vector<DnsPolicyView> views;
         [[nodiscard]] auto resolver_index(std::string_view name) const -> std::optional<std::size_t> {
-            auto server=std::ranges::find(servers,name,&DnsServer::name);
+            auto server=std::ranges::find(servers,name,[](auto const& x) noexcept -> auto const& { return x.name; });
             if (server!=servers.end()) return server-servers.begin();
-            auto view=std::ranges::find(views,name,&DnsPolicyView::name);
+            auto view=std::ranges::find(views,name,[](auto const& x) noexcept -> auto const& { return x.name; });
             if (view!=views.end()) return servers.size()+(view-views.begin());
             return {};
         }

@@ -94,7 +94,7 @@ export namespace wireguard {
             if (peer.slot>=PeerCapacity || !peer.generation || !entries_[peer.slot].live || entries_[peer.slot].generation!=peer.generation) return identity::failure(identity::ErrorCode::stale_peer);
             auto& entry=entries_[peer.slot]; entry.live=false; crypto::cleanse(entry.public_key); return {};
         }
-        [[nodiscard]] auto size() const noexcept -> std::size_t { return std::ranges::count(entries_,true,&identity::Entry::live); }
+        [[nodiscard]] auto size() const noexcept -> std::size_t { return std::ranges::count(entries_,true,[](auto const& x) noexcept { return x.live; }); }
     };
     struct SelectedInitiationState { identity::PeerHandle peer; net::UdpEndpoint source; OpenedInitiation opened; };
     class IdentityIngress;

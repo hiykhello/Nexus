@@ -109,7 +109,7 @@ export namespace dns::detail {
                     QueryMessage query{*id,0x0100,question,{}};
                     if(!set_query_client_subnet(query,subnet_) || !validate_response_ecs(query,*response))co_return std::unexpected(ResolveError::protocol);
                     if(response->edns && response->edns->option_count) {
-                        auto opt=std::ranges::find(response->records,std::uint16_t{41},&Record::type);
+                        auto opt=std::ranges::find(response->records,std::uint16_t{41},[](auto const& x) noexcept { return x.type; });
                         if(opt==response->records.end() || opt->data_length<4 || response->wire[opt->data_offset]!=0 || response->wire[opt->data_offset+1]!=8)
                             co_return std::unexpected(ResolveError::protocol);
                     }

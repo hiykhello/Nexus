@@ -25,7 +25,7 @@ export namespace tls {
         auto actual=state.share(); if (!actual) return std::unexpected(actual.error()==HybridError::crypto_error ? ClientKeyError::crypto_error : ClientKeyError::key_mismatch);
         auto extension=client->extension(51); if (!extension) return std::unexpected(ClientKeyError::invalid_offer);
         auto offers=KeyShare::parse_client(extension->data); if (!offers) return std::unexpected(ClientKeyError::invalid_offer);
-        auto found=std::ranges::find(*offers,x25519_mlkem768_group,&KeyShareEntry::group);
+        auto found=std::ranges::find(*offers,x25519_mlkem768_group,[](auto const& x) noexcept { return x.group; });
         if (found==offers->end() || !std::ranges::equal(found->key_exchange,*actual)) return std::unexpected(ClientKeyError::key_mismatch);
         auto shared=state.finish(peer->key_exchange); if (!shared) return std::unexpected(shared.error()==HybridError::crypto_error ? ClientKeyError::crypto_error : ClientKeyError::invalid_peer);
         auto hash=server->cipher_suite==0x1302 ? crypto::Hash::sha384 : crypto::Hash::sha256;

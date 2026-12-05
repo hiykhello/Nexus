@@ -20,3 +20,4 @@
 3. **BoringSSL SPKI 解析错误传播**：升级 BoringSSL 时核对 `crypto/x509/x_pubkey.cc` 在不支持的算法路径下是否仍会清除分配错误。
 4. **ngtcp2 Brutal 与 PMTUD 钩子**：升级 ngtcp2 时复核 `ngtcp2_conn` 内部拥塞控制与 PMTUD 状态结构变更，并复跑 QUIC / Hysteria 2 互通与 PMTUD 回归测试。
 5. **增量模块重建回归**：依赖或模块布局变更后，通过 `python3 tests/mcpp_module_incremental.py` 验证跨包模块接口变更的增量重建与空构建。
+6. **Clang + MSVC ABI 跨模块数据成员指针投影（`EmitMemberDataPointer` 崩溃）**：Clang `23.1.6` 在 `x86_64-pc-windows-msvc` `-Oz` 下对跨模块 `available_externally` 内联/成员函数中的 `&Struct::field` 投影会因源模块未序列化 `MSInheritanceAttr` 触发空指针解引用（`0xC0000005`）；所有 `.cppm` 模块接口中的 `std::ranges::*` 投影统一改用 lambda，升级 LLVM 后可用最小三模块复现用例复测是否已修复。

@@ -108,7 +108,7 @@ export namespace cli::tun_enabled {
             }
 
             expire(now);
-            auto current = std::ranges::find(sets_, fragment->key, &Set::key);
+            auto current = std::ranges::find(sets_, fragment->key, [](auto const& x) noexcept -> auto const& { return x.key; });
             if (current == sets_.end()) {
                 if (sets_.size() == sets_.capacity()) return {};
                 sets_.emplace_back(Set{.key = fragment->key, .expires = now + std::chrono::seconds(15)});

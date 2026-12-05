@@ -251,7 +251,7 @@ export namespace cli::run_detail {
         }
         if (command == "probe" && args.size() == 2) {
             if (!running) return std::unexpected("unknown-group");
-            auto group = std::ranges::find(running->selectors, args[1], &config::OutboundSelector::name);
+            auto group = std::ranges::find(running->selectors, args[1], [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == running->selectors.end()) return std::unexpected("unknown-group");
             if (group->mode != config::OutboundGroupMode::url_test && group->mode != config::OutboundGroupMode::fallback &&
                 (group->mode != config::OutboundGroupMode::load_balance || group->probe.url.empty()))
@@ -265,7 +265,7 @@ export namespace cli::run_detail {
             return operations.operation(args[1]);
         if (command == "group-health" && args.size() == 2) {
             if (!running) return std::unexpected("unknown-group");
-            auto group = std::ranges::find(running->selectors, args[1], &config::OutboundSelector::name);
+            auto group = std::ranges::find(running->selectors, args[1], [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == running->selectors.end()) return std::unexpected("unknown-group");
             auto index = static_cast<std::size_t>(group - running->selectors.begin());
             auto generation = network ? std::optional(network->generation) : std::nullopt;
@@ -420,8 +420,8 @@ export namespace cli::run_detail {
                     rows.insert(rows.end(), std::make_move_iterator(rs.active.begin()), std::make_move_iterator(rs.active.end()));
                 }
             }
-            std::ranges::sort(rows, {}, &relay::ActiveConnection::id);
-            auto next = std::ranges::upper_bound(rows, *cursor, {}, &relay::ActiveConnection::id);
+            std::ranges::sort(rows, {}, [](auto const& x) noexcept { return x.id; });
+            auto next = std::ranges::upper_bound(rows, *cursor, {}, [](auto const& x) noexcept { return x.id; });
             std::string result;
             for (std::size_t count = 0; next != rows.end() && count < 96; ++count, ++next) {
                 auto const& row = *next;
@@ -456,7 +456,7 @@ export namespace cli::run_detail {
         if (command == "select" && args.size() >= 3 && args.size() <= 5) {
             if (!running) return std::unexpected("selection-unavailable");
             auto requested = *running;
-            auto group = std::ranges::find(requested.selectors, args[1], &config::OutboundSelector::name);
+            auto group = std::ranges::find(requested.selectors, args[1], [](auto const& x) noexcept -> auto const& { return x.name; });
             if (group == requested.selectors.end()) return std::unexpected("unknown-group");
             auto index = static_cast<std::size_t>(group - requested.selectors.begin());
             if (group->mode == config::OutboundGroupMode::url_test) {

@@ -140,7 +140,7 @@ export namespace net {
             for (std::size_t i = 0; i < cands.indices.size(); ++i) {
                 auto const idx = cands.indices[i];
                 auto const tier = i < cands.tiers.size() ? cands.tiers[i] : static_cast<std::uint8_t>(i);
-                auto it = std::ranges::find(plan.entries, idx, &PlannedInterface::index);
+                auto it = std::ranges::find(plan.entries, idx, [](auto const& x) noexcept { return x.index; });
                 if (it == plan.entries.end()) {
                     if (plan.entries.size() < plan.entries.capacity())
                         plan.entries.push_back({idx, tier, static_cast<std::uint8_t>(plan.entries.size()), !ipv6, ipv6, false});

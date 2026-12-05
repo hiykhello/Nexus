@@ -146,14 +146,14 @@ export namespace tailscale::wireguard_tun_detail {
                 auto val = packet::has_physical_underlay_route(k.family, k.address);
                 auto now = std::chrono::steady_clock::now();
                 std::lock_guard plk(probe_mu_);
-                auto it = std::ranges::find(underlay_cache_, k, &UnderlayEntry::key);
+                auto it = std::ranges::find(underlay_cache_, k, [](auto const& x) noexcept -> auto const& { return x.key; });
                 if (it != underlay_cache_.end()) {
                     if (it->reachable.value_or(true) != val.value_or(true)) changed = true;
                     it->reachable = val; it->probed_at = now;
                 } else {
                     try {
                         if (underlay_cache_.size() >= 1024) {
-                            auto oldest = std::ranges::min_element(underlay_cache_, {}, &UnderlayEntry::probed_at);
+                            auto oldest = std::ranges::min_element(underlay_cache_, {}, [](auto const& x) noexcept { return x.probed_at; });
                             if (oldest != underlay_cache_.end()) *oldest = {k, val, now};
                         } else underlay_cache_.push_back({k, val, now});
                         if (val == std::optional<bool>(false)) changed = true;
@@ -334,7 +334,7 @@ export namespace tailscale::wireguard_tun_detail {
             {
                 std::lock_guard plk(probe_mu_);
                 auto now = std::chrono::steady_clock::now();
-                if (auto it = std::ranges::find(underlay_cache_, key, &UnderlayEntry::key); it != underlay_cache_.end()) {
+                if (auto it = std::ranges::find(underlay_cache_, key, [](auto const& x) noexcept -> auto const& { return x.key; }); it != underlay_cache_.end()) {
                     result = it->reachable;
                     if (now - it->probed_at >= std::chrono::seconds(5)) need_probe = true;
                 } else need_probe = true;

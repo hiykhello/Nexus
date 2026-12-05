@@ -182,7 +182,7 @@ export namespace tls {
         auto select(ClientHello const& client,ServerHello const& server) -> std::expected<std::optional<std::span<std::uint8_t const>>,PskError> {
             if (state_!=State::offered) return std::unexpected(PskError::invalid_state);
             auto hash=psk_cipher_hash(server.cipher_suite);if (!hash) return std::unexpected(PskError::invalid_selection);hash_=*hash;
-            auto selected=std::ranges::find(server.extensions,std::uint16_t{41},&Extension::type);
+            auto selected=std::ranges::find(server.extensions,std::uint16_t{41},[](auto const& x) noexcept { return x.type; });
             if (selected==server.extensions.end()) {selected_=false;state_=State::keys;return std::optional<std::span<std::uint8_t const>>{};}
             auto* extension=client.extension(41);
             if (!extension || client.extensions.back().type!=41 || selected->data.size()!=2) return std::unexpected(PskError::invalid_selection);

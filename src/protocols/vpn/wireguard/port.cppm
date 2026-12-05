@@ -127,7 +127,7 @@ export namespace wireguard {
             }
             if (result->packet.empty()) return {};
             detail::Erase erase{result->packet};
-            auto slot=std::ranges::find(deliveries_,false,&Delivery::used);
+            auto slot=std::ranges::find(deliveries_,false,[](auto const& x) noexcept { return x.used; });
             if (slot==deliveries_.end() || result->packet.size()>PacketBytes) return port_detail::failure(PortError::queue_full);
             if (delivery_serial_==std::numeric_limits<std::uint64_t>::max()) return port_detail::failure(PortError::configuration);
             slot->used=true; slot->packet.peer=peer; slot->packet.size=result->packet.size(); slot->packet.serial=++delivery_serial_;

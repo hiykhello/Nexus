@@ -85,14 +85,14 @@ export namespace platform {
         for (std::size_t i = 0; i < cpus.size(); ++i) {
             unsigned const cpu = cpus[i];
             unsigned const key = primary_siblings[i];
-            auto it = std::ranges::find(groups, key, &Group::primary);
+            auto it = std::ranges::find(groups, key, [](auto const& x) noexcept { return x.primary; });
             if (it == groups.end()) {
                 groups.push_back({key, {cpu}});
             } else {
                 it->members.push_back(cpu);
             }
         }
-        std::ranges::sort(groups, {}, &Group::primary);
+        std::ranges::sort(groups, {}, [](auto const& x) noexcept { return x.primary; });
         std::size_t max_depth = 0;
         for (auto& g : groups) {
             std::ranges::sort(g.members);
