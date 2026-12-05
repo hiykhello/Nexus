@@ -137,6 +137,17 @@ export namespace cli::openvpn_server_detail {
 
     inline auto validate_endpoint_spec(std::string_view name, config::OpenVpnServerEndpoint const& ep)
         -> std::expected<void, std::string> {
+        if (ep.l3.system && !ep.l3.interface_name.empty()) {
+            auto const& ifname = ep.l3.interface_name;
+            bool const valid = ifname.size() <= 15 && ifname != "." && ifname != ".." &&
+                std::ranges::all_of(ifname, [](unsigned char c) noexcept {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                           (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+                });
+            if (!valid)
+                return std::unexpected("OpenVPN server endpoint '" + std::string(name) +
+                    "' has invalid interface-name '" + ifname + "'");
+        }
         if (!ep.certificate_provider.empty() && (ep.certificate_file.empty() || ep.private_key_file.empty()))
             return std::unexpected("OpenVPN server endpoint '" + std::string(name) +
                 "' requires certificate-file and private-key-file; dynamic certificate-provider is unsupported");

@@ -4,7 +4,9 @@ import std;
 import capy;
 import corosio;
 import cli.tun_owner_lookup;
+#ifdef NEXUS_ENABLE_FAKEIP
 import dns.fakeip_request;
+#endif
 import dns.message;
 import net.datagram_frame;
 import net.ordered_datagram;

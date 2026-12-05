@@ -8,7 +8,17 @@ export namespace cli::detail {
     inline constexpr std::size_t max_tun_route_cidrs = 65536;
 
     auto collect_ip_cidrs(rules::RuleSet const& set, std::vector<std::string>& out,
-        bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> void {
+        bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> void;
+
+    auto collect_ip_cidrs_mmap(rules::MmapMatcher const& mm, std::vector<std::string>& out,
+        bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> std::expected<void, std::string>;
+}
+
+module :private;
+
+namespace cli::detail {
+    auto collect_ip_cidrs(rules::RuleSet const& set, std::vector<std::string>& out,
+        bool include_v4, bool include_v6, std::size_t limit) -> void {
         std::unordered_set<std::string> seen(out.begin(), out.end());
         auto visit = [&](auto&& self, rules::Rule const& r) -> void {
             if (out.size() >= limit) return;
@@ -27,7 +37,7 @@ export namespace cli::detail {
     }
 
     auto collect_ip_cidrs_mmap(rules::MmapMatcher const& mm, std::vector<std::string>& out,
-        bool include_v4, bool include_v6, std::size_t limit = max_tun_route_cidrs) -> std::expected<void, std::string> {
+        bool include_v4, bool include_v6, std::size_t limit) -> std::expected<void, std::string> {
         std::unordered_set<std::string> seen(out.begin(), out.end());
         auto push = [&](std::string cidr) -> bool {
             if (out.size() >= limit) return false;

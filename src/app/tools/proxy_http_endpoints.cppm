@@ -41,6 +41,20 @@ export namespace cli::run_detail {
 
     auto build_endpoints_snapshot(
         config::Config const& cfg,
+        EndpointRuntimeHealth const& rt_health) -> std::vector<control_api::EndpointStatusMetric>;
+
+    auto build_endpoints_snapshot(
+        config::Config const& cfg, bool masque_ok = true, bool tun_ok = true,
+        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr,
+        cli::EndpointSystemTunRuntime const* system_endpoints = nullptr)
+        -> std::vector<control_api::EndpointStatusMetric>;
+}
+
+module :private;
+
+namespace cli::run_detail {
+    auto build_endpoints_snapshot(
+        config::Config const& cfg,
         EndpointRuntimeHealth const& rt_health) -> std::vector<control_api::EndpointStatusMetric> {
         std::vector<control_api::EndpointStatusMetric> out;
         out.reserve(cfg.endpoints.size());
@@ -151,9 +165,9 @@ export namespace cli::run_detail {
     }
 
     auto build_endpoints_snapshot(
-        config::Config const& cfg, bool masque_ok = true, bool tun_ok = true,
-        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr,
-        cli::EndpointSystemTunRuntime const* system_endpoints = nullptr)
+        config::Config const& cfg, bool masque_ok, bool tun_ok,
+        cli::OpenVpnServerRuntime const* openvpn_servers,
+        cli::EndpointSystemTunRuntime const* system_endpoints)
         -> std::vector<control_api::EndpointStatusMetric> {
         return build_endpoints_snapshot(cfg, EndpointRuntimeHealth{
             .masque_runtime_healthy = masque_ok, .tun_runtime_healthy = tun_ok,

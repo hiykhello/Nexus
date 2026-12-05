@@ -5,6 +5,9 @@ module;
 using ssize_t = SSIZE_T;
 #endif
 #endif
+#ifndef NGHTTP2_STATICLIB
+#define NGHTTP2_STATICLIB
+#endif
 #include <nghttp2/nghttp2.h>
 
 export module nghttp2;

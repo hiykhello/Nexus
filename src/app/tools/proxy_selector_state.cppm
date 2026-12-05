@@ -19,7 +19,74 @@ export namespace cli::run_detail {
         std::string host;
     };
 
-    inline auto parse_probe_target(std::string_view url)
+    auto parse_probe_target(std::string_view url) -> std::expected<ParsedProbeTarget, std::string>;
+    auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr) -> std::size_t;
+    auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr,
+        config::Config const* automatic_source = nullptr) -> config::Config;
+    auto initialize_selector_state(SelectorState& state, config::Config& config,
+        logging::Runtime const* logs = nullptr) -> std::expected<void, std::string>;
+    auto build_group_tag_map(config::Config const& config) -> std::shared_ptr<relay::GroupTagMap const>;
+    auto durable_fakeip_view(config::Config const& config) -> std::uint64_t;
+
+    inline auto interrupt_group_sessions(auto const& listeners, config::Config const& prev,
+        config::Config const& next, std::optional<std::size_t> only_group = {}) -> std::size_t {
+        std::size_t closed = 0;
+        for (std::size_t i = 0; i < next.selectors.size() && i < prev.selectors.size(); ++i) {
+            if (only_group && *only_group != i) continue;
+            auto const& ng = next.selectors[i];
+            if (!ng.interrupt_exist_connections || prev.selectors[i].selected_leaf == ng.selected_leaf) continue;
+            auto old_ob = config::configured_outbound_index(prev, prev.selectors[i].selected_leaf);
+            for (auto const& listener : listeners)
+                closed += listener.server->close_group_sessions(ng.name, old_ob);
+        }
+        return closed;
+    }
+
+    inline auto interrupt_balance_demoted(auto const& listeners, config::Config const& cfg,
+        std::size_t group_idx, std::span<std::size_t const> demoted_members) -> std::size_t {
+        if (group_idx >= cfg.selectors.size()) return 0;
+        auto const& group = cfg.selectors[group_idx];
+        if (!group.interrupt_exist_connections) return 0;
+        std::size_t closed = 0;
+        for (auto member_idx : demoted_members) {
+            if (member_idx >= group.members.size()) continue;
+            auto ob = config::configured_outbound_index(cfg, group.members[member_idx]);
+            for (auto const& listener : listeners)
+                closed += listener.server->close_group_sessions(group.name, ob);
+        }
+        return closed;
+    }
+
+    inline auto handle_network_generation_change(auto& listeners, auto& dns_messages, auto& reverse_cache,
+        auto& group_health, auto& control_operations, auto const& network,
+        ::platform::network::EgressResetTracker& tracker, std::optional<config::Config> const& active_config) -> void {
+        auto snap = network ? network->get() : nullptr;
+        if (!snap) return;
+        ::platform::network::EgressResetScope scope{};
+        if (active_config) {
+            auto const& b = active_config->direct_tcp_options.binding;
+            scope.bind_interface = b.interface_name();
+            scope.auto_detect_interface = b.auto_detect_interface;
+            scope.routing_mark = b.routing_mark.value_or(0);
+            scope.interface_index = b.interface_index;
+            scope.network_namespace = b.network_namespace;
+        }
+        auto delta = tracker.observe_change(snap, scope);
+        if (!delta) return;
+        if (group_health) group_health->invalidate_network();
+        for (auto& l : listeners) l.server->request_network_change(delta->first, delta->second);
+        dns_messages.reclaim_memory(true);
+        if (reverse_cache) (void)reverse_cache->clear();
+        control_operations.record(std::remove_cvref_t<decltype(control_operations)>::EventKind::network_changed);
+    }
+}
+
+module :private;
+
+namespace cli::run_detail {
+    auto parse_probe_target(std::string_view url)
         -> std::expected<ParsedProbeTarget, std::string> {
         bool use_tls = url.starts_with("https://");
         if (url.size() > 2048 || (!use_tls && !url.starts_with("http://")) ||
@@ -58,8 +125,8 @@ export namespace cli::run_detail {
         return ParsedProbeTarget{request, std::move(wire), use_tls, std::move(host_name)};
     }
 
-    inline auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
-        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr) -> std::size_t {
+    auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs, std::vector<SelectorChoice>* stale_out) -> std::size_t {
         std::size_t pruned = 0;
         for (auto const& choice : choices) {
             auto group = std::ranges::find(candidate.selectors, choice.group, [](auto const& x) noexcept -> auto const& { return x.name; });
@@ -77,9 +144,9 @@ export namespace cli::run_detail {
         return pruned;
     }
 
-    inline auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,
-        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr,
-        config::Config const* automatic_source = nullptr) -> config::Config {
+    auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs, std::vector<SelectorChoice>* stale_out,
+        config::Config const* automatic_source) -> config::Config {
         auto requested = base;
         if (automatic_source) {
             for (auto& group : requested.selectors) {
@@ -132,8 +199,8 @@ export namespace cli::run_detail {
         return safe;
     }
 
-    inline auto initialize_selector_state(SelectorState& state, config::Config& config,
-        logging::Runtime const* logs = nullptr) -> std::expected<void, std::string> {
+    auto initialize_selector_state(SelectorState& state, config::Config& config,
+        logging::Runtime const* logs) -> std::expected<void, std::string> {
         if (config.selector_state_directory.empty()) {
             if (config.state && !config.state->directory.empty())
                 return state.open_route_mode_only(config.state->directory);
@@ -151,7 +218,7 @@ export namespace cli::run_detail {
         return {};
     }
 
-    inline auto build_group_tag_map(config::Config const& config) -> std::shared_ptr<relay::GroupTagMap const> {
+    auto build_group_tag_map(config::Config const& config) -> std::shared_ptr<relay::GroupTagMap const> {
         if (config.selectors.empty()) return {};
         auto map = std::make_shared<relay::GroupTagMap>();
         map->selector_names.reserve(config.selectors.size());
@@ -188,36 +255,7 @@ export namespace cli::run_detail {
         return map;
     }
 
-    inline auto interrupt_group_sessions(auto const& listeners, config::Config const& prev,
-        config::Config const& next, std::optional<std::size_t> only_group = {}) -> std::size_t {
-        std::size_t closed = 0;
-        for (std::size_t i = 0; i < next.selectors.size() && i < prev.selectors.size(); ++i) {
-            if (only_group && *only_group != i) continue;
-            auto const& ng = next.selectors[i];
-            if (!ng.interrupt_exist_connections || prev.selectors[i].selected_leaf == ng.selected_leaf) continue;
-            auto old_ob = config::configured_outbound_index(prev, prev.selectors[i].selected_leaf);
-            for (auto const& listener : listeners)
-                closed += listener.server->close_group_sessions(ng.name, old_ob);
-        }
-        return closed;
-    }
-
-    inline auto interrupt_balance_demoted(auto const& listeners, config::Config const& cfg,
-        std::size_t group_idx, std::span<std::size_t const> demoted_members) -> std::size_t {
-        if (group_idx >= cfg.selectors.size()) return 0;
-        auto const& group = cfg.selectors[group_idx];
-        if (!group.interrupt_exist_connections) return 0;
-        std::size_t closed = 0;
-        for (auto member_idx : demoted_members) {
-            if (member_idx >= group.members.size()) continue;
-            auto ob = config::configured_outbound_index(cfg, group.members[member_idx]);
-            for (auto const& listener : listeners)
-                closed += listener.server->close_group_sessions(group.name, ob);
-        }
-        return closed;
-    }
-
-    inline auto durable_fakeip_view(config::Config const& config) -> std::uint64_t {
+    auto durable_fakeip_view(config::Config const& config) -> std::uint64_t {
         auto const& routing = *config.dns;
         auto material = routing.message_cache_policy + routing.cache_rule_fingerprints;
         for (auto const& group : config.selectors) {
@@ -228,28 +266,5 @@ export namespace cli::run_detail {
         std::uint64_t view = 0;
         for (auto byte : std::span(digest).first<8>()) view = (view << 8) | std::to_integer<unsigned>(byte);
         return view;
-    }
-
-    inline auto handle_network_generation_change(auto& listeners, auto& dns_messages, auto& reverse_cache,
-        auto& group_health, auto& control_operations, auto const& network,
-        ::platform::network::EgressResetTracker& tracker, std::optional<config::Config> const& active_config) -> void {
-        auto snap = network ? network->get() : nullptr;
-        if (!snap) return;
-        ::platform::network::EgressResetScope scope{};
-        if (active_config) {
-            auto const& b = active_config->direct_tcp_options.binding;
-            scope.bind_interface = b.interface_name();
-            scope.auto_detect_interface = b.auto_detect_interface;
-            scope.routing_mark = b.routing_mark.value_or(0);
-            scope.interface_index = b.interface_index;
-            scope.network_namespace = b.network_namespace;
-        }
-        auto delta = tracker.observe_change(snap, scope);
-        if (!delta) return;
-        if (group_health) group_health->invalidate_network();
-        for (auto& l : listeners) l.server->request_network_change(delta->first, delta->second);
-        dns_messages.reclaim_memory(true);
-        if (reverse_cache) (void)reverse_cache->clear();
-        control_operations.record(std::remove_cvref_t<decltype(control_operations)>::EventKind::network_changed);
     }
 }
