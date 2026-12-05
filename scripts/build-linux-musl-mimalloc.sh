@@ -342,6 +342,7 @@ if [ "$NEXUS_PGO_MODE" = "generate" ]; then
 elif [ "$NEXUS_PGO_MODE" = "use" ]; then
     set -- "$@" --pgo-use "$NEXUS_PGO_PATH"
 fi
+export NEXUS_MUSL_OVERLAY_DIR="${NEXUS_MUSL_OVERLAY_DIR:-/tmp/nexus-llvm-musl-overlay}"
 bash /tmp/nexus-src/scripts/build-linux-musl-mimalloc.sh "$@"
 chmod 0755 "/out/$NEXUS_OUT_NAME"
 '

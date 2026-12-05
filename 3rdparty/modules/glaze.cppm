@@ -1,4 +1,6 @@
 module;
+#include <string>
+#include <string_view>
 #include <glaze/kdl.hpp>
 #include <glaze/beve.hpp>
 
@@ -9,6 +11,15 @@ export namespace glaze {
     using ::glz::read;
     using ::glz::read_json;
     using ::glz::format_error;
+    // Non-template out-of-line overloads keep `glz::detail::get_source_info`'s
+    // constrained template out of downstream module BMIs (avoids a Clang 23.1.6
+    // ASTReader segfault when deserializing ConceptSpecializationExpr from glaze.pcm).
+    [[nodiscard]] auto format_error(::glz::error_ctx const& err, std::string_view buffer) -> std::string {
+        return ::glz::format_error(err, buffer);
+    }
+    [[nodiscard]] auto format_error(::glz::error_ctx const& err, std::string const& buffer) -> std::string {
+        return ::glz::format_error(err, std::string_view{buffer});
+    }
     using ::glz::opts;
     using ::glz::read_beve_at;
     using ::glz::read_kdl;

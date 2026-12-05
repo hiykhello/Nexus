@@ -214,7 +214,10 @@ jobs:
           $mcppExe = Get-ChildItem -Path $dst -Recurse -Filter "mcpp.exe" | Select-Object -First 1
           if (-not $mcppExe) { throw "mcpp.exe not found under $dst" }
           Add-Content -Path $env:GITHUB_PATH -Value $mcppExe.DirectoryName
-          Add-Content -Path $env:GITHUB_ENV -Value "MCPP_HOME=$env:USERPROFILE\.mcpp"
+          $workspaceDrive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          $mcppHome = "$workspaceDrive\_mcpp"
+          New-Item -ItemType Directory -Force -Path $mcppHome | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "MCPP_HOME=$mcppHome"
           $xlingsExe = Get-ChildItem -Path $dst -Recurse -Filter "xlings.exe" | Select-Object -First 1
           if ($xlingsExe) {
             Add-Content -Path $env:GITHUB_ENV -Value "MCPP_VENDORED_XLINGS=$($xlingsExe.FullName)"
@@ -224,9 +227,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.mcpp/registry
-            ~/.mcpp/cache
-            ~/.mcpp/indices
+            ${{ env.MCPP_HOME }}/registry
+            ${{ env.MCPP_HOME }}/cache
+            ${{ env.MCPP_HOME }}/indices
           key: release-win-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/windows-x64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
           restore-keys: |
             release-win-mcpp-${{ env.MCPP_VER }}-

@@ -263,8 +263,8 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
                 enableMixed: true,
                 mixedListen: "0.0.0.0:7890",
                 enableSocks: false,
-                secondLocalListen: "127.0.0.1:10808",
                 allowLan: false,
+                secondLocalListen: "127.0.0.1:10808",
                 lanListen: "0.0.0.0:7891",
                 lanUsername: "lanuser",
                 lanPassword: "lan-secret-password"

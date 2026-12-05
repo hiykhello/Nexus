@@ -149,7 +149,10 @@ jobs:
           $mcppExe = Get-ChildItem -Path $dst -Recurse -Filter "mcpp.exe" | Select-Object -First 1
           if (-not $mcppExe) { throw "mcpp.exe not found under $dst" }
           Add-Content -Path $env:GITHUB_PATH -Value $mcppExe.DirectoryName
-          Add-Content -Path $env:GITHUB_ENV -Value "MCPP_HOME=$env:USERPROFILE\.mcpp"
+          $workspaceDrive = Split-Path -Qualifier $env:GITHUB_WORKSPACE
+          $mcppHome = "$workspaceDrive\_mcpp"
+          New-Item -ItemType Directory -Force -Path $mcppHome | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "MCPP_HOME=$mcppHome"
           $xlingsExe = Get-ChildItem -Path $dst -Recurse -Filter "xlings.exe" | Select-Object -First 1
           if ($xlingsExe) {
             Add-Content -Path $env:GITHUB_ENV -Value "MCPP_VENDORED_XLINGS=$($xlingsExe.FullName)"
@@ -159,9 +162,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.mcpp/registry
-            ~/.mcpp/cache
-            ~/.mcpp/indices
+            ${{ env.MCPP_HOME }}/registry
+            ${{ env.MCPP_HOME }}/cache
+            ${{ env.MCPP_HOME }}/indices
           key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('mcpp.lock', 'mcpp/windows-x64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
           restore-keys: |
             desktop-win-mcpp-v2026.11.27.1-
@@ -169,7 +172,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            ~/.mcpp/build-cache
+            ${{ env.MCPP_HOME }}/build-cache
             desktop/target
             mcpp/windows-x64/target
           key: desktop-win-build-v2026.11.27.1-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/windows-x64/mcpp.toml', 'src/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}

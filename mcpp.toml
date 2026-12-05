@@ -265,7 +265,7 @@ cxxflags = ["-fmerge-all-constants"]
 ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
 [target.'cfg(not(os = "linux"))'.build]
-sources = ["!src/app/tools/tun_device_runtime.cppm", "!src/app/tools/tun_network_owner.cppm", "!src/app/tools/tun_network_owner_linux.cpp", "!src/app/tools/tun_resolved.cppm", "!src/app/tools/tun_resolved_disabled.cpp", "!src/app/tools/tun_resolved.cpp", "!src/app/tools/tailscale_pkt_wait_linux.cpp"]
+sources = ["!src/app/tools/tun_device_runtime.cppm", "!src/app/tools/tun_network_owner.cppm", "!src/app/tools/tun_network_owner_linux.cpp", "!src/app/tools/tun_resolved*", "!src/app/tools/tailscale_pkt_wait_linux.cpp"]
 
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 sources = ["!src/app/tools/tun_device_runtime_windows.cppm", "!src/app/tools/tun_device_runtime_other.cppm"]
