@@ -185,6 +185,9 @@ namespace provider::detail {
                         if (!sv) return std::unexpected(sv.error());
                         auto s = std::move(*sv);
                         if (kk == "network" || kk == "protocol" || kk == "network-type" || kk == "route-mode") s = lower_ascii(s);
+                        else if (kk == "domain-suffix") {
+                            if (s.size() > 1 && s.front() == '.') s.erase(0, 1);
+                        }
                         else if (kk == "inbound" || kk == "rule-set") s = sanitize_tag(s, {});
                         else if (kk == "port-range" || kk == "source-port-range") {
                             std::ranges::replace(s, ':', '-');

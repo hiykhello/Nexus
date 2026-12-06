@@ -10,29 +10,6 @@ import :detail;
 
 namespace provider::ws_detail {
     namespace {
-        auto normalize_kx(std::string_view raw) -> std::string_view {
-            auto l = lower_ascii(raw);
-            if (l == "x25519") return "x25519";
-            if (l == "x25519-mlkem768" || l == "mlkem768") return "x25519-mlkem768";
-            if (l == "x25519-mlkem768-only") return "x25519-mlkem768-only";
-            return {};
-        }
-
-        auto normalize_sha256(std::string_view raw) -> std::optional<std::string> {
-            auto s = trim(raw);
-            if (s.starts_with("sha256:") || s.starts_with("SHA256:")) s.remove_prefix(7);
-            if (s.size() == 64 && std::ranges::all_of(s, [](char c) { return encoding::hex_value(c) >= 0; }))
-                return lower_ascii(s);
-            if (s.size() == 95) {
-                for (std::size_t i = 0; i < 32; ++i) {
-                    if (encoding::hex_value(s[i * 3]) < 0 || encoding::hex_value(s[i * 3 + 1]) < 0) return std::nullopt;
-                    if (i < 31 && s[i * 3 + 2] != ':') return std::nullopt;
-                }
-                return std::string(s);
-            }
-            return std::nullopt;
-        }
-
         auto normalize_ssh_pin(std::string_view raw) -> std::optional<std::string> {
             auto s = trim(raw);
             if (s.starts_with("SHA256:") || s.starts_with("sha256:")) {

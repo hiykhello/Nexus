@@ -13,8 +13,13 @@ import platform.linux_random;
 import capy;
 import corosio;
 import :types;
+import :tunnel_facade;
 import :route_interface;
 import :session_interface;
+
+namespace relay {
+    [[nodiscard]] auto network_change_reap_active() noexcept -> bool;
+}
 
 namespace relay::l3_detail {
     namespace io = ::corosio;
@@ -215,6 +220,10 @@ namespace relay::l3_detail {
 
     template<class Profile>
     inline auto attach_l3_factory_lifecycle(TunnelFactory& factory, std::shared_ptr<Profile> const& profile) -> void {
+        if constexpr (requires { profile->options.binding; })
+            factory.pinned_egress = PinnedEgress::from(profile->options.binding);
+        else if constexpr (requires { profile->cfg.tcp_options.binding; })
+            factory.pinned_egress = PinnedEgress::from(profile->cfg.tcp_options.binding);
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
             try {
@@ -223,6 +232,23 @@ namespace relay::l3_detail {
             } catch (...) {}
             if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
+        };
+        factory.reap_context = [profile](io::io_context& ctx) noexcept {
+            if (!relay::network_change_reap_active()) return;
+            std::lock_guard lock(profile->mutex);
+            std::erase_if(profile->retired, [&](auto const& e) {
+                return e.first == &ctx && (!e.second || (!e.second->loop_active && !e.second->connecting));
+            });
+            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end()) {
+                auto active = std::move(it->second);
+                profile->hosts.erase(it);
+                if (active) {
+                    active->stop();
+                    if (active->loop_active || active->connecting) {
+                        try { profile->retired.emplace_back(&ctx, std::move(active)); } catch (...) {}
+                    }
+                }
+            }
         };
         factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
             std::lock_guard lock(profile->mutex);

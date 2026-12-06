@@ -99,7 +99,7 @@ export namespace relay::tuic_detail {
                 try {
                     slot.emplace(ctx);
                     if (slot->open(fam == 0 ? corosio::family::v4 : corosio::family::v6)) { slot.reset(); return nullptr; }
-                    platform::tune_udp_buffers_native(static_cast<std::uintptr_t>(slot->native_handle()), 0);
+                    platform::tune_udp_buffers_native(platform::to_socket_handle(slot->native_handle()));
                     if (fam == 1 && slot->set_option(corosio::socket_option::v6_only(true))) { slot.reset(); return nullptr; }
                     auto local = fam == 0 ? corosio::endpoint(corosio::ipv4_address::any(), 0)
                                           : corosio::endpoint(corosio::ipv6_address::any(), 0);

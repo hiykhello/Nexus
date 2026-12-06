@@ -1,5 +1,6 @@
 export module platform.service_manager;
 import std;
+import platform.platform_defaults;
 
 export namespace platform {
     struct ServiceSpec {
@@ -63,13 +64,9 @@ export namespace platform {
 
     [[nodiscard]] inline auto effective_service_target(ServiceTarget target) noexcept -> ServiceTarget {
         if (target != ServiceTarget::native) return target;
-#if defined(_WIN32)
-        return ServiceTarget::windows;
-#elif defined(__APPLE__)
-        return ServiceTarget::launchd;
-#else
-        return ServiceTarget::systemd;
-#endif
+        if constexpr (kIsWindows) return ServiceTarget::windows;
+        else if constexpr (host_os_name() == "darwin") return ServiceTarget::launchd;
+        else return ServiceTarget::systemd;
     }
 
     [[nodiscard]] inline auto default_unit_path(ServiceSpec const& spec,
@@ -170,4 +167,18 @@ export namespace platform {
     [[nodiscard]] auto control_service(std::string const& name, std::string_view action,
         bool user_scope) -> std::expected<void, std::string>;
     [[nodiscard]] auto query_service_status(std::string const& name, bool user_scope) -> ServiceStatus;
+}
+
+namespace platform::service_manager_detail {
+    struct PosixCmdResult {
+        bool spawned = false, stdin_complete = true;
+        int exit_code = -1;
+        std::string output;
+    };
+
+    auto write_service_file_posix(std::filesystem::path const& path, std::string_view text)
+        -> std::expected<void, std::string>;
+    auto run_service_cmd_capture(char const* const argv[], bool capture_stdout, bool capture_stderr,
+        std::string_view stdin_bytes = {}, bool trim_eol = true) -> PosixCmdResult;
+    auto run_service_cmd(char const* const argv[], std::string* out = nullptr) -> bool;
 }

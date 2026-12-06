@@ -84,9 +84,13 @@ namespace dns {
                 },carrier_);
             }
 
-            auto finish_if_idle() noexcept -> void {
-                if (joined_ && !active_ && !std::exchange(finished_,true))
+            auto finish_now() noexcept -> void {
+                if (!std::exchange(finished_,true))
                     apply([](auto& client) noexcept {client.finish();});
+            }
+
+            auto finish_if_idle() noexcept -> void {
+                if (joined_ && !active_) finish_now();
             }
 
             struct Registration {
@@ -111,9 +115,13 @@ namespace dns {
             }
 
             auto stop() noexcept -> void {
-                if (!std::exchange(stopped_,true)) apply([](auto& client) noexcept {client.request_stop();});
+                if (!std::exchange(stopped_,true)) {
+                    apply([](auto& client) noexcept {client.request_stop();});
+                    if (!started_) apply([](auto& client) noexcept {client.socket().close();});
+                }
             }
 
+            [[nodiscard]] auto stopped() const noexcept -> bool {return stopped_;}
             [[nodiscard]] auto idle() const noexcept -> bool {return !active_;}
             [[nodiscard]] auto evict(Clock::time_point now) const noexcept -> bool {
                 return idle() && (stopped_ || now-last_used_>=std::chrono::seconds(15) ||
@@ -127,6 +135,16 @@ namespace dns {
 
             auto start(Io& io,std::shared_ptr<Https3Connection> owner,platform::SocketBinding const& binding,
                 Clock::time_point until,std::stop_token stop) -> capy::task<Handshake> {
+                struct StartGuard {
+                    Https3Connection& self;
+                    bool launched=false;
+                    ~StartGuard() {
+                        if (!launched) {
+                            self.stopped_=true;
+                            self.finish_now();
+                        }
+                    }
+                } start_guard{*this};
                 Registration pending(*this);
                 if (profile_->route) {
                     auto& client=std::get<std::unique_ptr<Routed>>(carrier_)->client;
@@ -151,6 +169,7 @@ namespace dns {
                 auto run=apply([](auto& client) {return client.run();});
                 capy::run_async(io.get_executor(),[joined](auto) noexcept {joined();},
                     [joined](std::exception_ptr) noexcept {joined();})(std::move(run));
+                start_guard.launched=true;
                 started_=true;
                 if (co_await apply([until,stop](auto& client) {return client.wait_http_ready(until,stop);}))
                     co_return Handshake::ready;
@@ -171,6 +190,8 @@ namespace dns {
         class Https3Pool final : public capy::execution_context::service {
             static constexpr std::size_t capacity=16;
             std::vector<std::shared_ptr<Https3Connection>> connections_;
+            std::vector<std::shared_ptr<Https3Connection>> connecting_;
+            std::uint64_t generation_=0;
             bool stopped_=false;
             auto shutdown() noexcept -> void override {stop();}
 
@@ -179,11 +200,16 @@ namespace dns {
 
             auto stop() noexcept -> void {
                 stopped_=true;
+                ++generation_;
                 for (auto const& owner:connections_) owner->stop();
                 connections_.clear();
+                for (auto const& owner:connecting_) owner->stop();
+                connecting_.clear();
             }
             auto resume() noexcept -> void {stopped_=false;}
+            auto reset() noexcept -> void {stop(); resume();}
             [[nodiscard]] auto stopped() const noexcept -> bool {return stopped_;}
+            [[nodiscard]] auto generation() const noexcept -> std::uint64_t {return generation_;}
             auto reap(Clock::time_point now) noexcept -> void {
                 std::erase_if(connections_,[now](auto const& owner) {
                     if (!owner->evict(now)) return false;
@@ -196,17 +222,33 @@ namespace dns {
                 auto found=std::ranges::find_if(connections_,[&](auto const& owner) {return owner->accepts(profile,peer,interfaces);});
                 return found==connections_.end() ? nullptr : *found;
             }
-            auto open(Io& io,std::shared_ptr<Https3Profile const> profile,Endpoint endpoint,std::uint32_t interface_index)
+            auto begin_connect(Io& io,std::shared_ptr<Https3Profile const> profile,Endpoint endpoint,std::uint32_t interface_index)
                 -> std::shared_ptr<Https3Connection> {
-                if (connections_.size()==capacity) {
+                if (stopped_) return {};
+                if (connections_.size()+connecting_.size()>=capacity) {
                     auto idle=std::ranges::find_if(connections_,[](auto const& owner) {return owner->idle();});
                     if (idle==connections_.end()) return {};
                     (*idle)->stop();
                     connections_.erase(idle);
                 }
                 auto owner=std::make_shared<Https3Connection>(io,std::move(profile),endpoint,interface_index);
-                connections_.push_back(owner);
+                connecting_.push_back(owner);
                 return owner;
+            }
+            auto erase_connecting(std::shared_ptr<Https3Connection> const& owner) noexcept -> void {
+                std::erase(connecting_,owner);
+            }
+            auto insert_ready(std::shared_ptr<Https3Connection> const& owner) -> bool {
+                auto erased=std::erase(connecting_,owner);
+                if (!erased || stopped_ || owner->stopped()) return false;
+                if (connections_.size()>=capacity) {
+                    auto idle=std::ranges::find_if(connections_,[](auto const& existing) {return existing->idle();});
+                    if (idle==connections_.end()) return false;
+                    (*idle)->stop();
+                    connections_.erase(idle);
+                }
+                connections_.push_back(owner);
+                return true;
             }
         };
 
@@ -226,16 +268,25 @@ namespace dns {
                         std::min(deadline,now+interfaces.fallback_delay) : deadline;
                     binding.interface_index=interfaces.indices[index];
                     pool.reap(now);
-                    auto connection=pool.open(io,profile,peer,binding.interface_index);
-                    if (!connection) co_return std::unexpected(Error::budget_exhausted);
+                    auto connection=pool.begin_connect(io,profile,peer,binding.interface_index);
+                    if (!connection) co_return std::unexpected(pool.stopped() ? Error::canceled : Error::budget_exhausted);
                     struct Guard {
-                        Https3Connection& connection;
+                        Https3Pool& pool;
+                        std::shared_ptr<Https3Connection> const& connection;
                         bool ready=false;
-                        ~Guard(){if (!ready) connection.stop();}
-                    } guard{*connection};
+                        ~Guard() {
+                            if (!ready) {
+                                pool.erase_connecting(connection);
+                                connection->stop();
+                            }
+                        }
+                    } guard{pool,connection};
+                    auto const gen=pool.generation();
                     auto result=co_await connection->start(io,connection,binding,until,stop);
-                    if (pool.stopped() || stop.stop_requested()) co_return std::unexpected(Error::canceled);
+                    if (pool.stopped() || pool.generation()!=gen || stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (result==Handshake::ready) {
+                        if (!pool.insert_ready(connection))
+                            co_return std::unexpected(pool.stopped() || connection->stopped() ? Error::canceled : Error::budget_exhausted);
                         guard.ready=true;
                         co_return std::move(connection);
                     }

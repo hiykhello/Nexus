@@ -233,4 +233,5 @@ namespace relay {
     auto handshake(Session& session, io::io_context& context,
         rules::RouteProgram const& policy, ProxyHandshake mode, std::optional<Credentials> const& credentials) -> capy::task<>;
     auto relay_splice(Session&, bool, bool = false) -> capy::task<std::optional<bool>>;
+    export [[nodiscard]] auto direct_wake_requires_eager_notify() noexcept -> bool;
 }

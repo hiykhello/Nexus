@@ -1,5 +1,6 @@
 module tailscale.dns_transport;
 import std;
+import encoding.hex;
 import platform.ip_address;
 import tailscale.magic_dns;
 import tailscale.map_session;
@@ -19,13 +20,6 @@ namespace tailscale::dns_transport {
             if (name.size() < suffix.size()) return false;
             if (name == suffix) return true;
             return name.ends_with(suffix) && name[name.size() - suffix.size() - 1] == '.';
-        }
-
-        auto hex_nibble(char c) noexcept -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-            return -1;
         }
 
         auto raw_key_v4(std::span<std::uint8_t const, 4> ip) -> std::string {
@@ -126,7 +120,7 @@ namespace tailscale::dns_transport {
             ReverseIp out{.family = 6};
             for (std::size_t nib = 0; nib < 32; ++nib) {
                 if (nib > 0 && body[2 * nib - 1] != '.') return std::nullopt;
-                int v = hex_nibble(body[2 * nib]);
+                int v = encoding::hex_value(body[2 * nib]);
                 if (v < 0) return std::nullopt;
                 std::size_t byte_idx = 15 - (nib / 2);
                 if ((nib % 2) == 0) out.bytes[byte_idx] |= static_cast<std::uint8_t>(v);

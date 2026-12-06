@@ -86,10 +86,11 @@ export namespace tls {
 
     // Per-connection ECH state supporting both initial ClientHello and HRR retry.
     class EchServerContext {
-        struct Impl;
-        struct Deleter { auto operator()(Impl* p) const noexcept -> void; };
-        std::unique_ptr<Impl, Deleter> impl_;
+        void* hpke_ctx_ = nullptr;
         std::shared_ptr<EchServerKeys const> keys_;
+        std::uint8_t config_id_ = 0;
+        std::uint16_t kdf_id_ = 0;
+        std::uint16_t aead_id_ = 0;
         bool accepted_ = false;
         bool rejected_offered_ = false;
     public:
@@ -98,9 +99,9 @@ export namespace tls {
             : keys_(std::move(keys)) {}
         EchServerContext(EchServerContext const&) = delete;
         auto operator=(EchServerContext const&) -> EchServerContext& = delete;
-        EchServerContext(EchServerContext&&) noexcept = default;
-        auto operator=(EchServerContext&&) noexcept -> EchServerContext& = default;
-        ~EchServerContext() = default;
+        EchServerContext(EchServerContext&& other) noexcept;
+        auto operator=(EchServerContext&& other) noexcept -> EchServerContext&;
+        ~EchServerContext();
 
         [[nodiscard]] auto has_keys() const noexcept -> bool { return keys_ && !keys_->empty(); }
         [[nodiscard]] auto accepted() const noexcept -> bool { return accepted_; }
@@ -111,7 +112,7 @@ export namespace tls {
         [[nodiscard]] auto process_client_hello(ClientHello const& outer,
                                                 std::span<std::uint8_t const> outer_message,
                                                 bool is_retry) -> EchProcessResult;
-        auto reset() noexcept -> void { impl_.reset(); accepted_ = false; rejected_offered_ = false; }
+        auto reset() noexcept -> void;
     };
 
     [[nodiscard]] auto extract_client_hello_sni_view(ClientHello const& hello) noexcept -> std::string_view;

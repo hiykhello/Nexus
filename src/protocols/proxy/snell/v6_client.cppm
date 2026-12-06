@@ -338,6 +338,7 @@ export namespace snell::v6 {
             return ClientReuse<Socket>(socket_, owner_, std::move(*reader_), std::move(writer_));
         }
 
+        [[nodiscard]] auto reply_pending() const noexcept -> bool { return !reader_ || reused_reply_; }
         [[nodiscard]] auto reply_error() const noexcept -> std::optional<ReplyError> const& { return reply_error_; }
 
         auto send(View bytes, Deadline deadline) -> capy::task<bool> {

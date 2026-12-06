@@ -39,6 +39,17 @@ namespace net {
     auto UdpDirect::poll(std::span<std::uint8_t> buffer,bool* dropped) -> std::expected<std::optional<UdpDirectReply>,UdpDirectError> {
         if (dropped) *dropped=false;
         if (closed_) return std::unexpected(UdpDirectError{UdpAuthorizationError::closed});
+        if (buffer.size()>=65536) {
+            auto packet=socket_.receive(buffer);
+            if (!packet) return std::unexpected(UdpDirectError{packet.error()});
+            if (!*packet) return std::optional<UdpDirectReply>{};
+            auto meta=**packet;
+            if (!meta.valid || !authorization_.accepts(meta.source)) {
+                if (dropped) *dropped=true;
+                return std::optional<UdpDirectReply>{};
+            }
+            return std::optional{UdpDirectReply{meta.source,meta.size}};
+        }
         auto packet=socket_.peek(buffer);
         if (!packet) return std::unexpected(UdpDirectError{packet.error()});
         if (!*packet) return std::optional<UdpDirectReply>{};

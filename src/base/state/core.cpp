@@ -89,52 +89,55 @@ namespace state {
         return {};
     }
 
-    struct PayloadVerifier::Impl {
-        blake3::blake3_hasher hash;
-        Fingerprint expected_checksum{};
-        std::uint64_t expected_bytes = 0;
-        std::uint64_t fed_bytes = 0;
-        bool overflow = false;
-    };
+    PayloadVerifier::PayloadVerifier(PayloadVerifier&& other) noexcept
+        : hash_(other.hash_),
+          expected_checksum_(other.expected_checksum_),
+          expected_bytes_(other.expected_bytes_),
+          fed_bytes_(other.fed_bytes_),
+          valid_(std::exchange(other.valid_, false)),
+          overflow_(other.overflow_) {}
 
-    PayloadVerifier::PayloadVerifier(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
-    PayloadVerifier::~PayloadVerifier() = default;
-    PayloadVerifier::PayloadVerifier(PayloadVerifier&&) noexcept = default;
-    auto PayloadVerifier::operator=(PayloadVerifier&&) noexcept -> PayloadVerifier& = default;
+    auto PayloadVerifier::operator=(PayloadVerifier&& other) noexcept -> PayloadVerifier& {
+        if (this != &other) {
+            hash_ = other.hash_;
+            expected_checksum_ = other.expected_checksum_;
+            expected_bytes_ = other.expected_bytes_;
+            fed_bytes_ = other.fed_bytes_;
+            valid_ = std::exchange(other.valid_, false);
+            overflow_ = other.overflow_;
+        }
+        return *this;
+    }
 
     auto PayloadVerifier::begin(std::span<std::byte const> wire, EnvelopeHeader const& header,
                                 Fingerprint const& fingerprint) -> std::expected<PayloadVerifier, StateError> {
         if (wire.size() != header_bytes) return std::unexpected(StateError{Stage::format});
-        std::unique_ptr<Impl> impl;
-        try {
-            impl = std::make_unique<Impl>();
-        } catch (std::bad_alloc const&) {
-            return std::unexpected(StateError{Stage::capacity});
-        }
-        blake3::blake3_hasher_init(&impl->hash);
-        blake3::blake3_hasher_update(&impl->hash, wire.data(), 40);
-        blake3::blake3_hasher_update(&impl->hash, fingerprint.data(), fingerprint.size());
-        std::ranges::copy(wire.subspan(40), impl->expected_checksum.begin());
-        impl->expected_bytes = header.payload_bytes;
-        return PayloadVerifier(std::move(impl));
+        PayloadVerifier verifier;
+        blake3::blake3_hasher_init(&verifier.hash_);
+        blake3::blake3_hasher_update(&verifier.hash_, wire.data(), 40);
+        blake3::blake3_hasher_update(&verifier.hash_, fingerprint.data(), fingerprint.size());
+        std::ranges::copy(wire.subspan(40), verifier.expected_checksum_.begin());
+        verifier.expected_bytes_ = header.payload_bytes;
+        verifier.valid_ = true;
+        return verifier;
     }
 
     auto PayloadVerifier::update(std::span<std::byte const> chunk) noexcept -> void {
-        if (!impl_ || impl_->overflow || chunk.empty()) return;
-        if (chunk.size() > impl_->expected_bytes - impl_->fed_bytes) {
-            impl_->overflow = true;
+        if (!valid_ || overflow_ || chunk.empty()) return;
+        if (chunk.size() > expected_bytes_ - fed_bytes_) {
+            overflow_ = true;
             return;
         }
-        blake3::blake3_hasher_update(&impl_->hash, chunk.data(), chunk.size());
-        impl_->fed_bytes += chunk.size();
+        blake3::blake3_hasher_update(&hash_, chunk.data(), chunk.size());
+        fed_bytes_ += chunk.size();
     }
 
     auto PayloadVerifier::finish() noexcept -> std::expected<void, StateError> {
-        if (!impl_ || impl_->overflow || impl_->fed_bytes != impl_->expected_bytes)
+        if (!valid_ || overflow_ || fed_bytes_ != expected_bytes_)
             return std::unexpected(StateError{Stage::format});
         Fingerprint actual{};
-        blake3::blake3_hasher_finalize(&impl_->hash, reinterpret_cast<std::uint8_t*>(actual.data()), actual.size());
-        if (!std::ranges::equal(actual, impl_->expected_checksum))
+        blake3::blake3_hasher_finalize(&hash_, reinterpret_cast<std::uint8_t*>(actual.data()), actual.size());
+        if (!std::ranges::equal(actual, expected_checksum_))
             return std::unexpected(StateError{Stage::checksum});
         return {};
     }

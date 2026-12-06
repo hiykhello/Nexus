@@ -112,44 +112,24 @@ namespace {
 
 }
 
-struct NamedHttpClient::Impl {
-    config::Config config;
-    std::size_t index;
-    ConnectRequest destination;
-    std::string authority;
-    tls::ShapedClientProfile tls;
-    std::vector<cli::DnsProtection> dns_transports;
-    std::optional<io::io_context> direct;
-    std::unique_ptr<relay::Server> server;
-    std::size_t active=0;
-    fetch::Http2Pool h2;
-    fetch::Http3Pool h3;
-    Http1Pool h1;
+NamedHttpClient::NamedHttpClient(config::Config value,std::size_t selected,ConnectRequest target,std::string host,
+    tls::ShapedClientProfile profile,std::vector<cli::DnsProtection> transports)
+    :config_(std::move(value)),index_(selected),destination_(std::move(target)),authority_(std::move(host)),
+     tls_(std::move(profile)),dns_transports_(std::move(transports)) {}
 
-    Impl(config::Config value,std::size_t selected,ConnectRequest target,std::string host,
-        tls::ShapedClientProfile profile,std::vector<cli::DnsProtection> transports)
-        :config(std::move(value)),index(selected),destination(std::move(target)),authority(std::move(host)),
-         tls(std::move(profile)),dns_transports(std::move(transports)) {}
-
-    ~Impl() {
-        h3.stop();
-        h2.stop();
-        h1.stop();
-        if (server) server->stop();
-        else if (direct) {
-            dns::stop_tls_queries(*direct);
-            dns::stop_https_queries(*direct);
-            dns::stop_quic_queries(*direct);
-            direct->restart();
-            (void)direct->run();
-        }
+NamedHttpClient::~NamedHttpClient() {
+    h3_.stop();
+    h2_.stop();
+    h1_.stop();
+    if (server_) server_->stop();
+    else if (direct_) {
+        dns::stop_tls_queries(*direct_);
+        dns::stop_https_queries(*direct_);
+        dns::stop_quic_queries(*direct_);
+        direct_->restart();
+        (void)direct_->run();
     }
-    auto executor() noexcept -> io::io_context& {return server ? server->executor_context() : *direct;}
-    auto settings() const noexcept -> config::NamedHttpClient const& {return config.http_clients[index];}
-};
-
-NamedHttpClient::NamedHttpClient(std::unique_ptr<Impl> owner) noexcept :impl_(std::move(owner)) {}
-NamedHttpClient::~NamedHttpClient()=default;
+}
 
 auto NamedHttpClient::create(config::Config config,std::string_view name,std::string_view authority)
     -> std::expected<std::unique_ptr<NamedHttpClient>,std::string> {
@@ -195,24 +175,24 @@ auto NamedHttpClient::create(config::Config config,std::string_view name,std::st
     auto transports=cli::prepare_dns_transports(config);
     if (!transports) return std::unexpected(std::move(transports.error()));
     auto index=static_cast<std::size_t>(selected-config.http_clients.begin());
-    auto impl=std::make_unique<Impl>(std::move(config),index,std::move(destination),std::string(authority),
-        std::move(*shaped),std::move(*transports));
-    if (impl->settings().outbound_index!=0 || cli::uses_proxy_dns(impl->config.dns)) {
+    auto client=std::unique_ptr<NamedHttpClient>(new NamedHttpClient(std::move(config),index,std::move(destination),
+        std::string(authority),std::move(*shaped),std::move(*transports)));
+    if (client->settings().outbound_index!=0 || cli::uses_proxy_dns(client->config_.dns)) {
         auto created=relay::Server::create();
         if (!created) return std::unexpected("cannot initialize HTTP outbound: "+created.error().message());
-        impl->server=std::move(*created);
-        auto outbounds=cli::configure_outbounds(*impl->server,impl->config,impl->dns_transports);
+        client->server_=std::move(*created);
+        auto outbounds=cli::configure_outbounds(*client->server_,client->config_,client->dns_transports_);
         if (!outbounds) return std::unexpected(std::move(outbounds.error()));
-        if (!impl->server->prepare_routing(1) || !impl->server->activate_context())
+        if (!client->server_->prepare_routing(1) || !client->server_->activate_context())
             return std::unexpected("cannot start HTTP outbound context");
     } else {
-        io::emplace_io_context(impl->direct, io::should_use_uring());
+        io::emplace_io_context(client->direct_, io::should_use_uring());
     }
-    return std::unique_ptr<NamedHttpClient>(new NamedHttpClient(std::move(impl)));
+    return client;
 }
 
-auto NamedHttpClient::executor() noexcept -> io::io_context& {return impl_->executor();}
-auto NamedHttpClient::settings() const noexcept -> config::NamedHttpClient const& {return impl_->settings();}
+auto NamedHttpClient::executor() noexcept -> io::io_context& {return server_ ? server_->executor_context() : *direct_;}
+auto NamedHttpClient::settings() const noexcept -> config::NamedHttpClient const& {return config_.http_clients[index_];}
 auto NamedHttpClient::allows_http3_alternative() const noexcept -> bool {
     return fetch::http3_enabled && settings().protocol==Protocol::automatic;
 }
@@ -245,75 +225,74 @@ auto NamedHttpClient::get(NamedHttpRequest request,HttpBodyConsumer body,std::op
         header_bytes+=32+field.name.size()+field.value.size();
     }
 
-    auto& owner=*impl_;
-    auto const& selected=owner.settings();
+    auto const& selected=settings();
     auto now=Clock::now();
     auto started=std::min(now,request.started.value_or(now));
     request.deadline=std::min(request.deadline,started+std::chrono::milliseconds(selected.timeout_ms));
     if (now>=request.deadline) co_return std::unexpected("HTTPS request deadline expired");
-    if (owner.active>=16) co_return std::unexpected("HTTP client request limit reached");
-    ++owner.active;
+    if (active_>=16) co_return std::unexpected("HTTP client request limit reached");
+    ++active_;
     struct Release {
         std::size_t& active;
         ~Release(){--active;}
-    } release{owner.active};
+    } release{active_};
     std::vector<HeaderField> fields;
     fields.reserve(selected.headers.size()+request.headers.size());
     for (auto const& [name,value]:selected.headers) fields.push_back({name,value});
     fields.append_range(request.headers);
     auto proxy_http=selected.outbound_index!=0;
     auto connect_by=proxy_http ? request.deadline : std::min(request.deadline,
-        started+std::chrono::milliseconds(owner.config.direct_connect_timeout_ms));
-    auto& context=owner.executor();
-    auto destination=owner.destination;
+        started+std::chrono::milliseconds(config_.direct_connect_timeout_ms));
+    auto& context=executor();
+    auto destination=destination_;
     if (request.alternative_port) destination.port=*request.alternative_port;
-    Resolver resolver{context,*owner.config.dns,selected.resolver_index,destination,owner.dns_transports};
+    Resolver resolver{context,*config_.dns,selected.resolver_index,destination,dns_transports_};
     auto policy=fetch::ResponsePolicy{request.allow_not_modified,request.allow_redirect};
     auto const* observe=headers ? &*headers : nullptr;
-    fetch::Transfer transfer{owner.authority,request.target,selected.max_bytes,request.deadline,
+    fetch::Transfer transfer{authority_,request.target,selected.max_bytes,request.deadline,
         fields,policy,observe,body};
     if (selected.protocol==Protocol::http3 || request.alternative_port) {
         fetch::Http3TunnelFactory make_tunnel;
         if (proxy_http) make_tunnel=[&] -> std::unique_ptr<fetch::Http3Tunnel> {
-            auto quota=owner.server->acquire_session();
+            auto quota=server_->acquire_session();
             if (!quota) return {};
             auto route=std::make_unique<fetch::Http3Tunnel>();
             route->session=std::make_unique<relay::Session>(context);
-            owner.server->attach_session(*route->session,std::move(*quota));
+            server_->attach_session(*route->session,std::move(*quota));
             route->session->relaying=true;
-            route->tunnel=owner.server->open_packet_tunnel(*route->session,selected.outbound_index);
+            route->tunnel=server_->open_packet_tunnel(*route->session,selected.outbound_index);
             if (!route->tunnel) return {};
             return route;
         };
-        fetch::Http3Dial dial{context,owner.tls,owner.config.direct_tcp_options.binding,
+        fetch::Http3Dial dial{context,tls_,config_.direct_tcp_options.binding,
             selected.ech_config_file,selected.max_udp_payload,selected.disable_path_mtu_discovery.value_or(false),
             connect_by,destination.port};
-        co_return co_await owner.h3.request(std::ref(resolver),dial,std::move(make_tunnel),transfer);
+        co_return co_await h3_.request(std::ref(resolver),dial,std::move(make_tunnel),transfer);
     }
 
     if (selected.protocol!=Protocol::http1) {
-        if (auto pooled=co_await owner.h2.request(context,transfer))
+        if (auto pooled=co_await h2_.request(context,transfer))
             co_return std::move(*pooled);
     }
     if (selected.protocol!=Protocol::http2) {
-        if (auto pooled=co_await owner.h1.request(transfer); pooled && !pooled->retry)
+        if (auto pooled=co_await h1_.request(transfer); pooled && !pooled->retry)
             co_return std::move(pooled->result);
     }
-    auto const& options=owner.config.direct_tcp_options;
+    auto const& options=config_.direct_tcp_options;
     if (proxy_http) {
-        auto lease=owner.server->acquire_session();
+        auto lease=server_->acquire_session();
         if (!lease) co_return std::unexpected("HTTP outbound session limit reached");
-        auto stream=std::make_unique<ProxyTcpStream>(context,*owner.server,std::move(*lease),owner.tls,
+        auto stream=std::make_unique<ProxyTcpStream>(context,*server_,std::move(*lease),tls_,
             selected.outbound_index,std::move(resolver));
-        co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,owner.h2,owner.h1,transfer);
+        co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,h2_,h1_,transfer);
     }
     if (options.tcp_fast_open.value_or(false)) {
         using Connector=tls::detail::FastOpenPhysicalConnector<Resolver,tls::ShapedClientProfile>;
-        auto stream=std::make_unique<PhysicalStream<Connector>>(context,std::move(resolver),owner.tls,options);
-        co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,owner.h2,owner.h1,transfer);
+        auto stream=std::make_unique<PhysicalStream<Connector>>(context,std::move(resolver),tls_,options);
+        co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,h2_,h1_,transfer);
     }
     using Connector=tls::detail::PhysicalConnector<Resolver,tls::ShapedClientProfile>;
-    auto stream=std::make_unique<PhysicalStream<Connector>>(context,std::move(resolver),owner.tls,options);
-    co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,owner.h2,owner.h1,transfer);
+    auto stream=std::make_unique<PhysicalStream<Connector>>(context,std::move(resolver),tls_,options);
+    co_return co_await request_tcp(std::move(stream),selected.protocol,connect_by,context,h2_,h1_,transfer);
 }
 }

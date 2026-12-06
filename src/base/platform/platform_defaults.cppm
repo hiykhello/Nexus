@@ -1,6 +1,7 @@
 export module platform.platform_defaults;
 import std;
 import platform.ip_address;
+export import :host;
 
 export namespace platform {
     enum class TargetPlatform : std::uint8_t {
@@ -76,27 +77,5 @@ export namespace platform {
     // whereas IPV6_UNICAST_IF takes host byte order!
     [[nodiscard]] constexpr auto windows_unicast_if_option_value(std::uint32_t ifindex, bool ipv6) noexcept -> std::uint32_t {
         return ipv6 ? ifindex : host_to_net32(ifindex);
-    }
-
-    [[nodiscard]] constexpr auto is_windows_host() noexcept -> bool {
-#if defined(_WIN32)
-        return true;
-#else
-        return false;
-#endif
-    }
-
-    inline constexpr bool kIsWindows = is_windows_host();
-
-    [[nodiscard]] constexpr auto host_os_name() noexcept -> std::string_view {
-#if defined(_WIN32)
-        return "windows";
-#elif defined(__APPLE__)
-        return "darwin";
-#elif defined(__ANDROID__)
-        return "android";
-#else
-        return "linux";
-#endif
     }
 }

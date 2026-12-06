@@ -126,6 +126,7 @@ export namespace cli::tailscale_endpoint {
                             functional::move_only_function<void(std::expected<void, cert_client::Failure>)> done) -> void;
         [[nodiscard]] auto pop_set_dns() -> std::optional<PendingSetDns>;
         auto fail_pending_set_dns(cert_client::Failure failure) noexcept -> void;
+        auto fail_pending_set_dns() noexcept -> void;
     };
 
     class EndpointRegistry {

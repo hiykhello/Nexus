@@ -1,6 +1,7 @@
 module tailscale.control_key_fetch;
 import std;
 import containers.inplace_vector;
+import encoding.hex;
 import glaze;
 import http.connect;
 import http.header;
@@ -34,11 +35,6 @@ namespace tailscale::control_key_fetch {
             while (!s.empty() && ws(s.back())) s.remove_suffix(1);
             return s;
         }
-        auto hex_nibble(char c) noexcept -> int {
-            return (c >= '0' && c <= '9') ? (c - '0') : (c >= 'a' && c <= 'f') ? (c - 'a' + 10)
-                 : (c >= 'A' && c <= 'F') ? (c - 'A' + 10) : -1;
-        }
-
         auto decode_mkey_raw(std::string_view text, bool& all_zero) noexcept
             -> std::expected<control::KeyBytes, Failure> {
             all_zero = false;
@@ -48,8 +44,8 @@ namespace tailscale::control_key_fetch {
             control::KeyBytes out{};
             bool any_nonzero = false;
             for (std::size_t i = 0; i < 32; ++i) {
-                int hi = hex_nibble(text[prefix.size() + 2 * i]);
-                int lo = hex_nibble(text[prefix.size() + 2 * i + 1]);
+                int hi = encoding::hex_value(text[prefix.size() + 2 * i]);
+                int lo = encoding::hex_value(text[prefix.size() + 2 * i + 1]);
                 if (hi < 0 || lo < 0) return fail_err(Error::invalid_key);
                 out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
                 if (out[i] != 0) any_nonzero = true;

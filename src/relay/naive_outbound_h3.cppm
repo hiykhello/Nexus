@@ -10,6 +10,7 @@ import naive.h3_client;
 import masque.client_profile;
 import quic.ech_config;
 import net.connection_pool;
+import net.operation_token;
 import net.packet_stream_socket;
 import net.unified_datagram;
 import net.stream_relay;
@@ -28,41 +29,6 @@ import :internal_decls;
 import :quic_ech;
 
 namespace relay::naive_out_detail {
-    template<class Op>
-    class LocalOpToken {
-        struct Cancel {
-            std::stop_source* source;
-            auto operator()() const noexcept -> void { source->request_stop(); }
-        };
-        std::stop_source& source_;
-        std::optional<capy::await_context> env_;
-        std::optional<std::stop_callback<Cancel>> parent_;
-        Op op_;
-
-    public:
-        LocalOpToken(Op&& op, std::stop_source& source)
-            : source_(source), op_(std::move(op)) {}
-        LocalOpToken(LocalOpToken const&) = delete;
-        LocalOpToken(LocalOpToken&& other) noexcept(std::is_nothrow_move_constructible_v<Op>)
-            : source_(other.source_), op_(std::move(other.op_)) {
-            if (other.env_) std::terminate();
-        }
-        auto await_ready() noexcept(noexcept(op_.await_ready())) -> bool { return op_.await_ready(); }
-        auto await_suspend(std::coroutine_handle<> cont, capy::await_context const* parent) {
-            env_.emplace(*parent);
-            env_->stop_token = source_.get_token();
-            parent_.emplace(parent->stop_token, Cancel{&source_});
-            return op_.await_suspend(cont, &*env_);
-        }
-        auto await_resume() {
-            parent_.reset();
-            return op_.await_resume();
-        }
-    };
-
-    template<class Op>
-    LocalOpToken(Op&&, std::stop_source&) -> LocalOpToken<std::remove_cvref_t<Op>>;
-
     struct NaiveQuicDetour {
         Session session;
         pro::proxy<TunnelFacade> tunnel;
@@ -225,7 +191,7 @@ namespace relay::naive_out_detail {
                 if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
             }
             auto wait = corosio::timeout(starting.scoped_lock(), deadline);
-            auto [lock_ec, lock] = co_await LocalOpToken(std::move(wait), caller_stop);
+            auto [lock_ec, lock] = co_await net::OperationToken(std::move(wait), caller_stop);
             if (lock_ec || caller_stop.stop_requested() || stopped || Clock::now() >= deadline)
                 co_return AcquireResult{.error = Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
             if (allow_reuse) {
@@ -237,22 +203,21 @@ namespace relay::naive_out_detail {
             auto conn = std::make_unique<Conn>(client_profile, enable_datagrams, environment.context,
                 environment, host, port, bootstrap, options, detour, ech);
             struct Reg {
-                H3Worker& w;
-                Reg(H3Worker& owner, Conn* c) noexcept : w(owner) { w.starting_conn = c; }
-                ~Reg() { w.starting_conn = nullptr; }
-            } reg(*this, conn.get());
+                H3Worker& w; std::unique_ptr<Conn>& conn;
+                Reg(H3Worker& owner, std::unique_ptr<Conn>& c) noexcept : w(owner), conn(c) { w.starting_conn = c.get(); }
+                ~Reg() { w.starting_conn = nullptr; if (conn) w.retire_conn(std::move(conn)); }
+            } reg(*this, conn);
             typename Conn::StartResult started;
             {
                 std::stop_callback cb(caller_stop.get_token(), [p = conn.get()]() noexcept { p->stop(); });
                 started = co_await conn->start(environment.context, deadline);
             }
             if (started != Conn::StartResult::connected || caller_stop.stop_requested() || stopped) {
-                retire_conn(std::move(conn));
                 co_return AcquireResult{.error = started == Conn::StartResult::timeout || Clock::now() >= deadline
                     ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
             }
             auto lease = slot->commit(std::move(conn));
-            if (!lease) { retire_conn(std::move(conn)); co_return AcquireResult{.error = TunnelConnectResult::failed}; }
+            if (!lease) co_return AcquireResult{.error = TunnelConnectResult::failed};
             co_return AcquireResult{.lease = std::move(*lease), .reused = false};
         }
     };
@@ -334,7 +299,7 @@ namespace relay::naive_out_detail {
                 auto open_dl = (attempt == 0 && res.reused) ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
                 auto open_op = lease_->connection().open_connect(
                     authority, profile_.auth_header, profile_.extra_headers, profile_.padding, open_dl);
-                auto st = co_await LocalOpToken(std::move(open_op), stop_);
+                auto st = co_await net::OperationToken(std::move(open_op), stop_);
                 if (st && !canceled_ && !session_.closed) { stream_ = std::move(*st); ready_ = true; co_return TunnelConnectResult::connected; }
                 if (st) (*st)->release();
                 bool const retry = !st && attempt == 0 && res.reused &&
@@ -410,7 +375,7 @@ namespace relay::naive_out_detail {
                     auto open_op = lease_->connection().open_connect_udp(
                         profile_.client_profile->authority(), remote_host_, remote_addr_.port,
                         profile_.auth_header, open_dl);
-                    auto st = co_await LocalOpToken(std::move(open_op), stop_);
+                    auto st = co_await net::OperationToken(std::move(open_op), stop_);
                     if (!st && !canceled_ && !session_.closed && (!lease_->connection().usable() || (lease_reused_ && Clock::now() >= open_dl)) && Clock::now() < open_deadline) {
                         std::uint64_t skip_seq = 0;
                         if (!lease_->connection().usable() || lease_->connection().leased_count() <= 1) lease_->connection().stop();
@@ -422,7 +387,7 @@ namespace relay::naive_out_detail {
                             lease_.emplace(std::move(*fresh.lease));
                             auto retry_op = lease_->connection().open_connect_udp(
                                 profile_.client_profile->authority(), remote_host_, remote_addr_.port, profile_.auth_header, open_deadline);
-                            st = co_await LocalOpToken(std::move(retry_op), stop_);
+                            st = co_await net::OperationToken(std::move(retry_op), stop_);
                         }
                     }
                     if (!st || canceled_ || session_.closed) {

@@ -337,7 +337,7 @@ export namespace shadowsocks::detail {
                     auto socket=std::make_unique<udp_io::udp_socket>(context_);
                     auto receiver=bind_socket(*socket,listens[index],identity_route(index)!=nullptr);
                     if (!receiver) {sockets_.clear();return receiver.error();}
-                    platform::tune_udp_buffers(socket->native_handle());
+                    platform::tune_udp_buffers_native(platform::to_socket_handle(socket->native_handle()));
                     receivers[index] = *receiver ? 1 : 0;
                     sockets_.push_back(std::move(socket));
                 }

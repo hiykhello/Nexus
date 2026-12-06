@@ -3,6 +3,10 @@ export module control_api;
 import std;
 import functional;
 import config;
+import control_api.http_socket;
+import control_api.http_stream;
+import control_api.http_ws;
+import control_api.ssmapi_bridge;
 import control_api.types;
 import relay;
 
@@ -15,8 +19,25 @@ export namespace control_api {
     // Runs on the host control poll loop with strict connection/memory/deadline caps so slow
     // consumers can never stall the proxy data plane.
     class HttpControlServer {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        static constexpr std::size_t kDefaultMaxTotalOutBytes = 256ull * 1024u * 1024u;
+        Fd listen_fd_;
+        bool metrics_enabled_ = false;
+        bool ssmapi_enabled_ = false;
+        bool dashboard_embedded_ = false;
+        std::string ssmapi_prefix_{"/ssmapi"};
+        SsmApiBridge ssmapi_;
+        std::filesystem::path dashboard_root_;
+        std::vector<std::uint8_t> token_;
+        std::vector<std::string> cors_allow_origins_;
+        std::vector<http_detail::Peer> peers_;
+        std::vector<http_detail::WsPeer> ws_peers_;
+        std::uint64_t authorized_ = 0, unauthorized_ = 0, expired_ = 0;
+        std::size_t max_page_ = 4096, max_total_out_ = kDefaultMaxTotalOutBytes, max_peer_out_ = 16ull * 1024u * 1024u;
+
+        auto check_auth(std::string_view headers, std::string_view query) -> bool;
+        auto fetch_snapshot(ScopedSnapshotBuilder snapshot, SnapshotFields f,
+            std::optional<std::uint64_t> cid = std::nullopt) const -> ControlSnapshot;
+        auto handle_request(std::string_view raw, ScopedSnapshotBuilder snapshot, CommandHandler command) -> std::string;
     public:
         HttpControlServer();
         ~HttpControlServer();

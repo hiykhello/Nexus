@@ -10,29 +10,6 @@ import :detail;
 
 namespace provider::ws_detail {
     namespace {
-        auto normalize_kx_ep(std::string_view raw) -> std::string_view {
-            auto l = lower_ascii(raw);
-            if (l == "x25519") return "x25519";
-            if (l == "x25519-mlkem768" || l == "mlkem768") return "x25519-mlkem768";
-            if (l == "x25519-mlkem768-only") return "x25519-mlkem768-only";
-            return {};
-        }
-
-        auto normalize_sha256_ep(std::string_view raw) -> std::optional<std::string> {
-            auto s = trim(raw);
-            if (s.starts_with("sha256:") || s.starts_with("SHA256:")) s.remove_prefix(7);
-            if (s.size() == 64 && std::ranges::all_of(s, [](char c) { return encoding::hex_value(c) >= 0; }))
-                return lower_ascii(s);
-            if (s.size() == 95) {
-                for (std::size_t i = 0; i < 32; ++i) {
-                    if (encoding::hex_value(s[i * 3]) < 0 || encoding::hex_value(s[i * 3 + 1]) < 0) return std::nullopt;
-                    if (i < 31 && s[i * 3 + 2] != ':') return std::nullopt;
-                }
-                return std::string(s);
-            }
-            return std::nullopt;
-        }
-
         auto parse_wg_reserved_ep(std::string_view raw) -> std::optional<std::array<std::uint8_t, 3>> {
             auto s = trim(raw);
             if (s.empty()) return std::nullopt;
@@ -126,7 +103,7 @@ namespace provider::ws_detail {
                 }
                 std::vector<std::string> pins;
                 for (auto const& raw_pin : t.cert_sha256) {
-                    if (auto pin = normalize_sha256_ep(raw_pin)) pins.push_back(std::move(*pin));
+                    if (auto pin = normalize_sha256(raw_pin)) pins.push_back(std::move(*pin));
                     else return std::unexpected("invalid cert_sha256 pin on " + std::string(tag));
                 }
                 if (!pins.empty()) {
@@ -148,7 +125,7 @@ namespace provider::ws_detail {
                 }
             }
             if (!t.key_exchange.empty()) {
-                if (auto kx = normalize_kx_ep(t.key_exchange); !kx.empty())
+                if (auto kx = normalize_kx(t.key_exchange); !kx.empty())
                     os << "      key-exchange " << kdl_quote(kx) << '\n';
             }
             if (!t.fingerprint.empty()) {

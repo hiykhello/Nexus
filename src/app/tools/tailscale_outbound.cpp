@@ -355,30 +355,6 @@ namespace cli::tailscale_outbound {
         }
     }
 
-    struct ScopedRegistryStaging::Impl {
-        tailscale_endpoint::EndpointRegistry::ScopedStaging staging;
-    };
-
-    ScopedRegistryStaging::ScopedRegistryStaging() : impl_(std::make_unique<Impl>()) {}
-    ScopedRegistryStaging::~ScopedRegistryStaging() = default;
-    auto ScopedRegistryStaging::prepare_commit() -> std::expected<void, std::string> {
-        return impl_ ? impl_->staging.prepare_commit() : std::expected<void, std::string>{};
-    }
-    auto ScopedRegistryStaging::commit_prepared() noexcept -> void {
-        if (impl_) impl_->staging.commit_prepared();
-    }
-    auto ScopedRegistryStaging::commit() -> void {
-        if (impl_) impl_->staging.commit();
-    }
-
-    struct ScopedRegistryBypass::Impl {
-        tailscale_endpoint::EndpointRegistry::ScopedBypass bypass;
-    };
-    ScopedRegistryBypass::ScopedRegistryBypass() noexcept {
-        try { impl_ = std::make_unique<Impl>(); } catch (...) {}
-    }
-    ScopedRegistryBypass::~ScopedRegistryBypass() = default;
-
     auto cert_state_dir(std::string_view endpoint_tag) -> std::string {
         auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
         return svc ? std::string(svc->state_dir()) : std::string{};

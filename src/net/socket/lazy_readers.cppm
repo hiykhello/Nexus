@@ -59,7 +59,7 @@ export namespace net {
             std::stop_source child_stop;
             capy::async_event done_ev;
             capy::async_event* owner_changed = nullptr;
-            decltype(capy::await_context::owner) parent_owner = nullptr;
+            capy::chain_state* parent_chain = nullptr;
             std::size_t active = 0;
             std::error_code first_error{};
             std::exception_ptr first_exception{};
@@ -79,7 +79,7 @@ export namespace net {
                 if (active > 0) --active;
                 if (active == 0) {
                     if (abandoned) {
-                        if (auto* owner = std::exchange(parent_owner, nullptr)) owner->abandon();
+                        if (auto* chain = std::exchange(parent_chain, nullptr)) chain->abandon();
                     } else {
                         done_ev.set();
                     }
@@ -96,7 +96,7 @@ export namespace net {
                 keep.request_stop();
                 if (active > 0) --active;
                 if (active == 0) {
-                    if (auto* owner = std::exchange(parent_owner, nullptr)) owner->abandon();
+                    if (auto* chain = std::exchange(parent_chain, nullptr)) chain->abandon();
                     else done_ev.set();
                 }
             }
@@ -263,13 +263,13 @@ export namespace net {
 
             auto st = std::make_shared<detail::LazyRunState>();
             st->owner_changed = &self.changed_;
-            st->parent_owner = env->owner;
+            st->parent_chain = env->chain;
 
             struct RunGuard {
                 std::shared_ptr<detail::LazyRunState> st;
                 ~RunGuard() noexcept {
                     st->owner_changed = nullptr;
-                    st->parent_owner = nullptr;
+                    st->parent_chain = nullptr;
                     if (st->active > 0) {
                         auto keep = st->child_stop;
                         keep.request_stop();

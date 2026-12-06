@@ -1,5 +1,6 @@
 export module tuic.wire;
 import std;
+export import functional;
 import crypto;
 import tls.schedule;
 
@@ -98,6 +99,19 @@ export namespace tuic {
 
     [[nodiscard]] auto decode_packet(std::span<std::uint8_t const> input)
         -> std::expected<PacketView, WireError>;
+
+    [[nodiscard]] auto udp_fragment_count(
+        TargetAddress const& destination,
+        std::size_t payload_size,
+        std::size_t max_packet_size) noexcept -> std::expected<std::size_t, WireError>;
+
+    [[nodiscard]] auto for_each_udp_fragment(
+        std::uint16_t assoc_id,
+        std::uint16_t packet_id,
+        TargetAddress const& destination,
+        std::span<std::uint8_t const> payload,
+        std::size_t max_packet_size,
+        functional::function_ref<bool(std::span<std::uint8_t const>)> emit) -> std::expected<bool, WireError>;
 
     [[nodiscard]] auto fragment_udp_packet(
         std::uint16_t assoc_id,

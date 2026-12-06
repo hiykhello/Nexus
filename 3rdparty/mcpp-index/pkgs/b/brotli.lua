@@ -1,0 +1,42 @@
+-- Pinned upstream Brotli source archive (common + decoder), compiled statically for all platforms.
+package = {
+  spec = "1",
+  name = "brotli",
+  description = "Pinned Brotli static decoder library",
+  licenses = { "MIT" },
+  repo = "https://github.com/google/brotli",
+  type = "package",
+  archs = { "x86_64", "arm64", "aarch64" },
+  xpm = {
+    linux = { ["1.2.1"] = {
+      url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz",
+      sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f",
+    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
+  },
+  mcpp = {
+    language = "c++26",
+    c_standard = "gnu11",
+    import_std = false,
+    include_dirs = { "*/c/include", "*/c/common", "*/c/dec" },
+    private_include_dirs = { "*/c/common", "*/c/dec" },
+    sources = {
+      "*/c/common/constants.c",
+      "*/c/common/context.c",
+      "*/c/common/dictionary.c",
+      "*/c/common/platform.c",
+      "*/c/common/shared_dictionary.c",
+      "*/c/common/transform.c",
+      "*/c/dec/bit_reader.c",
+      "*/c/dec/decode.c",
+      "*/c/dec/huffman.c",
+      "*/c/dec/prefix.c",
+      "*/c/dec/state.c",
+      "*/c/dec/static_init.c",
+    },
+    windows = { cflags = { "-D_CRT_SECURE_NO_WARNINGS" } },
+    targets = { ["brotli"] = { kind = "lib" } },
+    deps = {},
+  },
+}

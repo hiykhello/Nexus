@@ -11,7 +11,7 @@ default = "llvm@23.1.6"
 sysroot = "glibc@system"
 
 [indices]
-nexus = { path = "../../3rdparty/mcpp-index" }
+default = { path = "../../3rdparty/mcpp-index" }
 
 [dependencies]
 nexus = { path = "../..", default-features = false, features = ["tun-inbound"] }

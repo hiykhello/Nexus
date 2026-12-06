@@ -11,14 +11,44 @@ import tls.server_hello;
 import tls.transcript;
 
 namespace tls {
-    struct EchServerContext::Impl {
-        std::unique_ptr<EVP_HPKE_CTX, decltype(&EVP_HPKE_CTX_free)> ctx{nullptr, EVP_HPKE_CTX_free};
-        std::uint8_t config_id = 0;
-        std::uint16_t kdf_id = 0;
-        std::uint16_t aead_id = 0;
-    };
+    EchServerContext::EchServerContext(EchServerContext&& other) noexcept
+        : hpke_ctx_(std::exchange(other.hpke_ctx_, nullptr)),
+          keys_(std::move(other.keys_)),
+          config_id_(std::exchange(other.config_id_, 0)),
+          kdf_id_(std::exchange(other.kdf_id_, 0)),
+          aead_id_(std::exchange(other.aead_id_, 0)),
+          accepted_(std::exchange(other.accepted_, false)),
+          rejected_offered_(std::exchange(other.rejected_offered_, false)) {}
 
-    auto EchServerContext::Deleter::operator()(Impl* p) const noexcept -> void { delete p; }
+    auto EchServerContext::operator=(EchServerContext&& other) noexcept -> EchServerContext& {
+        if (this != &other) {
+            if (hpke_ctx_) EVP_HPKE_CTX_free(static_cast<EVP_HPKE_CTX*>(hpke_ctx_));
+            hpke_ctx_ = std::exchange(other.hpke_ctx_, nullptr);
+            keys_ = std::move(other.keys_);
+            config_id_ = std::exchange(other.config_id_, 0);
+            kdf_id_ = std::exchange(other.kdf_id_, 0);
+            aead_id_ = std::exchange(other.aead_id_, 0);
+            accepted_ = std::exchange(other.accepted_, false);
+            rejected_offered_ = std::exchange(other.rejected_offered_, false);
+        }
+        return *this;
+    }
+
+    EchServerContext::~EchServerContext() {
+        if (hpke_ctx_) EVP_HPKE_CTX_free(static_cast<EVP_HPKE_CTX*>(hpke_ctx_));
+    }
+
+    auto EchServerContext::reset() noexcept -> void {
+        if (hpke_ctx_) {
+            EVP_HPKE_CTX_free(static_cast<EVP_HPKE_CTX*>(hpke_ctx_));
+            hpke_ctx_ = nullptr;
+        }
+        config_id_ = 0;
+        kdf_id_ = 0;
+        aead_id_ = 0;
+        accepted_ = false;
+        rejected_offered_ = false;
+    }
 
     namespace {
         using Bytes = std::span<std::uint8_t const>;
@@ -205,15 +235,15 @@ namespace tls {
 
         if (is_retry) {
             if (!accepted_) { res.status = EchProcessStatus::not_offered; return res; }
-            if (!impl_ || !impl_->ctx || !parsed->enc.empty() ||
-                parsed->config_id != impl_->config_id ||
-                parsed->kdf_id != impl_->kdf_id || parsed->aead_id != impl_->aead_id) {
+            if (!hpke_ctx_ || !parsed->enc.empty() ||
+                parsed->config_id != config_id_ ||
+                parsed->kdf_id != kdf_id_ || parsed->aead_id != aead_id_) {
                 res.status = EchProcessStatus::protocol_error;
                 return res;
             }
             crypto::Bytes pt(parsed->payload.size());
             std::size_t pt_len = 0;
-            if (!EVP_HPKE_CTX_open(impl_->ctx.get(), pt.data(), &pt_len, pt.size(),
+            if (!EVP_HPKE_CTX_open(static_cast<EVP_HPKE_CTX*>(hpke_ctx_), pt.data(), &pt_len, pt.size(),
                                    parsed->payload.data(), parsed->payload.size(),
                                    parsed->aad.data(), parsed->aad.size())) {
                 res.status = EchProcessStatus::protocol_error;
@@ -267,7 +297,11 @@ namespace tls {
                 pt.resize(pt_len);
                 auto inner = reconstruct_inner_hello(outer, pt);
                 if (!inner) { res.status = EchProcessStatus::protocol_error; return res; }
-                impl_.reset(new Impl{std::move(ctx), parsed->config_id, parsed->kdf_id, parsed->aead_id});
+                if (hpke_ctx_) EVP_HPKE_CTX_free(static_cast<EVP_HPKE_CTX*>(hpke_ctx_));
+                hpke_ctx_ = ctx.release();
+                config_id_ = parsed->config_id;
+                kdf_id_ = parsed->kdf_id;
+                aead_id_ = parsed->aead_id;
                 accepted_ = true;
                 rejected_offered_ = false;
                 res.status = EchProcessStatus::accepted;

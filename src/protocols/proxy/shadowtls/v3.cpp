@@ -5,7 +5,6 @@ import crypto;
 namespace shadowtls {
     namespace {
         constexpr std::size_t ch_session_id_len_off = 1 + 3 + 2 + tls_random_size; // 38 inside handshake body
-        constexpr std::size_t ch_rec_session_id_len_off = tls_header_size + ch_session_id_len_off; // 43 inside record
         constexpr std::size_t sh_rec_random_off = tls_header_size + 1 + 3 + 2; // 11 inside record
         constexpr std::size_t sh_rec_session_id_len_off = sh_rec_random_off + tls_random_size; // 43 inside record
 
@@ -74,18 +73,17 @@ namespace shadowtls {
         return true;
     }
 
-    auto verify_client_hello(
-        std::span<std::uint8_t const> record,
+    auto verify_client_hello_handshake(
+        std::span<std::uint8_t const> handshake,
         std::span<std::string_view const> passwords) -> std::optional<std::size_t> {
-        constexpr std::size_t min_len = ch_rec_session_id_len_off + 1 + tls_session_id_size;
-        if (record.size() < min_len || record[0] != tls_record_handshake ||
-            record[tls_header_size] != tls_handshake_client_hello ||
-            record[ch_rec_session_id_len_off] != tls_session_id_size) return {};
-        constexpr std::size_t tag_off = ch_rec_session_id_len_off + 1 + tls_session_id_size - hmac_tag_size;
+        constexpr std::size_t min_len = ch_session_id_len_off + 1 + tls_session_id_size;
+        if (handshake.size() < min_len || handshake[0] != tls_handshake_client_hello ||
+            handshake[ch_session_id_len_off] != tls_session_id_size) return {};
+        constexpr std::size_t tag_off = ch_session_id_len_off + 1 + tls_session_id_size - hmac_tag_size;
         constexpr std::array<std::uint8_t, hmac_tag_size> zeros{};
-        auto prefix = record.subspan(tls_header_size, tag_off - tls_header_size);
-        auto observed = record.subspan(tag_off, hmac_tag_size);
-        auto suffix = record.subspan(tag_off + hmac_tag_size);
+        auto prefix = handshake.subspan(0, tag_off);
+        auto observed = handshake.subspan(tag_off, hmac_tag_size);
+        auto suffix = handshake.subspan(tag_off + hmac_tag_size);
         std::optional<std::size_t> matched;
         for (std::size_t i = 0; i < passwords.size(); ++i) {
             auto mac = hmac_sha1_chunked(passwords[i], {prefix, zeros, suffix});
@@ -94,43 +92,37 @@ namespace shadowtls {
         return matched;
     }
 
-    auto extract_client_hello_sni(std::span<std::uint8_t const> record) -> std::optional<std::string> {
-        if (record.size() < tls_header_size + 4 || record[0] != tls_record_handshake ||
-            record[1] != 3 || record[tls_header_size] != tls_handshake_client_hello)
-            return {};
-        auto const rec_len = (static_cast<std::size_t>(record[3]) << 8) | record[4];
-        if (tls_header_size + rec_len > record.size() || rec_len < 4) return {};
-        auto const hs_len = (static_cast<std::size_t>(record[tls_header_size + 1]) << 16) |
-                            (static_cast<std::size_t>(record[tls_header_size + 2]) << 8) |
-                            static_cast<std::size_t>(record[tls_header_size + 3]);
-        auto const limit = tls_header_size + 4 + hs_len;
-        if (limit > tls_header_size + rec_len) return {};
-        auto u16 = [&](std::size_t p) noexcept -> std::size_t {
-            return (static_cast<std::size_t>(record[p]) << 8) | record[p + 1];
-        };
-        std::size_t pos = tls_header_size + 4;
-        if (pos + 34 > limit) return {}; // legacy_version(2) + random(32)
+    auto verify_client_hello(std::span<std::uint8_t const> record,
+        std::span<std::string_view const> passwords) -> std::optional<std::size_t> {
+        if (record.size() < tls_header_size || record[0] != tls_record_handshake) return {};
+        return verify_client_hello_handshake(record.subspan(tls_header_size), passwords);
+    }
+
+    auto extract_client_hello_sni_handshake(std::span<std::uint8_t const> handshake) -> std::optional<std::string> {
+        if (handshake.size() < 4 || handshake[0] != tls_handshake_client_hello) return {};
+        auto const hs_len = (static_cast<std::size_t>(handshake[1]) << 16) |
+                            (static_cast<std::size_t>(handshake[2]) << 8) | static_cast<std::size_t>(handshake[3]);
+        auto const limit = 4 + hs_len;
+        if (limit > handshake.size()) return {};
+        auto u16 = [&](std::size_t p) noexcept -> std::size_t { return (static_cast<std::size_t>(handshake[p]) << 8) | handshake[p + 1]; };
+        std::size_t pos = 4;
+        if (pos + 35 > limit) return {}; // legacy_version(2) + random(32) + sid_len(1)
         pos += 34;
-        if (pos >= limit) return {};
-        auto const sid_len = static_cast<std::size_t>(record[pos++]);
+        auto const sid_len = static_cast<std::size_t>(handshake[pos++]);
         if (sid_len > 32 || pos + sid_len + 2 > limit) return {};
         pos += sid_len;
-        auto const cs_len = u16(pos);
-        pos += 2;
+        auto const cs_len = u16(pos); pos += 2;
         if (cs_len < 2 || (cs_len & 1u) != 0 || pos + cs_len + 1 > limit) return {};
         pos += cs_len;
-        auto const cm_len = static_cast<std::size_t>(record[pos++]);
+        auto const cm_len = static_cast<std::size_t>(handshake[pos++]);
         if (cm_len == 0 || pos + cm_len > limit) return {};
         pos += cm_len;
-        if (pos == limit) return {};
         if (pos + 2 > limit) return {};
-        auto const ext_total = u16(pos);
-        pos += 2;
+        auto const ext_total = u16(pos); pos += 2;
         if (pos + ext_total > limit) return {};
         auto const ext_end = pos + ext_total;
         while (pos + 4 <= ext_end) {
-            auto const ext_type = u16(pos);
-            auto const ext_len = u16(pos + 2);
+            auto const ext_type = u16(pos), ext_len = u16(pos + 2);
             pos += 4;
             if (pos + ext_len > ext_end) return {};
             if (ext_type == 0) {
@@ -140,28 +132,34 @@ namespace shadowtls {
                 if (p + list_len > pos + ext_len) return {};
                 auto const list_end = p + list_len;
                 while (p + 3 <= list_end) {
-                    auto const name_type = record[p];
-                    auto const name_len = u16(p + 1);
+                    auto const name_type = handshake[p];
+                    auto const nlen = u16(p + 1);
                     p += 3;
-                    if (p + name_len > list_end) return {};
+                    if (p + nlen > list_end) return {};
                     if (name_type == 0) {
-                        if (name_len == 0 || name_len > 253) return {};
-                        std::string out;
-                        out.reserve(name_len);
-                        for (std::size_t i = 0; i < name_len; ++i) {
-                            auto const c = record[p + i];
+                        if (nlen == 0 || nlen > 253) return {};
+                        std::string out; out.reserve(nlen);
+                        for (std::size_t i = 0; i < nlen; ++i) {
+                            auto const c = handshake[p + i];
                             if (c < 33 || c > 126) return {};
                             out.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c));
                         }
                         return out;
                     }
-                    p += name_len;
+                    p += nlen;
                 }
                 return {};
             }
             pos += ext_len;
         }
         return {};
+    }
+
+    auto extract_client_hello_sni(std::span<std::uint8_t const> record) -> std::optional<std::string> {
+        if (record.size() < tls_header_size + 4 || record[0] != tls_record_handshake || record[1] != 3) return {};
+        auto const rec_len = (static_cast<std::size_t>(record[3]) << 8) | record[4];
+        if (tls_header_size + rec_len > record.size() || rec_len < 4) return {};
+        return extract_client_hello_sni_handshake(record.subspan(tls_header_size, rec_len));
     }
 
     auto valid_wildcard_sni_host(std::string_view sni) noexcept -> bool {

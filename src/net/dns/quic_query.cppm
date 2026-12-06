@@ -30,6 +30,10 @@ export namespace dns {
 
     auto stop_quic_queries(corosio::io_context&) noexcept -> void;
     auto resume_quic_queries(corosio::io_context&) noexcept -> void;
+    inline auto reset_quic_queries(corosio::io_context& context) noexcept -> void {
+        stop_quic_queries(context);
+        resume_quic_queries(context);
+    }
 
     [[nodiscard]] auto make_quic_query(std::string_view server_name,std::string_view ca_file,platform::SocketBinding, std::chrono::milliseconds connect_timeout=std::chrono::seconds(5),bool early_data=false,QuicDnsDatagramFactory={})
         -> std::expected<detail::ProtectedQuery,std::string>;

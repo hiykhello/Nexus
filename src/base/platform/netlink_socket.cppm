@@ -12,7 +12,7 @@ export namespace platform::netlink {
     };
     // One private NETLINK_ROUTE socket. No subscription or shared receiver.
     // Synchronous lifecycle waits are bounded by the supplied absolute deadline.
-    template <class Hooks = NoHooks> class Socket {
+    template <class Hooks = NoHooks, bool HeapBuffer = false> class Socket {
       public:
         static constexpr bool cancellable=requires { Hooks::cancelled(); };
       private:
@@ -22,7 +22,7 @@ export namespace platform::netlink {
         struct Cancellation { bool disabled=false; };
         struct NoCancellation {};
         [[no_unique_address]] std::conditional_t<cancellable,Cancellation,NoCancellation> cancellation_;
-        std::array<std::uint8_t, 65536> input_{};
+        std::conditional_t<HeapBuffer, std::vector<std::uint8_t>, std::array<std::uint8_t, 65536>> input_{};
         auto error() const noexcept -> std::error_code { return {*abi::__errno_location(), std::generic_category()}; }
         auto wait(short events, Clock::time_point deadline) noexcept -> std::expected<void, Failure> {
             for (;;) {
@@ -68,6 +68,12 @@ export namespace platform::netlink {
         }
         [[nodiscard]] auto open() noexcept -> std::expected<void, Failure> {
             if (fd_ >= 0) return fail(Error::configuration);
+            if constexpr (HeapBuffer) {
+                if (input_.size() < 65536) {
+                    try { input_.resize(65536); }
+                    catch (...) { return fail(Error::system, std::make_error_code(std::errc::not_enough_memory)); }
+                }
+            }
             fd_ = abi::socket(abi::AF_NETLINK, abi::SOCK_RAW | abi::SOCK_NONBLOCK | abi::SOCK_CLOEXEC, abi::NETLINK_ROUTE);
             if (fd_ < 0) return fail(Error::system, error());
             abi::sockaddr_nl local{.nl_family = abi::AF_NETLINK};
@@ -192,4 +198,6 @@ export namespace platform::netlink {
             return fail(Error::configuration);
         }
     };
+
+    using DynamicSocket = Socket<NoHooks, true>;
 } // namespace platform::netlink

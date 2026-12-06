@@ -93,7 +93,7 @@ def check_sidecar_features() -> None:
 
 
 def check_index_descriptors() -> None:
-    descriptors = sorted((ROOT / "3rdparty/mcpp-index/pkgs/n").glob("*.lua"))
+    descriptors = sorted((ROOT / "3rdparty/mcpp-index/pkgs").glob("*/*.lua"))
     if not descriptors:
         raise SystemExit("no mcpp-index descriptors found")
     for path in descriptors:
@@ -103,12 +103,17 @@ def check_index_descriptors() -> None:
                               cwd=ROOT, check=True, capture_output=True, text=True)
         info = json.loads(proc.stdout)
         versions = info.get("data", {}).get("versions", {})
-        # nexus.slint-cpp-sdk ships tarballs for Linux/macOS; Windows uses the official NSIS installer via NEXUS_SLINT_DIR.
-        required_platforms = ("linux", "macosx") if path.name == "nexus.slint-cpp-sdk.lua" else ("linux", "macosx", "windows")
+        if path.name in {"liburing.lua", "mimalloc.lua"}:
+            required_platforms = ("linux",)
+        elif path.name == "slint-cpp-sdk.lua":
+            # slint-cpp-sdk ships tarballs for Linux/macOS; Windows uses the official NSIS installer via NEXUS_SLINT_DIR.
+            required_platforms = ("linux", "macosx")
+        else:
+            required_platforms = ("linux", "macosx", "windows")
         for plat in required_platforms:
             if not versions.get(plat):
                 raise SystemExit(f"{path}: missing version entry for platform '{plat}'")
-    print(f"mcpp-index descriptors ok ({len(descriptors)} packages support linux/macosx/windows)")
+    print(f"mcpp-index descriptors ok ({len(descriptors)} packages validated)")
 
 
 def has_unguarded_linux_only(path: Path) -> str | None:

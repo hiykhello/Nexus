@@ -168,6 +168,14 @@ export namespace dns_shared {
             stopped_ = true;
             for (auto& [id, entry] : active_) { group_.retire(entry->flight); entry->resolver.cancel(); }
         }
+        auto reset_network() noexcept -> void {
+            for (auto& [id, entry] : active_) { group_.retire(entry->flight); entry->resolver.cancel(); }
+            group_.reset_network();
+            try {
+                if constexpr (requires { cache_.clear(time_ms(Clock::now())); }) (void)cache_.clear(time_ms(Clock::now()));
+                else if constexpr (requires { cache_.clear(); }) (void)cache_.clear();
+            } catch (...) {}
+        }
         [[nodiscard]] auto drained() const noexcept -> bool { return active_.empty(); }
         [[nodiscard]] auto active() const noexcept -> std::size_t { return active_.size(); }
         [[nodiscard]] auto available() const noexcept -> bool { return !stopped_; }

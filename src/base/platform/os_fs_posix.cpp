@@ -14,33 +14,6 @@ namespace platform {
         return !path.empty() && path.find('\0') == std::string_view::npos && path.front() == '/';
     }
 
-    auto stat_file(std::string_view path, bool follow_links) noexcept -> OsFileStat {
-        OsFileStat out{};
-        if (path.empty() || path.find('\0') != std::string_view::npos) return out;
-        std::string path_str;
-        try { path_str.assign(path); } catch (...) { return out; }
-        struct stat st{};
-        int const rc = follow_links ? ::stat(path_str.c_str(), &st) : ::lstat(path_str.c_str(), &st);
-        if (rc != 0) return out;
-        out.exists = true;
-        out.is_regular = S_ISREG(st.st_mode);
-        out.dev = static_cast<std::uint64_t>(st.st_dev);
-        out.ino = static_cast<std::uint64_t>(st.st_ino);
-        out.size = static_cast<std::uint64_t>(st.st_size);
-#if defined(__APPLE__)
-        out.mtime_sec = static_cast<std::int64_t>(st.st_mtimespec.tv_sec);
-        out.mtime_nsec = static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
-        out.ctime_sec = static_cast<std::int64_t>(st.st_ctimespec.tv_sec);
-        out.ctime_nsec = static_cast<std::int64_t>(st.st_ctimespec.tv_nsec);
-#else
-        out.mtime_sec = static_cast<std::int64_t>(st.st_mtim.tv_sec);
-        out.mtime_nsec = static_cast<std::int64_t>(st.st_mtim.tv_nsec);
-        out.ctime_sec = static_cast<std::int64_t>(st.st_ctim.tv_sec);
-        out.ctime_nsec = static_cast<std::int64_t>(st.st_ctim.tv_nsec);
-#endif
-        return out;
-    }
-
     auto ignore_sigpipe() noexcept -> bool {
 #ifdef SIGPIPE
         return std::signal(SIGPIPE, SIG_IGN) != SIG_ERR;
@@ -118,20 +91,6 @@ namespace platform {
             return std::unexpected("failed installing file: " + path.string());
         }
         return {};
-    }
-
-    auto sync_native_handle(std::uintptr_t handle) noexcept -> int {
-        int fd = static_cast<int>(handle);
-        if (fd < 0) {
-            errno = EBADF;
-            return -1;
-        }
-#if defined(__APPLE__) && defined(F_FULLFSYNC)
-        if (::fcntl(fd, F_FULLFSYNC) == 0) return 0;
-#endif
-        int result;
-        do { result = ::fsync(fd); } while (result < 0 && errno == EINTR);
-        return result;
     }
 
     auto atomic_replace_path(std::filesystem::path const& source,

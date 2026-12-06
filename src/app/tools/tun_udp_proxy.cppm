@@ -5,6 +5,7 @@ import capy;
 import dns.message;
 import dns.reverse;
 import net.datagram_frame;
+import net.stream_relay;
 import net.udp_dial;
 import packet;
 import packet.mux;
@@ -45,12 +46,14 @@ export namespace cli::tun_enabled {
         template<class Impl>
         static auto udp_proxy_reader(Impl& host, bool is_v6, udp::FlowId flow, std::shared_ptr<typename Impl::UdpProxyFlow> st)
             -> capy::task<capy::results<>> {
-            std::array<std::uint8_t, 65536> buf{};
+            net::stream_relay::PooledRelayBuffer<65536, 4> buf;
+            if (!buf.acquire()) { st->failed = true; co_return capy::results<>{}; }
+            auto rx = std::span<std::uint8_t>(buf.get(), buf.size);
             net::DatagramDecoder decoder(st->framing, st->first_target);
             while (!host.stop_flag.load(std::memory_order_acquire) && !st->failed) {
-                auto n = co_await st->tunnel->read(buf);
+                auto n = co_await st->tunnel->read(rx);
                 if (!n || *n == 0) break;
-                auto span = std::span(buf).first(*n);
+                auto span = rx.first(*n);
                 while (!span.empty()) {
                     auto feed = decoder.feed(span);
                     span = span.subspan(feed.consumed);
@@ -117,8 +120,16 @@ export namespace cli::tun_enabled {
         static auto route_ordered_udp(std::span<std::uint8_t const> payload, rules::ProgramInput input,
             auto const& policy, Clock::time_point received, Clock::time_point& deadline,
             dns::ReverseCache* reverse_cache = nullptr, std::optional<dns::Address> target_addr = {}, std::uint64_t reverse_view = 0,
-            std::uint32_t default_idle_ms = 60000, std::uint32_t* flow_idle_ms = nullptr)
+            std::uint32_t default_idle_ms = 60000, std::uint32_t* flow_idle_ms = nullptr,
+            sniff::QuicProbeResult const* pre_sniffed_quic = nullptr,
+            std::unique_ptr<sniff::QuicProbe>* waiting_probe = nullptr,
+            std::chrono::milliseconds* waiting_timeout = nullptr,
+            bool* route_cacheable = nullptr)
             -> std::optional<rules::ProgramAction> {
+            if (route_cacheable) *route_cacheable = false;
+            auto const base_input = input;
+            bool cacheable = route_cacheable && !pre_sniffed_quic && !policy.program.uses_dns_context();
+            bool saw_non_terminal = false;
             input.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
             input.domain_absent[static_cast<std::size_t>(rules::DomainSource::fakeip)] = true;
             std::optional<dns::ReverseName> reverse_name;
@@ -128,6 +139,7 @@ export namespace cli::tun_enabled {
                 if (auto found = reverse_cache->lookup(reverse_view, *target_addr, now_ms)) {
                     reverse_name = *found;
                     input.reverse_domain = reverse_name->view();
+                    cacheable = false;
                 } else input.domain_absent[static_cast<std::size_t>(rules::DomainSource::reverse_dns)] = true;
             } else input.domain_absent[static_cast<std::size_t>(rules::DomainSource::reverse_dns)] = true;
             std::string name, client_name;
@@ -149,6 +161,25 @@ export namespace cli::tun_enabled {
                 if (udp_timeout_ms) *flow_idle_ms = udp_timeout_ms;
                 else if (udp_adaptive) *flow_idle_ms = rules::adaptive_udp_timeout_ms(input.protocol, input.port.value_or(0), default_idle_ms);
             };
+            auto finish_cacheable = [&](bool is_exhausted, std::size_t rule_idx, rules::ProgramAction const& act) {
+                if (!route_cacheable || !cacheable || saw_non_terminal || act.override_address || act.override_port) return;
+                if (policy.program.has_dns_hijack() || reverse_cache != nullptr) {
+                    auto check_in = base_input;
+                    check_in.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
+                    check_in.domain_absent[static_cast<std::size_t>(rules::DomainSource::fakeip)] = true;
+                    check_in.domain_absent[static_cast<std::size_t>(rules::DomainSource::reverse_dns)] = (reverse_cache == nullptr);
+                    if (policy.program.has_dns_hijack()) check_in.dns_query = true;
+                    auto pf = policy.program.preflight(check_in, 0);
+                    if (!pf) return;
+                    *route_cacheable = is_exhausted
+                        ? (pf->kind == rules::ProgramPreflightKind::exhausted)
+                        : (pf->kind == rules::ProgramPreflightKind::step && pf->step &&
+                           pf->step->rule_index == rule_idx && pf->step->action.kind == act.kind &&
+                           pf->step->action.outbound == act.outbound);
+                    return;
+                }
+                *route_cacheable = true;
+            };
             if (policy.program.has_dns_hijack()) input.dns_query = dns::parse_query(payload).has_value();
             for (;;) {
                 auto next = cursor.poll(policy.program, input);
@@ -156,6 +187,7 @@ export namespace cli::tun_enabled {
                 if (next->kind == rules::ProgramPreflightKind::uncertain) {
                     if (policy.unknown_policy != sniff::UnknownRoutePolicy::skip || !cursor.skip_unknown(next->rule_index))
                         return {};
+                    cacheable = false;
                     continue;
                 }
                 if (next->kind == rules::ProgramPreflightKind::exhausted) {
@@ -164,6 +196,7 @@ export namespace cli::tun_enabled {
                     act.override_address = ov_addr;
                     act.override_port = ov_port;
                     act.udp_disable_domain_unmapping = udp_disable_unmapping;
+                    finish_cacheable(true, 0, act);
                     return act;
                 }
                 auto step = *next->step;
@@ -178,14 +211,39 @@ export namespace cli::tun_enabled {
                     step.action.override_address = ov_addr;
                     step.action.override_port = ov_port;
                     step.action.udp_disable_domain_unmapping = udp_disable_unmapping;
+                    finish_cacheable(false, step.rule_index, step.action);
                     return step.action;
                 case rules::ProgramActionKind::hijack_dns:
                 case rules::ProgramActionKind::reject:
                     return step.action;
                 case rules::ProgramActionKind::sniff: {
+                    cacheable = false;
+                    saw_non_terminal = true;
                     auto allowed = [&](rules::Protocol p) {
                         return step.action.sniff_protocols == 0 || (step.action.sniff_protocols & rules::protocol_mask(p)) != 0;
                     };
+                    auto apply_quic = [&](sniff::QuicProbeResult quic) -> bool {
+                        if (quic.status != sniff::QuicProbeStatus::matched) return false;
+                        input.protocol = rules::Protocol::quic;
+                        if (quic.domain) {
+                            bool suppress = false;
+                            if (quic.ech_offered && reverse_cache) {
+                                auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    received.time_since_epoch()).count());
+                                suppress = reverse_cache->matches_ech_public_name(reverse_view, *quic.domain,
+                                    input.reverse_domain, target_addr, now_ms);
+                            }
+                            if (!suppress) name = std::move(*quic.domain);
+                        }
+                        if (quic.client) { client_name = std::move(*quic.client); input.client = client_name; }
+                        return true;
+                    };
+                    if (pre_sniffed_quic && allowed(rules::Protocol::quic) &&
+                        pre_sniffed_quic->status == sniff::QuicProbeStatus::matched) {
+                        (void)apply_quic(*pre_sniffed_quic);
+                        if (!name.empty()) input.sniffed_domain = name;
+                        break;
+                    }
                     auto query = allowed(rules::Protocol::dns) ? dns::parse_query(payload)
                         : std::expected<dns::QueryMessage, dns::MessageError>(std::unexpected(dns::MessageError::truncated));
                     if (query) {
@@ -203,21 +261,25 @@ export namespace cli::tun_enabled {
                     } else {
                         bool matched_quic = false;
                         if (allowed(rules::Protocol::quic)) {
-                            if (auto quic = sniff::sniff_quic_datagram(payload); quic.status == sniff::QuicProbeStatus::matched) {
-                                matched_quic = true;
-                                input.protocol = rules::Protocol::quic;
-                                if (quic.domain) {
-                                    bool suppress = false;
-                                    if (quic.ech_offered && reverse_cache) {
-                                        auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                            received.time_since_epoch()).count());
-                                        suppress = reverse_cache->matches_ech_public_name(reverse_view, *quic.domain,
-                                            input.reverse_domain, target_addr, now_ms);
+                            sniff::QuicProbeResult quic{};
+                            if (pre_sniffed_quic) {
+                                quic = *pre_sniffed_quic;
+                            } else if (waiting_probe) {
+                                if (auto probe = sniff::make_quic_probe()) {
+                                    quic = probe->feed(payload);
+                                    if (quic.status == sniff::QuicProbeStatus::waiting) {
+                                        *waiting_probe = std::move(probe);
+                                        if (waiting_timeout)
+                                            *waiting_timeout = step.action.sniff_timeout_ms
+                                                ? std::chrono::milliseconds(step.action.sniff_timeout_ms)
+                                                : policy.sniff_timeout;
+                                        return std::nullopt;
                                     }
-                                    if (!suppress) name = std::move(*quic.domain);
                                 }
-                                if (quic.client) { client_name = std::move(*quic.client); input.client = client_name; }
+                            } else {
+                                quic = sniff::sniff_quic_datagram(payload);
                             }
+                            matched_quic = apply_quic(std::move(quic));
                         }
                         if (!matched_quic && allowed(rules::Protocol::bittorrent) && sniff::inspect_bittorrent_udp(payload)) {
                             input.protocol = rules::Protocol::bittorrent;
@@ -228,9 +290,11 @@ export namespace cli::tun_enabled {
                     break;
                 }
                 case rules::ProgramActionKind::route_options:
+                    saw_non_terminal = true;
                     apply_udp_opt(step.action);
                     break;
                 case rules::ProgramActionKind::resolve:
+                    saw_non_terminal = true;
                     break;
                 }
                 if (!cursor.complete(step)) return {};
@@ -384,11 +448,7 @@ export namespace cli::tun_enabled {
             };
             auto dst_span = is_v6 ? std::span<std::uint8_t const>(v6->destination)
                                   : std::span<std::uint8_t const>(v4->destination);
-            bool local_or_fake = matches_local(is_v6 ? host.cfg.inet6_address : host.cfg.inet4_address, dst_span);
-#ifdef NEXUS_ENABLE_FAKEIP
-            if (!local_or_fake) local_or_fake = host.routing.protects_fakeip(dst_span);
-#endif
-            if (!local_or_fake) return true;
+            if (!matches_local(is_v6 ? host.cfg.inet6_address : host.cfg.inet4_address, dst_span)) return true;
             if (is_v6) {
                 if (auto rep = packet::make_icmp_echo6({v6->destination, v6->source, packet::EchoKind::reply,
                         v6->identifier, v6->sequence, v6->payload}, host.cfg.mtu))

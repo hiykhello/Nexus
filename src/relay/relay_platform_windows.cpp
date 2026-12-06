@@ -24,6 +24,10 @@ namespace relay {
         return normalize_v4_mapped_endpoint(socket.remote_endpoint());
     }
 
+    auto direct_wake_requires_eager_notify() noexcept -> bool {
+        return true;
+    }
+
     namespace tcp_listener_detail {
         // Explicitly detach a Windows socket's underlying FILE_OBJECT from its IOCP
         // (FileReplaceCompletionInformation = 61) so callers can verify success before

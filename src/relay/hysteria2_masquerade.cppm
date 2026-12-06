@@ -2,6 +2,7 @@
 export module relay.hysteria2_masquerade;
 import std;
 import config;
+import encoding.hex;
 import http.connect;
 import http.header;
 import platform.ip_address;
@@ -70,13 +71,6 @@ export namespace relay::hysteria2_masquerade {
             });
         }
 
-        inline auto hex_nibble(char c) noexcept -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-            return -1;
-        }
-
         inline auto decode_url_path(std::string_view raw) -> std::optional<std::string> {
             auto cut = raw.find_first_of("?#");
             if (cut != std::string_view::npos) raw = raw.substr(0, cut);
@@ -87,7 +81,7 @@ export namespace relay::hysteria2_masquerade {
                 unsigned char c = static_cast<unsigned char>(raw[i]);
                 if (c == '%') {
                     if (i + 2 >= raw.size()) return std::nullopt;
-                    int hi = hex_nibble(raw[i + 1]), lo = hex_nibble(raw[i + 2]);
+                    int hi = encoding::hex_value(raw[i + 1]), lo = encoding::hex_value(raw[i + 2]);
                     if (hi < 0 || lo < 0) return std::nullopt;
                     c = static_cast<unsigned char>((hi << 4) | lo);
                     i += 2;

@@ -29,7 +29,8 @@ export namespace packet {
         template<class T>
         inline auto is_retryable_error(T const& error) noexcept -> bool {
             if constexpr (requires { T::retryable(error); }) return T::retryable(error);
-            return std::visit([]<class Alt>(Alt const& value) noexcept -> bool {
+            if constexpr (std::same_as<T, std::error_code>) return is_retryable_system_error(error);
+            else return std::visit([]<class Alt>(Alt const& value) noexcept -> bool {
                 if constexpr (std::same_as<Alt, std::error_code>) {
                     return is_retryable_system_error(value);
                 } else {
@@ -117,7 +118,8 @@ export namespace packet {
             if (!input_size_) {
                 auto read = tun_->read_packet(buffer_);
                 if (!read) {
-                    result.input_error = to_failure(read.error());
+                    if (!tun_pump_detail::is_retryable_error(read.error()))
+                        result.input_error = to_failure(read.error());
                 } else if (*read) {
                     if (**read == 0 || **read > mtu_) result.input_error = to_failure(TunPumpError::packet_too_large);
                     else { result.input = true; input_size_ = **read; }

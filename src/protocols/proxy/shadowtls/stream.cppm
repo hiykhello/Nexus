@@ -187,7 +187,10 @@ export namespace shadowtls {
         auto raw_ch = tls_hs->initial_record();
         if (!raw_ch || raw_ch->size() <= tls_header_size)
             co_return std::unexpected("cannot build ShadowTLS ClientHello");
-        std::vector<std::uint8_t> ch_body(raw_ch->begin() + tls_header_size, raw_ch->end());
+        auto ch_body_opt = extract_handshake_body(*raw_ch);
+        if (!ch_body_opt)
+            co_return std::unexpected("cannot decode ShadowTLS ClientHello records");
+        auto ch_body = std::move(*ch_body_opt);
         std::array<std::uint8_t, 28> random28{};
         if (!crypto::random_bytes(random28) ||
             !stamp_client_hello_session_id(password, ch_body, random28))
@@ -197,9 +200,15 @@ export namespace shadowtls {
             co_return std::unexpected("cannot update ShadowTLS ClientHello session_id");
         auto ch_record = tls_hs->initial_record();
         if (!ch_record) co_return std::unexpected("cannot encode stamped ClientHello");
+        std::vector<std::uint8_t> reframed_ch;
+        std::span<std::uint8_t const> send_ch = *ch_record;
+        if (!valid_framed_handshake_records(*ch_record)) {
+            reframed_ch = frame_handshake_records(ch_body, (*raw_ch)[1], (*raw_ch)[2]);
+            send_ch = reframed_ch;
+        }
 
         net::SocketByteStream<Socket> transport(socket);
-        if (!co_await transport.send(*ch_record, deadline) || !tls_hs->sent())
+        if (!co_await transport.send(send_ch, deadline) || !tls_hs->sent())
             co_return std::unexpected("failed sending ShadowTLS ClientHello");
 
         TlsRecordReader reader;

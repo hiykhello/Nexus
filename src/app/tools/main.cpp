@@ -4,8 +4,8 @@ import cli.control;
 import cli.route_files;
 import cli.tun_enabled;
 import cli.gen_tools;
+import cli.host_platform;
 import encoding.json;
-import platform.platform_defaults;
 
 auto nexus_run(int argc, char** argv) -> int;
 auto nexus_check(int argc, char** argv) -> int;
@@ -100,11 +100,7 @@ namespace {
             }
         }
         constexpr std::string_view kVersion = "0.1.0";
-#if defined(__FreeBSD__)
-        constexpr std::string_view kOs = "freebsd";
-#else
-        constexpr std::string_view kOs = platform::host_os_name();
-#endif
+        auto const kOs = cli::host_os_label();
 #if defined(__x86_64__) || defined(_M_X64)
         constexpr std::string_view kArch = "x86_64";
 #elif defined(__aarch64__) || defined(_M_ARM64)

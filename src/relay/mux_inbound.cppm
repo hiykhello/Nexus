@@ -230,18 +230,6 @@ namespace relay::mux_in {
             stream_relay::direction(child, stream_relay::download(child, incoming)));
     }
 
-    struct YieldOnce {
-        capy::continuation cont{};
-        auto await_ready() const noexcept -> bool { return false; }
-        template<class Ctx>
-        auto await_suspend(std::coroutine_handle<> h, Ctx const* ctx) noexcept -> std::coroutine_handle<> {
-            cont.h = h;
-            ctx->executor.post(cont);
-            return std::noop_coroutine();
-        }
-        auto await_resume() const noexcept -> void {}
-    };
-
     template<class MuxSession>
     auto drive_mux_server(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
         MuxSession& mux) -> capy::task<> {
@@ -286,7 +274,7 @@ namespace relay::mux_in {
             child_done.clear();
             if (active_children == 0) break;
             auto [ec] = co_await child_done.wait();
-            if (ec && active_children > 0) co_await YieldOnce{};
+            if (ec && active_children > 0) co_await capy::yield_to_executor();
         }
     }
 

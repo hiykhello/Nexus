@@ -21,16 +21,14 @@ namespace control_api {
 
         auto configure_socket(int fd) noexcept -> bool {
             if (fd < 0) return false;
-#if defined(__APPLE__) && defined(SO_NOSIGPIPE)
+#ifdef SO_NOSIGPIPE
             int one = 1;
             (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-#if !defined(__linux__)
-            int flags = ::fcntl(fd, F_GETFL, 0);
+            int const flags = ::fcntl(fd, F_GETFL, 0);
             if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return false;
-            int fdflags = ::fcntl(fd, F_GETFD, 0);
+            int const fdflags = ::fcntl(fd, F_GETFD, 0);
             if (fdflags < 0 || ::fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0) return false;
-#endif
             return true;
         }
     }
@@ -44,30 +42,20 @@ namespace control_api {
     auto pollable_fd(Fd const& fd) noexcept -> int { return to_fd(fd); }
 
     auto accept_nonblocking(Fd const& listen_fd) noexcept -> Fd {
-        int raw = to_fd(listen_fd);
-#if defined(__linux__)
-        int c = ::accept4(raw, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        return from_fd(c);
-#else
-        int c = ::accept(raw, nullptr, nullptr);
+        int const c = ::accept(to_fd(listen_fd), nullptr, nullptr);
         if (c >= 0 && !configure_socket(c)) {
             ::close(c);
             return Fd{};
         }
         return from_fd(c);
-#endif
     }
 
     auto create_listen_socket(bool ipv6, platform::IpAddress const& parsed_ip, std::uint16_t port)
         -> std::expected<Fd, std::string> {
-#if defined(__linux__)
-        int raw = ::socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-#else
-        int raw = ::socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
-#endif
+        int const raw = ::socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
         Fd fd = from_fd(raw);
         if (!fd.valid() || !configure_socket(to_fd(fd))) return std::unexpected("control http socket failed");
-        int s = to_fd(fd);
+        int const s = to_fd(fd);
         int one = 1;
         (void)::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         if (ipv6) {
@@ -92,7 +80,7 @@ namespace control_api {
 
     auto recv_nonblocking(Fd const& fd, std::span<char> out, std::size_t& received) noexcept -> SocketIoStatus {
         received = 0;
-        auto n = ::recv(to_fd(fd), out.data(), out.size(), MSG_DONTWAIT);
+        auto const n = ::recv(to_fd(fd), out.data(), out.size(), MSG_DONTWAIT);
         if (n > 0) {
             received = static_cast<std::size_t>(n);
             return SocketIoStatus::ok;
@@ -108,7 +96,7 @@ namespace control_api {
 #else
         constexpr int kSendFlags = MSG_DONTWAIT;
 #endif
-        auto n = ::send(to_fd(fd), in.data(), in.size(), kSendFlags);
+        auto const n = ::send(to_fd(fd), in.data(), in.size(), kSendFlags);
         if (n > 0) {
             sent = static_cast<std::size_t>(n);
             return SocketIoStatus::ok;

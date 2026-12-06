@@ -1,10 +1,3 @@
-module;
-#if defined(__linux__)
-#include <cerrno>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#endif
-
 export module net.tcp_fast_open;
 import std;
 import net.tcp_connect;
@@ -12,6 +5,17 @@ import capy;
 import corosio;
 
 export namespace net {
+    namespace tfo_detail {
+        struct FastOpenSendOutcome {
+            std::error_code error;
+            std::size_t accepted = 0;
+            bool unsupported = false;
+        };
+        [[nodiscard]] auto send_fast_open(std::uintptr_t handle, corosio::endpoint const& endpoint,
+                                          std::span<std::uint8_t const> payload) noexcept -> FastOpenSendOutcome;
+        [[nodiscard]] auto finish_fast_open(std::uintptr_t handle) noexcept -> std::error_code;
+    }
+
     // The accepted byte count is meaningful even on error: once the kernel
     // accepts data, retrying it on another connection can duplicate it.
     struct FastOpenResult {std::error_code error;std::size_t accepted=0;bool unsupported=false,preparation_failed=false;};
@@ -41,35 +45,12 @@ export namespace net {
         }
         if(stop.stop_requested())co_return FastOpenResult{std::make_error_code(std::errc::operation_canceled)};
         if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out)};
-#if defined(__linux__) && defined(MSG_FASTOPEN)
-        sockaddr_storage address{};socklen_t length;
-        if(endpoint.is_v4()) {
-            auto* value=reinterpret_cast<sockaddr_in*>(&address);value->sin_family=AF_INET;value->sin_port=htons(endpoint.port());
-            auto bytes=endpoint.address().to_v4().to_bytes();std::memcpy(&value->sin_addr,bytes.data(),bytes.size());length=sizeof(*value);
-        } else {
-            auto* value=reinterpret_cast<sockaddr_in6*>(&address);value->sin6_family=AF_INET6;value->sin6_port=htons(endpoint.port());
-            auto ip=endpoint.address().to_v6();auto bytes=ip.to_bytes();std::memcpy(&value->sin6_addr,bytes.data(),bytes.size());
-            value->sin6_scope_id=ip.scope_id();length=sizeof(*value);
-        }
-        auto count=::sendto(socket.native_handle(),payload.data(),payload.size(),MSG_FASTOPEN|MSG_DONTWAIT|MSG_NOSIGNAL,
-                            reinterpret_cast<sockaddr const*>(&address),length);
-        std::size_t accepted=0;
-        if(count>=0)accepted=static_cast<std::size_t>(count);
-        else if(errno!=EINPROGRESS) {
-            auto error=errno;
-            co_return FastOpenResult{{error,std::generic_category()},0,error==EPIPE || error==EOPNOTSUPP};
-        }
+        auto sent=tfo_detail::send_fast_open(platform::to_socket_handle(socket.native_handle()),endpoint,payload);
+        if(sent.error)co_return FastOpenResult{sent.error,0,sent.unsupported};
         auto [wait_error]=co_await corosio::timeout(socket.wait(corosio::wait_type::write),deadline);
-        if(wait_error)co_return FastOpenResult{wait_error,accepted};
-        if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out),accepted};
-        int socket_error=0;socklen_t error_length=sizeof(socket_error);
-        if(::getsockopt(socket.native_handle(),SOL_SOCKET,SO_ERROR,&socket_error,&error_length)<0)
-            co_return FastOpenResult{{errno,std::generic_category()},accepted};
-        if(error_length!=sizeof(socket_error))co_return FastOpenResult{std::make_error_code(std::errc::protocol_error),accepted};
-        co_return FastOpenResult{{socket_error,std::generic_category()},accepted};
-#else
-        co_return FastOpenResult{std::make_error_code(std::errc::operation_not_supported),0,true};
-#endif
+        if(wait_error)co_return FastOpenResult{wait_error,sent.accepted};
+        if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out),sent.accepted};
+        co_return FastOpenResult{tfo_detail::finish_fast_open(platform::to_socket_handle(socket.native_handle())),sent.accepted};
     }
 
     struct FastOpenCandidatesResult {

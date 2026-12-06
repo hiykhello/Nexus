@@ -10,8 +10,14 @@ export namespace dns {
         std::string name;
         std::uint16_t type;
     };
+    struct CacheKeyView {
+        std::uint64_t view;
+        std::string_view name;
+        std::uint16_t type;
+    };
     struct CacheToken { std::uint64_t generation; std::uint64_t query; };
     struct StaleAddressAnswer { AddressAnswer answer; std::uint64_t age_ms; };
+    using AddressLookupResult = std::variant<std::monostate, AddressAnswer, NegativeKind, StaleAddressAnswer>;
 }
 
 export namespace dns::detail {
@@ -61,7 +67,31 @@ export namespace dns::detail {
         return k;
     }
 
-    inline auto siphash_cache_key(std::array<std::uint64_t, 2> const& key, CacheKey const& ck,
+    inline auto canonicalize_name_into(std::string_view name, std::span<char, 255> out) noexcept
+        -> std::optional<std::string_view> {
+        if (name == ".") {
+            out[0] = '.';
+            return std::string_view(out.data(), 1);
+        }
+        if (name.ends_with('.')) name.remove_suffix(1);
+        if (name.empty() || name.size() > 253) return std::nullopt;
+        std::size_t label_len = 0;
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            auto c = static_cast<std::uint8_t>(name[i]);
+            if (c == '.') {
+                if (label_len == 0) return std::nullopt;
+                out[i] = '.';
+                label_len = 0;
+            } else {
+                if (c < 33 || c > 126 || c == '\\' || ++label_len > 63) return std::nullopt;
+                out[i] = static_cast<char>((c >= 'A' && c <= 'Z') ? (c + 32) : c);
+            }
+        }
+        if (label_len == 0) return std::nullopt;
+        return std::string_view(out.data(), name.size());
+    }
+
+    inline auto siphash_cache_key(std::array<std::uint64_t, 2> const& key, CacheKeyView ck,
                                   bool sent_edns = false) noexcept -> std::size_t {
         auto load64 = [](char const* p) noexcept -> std::uint64_t {
             std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
@@ -85,6 +115,11 @@ export namespace dns::detail {
         mix(tail);
         v2 ^= 0xff; round(); round(); round(); round();
         return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+    }
+
+    inline auto siphash_cache_key(std::array<std::uint64_t, 2> const& key, CacheKey const& ck,
+                                  bool sent_edns = false) noexcept -> std::size_t {
+        return siphash_cache_key(key, CacheKeyView{ck.view, ck.name, ck.type}, sent_edns);
     }
 
     // O(1) bounded dual-indexed pending table:

@@ -15,11 +15,13 @@ namespace dns_shared {
     Coordinator::~Coordinator()=default;
     auto Coordinator::counts() const noexcept -> std::pair<std::size_t,std::size_t> { return group_.counts(); }
     auto Coordinator::direct_active() const noexcept -> std::size_t { return group_.direct_active(); }
+    auto Coordinator::reset_network() noexcept -> void { group_.reset_network(); }
 
     CoordinatorOwner::CoordinatorOwner(io::io_context& context,GroupBinding& cache,Coordinator& coordinator,std::chrono::milliseconds timeout)
         : context_(context),cache_(cache),group_(coordinator.group_),owner_(context,cache,group_,timeout) {}
     CoordinatorOwner::~CoordinatorOwner()=default;
     auto CoordinatorOwner::stop() noexcept -> void { owner_.stop(); }
+    auto CoordinatorOwner::reset_network() noexcept -> void { owner_.reset_network(); }
     auto CoordinatorOwner::drained() const noexcept -> bool { return owner_.drained(); }
 
     namespace {
@@ -80,9 +82,10 @@ namespace dns_shared {
     LocalCoordinatedResolver::LocalCoordinatedResolver(CoordinatorOwner& owner,GroupBinding::Reader& reader,
         LocalViewBinding& views,std::shared_ptr<d::LocalSnapshot const> snapshot,d::detail::AddressStrategy family,
         std::size_t rotation,bool disable_cache,std::optional<d::detail::FamilyCachePolicy> cache_policy,
-        std::optional<d::ClientSubnet> subnet,std::uint32_t rule_scope)
+        std::optional<d::ClientSubnet> subnet,std::uint32_t rule_scope,platform::SocketBinding binding)
         : owner_(owner),reader_(reader),views_(views),snapshot_(std::move(snapshot)),family_(family),
-          rotation_(rotation),disable_cache_(disable_cache),cache_policy_(cache_policy),subnet_(subnet),rule_scope_(rule_scope) {}
+          rotation_(rotation),disable_cache_(disable_cache),cache_policy_(cache_policy),subnet_(subnet),
+          rule_scope_(rule_scope),binding_(std::move(binding)) {}
     auto LocalCoordinatedResolver::cancel() noexcept -> void { canceled_=true; if (active_) active_->cancel(); }
     auto LocalCoordinatedResolver::finish() noexcept -> void { active_.reset(); }
     template<bool Full>
@@ -107,7 +110,13 @@ namespace dns_shared {
         case d::detail::AddressStrategy::ipv6_only: selected=CoordinatedStrategy::ipv6_only; break;
         default: std::terminate();
         }
-        active_.emplace(owner_,&reader_,selected,tcp,bypass_cache,false,false,effective_policy,subnet_);
+        std::shared_ptr<d::detail::ProtectedQuery const> protection;
+        if (binding_.configured()) {
+            auto& slot=tcp ? tcp_protection_ : udp_protection_;
+            if (!slot) slot=std::make_shared<d::detail::ProtectedQuery const>(d::detail::make_bound_query(binding_,tcp));
+            protection=slot;
+        }
+        active_.emplace(owner_,&reader_,selected,tcp,bypass_cache,false,false,effective_policy,subnet_,std::move(protection));
         if constexpr (Full) co_return co_await active_->resolve_answer(endpoint,active_view,name,deadline);
         else co_return co_await active_->resolve_native(endpoint,active_view,name,deadline);
     }

@@ -6,10 +6,10 @@ import corosio;
 import shadowsocks.udp_dispatch;
 import platform.socket_fast_io;
 import platform.socket_options;
-import platform.udp_batch;
 import ss_udp.listener_ingress;
 import ss_udp.listener_route;
 import ss_udp.ordered_route;
+import ss_udp.receive_drain;
 
 #ifdef NEXUS_TEST_UDP_PENDING
 extern "C" void nexus_test_udp_pending();
@@ -78,9 +78,7 @@ export namespace shadowsocks::detail {
         template<class Listener>
         static auto receive(Listener& owner, std::size_t index) -> udp_capy::task<> {
             std::array<std::uint8_t, 65536> buffer;
-#if defined(__linux__)
-            std::vector<std::uint8_t> batch_slab;
-#endif
+            ReadyDatagramDrainer drainer;
             auto const& cancellation = owner.receive_stops_[index];
             while (!cancellation.stop_requested() && owner.ingress_ && owner.ingress_->generation() < owner.generation_) {
                 auto& event = owner.ingress_->generation_event();
@@ -111,39 +109,13 @@ export namespace shadowsocks::detail {
                     auto [error] = co_await owner.sockets_[index]->wait(udp_io::wait_type::read);
                     if (cancellation.stop_requested()) break;
                     if (error) { owner.stop(); break; }
-#if defined(__linux__)
-                    if (batch_slab.empty()) batch_slab.resize(8 * 65536);
-                    std::array<platform::UdpRecvSlot, 8> slots{};
-                    std::array<std::optional<UdpListenerIngress::Datagram>, 8> dgs{};
-                    for (std::size_t i = 0; i < 8; ++i) {
-                        slots[i].data = batch_slab.data() + i * 65536;
-                        slots[i].capacity = 65536;
-                    }
-                    for (unsigned round = 0; round < 4 && !cancellation.stop_requested(); ++round) {
-                        auto got = UdpListenerIngress::read_batch(owner.sockets_[index]->native_handle(), slots, dgs);
-                        if (!got) { owner.stop(); co_return; }
-                        if (*got == 0) break;
-                        for (std::size_t i = 0; i < *got && !cancellation.stop_requested(); ++i) {
-                            if (!dgs[i]) continue;
-                            auto payload = std::span(slots[i].data, dgs[i]->size);
-                            if (owner.ingress_) owner.ingress_->route(owner.endpoints_[index], owner.generation_, payload, dgs[i]->source);
-                            else (void)handle_datagram(owner, index, payload, dgs[i]->source, true);
-                        }
-                        if (*got < slots.size()) break;
-                    }
-#else
-                    // Ready-only burst drain (up to 16 already-queued datagrams per wakeup).
                     auto const handle = platform::to_socket_handle(owner.sockets_[index]->native_handle());
-                    for (unsigned burst = 0; burst < 16 && !cancellation.stop_requested(); ++burst) {
-                        auto packet = UdpListenerIngress::read(handle, buffer);
-                        if (!packet) { owner.stop(); co_return; }
-                        if (!*packet) break;
-                        auto const& datagram = **packet;
-                        auto payload = std::span(buffer).first(datagram.size);
-                        if (owner.ingress_) owner.ingress_->route(owner.endpoints_[index], owner.generation_, payload, datagram.source);
-                        else (void)handle_datagram(owner, index, payload, datagram.source, true);
-                    }
-#endif
+                    bool const ok = drainer.drain(handle, buffer, cancellation,
+                        [&](std::span<std::uint8_t const> payload, UdpPeer const& source) {
+                            if (owner.ingress_) owner.ingress_->route(owner.endpoints_[index], owner.generation_, payload, source);
+                            else (void)handle_datagram(owner, index, payload, source, true);
+                        });
+                    if (!ok) { owner.stop(); co_return; }
                     continue;
                 }
                 udp_io::endpoint source;

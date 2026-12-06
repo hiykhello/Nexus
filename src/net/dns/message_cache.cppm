@@ -4,6 +4,7 @@ import functional;
 import containers.cache_index;
 import containers.swiss_group;
 import dns.message;
+import dns.message_wire;
 import dns.input_budget;
 import dns.corosio_resolver;
 import capy;
@@ -55,6 +56,7 @@ export namespace dns {
             explicit QueryFlight(Clock::time_point until):deadline(until) {}
 
             auto complete(Result response) -> void {
+                if (result) return;
                 if (response) {
                     auto lease=default_upstream_receive_budget().acquire(response->capacity());
                     if (lease) retained.emplace(std::move(*lease));
@@ -73,6 +75,7 @@ export namespace dns {
         struct Pending { Key key;std::uint64_t sequence;std::weak_ptr<QueryFlight> flight; };
         containers::IntrusiveLruTable<Entry> entries_;
         detail::PendingIndex<Pending> pending_;
+        std::vector<std::weak_ptr<QueryFlight>> flights_;
         std::uint64_t sequence_=0;
         std::size_t bytes_ = 0;
         std::size_t capacity_ = default_capacity;
@@ -102,10 +105,13 @@ export namespace dns {
         auto stale_until(Entry const& entry) const noexcept -> Clock::time_point {
             return entry.expires+stale_window_;
         }
-        static auto same(Key const& a,Key const& b) noexcept -> bool {
-            return a.view.matches(b.view) && a.query==b.query;
+        static auto same(Key const& a,View const& view,std::span<std::uint8_t const> query) noexcept -> bool {
+            return a.view.matches(view) && std::ranges::equal(a.query,query);
         }
-        auto hash_key(Key const& k) const noexcept -> std::size_t {
+        static auto same(Key const& a,Key const& b) noexcept -> bool {
+            return same(a,b.view,b.query);
+        }
+        auto hash_key(View const& view,std::span<std::uint8_t const> query) const noexcept -> std::size_t {
             auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
                 std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
             };
@@ -118,21 +124,24 @@ export namespace dns {
                 v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
             };
             auto mix = [&](std::uint64_t m) noexcept { v3 ^= m; round(); round(); v0 ^= m; };
-            mix(static_cast<std::uint64_t>(k.view.upstream));
-            mix(k.view.policy_view);
-            mix((static_cast<std::uint64_t>(k.view.scope) << 32) | (static_cast<std::uint64_t>(k.view.port) << 3) |
-                (static_cast<std::uint64_t>(k.view.ipv6) << 2) | (static_cast<std::uint64_t>(k.view.tcp) << 1) |
-                static_cast<std::uint64_t>(k.view.local));
-            mix(load64(k.view.address.data()));
-            mix(load64(k.view.address.data() + 8));
+            mix(static_cast<std::uint64_t>(view.upstream));
+            mix(view.policy_view);
+            mix((static_cast<std::uint64_t>(view.scope) << 32) | (static_cast<std::uint64_t>(view.port) << 3) |
+                (static_cast<std::uint64_t>(view.ipv6) << 2) | (static_cast<std::uint64_t>(view.tcp) << 1) |
+                static_cast<std::uint64_t>(view.local));
+            mix(load64(view.address.data()));
+            mix(load64(view.address.data() + 8));
             std::size_t off = 0;
-            for (; off + 8 <= k.query.size(); off += 8) mix(load64(k.query.data() + off));
-            std::uint64_t tail = static_cast<std::uint64_t>(k.query.size() & 0xffu) << 56;
-            for (std::size_t rem = k.query.size() - off, i = 0; i < rem; ++i)
-                tail |= static_cast<std::uint64_t>(k.query[off + i]) << (i * 8);
+            for (; off + 8 <= query.size(); off += 8) mix(load64(query.data() + off));
+            std::uint64_t tail = static_cast<std::uint64_t>(query.size() & 0xffu) << 56;
+            for (std::size_t rem = query.size() - off, i = 0; i < rem; ++i)
+                tail |= static_cast<std::uint64_t>(query[off + i]) << (i * 8);
             mix(tail);
             v2 ^= 0xff; round(); round(); round(); round();
             return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+        }
+        auto hash_key(Key const& k) const noexcept -> std::size_t {
+            return hash_key(k.view,k.query);
         }
         static auto size(Entry const& entry) noexcept -> std::size_t {
             auto const& r=entry.response;
@@ -140,11 +149,65 @@ export namespace dns {
             for(auto const& record:r.records) {result+=record.name.capacity();if(record.cname)result+=record.cname->capacity();}
             return result;
         }
-        static auto key(View view,QueryMessage const& query) -> std::optional<Key> {
+        static auto cacheable_query(QueryMessage const& query) -> bool {
             // ECS is keyed by its exact source prefix; transaction-specific
             // options (e.g. COOKIE) are not reusable.
-            if(query.edns && !query.edns->options.empty() &&
-                (query.edns->options.size()!=1 || query.edns->options[0].code!=8 || !query_client_subnet(*query.edns)))return {};
+            return !(query.edns && !query.edns->options.empty() &&
+                (query.edns->options.size()!=1 || query.edns->options[0].code!=8 || !query_client_subnet(*query.edns)));
+        }
+        enum class EncodeStatus { ok, invalid, too_large };
+        static auto encode_query_into(QueryMessage const& query,std::span<std::uint8_t,512> buf,
+            std::size_t& out_len) -> EncodeStatus {
+            constexpr std::uint16_t kQueryFlags=0x0100 | checking_disabled_flag | authenticated_data_flag;
+            if((query.flags & ~kQueryFlags)!=0 || !query.question.type || !query.question.klass)
+                return EncodeStatus::invalid;
+            std::size_t pos=0;
+            auto put16=[&](std::uint16_t v) noexcept {
+                buf[pos++]=static_cast<std::uint8_t>(v >> 8);
+                buf[pos++]=static_cast<std::uint8_t>(v & 0xffu);
+            };
+            put16(0); put16(query.flags); put16(1);
+            put16(0); put16(0); put16(query.edns ? 1 : 0);
+            if(!message_wire::visit_labels(query.question.name,[&](std::string_view label) {
+                buf[pos++]=static_cast<std::uint8_t>(label.size());
+                for(unsigned char c:label) buf[pos++]=message_wire::lower(c);
+            })) return EncodeStatus::invalid;
+            buf[pos++]=0;
+            put16(query.question.type); put16(query.question.klass);
+            if(query.edns) {
+                if(query.edns->options.size()>128) return EncodeStatus::invalid;
+                std::size_t length=0;
+                for(auto const& option:query.edns->options) {
+                    if(option.data.size()>65535 || length+4+option.data.size()>65535) return EncodeStatus::invalid;
+                    length+=4+option.data.size();
+                }
+                if(pos+11+length>65535) return EncodeStatus::invalid;
+                if(pos+11+length>buf.size()) return EncodeStatus::too_large;
+                buf[pos++]=0; put16(41); put16(query.edns->udp_payload_size);
+                put16(query.edns->version); put16(query.edns->dnssec_ok ? 0x8000 : 0); put16(static_cast<std::uint16_t>(length));
+                for(auto const& option:query.edns->options) {
+                    put16(option.code); put16(static_cast<std::uint16_t>(option.data.size()));
+                    if(!option.data.empty()) { std::memcpy(buf.data()+pos,option.data.data(),option.data.size()); pos+=option.data.size(); }
+                }
+            }
+            out_len=pos;
+            return EncodeStatus::ok;
+        }
+        static auto key_wire(QueryMessage const& query,std::array<std::uint8_t,512>& stack_buf,
+            std::optional<Bytes>& heap_buf) -> std::optional<std::span<std::uint8_t const>> {
+            if(!cacheable_query(query)) return {};
+            std::size_t len=0;
+            auto status=encode_query_into(query,stack_buf,len);
+            if(status==EncodeStatus::ok) return std::span<std::uint8_t const>(stack_buf.data(),len);
+            if(status==EncodeStatus::invalid) return {};
+            auto wire=encode_query(query);
+            if(!wire) return {};
+            (*wire)[0]=0; (*wire)[1]=0;
+            heap_buf.emplace(std::move(*wire));
+            return std::span<std::uint8_t const>(*heap_buf);
+        }
+        static auto key(View view,QueryMessage const& query) -> std::optional<Key> {
+            if(!cacheable_query(query)) return {};
             auto wire=encode_query(query);if(!wire)return {};
             (*wire)[0]=0;(*wire)[1]=0;
             return Key{std::move(view),std::move(*wire)};
@@ -227,11 +290,31 @@ export namespace dns {
             self.publish(*ticket,*query,std::move(*parsed),now);
             return true;
         }
-        auto clear() noexcept -> void {entries_.clear();pending_.clear();bytes_=0;}
+        auto clear() noexcept -> void {entries_.clear();pending_.clear();flights_.clear();bytes_=0;}
+        auto cancel_and_clear() noexcept -> void {
+            auto live=std::move(flights_);
+            flights_.clear();
+            entries_.clear();
+            pending_.clear();
+            bytes_=0;
+            if (optimistic()) {
+                refresh_stop_.request_stop();
+                try { refresh_stop_=std::stop_source{}; } catch (...) {}
+            }
+            for (auto const& weak : live) {
+                if (auto flight=weak.lock()) {
+                    if (!flight->result) flight->result.emplace(std::unexpected(detail::ResolveError::canceled));
+                    flight->stop.request_stop();
+                    flight->changed.set();
+                }
+            }
+        }
         [[nodiscard]] auto size() const noexcept -> std::size_t { return entries_.size(); }
         [[nodiscard]] auto lookup(View const& view,QueryMessage const& query,Clock::time_point now) -> std::optional<Bytes> {
-            auto k=key(view,query);if(!k)return {};
-            auto idx=entries_.find(hash_key(*k),[&](Entry const& entry){return same(entry.key,*k);});
+            std::array<std::uint8_t,512> stack_buf;
+            std::optional<Bytes> heap_buf;
+            auto qwire=key_wire(query,stack_buf,heap_buf);if(!qwire)return {};
+            auto idx=entries_.find(hash_key(view,*qwire),[&](Entry const& entry){return same(entry.key,view,*qwire);});
             if(!idx)return {};
             if(now>=entries_.at(*idx).expires) {
                 if (now>=stale_until(entries_.at(*idx))) erase_idx(*idx);
@@ -249,10 +332,12 @@ export namespace dns {
         [[nodiscard]] auto lookup_stale(View const& view,QueryMessage const& query,Clock::time_point now)
             -> std::optional<StaleReply> {
             if (!optimistic() || !(query.flags&0x0100) || (query.edns && query.edns->dnssec_ok)) return {};
-            auto k=key(view,query);
-            if (!k) return {};
-            auto const h=hash_key(*k);
-            auto idx=entries_.find(h,[&](Entry const& item) {return same(item.key,*k);});
+            std::array<std::uint8_t,512> stack_buf;
+            std::optional<Bytes> heap_buf;
+            auto qwire=key_wire(query,stack_buf,heap_buf);
+            if (!qwire) return {};
+            auto const h=hash_key(view,*qwire);
+            auto idx=entries_.find(h,[&](Entry const& item) {return same(item.key,view,*qwire);});
             if (!idx) return {};
             auto& entry=entries_.at(*idx);
             if (now<entry.expires || entry.response.rcode) return {};
@@ -270,7 +355,7 @@ export namespace dns {
                     wire[record.data_offset-3]=static_cast<std::uint8_t>(ttl);
             }
             std::optional<Ticket> refresh;
-            if (now>=entry.refresh_after && !pending_.has_key(h,[&](Pending const& item) {return same(item.key,*k);})) {
+            if (now>=entry.refresh_after && !pending_.has_key(h,[&](Pending const& item) {return same(item.key,view,*qwire);})) {
                 refresh=begin(view,query);
                 if (refresh) entry.refresh_after=now+std::chrono::seconds(1);
             }
@@ -302,6 +387,9 @@ export namespace dns {
             }
             sequence_=next_seq;
             flight->ticket=Ticket{sequence_};
+            if (flights_.size()>=max_pending_)
+                std::erase_if(flights_,[](auto const& w){return w.expired();});
+            flights_.push_back(flight);
             return JoinedQuery{std::move(flight),true};
         }
 

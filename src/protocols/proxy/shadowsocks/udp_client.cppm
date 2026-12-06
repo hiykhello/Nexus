@@ -1,8 +1,10 @@
 export module shadowsocks.udp_client;
 import std;
 import containers.cache_index;
+import crypto.aead_context;
 import shadowsocks.udp_replay;
 import shadowsocks.key;
+import shadowsocks.udp_cipher;
 import shadowsocks.udp_common;
 export import shadowsocks.udp_packet;
 
@@ -15,8 +17,10 @@ export namespace shadowsocks {
     // using this association's client ID as its server ID is rejected.
     class UdpClientSession {
         using Clock=std::chrono::steady_clock;
-        std::array<std::uint8_t,32> key_{};
-        std::size_t key_size_=0;
+        UdpPskState psk_state_{};
+        crypto::AeadContext tx_aead_{};
+        crypto::AeadContext rx_aead_{};
+        std::array<std::uint8_t,8> rx_session_id_{};
         std::array<std::uint8_t,8> client_{};
         std::uint64_t next_=0;
         bool exhausted_=false;

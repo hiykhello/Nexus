@@ -1,13 +1,15 @@
 export module control_api.ssmapi_bridge;
 import std;
+import control_api.ssmapi;
 import relay;
 
 export namespace control_api {
     class SsmApiBridge {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        ssmapi::UserStore store_;
+        std::shared_ptr<relay::ShadowsocksUserDirectory> users_;
+        auto sync_stats() -> void;
     public:
-        SsmApiBridge();
+        SsmApiBridge() noexcept;
         ~SsmApiBridge();
         SsmApiBridge(SsmApiBridge&&) noexcept;
         auto operator=(SsmApiBridge&&) noexcept -> SsmApiBridge&;

@@ -1,0 +1,40 @@
+-- Pinned upstream zlib source archive, compiled statically for all platforms.
+package = {
+  spec = "1",
+  name = "zlib",
+  description = "Pinned zlib static compression library",
+  licenses = { "Zlib" },
+  repo = "https://github.com/madler/zlib",
+  type = "package",
+  archs = { "x86_64", "arm64", "aarch64" },
+  xpm = {
+    linux = { ["1.4.0"] = {
+      url = "https://github.com/madler/zlib/archive/refs/tags/v1.4.tar.gz",
+      sha256 = "4331355048e286908260fdbeaa0b8cf75ceaf2907c75855a093a6487c7032aaa",
+    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
+  },
+  mcpp = {
+    language = "c++26",
+    c_standard = "gnu11",
+    import_std = false,
+    include_dirs = { "*" },
+    sources = {
+      "*/adler32.c",
+      "*/compress.c",
+      "*/crc32.c",
+      "*/deflate.c",
+      "*/infback.c",
+      "*/inffast.c",
+      "*/inflate.c",
+      "*/inftrees.c",
+      "*/trees.c",
+      "*/uncompr.c",
+      "*/zutil.c",
+    },
+    windows = { cflags = { "-D_CRT_SECURE_NO_WARNINGS", "-D_CRT_NONSTDC_NO_DEPRECATE" } },
+    targets = { ["zlib"] = { kind = "lib" } },
+    deps = {},
+  },
+}

@@ -1,12 +1,23 @@
 export module cli.proxy_ntp;
 import std;
 import config;
+import corosio;
 import logging.cli;
 
 export namespace cli {
     class NtpRuntime {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        struct Session {
+            corosio::io_context io;
+            std::stop_source stop_src;
+            std::jthread worker;
+
+            auto shutdown() noexcept -> void {
+                stop_src.request_stop();
+                if (worker.joinable()) worker.join();
+            }
+            ~Session() { shutdown(); }
+        };
+        std::optional<Session> session_;
     public:
         NtpRuntime();
         ~NtpRuntime();

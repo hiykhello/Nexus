@@ -2,6 +2,7 @@ export module dns.corosio_local;
 import std;
 export import dns.corosio_cached;
 export import dns.local_config;
+export import platform.socket_options;
 
 export namespace dns::detail {
     // The caller owns an immutable configuration snapshot and retains this
@@ -106,16 +107,19 @@ export namespace dns::detail {
 
     class DirectLocalLookup {
         dns_io::io_context& context_;
+        std::optional<ProtectedQuery> bound_;
         std::optional<AddressResolver> active_;
         std::optional<ClientSubnet> subnet_;
+        platform::SocketBinding binding_{};
         bool canceled_=false;
         template<bool Full>
         auto resolve_impl(dns_io::endpoint endpoint,bool tcp,AddressStrategy strategy,std::string name,
                           std::chrono::steady_clock::time_point deadline)
             -> dns_capy::task<std::expected<AddressResult<Full>,ResolveError>>;
     public:
-        explicit DirectLocalLookup(dns_io::io_context& context,std::optional<ClientSubnet> subnet={})
-            : context_(context),subnet_(subnet) {}
+        explicit DirectLocalLookup(dns_io::io_context& context,std::optional<ClientSubnet> subnet={},
+            platform::SocketBinding binding={})
+            : context_(context),subnet_(subnet),binding_(std::move(binding)) {}
         auto cancel() noexcept -> void { canceled_=true; if (active_) active_->cancel(); }
         auto resolve(dns_io::endpoint endpoint,bool tcp,AddressStrategy strategy,std::string const& name,
                      std::chrono::steady_clock::time_point deadline)
@@ -123,7 +127,7 @@ export namespace dns::detail {
         auto resolve_answer(dns_io::endpoint endpoint,bool tcp,AddressStrategy strategy,std::string const& name,
                             std::chrono::steady_clock::time_point deadline)
             -> dns_capy::task<std::expected<AddressAnswer,ResolveError>>;
-        auto finish() noexcept -> void { active_.reset(); }
+        auto finish() noexcept -> void { active_.reset(); bound_.reset(); }
     };
 
     // Standalone uncached local resolver for callers without a shared generation.
@@ -132,8 +136,10 @@ export namespace dns::detail {
         BasicLocalAddressResolver<DirectLocalLookup> resolver_;
     public:
         DirectLocalResolver(dns_io::io_context& context,LocalConfig const& config,
-            std::span<LocalHost const> hosts,AddressStrategy strategy,std::size_t rotation=0,std::optional<ClientSubnet> subnet={})
-            : lookup_(context,subnet),resolver_(lookup_,config,hosts,strategy,rotation,!subnet || valid_client_subnet(*subnet)) {}
+            std::span<LocalHost const> hosts,AddressStrategy strategy,std::size_t rotation=0,
+            std::optional<ClientSubnet> subnet={},platform::SocketBinding binding={})
+            : lookup_(context,subnet,std::move(binding)),
+              resolver_(lookup_,config,hosts,strategy,rotation,!subnet || valid_client_subnet(*subnet)) {}
         DirectLocalResolver(DirectLocalResolver const&)=delete;
         auto operator=(DirectLocalResolver const&) -> DirectLocalResolver& = delete;
         auto cancel() noexcept -> void { resolver_.cancel(); }

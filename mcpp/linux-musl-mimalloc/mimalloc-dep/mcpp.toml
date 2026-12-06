@@ -1,5 +1,5 @@
-# Internal wrapper that pulls nexus.mimalloc-source using the canonical unquoted
-# dotted-key syntax without colliding with the parent package's `nexus = { path = ... }` dep.
+# Internal wrapper that pulls mimalloc from 3rdparty/mcpp-index and anchors its
+# global allocator overrides so --gc-sections cannot discard them.
 [package]
 name = "mimalloc-dep"
 version = "0.1.0"
@@ -7,10 +7,10 @@ standard = "c++26"
 mcpp = ">=2026.12.4.1"
 
 [indices]
-nexus = { path = "../../../3rdparty/mcpp-index" }
+default = { path = "../../../3rdparty/mcpp-index" }
 
 [dependencies]
-nexus.mimalloc-source = "=3.7.2"
+mimalloc = "=3.7.2"
 
 [build]
 dialect_cxxflags = ["-fstack-protector-strong"]

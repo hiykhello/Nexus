@@ -10,6 +10,7 @@ import cli.proxy_listener;
 import cli.proxy_mode;
 import cli.proxy_outbound_probe;
 import cli.proxy_run_state;
+import cli.proxy_selector_state;
 import config;
 import dns.reverse;
 import functional;
@@ -25,10 +26,8 @@ import state.ruleset_cache;
 export namespace cli::run_detail {
     inline auto control_path(relay::ConnectPath path) noexcept -> std::string_view {
         switch (path) {
-        case relay::ConnectPath::dialing: return "dialing";
-        case relay::ConnectPath::direct: return "direct";
-        case relay::ConnectPath::tunnel: return "tunnel";
-        case relay::ConnectPath::datagrams: return "datagrams";
+        case relay::ConnectPath::dialing: return "dialing"; case relay::ConnectPath::direct: return "direct";
+        case relay::ConnectPath::tunnel: return "tunnel"; case relay::ConnectPath::datagrams: return "datagrams";
         }
         return {};
     }
@@ -46,10 +45,8 @@ export namespace cli::run_detail {
 
     inline auto control_group_mode(config::OutboundGroupMode mode) noexcept -> std::string_view {
         switch (mode) {
-        case config::OutboundGroupMode::select: return "selector";
-        case config::OutboundGroupMode::fallback: return "fallback";
-        case config::OutboundGroupMode::url_test: return "url-test";
-        case config::OutboundGroupMode::load_balance: return "load-balance";
+        case config::OutboundGroupMode::select: return "selector"; case config::OutboundGroupMode::fallback: return "fallback";
+        case config::OutboundGroupMode::url_test: return "url-test"; case config::OutboundGroupMode::load_balance: return "load-balance";
         }
         std::unreachable();
     }
@@ -197,6 +194,8 @@ export namespace cli::run_detail {
         }
         if (command == "network-change" && (args.size() == 1 || args.size() == 2)) {
             if (health) health->invalidate_network();
+            notify_manual_network_change(listeners, retired_tcp, endpoint_server, network);
+            if (reverse_cache) (void)reverse_cache->clear();
             operations.published();
             operations.record(ControlOperations::EventKind::network_changed);
             return std::format("network-changed control-generation={}\n", operations.generation());

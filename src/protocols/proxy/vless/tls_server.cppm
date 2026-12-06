@@ -254,7 +254,7 @@ export namespace vless::detail {
         auto cancel() noexcept -> void { if (!canceled_) { canceled_=true; inbound_.cancel(); target_.cancel(); } }
         auto upload() -> capy::task<bool> {
             if (uploading_ || canceled_) co_return false; uploading_=true;
-            net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
+            net::stream_relay::PooledRelayBuffer<16640,16> small_buf;
             net::stream_relay::PooledRelayBuffer<131072,4> large_buf;
             if (!small_buf.acquire()) { cancel(); co_return false; }
             std::size_t total_bytes=0; bool large_failed=false;
@@ -291,7 +291,7 @@ export namespace vless::detail {
         }
         auto download() -> capy::task<bool> {
             if (downloading_ || canceled_) co_return false; downloading_=true;
-            net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
+            net::stream_relay::PooledRelayBuffer<16640,16> small_buf;
             net::stream_relay::PooledRelayBuffer<131072,4> large_buf;
             if (!small_buf.acquire()) { cancel(); co_return false; }
             std::size_t total_bytes=0; bool large_failed=false,try_nonblock=false;

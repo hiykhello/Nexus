@@ -91,6 +91,8 @@ verify_binary() {
 prepare_client_only_musl_pkg() {
     local root_dir="$1"
     local stage_base="$2"
+    local client_only="${3:-1}"
+    local features="${4:-}"
     local stage_root="$stage_base/work"
     local stage_pkg="$stage_root/mcpp/linux-musl-mimalloc"
     local src_pkg="$root_dir/mcpp/linux-musl-mimalloc"
@@ -115,37 +117,54 @@ prepare_client_only_musl_pkg() {
         cp -a "$src_pkg/.mcpp" "$stage_pkg/.mcpp" || return 1
     fi
 
-    awk '
-        BEGIN { sec = ""; in_nexus = 0; replaced = 0 }
-        /^\[/ {
-            if (in_nexus) exit 43
-            sec = $0
+    if [ "$client_only" -eq 1 ]; then
+        awk '
+            BEGIN { sec = ""; in_nexus = 0; replaced = 0 }
+            /^\[/ {
+                if (in_nexus) exit 43
+                sec = $0
+            }
+            sec == "[dependencies]" && /^nexus = \{/ {
+                print "nexus = { path = \"../..\", default-features = false, features = [\"profile-client-only\"] }"
+                replaced++
+                if ($0 !~ /\] \}[[:space:]]*$/) in_nexus = 1
+                next
+            }
+            in_nexus {
+                if (/^\] \}[[:space:]]*$/) in_nexus = 0
+                next
+            }
+            { print }
+            END {
+                if (in_nexus) exit 43
+                if (replaced != 1) exit 42
+            }
+        ' "$src_pkg/mcpp.toml" > "$stage_pkg/mcpp.toml" || {
+            echo "error: failed to rewrite [dependencies].nexus in $src_pkg/mcpp.toml" >&2
+            return 1
         }
-        sec == "[dependencies]" && /^nexus = \{/ {
-            print "nexus = { path = \"../..\", default-features = false, features = [\"profile-client-only\"] }"
-            replaced++
-            if ($0 !~ /\] \}[[:space:]]*$/) in_nexus = 1
-            next
+    else
+        cp "$src_pkg/mcpp.toml" "$stage_pkg/mcpp.toml" || return 1
+    fi
+    # profile-client-only enables snell (argon2), srs (zlib), and tls-certificate-compression
+    # (zlib/brotli/zstd), so it resolves the same pinned packages as the full Linux musl profile.
+    # When io-uring is omitted (e.g. Android --no-io-uring), strip only the optional liburing entry
+    # so the staged build remains strictly --locked against the other 15 pinned packages.
+    if [[ ",$features," == *",io-uring,"* ]]; then
+        cp "$src_pkg/mcpp.lock" "$stage_pkg/mcpp.lock" || {
+            echo "error: failed to copy $src_pkg/mcpp.lock to $stage_pkg/mcpp.lock" >&2
+            return 1
         }
-        in_nexus {
-            if (/^\] \}[[:space:]]*$/) in_nexus = 0
-            next
+    else
+        awk '
+            /^\[package\."liburing"\]/ { skip = 1; next }
+            /^\[/ { skip = 0 }
+            !skip { print }
+        ' "$src_pkg/mcpp.lock" > "$stage_pkg/mcpp.lock" || {
+            echo "error: failed to filter optional liburing from $src_pkg/mcpp.lock" >&2
+            return 1
         }
-        { print }
-        END {
-            if (in_nexus) exit 43
-            if (replaced != 1) exit 42
-        }
-    ' "$src_pkg/mcpp.toml" > "$stage_pkg/mcpp.toml" || {
-        echo "error: failed to rewrite [dependencies].nexus in $src_pkg/mcpp.toml" >&2
-        return 1
-    }
-    # profile-client-only enables snell (which embeds nexus.argon2-source), so it resolves the same
-    # 12 pinned packages as the full Linux musl profile.
-    cp "$src_pkg/mcpp.lock" "$stage_pkg/mcpp.lock" || {
-        echo "error: failed to copy $src_pkg/mcpp.lock to $stage_pkg/mcpp.lock" >&2
-        return 1
-    }
+    fi
 }
 
 bootstrap_host_mcpp_cache() {
@@ -185,12 +204,13 @@ EOF
 
     local lock_stamp
     local expected_pkgs=(
-        nexus-x-argon2-source nexus-x-beman-inplace-vector nexus-x-blake3-source
-        nexus-x-boringssl-crypto-source nexus-x-capy-source nexus-x-corosio-source
-        nexus-x-glaze-kdl nexus-x-mimalloc-source nexus-x-ngcpp-proxy
-        nexus-x-nghttp2-source nexus-x-nghttp3-source nexus-x-ngtcp2-source
+        mcpplibs-x-argon2 mcpplibs-x-beman-inplace-vector mcpplibs-x-blake3
+        mcpplibs-x-boringssl-crypto mcpplibs-x-brotli mcpplibs-x-capy
+        mcpplibs-x-corosio mcpplibs-x-glaze-kdl mcpplibs-x-liburing
+        mcpplibs-x-mimalloc mcpplibs-x-proxy mcpplibs-x-nghttp2
+        mcpplibs-x-nghttp3 mcpplibs-x-ngtcp2 mcpplibs-x-zlib mcpplibs-x-zstd
     )
-    lock_stamp="$(sha256sum "$ROOT/mcpp/linux-musl-mimalloc/mcpp.lock" "$ROOT"/3rdparty/mcpp-index/pkgs/n/*.lua "$ROOT"/3rdparty/patches/*/*.patch | awk '{print $1}' | sha256sum | awk '{print $1}')"
+    lock_stamp="$(sha256sum "$ROOT/mcpp/linux-musl-mimalloc/mcpp.lock" "$ROOT"/3rdparty/mcpp-index/pkgs/*/*.lua "$ROOT"/3rdparty/patches/*/*.patch | awk '{print $1}' | sha256sum | awk '{print $1}')"
     local missing=0 pkg
     if [ ! -f "$xpkg_cache/.lock-stamp" ] || [ "$(cat "$xpkg_cache/.lock-stamp")" != "$lock_stamp" ]; then
         missing=1
@@ -229,7 +249,7 @@ EOF
             cd "$stage_dir/mcpp/linux-musl-mimalloc"
             local fetch_flags=(--locked)
             [ "${OFFLINE:-0}" -eq 1 ] && fetch_flags=(--offline "${fetch_flags[@]}")
-            MCPP_HOME="$host_home" mcpp "${fetch_flags[@]}" fetch --profile "$PROFILE"
+            MCPP_HOME="$host_home" mcpp "${fetch_flags[@]}" fetch --profile "$PROFILE" --features io-uring
         )
         rm -rf "$xpkg_cache/.mcpp" "$xpkg_cache/.lock-stamp"
         mkdir -p "$xpkg_cache"

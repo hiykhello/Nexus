@@ -2,6 +2,53 @@ module tcp.engine;
 import std;
 
 namespace tcp {
+    namespace {
+        enum class EmitKind { data, retransmit, probe, fin, fin_retry };
+
+        template<class Connection, class Table, class MakeFn>
+        auto emit_segment(packet::MemoryLink& link, Table& table, std::optional<ConnectionId> id,
+            Connection& flow, SendView const& slice, std::uint64_t now, std::size_t mtu,
+            std::size_t hdr_size, EmitKind action, MakeFn make_fn)
+            -> std::expected<TransmitResult, EngineError> {
+            TransmitResult result;
+            bool is_fin = action == EmitKind::fin || action == EmitKind::fin_retry;
+            auto payload_len = is_fin ? std::size_t{0} : slice.size();
+            auto max_opts = mtu > hdr_size + payload_len ? std::min<std::size_t>(28, mtu - hdr_size - payload_len) : 0;
+            auto view = is_fin ? flow.fin(max_opts) : flow.ack(max_opts);
+            std::span<std::uint8_t const> tail{};
+            if (!is_fin) { view.sequence = slice.sequence; view.payload = slice.head; tail = slice.tail; }
+            auto bytes = make_fn(view, tail, mtu);
+            if (!bytes) return std::unexpected(EngineError::invalid_mtu);
+            std::shared_ptr<packet::TcpGeneration> gen;
+            if (id) {
+                gen = table.watch(*id);
+            } else {
+                auto rev = view;
+                std::swap(rev.source, rev.destination);
+                std::swap(rev.source_port, rev.destination_port);
+                gen = table.watch(rev);
+            }
+            auto sent = link.send_owned(packet::Side::second, std::move(*bytes), packet::PacketKind::ordinary, 0, std::move(gen));
+            if (!sent) {
+                if (sent.error() == packet::DeviceError::queue_full) result.backpressured = true;
+                else result.output_error = sent.error();
+                return result;
+            }
+            result.bytes = slice.size(); result.delivered = true;
+            auto committed = [&]() -> std::expected<void, ConnectionError> {
+                switch (action) {
+                    case EmitKind::data: return flow.sent(result.bytes, now);
+                    case EmitKind::retransmit: return flow.send_retransmitted(now);
+                    case EmitKind::probe: return flow.probe_sent(now);
+                    case EmitKind::fin: return flow.fin_sent(now);
+                    case EmitKind::fin_retry: return flow.fin_retransmitted(now);
+                }
+                return std::unexpected(ConnectionError::unsupported);
+            }();
+            if (!committed) result.connection_error = committed.error();
+            return result;
+        }
+    }
     auto MemoryEngine::watch(std::span<std::uint8_t const> bytes) -> std::shared_ptr<packet::TcpGeneration> {
         auto view=packet::parse_tcp4(bytes);
         if (!view) return {};
@@ -30,7 +77,7 @@ namespace tcp {
         auto kind = !pending_id_ ? packet::PacketKind::stateless_tcp_reset :
                     (pending_reset_ || pending_reply_reset_) ? packet::PacketKind::stateful_tcp_reset : packet::PacketKind::ordinary;
         try {
-            if (!pending_generation_) pending_generation_=watch(*pending_);
+            if (!pending_generation_) pending_generation_ = pending_id_ ? table_.watch(*pending_id_) : watch(*pending_);
             sent = link_.send_owned(packet::Side::second, std::move(*pending_), kind, pending_id_.value_or(0), pending_generation_);
         }
         catch (std::bad_alloc const&) { report.backpressured = true; return; }
@@ -93,7 +140,8 @@ namespace tcp {
         auto opt_len = flow->ack(max_opts).options.size();
         auto slice = flow->unsent_view(std::min<std::size_t>(mtu_ - 40 - opt_len, 65535 - 40 - opt_len));
         if (slice.empty()) return result;
-        return emit(*flow, slice, now, Action::data);
+        return emit_segment(link_, table_, id, *flow, slice, now, mtu_, 40, EmitKind::data,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp4(v, t, m); });
     }
     auto MemoryEngine::retransmit(ConnectionId id, std::uint64_t now) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -108,7 +156,8 @@ namespace tcp {
         auto due = flow->send_due_view(now, std::min<std::size_t>(mtu_ - 40 - opt_len, 65535 - 40 - opt_len));
         if (!due) { result.connection_error = due.error(); return result; }
         if (!*due) return result;
-        return emit(*flow, **due, now, Action::retransmit);
+        return emit_segment(link_, table_, id, *flow, **due, now, mtu_, 40, EmitKind::retransmit,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp4(v, t, m); });
     }
     auto MemoryEngine::probe(ConnectionId id, std::uint64_t now) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -121,7 +170,8 @@ namespace tcp {
         auto due = flow->probe_due_view(now);
         if (!due) { result.connection_error = due.error(); return result; }
         if (!*due) return result;
-        return emit(*flow, **due, now, Action::probe);
+        return emit_segment(link_, table_, id, *flow, **due, now, mtu_, 40, EmitKind::probe,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp4(v, t, m); });
     }
     auto MemoryEngine::send_fin(ConnectionId id, std::uint64_t now, bool retry) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -140,42 +190,17 @@ namespace tcp {
             if (!time) { result.connection_error = time.error(); return result; }
             if (!flow->fin_ready()) return result;
         }
-        return emit(*flow, SendView{}, now, retry ? Action::fin_retry : Action::fin);
+        return emit_segment(link_, table_, id, *flow, SendView{}, now, mtu_, 40, retry ? EmitKind::fin_retry : EmitKind::fin,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp4(v, t, m); });
     }
     auto MemoryEngine::emit(PassiveConnection& flow, SendView const& slice, std::uint64_t now, Action action)
         -> std::expected<TransmitResult, EngineError> {
-        TransmitResult result;
-        bool is_fin = action == Action::fin || action == Action::fin_retry;
-        auto payload_len = is_fin ? std::size_t{0} : slice.size();
-        auto max_opts = mtu_ > 40 + payload_len ? std::min<std::size_t>(28, mtu_ - 40 - payload_len) : 0;
-        auto view = is_fin ? flow.fin(max_opts) : flow.ack(max_opts);
-        std::span<std::uint8_t const> tail{};
-        if (!is_fin) { view.sequence = slice.sequence; view.payload = slice.head; tail = slice.tail; }
-        auto bytes = packet::make_tcp4(view, tail, mtu_);
-        if (!bytes) return std::unexpected(EngineError::invalid_mtu);
-        auto rev = view;
-        std::swap(rev.source, rev.destination);
-        std::swap(rev.source_port, rev.destination_port);
-        auto gen = table_.watch(rev);
-        auto sent = link_.send_owned(packet::Side::second, std::move(*bytes), packet::PacketKind::ordinary, 0, std::move(gen));
-        if (!sent) {
-            if (sent.error() == packet::DeviceError::queue_full) result.backpressured = true;
-            else result.output_error = sent.error();
-            return result;
-        }
-        result.bytes = slice.size(); result.delivered = true;
-        auto committed = [&]() -> std::expected<void, ConnectionError> {
-            switch (action) {
-                case Action::data: return flow.sent(result.bytes, now);
-                case Action::retransmit: return flow.send_retransmitted(now);
-                case Action::probe: return flow.probe_sent(now);
-                case Action::fin: return flow.fin_sent(now);
-                case Action::fin_retry: return flow.fin_retransmitted(now);
-            }
-            return std::unexpected(ConnectionError::unsupported);
-        }();
-        if (!committed) result.connection_error = committed.error();
-        return result;
+        auto kind = action == Action::data ? EmitKind::data
+            : action == Action::retransmit ? EmitKind::retransmit
+            : action == Action::probe ? EmitKind::probe
+            : action == Action::fin ? EmitKind::fin : EmitKind::fin_retry;
+        return emit_segment(link_, table_, std::nullopt, flow, slice, now, mtu_, 40, kind,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp4(v, t, m); });
     }
     auto MemoryEngine6::watch(std::span<std::uint8_t const> bytes) -> std::shared_ptr<packet::TcpGeneration> {
         auto view=packet::parse_tcp6(bytes);
@@ -205,7 +230,7 @@ namespace tcp {
         auto kind = !pending_id_ ? packet::PacketKind::stateless_tcp_reset :
                     (pending_reset_ || pending_reply_reset_) ? packet::PacketKind::stateful_tcp_reset : packet::PacketKind::ordinary;
         try {
-            if (!pending_generation_) pending_generation_=watch(*pending_);
+            if (!pending_generation_) pending_generation_ = pending_id_ ? table_.watch(*pending_id_) : watch(*pending_);
             sent = link_.send_owned(packet::Side::second, std::move(*pending_), kind, pending_id_.value_or(0), pending_generation_);
         }
         catch (std::bad_alloc const&) { report.backpressured = true; return; }
@@ -268,7 +293,8 @@ namespace tcp {
         auto opt_len = flow->ack(max_opts).options.size();
         auto slice = flow->unsent_view(std::min<std::size_t>(mtu_ - 60 - opt_len, 65535 - 20 - opt_len));
         if (slice.empty()) return result;
-        return emit(*flow, slice, now, Action::data);
+        return emit_segment(link_, table_, id, *flow, slice, now, mtu_, 60, EmitKind::data,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp6(v, t, m); });
     }
     auto MemoryEngine6::retransmit(ConnectionId id, std::uint64_t now) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -283,7 +309,8 @@ namespace tcp {
         auto due = flow->send_due_view(now, std::min<std::size_t>(mtu_ - 60 - opt_len, 65535 - 20 - opt_len));
         if (!due) { result.connection_error = due.error(); return result; }
         if (!*due) return result;
-        return emit(*flow, **due, now, Action::retransmit);
+        return emit_segment(link_, table_, id, *flow, **due, now, mtu_, 60, EmitKind::retransmit,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp6(v, t, m); });
     }
     auto MemoryEngine6::probe(ConnectionId id, std::uint64_t now) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -296,7 +323,8 @@ namespace tcp {
         auto due = flow->probe_due_view(now);
         if (!due) { result.connection_error = due.error(); return result; }
         if (!*due) return result;
-        return emit(*flow, **due, now, Action::probe);
+        return emit_segment(link_, table_, id, *flow, **due, now, mtu_, 60, EmitKind::probe,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp6(v, t, m); });
     }
     auto MemoryEngine6::send_fin(ConnectionId id, std::uint64_t now, bool retry) -> std::expected<TransmitResult, EngineError> {
         if (initialized_ && now < now_) return std::unexpected(EngineError::time_reversed);
@@ -315,41 +343,16 @@ namespace tcp {
             if (!time) { result.connection_error = time.error(); return result; }
             if (!flow->fin_ready()) return result;
         }
-        return emit(*flow, SendView{}, now, retry ? Action::fin_retry : Action::fin);
+        return emit_segment(link_, table_, id, *flow, SendView{}, now, mtu_, 60, retry ? EmitKind::fin_retry : EmitKind::fin,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp6(v, t, m); });
     }
     auto MemoryEngine6::emit(PassiveConnection6& flow, SendView const& slice, std::uint64_t now, Action action)
         -> std::expected<TransmitResult, EngineError> {
-        TransmitResult result;
-        bool is_fin = action == Action::fin || action == Action::fin_retry;
-        auto payload_len = is_fin ? std::size_t{0} : slice.size();
-        auto max_opts = mtu_ > 60 + payload_len ? std::min<std::size_t>(28, mtu_ - 60 - payload_len) : 0;
-        auto view = is_fin ? flow.fin(max_opts) : flow.ack(max_opts);
-        std::span<std::uint8_t const> tail{};
-        if (!is_fin) { view.sequence = slice.sequence; view.payload = slice.head; tail = slice.tail; }
-        auto bytes = packet::make_tcp6(view, tail, mtu_);
-        if (!bytes) return std::unexpected(EngineError::invalid_mtu);
-        auto rev = view;
-        std::swap(rev.source, rev.destination);
-        std::swap(rev.source_port, rev.destination_port);
-        auto gen = table_.watch(rev);
-        auto sent = link_.send_owned(packet::Side::second, std::move(*bytes), packet::PacketKind::ordinary, 0, std::move(gen));
-        if (!sent) {
-            if (sent.error() == packet::DeviceError::queue_full) result.backpressured = true;
-            else result.output_error = sent.error();
-            return result;
-        }
-        result.bytes = slice.size(); result.delivered = true;
-        auto committed = [&]() -> std::expected<void, ConnectionError> {
-            switch (action) {
-                case Action::data: return flow.sent(result.bytes, now);
-                case Action::retransmit: return flow.send_retransmitted(now);
-                case Action::probe: return flow.probe_sent(now);
-                case Action::fin: return flow.fin_sent(now);
-                case Action::fin_retry: return flow.fin_retransmitted(now);
-            }
-            return std::unexpected(ConnectionError::unsupported);
-        }();
-        if (!committed) result.connection_error = committed.error();
-        return result;
+        auto kind = action == Action::data ? EmitKind::data
+            : action == Action::retransmit ? EmitKind::retransmit
+            : action == Action::probe ? EmitKind::probe
+            : action == Action::fin ? EmitKind::fin : EmitKind::fin_retry;
+        return emit_segment(link_, table_, std::nullopt, flow, slice, now, mtu_, 60, kind,
+            [](auto const& v, auto t, std::size_t m) { return packet::make_tcp6(v, t, m); });
     }
 }

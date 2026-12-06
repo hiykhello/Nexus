@@ -305,15 +305,16 @@ export namespace tuic {
         auto send_udp(std::uint16_t assoc_id, TargetAddress const& addr, std::span<std::uint8_t const> payload, bool over_stream) -> bool {
             bool const can_early = !server_ && early_.client_can_send();
             if ((!authenticated_ && !can_early) || stopping_ || !transport_ || !transport_->active() || (!over_stream && !max_udp_payload_)) return false;
-            auto frags = fragment_udp_packet(assoc_id, next_pkt_id_++, addr, payload, over_stream ? std::uint16_t{1200} : max_udp_payload_);
-            if (!frags) return false;
+            auto const pkt_id = next_pkt_id_++; std::size_t const max_sz = over_stream ? std::uint16_t{1200} : max_udp_payload_;
+            auto const count = udp_fragment_count(addr, payload.size(), max_sz);
+            if (!count) return false;
             if (over_stream) {
                 std::size_t const reserve = (!server_ && !authenticated_) ? 1u : 0u;
-                if (ngtcp2_abi::ngtcp2_conn_get_streams_uni_left2(transport_->native()) < frags->size() + reserve || Streams - active_count_ < frags->size() + reserve) return false;
-                for (auto& f : *frags) if (!open_uni_write(f)) return false;
+                if (ngtcp2_abi::ngtcp2_conn_get_streams_uni_left2(transport_->native()) < *count + reserve || Streams - active_count_ < *count + reserve) return false;
+                if (auto r = for_each_udp_fragment(assoc_id, pkt_id, addr, payload, max_sz, [&](std::span<std::uint8_t const> f) { return open_uni_write(f); }); !r || !*r) return false;
             } else {
-                if (datagrams_.size() + frags->size() > max_datagram_queue) return false;
-                for (auto& f : *frags) datagrams_.push_back(std::move(f));
+                if (datagrams_.size() + *count > max_datagram_queue) return false;
+                if (auto r = for_each_udp_fragment(assoc_id, pkt_id, addr, payload, max_sz, [&](std::span<std::uint8_t const> f) { datagrams_.emplace_back(f.begin(), f.end()); return true; }); !r || !*r) return false;
             }
             signal(); return true;
         }

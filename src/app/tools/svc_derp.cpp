@@ -36,16 +36,24 @@ namespace cli {
             for (char& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             return out;
         }
+        auto has_http_token_ci(std::string_view value, std::string_view wanted) noexcept -> bool {
+            while (!value.empty()) {
+                auto comma = value.find(',');
+                auto part = http::trim_header_ows(comma == value.npos ? value : value.substr(0, comma));
+                if (part.size() == wanted.size() && std::ranges::equal(part, wanted, [](char a, char b) noexcept {
+                        return ((a >= 'A' && a <= 'Z') ? static_cast<char>(a - 'A' + 'a') : a) == b; })) return true;
+                if (comma == value.npos) break;
+                value.remove_prefix(comma + 1);
+            }
+            return false;
+        }
         auto ws_accept(std::string_view key) -> std::optional<std::string> {
             constexpr std::string_view guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-            if (key.size() != 24) return std::nullopt;
-            std::string in;
-            in.reserve(24 + guid.size());
-            in.append(key); in.append(guid);
-            std::array<std::uint8_t, 20> sha{};
-            unsigned len = 0;
-            if (!boringssl::EVP_Digest(in.data(), in.size(), sha.data(), &len, boringssl::EVP_sha1(), nullptr) || len != 20)
-                return std::nullopt;
+            std::array<std::uint8_t, 16> decoded{};
+            if (key.size() != 24 || !encoding::decode_base64_exact({key.data(), key.size()}, decoded)) return std::nullopt;
+            std::string in; in.reserve(24 + guid.size()); in.append(key); in.append(guid);
+            std::array<std::uint8_t, 20> sha{}; unsigned len = 0;
+            if (!boringssl::EVP_Digest(in.data(), in.size(), sha.data(), &len, boringssl::EVP_sha1(), nullptr) || len != 20) return std::nullopt;
             return encoding::encode_base64(sha);
         }
         auto encode_ws_frame(std::uint8_t opcode, std::span<std::uint8_t const> payload) -> std::vector<std::uint8_t> {
@@ -335,37 +343,48 @@ namespace cli {
                     if (hdr.status != http::HeaderStatus::incomplete) break;
                 }
                 if (hdr.status != http::HeaderStatus::complete) co_return;
-                if (hdr.first.starts_with("GET /generate_204 ")) {
-                    constexpr std::string_view k204 = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    (void)co_await tr.write_all({reinterpret_cast<std::uint8_t const*>(k204.data()), k204.size()}, upgrade_deadline);
-                    co_return;
+                auto send_http = [&](std::string_view wire) {
+                    return tr.write_all({reinterpret_cast<std::uint8_t const*>(wire.data()), wire.size()}, upgrade_deadline);
+                };
+                constexpr std::string_view k400 = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                constexpr std::string_view k426 = "HTTP/1.1 426 Upgrade Required\r\nSec-WebSocket-Version: 13\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                if (!hdr.first.ends_with(" HTTP/1.1")) { (void)co_await send_http(k400); co_return; }
+                if (hdr.first == "GET /generate_204 HTTP/1.1") {
+                    (void)co_await send_http("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); co_return;
                 }
-                if (!hdr.first.starts_with("GET /derp ")) {
-                    constexpr std::string_view k404 = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    (void)co_await tr.write_all({reinterpret_cast<std::uint8_t const*>(k404.data()), k404.size()}, upgrade_deadline);
-                    co_return;
+                if (hdr.first != "GET /derp HTTP/1.1" &&
+                    !(hdr.first.starts_with("GET /derp?") && hdr.first.find(' ', 4) == hdr.first.size() - 9)) {
+                    (void)co_await send_http("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); co_return;
                 }
-                std::string upgrade_val, ws_key;
-                http::HeaderFieldCursor cur(hdr.field_lines);
-                for (;;) {
+                std::string upgrade_val;
+                std::optional<std::string> ws_key, ws_ver;
+                bool has_conn_upgrade = false, bad_req = false;
+                for (http::HeaderFieldCursor cur(hdr.field_lines); ; ) {
                     auto it = cur.next();
-                    if (it.status != http::HeaderFieldStatus::field) break;
+                    if (it.status == http::HeaderFieldStatus::end) break;
+                    if (it.status == http::HeaderFieldStatus::malformed) { bad_req = true; break; }
                     auto k = lower_ascii(it.field.name);
-                    if (k == "upgrade") upgrade_val = lower_ascii(it.field.value);
-                    else if (k == "sec-websocket-key") ws_key = std::string(it.field.value);
+                    if (k == "upgrade") {
+                        auto v = lower_ascii(it.field.value);
+                        if (!upgrade_val.empty() && upgrade_val != v) { bad_req = true; break; }
+                        upgrade_val = std::move(v);
+                    } else if (k == "connection") has_conn_upgrade |= has_http_token_ci(it.field.value, "upgrade");
+                    else if (k == "sec-websocket-key") { if (ws_key) { bad_req = true; break; } ws_key.emplace(it.field.value); }
+                    else if (k == "sec-websocket-version") { if (ws_ver) { bad_req = true; break; } ws_ver.emplace(it.field.value); }
                 }
                 bool is_ws = (upgrade_val == "websocket");
+                if (bad_req || (!is_ws && upgrade_val != "derp") || !has_conn_upgrade) {
+                    (void)co_await send_http(!bad_req && !is_ws && upgrade_val != "derp" ? k426 : k400); co_return;
+                }
                 std::string resp;
                 if (is_ws) {
-                    auto acc = ws_accept(ws_key);
-                    if (!acc) co_return;
+                    if (!ws_ver) { (void)co_await send_http(k400); co_return; }
+                    if (*ws_ver != "13") { (void)co_await send_http(k426); co_return; }
+                    auto acc = ws_key ? ws_accept(*ws_key) : std::nullopt;
+                    if (!acc) { (void)co_await send_http(k400); co_return; }
                     resp = std::format("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", *acc);
-                } else if (upgrade_val == "derp") {
-                    resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n";
-                } else {
-                    co_return;
-                }
-                if (!co_await tr.write_all({reinterpret_cast<std::uint8_t const*>(resp.data()), resp.size()}, upgrade_deadline)) co_return;
+                } else resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n";
+                if (!co_await send_http(resp)) co_return;
 
                 auto cid = next_cid++;
                 auto conn = std::make_shared<DerpPeerConn>();

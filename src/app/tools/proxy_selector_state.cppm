@@ -77,9 +77,19 @@ export namespace cli::run_detail {
         if (!delta) return;
         if (group_health) group_health->invalidate_network();
         for (auto& l : listeners) l.server->request_network_change(delta->first, delta->second);
-        dns_messages.reclaim_memory(true);
+        dns_messages.reset_network();
         if (reverse_cache) (void)reverse_cache->clear();
         control_operations.record(std::remove_cvref_t<decltype(control_operations)>::EventKind::network_changed);
+    }
+
+    inline auto notify_manual_network_change(auto& listeners, auto const& retired_tcp, relay::Server* endpoint_server,
+        ::platform::network::Snapshot const* network) -> void {
+        auto curr = network ? std::make_shared<::platform::network::Snapshot>(*network)
+                            : std::make_shared<::platform::network::Snapshot>();
+        for (auto& l : listeners) if (l.server) l.server->request_network_change({}, curr);
+        for (auto const& gen : retired_tcp)
+            if (gen) for (auto& l : gen->listeners) if (l.server) l.server->request_network_change({}, curr);
+        if (endpoint_server) endpoint_server->request_network_change({}, curr);
     }
 }
 

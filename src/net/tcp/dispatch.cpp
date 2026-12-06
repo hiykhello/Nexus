@@ -87,12 +87,17 @@ namespace tcp {
             }
         }
         auto* connection = table.get(*id);
-        auto syn_options = build_syn_ack_options(std::max<std::size_t>(mtu, 40), 40, connection->syn_ack().options);
-        auto const min_mtu = 40u + ((connection->state() == ConnectionState::handshake && is_initial_syn(segment->flags)) ? syn_options.length : 0u);
-        if (mtu < min_mtu) return std::unexpected(DispatchFailure{DispatchError::output_error, packet::PacketError::too_large, {}});
-        packet::Bytes reply_storage;
-        reply_storage.reserve(68);
         auto previous = connection->state();
+        bool const handshake_syn = previous == ConnectionState::handshake && is_initial_syn(segment->flags);
+        SynAckOptions syn_options{};
+        if (handshake_syn) {
+            syn_options = build_syn_ack_options(std::max<std::size_t>(mtu, 40), 40, connection->syn_ack().options);
+            if (mtu < 40u + syn_options.length)
+                return std::unexpected(DispatchFailure{DispatchError::output_error, packet::PacketError::too_large, {}});
+        }
+        packet::Bytes reply_storage;
+        if (handshake_syn || !segment->payload.empty() || (segment->flags & 1))
+            reply_storage.reserve(68);
         auto result = connection->input(*segment, now);
         DispatchResult outcome{.id=*id};
         if (!result) outcome.input_error = result.error();
@@ -173,12 +178,17 @@ namespace tcp {
             }
         }
         auto* connection = table.get(*id);
-        auto syn_options = build_syn_ack_options(std::max<std::size_t>(mtu, 60), 60, connection->syn_ack().options);
-        auto const min_mtu = 60u + ((connection->state() == ConnectionState::handshake && is_initial_syn(segment->flags)) ? syn_options.length : 0u);
-        if (mtu < min_mtu) return std::unexpected(DispatchFailure{DispatchError::output_error, packet::PacketError::too_large, {}});
-        packet::Bytes reply_storage;
-        reply_storage.reserve(88);
         auto previous = connection->state();
+        bool const handshake_syn = previous == ConnectionState::handshake && is_initial_syn(segment->flags);
+        SynAckOptions syn_options{};
+        if (handshake_syn) {
+            syn_options = build_syn_ack_options(std::max<std::size_t>(mtu, 60), 60, connection->syn_ack().options);
+            if (mtu < 60u + syn_options.length)
+                return std::unexpected(DispatchFailure{DispatchError::output_error, packet::PacketError::too_large, {}});
+        }
+        packet::Bytes reply_storage;
+        if (handshake_syn || !segment->payload.empty() || (segment->flags & 1))
+            reply_storage.reserve(88);
         auto result = connection->input(*segment, now);
         DispatchResult outcome{.id=*id};
         if (!result) outcome.input_error = result.error();

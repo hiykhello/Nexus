@@ -3,12 +3,40 @@ export import packet.tun_network_plan;
 import std;
 
 export namespace packet {
-    [[nodiscard]] auto plan_windows_tun_network(TunRoutePlanInput const& input)
-        -> std::expected<TunRoutePlan, std::string>;
+    [[nodiscard]] inline auto plan_windows_tun_network(TunRoutePlanInput const& input)
+        -> std::expected<TunRoutePlan, std::string> {
+        return plan_cross_platform_tun_routes(input);
+    }
 
     class WindowsTunNetwork {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        friend struct WindowsTunNetworkHelper;
+        using RawFn = void (*)();
+        struct RawUnicastRow {
+            alignas(16) std::array<std::uint8_t, 128> bytes{};
+        };
+        struct ForwardRecord {
+            alignas(16) std::array<std::uint8_t, 192> row{};
+            bool is_capture = false;
+        };
+        struct SavedIfaceState {
+            alignas(16) std::array<std::uint8_t, 256> row{};
+            bool valid = false;
+        };
+        void* iphlp_ = nullptr;
+        std::vector<RawUnicastRow> addresses_;
+        std::vector<ForwardRecord> routes_;
+        std::array<SavedIfaceState, 2> saved_iface_{};
+        RawFn init_if_ = nullptr;
+        RawFn get_if_ = nullptr;
+        RawFn set_if_ = nullptr;
+        RawFn del_unicast_ = nullptr;
+        RawFn del_forward_ = nullptr;
+        std::uint64_t adapter_luid_ = 0;
+        bool active_ = false;
+        bool registered_luid_ = false;
+        bool final_dropped_ = false;
+        bool leak_observed_ = false;
+        auto shutdown(bool final_destroy = false) noexcept -> void;
     public:
         WindowsTunNetwork();
         ~WindowsTunNetwork();

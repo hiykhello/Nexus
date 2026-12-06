@@ -164,6 +164,7 @@ export namespace tuic {
         struct Factory {
             using Session = Client::Session;
             std::unique_ptr<Bundle> bundle;
+            std::vector<std::uint8_t> ech_retry_configs;
             bool joined = false;
             int failure = 0;
             auto admit(ngtcp2::ngtcp2_pkt_hd const&, corosio::endpoint const&, Clock::time_point) const noexcept -> bool { return false; }
@@ -173,7 +174,13 @@ export namespace tuic {
             }
             auto application_drained(quic::SessionHandle, Session const&) const noexcept -> bool { return joined; }
             auto failed(quic::SessionHandle, int err) noexcept -> void { failure = err; }
-            auto destroy(quic::SessionHandle, Session&) noexcept -> void { bundle.reset(); }
+            auto destroy(quic::SessionHandle, Session&) noexcept -> void {
+                if (bundle && bundle->tls) {
+                    auto rc = bundle->tls->ech_retry_configs();
+                    if (!rc.empty()) try { ech_retry_configs.assign(rc.begin(), rc.end()); } catch (...) {}
+                }
+                bundle.reset();
+            }
         };
 
     public:
@@ -198,6 +205,13 @@ export namespace tuic {
 
         auto socket() noexcept -> Socket& { return socket_; }
         auto driver() noexcept -> Driver& { return driver_; }
+        [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> {
+            if (factory_.bundle && factory_.bundle->tls) {
+                auto rc = factory_.bundle->tls->ech_retry_configs();
+                if (!rc.empty()) return rc;
+            }
+            return factory_.ech_retry_configs;
+        }
 
         auto start(corosio::endpoint peer, platform::SocketBinding const* binding = nullptr,
                    quic::EchConfig const* ech = nullptr,
@@ -434,6 +448,10 @@ export namespace tuic {
         auto shutdown_failed() const noexcept -> bool { return factory_.failure != 0; }
         auto finish() noexcept -> void {
             clear_udp_sessions();
+            if (factory_.bundle && factory_.bundle->tls) {
+                auto rc = factory_.bundle->tls->ech_retry_configs();
+                if (!rc.empty()) try { factory_.ech_retry_configs.assign(rc.begin(), rc.end()); } catch (...) {}
+            }
             factory_.joined = true;
             port_.request_stop();
             driver_.finish();

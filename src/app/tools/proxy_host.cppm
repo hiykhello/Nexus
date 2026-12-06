@@ -5,6 +5,7 @@ import platform.os_fs;
 import cli.dns_message_runtime;
 import cli.dns_transports;
 import cli.endpoint_system_tun;
+import cli.host_platform;
 import cli.openvpn_server;
 import cli.outbounds;
 import cli.proxy_control_wake;
@@ -19,12 +20,8 @@ import relay;
 import relay.host;
 
 export namespace cli::run_detail {
-    inline constexpr auto default_tcp_splice_pipes() noexcept -> std::size_t {
-#if defined(__linux__)
-        return 64;
-#else
-        return 0;
-#endif
+    inline auto default_tcp_splice_pipes() noexcept -> std::size_t {
+        return cli::default_tcp_splice_pipe_count();
     }
 
     inline auto configure_splice(auto& listeners, std::size_t maximum) -> bool {

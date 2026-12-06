@@ -174,18 +174,6 @@ export namespace cli::masque_tun {
         return bytes;
     }
 
-    struct DeferOnExecutor {
-        capy::continuation cont{};
-        auto await_ready() const noexcept -> bool { return false; }
-        template<class Ctx>
-        auto await_suspend(std::coroutine_handle<> h, Ctx const* ctx) noexcept -> std::coroutine_handle<> {
-            cont.h = h;
-            ctx->executor.post(cont);
-            return std::noop_coroutine();
-        }
-        auto await_resume() const noexcept -> void {}
-    };
-
     struct TunWakeState : std::enable_shared_from_this<TunWakeState> {
         std::mutex mu;
         std::condition_variable pause_cv;

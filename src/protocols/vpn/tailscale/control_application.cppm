@@ -29,6 +29,18 @@ export namespace tailscale::control_application {
         using Body = std::vector<std::uint8_t>;
         using capy_result = std::expected<void, Error>;
 
+        struct NeverStopping {
+            constexpr auto operator()() const noexcept -> bool { return false; }
+        };
+
+        template<class S>
+        constexpr auto is_stopping(S const& s) noexcept -> bool {
+            if constexpr (std::same_as<std::remove_cvref_t<S>, std::stop_token>)
+                return s.stop_requested();
+            else
+                return static_cast<bool>(s());
+        }
+
         inline auto fields(std::string_view authority, std::string_view path, std::string_view length)
             -> std::array<http2::FieldView,6> {
             return {{{":method", "POST"}, {":scheme", "https"}, {":authority", authority},
@@ -76,12 +88,13 @@ export namespace tailscale::control_application {
             Body body;
         };
 
-        template<class Channel>
-        auto collect(Channel& channel, http2::StreamTicket ticket, Clock::time_point deadline)
+        template<class Channel, class Stopping = NeverStopping>
+        auto collect(Channel& channel, http2::StreamTicket ticket, Clock::time_point deadline,
+                     Stopping const& stopping = {})
             -> capy::task<std::optional<Response>> {
             constexpr std::size_t max_reply = 16384;
             Response result;
-            while (Clock::now() < deadline) {
+            while (Clock::now() < deadline && !is_stopping(stopping)) {
                 auto response = channel.response(ticket);
                 auto data = channel.peek(ticket);
                 if (!response || !data || response->failure) co_return std::nullopt;
@@ -106,37 +119,45 @@ export namespace tailscale::control_application {
             return {reinterpret_cast<const std::uint8_t*>(value.data()), value.size()};
         }
 
-        template<class Channel>
-        auto update_endpoints(Channel& channel, Options const& options, Clock::time_point deadline)
+        template<class Channel, class Stopping = NeverStopping>
+        auto update_endpoints(Channel& channel, Options const& options, Clock::time_point deadline,
+                              Stopping const& stopping = {})
             -> capy::task<capy_result> {
+            if (is_stopping(stopping)) co_return std::unexpected(Error::ended);
             auto update = cm::encode_map_request(options.registration.node, cm::MapRequestMode::endpoints,
                 options.endpoints, options.disco, options.registration.advertise_routes);
             if (!update) co_return std::unexpected(Error::endpoint_update);
             auto ticket = submit(channel, options.authority, "/machine/map", bytes(*update));
-            if (!ticket) co_return std::unexpected(Error::endpoint_update);
+            if (!ticket) co_return std::unexpected(is_stopping(stopping) ? Error::ended : Error::endpoint_update);
             Borrow update_body{channel, *ticket};
-            auto updated = co_await collect(channel, *ticket, deadline);
+            auto updated = co_await collect(channel, *ticket, deadline, stopping);
             if (updated) update_body.released = true;
+            else if (is_stopping(stopping)) { channel.cancel(); update_body.released = true; }
             else co_await finish_borrow(channel, *ticket, update_body, deadline);
+            if (is_stopping(stopping)) co_return std::unexpected(Error::ended);
             if (!updated || updated->status != 200 || !updated->body.empty())
                 co_return std::unexpected(Error::endpoint_update);
             co_return capy_result{};
         }
 
-        template<class Channel>
-        auto register_and_update(Channel& channel, Options const& options, Clock::time_point deadline)
+        template<class Channel, class Stopping = NeverStopping>
+        auto register_and_update(Channel& channel, Options const& options, Clock::time_point deadline,
+                                 Stopping const& stopping = {})
             -> capy::task<capy_result> {
+            if (is_stopping(stopping)) co_return std::unexpected(Error::ended);
             if (!options.registered || !*options.registered) {
                 std::array<std::uint8_t, 16384> storage{};
                 auto wire = cm::encode_register(storage, options.registration);
                 if (!wire) co_return std::unexpected(Error::register_encoding);
                 auto registration = submit(channel, options.authority, "/machine/register", wire->bytes());
-                if (!registration) { wire->clear(); co_return std::unexpected(Error::register_denied); }
+                if (!registration) { wire->clear(); co_return std::unexpected(is_stopping(stopping) ? Error::ended : Error::register_denied); }
                 Borrow registration_body{channel, *registration};
-                auto reply = co_await collect(channel, *registration, deadline);
+                auto reply = co_await collect(channel, *registration, deadline, stopping);
                 if (reply) registration_body.released = true;
+                else if (is_stopping(stopping)) { channel.cancel(); registration_body.released = true; }
                 else co_await finish_borrow(channel, *registration, registration_body, deadline);
                 wire->clear();
+                if (is_stopping(stopping)) co_return std::unexpected(Error::ended);
                 if (!reply) co_return std::unexpected(Error::register_denied);
                 auto decision = cm::parse_register(reply->status, reply->body);
                 if (!decision || decision->state != cm::RegistrationState::authorized)
@@ -144,25 +165,26 @@ export namespace tailscale::control_application {
                 if (options.registered) *options.registered = true;
             }
 
-            co_return co_await update_endpoints(channel,options,deadline);
+            co_return co_await update_endpoints(channel, options, deadline, stopping);
         }
     }
 
-    template<class Channel>
+    template<class Channel, class Stopping = detail::NeverStopping>
     auto update_endpoints(Channel& channel, std::string_view authority, control::NodePublic node,
                           std::span<cm::Endpoint const> endpoints, std::optional<cm::DiscoKey> disco,
-                          Clock::time_point deadline) -> capy::task<std::expected<void, Error>> {
+                          Clock::time_point deadline, Stopping stopping = {}) -> capy::task<std::expected<void, Error>> {
         Options options{authority,{node},endpoints,0};
         options.disco=disco;
-        co_return co_await detail::update_endpoints(channel,options,deadline);
+        co_return co_await detail::update_endpoints(channel, options, deadline, stopping);
     }
 
     // Run alongside the authenticated connection's single H2 driver and join
     // both tasks before destroying it. Sink installs a view synchronously. It
     // must stop forwarding on revoke and must never retain borrowed Map data.
-    template<class Channel, class Sink>
+    template<class Channel, class Sink, class Stopping = detail::NeverStopping>
     auto run(Channel& channel, Options const& options, Sink& sink,
-             std::shared_ptr<memory::Budget> const& budget, Clock::time_point deadline)
+             std::shared_ptr<memory::Budget> const& budget, Clock::time_point deadline,
+             Stopping stopping = {})
         -> capy::task<detail::capy_result> {
         struct Drain {
             Channel& channel;
@@ -176,8 +198,10 @@ export namespace tailscale::control_application {
         if (!charge) co_return std::unexpected(Error::allocation);
         if (!options.connection_generation || options.map_idle <= std::chrono::seconds(0))
             co_return std::unexpected(Error::map_request);
-        auto registered = co_await detail::register_and_update(channel, options, deadline);
-        if (!registered) co_return std::unexpected(registered.error());
+        if (detail::is_stopping(stopping)) co_return std::unexpected(Error::ended);
+        auto registered = co_await detail::register_and_update(channel, options, deadline, stopping);
+        if (!registered) co_return std::unexpected(detail::is_stopping(stopping) ? Error::ended : registered.error());
+        if (detail::is_stopping(stopping)) co_return std::unexpected(Error::ended);
 
         auto frame = std::make_unique<std::uint8_t[]>(cm::max_json_bytes);
         auto candidate = std::make_unique<cm::MapCandidate>();
@@ -191,7 +215,7 @@ export namespace tailscale::control_application {
             options.disco, options.registration.advertise_routes);
         if (!request) co_return std::unexpected(Error::map_request);
         auto ticket = detail::submit(channel, options.authority, "/machine/map", detail::bytes(*request));
-        if (!ticket) co_return std::unexpected(Error::map_request);
+        if (!ticket) co_return std::unexpected(detail::is_stopping(stopping) ? Error::ended : Error::map_request);
         detail::Borrow map_body{channel, *ticket};
         map_session::Session map({options.registration.node, options.connection_generation, ticket->generation},
                                  std::span(frame.get(), cm::max_json_bytes), *candidate, *state, *scratch);
@@ -202,22 +226,34 @@ export namespace tailscale::control_application {
             auto expires = deadline;
             std::uint64_t revision = 0;
             while (Clock::now() < expires) {
+                if (detail::is_stopping(stopping)) { err = Error::ended; break; }
                 auto response = channel.response(*ticket);
                 auto data = channel.peek(*ticket);
                 if (!response || !data || response->failure || (response->status && response->status != 200)) {
-                    err = Error::map_stream;
+                    err = detail::is_stopping(stopping) ? Error::ended : Error::map_stream;
                     break;
                 }
                 if (!data->empty()) {
                     if (response->status != 200) { err = Error::map_stream; break; }
+                    if (detail::is_stopping(stopping)) { err = Error::ended; break; }
                     auto ordinal = map.ordinal();
                     auto result = map.feed(*data);
-                    if (result.error || result.consumed != data->size()) { err = Error::map_policy; break; }
+                    if (result.error || result.consumed != data->size()) {
+                        err = detail::is_stopping(stopping) ? Error::ended : Error::map_policy;
+                        break;
+                    }
                     if (auto next = state->revision(); next && next != revision) {
-                        if (!sink.install(*state)) { err = Error::map_policy; break; }
+                        if (detail::is_stopping(stopping)) { err = Error::ended; break; }
+                        if (!sink.install(*state)) {
+                            err = detail::is_stopping(stopping) ? Error::ended : Error::map_policy;
+                            break;
+                        }
                         revision = next;
                     }
-                    if (!channel.consume(*ticket, result.consumed)) { err = Error::map_stream; break; }
+                    if (!channel.consume(*ticket, result.consumed)) {
+                        err = detail::is_stopping(stopping) ? Error::ended : Error::map_stream;
+                        break;
+                    }
                     if (state->ready() && map.ordinal() != ordinal) expires = Clock::now() + options.map_idle;
                     continue;
                 }
@@ -225,10 +261,14 @@ export namespace tailscale::control_application {
                     err = map.eof() ? Error::ended : Error::map_stream;
                     break;
                 }
-                if (!co_await channel.wait_change(expires)) break;
+                if (!co_await channel.wait_change(expires)) {
+                    if (detail::is_stopping(stopping)) err = Error::ended;
+                    break;
+                }
             }
         }
-        co_await detail::finish_borrow(channel, *ticket, map_body, Clock::now() + std::chrono::milliseconds(250));
+        if (detail::is_stopping(stopping)) { channel.cancel(); map_body.released = true; }
+        else co_await detail::finish_borrow(channel, *ticket, map_body, Clock::now() + std::chrono::milliseconds(250));
         co_return std::unexpected(err);
     }
 }

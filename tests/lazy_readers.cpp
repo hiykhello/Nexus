@@ -1,4 +1,4 @@
-#include <boost/capy/ex/abandon.hpp>
+#include <boost/capy/coro_chain.hpp>
 #include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/capy/ex/execution_context.hpp>
@@ -6,7 +6,6 @@
 #include <boost/capy/ex/frame_allocator.hpp>
 #include <algorithm>
 #include <cstdio>
-#include <deque>
 #include <stdexcept>
 #include <vector>
 
@@ -24,47 +23,49 @@ struct Executor {
     auto context() const noexcept -> Context&;
     auto on_work_started() const noexcept -> void {}
     auto on_work_finished() const noexcept -> void {}
-    auto post(capy::continuation& c) const -> void;
-    auto dispatch(capy::continuation& c) const -> std::coroutine_handle<> {post(c);return std::noop_coroutine();}
+    auto post(capy::coro_chain&& c) const -> void;
+    auto dispatch(capy::coro_chain&& c) const -> std::coroutine_handle<> {post(std::move(c));return std::noop_coroutine();}
     auto operator==(Executor const&) const -> bool = default;
 };
 struct Park;
 struct Context : capy::execution_context {
-    std::deque<capy::continuation> queued;
+    capy::chain_queue queued;
     std::vector<Park*> parked;
     Context():execution_context(this){}
     auto executor() -> Executor {return {this};}
     auto pump() -> void {
         unsigned budget=10000;
-        while(!queued.empty()) {
+        while(auto c=queued.pop()) {
             if(!budget--)throw std::runtime_error("runaway queue");
-            auto c=queued.front();queued.pop_front();capy::safe_resume(c.h);
+            c.resume();
         }
     }
     ~Context();
 };
 auto Executor::context() const noexcept -> Context& {return *owner;}
-auto Executor::post(capy::continuation& c) const -> void {owner->queued.push_back(c);}
+auto Executor::post(capy::coro_chain&& c) const -> void {owner->queued.push(std::move(c));}
 static_assert(capy::Executor<Executor>);
 struct Park {
     Context& context;
-    capy::continuation continuation;
+    capy::coro_chain chain;
     bool active=false;
     explicit Park(Context& ctx):context(ctx){}
-    Park(Park&& other):context(other.context){}
+    Park(Park&& other) noexcept : context(other.context) {}
     ~Park(){if(active)std::erase(context.parked,this);}
     auto await_ready() const noexcept -> bool{return false;}
     auto await_suspend(std::coroutine_handle<> h,capy::await_context const* env) -> void {
-        continuation={h,nullptr,env->owner};active=true;context.parked.push_back(this);
+        chain=env->park(h);active=true;context.parked.push_back(this);
     }
     auto await_resume() const noexcept -> void{}
 };
 Context::~Context() {
+    shutdown();
     while(!parked.empty()) {
         auto* p=parked.back();parked.pop_back();p->active=false;
-        auto c=p->continuation;capy::abandon(c);
+        p->chain.reset();
     }
-    while(!queued.empty()) {auto c=queued.front();queued.pop_front();capy::abandon(c);}
+    queued.clear();
+    destroy();
 }
 struct State {
     net::LazyReaders<32> owner;

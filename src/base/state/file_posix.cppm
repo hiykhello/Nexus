@@ -62,3 +62,7 @@ export namespace state {
     }
     auto sync_handle(NativeHandle fd, Stage stage, bool replaced = false) noexcept -> std::expected<void, StateError>;
 }
+
+namespace state::detail {
+    auto rename_dir_noreplace_raw(NativeHandle dir, char const* from, char const* to) noexcept -> int;
+}

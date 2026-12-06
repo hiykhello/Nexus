@@ -20,16 +20,6 @@ module;
 #include <boost/corosio/shutdown_type.hpp>
 #include <boost/corosio/timeout.hpp>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#endif
-
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -90,22 +80,7 @@ export namespace corosio {
         using ::boost::corosio::socket_option::reuse_port;
         using ::boost::corosio::socket_option::v6_only;
     }
-#if defined(_WIN32)
-    struct exclusive_address_use {
-        int value = 1;
-        static constexpr auto level(family) noexcept -> int { return SOL_SOCKET; }
-        static constexpr auto name(family) noexcept -> int { return SO_EXCLUSIVEADDRUSE; }
-        auto data(family) const noexcept -> void const* { return &value; }
-        static constexpr auto size(family) noexcept -> std::size_t { return sizeof(value); }
-    };
-#endif
-    [[nodiscard]] inline auto set_listener_address_reuse(tcp_acceptor& acc) noexcept -> std::error_code {
-#if defined(_WIN32)
-        return acc.set_option(exclusive_address_use{});
-#else
-        return acc.set_option(socket_option::reuse_address(true));
-#endif
-    }
+    [[nodiscard]] auto set_listener_address_reuse(tcp_acceptor& acc) noexcept -> std::error_code;
     [[nodiscard]] inline constexpr auto unsafe_io_options() noexcept -> io_context_options {
         io_context_options opts{};
         opts.locking = locking_mode::unsafe_io;

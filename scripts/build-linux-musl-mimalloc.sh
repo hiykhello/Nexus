@@ -197,8 +197,8 @@ if [ "$MODE" = "native" ]; then
     fi
     BUILD_ARGS+=(nexus)
 
-    if [ "$CLIENT_ONLY" -eq 1 ]; then
-        prepare_client_only_musl_pkg "$ROOT" "$WORK_TMP"
+    if [ "$CLIENT_ONLY" -eq 1 ] || [[ ",$FEATURES," != *",io-uring,"* ]]; then
+        prepare_client_only_musl_pkg "$ROOT" "$WORK_TMP" "$CLIENT_ONLY" "$FEATURES"
         PKG_DIR="$WORK_TMP/work/mcpp/linux-musl-mimalloc"
     else
         PKG_DIR="$ROOT/mcpp/linux-musl-mimalloc"
@@ -307,7 +307,7 @@ cleanup_cache_perms() {
 trap cleanup_cache_perms EXIT
 apk add --no-cache \
     bash musl-dev linux-headers compiler-rt libc++-dev libc++-static \
-    llvm-libunwind-dev llvm-libunwind-static liburing-dev zlib-dev zlib-static \
+    llvm-libunwind-dev llvm-libunwind-static \
     file binutils git patch
 
 mkdir -p /tmp/nexus-src

@@ -38,6 +38,7 @@ namespace packet {
             void* context;
             auto receive_packet() -> std::expected<std::optional<Packet>,Failure> { return link.receive_packet(Side::first); }
             auto send(std::span<std::uint8_t const> packet) -> std::expected<void,Failure> { return link.send(Side::first,packet); }
+            auto send_owned(Bytes&& packet) -> std::expected<void,Failure> { return link.send_owned(Side::first,std::move(packet)); }
             static auto packet_bytes(Packet const& packet) noexcept -> std::span<std::uint8_t const> { return packet.bytes; }
             static auto retryable(Failure failure) noexcept -> bool { return failure==DeviceError::queue_full; }
             auto valid_output(Packet const& packet) const noexcept -> bool {
@@ -95,7 +96,9 @@ namespace packet {
             return sum;
         }
 
-        auto segment_vnet_rx(std::span<std::uint8_t> raw, std::size_t mtu, std::vector<Bytes>& out) -> bool {
+        auto segment_vnet_rx(std::span<std::uint8_t> raw, std::size_t mtu, std::vector<Bytes>& out,
+            std::span<std::uint8_t const>& direct_pkt) -> bool {
+            direct_pkt = {};
             if (raw.size() <= sizeof(VirtioNetHdr)) return false;
             VirtioNetHdr hdr{};
             std::memcpy(&hdr, raw.data(), sizeof hdr);
@@ -124,7 +127,7 @@ namespace packet {
                 if (pkt.size() > mtu) return false;
                 if (hdr.flags & kVnetNeedsCsum)
                     complete_partial_csum(pkt, hdr.csum_start, hdr.csum_offset);
-                out.emplace_back(pkt.begin(), pkt.end());
+                direct_pkt = pkt;
                 return true;
             }
             std::size_t ip_hl = v4 ? static_cast<std::size_t>((pkt[0] & 0x0fu) * 4u) : std::size_t{40};
@@ -224,6 +227,16 @@ namespace packet {
         if (!vnet_hdr_) return fd_detail::step(fd_,device,mtu_,buffer_,input_size_,output_);
         FdStep result;
         step_vnet_output(fd_, device, mtu_, output_, result);
+        if (input_size_) {
+            try {
+                auto pkt = std::span<std::uint8_t const>(buffer_).subspan(sizeof(VirtioNetHdr), input_size_);
+                auto sent = device.send(pkt);
+                if (sent) { result.input_delivered = true; input_size_ = 0; }
+                else if (device.retryable(sent.error())) { result.input_backpressured = true; }
+                else { result.input_error = FdFailure{sent.error()}; input_size_ = 0; }
+            } catch (std::bad_alloc const&) { result.input_backpressured = true; }
+            return result;
+        }
         if (pending_rx_head_ >= pending_rx_.size()) {
             pending_rx_.clear();
             pending_rx_head_ = 0;
@@ -233,15 +246,35 @@ namespace packet {
                 if (!fd_detail::temporary(error)) result.input_error = FdFailure{error};
             } else if (!count) {
                 result.input_error = FdFailure{FdError::end_of_file};
-            } else if (!segment_vnet_rx(std::span(buffer_).first(static_cast<std::size_t>(count)), mtu_, pending_rx_)) {
-                result.input_error = FdFailure{FdError::packet_too_large};
             } else {
-                result.input = true;
+                std::span<std::uint8_t const> direct_pkt;
+                if (!segment_vnet_rx(std::span(buffer_).first(static_cast<std::size_t>(count)), mtu_, pending_rx_, direct_pkt)) {
+                    result.input_error = FdFailure{FdError::packet_too_large};
+                } else {
+                    result.input = true;
+                    if (!direct_pkt.empty()) {
+                        try {
+                            auto sent = device.send(direct_pkt);
+                            if (sent) { result.input_delivered = true; }
+                            else if (device.retryable(sent.error())) {
+                                try { pending_rx_.emplace_back(direct_pkt.begin(), direct_pkt.end()); }
+                                catch (std::bad_alloc const&) { input_size_ = direct_pkt.size(); }
+                                result.input_backpressured = true;
+                            } else {
+                                result.input_error = FdFailure{sent.error()};
+                            }
+                        } catch (std::bad_alloc const&) {
+                            input_size_ = direct_pkt.size();
+                            result.input_backpressured = true;
+                        }
+                        return result;
+                    }
+                }
             }
         }
         while (pending_rx_head_ < pending_rx_.size()) {
             try {
-                auto sent = device.send(pending_rx_[pending_rx_head_]);
+                auto sent = device.send_owned(std::move(pending_rx_[pending_rx_head_]));
                 if (sent) { result.input_delivered = true; ++pending_rx_head_; }
                 else if (device.retryable(sent.error())) { result.input_backpressured = true; break; }
                 else { result.input_error = FdFailure{sent.error()}; ++pending_rx_head_; break; }

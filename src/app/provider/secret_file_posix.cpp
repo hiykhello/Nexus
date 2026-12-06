@@ -6,7 +6,7 @@ module;
 #include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#if defined(__linux__)
+#if __has_include(<sys/syscall.h>)
 #include <sys/syscall.h>
 #endif
 #include <unistd.h>
@@ -90,7 +90,7 @@ namespace provider {
                 (void)::unlinkat(dfd, tmp_name.c_str(), 0);
                 return EEXIST;
             }
-#if defined(__linux__) && defined(SYS_renameat2)
+#if defined(SYS_renameat2)
             if (err == EPERM || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV) {
                 constexpr unsigned kRenameNoReplace = 1u;
                 if (::syscall(SYS_renameat2, dfd, tmp_name.c_str(), dfd, final_name.c_str(), kRenameNoReplace) == 0)

@@ -5,52 +5,53 @@
 # file must not change depending on which command ran last.
 version = 2
 
-[package."nexus.beman-inplace-vector"]
-namespace = "nexus"
+[package."beman-inplace-vector"]
+namespace = "mcpplibs"
 version = "0.1.0"
-source  = "index+nexus@0.1.0"
-hash    = "fnv1a:5f85af851aa80512"
+source  = "index+mcpplibs@0.1.0"
+hash    = "fnv1a:ce39322db3bc7ece"
 
-[package."nexus.blake3-source"]
-namespace = "nexus"
+[package."blake3"]
+namespace = "mcpplibs"
 version = "1.8.9"
-source  = "index+nexus@1.8.9"
-hash    = "fnv1a:5d71eb766bb08ea3"
+source  = "index+mcpplibs@1.8.9"
+hash    = "fnv1a:9cab81799cc16fe3"
 
-[package."nexus.boringssl-crypto-source+p19c6e21b63c8"]
-namespace = "nexus"
-version = "0.1.5"
-source  = "index+nexus@0.1.5"
-hash    = "fnv1a:1b878d71b8a1a786"
-variant = "19c6e21b63c8f548f66504cd649243b69117d123d1628ce5fe1bdf1a80501d04"
-patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch#sha256:083ede88febcabd4b1923b529a6af6abf2c56ad05512fe29b5ce544f7809729b"]
+[package."boringssl-crypto+p608742cb6006"]
+namespace = "mcpplibs"
+version = "0.1.6"
+source  = "index+mcpplibs@0.1.6"
+hash    = "fnv1a:aeda40c25bb7bc2a"
+variant = "608742cb6006398adad8707bd46f66b6fb978cf3947ab2b8c74c69d3cd5a9959"
+patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch#sha256:2f1cbcc529781de9be6cf4579b79d349577603df23ecd318d93a1fab859adc6d"]
 
-[package."nexus.capy-source+p1a6df44a3c5f"]
-namespace = "nexus"
-version = "0.2.10"
-source  = "index+nexus@0.2.10"
-hash    = "fnv1a:27d192be7cc8c582"
-variant = "1a6df44a3c5f76fc4e8ed97fa1663bf95e5b68aa7afb53e11dcdd6125ac55892"
-patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:c775c12c3383e80b51c29a66a79825ad94c60c3be4e0ef86c6acbae0b0750319"]
+[package."capy+p65be3d7540dd"]
+namespace = "mcpplibs"
+version = "0.2.11"
+source  = "index+mcpplibs@0.2.11"
+hash    = "fnv1a:a807956d11650ca6"
+variant = "65be3d7540ddfaee9bf703a5add13cea890f6b026d1a6e16dc1e31a72d0ea7af"
+patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:55e46d62b29be3ac606813ce0e82668a95a9376ad9beeea71e351538a8a96208"]
 
-[package."nexus.corosio-source+p7e9ec9cdcf99"]
-namespace = "nexus"
-version = "0.3.14"
-source  = "index+nexus@0.3.14"
-hash    = "fnv1a:ebb72e976266111a"
-variant = "7e9ec9cdcf99db554cfbd8e4f1b0a1a2247a504ce528b0c7c6debf3d2eb228e1"
-patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:3fe82e8c33b8d674011a9824dce0a3be8070a2b311b5aec46efa3206d2cdcb65"]
+[package."corosio+p50d755080867"]
+namespace = "mcpplibs"
+version = "0.3.15"
+source  = "index+mcpplibs@0.3.15"
+hash    = "fnv1a:959234c713b08c4c"
+variant = "50d755080867ca8f413404334e0015ef38cb9f80b501529416e1d3e37835b3a2"
+patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:35f4fb5c3b8942e3405c241d4e359ef57c2e613bf263a63eb9fbf4126dfa6cfe"]
 
-[package."nexus.glaze-kdl"]
-namespace = "nexus"
+[package."glaze-kdl"]
+namespace = "mcpplibs"
 version = "0.1.2"
-source  = "index+nexus@0.1.2"
-hash    = "fnv1a:805079be9632c7c9"
+source  = "index+mcpplibs@0.1.2"
+hash    = "fnv1a:4c83f51df266f0ad"
 
-[package."nexus.ngcpp-proxy+pc00b42873937"]
-namespace = "nexus"
-version = "0.1.0"
-source  = "index+nexus@0.1.0"
-hash    = "fnv1a:10860bc13506705e"
-variant = "c00b42873937fefcf526161555550041291b05f8b0ffbc4e7675959f099588ab"
-patches = ["../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch#sha256:5216faec2724ab4a1b7040b4ab77f204d87574ea8d544e4bf36152c3be1fa4b1"]
+[package."proxy+p3fafc5528f2a"]
+namespace = "mcpplibs"
+version = "4.1.0"
+source  = "index+mcpplibs@4.1.0"
+hash    = "fnv1a:c66294539f963411"
+variant = "3fafc5528f2aafc1a2ba39b00bbfc1d97d254ebbb80b51d22b7b80a69db9355f"
+patches = ["../../3rdparty/patches/proxy/mcpp-exact.patch#sha256:2a2596b7d319836ed12a5a27d125acb8fa423827d1c241935a88d891be690b34"]
+

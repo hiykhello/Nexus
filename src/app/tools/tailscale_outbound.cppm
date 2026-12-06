@@ -1,5 +1,6 @@
 export module cli.tailscale_outbound;
 import std;
+import cli.tailscale_registry;
 import config;
 import functional;
 import platform.ip_address;
@@ -120,24 +121,22 @@ export namespace cli::tailscale_outbound {
     [[nodiscard]] auto endpoint_generation(std::string_view endpoint_tag) noexcept -> std::uint64_t;
 
     class ScopedRegistryStaging {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        tailscale_endpoint::EndpointRegistry::ScopedStaging staging_;
     public:
-        ScopedRegistryStaging();
-        ~ScopedRegistryStaging();
+        ScopedRegistryStaging() = default;
+        ~ScopedRegistryStaging() = default;
         ScopedRegistryStaging(ScopedRegistryStaging const&) = delete;
         auto operator=(ScopedRegistryStaging const&) -> ScopedRegistryStaging& = delete;
-        [[nodiscard]] auto prepare_commit() -> std::expected<void, std::string>;
-        auto commit_prepared() noexcept -> void;
-        auto commit() -> void;
+        [[nodiscard]] auto prepare_commit() -> std::expected<void, std::string> { return staging_.prepare_commit(); }
+        auto commit_prepared() noexcept -> void { staging_.commit_prepared(); }
+        auto commit() -> void { staging_.commit(); }
     };
 
     class ScopedRegistryBypass {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        tailscale_endpoint::EndpointRegistry::ScopedBypass bypass_;
     public:
-        ScopedRegistryBypass() noexcept;
-        ~ScopedRegistryBypass();
+        ScopedRegistryBypass() noexcept = default;
+        ~ScopedRegistryBypass() = default;
         ScopedRegistryBypass(ScopedRegistryBypass const&) = delete;
         auto operator=(ScopedRegistryBypass const&) -> ScopedRegistryBypass& = delete;
     };

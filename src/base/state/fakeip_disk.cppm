@@ -1,7 +1,7 @@
 export module state.fakeip_disk;
 import std;
 export import state.file;
-import state.fakeip;
+export import state.fakeip_types;
 import state.snapshot;
 
 export namespace state {
@@ -20,15 +20,6 @@ export namespace state {
         auto scaled = pool_size >= cap_addrs ? fakeip_wal_limit_max : static_cast<std::size_t>(pool_size * fakeip_wal_bytes_per_addr);
         return std::clamp(scaled, fakeip_wal_limit_min, fakeip_wal_limit_max);
     }
-
-    struct FakeIpMeta {
-        std::array<std::byte,16> owner{};
-        std::uint64_t reserved=0, generation=1;
-    };
-    struct FakeIpReplay {
-        std::vector<FakeIpRow> rows;
-        std::size_t wal_bytes=0;
-    };
 
     auto fakeip_meta(InstanceLock const&, FakeIpScope const&) -> std::expected<FakeIpMeta,StateError>;
     auto save_fakeip_meta(InstanceLock const&, FakeIpScope const&, FakeIpMeta const&)

@@ -176,32 +176,48 @@ export namespace dns::detail {
                 if (canceled_) co_return std::unexpected(ResolveError::canceled);
                 co_return answer;
             }
-            CacheKey key{view,question.name,question.type};
-            auto cached=[&]{
-                if constexpr (!std::is_void_v<CacheReader<Cache>>)
-                    return reader_ ? cache_.lookup(key,now_ms(),*reader_) : cache_.lookup(key,now_ms());
-                else return cache_.lookup(key,now_ms());
-            }();
-            if (!cached && cached.error()==CacheError::reader_required) co_return std::unexpected(ResolveError::state);
-            if (cached && *cached) co_return std::move(**cached);
-            auto negative=[&]{
-                if constexpr (!std::is_void_v<CacheReader<Cache>>)
-                    return reader_ ? cache_.lookup_negative(key,now_ms(),*reader_) : cache_.lookup_negative(key,now_ms());
-                else return cache_.lookup_negative(key,now_ms());
-            }();
-            if (negative && *negative) co_return std::unexpected(**negative==NegativeKind::name_not_found ?
-                ResolveError::name_not_found : ResolveError::no_data);
-            if (refresh_) {
-                auto stale=[&]{
+            if constexpr (std::is_void_v<CacheReader<Cache>> &&
+                          requires(Cache& c, CacheKeyView v, std::uint64_t t, bool ws) { c.lookup_state(v, t, ws); }) {
+                auto state = cache_.lookup_state(CacheKeyView{view, question.name, question.type}, now_ms(), refresh_ != nullptr);
+                if (state) {
+                    if (auto* hit = std::get_if<AddressAnswer>(&*state)) co_return std::move(*hit);
+                    if (auto* neg = std::get_if<NegativeKind>(&*state))
+                        co_return std::unexpected(*neg == NegativeKind::name_not_found ?
+                            ResolveError::name_not_found : ResolveError::no_data);
+                    if (auto* stale = std::get_if<StaleAddressAnswer>(&*state)) {
+                        try { (void)refresh_->start(CacheKey{view, question.name, question.type}, upstream, tcp_only_, edns_); } catch (...) {}
+                        co_return std::move(stale->answer);
+                    }
+                }
+            } else {
+                CacheKey lookup_key{view,question.name,question.type};
+                auto cached=[&]{
                     if constexpr (!std::is_void_v<CacheReader<Cache>>)
-                        return reader_ ? cache_.lookup_stale(key,now_ms(),*reader_) : cache_.lookup_stale(key,now_ms());
-                    else return cache_.lookup_stale(key,now_ms());
+                        return reader_ ? cache_.lookup(lookup_key,now_ms(),*reader_) : cache_.lookup(lookup_key,now_ms());
+                    else return cache_.lookup(lookup_key,now_ms());
                 }();
-                if (stale && *stale) {
-                    try { (void)refresh_->start(key,upstream,tcp_only_,edns_); } catch (...) {}
-                    co_return std::move((**stale).answer);
+                if (!cached && cached.error()==CacheError::reader_required) co_return std::unexpected(ResolveError::state);
+                if (cached && *cached) co_return std::move(**cached);
+                auto negative=[&]{
+                    if constexpr (!std::is_void_v<CacheReader<Cache>>)
+                        return reader_ ? cache_.lookup_negative(lookup_key,now_ms(),*reader_) : cache_.lookup_negative(lookup_key,now_ms());
+                    else return cache_.lookup_negative(lookup_key,now_ms());
+                }();
+                if (negative && *negative) co_return std::unexpected(**negative==NegativeKind::name_not_found ?
+                    ResolveError::name_not_found : ResolveError::no_data);
+                if (refresh_) {
+                    auto stale=[&]{
+                        if constexpr (!std::is_void_v<CacheReader<Cache>>)
+                            return reader_ ? cache_.lookup_stale(lookup_key,now_ms(),*reader_) : cache_.lookup_stale(lookup_key,now_ms());
+                        else return cache_.lookup_stale(lookup_key,now_ms());
+                    }();
+                    if (stale && *stale) {
+                        try { (void)refresh_->start(std::move(lookup_key),upstream,tcp_only_,edns_); } catch (...) {}
+                        co_return std::move((**stale).answer);
+                    }
                 }
             }
+            CacheKey key{view,question.name,question.type};
             auto token=cache_.begin_query(key);
             struct Registration {
                 Cache& cache;
@@ -237,7 +253,7 @@ export namespace dns::detail {
         Cache& cache_;
         CacheReader<Cache>* reader_;
         BasicRefreshOwner<Cache>* refresh_;
-        std::unique_ptr<BasicCachedAddressResolver<Cache>> active_;
+        std::optional<BasicCachedAddressResolver<Cache>> active_;
         bool started_=false, canceled_=false, tcp_only_=false, edns_=false;
         FamilyCachePolicy disable_cache_;
         AddressStrategy strategy_;
@@ -264,7 +280,7 @@ export namespace dns::detail {
             auto count=address_type_count(strategy_);
             for (unsigned i=0;i<count;++i) {
                 auto type=types[i];
-                active_=std::make_unique<BasicCachedAddressResolver<Cache>>(context_,cache_,tcp_only_,disable_cache_[type==1 ? 0 : 1],edns_,refresh_,reader_,subnet_,protection_);
+                active_.emplace(context_,cache_,tcp_only_,disable_cache_[type==1 ? 0 : 1],edns_,refresh_,reader_,subnet_,protection_);
                 auto result=co_await active_->resolve(upstream,view,{name,type},deadline);
                 active_.reset();
                 if (canceled_) co_return std::unexpected(ResolveError::canceled);

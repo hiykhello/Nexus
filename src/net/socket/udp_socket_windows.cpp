@@ -82,6 +82,7 @@ namespace net {
             handle_ = platform::kInvalidSocketHandle;
         }
         bound_ = false;
+        cached_local_.reset();
     }
 
     auto UdpSocket::open(bool ipv6_only, std::string const& network_namespace) -> std::expected<void, std::error_code> {
@@ -103,6 +104,7 @@ namespace net {
     auto UdpSocket::local_endpoint() const -> std::expected<UdpEndpoint, std::error_code> {
         if (closed_ || handle_ == platform::kInvalidSocketHandle)
             return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+        if (cached_local_) return *cached_local_;
         sockaddr_in6 local{};
         int length = static_cast<int>(sizeof(local));
         if (::getsockname(static_cast<SOCKET>(handle_), reinterpret_cast<sockaddr*>(&local), &length) != 0) {
@@ -113,7 +115,9 @@ namespace net {
         if (length != static_cast<int>(sizeof(local)) || local.sin6_family != AF_INET6 || local.sin6_scope_id)
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));
         if (!local.sin6_port) return std::unexpected(std::make_error_code(std::errc::not_connected));
-        return peer(local);
+        auto ep = peer(local);
+        cached_local_ = ep;
+        return ep;
     }
 
     auto UdpSocket::bind(UdpEndpoint local) -> std::expected<void, std::error_code> {
@@ -130,6 +134,8 @@ namespace net {
         if (::bind(static_cast<SOCKET>(handle_), reinterpret_cast<sockaddr*>(&selected), static_cast<int>(sizeof(selected))) != 0)
             return std::unexpected(error());
         bound_ = true;
+        if (local.port) cached_local_ = peer(selected);
+        else cached_local_.reset();
         return {};
     }
 

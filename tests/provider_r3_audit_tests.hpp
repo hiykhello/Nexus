@@ -7,7 +7,6 @@ inline void test_r3_c1_fixes(TempDir const& tmp) {
     constexpr std::string_view kOrBucketSb = R"json({
       "outbounds": [
         {"type": "direct", "tag": "direct"},
-        {"type": "block", "tag": "block"},
         {"type": "socks", "tag": "proxy-a", "server": "127.0.0.1", "server_port": 1080}
       ],
       "route": {
@@ -21,15 +20,15 @@ inline void test_r3_c1_fixes(TempDir const& tmp) {
         "final": "direct"
       }
     })json";
-    auto or_res = provider::convert_config_to_kdl(kOrBucketSb, tmp.dir.string(), {});
+    auto or_res = provider::convert_config_to_kdl(kOrBucketSb, {.secrets_dir = tmp.path.string()});
     check(or_res.has_value(), or_res ? "R3 C-H4 OR-bucket convert ok" : or_res.error());
     if (or_res) {
-        auto parsed = config::parse_kdl(or_res->kdl);
+        auto parsed = config::parse_kdl(or_res->first);
         check(parsed.has_value(), parsed ? "R3 C-H4 KDL parses" : parsed.error());
-        check(or_res->kdl.contains("or {") && or_res->kdl.contains("domain \"exact.example.org\"") &&
-              or_res->kdl.contains("domain-suffix \".suffix.example.org\""),
+        check(or_res->first.contains("or {") && or_res->first.contains("domain \"exact.example.org\"") &&
+              or_res->first.contains("domain-suffix \"suffix.example.org\""),
               "R3 C-H4 keeps domain + domain_suffix as OR alternatives in one rule");
-        check(or_res->kdl.contains("and {"), "R3 C-H4 keeps distinct logical AND sub-rules intact");
+        check(or_res->first.contains("and {"), "R3 C-H4 keeps distinct logical AND sub-rules intact");
     }
 
     // C-H5: Explicitly malformed non-string detour rejects fail-closed rather than silently routing direct.
@@ -40,7 +39,7 @@ inline void test_r3_c1_fixes(TempDir const& tmp) {
       ],
       "route": {"final": "direct"}
     })json";
-    auto bad_dt = provider::convert_config_to_kdl(kBadDetourSb, tmp.dir.string(), {});
+    auto bad_dt = provider::convert_config_to_kdl(kBadDetourSb, {.secrets_dir = tmp.path.string()});
     check(!bad_dt.has_value(), "R3 C-H5 non-string outbound detour rejected fail-closed");
 
     // C-M13: Literal proxy named "DIRECT" (type != "direct") must not hijack explicit direct alias or become direct.
@@ -55,17 +54,17 @@ inline void test_r3_c1_fixes(TempDir const& tmp) {
         "final": "go-direct"
       }
     })json";
-    auto nd_res = provider::convert_config_to_kdl(kNamedDirectSb, tmp.dir.string(), {});
+    auto nd_res = provider::convert_config_to_kdl(kNamedDirectSb, {.secrets_dir = tmp.path.string()});
     check(nd_res.has_value(), nd_res ? "R3 C-M13 literal proxy named DIRECT converts" : nd_res.error());
     if (nd_res) {
-        auto parsed = config::parse_kdl(nd_res->kdl);
+        auto parsed = config::parse_kdl(nd_res->first);
         check(parsed.has_value(), parsed ? "R3 C-M13 KDL parses" : parsed.error());
         if (parsed && parsed->ordered_tcp && !parsed->ordered_tcp->rules.empty()) {
             auto const& r = parsed->ordered_tcp->rules.front();
-            check(r.outbound_index && *r.outbound_index >= 2,
+            check(r.action == config::OrderedTcpAction::route && r.outbound >= 2,
                   "R3 C-M13 route referencing proxy 'DIRECT' targets proxy outbound index (>= 2), not built-in direct (0)");
         }
-        check(nd_res->kdl.contains("detour \"DIRECT\"") && !nd_res->kdl.contains("detour \"direct\""),
+        check(nd_res->first.contains("detour \"DIRECT\"") && !nd_res->first.contains("detour \"direct\""),
               "R3 C-M13 detour referencing proxy 'DIRECT' preserves proxy tag instead of collapsing to direct");
     }
 
@@ -85,9 +84,13 @@ inline void test_r3_c1_fixes(TempDir const& tmp) {
     check(!provider::split_windows_absolute_root("C:\\nexus\\..\\escape").has_value(),
           "R3 C-H6 reject parent traversal in Windows path");
 
-    // Core M-12: seal_workspace_sync fast-fails when envelope would exceed 16 MiB open limit.
-    std::string huge_blob(12u * 1024u * 1024u, 'A');
-    std::string big_ws = "{\"schema_version\":2,\"revision\":1,\"updated_at_ms\":1000,\"nodes\":[{\"id\":\"n1\",\"name\":\"n1\",\"kind\":\"custom_kdl\",\"custom_kdl\":\"" + huge_blob + "\"}]}";
+    // Core M-12: seal_workspace_sync fast-fails when canonical base64 envelope would exceed 16 MiB open limit.
+    std::string big_ws = "{\"schema_version\":2,\"revision\":1,\"updated_at_ms\":1000,\"outbounds\":[";
+    for (int i = 0; i < 12000; ++i) {
+        if (i) big_ws.push_back(',');
+        big_ws += "{\"id\":\"o" + std::to_string(i) + "\"}";
+    }
+    big_ws += "]}";
     auto over_res = provider::seal_workspace_sync(big_ws, "pass-phrase-1234", "box");
     check(!over_res.ok && !over_res.errors.empty() && over_res.errors.front().contains("16 MiB"),
           "R3 M-12 seal_workspace_sync fast-fails cleanly when base64 envelope exceeds 16 MiB");

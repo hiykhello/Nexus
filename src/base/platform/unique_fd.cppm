@@ -1,10 +1,3 @@
-module;
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-
 export module platform.unique_fd;
 import std;
 
@@ -12,13 +5,7 @@ export namespace platform {
     class UniqueFd {
         int fd_ = -1;
 
-        static auto close_raw(int fd) noexcept -> int {
-#ifdef _WIN32
-            return ::_close(fd);
-#else
-            return ::close(fd);
-#endif
-        }
+        static auto close_raw(int fd) noexcept -> int;
 
     public:
         constexpr UniqueFd() noexcept = default;

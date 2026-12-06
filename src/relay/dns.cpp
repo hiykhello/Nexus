@@ -10,6 +10,7 @@ import dns.response_query;
 import dns.local_response;
 import dns.predefined;
 import dns.shared_coordinator;
+import platform.socket_options;
 import relay.dns_backend;
 import capy;
 import corosio;
@@ -55,7 +56,9 @@ namespace relay {
             using LocalResolver=dns_shared::LocalCoordinatedResolver;
             auto const* active_r = dns_detail::active_dns_routing(session);
             LocalResolver operation(*session.dns->coordinator,*session.dns->reader,*session.dns->local_views,
-                snapshot,family,rotation,active_r ? active_r->disable_cache : session.dns->routing.disable_cache,cache_policy,subnet,rule_scope);
+                snapshot,family,rotation,active_r ? active_r->disable_cache : session.dns->routing.disable_cache,
+                cache_policy,subnet,rule_scope,
+                session.direct_tcp_options ? session.direct_tcp_options->binding : platform::SocketBinding{});
             struct Registration {
                 void*& operation; void (*&cancel)(void*) noexcept;
                 ~Registration() {

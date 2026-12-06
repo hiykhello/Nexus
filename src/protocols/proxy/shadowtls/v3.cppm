@@ -45,14 +45,122 @@ export namespace shadowtls {
         std::span<std::uint8_t> handshake_body,
         std::span<std::uint8_t const, tls_session_id_size - hmac_tag_size> random28) -> bool;
 
+    // Verify an assembled ClientHello handshake body (starting at handshake byte 0) against candidate passwords.
+    [[nodiscard]] auto verify_client_hello_handshake(
+        std::span<std::uint8_t const> handshake,
+        std::span<std::string_view const> passwords) -> std::optional<std::size_t>;
+
     // Verify a complete TLS ClientHello record against candidate user passwords.
     [[nodiscard]] auto verify_client_hello(
         std::span<std::uint8_t const> record,
         std::span<std::string_view const> passwords) -> std::optional<std::size_t>;
 
+    // Extract lowercased TLS SNI hostname from an assembled ClientHello handshake body.
+    [[nodiscard]] auto extract_client_hello_sni_handshake(
+        std::span<std::uint8_t const> handshake) -> std::optional<std::string>;
+
     // Extract lowercased TLS SNI hostname from a complete ClientHello record.
     [[nodiscard]] auto extract_client_hello_sni(
         std::span<std::uint8_t const> record) -> std::optional<std::string>;
+
+    enum class ClientHelloStatus : std::uint8_t { incomplete, complete, malformed };
+
+    // Reassembles a ClientHello handshake message across one or more TLS Handshake records
+    // (e.g. post-quantum X25519MLKEM768 or fragmented ClientHello) while preserving raw wire records.
+    class ClientHelloAssembler {
+        static constexpr std::size_t max_bytes = 32768;
+        static constexpr std::size_t max_wire_bytes = max_bytes + 4096;
+        std::vector<std::uint8_t> hs_buf_;
+        std::vector<std::uint8_t> wire_;
+        std::size_t msg_len_ = 0;
+        std::size_t records_ = 0;
+        bool failed_ = false;
+        bool too_large_ = false;
+    public:
+        [[nodiscard]] auto feed_record(std::span<std::uint8_t const> record) -> ClientHelloStatus {
+            if (failed_ || record.size() < tls_header_size) { failed_ = true; return ClientHelloStatus::malformed; }
+            std::size_t const rec_len = (static_cast<std::size_t>(record[3]) << 8) | record[4];
+            if (rec_len == 0 || rec_len > record.size() - tls_header_size) { failed_ = true; return ClientHelloStatus::malformed; }
+            if (record[0] != tls_record_handshake || record[1] != 3) { failed_ = true; return ClientHelloStatus::malformed; }
+            std::size_t const rec_total = tls_header_size + rec_len;
+            if (hs_buf_.size() + rec_len > max_bytes || wire_.size() + rec_total > max_wire_bytes) {
+                failed_ = true; too_large_ = true; return ClientHelloStatus::malformed;
+            }
+            if (hs_buf_.empty() && record[tls_header_size] != tls_handshake_client_hello) {
+                failed_ = true; return ClientHelloStatus::malformed;
+            }
+            wire_.insert(wire_.end(), record.begin(), record.begin() + static_cast<std::ptrdiff_t>(rec_total));
+            auto payload = record.subspan(tls_header_size, rec_len);
+            hs_buf_.insert(hs_buf_.end(), payload.begin(), payload.end());
+            ++records_;
+            if (hs_buf_.size() < 4) return ClientHelloStatus::incomplete;
+            if (hs_buf_[0] != tls_handshake_client_hello) { failed_ = true; return ClientHelloStatus::malformed; }
+            std::size_t const hs_len = (static_cast<std::size_t>(hs_buf_[1]) << 16) |
+                                       (static_cast<std::size_t>(hs_buf_[2]) << 8) | hs_buf_[3];
+            std::size_t const total = 4 + hs_len;
+            if (total > max_bytes) { failed_ = true; too_large_ = true; return ClientHelloStatus::malformed; }
+            if (hs_buf_.size() < total) return ClientHelloStatus::incomplete;
+            msg_len_ = total;
+            return ClientHelloStatus::complete;
+        }
+        [[nodiscard]] auto handshake() const noexcept -> std::span<std::uint8_t const> {
+            return std::span(hs_buf_).first(msg_len_);
+        }
+        [[nodiscard]] auto wire_records() const noexcept -> std::span<std::uint8_t const> { return wire_; }
+        [[nodiscard]] auto take_wire_records() noexcept -> std::vector<std::uint8_t> { return std::move(wire_); }
+        [[nodiscard]] auto record_count() const noexcept -> std::size_t { return records_; }
+        [[nodiscard]] auto too_large() const noexcept -> bool { return too_large_; }
+    };
+
+    // Reassemble ClientHello handshake bytes across one or more consecutive 5-byte TLS records.
+    [[nodiscard]] inline auto extract_handshake_body(std::span<std::uint8_t const> records)
+        -> std::optional<std::vector<std::uint8_t>> {
+        if (records.size() < tls_header_size) return {};
+        std::vector<std::uint8_t> body;
+        body.reserve(records.size());
+        std::size_t off = 0;
+        while (off < records.size()) {
+            if (records.size() - off < tls_header_size || records[off] != tls_record_handshake) return {};
+            std::size_t const len = (static_cast<std::size_t>(records[off + 3]) << 8) | records[off + 4];
+            if (len == 0 || len > max_record_payload || len > records.size() - off - tls_header_size) return {};
+            body.insert(body.end(),
+                records.begin() + static_cast<std::ptrdiff_t>(off + tls_header_size),
+                records.begin() + static_cast<std::ptrdiff_t>(off + tls_header_size + len));
+            off += tls_header_size + len;
+        }
+        if (body.size() < 4 || body[0] != tls_handshake_client_hello) return {};
+        return body;
+    }
+
+    // Frame a handshake message into one or more <= 16384-byte TLS Handshake records.
+    [[nodiscard]] inline auto frame_handshake_records(
+        std::span<std::uint8_t const> handshake, std::uint8_t major = 3, std::uint8_t minor = 1)
+        -> std::vector<std::uint8_t> {
+        std::vector<std::uint8_t> out;
+        out.reserve(handshake.size() + ((handshake.size() + max_plaintext_chunk - 1) / max_plaintext_chunk) * tls_header_size);
+        for (std::size_t off = 0; off < handshake.size(); ) {
+            std::size_t const chunk = std::min(max_plaintext_chunk, handshake.size() - off);
+            out.insert(out.end(), {tls_record_handshake, major, minor,
+                static_cast<std::uint8_t>(chunk >> 8), static_cast<std::uint8_t>(chunk)});
+            out.insert(out.end(),
+                handshake.begin() + static_cast<std::ptrdiff_t>(off),
+                handshake.begin() + static_cast<std::ptrdiff_t>(off + chunk));
+            off += chunk;
+        }
+        return out;
+    }
+
+    [[nodiscard]] inline auto valid_framed_handshake_records(std::span<std::uint8_t const> wire) noexcept -> bool {
+        if (wire.empty()) return false;
+        std::size_t off = 0;
+        while (off < wire.size()) {
+            if (wire.size() - off < tls_header_size || wire[off] != tls_record_handshake) return false;
+            std::size_t const len = (static_cast<std::size_t>(wire[off + 3]) << 8) | wire[off + 4];
+            if (len == 0 || len > max_plaintext_chunk || len > wire.size() - off - tls_header_size) return false;
+            off += tls_header_size + len;
+        }
+        return true;
+    }
 
     // Strict SSRF-hardened DNS hostname validator for wildcard-sni dynamic dialing.
     [[nodiscard]] auto valid_wildcard_sni_host(std::string_view sni) noexcept -> bool;

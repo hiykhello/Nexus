@@ -26,15 +26,6 @@ namespace cli {
             std::vector<std::pair<std::string, HostRecordList>> patterns;
         };
 
-        auto normalize_host_key(std::string_view raw) -> std::string {
-            while (raw.ends_with('.')) raw.remove_suffix(1);
-            std::string out(raw);
-            for (char& ch : out) {
-                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-            }
-            return out;
-        }
-
         auto append_host_ip(HostRecordList& target, platform::IpAddress const& ip) -> void {
             if (ip.size == 4) {
                 std::array<std::uint8_t, 4> addr{};
@@ -99,7 +90,7 @@ namespace cli {
                 auto ip = platform::parse_ip_address(ip_token);
                 if (!ip) continue;
                 for (std::size_t i = 1; i < tokens.size(); ++i) {
-                    auto host = normalize_host_key(tokens[i]);
+                    auto host = endpoint_dns_wire::normalize_label(tokens[i]);
                     if (!host.empty()) append_host_ip(out.exact[host], *ip);
                 }
             }
@@ -109,7 +100,7 @@ namespace cli {
             -> std::expected<dns::Response, dns::detail::UdpError> {
             auto wire = dns::make_query(id, query.question);
             if (!wire) return std::unexpected(dns::detail::UdpError::invalid_query);
-            auto key = normalize_host_key(query.question.name);
+            auto key = endpoint_dns_wire::normalize_label(query.question.name);
             auto const* first = lookup_host_record(hosts, key);
             if (!first) {
                 (*wire)[2] = 0x81;
@@ -133,7 +124,7 @@ namespace cli {
                     wire->insert(wire->end(), target_wire.begin(), target_wire.end());
                     ++answer_count;
                     if (query.question.type == 5) { current = nullptr; break; }
-                    cur_name = normalize_host_key(*current->cname);
+                    cur_name = endpoint_dns_wire::normalize_label(*current->cname);
                     if (next_off >= 16384) { current = nullptr; break; }
                     owner_off = next_off;
                     current = lookup_host_record(hosts, cur_name);
@@ -167,23 +158,6 @@ namespace cli {
             return std::move(*parsed);
         }
 
-        auto endpoint_to_proxy_address(corosio::endpoint const& ep) noexcept -> net::ProxyAddress {
-            net::ProxyAddress target{};
-            target.port = ep.port();
-            if (ep.address().is_v4()) {
-                target.family = net::ProxyAddressFamily::ipv4;
-                target.length = 4;
-                auto bytes = ep.address().to_v4().to_bytes();
-                std::ranges::copy(bytes, target.bytes.begin());
-            } else {
-                target.family = net::ProxyAddressFamily::ipv6;
-                target.length = 16;
-                auto bytes = ep.address().to_v6().to_bytes();
-                std::ranges::copy(bytes, target.bytes.begin());
-            }
-            return target;
-        }
-
         auto prepare_hosts_transport(config::DnsServer const& server, std::optional<std::string>* hosts_hash_out = nullptr)
             -> std::expected<dns::detail::ProtectedQuery, std::string> {
             if (hosts_hash_out) hosts_hash_out->reset();
@@ -198,7 +172,7 @@ namespace cli {
                 parse_hosts_text(*content, *map);
             }
             for (auto const& entry : server.hosts_entries) {
-                auto key = normalize_host_key(entry.domain);
+                auto key = endpoint_dns_wire::normalize_label(entry.domain);
                 HostRecordList* dst = nullptr;
                 if (key.starts_with("*.") || key.starts_with('.')) {
                     auto it = std::ranges::find(map->patterns, key, &std::pair<std::string, HostRecordList>::first);
@@ -208,7 +182,7 @@ namespace cli {
                     } else dst = &it->second;
                 } else dst = &map->exact[key];
                 for (auto const& addr : entry.addresses) append_host_ip(*dst, addr);
-                if (entry.cname) dst->cname = normalize_host_key(*entry.cname);
+                if (entry.cname) dst->cname = endpoint_dns_wire::normalize_label(*entry.cname);
             }
             std::ranges::sort(map->patterns, [](auto const& a, auto const& b) {
                 return a.first.size() > b.first.size();
@@ -222,29 +196,6 @@ namespace cli {
                     co_return build_hosts_response(*shared, query, id);
                 }
             };
-        }
-        template<class T>
-        auto run_timed_op(capy::task<T> task, std::optional<T>& out) -> capy::task<capy::results<>> {
-            out.emplace(co_await std::move(task));
-            co_return capy::results<>{std::error_code{}};
-        }
-
-        template<class Cancel>
-        auto run_deadline_watch(std::chrono::steady_clock::time_point deadline, bool& timed_out, Cancel& cancel)
-            -> capy::task<capy::results<>> {
-            auto [ec] = co_await corosio::delay(deadline);
-            if (!ec) { timed_out = true; cancel(); }
-            co_return capy::results<>{ec};
-        }
-
-        template<class T, class Cancel>
-        auto await_with_deadline(capy::task<T> task, std::chrono::steady_clock::time_point deadline, Cancel& cancel)
-            -> capy::task<std::pair<bool, std::optional<T>>> {
-            std::optional<T> value;
-            bool timed_out = false;
-            (void)co_await capy::when_any(run_timed_op(std::move(task), value),
-                                          run_deadline_watch(deadline, timed_out, cancel));
-            co_return std::pair{timed_out, std::move(value)};
         }
     }
 
@@ -334,14 +285,14 @@ namespace cli {
                     frame.push_back(static_cast<std::uint8_t>(encoded->size() >> 8));
                     frame.push_back(static_cast<std::uint8_t>(encoded->size() & 0xff));
                     frame.insert(frame.end(), encoded->begin(), encoded->end());
-                    auto [send_to, sent] = co_await await_with_deadline(session.tunnel->send(frame), deadline, cancel_all);
+                    auto [send_to, sent] = co_await endpoint_dns_wire::await_with_deadline(session.tunnel->send(frame), deadline, cancel_all);
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (send_to || !sent || !*sent) co_return std::unexpected(send_to ? Error::timeout : Error::transport);
 
                     std::vector<std::uint8_t> rx;
                     std::array<std::uint8_t, 4096> chunk{};
                     while (rx.size() < 2) {
-                        auto [rd_to, rd_res] = co_await await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
+                        auto [rd_to, rd_res] = co_await endpoint_dns_wire::await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
                         if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                         if (rd_to) co_return std::unexpected(Error::timeout);
                         if (!rd_res || !*rd_res) co_return std::unexpected(Error::transport);
@@ -351,7 +302,7 @@ namespace cli {
                     std::size_t expected_len = (std::size_t(rx[0]) << 8) | rx[1];
                     if (expected_len < 12) co_return std::unexpected(Error::protocol);
                     while (rx.size() - 2 < expected_len) {
-                        auto [rd_to, rd_res] = co_await await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
+                        auto [rd_to, rd_res] = co_await endpoint_dns_wire::await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
                         if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                         if (rd_to) co_return std::unexpected(Error::timeout);
                         if (!rd_res || !*rd_res) co_return std::unexpected(Error::transport);
@@ -371,7 +322,7 @@ namespace cli {
 
                 tunnel = server->open_packet_tunnel(session, outbound);
                 if (!tunnel) co_return std::unexpected(Error::transport);
-                auto target = endpoint_to_proxy_address(endpoint);
+                auto target = endpoint_dns_wire::endpoint_to_proxy_address(endpoint);
                 auto conn = co_await tunnel->connect_until(target, deadline);
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 if (conn != relay::PacketConnectResult::connected)
@@ -380,12 +331,12 @@ namespace cli {
                 if (pt.needs_uot_request) {
                     auto uot_req = uot::encode_request({false, target});
                     if (!uot_req) co_return std::unexpected(Error::transport);
-                    auto [uot_to, ok] = co_await await_with_deadline(tunnel->send(*uot_req), deadline, cancel_all);
+                    auto [uot_to, ok] = co_await endpoint_dns_wire::await_with_deadline(tunnel->send(*uot_req), deadline, cancel_all);
                     if (uot_to || !ok || !*ok) co_return std::unexpected(uot_to ? Error::timeout : Error::transport);
                 }
                 auto pkt = net::encode_datagram(pt.framing, target, *encoded);
                 if (!pkt) co_return std::unexpected(Error::invalid_query);
-                auto [tx_to, tx_ok] = co_await await_with_deadline(tunnel->send(*pkt), deadline, cancel_all);
+                auto [tx_to, tx_ok] = co_await endpoint_dns_wire::await_with_deadline(tunnel->send(*pkt), deadline, cancel_all);
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 if (tx_to || !tx_ok || !*tx_ok) co_return std::unexpected(tx_to ? Error::timeout : Error::transport);
 
@@ -393,7 +344,7 @@ namespace cli {
                 std::array<std::uint8_t, 8192> buf{};
                 std::size_t attempts = 0;
                 for (;;) {
-                    auto [rd_to, rd_res] = co_await await_with_deadline(tunnel->read(buf), deadline, cancel_all);
+                    auto [rd_to, rd_res] = co_await endpoint_dns_wire::await_with_deadline(tunnel->read(buf), deadline, cancel_all);
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (rd_to) co_return std::unexpected(Error::timeout);
                     if (!rd_res || !*rd_res || **rd_res == 0) co_return std::unexpected(Error::transport);

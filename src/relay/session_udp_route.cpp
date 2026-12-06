@@ -9,6 +9,7 @@ import dns.message;
 import dns.reverse;
 import net.datagram_frame;
 import net.lazy_readers;
+import net.udp_domain_cache;
 import platform.ip_address;
 import relay.request_backend;
 import rules;
@@ -154,6 +155,7 @@ namespace relay {
                 try {
                     std::string address, sniffed, sniffed_client;
                     std::vector<io::endpoint> endpoints;
+                    net::UdpDomainCache domain_cache;
                     while (!session.closed) {
                         ingress.changed().clear();
                         if (!ingress.pending_route()) (void)ingress.replay_deferred();
@@ -162,6 +164,7 @@ namespace relay {
                         auto metadata = ingress.route_metadata();
                         if (!metadata || Clock::now() >= metadata->deadline) { ingress.discard_route(); continue; }
                         resolution = {true, false, metadata->deadline};
+                        net::sync_udp_domain_cache(domain_cache, session);
                         auto source = socks5::udp_endpoint(*peer);
                         auto const* ordered = session.ordered_tcp;
                         rules::RouteProgram const& program = ordered ? ordered->program : fallback_policy;
@@ -219,12 +222,29 @@ namespace relay {
                         }
                         auto domain = input.fakeip_domain ? input.fakeip_domain : input.explicit_domain;
                         auto resolve = [&](ResolveOverride ov = {}) -> capy::task<bool> {
-                            auto target_domain = (override_with_sniff && input.sniffed_domain) ? input.sniffed_domain : domain;
+                            bool sniff_rewrote = override_with_sniff && input.sniffed_domain.has_value();
+                            auto target_domain = sniff_rewrote ? input.sniffed_domain : domain;
                             if (!target_domain) co_return true;
+                            bool bypass = sniff_rewrote || ov.disable_cache.value_or(false) ||
+                                ov.strategy.has_value() || ov.server.has_value() ||
+                                ov.client_subnet.has_value() || ov.rewrite_ttl.has_value();
+                            if (!bypass) {
+                                if (auto cached = domain_cache.lookup(*target_domain, packet->port)) {
+                                    auto eps = net::to_corosio_endpoints(*cached);
+                                    if (!eps.empty() && (input.ip || candidates.assign(eps, input))) {
+                                        endpoints = std::move(eps);
+                                        co_return true;
+                                    }
+                                }
+                            }
                             auto result = co_await resolve_destination(session, context, std::string(*target_domain), packet->port, resolution.deadline,
                                 {.network = rules::Network::udp, .source_port = source.port, .source_ip_bytes = std::span(source.address).first(source.family == 4 ? 4 : 16)}, ov);
                             if (!result || resolution.canceled || session.closed || Clock::now() >= resolution.deadline) co_return false;
                             if (!input.ip && !candidates.assign(*result, input)) co_return false;
+                            if (!bypass) {
+                                if (auto eps = net::to_udp_endpoints(*result); !eps.empty())
+                                    domain_cache.store(*target_domain, packet->port, std::move(eps));
+                            }
                             endpoints = std::move(*result); co_return true;
                         };
                         rules::ProgramCursor cursor;
@@ -342,6 +362,7 @@ namespace relay {
                         }
 #endif
                         if (valid && selected != 1 && !resolution.canceled && !session.closed) {
+                            bool delivered = false, send_failed = false;
                             for (auto const& endpoint : endpoints) {
                                 if (endpoint.address().is_v6() && endpoint.address().to_v6().scope_id()) continue;
                                 socks5::UdpPeer candidate{endpoint.address().is_v4() ? std::uint8_t{1} : std::uint8_t{4}, {}, endpoint.port()};
@@ -349,13 +370,16 @@ namespace relay {
                                 else { auto bytes = endpoint.address().to_v6().to_bytes(); std::ranges::copy(bytes, candidate.address.begin()); }
                                 while (!session.closed && !resolution.canceled && Clock::now() < resolution.deadline) {
                                     auto sent = ingress.send_selected(candidate, selected, route_rule);
-                                    if (sent) { session.touched = Clock::now(); break; }
+                                    if (sent) { delivered = true; session.touched = Clock::now(); break; }
                                     auto error = std::get_if<std::error_code>(&sent.error());
-                                    if (!error || (*error != std::errc::resource_unavailable_try_again && *error != std::errc::interrupted)) break;
+                                    if (!error || (*error != std::errc::resource_unavailable_try_again && *error != std::errc::interrupted)) {
+                                        send_failed = true; break;
+                                    }
                                     auto [delay_error] = co_await io::delay(5ms); if (delay_error) session.close();
                                 }
                                 if (!ingress.pending_route() || session.closed || resolution.canceled) break;
                             }
+                            if (!delivered && send_failed && domain) domain_cache.invalidate(*domain, packet->port);
                         }
                         ingress.discard_route(); resolution.active = false;
                     }

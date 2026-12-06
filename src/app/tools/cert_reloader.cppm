@@ -1,12 +1,6 @@
-module;
-#if defined(__linux__)
-#include <poll.h>
-#include <sys/inotify.h>
-#include <unistd.h>
-#endif
-
 export module cli.cert_reloader;
 import std;
+import cli.dir_watcher;
 import logging;
 import logging.cli;
 import platform.os_fs;
@@ -92,34 +86,16 @@ export namespace cli {
         }
 
         auto watch_loop(std::stop_token st) -> void {
-#if defined(__linux__)
-            int ifd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-            auto add_dir_watch = [&](std::string const& file) {
-                if (ifd < 0) return;
-                auto dir = std::filesystem::path(file).parent_path().string();
-                if (dir.empty()) dir = ".";
-                (void)::inotify_add_watch(ifd, dir.c_str(),
-                    IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_ATTRIB | IN_MODIFY);
-            };
-            add_dir_watch(cert_path_);
-            if (std::filesystem::path(key_path_).parent_path() != std::filesystem::path(cert_path_).parent_path())
-                add_dir_watch(key_path_);
-            struct CloseIfd { int fd; ~CloseIfd() { if (fd >= 0) ::close(fd); } } guard{ifd};
-#endif
+            std::array<std::string, 2> watched{cert_path_, key_path_};
+            DirWatcher watcher;
+            (void)watcher.open_for_files(watched);
             while (!st.stop_requested() && !stopping_.load(std::memory_order_acquire)) {
                 auto wait_ms = next_wait_ms();
-#if defined(__linux__)
-                if (ifd >= 0) {
-                    auto slice = std::min<long long>(wait_ms, 200);
-                    pollfd pfd{ifd, POLLIN, 0};
-                    if (::poll(&pfd, 1, static_cast<int>(std::max<long long>(slice, 10))) > 0 && (pfd.revents & POLLIN)) {
-                        alignas(inotify_event) std::array<char, 1024> drain{};
-                        while (::read(ifd, drain.data(), drain.size()) > 0) {}
-                    }
+                if (watcher.active()) {
+                    (void)watcher.wait_and_drain(wait_ms);
                     (void)check_now(false);
                     continue;
                 }
-#endif
                 std::unique_lock lk(cv_mu_);
                 cv_.wait_for(lk, st, std::chrono::milliseconds(std::max<long long>(wait_ms, 10)),
                     [this] { return stopping_.load(std::memory_order_acquire); });

@@ -243,7 +243,6 @@ export namespace boringssl {
     using ::sk_X509_free;
     using ::sk_X509_new_null;
     using ::sk_X509_push;
-    using X509Stack = STACK_OF(X509);
     inline constexpr auto evp_aead_default_tag_length = EVP_AEAD_DEFAULT_TAG_LENGTH;
     inline constexpr auto evp_pkey_ec = EVP_PKEY_EC;
     inline constexpr auto evp_pkey_ed25519 = EVP_PKEY_ED25519;

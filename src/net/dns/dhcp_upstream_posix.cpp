@@ -25,12 +25,14 @@ namespace dns::detail {
     auto read_stable_lease_file(std::filesystem::path const& file, std::size_t max_bytes,
         std::int64_t monotonic_utc_s) -> StableLeaseFile {
         StableLeaseFile out{};
-        auto stat_mt = [](struct stat const& s) noexcept -> std::pair<std::int64_t, std::int64_t> {
-#if defined(__APPLE__)
-            return {static_cast<std::int64_t>(s.st_mtimespec.tv_sec), static_cast<std::int64_t>(s.st_mtimespec.tv_nsec)};
-#else
-            return {static_cast<std::int64_t>(s.st_mtim.tv_sec), static_cast<std::int64_t>(s.st_mtim.tv_nsec)};
-#endif
+        auto stat_mt = [](auto const& s) noexcept -> std::pair<std::int64_t, std::int64_t> {
+            if constexpr (requires { s.st_mtimespec.tv_sec; s.st_mtimespec.tv_nsec; }) {
+                return {static_cast<std::int64_t>(s.st_mtimespec.tv_sec), static_cast<std::int64_t>(s.st_mtimespec.tv_nsec)};
+            } else if constexpr (requires { s.st_mtim.tv_sec; s.st_mtim.tv_nsec; }) {
+                return {static_cast<std::int64_t>(s.st_mtim.tv_sec), static_cast<std::int64_t>(s.st_mtim.tv_nsec)};
+            } else {
+                return {static_cast<std::int64_t>(s.st_mtime), 0};
+            }
         };
         std::pair<std::int64_t, std::int64_t> first_m{};
         for (int attempt = 0; attempt < 2 && !out.stable; ++attempt) {

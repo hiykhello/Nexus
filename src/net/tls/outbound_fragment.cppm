@@ -1,9 +1,3 @@
-module;
-#if defined(__linux__)
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#endif
 export module tls.outbound_fragment;
 import std;
 import crypto;
@@ -83,21 +77,13 @@ export namespace tls {
             }
         }
 
+        [[nodiscard]] auto tcp_handle_acked_all(std::uintptr_t handle) noexcept -> bool;
+
         template<class Socket>
         auto tcp_acked_all(Socket& socket) noexcept -> bool {
-#if defined(__linux__)
             if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                auto fd = socket.native_handle();
-                if (fd >= 0) {
-                    struct tcp_info info{};
-                    socklen_t len = sizeof(info);
-                    if (::getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) == 0 && len >= sizeof(info))
-                        return info.tcpi_unacked == 0;
-                }
+                return tcp_handle_acked_all(platform::to_socket_handle(socket.native_handle()));
             }
-#else
-            (void)socket;
-#endif
             return false;
         }
 

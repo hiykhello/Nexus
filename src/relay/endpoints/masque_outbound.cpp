@@ -95,12 +95,13 @@ namespace relay {
             -> std::shared_ptr<MasqueIpHost> {
             return cached_worker_weak<MasqueIpHost, bool>(workers_epoch, mutex, &ctx, lower != nullptr, [&]() {
                 auto& list = hosts(lower != nullptr)[&ctx];
-                for (auto const& h : list) if (h && h->binding == binding && h->lower == lower)
+                std::erase_if(list, [](auto const& h) { return !h || (h->stopped && !h->loop_active && !h->connecting); });
+                for (auto const& h : list) if (h && !h->stopped && h->binding == binding && h->lower == lower)
                     return std::pair{h, workers_epoch.load_locked()};
                 auto h = std::make_shared<MasqueIpHost>(ctx, *this, binding, lower);
                 list.push_back(h);
                 return std::pair{std::move(h), workers_epoch.bump()};
-            }, [&](MasqueIpHost const& h) noexcept { return h.binding == binding && h.lower == lower; });
+            }, [&](MasqueIpHost const& h) noexcept { return !h.stopped && h.binding == binding && h.lower == lower; });
         }
     }
 
@@ -419,16 +420,12 @@ namespace relay {
                 if (probe.target.address_type == 3 && probe.target.address_length > 0) {
                     target_host.assign(reinterpret_cast<char const*>(probe.target.address.data()), probe.target.address_length);
                 } else if (probe.target.address_type == 1 && probe.target.address_length == 4) {
-                    io::ipv4_address::bytes_type raw{};
-                    std::copy_n(probe.target.address.begin(), 4, raw.begin());
+                    io::ipv4_address::bytes_type raw{}; std::copy_n(probe.target.address.begin(), 4, raw.begin());
                     target_host = io::ipv4_address(raw).to_string();
                 } else if (probe.target.address_type == 4 && probe.target.address_length == 16) {
-                    io::ipv6_address::bytes_type raw{};
-                    std::copy_n(probe.target.address.begin(), 16, raw.begin());
+                    io::ipv6_address::bytes_type raw{}; std::copy_n(probe.target.address.begin(), 16, raw.begin());
                     target_host = io::ipv6_address(raw).to_string();
-                } else {
-                    target_host = probe.tls_server_name;
-                }
+                } else target_host = probe.tls_server_name;
                 if (target_host.empty() || !probe.target.port) co_return std::nullopt;
                 auto ok = co_await connection->client.connect_udp(target_host, probe.target.port, probe.deadline);
                 auto status = connection->client.connect_status();
@@ -462,10 +459,21 @@ namespace relay {
             }
             if (pool) pool->stop_all();
         };
-        factory.reap_context = [profile](io::io_context& ctx) noexcept {
+        factory.reap_context = [profile,visit_hosts](io::io_context& ctx) noexcept {
+            bool const force = network_change_reap_active();
             std::shared_ptr<MasqueUdpPool> pool;
-            { std::lock_guard lock(profile->mutex); if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) pool = it->second; }
-            if (pool) pool->reap();
+            {
+                std::lock_guard lock(profile->mutex);
+                if (force) {
+                    (void)visit_hosts(*profile,ctx,[](auto const& host) {host->stop();return true;});
+                    profile->workers_epoch.bump();
+                }
+                if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) pool = it->second;
+            }
+            if (!pool) return;
+            if (!force) { pool->reap(); return; }
+            for (auto& e : pool->entries) if (e) { e->retired = true; e->failed = true; if (e->conn) e->conn->stop(); }
+            std::erase_if(pool->entries, [](auto const& e) { return !e || !e->active_streams; });
         };
         factory.quiesced_context = [profile,visit_hosts](io::io_context& ctx) noexcept -> bool {
             std::lock_guard lock(profile->mutex);

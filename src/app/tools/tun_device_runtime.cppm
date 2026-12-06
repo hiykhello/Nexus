@@ -1,8 +1,3 @@
-module;
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
-#include <cerrno>
-#endif
-
 export module cli.tun_device_runtime;
 import std;
 import config;
@@ -309,7 +304,7 @@ export namespace cli::tun_enabled {
             auto p = packet::FdPump::create(platform_tun->native_handle(), link, cfg.mtu, use_vnet);
             if (!p) return std::unexpected("failed initializing TUN packet pump");
             fd_pump.emplace(std::move(*p));
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
             if (!use_vnet && (!std::getenv("NEXUS_IO_BACKEND") || std::string_view(std::getenv("NEXUS_IO_BACKEND")) != "epoll")) {
                 auto bsz = std::max<std::uint32_t>(cfg.mtu + 64u, 4096u);
                 if (auto r = platform::UringMultishotLoop::create({.ring_entries = 32, .buffer_size = bsz, .buffer_group_id = 1, .sq_entries = 64}))
@@ -321,6 +316,32 @@ export namespace cli::tun_enabled {
             active_name = std::string(platform_tun->name());
             if (cfg.strict_route && !network_owner) pending_strict_request = request;
             return active_name;
+        }
+
+        template<class Server>
+        [[nodiscard]] auto start_platform_device(Server& routing, Server& parent, config::TunInbound const& cfg,
+            TunRedirectConfig const& redirect, packet::MemoryLink& link, bool supervise_strict_network,
+            std::optional<packet::PlatformTun> supplied) -> std::expected<std::string, std::string> {
+            if (supplied && (supplied->native_handle() < 0 || cfg.inet4_address || cfg.inet6_address ||
+                cfg.auto_route || cfg.strict_route || (!cfg.interface_name.empty() && cfg.interface_name != supplied->name())))
+                return std::unexpected("external TUN requires a prepared device and matching interface name");
+            routing.inherit_routing(parent, 0, 1, cfg.socket_mark);
+            std::optional<std::uint16_t> redirect_port;
+            if (cfg.auto_redirect) {
+                if (!supervise_strict_network || !cfg.strict_route)
+                    return std::unexpected("TUN auto-redirect requires a supervised strict-route");
+                auto port = routing.start_tun_redirect(cfg.inet4_address.has_value(), cfg.inet6_address.has_value(), cfg.dns_hijack_tcp);
+                if (!port) return std::unexpected("TUN auto-redirect listener: " + port.error().message());
+                redirect_port = *port;
+            } else {
+                if (auto ok = routing.prepare_routing(1, false); !ok) return std::unexpected(ok.error().message());
+                if (auto ok = routing.activate_context(); !ok) return std::unexpected(ok.error().message());
+            }
+            if (cfg.host_dns_resolved && (!supervise_strict_network || !cfg.strict_route))
+                return std::unexpected("TUN host-dns requires a supervised strict-route and a DNS stub");
+            auto req = prepare_linux_request(cfg, redirect, redirect_port);
+            if (!req) return std::unexpected(std::move(req.error()));
+            return start_linux_device(cfg, link, supervise_strict_network, *req, std::move(supplied));
         }
 
         [[nodiscard]] auto activate_strict_policy() -> std::expected<void, std::string> {
@@ -368,10 +389,11 @@ export namespace cli::tun_enabled {
                 auto handle_ev = [&](platform::MultishotEvent& ev) -> int {
                     if (ev.result == 0) { recycle_ev(ev); fatal_detail = "TUN device closed"; disable_uring_rx(); return -2; }
                     if (ev.result < 0) {
-                        recycle_ev(ev); int e = -ev.result;
-                        if (e == EINVAL || e == EOPNOTSUPP) { disable_uring_rx(); return 0; }
-                        if (e == ENOBUFS) { rearm_or_disable(); return 0; }
-                        if (auto ec = std::error_code(e, std::generic_category()); detail::is_fatal_io_error(ec)) { fatal_detail = "TUN device I/O error: " + ec.message(); disable_uring_rx(); return -2; }
+                        recycle_ev(ev);
+                        auto ec = std::error_code(-ev.result, std::generic_category());
+                        if (ec == std::errc::invalid_argument || ec == std::errc::operation_not_supported) { disable_uring_rx(); return 0; }
+                        if (ec == std::errc::no_buffer_space) { rearm_or_disable(); return 0; }
+                        if (detail::is_fatal_io_error(ec)) { fatal_detail = "TUN device I/O error: " + ec.message(); disable_uring_rx(); return -2; }
                         if (ev.needs_rearm) rearm_or_disable(); return 0;
                     }
                     if (!ev.has_buffer) { if (ev.needs_rearm) rearm_or_disable(); return 0; }

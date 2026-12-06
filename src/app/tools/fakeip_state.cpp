@@ -4,11 +4,14 @@ import std;
 import config;
 import dns.message;
 import cli.dns_fakeip_backend;
+import logging;
+import logging.cli;
 import state.fakeip;
 
 namespace cli {
 #ifdef NEXUS_ENABLE_FAKEIP
-    auto unified_fakeip(config::DnsFakeIp const& spec, std::optional<dns::FakeIpIpv6Range> ipv6)
+    auto unified_fakeip(config::DnsFakeIp const& spec, std::optional<dns::FakeIpIpv6Range> ipv6,
+                        logging::Runtime const* logs)
         -> std::expected<std::shared_ptr<dns::FakeIpShared>, std::string> {
         auto first = spec.first, last = spec.last;
         if (last - first >= 3) { ++first; --last; }
@@ -36,9 +39,34 @@ namespace cli {
         });
         auto shared = std::make_shared<dns::FakeIpShared>(1, store, ipv6);
         std::weak_ptr<::state::FakeIpStore> weak(store);
+        auto report_error = [logs](std::string_view op, ::state::StateError const& err) noexcept {
+            try {
+                if (logs) {
+                    if (err.os) {
+                        logs->emit(logging::Level::warn, logging::Domain::dns, 123, {},
+                            "FakeIP state {} failed ({}): {}", op, ::state::describe(err.stage), err.os.message());
+                    } else {
+                        logs->emit(logging::Level::warn, logging::Domain::dns, 123, {},
+                            "FakeIP state {} failed ({})", op, ::state::describe(err.stage));
+                    }
+                } else {
+                    std::cerr << "FakeIP state " << op << " failed (" << ::state::describe(err.stage) << ')';
+                    if (err.os) std::cerr << ": " << err.os.message();
+                    std::cerr << '\n';
+                }
+            } catch (...) {}
+        };
         shared->set_store_hooks(
-            [weak]() { if (auto p = weak.lock()) (void)p->flush(); },
-            [weak]() { if (auto p = weak.lock()) (void)p->stop(); });
+            [weak, report_error]() {
+                if (auto p = weak.lock()) {
+                    if (auto r = p->flush(); !r) report_error("flush", r.error());
+                }
+            },
+            [weak, report_error]() {
+                if (auto p = weak.lock()) {
+                    if (auto r = p->stop(); !r) report_error("stop", r.error());
+                }
+            });
         if (!shared->add_pool(spec.first, spec.last, std::move(*pool)) || !shared->seal())
             return std::unexpected("cannot register durable FakeIP pool");
         return shared;

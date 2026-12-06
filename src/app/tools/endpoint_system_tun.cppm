@@ -4,6 +4,11 @@ import std;
 import config;
 import relay;
 
+namespace cli::endpoint_tun_detail {
+    struct RawSlot;
+    struct TsSlot;
+}
+
 export namespace cli {
     struct EndpointSystemTunStatus {
         bool healthy = true;
@@ -12,8 +17,10 @@ export namespace cli {
     };
 
     class EndpointSystemTunRuntime {
-        struct Impl;
-        std::shared_ptr<Impl> impl_;
+        std::vector<std::shared_ptr<endpoint_tun_detail::RawSlot>> raw_slots_;
+        std::vector<std::unique_ptr<endpoint_tun_detail::TsSlot>> ts_slots_;
+        std::vector<std::pair<bool, std::size_t>> order_;
+        bool draining_ = false;
     public:
         EndpointSystemTunRuntime();
         ~EndpointSystemTunRuntime();

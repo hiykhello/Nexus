@@ -7,6 +7,7 @@ import hysteria2.transport_options;
 import masque.session;
 import net.datagram_driver;
 import platform.socket_options;
+import platform.udp_batch;
 import quic.cid_registry;
 import quic.datagram_port;
 import quic.datagram_session;
@@ -234,6 +235,7 @@ namespace relay {
             if (endpoint.is_v6()) if (auto ec = socket_.set_option(corosio::socket_option::v6_only(true)))
                 return std::unexpected(ec);
             if (auto ec = socket_.bind(endpoint)) return std::unexpected(ec);
+            platform::tune_udp_buffers_native(platform::to_socket_handle(socket_.native_handle()));
             local_ = socket_.local_endpoint();
             running_ = true;
             try {

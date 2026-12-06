@@ -445,6 +445,27 @@ namespace relay {
             return detour ? initialize(*borrowed,true,env,detour,direct) : initialize(*borrowed,false,env,nullptr,direct);
         };
         factory.stop_context=[borrowed](corosio::io_context& context) noexcept {stop(*borrowed,false,context);stop(*borrowed,true,context);};
+        factory.reap_context=[borrowed](corosio::io_context& context) noexcept {
+            bool const force=network_change_reap_active();
+            auto reap_worker=[&](bool is_layered) noexcept {
+                std::shared_ptr<Worker> worker;
+                {std::lock_guard lock(borrowed->mutex);worker=find_shared(*borrowed,is_layered,context);}
+                if (!worker) return;
+                for (auto& node : worker->nodes) {
+                    if (!node || node->released) continue;
+                    if (node->pooled && node->active_streams==0) {
+                        node->pooled=false;
+                        if (force || !node->auth_ready) node->abort();
+                        node->release();
+                    } else if (force) {
+                        node->abort();
+                    }
+                }
+                worker->collect();
+            };
+            reap_worker(false);
+            reap_worker(true);
+        };
         factory.quiesced_context=[borrowed](corosio::io_context& context) noexcept {
             Worker* worker=nullptr;{std::lock_guard lock(borrowed->mutex);worker=find(*borrowed,true,context);}
             return !worker || worker->quiesced();

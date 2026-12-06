@@ -4,13 +4,11 @@ module;
 #include <netinet/in.h>
 #include <netinet/udp.h>
 #include <sys/socket.h>
-#if defined(__linux__)
 #ifndef SOL_UDP
 #define SOL_UDP 17
 #endif
 #ifndef UDP_GRO
 #define UDP_GRO 104
-#endif
 #endif
 module platform.udp_batch;
 import std;
@@ -68,7 +66,7 @@ namespace platform {
 
     auto enable_udp_gro(int fd) noexcept -> bool {
         if (fd < 0) return false;
-#if defined(__linux__) && defined(SOL_UDP) && defined(UDP_GRO)
+#if defined(SOL_UDP) && defined(UDP_GRO)
         int one = 1;
         return ::setsockopt(fd, SOL_UDP, UDP_GRO, &one, sizeof(one)) == 0;
 #else
@@ -198,15 +196,29 @@ namespace platform {
         if (fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
         auto const count = std::min(slots.size(), kUdpBatchMax);
         if (count == 0) return std::size_t{0};
+        if (count == 1) {
+            auto const& s = slots[0];
+            ssize_t sent = 0;
+            do {
+                sent = ::sendto(fd, s.data, s.size, MSG_DONTWAIT | MSG_NOSIGNAL, s.peer, s.peer_len);
+            } while (sent < 0 && errno == EINTR);
+            if (sent < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) return std::size_t{0};
+                return std::unexpected(last_error());
+            }
+            return std::size_t{1};
+        }
 
-        std::array<mmsghdr, kUdpBatchMax> msgs{};
-        std::array<iovec, kUdpBatchMax> iovs{};
+        std::array<mmsghdr, kUdpBatchMax> msgs;
+        std::array<iovec, kUdpBatchMax> iovs;
         for (std::size_t i = 0; i < count; ++i) {
             iovs[i] = {const_cast<std::uint8_t*>(slots[i].data), slots[i].size};
+            msgs[i].msg_hdr = {};
             msgs[i].msg_hdr.msg_name = const_cast<sockaddr*>(slots[i].peer);
             msgs[i].msg_hdr.msg_namelen = slots[i].peer_len;
             msgs[i].msg_hdr.msg_iov = &iovs[i];
             msgs[i].msg_hdr.msg_iovlen = 1;
+            msgs[i].msg_len = 0;
         }
         int n = 0;
         do {

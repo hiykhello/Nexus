@@ -21,9 +21,11 @@ import :tunnel_facade;
 
 namespace relay {
     export class PacketTunnel {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit PacketTunnel(std::unique_ptr<Impl>);
+        pro::proxy<TunnelFacade> tunnel_;
+        std::chrono::milliseconds timeout_{};
+        bool fixed_peer_ = false;
+        PacketTunnel(pro::proxy<TunnelFacade>&& tunnel, std::chrono::milliseconds timeout, bool fixed_peer) noexcept
+            : tunnel_(std::move(tunnel)), timeout_(timeout), fixed_peer_(fixed_peer) {}
         friend class Server;
     public:
         ~PacketTunnel();

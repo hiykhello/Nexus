@@ -1,0 +1,28 @@
+export module xudp.server_activity_wait;
+import std;
+import capy;
+import corosio;
+
+export namespace xudp::detail {
+    class ServerActivityWait {
+        capy::async_event wake_;
+    public:
+        static constexpr bool kSupportsFdWatch = false;
+        ServerActivityWait() = default;
+        ~ServerActivityWait() = default;
+        ServerActivityWait(ServerActivityWait const&) = delete;
+        auto operator=(ServerActivityWait const&) -> ServerActivityWait& = delete;
+        auto notify() noexcept -> void { wake_.set(); }
+        auto close() noexcept -> void { wake_.set(); }
+        auto prepare(corosio::io_context&) noexcept -> bool { return false; }
+        auto wait_fds(std::span<int const>, std::chrono::steady_clock::time_point until,
+                      bool const& closed) -> capy::task<bool> {
+            co_return co_await wait_event(until, closed);
+        }
+        auto wait_event(std::chrono::steady_clock::time_point until, bool const& closed) -> capy::task<bool> {
+            wake_.clear();
+            (void)co_await corosio::timeout(wake_.wait(), until);
+            co_return !closed;
+        }
+    };
+}

@@ -244,6 +244,16 @@ export namespace dns_shared {
                 flight->control.wake();
             }
         }
+        auto reset_network() noexcept -> void {
+            std::lock_guard lock(mutex_);
+            for (auto& flight : active_) {
+                if (!flight->result && !flight->retiring) {
+                    flight->retiring = true;
+                    flight->control.wake();
+                }
+            }
+            for (std::size_t i = 0; i < max_flights_; ++i) backoff_[i].used = false;
+        }
         [[nodiscard]] auto retiring(Flight* flight) const noexcept -> bool {
             std::lock_guard lock(mutex_);
             return flight->retiring;

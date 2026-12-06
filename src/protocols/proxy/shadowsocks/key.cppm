@@ -1,9 +1,33 @@
 export module shadowsocks.key;
 import std;
+import boringssl;
 export namespace shadowsocks {
     enum class CipherMethod : std::uint8_t { aes, chacha20 };
     [[nodiscard]] auto transform_aes_block(std::span<std::uint8_t const> key,
         std::span<std::uint8_t const,16> block,bool encrypt) noexcept -> std::optional<std::array<std::uint8_t,16>>;
+
+    // Pre-expanded AES-128/256 ECB encrypt+decrypt schedule for repeated header
+    // transforms (e.g., SS-2022 UDP separate headers). Cleansed on destruction.
+    class AesBlockKey {
+        boringssl::AES_KEY encrypt_{};
+        boringssl::AES_KEY decrypt_{};
+        bool valid_=false;
+    public:
+        AesBlockKey() noexcept = default;
+        ~AesBlockKey();
+        AesBlockKey(AesBlockKey const&) = delete;
+        auto operator=(AesBlockKey const&) -> AesBlockKey& = delete;
+        AesBlockKey(AesBlockKey&&) = delete;
+        auto operator=(AesBlockKey&&) -> AesBlockKey& = delete;
+        [[nodiscard]] auto valid() const noexcept -> bool { return valid_; }
+        auto clear() noexcept -> void;
+        [[nodiscard]] auto reset(std::span<std::uint8_t const> key) noexcept -> bool;
+        [[nodiscard]] auto encrypt_block(std::span<std::uint8_t const,16> in,
+            std::span<std::uint8_t,16> out) const noexcept -> bool;
+        [[nodiscard]] auto decrypt_block(std::span<std::uint8_t const,16> in,
+            std::span<std::uint8_t,16> out) const noexcept -> bool;
+    };
+
     enum class KeyError { invalid_key_length, invalid_salt_length };
     // Owns a 16- or 32-byte session key and clears it on destruction or move.
     class SessionKey {

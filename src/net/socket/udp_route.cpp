@@ -89,10 +89,17 @@ namespace net {
         if (target.kind!=UdpTargetKind::domain) std::ranges::copy(target.address,literal.address.begin());
         auto preflight=udp_select_preflight(policy,target,source,auth_user,source_interface,ingress);
         if (!preflight) return std::unexpected(preflight.error());
-        auto ip=text(target.kind!=UdpTargetKind::domain && mapped(literal) ? literal : candidate);
+        auto const& match_ep = (target.kind!=UdpTargetKind::domain && mapped(literal)) ? literal : candidate;
         std::optional<std::string_view> name;
         if (target.kind==UdpTargetKind::domain) name=domain(target);
-        rules::MatchInput input{.domain=name,.ip=ip,.port=target.port,.network=rules::Network::udp,.auth_user=auth_user,.source_interface=source_interface,.domain_absent=(target.kind!=UdpTargetKind::domain)};
+        std::string ip_text;
+        rules::MatchInput input{.domain=name,.port=target.port,.network=rules::Network::udp,.auth_user=auth_user,.source_interface=source_interface,.domain_absent=(target.kind!=UdpTargetKind::domain)};
+        if (!name && policy.has_distribution()) {
+            ip_text = text(match_ep);
+            input.ip = ip_text;
+        } else {
+            input.ip_bytes = std::span(match_ep.address).first(match_ep.family==4 ? 4 : 16);
+        }
         if (!add_source(input,source)) return std::unexpected(UdpRouteError::invalid_target);
         auto selected=policy.match_with_rule(ingress.apply(input));
         if (!selected) return std::unexpected(UdpRouteError::policy_error);

@@ -126,18 +126,7 @@ namespace relay {
         [[nodiscard]] auto has_idle() const noexcept -> bool { return !free_.empty(); }
     };
 
-    struct YieldToExecutor {
-        capy::continuation cont{};
-        auto await_ready() const noexcept -> bool { return false; }
-        template<class Context>
-        auto await_suspend(std::coroutine_handle<> handle, Context const* context) noexcept
-            -> std::coroutine_handle<> {
-            cont.h = handle;
-            context->executor.post(cont);
-            return std::noop_coroutine();
-        }
-        auto await_resume() const noexcept -> void {}
-    };
+    using YieldToExecutor = capy::YieldToExecutor;
 
     // Monotonic profile ID + epoch for lock-free thread-local worker lookup caches.
     struct WorkerEpoch {

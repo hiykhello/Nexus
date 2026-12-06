@@ -1,12 +1,6 @@
-module;
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-
 export module platform.tun_bridge;
 import std;
+import platform.unique_fd;
 
 export namespace platform {
     enum class TunBridgeError { closed, invalid_packet, queue_full };
@@ -185,12 +179,7 @@ export namespace platform {
 
     namespace tun_bridge_detail {
         inline auto close_native_fd(int fd) noexcept -> void {
-            if (fd < 0) return;
-#ifdef _WIN32
-            ::_close(fd);
-#else
-            ::close(fd);
-#endif
+            if (fd >= 0) (void)UniqueFd(fd).close();
         }
 
         struct GlobalState {

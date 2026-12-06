@@ -1,5 +1,4 @@
 module;
-#include <boost/capy/continuation.hpp>
 #include <boost/capy/ex/await_context.hpp>
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/task.hpp>
@@ -37,18 +36,6 @@ namespace relay {
             auto release() noexcept -> void {
                 if (auto* c = std::exchange(counter, nullptr)) c->fetch_sub(1, std::memory_order_acq_rel);
             }
-        };
-
-        struct PostYield {
-            capy::continuation cont_{};
-            auto await_ready() const noexcept -> bool { return false; }
-            auto await_suspend(std::coroutine_handle<> h, capy::await_context const* env) -> std::coroutine_handle<> {
-                cont_.h = h;
-                cont_.owner = env->owner;
-                env->executor.post(cont_);
-                return std::noop_coroutine();
-            }
-            auto await_resume() const noexcept -> void {}
         };
 
         struct HandoffTestFault {
@@ -198,7 +185,7 @@ namespace relay {
                 struct Task {
                     static auto run(functional::move_only_function<void() noexcept> f, HandoffPendingGuard g, bool yield_first) -> capy::task<> {
                         (void)g;
-                        if (yield_first) co_await PostYield{};
+                        if (yield_first) co_await capy::yield_to_executor();
                         f();
                         co_return;
                     }

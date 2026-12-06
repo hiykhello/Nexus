@@ -29,7 +29,85 @@ export namespace cli::tun_enabled {
             if (found == aliases.end()) return;
             found->second->socket.close();
             found->second->session.close();
+            found->second->pending_event.set();
             aliases.erase(found);
+        }
+
+        template<class Bridge, class AliasFlow>
+        static auto drop_pending_packets(Bridge& bridge, udp::FlowId id, AliasFlow& flow) noexcept -> void {
+            while (!flow.pending_packets.empty()) {
+                auto tok = flow.pending_packets.front().token;
+                flow.pending_packets.pop_front();
+                if (tok) (void)bridge.complete(id, tok, false, now_ms());
+            }
+            flow.pending_bytes = 0;
+        }
+
+        template<class AliasFlow>
+        static auto enqueue_pending_packet(AliasFlow& flow, std::uint64_t token, std::span<std::uint8_t const> payload) -> bool {
+            if (flow.pending_packets.full() || flow.pending_bytes + payload.size() > AliasFlow::kMaxPendingBytes) {
+                flow.pending_event.set();
+                return false;
+            }
+            std::vector<std::uint8_t> copy(payload.begin(), payload.end());
+            flow.pending_packets.emplace_back(typename AliasFlow::PendingPacket{token, std::move(copy)});
+            flow.pending_bytes += payload.size();
+            flow.pending_event.set();
+            return true;
+        }
+
+        template<class Impl>
+        static auto try_enqueue_pending_udp_alias(Impl&, typename Impl::UdpAliases& aliases,
+            net::UdpEndpoint const& alias, net::UdpEndpoint const& source,
+            std::span<std::uint8_t const> payload) -> bool {
+            for (auto& [id, flow] : aliases) {
+                if (!flow || flow->session.closed || flow->target.port) continue;
+                if (flow->alias == alias && flow->session.datagram_source && *flow->session.datagram_source == source) {
+                    (void)enqueue_pending_packet(*flow, 0, payload);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        template<class Impl>
+        static auto inspect_alias_quic(Impl& host, typename Impl::UdpAliasFlow& flow, std::string_view domain,
+            std::span<std::uint8_t const> payload, Clock::time_point until) -> capy::task<sniff::QuicProbeResult> {
+            auto sanitize = [&](sniff::QuicProbeResult res) -> sniff::QuicProbeResult {
+                if (res.status == sniff::QuicProbeStatus::matched && res.domain && res.ech_offered && flow.session.reverse_cache) {
+                    auto now_v = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        Clock::now().time_since_epoch()).count());
+                    if (flow.session.reverse_cache->matches_ech_public_name(flow.session.reverse_view, *res.domain,
+                            std::optional<std::string_view>(domain), std::nullopt, now_v))
+                        res.domain.reset();
+                }
+                return res;
+            };
+            auto probe = sniff::make_quic_probe();
+            if (!probe) co_return sniff::QuicProbeResult{};
+            auto initial = probe->feed(payload);
+            if (initial.status == sniff::QuicProbeStatus::matched) {
+                if (Clock::now() < until) co_return sanitize(std::move(initial));
+                co_return sniff::QuicProbeResult{};
+            }
+            if (initial.status != sniff::QuicProbeStatus::waiting) co_return sniff::QuicProbeResult{};
+            std::size_t index = 0;
+            while (!flow.session.closed && !host.stop_flag.load(std::memory_order_acquire) && Clock::now() < until) {
+                flow.pending_event.clear();
+                if (index < flow.pending_packets.size()) {
+                    auto observed = probe->feed(flow.pending_packets[index++].payload);
+                    if (observed.status == sniff::QuicProbeStatus::matched) {
+                        if (Clock::now() < until) co_return sanitize(std::move(observed));
+                        co_return sniff::QuicProbeResult{};
+                    }
+                    if (observed.status == sniff::QuicProbeStatus::unknown) co_return sniff::QuicProbeResult{};
+                    continue;
+                }
+                if (flow.pending_packets.full() || flow.pending_bytes >= Impl::UdpAliasFlow::kMaxPendingBytes) break;
+                auto [error] = co_await corosio::timeout(flow.pending_event.wait(), until);
+                if (error) break;
+            }
+            co_return sniff::QuicProbeResult{};
         }
 
         static auto udp_alias_request(net::UdpEndpoint const& alias) -> socks5::Request {
@@ -55,9 +133,8 @@ export namespace cli::tun_enabled {
                 address.length = static_cast<std::uint8_t>(domain.size());
                 std::ranges::copy(domain, address.bytes.begin());
                 auto route = relay::ordered_datagram_router(session, host.routing.executor_context(), source, true);
-                net::stream_datagrams::OrderedSniffer inspect = [payload](Clock::time_point)
-                    -> capy::task<sniff::QuicProbeResult> {
-                    co_return sniff::sniff_quic_datagram(payload);
+                net::stream_datagrams::OrderedSniffer inspect = [&host, &flow, domain_sv = std::string_view(domain), payload](Clock::time_point until) {
+                    return inspect_alias_quic(host, flow, domain_sv, payload, until);
                 };
                 auto result = co_await route(address, payload, received, deadline, inspect);
                 if (!result || result->outbound != 0) co_return std::nullopt;
@@ -101,7 +178,10 @@ export namespace cli::tun_enabled {
             std::vector<std::uint8_t> payload, Clock::time_point received) -> capy::task<> {
             auto deadline = received + std::chrono::seconds(10);
             auto target = co_await find_udp_alias_target(host, *flow, source, payload, received, deadline);
-            if (flow->session.closed || host.stop_flag.load(std::memory_order_acquire)) co_return;
+            if (flow->session.closed || host.stop_flag.load(std::memory_order_acquire)) {
+                drop_pending_packets(bridge, id, *flow);
+                co_return;
+            }
             if (target && Clock::now() < deadline) {
                 flow->target = *target;
                 auto sent = flow->socket.send(*target, payload);
@@ -110,10 +190,22 @@ export namespace cli::tun_enabled {
                     flow->session.touched = Clock::now();
                     host.events.watch_udp(flow->socket.native_handles(), {flow->alias.family == 6, true, id});
                     flow->session.count_traffic(true, payload.size(), false);
+                    while (!flow->pending_packets.empty()) {
+                        auto queued = std::move(flow->pending_packets.front());
+                        flow->pending_packets.pop_front();
+                        flow->pending_bytes -= std::min(flow->pending_bytes, queued.payload.size());
+                        bool qsent = flow->socket.send(*target, queued.payload).has_value();
+                        bool ok = queued.token ? bridge.complete(id, queued.token, qsent, now_ms()).has_value() : true;
+                        if (qsent && ok) {
+                            flow->session.touched = Clock::now();
+                            flow->session.count_traffic(true, queued.payload.size(), false);
+                        }
+                    }
                     co_return;
                 }
             }
             host.events.unwatch_udp(flow->socket.native_handles());
+            drop_pending_packets(bridge, id, *flow);
             (void)bridge.complete(id, token, false, now_ms());
             retire_udp_alias(aliases, id);
         }
@@ -134,7 +226,12 @@ export namespace cli::tun_enabled {
                 bool const same_route = flow.route_generation == cur_gen && flow.route_mode == cur_mode &&
                     flow.global_outbound == cur_global;
                 if (same_route && (flow.session.ingress == ingress || !flow.target.port)) {
-                    auto sent = flow.target.port && flow.alias == alias && flow.socket.send(flow.target, payload);
+                    if (!flow.target.port) {
+                        if (flow.alias == alias && enqueue_pending_packet(flow, token, payload)) return;
+                        (void)bridge.complete(id, token, false, now_ms());
+                        return;
+                    }
+                    auto sent = flow.alias == alias && flow.socket.send(flow.target, payload);
                     if (sent) host.events.watch_udp(flow.socket.native_handles(), {flow.alias.family == 6, true, id});
                     if (bridge.complete(id, token, sent, now_ms()) && sent) {
                         flow.session.touched = Clock::now();
@@ -143,6 +240,7 @@ export namespace cli::tun_enabled {
                     return;
                 }
                 host.events.unwatch_udp(flow.socket.native_handles());
+                drop_pending_packets(bridge, id, flow);
                 retire_udp_alias(aliases, id);
             }
             auto permit = host.routing.acquire_session();
@@ -165,6 +263,7 @@ export namespace cli::tun_enabled {
             capy::run_async(host.routing.executor_context().get_executor(), [] {},
                 [&bridge, &aliases, id, token, flow](std::exception_ptr) noexcept {
                     if (!flow->session.closed) {
+                        drop_pending_packets(bridge, id, *flow);
                         (void)bridge.complete(id, token, false, now_ms());
                         retire_udp_alias(aliases, id);
                     }

@@ -1,6 +1,7 @@
 export module net.stream_datagrams;
 import std;
 import net.datagram_frame;
+import net.udp_domain_cache;
 export import net.ordered_datagram;
 import net.udp_direct;
 import net.lazy_readers;
@@ -72,7 +73,7 @@ export namespace net::stream_datagrams {
         };
         Session& session; io::io_context& context; Stream& incoming;
         rules::RouteProgram const& policy; Resolver resolver; OrderedRouter ordered;
-        UdpDirect direct; DirectSocketWait direct_wake;
+        UdpDirect direct; DirectSocketWait direct_wake; UdpDomainCache domain_cache;
         std::optional<UdpEndpoint> source; DatagramFraming framing; ProxyAddress destination;
         static constexpr std::size_t ordinary_slots=4096, fixed_slots=512;
         RoutedDatagramSlots<Slot,ordinary_slots> routed;
@@ -241,7 +242,8 @@ export namespace net::stream_datagrams {
             state.resolving=false;
             if (!choice || state.canceled || state.session.closed || Clock::now()>=deadline || choice->outbound==1) co_return;
             if (choice->dns_reply) {
-                if (!co_await send_reply(state,frame.destination,*choice->dns_reply,deadline,false)) state.session.close();
+                auto sr=try_send_reply_sync(state,frame.destination,*choice->dns_reply,false);
+                if (sr==SyncReplyResult::failed || (sr==SyncReplyResult::need_async && !co_await send_reply(state,frame.destination,*choice->dns_reply,deadline,false))) state.session.close();
                 co_return;
             }
             for(auto candidate:choice->candidates) while(!state.session.closed && Clock::now()<deadline) {
@@ -270,22 +272,25 @@ export namespace net::stream_datagrams {
         }
         if (!udp_select_preflight(state.policy,target,source,state.session.auth_user,state.session.source_interface,packet.ingress)) co_return;
         std::vector<UdpEndpoint> candidates;
+        std::string_view host;
         if (kind==UdpTargetKind::domain) {
-            state.resolving=true; state.canceled=false; state.deadline=deadline; state.timeout_wake.set();
-            auto endpoints=co_await state.resolver(std::string(reinterpret_cast<char const*>(target.address.data()),target.address.size()),target.port,deadline);
-            state.resolving=false;
-            if (!endpoints || state.canceled || state.session.closed || Clock::now()>=deadline) co_return;
-            for (auto const& endpoint:*endpoints) {
-                if (endpoint.address().is_v6() && endpoint.address().to_v6().scope_id()) continue;
-                UdpEndpoint peer{endpoint.address().is_v4() ? std::uint8_t{4} : std::uint8_t{6},{},endpoint.port()};
-                if (peer.family==4) { auto bytes=endpoint.address().to_v4().to_bytes(); std::ranges::copy(bytes,peer.address.begin()); }
-                else { auto bytes=endpoint.address().to_v6().to_bytes(); std::ranges::copy(bytes,peer.address.begin()); }
-                candidates.push_back(peer);
+            host={reinterpret_cast<char const*>(target.address.data()),target.address.size()};
+            sync_udp_domain_cache(state.domain_cache,state.session);
+            if (auto cached=state.domain_cache.lookup(host,target.port)) {
+                candidates=std::move(*cached);
+            } else {
+                state.resolving=true; state.canceled=false; state.deadline=deadline; state.timeout_wake.set();
+                auto endpoints=co_await state.resolver(std::string(host),target.port,deadline);
+                state.resolving=false;
+                if (!endpoints || state.canceled || state.session.closed || Clock::now()>=deadline) co_return;
+                candidates=to_udp_endpoints(*endpoints);
+                state.domain_cache.store(host,target.port,candidates);
             }
         } else {
             UdpEndpoint peer{kind==UdpTargetKind::ipv4 ? std::uint8_t{4} : std::uint8_t{6},{},target.port};
             std::ranges::copy(target.address,peer.address.begin()); candidates.push_back(peer);
         }
+        bool send_failed=false;
         for (auto candidate:candidates) while (!state.session.closed && Clock::now()<deadline) {
             auto selected=udp_select(state.policy,target,candidate,source,state.session.auth_user,state.session.source_interface,packet.ingress);
             if (!selected || !allowed(selected->target)) break;
@@ -295,6 +300,7 @@ export namespace net::stream_datagrams {
                 credit->submit();
                 if (co_await forward(state,selected->outbound-2,selected->target,frame.payload,deadline))
                     delivered(*credit,false,*selected);
+                else if (kind==UdpTargetKind::domain) state.domain_cache.invalidate(host,target.port);
                 co_return;
             }
             auto sent=state.direct.send_selected(target,selected->target,frame.payload,deadline);
@@ -304,10 +310,11 @@ export namespace net::stream_datagrams {
                 co_return;
             }
             auto error=std::get_if<std::error_code>(&sent.error());
-            if (!error || (*error!=std::errc::resource_unavailable_try_again && *error!=std::errc::interrupted)) break;
+            if (!error || (*error!=std::errc::resource_unavailable_try_again && *error!=std::errc::interrupted)) { send_failed=true; break; }
             auto [delay_error]=co_await io::delay(5ms);
             if (delay_error) { state.session.close(); co_return; }
         }
+        if (send_failed && kind==UdpTargetKind::domain) state.domain_cache.invalidate(host,target.port);
     }
     template<class State>
     auto upload(State& state,std::span<std::uint8_t const> initial) -> capy::task<capy::results<>> {
@@ -378,9 +385,9 @@ export namespace net::stream_datagrams {
                 if (!result) { state.session.close(); break; }
                 if (*result) {
                     auto const& reply=**result;
-                    if (!co_await send_reply(state,peer_address(reply.source),std::span(bytes).first(reply.size),Clock::now()+300s,false)) {
-                        state.session.close(); break;
-                    }
+                    auto const addr=peer_address(reply.source); auto const data=std::span(bytes).first(reply.size);
+                    auto const sr=try_send_reply_sync(state,addr,data,false);
+                    if (sr==SyncReplyResult::failed || (sr==SyncReplyResult::need_async && !co_await send_reply(state,addr,data,Clock::now()+300s,false))) { state.session.close(); break; }
                     continue;
                 }
                 state.direct_wake.watch(state.direct.native_handles());
@@ -409,7 +416,7 @@ export namespace net::stream_datagrams {
                         ProxyAddress source; source.family=reply->source->family==xudp::Family::ipv4 ? ProxyAddressFamily::ipv4 : ProxyAddressFamily::ipv6;
                         source.length=reply->source->length; source.port=reply->source->port;
                         std::copy_n(reply->source->bytes.begin(),source.length,source.bytes.begin());
-                        if (!co_await send_reply(state,source,reply->payload,Clock::now()+300s,true)) { state.session.close(); break; }
+                        if (auto sr=try_send_reply_sync(state,source,reply->payload,true); sr==SyncReplyResult::failed || (sr==SyncReplyResult::need_async && !co_await send_reply(state,source,reply->payload,Clock::now()+300s,true))) { state.session.close(); break; }
                     }
                 } else {
                     auto peer=index<state.routed.soft_cap() ? ProxyAddress{} : peer_address(state.fixed.peer(index-state.routed.soft_cap()));
@@ -434,7 +441,7 @@ export namespace net::stream_datagrams {
                                 if (error && state.session.closed) break;
                             }
                             if (!state.session.closed && !slot.rotating && slot.authorization.accepts(source)) {
-                                if (!co_await send_reply(state,packet->destination,packet->payload,Clock::now()+300s,true)) { state.session.close(); break; }
+                                if (auto sr=try_send_reply_sync(state,packet->destination,packet->payload,true); sr==SyncReplyResult::failed || (sr==SyncReplyResult::need_async && !co_await send_reply(state,packet->destination,packet->payload,Clock::now()+300s,true))) { state.session.close(); break; }
                             }
                             (void)decoder.consume();
                         }

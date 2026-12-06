@@ -21,6 +21,8 @@ export namespace platform::nftables {
         std::span<UidRange const> include_uids{}, exclude_uids{};
         std::span<std::array<char,16> const> include_interfaces{}, exclude_interfaces{};
         std::span<std::array<std::uint8_t,6> const> include_macs{}, exclude_macs{};
+        std::uint32_t socket_mark_mask=0xffffffffU, input_mark_mask=0xffffffffU, output_mark_mask=0xffffffffU,
+            reset_mark_mask=0xffffffffU, tproxy_mark_mask=0xffffffffU;
     };
     struct Transaction {
         std::vector<std::uint8_t> bytes;

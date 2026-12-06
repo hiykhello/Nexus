@@ -12,23 +12,28 @@ namespace dns {
         auto flags = get16(data, 2);
         if (get16(data, 0) != id || !(flags & 0x8000) || (flags & 0x7800) || get16(data, 4) != 1)
             return std::unexpected(MessageError::mismatch);
-        auto expected_name = encode_name(expected.name);
-        if (!expected_name) return std::unexpected(expected_name.error());
-        std::size_t expected_pos = 0;
-        NameBoundaries expected_boundaries;
-        auto canonical = name_at(*expected_name, expected_pos, expected_boundaries);
+        std::array<char, 256> canonical_buf;
+        std::size_t canonical_len = 0;
+        if (!visit_labels(expected.name, [&](std::string_view label) {
+            if (canonical_len) canonical_buf[canonical_len++] = '.';
+            for (unsigned char c : label) canonical_buf[canonical_len++] = static_cast<char>(lower(c));
+        })) return std::unexpected(MessageError::invalid_name);
+        if (canonical_len == 0) canonical_buf[canonical_len++] = '.';
+        std::string_view canonical(canonical_buf.data(), canonical_len);
         std::size_t pos = 12;
         NameBoundaries boundaries;
         auto name = name_at(data, pos, boundaries);
         if (!name) return std::unexpected(name.error());
         if (pos + 4 > data.size()) return std::unexpected(MessageError::malformed);
-        if (*name != *canonical || get16(data, pos) != expected.type || get16(data, pos+2) != expected.klass)
+        if (*name != canonical || get16(data, pos) != expected.type || get16(data, pos+2) != expected.klass)
             return std::unexpected(MessageError::mismatch);
         pos += 4;
         if (flags & 0x0200) return std::unexpected(MessageError::truncated);
         std::array counts{get16(data, 6),get16(data, 8),get16(data, 10)};
-        if (std::size_t(counts[0]) + counts[1] + counts[2] > 128) return std::unexpected(MessageError::limit);
+        auto const total_records = std::size_t(counts[0]) + counts[1] + counts[2];
+        if (total_records > 128) return std::unexpected(MessageError::limit);
         Response result{flags, static_cast<std::uint16_t>(flags & 15), {}, {}, {}};
+        result.records.reserve(total_records);
         for (std::size_t section = 0; section < counts.size(); ++section) {
             for (std::size_t i = 0; i < counts[section]; ++i) {
                 auto owner_start=pos;

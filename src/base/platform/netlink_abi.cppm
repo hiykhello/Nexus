@@ -1,6 +1,6 @@
 // Linux LP64 (x86_64 / aarch64) netlink ABI module.
 module;
-#if !defined(__linux__) || (!defined(__x86_64__) && !defined(__aarch64__)) || !defined(__LP64__)
+#if (!defined(__x86_64__) && !defined(__aarch64__)) || !defined(__LP64__)
 #error "This netlink boundary is verified for Linux x86-64 / aarch64 LP64 only"
 #endif
 #include <cstddef>

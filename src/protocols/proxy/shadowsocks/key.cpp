@@ -21,6 +21,40 @@ namespace shadowsocks {
         else AES_decrypt(block.data(),result.data(),&schedule.value);
         return result;
     }
+    AesBlockKey::~AesBlockKey() { clear(); }
+    auto AesBlockKey::clear() noexcept -> void {
+        crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&encrypt_),sizeof(encrypt_)});
+        crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&decrypt_),sizeof(decrypt_)});
+        valid_=false;
+    }
+    auto AesBlockKey::reset(std::span<std::uint8_t const> key) noexcept -> bool {
+        if (key.size()!=16 && key.size()!=32) return false;
+        using namespace boringssl;
+        auto const bits=static_cast<unsigned>(key.size()*8);
+        AES_KEY enc{},dec{};
+        if (AES_set_encrypt_key(key.data(),bits,&enc) || AES_set_decrypt_key(key.data(),bits,&dec)) {
+            crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&enc),sizeof(enc)});
+            crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&dec),sizeof(dec)});
+            return false;
+        }
+        clear();
+        encrypt_=enc;
+        decrypt_=dec;
+        crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&enc),sizeof(enc)});
+        crypto::cleanse(std::span{reinterpret_cast<std::uint8_t*>(&dec),sizeof(dec)});
+        valid_=true;
+        return true;
+    }
+    auto AesBlockKey::encrypt_block(std::span<std::uint8_t const,16> in,std::span<std::uint8_t,16> out) const noexcept -> bool {
+        if (!valid_) return false;
+        boringssl::AES_encrypt(in.data(),out.data(),&encrypt_);
+        return true;
+    }
+    auto AesBlockKey::decrypt_block(std::span<std::uint8_t const,16> in,std::span<std::uint8_t,16> out) const noexcept -> bool {
+        if (!valid_) return false;
+        boringssl::AES_decrypt(in.data(),out.data(),&decrypt_);
+        return true;
+    }
     SessionKey::~SessionKey() { crypto::cleanse(bytes_); }
     SessionKey::SessionKey(SessionKey&& other) noexcept
         : bytes_(other.bytes_),size_(std::exchange(other.size_,0)),method_(other.method_) { crypto::cleanse(other.bytes_); }

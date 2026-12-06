@@ -86,8 +86,8 @@ namespace {
             }
             pos+=size;
         }
-        check(guard_idx<fake_idx && fake_idx<dns_idx && dns_idx<local_idx && local_idx<excl_idx,
-            "prerouting rule order: port guard < fakeip < dns < local_destinations < excludes");
+        check(guard_idx<fake_idx && fake_idx<local_idx && local_idx<excl_idx && excl_idx<dns_idx,
+            "prerouting rule order: port guard < fakeip < local_destinations < excludes < dns");
 
         // Self-port 53 skips intercept_dns rule to prevent redirect loop
         nft::Redirect p32123{.port=32123,.ipv4=true,.ipv6=false,.intercept_dns=true,.socket_mark=42};
@@ -121,8 +121,8 @@ namespace {
             }
             pos+=size;
         }
-        check(ug_idx<ufake_idx && ufake_idx<udns_idx && udns_idx<ulocal_idx && ulocal_idx<uexcl_idx,
-            "tproxy_prerouting rule order: port guard < fakeip < udp dns < local_destinations < excludes");
+        check(ug_idx<ufake_idx && ufake_idx<ulocal_idx && ulocal_idx<uexcl_idx && uexcl_idx<udns_idx,
+            "tproxy_prerouting rule order: port guard < fakeip < local_destinations < excludes < udp dns");
         nft::Redirect udp_p53=udp_ordered; udp_p53.tproxy_port=53;
         auto e_udp53=nft::encode(table,&udp_p53,129);
         check(e_udp53 && std::ranges::count(commands(*e_udp53),0xa06)+2==std::ranges::count(commands(*enc_udp),0xa06),

@@ -133,6 +133,8 @@ namespace provider::detail {
                     if (ob.get(hk))
                         return std::unexpected(ctx + ": deprecated legacy Hysteria field '" + std::string(hk) + "' was removed in sing-box v1.14");
                 }
+                if (auto* dt = ob.get("detour"); dt && dt->kind != JsonVal::Kind::null_v && dt->kind != JsonVal::Kind::str_v)
+                    return std::unexpected(ctx + ": 'detour' must be a string");
                 if (auto ok = check_tls_deprecated(ob.get("tls"), ctx); !ok) return ok;
             }
             return {};
@@ -159,6 +161,8 @@ namespace provider::detail {
                     if (s.get("proxy_protocol") || s.get("proxy_protocol_accept_no_header"))
                         return std::unexpected("dns.servers[]: deprecated 'proxy_protocol'/'proxy_protocol_accept_no_header' was removed in sing-box v1.6");
                     if (auto ok = check_numeric_fallback_delay(s, "dns.servers[]"); !ok) return ok;
+                    if (auto* dt = s.get("detour"); dt && dt->kind != JsonVal::Kind::null_v && dt->kind != JsonVal::Kind::str_v)
+                        return std::unexpected("dns.servers[]: 'detour' must be a string");
                     if (auto ok = check_tls_deprecated(s.get("tls"), "dns.servers[]"); !ok) return ok;
                 }
             }
@@ -214,6 +218,8 @@ namespace provider::detail {
                 if (ep.get("proxy_protocol") || ep.get("proxy_protocol_accept_no_header"))
                     return std::unexpected("endpoints[]: deprecated 'proxy_protocol' was removed in sing-box v1.6");
                 if (auto ok = check_numeric_fallback_delay(ep, "endpoints[]"); !ok) return ok;
+                if (auto* dt = ep.get("detour"); dt && dt->kind != JsonVal::Kind::null_v && dt->kind != JsonVal::Kind::str_v)
+                    return std::unexpected("endpoints[]: 'detour' must be a string");
                 if (auto ok = check_tls_deprecated(ep.get("tls"), "endpoints[]"); !ok) return ok;
             }
         }

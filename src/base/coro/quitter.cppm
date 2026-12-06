@@ -123,41 +123,54 @@ export namespace coro {
             }
         };
     private:
-        std::coroutine_handle<promise_type> frame_;
-        bool lent_=false;
-        explicit quitter(std::coroutine_handle<promise_type> frame) noexcept : frame_(frame) {}
+        // Bit 0 encodes whether this frame is currently lent to an awaiting caller
+        // (mirrors Capy 0.2.11's low-bit lent tag so sizeof(quitter<T>) == sizeof(void*)).
+        std::uintptr_t frame_=0;
+        explicit quitter(std::coroutine_handle<promise_type> frame) noexcept
+            : frame_(reinterpret_cast<std::uintptr_t>(frame.address())) {}
+        [[nodiscard]] auto raw_handle(this quitter const& self) noexcept -> std::coroutine_handle<promise_type> {
+            return std::coroutine_handle<promise_type>::from_address(
+                reinterpret_cast<void*>(self.frame_ & ~std::uintptr_t(1)));
+        }
         auto destroy(this quitter& self) noexcept -> void {
-            if(!self.frame_)return;
-            if(self.lent_ && !self.frame_.done()) {
-                auto* owner=self.frame_.promise().environment()->owner;
-                if(!owner || !owner->abandoned())std::terminate();
+            auto const raw=std::exchange(self.frame_,0);
+            if(!raw)return;
+            auto const h=std::coroutine_handle<promise_type>::from_address(
+                reinterpret_cast<void*>(raw & ~std::uintptr_t(1)));
+            if((raw & std::uintptr_t(1)) && !h.done()) {
+                if(!h.promise().environment()->is_unwinding())std::terminate();
             }
-            std::exchange(self.frame_,nullptr).destroy();self.lent_=false;
+            h.destroy();
         }
     public:
         ~quitter() {destroy();}
         quitter(quitter const&)=delete;
         auto operator=(quitter const&) -> quitter& = delete;
         quitter(quitter&& other) noexcept
-            :frame_(std::exchange(other.frame_,nullptr)),lent_(std::exchange(other.lent_,false)) {}
+            : frame_(std::exchange(other.frame_,0)) {}
         auto operator=(this quitter& self,quitter&& other) noexcept -> quitter& {
             if(&self!=&other) {
-                self.destroy();self.frame_=std::exchange(other.frame_,nullptr);self.lent_=std::exchange(other.lent_,false);
+                self.destroy();self.frame_=std::exchange(other.frame_,0);
             }
             return self;
         }
         auto await_ready() const noexcept -> bool {return false;}
         auto await_suspend(this quitter& self,std::coroutine_handle<> continuation,boost::capy::await_context const* environment)
             noexcept -> std::coroutine_handle<> {
-            self.frame_.promise().set_continuation(continuation);
-            self.frame_.promise().set_environment(environment);self.lent_=true;return self.frame_;
+            auto const h=self.raw_handle();
+            h.promise().set_continuation(continuation);
+            h.promise().set_environment(environment);
+            self.frame_|=std::uintptr_t(1);
+            return h;
         }
         auto await_resume(this quitter& self) -> T {
-            self.lent_=false;
-            if(self.frame_.promise().error)std::rethrow_exception(self.frame_.promise().error);
-            if constexpr(!std::is_void_v<T>)return std::move(*self.frame_.promise().value);
+            self.frame_&=~std::uintptr_t(1);
+            auto const h=self.raw_handle();
+            if(h.promise().error)std::rethrow_exception(h.promise().error);
+            if constexpr(!std::is_void_v<T>)return std::move(*h.promise().value);
         }
-        auto handle(this quitter const& self) noexcept -> std::coroutine_handle<promise_type> {return self.frame_;}
-        auto release(this quitter& self) noexcept -> void {self.frame_=nullptr;self.lent_=false;}
+        auto handle(this quitter const& self) noexcept -> std::coroutine_handle<promise_type> {return self.raw_handle();}
+        auto release(this quitter& self) noexcept -> void {self.frame_=0;}
     };
+    static_assert(sizeof(quitter<>)==sizeof(void*));
 }

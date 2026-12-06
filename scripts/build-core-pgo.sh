@@ -172,7 +172,7 @@ mcpp = ">=2026.12.4.1"
 default = "llvm@23.1.3"
 
 [indices]
-nexus = { path = "$ROOT/3rdparty/mcpp-index" }
+default = { path = "$ROOT/3rdparty/mcpp-index" }
 
 [dependencies]
 nexus = { path = "$ROOT", default-features = false, features = [
@@ -181,7 +181,7 @@ nexus = { path = "$ROOT", default-features = false, features = [
     "trojan-client", "ss2022-client", "anytls-client",
     "hy2-client", "tuic-client", "masque-ip-endpoint",
     "wireguard-outbound", "ssh", "naive-client",
-    "tls-resumption-client", "quic-resumption-client",
+    "tls-resumption-client", "quic-resumption-client", "tls-certificate-compression",
     "dns-https", "dns-quic-resumption", "dns-https3", "dns-fakeip", "dns-response",
     "http-client-h2", "http-client-h3", "srs", "control-http-json",
 ] }

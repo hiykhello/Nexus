@@ -2,45 +2,12 @@
 module cli.gen_tools;
 import std;
 import crypto;
+import encoding.json;
 import platform.ip_address;
 import platform.os_socket;
 
 namespace cli {
     namespace {
-
-        auto json_escape(std::string_view s) -> std::string {
-            std::string out = "\"";
-            auto cont = [](unsigned char b) noexcept { return (b & 0xC0u) == 0x80u; };
-            for (std::size_t i = 0; i < s.size();) {
-                auto c = static_cast<unsigned char>(s[i]);
-                if (c < 0x80u) {
-                    if (c == '"') out += "\\\"";
-                    else if (c == '\\') out += "\\\\";
-                    else if (c == '\n') out += "\\n";
-                    else if (c == '\r') out += "\\r";
-                    else if (c == '\t') out += "\\t";
-                    else if (c < 0x20u) out += std::format("\\u{:04x}", unsigned(c));
-                    else out.push_back(static_cast<char>(c));
-                    ++i;
-                } else if (c >= 0xC2u && c <= 0xDFu && i + 1 < s.size() && cont(static_cast<unsigned char>(s[i + 1]))) {
-                    out.append(s.data() + i, 2); i += 2;
-                } else if (c >= 0xE0u && c <= 0xEFu && i + 2 < s.size() &&
-                           cont(static_cast<unsigned char>(s[i + 1])) && cont(static_cast<unsigned char>(s[i + 2])) &&
-                           !(c == 0xE0u && static_cast<unsigned char>(s[i + 1]) < 0xA0u) &&
-                           !(c == 0xEDu && static_cast<unsigned char>(s[i + 1]) >= 0xA0u)) {
-                    out.append(s.data() + i, 3); i += 3;
-                } else if (c >= 0xF0u && c <= 0xF4u && i + 3 < s.size() &&
-                           cont(static_cast<unsigned char>(s[i + 1])) && cont(static_cast<unsigned char>(s[i + 2])) &&
-                           cont(static_cast<unsigned char>(s[i + 3])) &&
-                           !(c == 0xF0u && static_cast<unsigned char>(s[i + 1]) < 0x90u) &&
-                           !(c == 0xF4u && static_cast<unsigned char>(s[i + 1]) >= 0x90u)) {
-                    out.append(s.data() + i, 4); i += 4;
-                } else { out += "\\ufffd"; ++i; }
-            }
-            out.push_back('"');
-            return out;
-        }
-
         auto lower_ascii(std::string_view s) -> std::string {
             std::string out(s);
             for (char& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
@@ -444,8 +411,8 @@ namespace cli {
 
     auto serialize_udp_probe_json(UdpProbeResult const& r) -> std::string {
         return std::format("{{\"ok\":{},\"kind\":{},\"via_socks5\":{},\"rtt_ms\":{},\"attempts\":{},\"detail\":{},\"error\":{}}}\n",
-            r.ok ? "true" : "false", json_escape(r.kind), r.via_socks5 ? "true" : "false",
-            r.rtt_ms, r.attempts, json_escape(r.detail), json_escape(r.error));
+            r.ok ? "true" : "false", encoding::json_quote(r.kind), r.via_socks5 ? "true" : "false",
+            r.rtt_ms, r.attempts, encoding::json_quote(r.detail), encoding::json_quote(r.error));
     }
 
     auto nexus_tools_udp_probe(int argc, char** argv) -> int {

@@ -358,7 +358,7 @@ export namespace hysteria2 {
                     stop();return std::unexpected(PrepareFailure{err});
                 }
             }
-            platform::tune_udp_buffers(static_cast<int>(socket_.native_handle()));
+            platform::tune_udp_buffers_native(platform::to_socket_handle(socket_.native_handle()));
             local_=socket_.local_endpoint();prepared_=true;return local_;
         }
         auto start() -> void {

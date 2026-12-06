@@ -12,6 +12,48 @@ namespace tuic {
         auto read_u16(std::span<std::uint8_t const> src) noexcept -> std::uint16_t {
             return static_cast<std::uint16_t>((static_cast<std::uint16_t>(src[0]) << 8) | src[1]);
         }
+        auto encode_address_into(TargetAddress const& addr, std::uint8_t* dst) noexcept -> std::size_t {
+            dst[0] = static_cast<std::uint8_t>(addr.type);
+            std::size_t pos = 1;
+            switch (addr.type) {
+                case AddressType::none:
+                    return pos;
+                case AddressType::ipv4:
+                    std::memcpy(dst + pos, addr.address.data(), 4);
+                    pos += 4;
+                    break;
+                case AddressType::ipv6:
+                    std::memcpy(dst + pos, addr.address.data(), 16);
+                    pos += 16;
+                    break;
+                case AddressType::domain:
+                    dst[pos++] = static_cast<std::uint8_t>(addr.domain.size());
+                    std::memcpy(dst + pos, addr.domain.data(), addr.domain.size());
+                    pos += addr.domain.size();
+                    break;
+            }
+            write_u16(dst + pos, addr.port);
+            return pos + 2;
+        }
+        auto encode_packet_into(
+            std::uint8_t* dst,
+            std::uint16_t assoc_id,
+            std::uint16_t packet_id,
+            std::uint8_t frag_total,
+            std::uint8_t frag_id,
+            TargetAddress const& destination,
+            std::span<std::uint8_t const> payload) noexcept -> std::size_t {
+            dst[0] = version;
+            dst[1] = static_cast<std::uint8_t>(Command::packet);
+            write_u16(dst + 2, assoc_id);
+            write_u16(dst + 4, packet_id);
+            dst[6] = frag_total;
+            dst[7] = frag_id;
+            write_u16(dst + 8, static_cast<std::uint16_t>(payload.size()));
+            std::size_t const pos = 10 + encode_address_into(destination, dst + 10);
+            if (!payload.empty()) std::memcpy(dst + pos, payload.data(), payload.size());
+            return pos + payload.size();
+        }
     }
 
     auto parse_uuid(std::string_view text) noexcept -> std::optional<std::array<std::uint8_t, 16>> {
@@ -199,7 +241,9 @@ namespace tuic {
         if (!frag_total || frag_id >= frag_total || payload.size() > 65535) return std::unexpected(WireError::invalid);
         auto addr_len = encoded_address_size(destination);
         if (!addr_len) return std::unexpected(WireError::invalid);
-        std::vector<std::uint8_t> out(10);
+        std::vector<std::uint8_t> out;
+        out.reserve(10 + *addr_len + payload.size());
+        out.resize(10);
         out[0] = version;
         out[1] = static_cast<std::uint8_t>(Command::packet);
         write_u16(&out[2], assoc_id);
@@ -232,6 +276,60 @@ namespace tuic {
         if (input.size() < payload_off + header.payload_size) return std::unexpected(WireError::incomplete);
         if (input.size() != payload_off + header.payload_size) return std::unexpected(WireError::invalid);
         return PacketView{std::move(header), input.subspan(payload_off, header.payload_size)};
+    }
+
+    auto udp_fragment_count(
+        TargetAddress const& destination,
+        std::size_t payload_size,
+        std::size_t max_packet_size) noexcept -> std::expected<std::size_t, WireError> {
+        if (payload_size > max_defrag_packet_bytes) return std::unexpected(WireError::too_large);
+        auto addr_len = encoded_address_size(destination);
+        if (!addr_len) return std::unexpected(WireError::invalid);
+        std::size_t const header_bytes = 10 + *addr_len;
+        if (max_packet_size <= header_bytes) return std::unexpected(WireError::too_large);
+        std::size_t const mtu = max_packet_size - header_bytes;
+        if (payload_size <= mtu) return std::size_t{1};
+        std::size_t const frag_count = (payload_size + mtu - 1) / mtu;
+        if (frag_count > max_defrag_fragments || frag_count > 255) return std::unexpected(WireError::too_large);
+        return frag_count;
+    }
+
+    auto for_each_udp_fragment(
+        std::uint16_t assoc_id,
+        std::uint16_t packet_id,
+        TargetAddress const& destination,
+        std::span<std::uint8_t const> payload,
+        std::size_t max_packet_size,
+        functional::function_ref<bool(std::span<std::uint8_t const>)> emit) -> std::expected<bool, WireError> {
+        if (payload.size() > max_defrag_packet_bytes) return std::unexpected(WireError::too_large);
+        auto addr_len = encoded_address_size(destination);
+        if (!addr_len) return std::unexpected(WireError::invalid);
+        std::size_t const header_bytes = 10 + *addr_len;
+        if (max_packet_size <= header_bytes) return std::unexpected(WireError::too_large);
+        std::size_t const mtu = max_packet_size - header_bytes;
+        std::size_t const frag_count = payload.size() <= mtu ? std::size_t{1} : (payload.size() + mtu - 1) / mtu;
+        if (frag_count > max_defrag_fragments || frag_count > 255) return std::unexpected(WireError::too_large);
+        std::array<std::uint8_t, 1500> stack_buf;
+        std::vector<std::uint8_t> heap_buf;
+        std::size_t offset = 0;
+        for (std::size_t i = 0; i < frag_count; ++i) {
+            auto const chunk = payload.subspan(offset, std::min(mtu, payload.size() - offset));
+            std::size_t const encoded_len = header_bytes + chunk.size();
+            std::uint8_t* dst = nullptr;
+            if (encoded_len <= stack_buf.size()) {
+                dst = stack_buf.data();
+            } else {
+                heap_buf.clear();
+                heap_buf.reserve(encoded_len);
+                heap_buf.resize(encoded_len);
+                dst = heap_buf.data();
+            }
+            encode_packet_into(dst, assoc_id, packet_id, static_cast<std::uint8_t>(frag_count),
+                               static_cast<std::uint8_t>(i), destination, chunk);
+            if (!emit(std::span<std::uint8_t const>{dst, encoded_len})) return false;
+            offset += chunk.size();
+        }
+        return true;
     }
 
     auto fragment_udp_packet(

@@ -99,7 +99,10 @@ namespace cli::tailscale_endpoint {
         dns_->clear();
         cert_->clear();
         home_derp_.store(0, std::memory_order_release);
+        control_connected_.store(false, std::memory_order_release);
+        key_discovered_.store(false, std::memory_order_release);
         set_system_tun_state(false, {}, {}, {});
+        fail_pending_set_dns(cert_client::Failure{cert_client::Error::transport});
         bool changed = false;
         {
             std::lock_guard lk(dns_meta_mu_);
@@ -158,6 +161,10 @@ namespace cli::tailscale_endpoint {
         for (auto& item : dropped) {
             if (item.done) { try { item.done(std::unexpected(failure)); } catch (...) {} }
         }
+    }
+
+    auto EndpointServices::fail_pending_set_dns() noexcept -> void {
+        fail_pending_set_dns(cert_client::Failure{cert_client::Error::transport});
     }
 
     auto EndpointRegistry::WeakSlot::resolve() const -> std::shared_ptr<EndpointServices> {

@@ -1,5 +1,7 @@
 export module tcp.table;
 export import tcp.connection;
+import containers.flat_hash_map;
+import containers.swiss_group;
 import std;
 
 export namespace tcp {
@@ -21,21 +23,30 @@ export namespace tcp {
         static constexpr std::uint64_t kSlotMask = (std::uint64_t{1} << kSlotBits) - 1;
         static constexpr std::uint64_t kMaxGen = (std::uint64_t{1} << (64 - kSlotBits)) - 1;
 
-        struct Watch {
-            Address source, destination;
-            std::uint16_t source_port, destination_port;
-            std::weak_ptr<packet::TcpGeneration> token;
-        };
         struct TupleKey {
             Address source{}, destination{};
             std::uint16_t source_port = 0, destination_port = 0;
             auto operator==(TupleKey const&) const noexcept -> bool = default;
+        };
+        static auto hash_tuple(TupleKey const& k) noexcept -> std::size_t {
+            auto h = containers::mul_mix64(
+                containers::fast_hash_bytes(std::span<std::uint8_t const>(k.source)),
+                containers::fast_hash_bytes(std::span<std::uint8_t const>(k.destination)));
+            return static_cast<std::size_t>(containers::mul_mix64(
+                h, containers::fast_hash_u64((static_cast<std::uint64_t>(k.source_port) << 16) | k.destination_port)));
+        }
+        struct TupleHash {
+            using is_avalanching = void;
+            [[nodiscard]] auto operator()(TupleKey const& k) const noexcept -> std::size_t {
+                return hash_tuple(k);
+            }
         };
         struct Slot {
             ConnectionId id = 0;
             std::size_t hash = 0;
             TupleKey key{};
             std::optional<Connection> connection;
+            std::shared_ptr<packet::TcpGeneration> flow_generation;
             std::uint32_t prev_active = kNull;
             std::uint32_t next_active = kNull;
             std::uint32_t next_free = kNull;
@@ -45,7 +56,8 @@ export namespace tcp {
             bool app_detached = false;
         };
 
-        std::vector<Watch> watches_;
+        containers::FlatHashMap<TupleKey, std::weak_ptr<packet::TcpGeneration>, TupleHash> watches_;
+        std::size_t watches_prune_threshold_ = 64;
         std::vector<Slot> slots_;
         std::vector<std::uint32_t> buckets_;
         std::size_t bucket_mask_ = 0;
@@ -63,7 +75,7 @@ export namespace tcp {
         std::uint64_t next_gen_ = 1;
 
         BasicConnectionTable(std::size_t limit, std::size_t capacity, ChallengeAckLimits challenge);
-        static auto hash_tuple(TupleKey const& k) noexcept -> std::size_t;
+        auto prune_expired_watches() noexcept -> void;
         [[nodiscard]] auto lookup_slot(ConnectionId id) noexcept -> Slot*;
         [[nodiscard]] auto lookup_slot(ConnectionId id) const noexcept -> Slot const*;
         [[nodiscard]] auto bucket_find(TupleKey const& key, std::size_t hash) const noexcept -> std::uint32_t;
@@ -89,6 +101,7 @@ export namespace tcp {
             -> std::expected<ConnectionId, TableError>;
         [[nodiscard]] auto find(SegmentView segment) const noexcept -> std::optional<ConnectionId>;
         [[nodiscard]] auto watch(SegmentView segment) -> std::shared_ptr<packet::TcpGeneration>;
+        [[nodiscard]] auto watch(ConnectionId id) -> std::shared_ptr<packet::TcpGeneration>;
         [[nodiscard]] auto watched_generations() const noexcept -> std::size_t;
         [[nodiscard]] auto get(ConnectionId id) noexcept -> Connection*;
         [[nodiscard]] auto target(ConnectionId id) const noexcept -> std::optional<Target>;

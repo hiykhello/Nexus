@@ -123,12 +123,7 @@ export namespace platform {
         return ordered[worker_index % ordered.size()];
     }
 
-#if defined(__linux__)
     auto apply_worker_affinity(std::size_t worker_index, std::size_t worker_count) noexcept -> void;
     // Returns the count of inherited P-cores on hybrid Linux CPUs (0 on homogeneous CPUs).
     [[nodiscard]] auto detect_pcore_parallelism() noexcept -> unsigned;
-#else
-    inline auto apply_worker_affinity(std::size_t, std::size_t) noexcept -> void {}
-    [[nodiscard]] inline auto detect_pcore_parallelism() noexcept -> unsigned { return 0; }
-#endif
 }

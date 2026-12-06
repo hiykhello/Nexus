@@ -12,6 +12,9 @@ namespace dns {
         auto same(CacheKey const& a, CacheKey const& b) -> bool {
             return a.view==b.view && a.type==b.type && a.name==b.name;
         }
+        auto same(CacheKey const& a, CacheKeyView b) noexcept -> bool {
+            return a.view==b.view && a.type==b.type && a.name==b.name;
+        }
         auto valid_answer(AddressAnswer const& answer, std::uint16_t type) -> bool {
             if (answer.addresses.empty() || answer.addresses.size()>128 || answer.chain.size()>16 ||
                 answer.canonical_name.size()>254 || !answer.ttl) return false;
@@ -42,6 +45,76 @@ namespace dns {
         });
         recompute_min_evict();
         return {};
+    }
+    auto AddressCache::lookup_state(CacheKeyView key, std::uint64_t now, bool want_stale)
+        -> std::expected<AddressLookupResult,CacheError> {
+        if (key.type!=1 && key.type!=28) return std::unexpected(CacheError::invalid_key);
+        std::array<char, 255> buf;
+        auto canonical = detail::canonicalize_name_into(key.name, buf);
+        if (!canonical) return std::unexpected(CacheError::invalid_key);
+        CacheKeyView norm{key.view, *canonical, key.type};
+        auto const hash = key_hash(norm);
+        if (shared_) {
+            std::shared_lock lock(mutex_);
+            now = ordered(now);
+            auto idx = entries_.find(hash, [&](Entry const& item) { return same(item.key, norm); });
+            if (!idx) return AddressLookupResult{};
+            auto const& entry = entries_.at(*idx);
+            if (entry.negative) {
+                if (now >= entry.expires || (entry.expires - now) / 1000 == 0) return AddressLookupResult{};
+                entries_.touch(*idx);
+                return AddressLookupResult{*entry.negative};
+            }
+            if (now < entry.expires) {
+                auto remaining = (entry.expires - now) / 1000;
+                if (!remaining) return AddressLookupResult{};
+                entries_.touch(*idx);
+                auto answer = entry.answer;
+                answer.ttl = static_cast<std::uint32_t>(remaining);
+                return AddressLookupResult{std::move(answer)};
+            }
+            if (want_stale) {
+                auto age = now - entry.expires;
+                if (age < stale_window_ms_ && stale_window_ms_ - age >= 1000) {
+                    entries_.touch(*idx);
+                    auto answer = entry.answer;
+                    answer.ttl = 1;
+                    return AddressLookupResult{StaleAddressAnswer{std::move(answer), age}};
+                }
+            }
+            return AddressLookupResult{};
+        }
+        std::unique_lock lock(mutex_);
+        if (auto result = advance(now); !result) return std::unexpected(result.error());
+        auto idx = entries_.find(hash, [&](Entry const& item) { return same(item.key, norm); });
+        if (!idx) return AddressLookupResult{};
+        auto const& entry = entries_.at(*idx);
+        if (entry.negative) {
+            if (now >= entry.expires || (entry.expires - now) / 1000 == 0) { entries_.erase(*idx); return AddressLookupResult{}; }
+            entries_.touch(*idx);
+            return AddressLookupResult{*entry.negative};
+        }
+        if (now < entry.expires) {
+            auto remaining = (entry.expires - now) / 1000;
+            if (!remaining) {
+                if (!stale_window_ms_) entries_.erase(*idx);
+                return AddressLookupResult{};
+            }
+            entries_.touch(*idx);
+            auto answer = entry.answer;
+            answer.ttl = static_cast<std::uint32_t>(remaining);
+            return AddressLookupResult{std::move(answer)};
+        }
+        if (want_stale) {
+            auto age = now - entry.expires;
+            if (age < stale_window_ms_ && stale_window_ms_ - age >= 1000) {
+                entries_.touch(*idx);
+                auto answer = entry.answer;
+                answer.ttl = 1;
+                return AddressLookupResult{StaleAddressAnswer{std::move(answer), age}};
+            }
+        }
+        return AddressLookupResult{};
     }
     auto AddressCache::lookup(CacheKey key, std::uint64_t now)
         -> std::expected<std::optional<AddressAnswer>,CacheError> {

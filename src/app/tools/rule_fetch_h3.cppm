@@ -2,11 +2,16 @@ export module cli.rule_fetch_h3;
 import std;
 export import functional;
 import cli.rule_fetch_response;
+import masque.client_session;
 import platform.socket_options;
 import relay;
 import tls.profiles;
 import capy;
 import corosio;
+
+namespace cli::rule_fetch {
+    class Http3Connection;
+}
 
 export namespace cli::rule_fetch {
     inline constexpr bool http3_enabled=true;
@@ -36,9 +41,11 @@ export namespace cli::rule_fetch {
     };
 
     class Http3Pool {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        std::array<std::shared_ptr<Http3Connection>,2> connections_;
+        std::shared_ptr<masque::HttpTicketCache> tickets_;
 
+        auto find(std::uint16_t port) -> std::shared_ptr<Http3Connection>;
+        auto ensure_tickets() -> void;
     public:
         Http3Pool();
         ~Http3Pool();

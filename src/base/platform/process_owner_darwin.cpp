@@ -1,15 +1,12 @@
 module;
-#if defined(__APPLE__)
 #include <arpa/inet.h>
 #include <libproc.h>
 #include <sys/proc_info.h>
-#endif
 
 module platform.process_owner;
 import std;
 
 namespace platform {
-#if defined(__APPLE__)
     namespace {
         auto same_ip4(std::uint32_t be_addr, IpAddress const& ip) noexcept -> bool {
             if (ip.size == 4) return std::memcmp(&be_addr, ip.bytes.data(), 4) == 0;
@@ -82,7 +79,4 @@ namespace platform {
         }
         return wildcard;
     }
-#else
-    auto lookup_socket_owner(SocketTuple const&) -> std::optional<ProcessOwner> { return std::nullopt; }
-#endif
 }

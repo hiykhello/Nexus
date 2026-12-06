@@ -1,7 +1,29 @@
+module;
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+
 module packet.fd;
 import std;
 
 namespace packet {
+    namespace fd_detail {
+        auto system_error() noexcept -> std::error_code {
+            return {errno, std::generic_category()};
+        }
+        auto raw_is_nonblocking(int fd) noexcept -> std::expected<bool, std::error_code> {
+            int flags = ::fcntl(fd, F_GETFL, 0);
+            if (flags < 0) return std::unexpected(system_error());
+            return (flags & O_NONBLOCK) != 0;
+        }
+        auto raw_read(int fd, void* data, std::size_t size) noexcept -> std::ptrdiff_t {
+            return static_cast<std::ptrdiff_t>(::read(fd, data, size));
+        }
+        auto raw_write(int fd, void const* data, std::size_t size) noexcept -> std::ptrdiff_t {
+            return static_cast<std::ptrdiff_t>(::write(fd, data, size));
+        }
+    }
+
     namespace {
         struct MemoryDevice {
             using Packet = QueuedPacket;

@@ -45,32 +45,25 @@ namespace socks5 {
             close(); return std::unexpected(UdpDirectError{Status::association_closed});
         }
         std::array<std::uint8_t,65536> bytes;
-        auto peeked=socket_.peek(bytes);
-        if (!peeked) return std::unexpected(UdpDirectError{peeked.error()});
-        if (!*peeked) return std::optional<UdpDirectReply>{};
-        auto const& received=**peeked;
-        std::optional<UdpDirectReply> result;
-        auto client=association_.client_peer();
-        if (received.valid && client) {
-            auto source=received.source;
-            if (association_.accepts_reply(source)) {
-                UdpDatagram packet; packet.address_type=source.address_type;
-                packet.address_length=source.address_type==1 ? 4 : 16; packet.port=source.port;
-                std::copy_n(source.address.begin(),packet.address_length,packet.address.begin());
-                packet.data=std::span(bytes).first(received.size);
-                auto client_limit=client->address_type==1 ? std::size_t{65507} : std::size_t{65527};
-                if (packet.data.size()+6+packet.address_length<=client_limit) {
-                    auto wire=encode_udp_datagram(packet);
-                    if (wire) result=UdpDirectReply{*client,std::move(*wire),packet.data.size()};
-                }
-            }
-        }
-        auto consumed=socket_.consume();
-        if (!consumed) return std::unexpected(UdpDirectError{consumed.error()});
-        if (!*consumed) return std::optional<UdpDirectReply>{};
+        auto received=socket_.receive(bytes);
+        if (!received) return std::unexpected(UdpDirectError{received.error()});
+        if (!*received) return std::optional<UdpDirectReply>{};
         if (consumed_packet) *consumed_packet=true;
-        if (**consumed!=received.size) return std::optional<UdpDirectReply>{};
-        return result;
+        auto const& pkt=**received;
+        auto client=association_.client_peer();
+        if (!pkt.valid || !client || !association_.accepts_reply(pkt.source))
+            return std::optional<UdpDirectReply>{};
+        auto const& source=pkt.source;
+        UdpDatagram packet; packet.address_type=source.address_type;
+        packet.address_length=source.address_type==1 ? 4 : 16; packet.port=source.port;
+        std::copy_n(source.address.begin(),packet.address_length,packet.address.begin());
+        packet.data=std::span(bytes).first(pkt.size);
+        auto client_limit=client->address_type==1 ? std::size_t{65507} : std::size_t{65527};
+        if (packet.data.size()+6+packet.address_length>client_limit)
+            return std::optional<UdpDirectReply>{};
+        auto wire=encode_udp_datagram(packet);
+        if (!wire) return std::optional<UdpDirectReply>{};
+        return std::optional{UdpDirectReply{*client,std::move(*wire),packet.data.size()}};
     }
     auto UdpDirect::poll_into(std::span<std::uint8_t> wire_buffer,bool* consumed_packet)
         -> std::expected<std::optional<UdpDirectPacketView>,UdpDirectError> {

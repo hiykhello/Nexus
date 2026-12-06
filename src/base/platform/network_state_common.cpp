@@ -64,6 +64,9 @@ namespace platform::network {
         return result;
     }
 
+    Monitor::Monitor(bool include_neighbors) : include_neighbors_(include_neighbors) {}
+    Monitor::~Monitor() = default;
+
     auto Monitor::enable_neighbors() noexcept -> void {
         if (!std::exchange(include_neighbors_, true)) stop();
     }

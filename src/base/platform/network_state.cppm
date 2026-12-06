@@ -1,6 +1,7 @@
 export module platform.network_state;
 import std;
 import utility;
+export import :backend;
 
 export namespace platform::network {
     using Clock = std::chrono::steady_clock;
@@ -247,12 +248,11 @@ export namespace platform::network {
     // immutable snapshot. A detected change or overrun invalidates the live
     // view until a complete, consistent readback succeeds.
     class Monitor {
-        struct Impl;
         static auto next_monitor_id() noexcept -> std::uint64_t {
             static std::atomic<std::uint64_t> counter{1};
             return counter.fetch_add(1, std::memory_order_relaxed);
         }
-        std::unique_ptr<Impl> impl_;
+        detail::MonitorBackend backend_{};
         utility::atomic_shared_ptr<Snapshot const> live_;
         std::uint64_t id_ = next_monitor_id();
         std::uint64_t generation_ = 0;

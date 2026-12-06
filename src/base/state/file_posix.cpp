@@ -186,13 +186,8 @@ namespace state {
     auto rename_dir_file(NativeHandle dir, std::string_view from, std::string_view to, bool noreplace, Stage stage)
         -> std::expected<void, StateError> {
         std::string zfrom(from), zto(to);
-#if defined(__APPLE__)
-        int rc = noreplace ? ::renameatx_np(dir, zfrom.c_str(), dir, zto.c_str(), RENAME_EXCL)
+        int rc = noreplace ? detail::rename_dir_noreplace_raw(dir, zfrom.c_str(), zto.c_str())
                            : ::renameat(dir, zfrom.c_str(), dir, zto.c_str());
-#else
-        int rc = noreplace ? ::renameat2(dir, zfrom.c_str(), dir, zto.c_str(), RENAME_NOREPLACE)
-                           : ::renameat(dir, zfrom.c_str(), dir, zto.c_str());
-#endif
         if (rc < 0) return failure(stage, errno);
         return {};
     }

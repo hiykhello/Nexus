@@ -1,5 +1,6 @@
 export module masque.connect_ip;
 import std;
+import encoding.hex;
 import platform.ip_address;
 import http.header;
 import masque.ip_control;
@@ -79,12 +80,11 @@ export namespace masque {
         std::optional<std::uint8_t> protocol;
     };
     namespace ip_uri_detail {
-        inline auto hex(char c) noexcept -> int {if(c>='0' && c<='9')return c-'0';if(c>='a' && c<='f')return c-'a'+10;if(c>='A' && c<='F')return c-'A'+10;return -1;}
         inline auto decode(std::string_view encoded,std::span<char> out,bool target) noexcept -> std::optional<std::size_t> {
             std::size_t size=0;
             for(std::size_t i=0;i<encoded.size();++i) {
                 unsigned char c=encoded[i];
-                if(c=='%') {if(i+2>=encoded.size())return {};auto a=hex(encoded[i+1]),b=hex(encoded[i+2]);if(a<0 || b<0)return {};c=static_cast<unsigned char>((a<<4)|b);i+=2;}
+                if(c=='%') {if(i+2>=encoded.size())return {};auto a=encoding::hex_value(encoded[i+1]),b=encoding::hex_value(encoded[i+2]);if(a<0 || b<0)return {};c=static_cast<unsigned char>((a<<4)|b);i+=2;}
                 else if(c==':' || c=='/' || c=='?' || c=='#')return {};
                 if(c<=0x20 || c>=0x7f || c=='%' || c=='?' || c=='#' || c=='[' || c==']' || c=='@' || c=='\\' ||
                    (!target && (c==':' || c=='/')) || size==out.size())return {};

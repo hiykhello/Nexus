@@ -8,8 +8,8 @@ export namespace cli::rule_fetch {
     inline constexpr bool http2_enabled=true;
 
     class Http2Pool {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        class Connection;
+        std::array<std::shared_ptr<Connection>,2> connections_;
     public:
         Http2Pool();
         ~Http2Pool();

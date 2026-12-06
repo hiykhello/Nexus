@@ -32,35 +32,6 @@ auto find_first_file(fs::path const& root, std::string_view a, std::string_view 
     return {};
 }
 
-auto read_file_text(fs::path const& path) -> std::string {
-    std::ifstream in(path);
-    if (!in) return {};
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
-auto extract_quoted_macro(std::string_view text, std::string_view macro) -> std::string {
-    auto pos = text.find(macro);
-    if (pos == std::string_view::npos) return {};
-    auto q1 = text.find('"', pos + macro.size());
-    if (q1 == std::string_view::npos) return {};
-    auto q2 = text.find('"', q1 + 1);
-    if (q2 == std::string_view::npos || q2 <= q1 + 1) return {};
-    return std::string(text.substr(q1 + 1, q2 - q1 - 1));
-}
-
-auto extract_int_macro(std::string_view text, std::string_view macro) -> std::string {
-    auto pos = text.find(macro);
-    if (pos == std::string_view::npos) return {};
-    pos += macro.size();
-    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t')) ++pos;
-    auto start = pos;
-    while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
-    if (pos == start) return {};
-    return std::string(text.substr(start, pos - start));
-}
-
 auto locate_managed_llvm() -> fs::path {
     std::error_code ec;
     std::string_view tc_dir = mcpp::toolchain_dir();
@@ -233,32 +204,6 @@ auto probe_static_musl_libs(fs::path const& sysroot) -> int {
         if (fs::is_directory(sysroot / "lib", ec)) {
             mcpp::link_search((sysroot / "lib").c_str());
         }
-    }
-
-    fs::path libz = usr_lib / "libz.a";
-    if (!fs::exists(libz, ec)) {
-        std::println("nexus-linux-musl-mimalloc build.mcpp: static libz.a not found at {} (install Alpine zlib-static)",
-                     libz.string());
-        return 1;
-    }
-    std::string zver = extract_quoted_macro(read_file_text(sysroot / "usr/include/zlib.h"), "ZLIB_VERSION");
-    if (zver.empty()) zver = "1.2.11";
-    mcpp::fact("musl.static.zlib", zver.c_str());
-    mcpp::floor("musl.static.zlib >= 1.2.11");
-
-    if (mcpp::has_feature("io-uring")) {
-        fs::path liburing = usr_lib / "liburing.a";
-        if (!fs::exists(liburing, ec)) {
-            std::println("nexus-linux-musl-mimalloc build.mcpp: feature 'io-uring' enabled but static liburing.a not found at {} (install Alpine liburing-dev or pass --no-io-uring)",
-                         liburing.string());
-            return 1;
-        }
-        std::string hdr = read_file_text(sysroot / "usr/include/liburing/io_uring_version.h");
-        std::string maj = extract_int_macro(hdr, "IO_URING_VERSION_MAJOR");
-        std::string min = extract_int_macro(hdr, "IO_URING_VERSION_MINOR");
-        std::string uver = (!maj.empty() && !min.empty()) ? (maj + "." + min) : "2.0";
-        mcpp::fact("musl.static.liburing", uver.c_str());
-        mcpp::floor("musl.static.liburing >= 2.0");
     }
 
     std::string_view gen = mcpp::env_or("NEXUS_PGO_GENERATE");

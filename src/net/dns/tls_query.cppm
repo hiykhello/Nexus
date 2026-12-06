@@ -33,6 +33,14 @@ export namespace dns {
 
     auto stop_tls_queries(corosio::io_context&) noexcept -> void;
     auto resume_tls_queries(corosio::io_context&) noexcept -> void;
+    inline auto reset_tls_queries(corosio::io_context& context) noexcept -> void {
+        stop_tls_queries(context);
+        resume_tls_queries(context);
+    }
+    inline auto reset_https_queries(corosio::io_context& context) noexcept -> void {
+        stop_https_queries(context);
+        resume_https_queries(context);
+    }
 
     class TlsQueryMaintenance {
         using Clock=std::chrono::steady_clock;

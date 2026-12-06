@@ -18,6 +18,7 @@ import quic.retry_token;
 import quic.tls_server;
 import net.datagram_driver;
 import platform.socket_options;
+import platform.udp_batch;
 import hysteria2.transport_options;
 import masque.session;
 import rules;
@@ -329,6 +330,7 @@ namespace relay {
             platform::disable_udp_connreset(platform::to_socket_handle(socket_.native_handle()));
             if (ep.is_v6()) if (auto ec = socket_.set_option(corosio::socket_option::v6_only(true))) return std::unexpected(ec);
             if (auto ec = socket_.bind(ep)) return std::unexpected(ec);
+            platform::tune_udp_buffers_native(platform::to_socket_handle(socket_.native_handle()));
             local_ = socket_.local_endpoint();
             running_ = true;
             try {

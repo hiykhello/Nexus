@@ -1,12 +1,4 @@
 // Reply transmission helpers for stream datagram routing.
-module;
-#if defined(__linux__)
-#include <fcntl.h>
-#include <sys/epoll.h>
-#include <unistd.h>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/wait_type.hpp>
-#endif
 export module net.stream_datagram_reply;
 import std;
 import capy;
@@ -14,6 +6,7 @@ import corosio;
 import net.datagram_frame;
 import net.udp_direct;
 import platform.stream_peer;
+export import net.stream_datagram_wait;
 
 export namespace net::stream_datagrams {
     using Clock = std::chrono::steady_clock;
@@ -21,6 +14,7 @@ export namespace net::stream_datagrams {
     namespace io = ::corosio;
 
     enum class ReplySendStatus : std::uint8_t { sent, dropped, failed };
+    enum class SyncReplyResult : std::uint8_t { sent, failed, need_async };
 
     struct UnmeteredDatagram {
         auto submit() noexcept -> void {}
@@ -43,6 +37,51 @@ export namespace net::stream_datagrams {
             state.session.count_traffic(false, payload_size, is_proxy);
     }
 
+    template<class Stream>
+    inline constexpr bool has_sync_send_packet =
+        !requires(Stream& s) { s.accounts_download; } &&
+        (requires(Stream& s, ProxyAddress const& a, std::span<std::uint8_t const> p, Clock::time_point now) {
+            { s.send_packet(a, p, now) } -> std::same_as<ReplySendStatus>;
+        } || requires(Stream& s, ProxyAddress const& a, std::span<std::uint8_t const> p) {
+            { s.send_packet(a, p) } -> std::same_as<ReplySendStatus>;
+        } || requires(Stream& s, ProxyAddress const& a, std::span<std::uint8_t const> p) {
+            { s.send_packet(a, p) } -> std::same_as<bool>;
+        });
+
+    template<class Stream>
+    auto invoke_sync_send_packet(Stream& incoming, ProxyAddress const& address,
+        std::span<std::uint8_t const> payload, Clock::time_point now) {
+        if constexpr (requires { { incoming.send_packet(address, payload, now) } -> std::same_as<ReplySendStatus>; })
+            return incoming.send_packet(address, payload, now);
+        else
+            return incoming.send_packet(address, payload);
+    }
+
+    template<class State>
+    auto try_send_reply_sync(State& state, ProxyAddress const& address, std::span<std::uint8_t const> payload,
+        bool is_proxy = false) -> SyncReplyResult {
+        if constexpr (!has_sync_send_packet<std::remove_reference_t<decltype(state.incoming)>>) {
+            (void)state; (void)address; (void)payload; (void)is_proxy;
+            return SyncReplyResult::need_async;
+        } else {
+            auto credit = reserve_datagram_bytes(state.session, false, payload.size());
+            if (!credit) return SyncReplyResult::need_async;
+            credit->submit();
+            auto const now = Clock::now();
+            auto res = invoke_sync_send_packet(state.incoming, address, payload, now);
+            if constexpr (std::same_as<decltype(res), ReplySendStatus>) {
+                if (res == ReplySendStatus::failed) return SyncReplyResult::failed;
+                if (res == ReplySendStatus::dropped) { credit->complete(0); return SyncReplyResult::sent; }
+            } else if (!res) {
+                return SyncReplyResult::failed;
+            }
+            credit->complete(payload.size());
+            count_download(state, payload.size(), is_proxy);
+            state.session.touched = now;
+            return SyncReplyResult::sent;
+        }
+    }
+
     template<class State>
     auto send_reply(State& state, ProxyAddress const& address, std::span<std::uint8_t const> payload,
         Clock::time_point deadline = Clock::now() + std::chrono::seconds(300), bool is_proxy = false) -> capy::task<bool> {
@@ -63,7 +102,21 @@ export namespace net::stream_datagrams {
             auto [error] = co_await io::delay(1ms);
             co_return !error && !state.session.closed;
         }
-        if constexpr (requires { state.incoming.send_packet(address, payload); }) {
+        if constexpr (has_sync_send_packet<std::remove_reference_t<decltype(state.incoming)>>) {
+            credit->submit();
+            auto const now = Clock::now();
+            auto res = invoke_sync_send_packet(state.incoming, address, payload, now);
+            if constexpr (std::same_as<decltype(res), ReplySendStatus>) {
+                if (res == ReplySendStatus::failed) co_return false;
+                if (res == ReplySendStatus::dropped) { credit->complete(0); co_return true; }
+            } else if (!res) {
+                co_return false;
+            }
+            credit->complete(payload.size());
+            count_download(state, payload.size(), is_proxy);
+            state.session.touched = now;
+            co_return true;
+        } else if constexpr (requires { state.incoming.send_packet(address, payload); }) {
             credit->submit();
             auto res = co_await state.incoming.send_packet(address, payload);
             if constexpr (std::same_as<decltype(res), ReplySendStatus>) {
@@ -83,79 +136,4 @@ export namespace net::stream_datagrams {
         state.session.touched = Clock::now();
         co_return true;
     }
-
-    class DirectSocketWait {
-#if defined(__linux__)
-        int ep_ = -1, wake_rd_ = -1, wake_wr_ = -1;
-        std::array<int, 2> watched_{-1, -1};
-        std::optional<io::posix_stream_descriptor> desc_;
-        bool stopped_ = false;
-    public:
-        explicit DirectSocketWait(io::io_context& ctx) {
-            ep_ = ::epoll_create1(EPOLL_CLOEXEC);
-            int pfds[2]{-1, -1};
-            if (ep_ >= 0 && ::pipe2(pfds, O_NONBLOCK | O_CLOEXEC) == 0) {
-                wake_rd_ = pfds[0]; wake_wr_ = pfds[1];
-                epoll_event ev{.events = EPOLLIN, .data = {.fd = wake_rd_}};
-                if (::epoll_ctl(ep_, EPOLL_CTL_ADD, wake_rd_, &ev) != 0) {
-                    ::close(wake_rd_); ::close(wake_wr_); wake_rd_ = wake_wr_ = -1;
-                }
-            }
-            if (ep_ >= 0) {
-                desc_.emplace(ctx);
-                if (desc_->assign(ep_)) { desc_.reset(); ::close(ep_); ep_ = -1; }
-            }
-        }
-        ~DirectSocketWait() { stop(); desc_.reset(); ep_ = -1; }
-        DirectSocketWait(DirectSocketWait const&) = delete;
-        auto operator=(DirectSocketWait const&) -> DirectSocketWait& = delete;
-        auto watch(std::array<int, 2> fds) noexcept -> void {
-            if (stopped_ || ep_ < 0) return;
-            for (std::size_t i = 0; i < 2; ++i) {
-                if (fds[i] >= 0 && fds[i] != watched_[i]) {
-                    if (watched_[i] >= 0) (void)::epoll_ctl(ep_, EPOLL_CTL_DEL, watched_[i], nullptr);
-                    epoll_event ev{.events = EPOLLIN, .data = {.fd = fds[i]}};
-                    if (::epoll_ctl(ep_, EPOLL_CTL_ADD, fds[i], &ev) == 0) watched_[i] = fds[i];
-                }
-            }
-        }
-        auto notify() const noexcept -> void {
-            if (wake_wr_ >= 0) { char b = 1; (void)::write(wake_wr_, &b, 1); }
-        }
-        auto wait(bool brief) -> capy::task<bool> {
-            using namespace std::chrono_literals;
-            if (stopped_) co_return false;
-            if (!desc_) { auto [ec] = co_await io::delay(brief ? 1ms : 5ms); co_return !ec && !stopped_; }
-            if (brief) { co_await io::delay(1ms); co_return !stopped_; }
-            auto [ec] = co_await desc_->wait(io::wait_type::read);
-            if (wake_rd_ >= 0) { std::array<char, 64> buf{}; while (::read(wake_rd_, buf.data(), buf.size()) > 0) {} }
-            co_return !ec && !stopped_;
-        }
-        auto stop() noexcept -> void {
-            if (stopped_) return;
-            stopped_ = true;
-            notify();
-            if (desc_) desc_->close();
-            if (wake_rd_ >= 0) { ::close(wake_rd_); wake_rd_ = -1; }
-            if (wake_wr_ >= 0) { ::close(wake_wr_); wake_wr_ = -1; }
-        }
-#else
-        capy::async_event wake_;
-        bool stopped_ = false;
-    public:
-        explicit DirectSocketWait(io::io_context&) noexcept {}
-        DirectSocketWait(DirectSocketWait const&) = delete;
-        auto operator=(DirectSocketWait const&) -> DirectSocketWait& = delete;
-        auto watch(std::array<int, 2>) noexcept -> void {}
-        auto notify() noexcept -> void { wake_.set(); }
-        auto wait(bool brief) -> capy::task<bool> {
-            using namespace std::chrono_literals;
-            if (stopped_) co_return false;
-            wake_.clear();
-            auto [ec] = co_await io::timeout(wake_.wait(), Clock::now() + (brief ? 1ms : 5ms));
-            co_return !stopped_ && ec != std::errc::operation_canceled;
-        }
-        auto stop() noexcept -> void { stopped_ = true; wake_.set(); }
-#endif
-    };
 }

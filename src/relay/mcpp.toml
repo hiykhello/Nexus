@@ -17,7 +17,6 @@ utility = { path = "../base/utility" }
 encoding = { path = "../base/encoding" }
 platform = { path = "../base/platform" }
 dns-group-core = { path = "../net/dns-shared" }
-nexus.ngcpp-proxy = { version = "=0.1.0", patches = ["../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
 
 [features]
 default = ["request-standard"]
@@ -38,20 +37,20 @@ openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-strea
 openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["endpoints/vpn_dns_registry.cppm", "endpoints/openconnect_otp.cppm", "endpoints/openconnect_dtls.cppm", "endpoints/openconnect_helpers.cppm", "endpoints/openconnect_outbound.cpp", "!endpoints/raw_l3_oc_disabled.cpp"] }
 host-dns = { sources = ["endpoints/host_dns_types.cppm", "endpoints/resolved_dns.cppm"] }
 endpoints-signals = { sources = ["endpoints/process_signals.cppm"] }
-endpoints-system = { implies = ["host-dns", "endpoints-signals", "wireguard", "protocols/wireguard-tun"], sources = ["endpoints/wireguard_spec.cppm", "endpoints/wireguard_spec.cpp", "endpoints/credentials.cppm", "endpoints/route_probe.cppm", "endpoints/owner.cppm", "endpoints/bootstrap.cppm", "endpoints/bootstrap.cpp"] }
+endpoints-system = { implies = ["host-dns", "endpoints-signals", "wireguard", "protocols/wireguard-tun"], sources = ["endpoints/wireguard_spec.cppm", "endpoints/wireguard_spec.cpp", "endpoints/credentials.cppm", "endpoints/route_probe.cppm", "endpoints/owner.cppm", "endpoints/owner_linux.cpp", "endpoints/bootstrap.cppm", "endpoints/bootstrap.cpp"] }
 ssh = { implies = ["protocols/ssh"], defines = ["NEXUS_ENABLE_SSH"], sources = ["ssh.cpp"] }
 naive-outbound = { implies = ["quic-ech", "protocols/naive-client"], defines = ["NEXUS_ENABLE_NAIVE"], sources = ["naive_outbound_h3.cppm", "naive_outbound_h2.cppm", "naive.cpp", "naive_inbound_disabled.cpp"] }
 naive = { implies = ["naive-outbound", "protocols/naive"], sources = ["naive_inbound_helpers.cppm", "http_modern_h1.cppm", "modern_h3_connect_udp.cppm", "modern_h3_inbound.cppm", "naive_inbound.cpp", "http_modern_inbound.cpp", "!naive_inbound_disabled.cpp"] }
 mesh-outbound = { implies = ["l3-tunnel", "protocols/wireguard"], sources = ["endpoints/mesh_outbound.cpp"] }
 dns-response = { implies = ["dns-group-core/dns-response", "policy/dns-response"], defines = ["NEXUS_DNS_RESPONSE"], sources = ["dns_response_transport.cpp", "dns_response_program.cpp"] }
-tproxy-udp = { implies = ["protocols/stream-datagrams"], defines = ["NEXUS_TPROXY_UDP"], sources = ["tproxy_reply_cache.cppm", "tproxy_udp.cpp"] }
+tproxy-udp = { implies = ["protocols/stream-datagrams"], defines = ["NEXUS_TPROXY_UDP"], sources = ["tproxy_reply_cache.cppm", "tproxy_reply_cache_linux.cpp", "tproxy_udp_linux.cpp", "tproxy_udp_stub.cpp"] }
 http-connect-tls = { implies = ["quic-ech", "protocols/tls"], sources = ["tcp_proxy_tls.cpp", "!tcp_proxy.cpp", "probe_h2_tls.cpp", "!probe_h2.cpp"] }
 request-standard = { sources = ["request_backend_default.cppm"] }
 fakeip = { implies = ["dns/fakeip"], defines = ["NEXUS_ENABLE_FAKEIP"], sources = ["request_backend_fakeip.cppm", "!request_backend_default.cppm"] }
 test-fakeip = { implies = ["fakeip", "dns/test-fakeip"], defines = ["NEXUS_TEST_FAKEIP"] }
 test-fakeip-lifetime = { implies = ["test-fakeip"], sources = ["../../tests/proxy_fakeip_lifetime_impl.cpp"] }
 test-fakeip-abandon = { implies = ["test-fakeip"], defines = ["NEXUS_TEST_FAKEIP_ABANDON"] }
-io-uring = { implies = ["protocols/io-uring", "platform/io-uring"], defines = ["NEXUS_ENABLE_IO_URING"] }
+io-uring = ["protocols/io-uring", "platform/io-uring"]
 h2mux = { implies = ["protocols/h2mux"], defines = ["NEXUS_ENABLE_H2MUX"], sources = ["mux_h2_outbound.cpp"] }
 mux-inbound = { implies = ["protocols/stream-datagrams", "h2mux"], sources = ["mux_inbound.cppm"] }
 vless-outbound = { implies = ["quic-ech", "protocols/vless-client", "protocols/stream-datagrams"], defines = ["NEXUS_ENABLE_VLESS"], sources = ["vless.cpp", "vless_inbound_disabled.cpp"] }
@@ -91,13 +90,7 @@ sni-demux = { sources = ["sni_demux.cppm", "sni_demux.cpp"] }
 reverse-tunnel = { sources = ["reverse_tunnel.cppm", "reverse_tunnel.cpp"] }
 tor = { defines = ["NEXUS_ENABLE_TOR"], sources = ["tor_outbound.cppm", "tor_outbound.cpp", "tor_tunnel.cpp"] }
 
-[feature-deps.wireguard]
-tun = { path = "../net/tun", default-features = false }
-
 [feature-deps.l3-mux]
-tun = { path = "../net/tun", default-features = false }
-
-[feature-deps.masque-outbound]
 tun = { path = "../net/tun", default-features = false }
 
 [target.'cfg(os = "linux")'.feature-deps.host-dns]
@@ -132,17 +125,22 @@ sources = ["unix_readiness_posix.cppm", "relay_platform_posix.cpp", "unix_listen
 sources = ["unix_readiness_windows.cppm", "relay_platform_windows.cpp", "socket_uid_windows.cpp", "unix_listener_stub.cpp"]
 
 [target.'cfg(os = "linux")'.build]
-sources = ["session_splice_linux.cpp", "socket_uid_linux.cpp", "process_owner_linux.cpp"]
+sources = [
+    "session_splice_linux.cpp", "socket_uid_linux.cpp", "process_owner_linux.cpp",
+    "relay_platform_linux.cpp", "unix_listener_linux.cpp", "!tproxy_udp_stub.cpp",
+]
 
 [target.'cfg(all(not(os = "linux"), not(os = "windows")))'.build]
-sources = ["socket_uid_posix.cpp"]
+sources = ["socket_uid_posix.cpp", "relay_platform_posix_other.cpp", "unix_listener_posix.cpp"]
 
 [target.'cfg(not(os = "linux"))'.build]
 sources = [
     "session_splice_stub.cpp", "process_owner_stub.cpp",
+    "!tproxy_reply_cache.cppm", "!tproxy_reply_cache_linux.cpp", "!tproxy_udp_linux.cpp",
     "!endpoints/host_dns_types.cppm", "!endpoints/resolved_dns.cppm", "!endpoints/process_signals.cppm",
     "!endpoints/wireguard_spec.cppm", "!endpoints/wireguard_spec.cpp", "!endpoints/credentials.cppm",
-    "!endpoints/route_probe.cppm", "!endpoints/owner.cppm", "!endpoints/bootstrap.cppm", "!endpoints/bootstrap.cpp",
+    "!endpoints/route_probe.cppm", "!endpoints/owner.cppm", "!endpoints/owner_linux.cpp",
+    "!endpoints/bootstrap.cppm", "!endpoints/bootstrap.cpp",
 ]
 
 [targets.relay-runtime]

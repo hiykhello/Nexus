@@ -451,7 +451,7 @@ namespace packet::endpoint_tun_detail {
 
     auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
-#if defined(__ANDROID__) || defined(NEXUS_ANDROID_SIDECAR)
+#ifdef NEXUS_ANDROID_SIDECAR
         (void)cfg; (void)plan; (void)cleanup_drained_out;
         return std::unexpected("endpoint system #true TUN requires host VpnService on Android");
 #else
@@ -468,7 +468,7 @@ namespace packet::endpoint_tun_detail {
 }
 namespace packet {
     auto has_physical_underlay_route(std::uint8_t family, std::array<std::uint8_t, 16> const& address) noexcept -> std::optional<bool> {
-#if defined(__ANDROID__) || defined(NEXUS_ANDROID_SIDECAR)
+#ifdef NEXUS_ANDROID_SIDECAR
         (void)family; (void)address; return std::nullopt;
 #else
         if (family != 4 && family != 6) return std::nullopt;

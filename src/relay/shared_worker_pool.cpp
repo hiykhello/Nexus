@@ -19,204 +19,170 @@ namespace relay {
     using namespace tcp_listener_detail;
     using namespace std::chrono_literals;
 
-    struct SharedWorkerPool::Impl {
-        struct Entry {
-            Server* parent = nullptr;
-            Server* worker = nullptr;
-            bool failed_reported = false;
-        };
-        struct CmdNode {
-            functional::function_ref<void()> fn;
-            std::mutex mu;
-            std::condition_variable cv;
-            bool done = false;
-            std::exception_ptr ex;
-            CmdNode* next = nullptr;
-            explicit CmdNode(functional::function_ref<void()> f) noexcept : fn(f) {}
-        };
-        struct Slot {
-            std::unique_ptr<io::io_context> io;
-            dns::TlsQueryMaintenance dns_maint;
-            std::vector<Entry> servers;
-            std::mutex ctrl_mu;
-            std::condition_variable ctrl_cv;
-            CmdNode* cmd_head = nullptr;
-            CmdNode* cmd_tail = nullptr;
-            std::atomic_bool has_cmds{false};
-            std::atomic_bool stop_requested{false};
-            std::atomic_bool exited{false};
-            std::thread thread;
-        };
-        std::vector<std::unique_ptr<Slot>> slots;
-        bool started = false;
-
-        static auto run_cmd_list(CmdNode* head) noexcept -> void {
-            while (head) {
-                auto* cur = head;
-                head = cur->next;
-                cur->next = nullptr;
-                try { cur->fn(); } catch (...) { cur->ex = std::current_exception(); }
-                {
-                    std::lock_guard slk(cur->mu);
-                    cur->done = true;
-                    cur->cv.notify_one();
-                }
-            }
-        }
-
-        static auto drain_cmds(Slot& slot) noexcept -> void {
-            if (!slot.has_cmds.load(std::memory_order_acquire)) return;
-            CmdNode* list = nullptr;
+    auto SharedWorkerPool::run_cmd_list(CmdNode* head) noexcept -> void {
+        while (head) {
+            auto* cur = head;
+            head = cur->next;
+            cur->next = nullptr;
+            try { cur->fn(); } catch (...) { cur->ex = std::current_exception(); }
             {
-                std::lock_guard lk(slot.ctrl_mu);
-                list = std::exchange(slot.cmd_head, nullptr);
-                slot.cmd_tail = nullptr;
-                slot.has_cmds.store(false, std::memory_order_release);
-            }
-            run_cmd_list(list);
-        }
-
-        static auto fail_all_attached(Slot& slot) noexcept -> void {
-            for (auto& e : slot.servers) {
-                if (e.parent && !e.failed_reported) {
-                    e.failed_reported = true;
-                    try { e.parent->record_failure({FailureKind::worker, {}}); } catch (...) {}
-                    e.parent->failed = true;
-                    e.parent->stopping = true;
-                    e.parent->context.stop();
-                }
+                std::lock_guard slk(cur->mu);
+                cur->done = true;
+                cur->cv.notify_one();
             }
         }
+    }
 
-        static auto run_slot_bounded(Slot& slot, std::chrono::milliseconds wait) -> void {
-            struct Guard {
-                io::io_context& ctx;
-                std::stop_source stop{};
-                bool armed = false, done = false;
-                ~Guard() {
-                    if (!armed || done) return;
-                    stop.request_stop();
-                    while (!done) {
-                        ctx.restart();
-                        try { if (!ctx.run_one()) break; } catch (...) {}
-                    }
-                }
-            } guard{*slot.io};
-            auto finish = [&]() noexcept { guard.done = true; slot.io->stop(); };
-            capy::run_async(slot.io->get_executor(), guard.stop.get_token(), finish,
-                [finish](std::exception_ptr) noexcept { finish(); })(
-                [](std::chrono::milliseconds d) -> capy::task<> { (void)co_await io::delay(d); }(wait));
-            guard.armed = true;
-            slot.io->restart();
-            if (slot.has_cmds.load(std::memory_order_seq_cst) ||
-                slot.stop_requested.load(std::memory_order_seq_cst)) {
-                guard.stop.request_stop();
-                return;
-            }
-            (void)slot.io->run();
+    auto SharedWorkerPool::drain_cmds(Slot& slot) noexcept -> void {
+        if (!slot.has_cmds.load(std::memory_order_acquire)) return;
+        CmdNode* list = nullptr;
+        {
+            std::lock_guard lk(slot.ctrl_mu);
+            list = std::exchange(slot.cmd_head, nullptr);
+            slot.cmd_tail = nullptr;
+            slot.has_cmds.store(false, std::memory_order_release);
         }
+        run_cmd_list(list);
+    }
 
-        static auto run_slot(Slot& slot, std::size_t index, std::size_t count) noexcept -> void {
-            platform::apply_worker_affinity(index, count);
-            try {
-                while (!slot.stop_requested.load(std::memory_order_acquire)) {
-                    drain_cmds(slot);
-                    if (slot.stop_requested.load(std::memory_order_acquire)) break;
-                    if (slot.servers.empty()) {
-                        std::unique_lock lk(slot.ctrl_mu);
-                        slot.ctrl_cv.wait_for(lk, 50ms, [&] {
-                            return slot.stop_requested.load(std::memory_order_acquire) || slot.cmd_head != nullptr;
-                        });
-                        continue;
-                    }
-                    auto wait = 200ms;
-                    bool has_active = false;
-                    for (auto& e : slot.servers) {
-                        if (!e.worker || e.failed_reported) continue;
-                        if (e.parent && e.parent->drain_requested.load(std::memory_order_acquire))
-                            e.worker->begin_drain();
-                        auto const cap = e.worker->prepare_poll();
-                        if (e.worker->drain_requested.load(std::memory_order_relaxed)) {
-                            wait = (e.worker->sessions.empty() && !e.worker->drained()) ? 0ms : std::min(wait, 20ms);
-                        } else if (!e.worker->sessions.empty()) {
-                            wait = std::min(wait, 100ms);
-                        }
-                        wait = std::min(wait, cap);
-                        has_active = true;
-                    }
-                    if (!has_active) {
-                        std::unique_lock lk(slot.ctrl_mu);
-                        slot.ctrl_cv.wait_for(lk, 50ms, [&] {
-                            return slot.stop_requested.load(std::memory_order_acquire) || slot.cmd_head != nullptr;
-                        });
-                        continue;
-                    }
-                    if (wait <= 0ms) {
-                        slot.io->restart();
-                        if (slot.has_cmds.load(std::memory_order_seq_cst) ||
-                            slot.stop_requested.load(std::memory_order_seq_cst))
-                            continue;
-                        (void)slot.io->poll();
-                    } else {
-                        run_slot_bounded(slot, wait);
-                    }
-                    auto const now = Clock::now();
-                    for (auto& e : slot.servers) {
-                        if (!e.worker || e.failed_reported) continue;
-                        e.worker->finish_poll(now, false);
-                        if (!e.worker->running) {
-                            e.failed_reported = true;
-                            if (e.parent) {
-                                e.parent->record_failure(e.worker->get_failure().value_or(RuntimeFailure{FailureKind::worker, {}}));
-                                e.parent->failed = true;
-                                e.parent->stopping = true;
-                                e.parent->context.stop();
-                            }
-                        }
-                    }
-                    slot.dns_maint.poll(*slot.io, now);
+    auto SharedWorkerPool::fail_all_attached(Slot& slot) noexcept -> void {
+        for (auto& e : slot.servers) {
+            if (e.parent && !e.failed_reported) {
+                e.failed_reported = true;
+                try { e.parent->record_failure({FailureKind::worker, {}}); } catch (...) {}
+                e.parent->failed = true;
+                e.parent->stopping = true;
+                e.parent->context.stop();
+            }
+        }
+    }
+
+    auto SharedWorkerPool::run_slot_bounded(Slot& slot, std::chrono::milliseconds wait) -> void {
+        struct Guard {
+            io::io_context& ctx;
+            std::stop_source stop{};
+            bool armed = false, done = false;
+            ~Guard() {
+                if (!armed || done) return;
+                stop.request_stop();
+                while (!done) {
+                    ctx.restart();
+                    try { if (!ctx.run_one()) break; } catch (...) {}
                 }
+            }
+        } guard{*slot.io};
+        auto finish = [&]() noexcept { guard.done = true; slot.io->stop(); };
+        capy::run_async(slot.io->get_executor(), guard.stop.get_token(), finish,
+            [finish](std::exception_ptr) noexcept { finish(); })(
+            [](std::chrono::milliseconds d) -> capy::task<> { (void)co_await io::delay(d); }(wait));
+        guard.armed = true;
+        slot.io->restart();
+        if (slot.has_cmds.load(std::memory_order_seq_cst) ||
+            slot.stop_requested.load(std::memory_order_seq_cst)) {
+            guard.stop.request_stop();
+            return;
+        }
+        (void)slot.io->run();
+    }
+
+    auto SharedWorkerPool::run_slot(Slot& slot, std::size_t index, std::size_t count) noexcept -> void {
+        platform::apply_worker_affinity(index, count);
+        try {
+            while (!slot.stop_requested.load(std::memory_order_acquire)) {
                 drain_cmds(slot);
-            } catch (...) {
-                fail_all_attached(slot);
+                if (slot.stop_requested.load(std::memory_order_acquire)) break;
+                if (slot.servers.empty()) {
+                    std::unique_lock lk(slot.ctrl_mu);
+                    slot.ctrl_cv.wait_for(lk, 50ms, [&] {
+                        return slot.stop_requested.load(std::memory_order_acquire) || slot.cmd_head != nullptr;
+                    });
+                    continue;
+                }
+                auto wait = 200ms;
+                bool has_active = false;
+                for (auto& e : slot.servers) {
+                    if (!e.worker || e.failed_reported) continue;
+                    if (e.parent && e.parent->drain_requested.load(std::memory_order_acquire))
+                        e.worker->begin_drain();
+                    auto const cap = e.worker->prepare_poll();
+                    if (e.worker->drain_requested.load(std::memory_order_relaxed)) {
+                        wait = (e.worker->sessions.empty() && !e.worker->drained()) ? 0ms : std::min(wait, 20ms);
+                    } else if (!e.worker->sessions.empty()) {
+                        wait = std::min(wait, 100ms);
+                    }
+                    wait = std::min(wait, cap);
+                    has_active = true;
+                }
+                if (!has_active) {
+                    std::unique_lock lk(slot.ctrl_mu);
+                    slot.ctrl_cv.wait_for(lk, 50ms, [&] {
+                        return slot.stop_requested.load(std::memory_order_acquire) || slot.cmd_head != nullptr;
+                    });
+                    continue;
+                }
+                if (wait <= 0ms) {
+                    slot.io->restart();
+                    if (slot.has_cmds.load(std::memory_order_seq_cst) ||
+                        slot.stop_requested.load(std::memory_order_seq_cst))
+                        continue;
+                    (void)slot.io->poll();
+                } else {
+                    run_slot_bounded(slot, wait);
+                }
+                auto const now = Clock::now();
+                for (auto& e : slot.servers) {
+                    if (!e.worker || e.failed_reported) continue;
+                    e.worker->finish_poll(now, false);
+                    if (!e.worker->running) {
+                        e.failed_reported = true;
+                        if (e.parent) {
+                            e.parent->record_failure(e.worker->get_failure().value_or(RuntimeFailure{FailureKind::worker, {}}));
+                            e.parent->failed = true;
+                            e.parent->stopping = true;
+                            e.parent->context.stop();
+                        }
+                    }
+                }
+                slot.dns_maint.poll(*slot.io, now);
             }
-            for (auto it = slot.servers.rbegin(); it != slot.servers.rend(); ++it) {
-                if (it->worker && !it->worker->worker_stopped) it->worker->stop();
-            }
-            slot.servers.clear();
-            CmdNode* tail = nullptr;
-            {
-                std::lock_guard lk(slot.ctrl_mu);
-                slot.exited.store(true, std::memory_order_release);
-                tail = std::exchange(slot.cmd_head, nullptr);
-                slot.cmd_tail = nullptr;
-                slot.has_cmds.store(false, std::memory_order_release);
-            }
-            run_cmd_list(tail);
-            slot.ctrl_cv.notify_all();
+            drain_cmds(slot);
+        } catch (...) {
+            fail_all_attached(slot);
         }
-    };
+        for (auto it = slot.servers.rbegin(); it != slot.servers.rend(); ++it) {
+            if (it->worker && !it->worker->worker_stopped) it->worker->stop();
+        }
+        slot.servers.clear();
+        CmdNode* tail = nullptr;
+        {
+            std::lock_guard lk(slot.ctrl_mu);
+            slot.exited.store(true, std::memory_order_release);
+            tail = std::exchange(slot.cmd_head, nullptr);
+            slot.cmd_tail = nullptr;
+            slot.has_cmds.store(false, std::memory_order_release);
+        }
+        run_cmd_list(tail);
+        slot.ctrl_cv.notify_all();
+    }
 
     SharedWorkerPool::~SharedWorkerPool() noexcept {
         stop();
-        delete impl_;
-        impl_ = nullptr;
     }
 
     auto SharedWorkerPool::create(unsigned workers)
         -> std::expected<std::unique_ptr<SharedWorkerPool>, std::error_code> {
         if (!workers) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         try {
-            auto impl = std::make_unique<Impl>();
-            impl->slots.reserve(workers);
+            auto pool = std::unique_ptr<SharedWorkerPool>(new SharedWorkerPool());
+            pool->slots_.reserve(workers);
             for (unsigned i = 0; i < workers; ++i) {
                 auto io = make_shared_io_context();
                 if (!io) return std::unexpected(io.error());
-                auto slot = std::make_unique<Impl::Slot>();
+                auto slot = std::make_unique<Slot>();
                 slot->io = std::move(*io);
-                impl->slots.push_back(std::move(slot));
+                pool->slots_.push_back(std::move(slot));
             }
-            return std::unique_ptr<SharedWorkerPool>(new SharedWorkerPool(impl.release()));
+            return pool;
         } catch (std::system_error const& e) {
             return std::unexpected(e.code());
         } catch (std::bad_alloc const&) {
@@ -225,33 +191,33 @@ namespace relay {
     }
 
     auto SharedWorkerPool::worker_count() const noexcept -> unsigned {
-        return impl_ ? static_cast<unsigned>(impl_->slots.size()) : 0u;
+        return static_cast<unsigned>(slots_.size());
     }
 
     auto SharedWorkerPool::running() const noexcept -> bool {
-        return impl_ && impl_->started;
+        return started_;
     }
 
     auto SharedWorkerPool::context(std::size_t index) noexcept -> io::io_context& {
-        return *impl_->slots[index]->io;
+        return *slots_[index]->io;
     }
 
     auto SharedWorkerPool::ensure_started() -> void {
-        if (!impl_ || impl_->started) return;
-        auto const count = impl_->slots.size();
+        if (started_) return;
+        auto const count = slots_.size();
         std::size_t launched = 0;
         try {
             for (std::size_t i = 0; i < count; ++i) {
-                auto* slot = impl_->slots[i].get();
+                auto* slot = slots_[i].get();
                 slot->stop_requested.store(false, std::memory_order_relaxed);
                 slot->exited.store(false, std::memory_order_relaxed);
-                slot->thread = std::thread([slot, i, count] { Impl::run_slot(*slot, i, count); });
+                slot->thread = std::thread([slot, i, count] { run_slot(*slot, i, count); });
                 ++launched;
             }
-            impl_->started = true;
+            started_ = true;
         } catch (...) {
             for (std::size_t i = 0; i < launched; ++i) {
-                auto& s = *impl_->slots[i];
+                auto& s = *slots_[i];
                 {
                     std::lock_guard lk(s.ctrl_mu);
                     s.stop_requested.store(true, std::memory_order_seq_cst);
@@ -260,15 +226,15 @@ namespace relay {
                 s.io->stop();
             }
             for (std::size_t i = 0; i < launched; ++i) {
-                if (impl_->slots[i]->thread.joinable()) impl_->slots[i]->thread.join();
+                if (slots_[i]->thread.joinable()) slots_[i]->thread.join();
             }
             throw;
         }
     }
 
     auto SharedWorkerPool::stop() noexcept -> void {
-        if (!impl_ || !impl_->started) return;
-        for (auto& sp : impl_->slots) {
+        if (!started_) return;
+        for (auto& sp : slots_) {
             {
                 std::lock_guard lk(sp->ctrl_mu);
                 sp->stop_requested.store(true, std::memory_order_seq_cst);
@@ -276,19 +242,19 @@ namespace relay {
             sp->ctrl_cv.notify_all();
             sp->io->stop();
         }
-        for (auto& sp : impl_->slots) {
+        for (auto& sp : slots_) {
             if (sp->thread.joinable()) sp->thread.join();
         }
-        impl_->started = false;
+        started_ = false;
     }
 
     auto SharedWorkerPool::exec_on_worker(std::size_t index, functional::function_ref<void()> fn) -> void {
-        auto& slot = *impl_->slots[index];
-        if (!impl_->started || !slot.thread.joinable() || std::this_thread::get_id() == slot.thread.get_id()) {
+        auto& slot = *slots_[index];
+        if (!started_ || !slot.thread.joinable() || std::this_thread::get_id() == slot.thread.get_id()) {
             fn();
             return;
         }
-        Impl::CmdNode cmd{fn};
+        CmdNode cmd{fn};
         {
             std::lock_guard lk(slot.ctrl_mu);
             if (slot.exited.load(std::memory_order_acquire)) {
@@ -308,13 +274,13 @@ namespace relay {
     }
 
     auto SharedWorkerPool::attach_on_worker(std::size_t index, Server* parent, Server* worker) -> void {
-        auto& servers = impl_->slots[index]->servers;
+        auto& servers = slots_[index]->servers;
         servers.push_back({parent, worker, false});
     }
 
     auto SharedWorkerPool::detach_on_worker(std::size_t index, Server* worker) noexcept -> void {
-        auto& servers = impl_->slots[index]->servers;
-        std::erase_if(servers, [worker](Impl::Entry const& e) noexcept { return e.worker == worker; });
+        auto& servers = slots_[index]->servers;
+        std::erase_if(servers, [worker](Entry const& e) noexcept { return e.worker == worker; });
     }
 
     auto Server::stop_pooled_workers() noexcept -> void {

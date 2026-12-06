@@ -1,5 +1,4 @@
 module;
-#if defined(__linux__)
 #include <netinet/in.h>
 #include <linux/if_arp.h>
 #include <linux/netfilter.h>
@@ -7,11 +6,9 @@ module;
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netlink.h>
 #include <cstring>
-#endif
 module platform.nftables;
 import std;
 import platform.socket_options;
-#if defined(__linux__)
 namespace platform::nftables {
     namespace {
         constexpr auto reg=NFT_REG_1;
@@ -25,8 +22,7 @@ namespace platform::nftables {
         auto inc_v6(std::array<std::uint8_t,16> a) noexcept -> std::optional<std::array<std::uint8_t,16>> { for (int i=15;i>=0;--i) if (++a[static_cast<std::size_t>(i)]!=0) return a; return std::nullopt; }
         auto merge_v4(std::span<Prefix const> prefixes) -> std::vector<V4Interval> {
             std::vector<V4Interval> raw, merged;
-            for (auto const& p : prefixes) {
-                if (p.family!=4) continue;
+            for (auto const& p : prefixes) if (p.family==4) {
                 std::uint32_t mask = p.length==0 ? 0u : p.length==32 ? 0xffffffffu : (~0u<<(32u-p.length));
                 std::uint32_t start = load_be32(p.address) & mask;
                 raw.push_back({start, start | ~mask});
@@ -36,20 +32,15 @@ namespace platform::nftables {
             merged.push_back(raw.front());
             for (std::size_t i=1;i<raw.size();++i) {
                 auto& b=merged.back();
-                if (b.end==0xffffffffu || raw[i].start<=b.end+1u) b.end=std::max(b.end,raw[i].end);
-                else merged.push_back(raw[i]);
+                if (b.end==0xffffffffu || raw[i].start<=b.end+1u) b.end=std::max(b.end,raw[i].end); else merged.push_back(raw[i]);
             }
             return merged;
         }
         auto merge_v6(std::span<Prefix const> prefixes) -> std::vector<V6Interval> {
             std::vector<V6Interval> raw, merged;
-            for (auto const& p : prefixes) {
-                if (p.family!=6) continue;
+            for (auto const& p : prefixes) if (p.family==6) {
                 auto start=p.address, end=p.address;
-                for (unsigned bit=p.length;bit<128;++bit) {
-                    start[bit/8]&=static_cast<std::uint8_t>(~(128u>>(bit%8)));
-                    end[bit/8]|=static_cast<std::uint8_t>(128u>>(bit%8));
-                }
+                for (unsigned bit=p.length;bit<128;++bit) { start[bit/8]&=static_cast<std::uint8_t>(~(128u>>(bit%8))); end[bit/8]|=static_cast<std::uint8_t>(128u>>(bit%8)); }
                 raw.push_back({start,end});
             }
             if (raw.empty()) return merged;
@@ -57,9 +48,7 @@ namespace platform::nftables {
             merged.push_back(raw.front());
             for (std::size_t i=1;i<raw.size();++i) {
                 auto& b=merged.back();
-                auto next=inc_v6(b.end);
-                if (!next || raw[i].start<=*next) { if (raw[i].end>b.end) b.end=raw[i].end; }
-                else merged.push_back(raw[i]);
+                if (auto next=inc_v6(b.end); !next || raw[i].start<=*next) { if (raw[i].end>b.end) b.end=raw[i].end; } else merged.push_back(raw[i]);
             }
             return merged;
         }
@@ -107,8 +96,14 @@ namespace platform::nftables {
                 nest(NFTA_LIST_ELEM,[&]{text(NFTA_EXPR_NAME,name); nest(NFTA_EXPR_DATA,write);});
             }
             auto meta(std::uint32_t key) -> void { expr("meta",[&]{u32(NFTA_META_KEY,key);u32(NFTA_META_DREG,reg);}); }
-            auto set_meta_mark(std::uint32_t mark) -> void {
-                expr("immediate",[&]{u32(NFTA_IMMEDIATE_DREG,reg);nest(NFTA_IMMEDIATE_DATA,[&]{raw(NFTA_DATA_VALUE,u32_bytes(mark));});});
+            auto set_meta_mark(std::uint32_t mark,std::uint32_t mask=0xffffffffU) -> void {
+                if (mask==0xffffffffU) {
+                    expr("immediate",[&]{u32(NFTA_IMMEDIATE_DREG,reg);nest(NFTA_IMMEDIATE_DATA,[&]{raw(NFTA_DATA_VALUE,u32_bytes(mark));});});
+                } else {
+                    std::uint32_t keep=~mask, value=mark&mask;
+                    meta(NFT_META_MARK);
+                    bitwise(u32_bytes(keep),u32_bytes(value));
+                }
                 expr("meta",[&]{u32(NFTA_META_KEY,NFT_META_MARK);u32(NFTA_META_SREG,reg);});
             }
             auto compare(std::span<std::uint8_t const> data,int op=NFT_CMP_EQ) -> void {
@@ -117,17 +112,20 @@ namespace platform::nftables {
             auto payload(std::uint32_t base,std::uint32_t offset,std::size_t length) -> void {
                 expr("payload",[&]{u32(NFTA_PAYLOAD_DREG,reg);u32(NFTA_PAYLOAD_BASE,base);u32(NFTA_PAYLOAD_OFFSET,offset);u32(NFTA_PAYLOAD_LEN,length);});
             }
-            auto bitwise(std::span<std::uint8_t const> mask) -> void {
+            auto bitwise(std::span<std::uint8_t const> mask,std::span<std::uint8_t const> xor_bytes={}) -> void {
+                std::array<std::uint8_t,16> zeros{};
+                auto xb=xor_bytes.empty() ? std::span<std::uint8_t const>(zeros).first(mask.size()) : xor_bytes;
                 expr("bitwise",[&]{
                     u32(NFTA_BITWISE_SREG,reg);u32(NFTA_BITWISE_DREG,reg);u32(NFTA_BITWISE_LEN,mask.size());
                     nest(NFTA_BITWISE_MASK,[&]{raw(NFTA_DATA_VALUE,mask);});
-                    nest(NFTA_BITWISE_XOR,[&]{raw(NFTA_DATA_VALUE,std::span<std::uint8_t const>(std::array<std::uint8_t,16>{}).first(mask.size()));});
+                    nest(NFTA_BITWISE_XOR,[&]{raw(NFTA_DATA_VALUE,xb);});
                 });
             }
             auto matches_mark(RoutingMarkFilter filter,int op=NFT_CMP_EQ) -> void {
                 meta(NFT_META_MARK);
                 if (filter.mask!=0xffffffffU) bitwise(u32_bytes(filter.mask));
-                compare(u32_bytes(filter.mark),op);
+                std::uint32_t target=filter.mark&filter.mask;
+                compare(u32_bytes(target),op);
             }
             auto uid_range(UidRange const& range) -> void {
                 meta(NFT_META_SKUID);
@@ -140,10 +138,10 @@ namespace platform::nftables {
                     compare(store_be32(range.max),NFT_CMP_LTE);
                 }
             }
-            auto destination(Prefix const& prefix) -> void {
+            auto address(Prefix const& prefix,bool src=false) -> void {
                 meta(NFT_META_NFPROTO); compare(std::array{std::uint8_t(prefix.family==4 ? NFPROTO_IPV4 : NFPROTO_IPV6)});
                 auto size=prefix.family==4 ? 4u : 16u;
-                payload(NFT_PAYLOAD_NETWORK_HEADER,prefix.family==4 ? 16 : 24,size);
+                payload(NFT_PAYLOAD_NETWORK_HEADER,prefix.family==4 ? (src ? 12u : 16u) : (src ? 8u : 24u),size);
                 if (prefix.length!=size*8) {
                     std::array<std::uint8_t,16> mask{};
                     for (unsigned i=0;i<prefix.length;++i) mask[i/8]|=std::uint8_t(128u>>(i%8));
@@ -151,6 +149,7 @@ namespace platform::nftables {
                 }
                 compare(std::span(prefix.address).first(size));
             }
+            auto destination(Prefix const& prefix) -> void { address(prefix,false); }
             auto lookup_daddr_set(bool ipv6,std::string_view set_name,bool invert) -> void {
                 meta(NFT_META_NFPROTO); compare(std::array{std::uint8_t(ipv6 ? NFPROTO_IPV6 : NFPROTO_IPV4)});
                 payload(NFT_PAYLOAD_NETWORK_HEADER,ipv6 ? 24 : 16,ipv6 ? 16 : 4);
@@ -222,8 +221,8 @@ namespace platform::nftables {
         auto emit_common_filters(Writer& w,std::string_view tbl,std::string_view ch,bool output,Redirect const& o) -> void {
             auto bypass=[&](auto&& m){w.emit_bypass(tbl,ch,m);};
             if (o.ipv4!=o.ipv6) bypass([&]{w.meta(NFT_META_NFPROTO);w.compare(std::array{std::uint8_t(o.ipv4 ? NFPROTO_IPV6 : NFPROTO_IPV4)});});
-            bypass([&]{w.matches_mark({o.socket_mark});});
-            if (o.reset_mark) bypass([&]{w.matches_mark({o.reset_mark});});
+            bypass([&]{w.matches_mark({o.socket_mark,o.socket_mark_mask});});
+            if (o.reset_mark) bypass([&]{w.matches_mark({o.reset_mark,o.reset_mark_mask});});
             bypass([&]{constexpr std::array<std::uint8_t,16> lo{'l','o'}; w.meta(output ? NFT_META_OIFNAME : NFT_META_IIFNAME); w.compare(lo);});
             for (auto const& iface : o.exclude_interfaces) bypass([&]{
                 w.meta(output ? NFT_META_OIFNAME : NFT_META_IIFNAME);
@@ -252,6 +251,8 @@ namespace platform::nftables {
             if (o.exclude_mark) bypass([&]{w.matches_mark(*o.exclude_mark);});
             if (o.include_mark) bypass([&]{w.matches_mark(*o.include_mark,NFT_CMP_NEQ);});
             if (output) for (auto const& range : o.exclude_uids) bypass([&]{w.uid_range(range);});
+            if (o.ipv4) { constexpr Prefix ll4{4,16,{169,254}}; bypass([&]{w.address(ll4,true);}); bypass([&]{w.address(ll4,false);}); }
+            if (o.ipv6) { constexpr Prefix ll6{6,10,{0xfe,0x80}}; bypass([&]{w.address(ll6,true);}); bypass([&]{w.address(ll6,false);}); }
         }
 
         auto emit_local_bypass(Writer& w,std::string_view tbl,std::string_view ch,Redirect const& o,SetFlags const& s,std::uint8_t l4=0,std::uint16_t port=0) -> void {
@@ -284,44 +285,45 @@ namespace platform::nftables {
             if (mode==1) w.open_chain(tbl,name,"nat",output ? NF_INET_LOCAL_OUT : NF_INET_PRE_ROUTING,-101);
             else if (mode==0) w.flush_chain(tbl,name);
             auto rule=[&](auto&& m,auto&& a){w.emit_rule(tbl,name,m,a);};
-            auto bypass=[&](auto&& m){w.emit_bypass(tbl,name,m);};
+            auto gated=[&](auto&& m,auto&& a){
+                if (output && !o.include_uids.empty()) for (auto const& r : o.include_uids) rule([&]{w.uid_range(r);m();},a);
+                else rule(m,a);
+            };
             auto tcp=[&]{w.meta(NFT_META_L4PROTO);w.compare(std::array{std::uint8_t(IPPROTO_TCP)});};
-            auto active_mark = output ? o.output_mark : o.input_mark;
-            auto divert=[&]{ if (active_mark) w.set_meta_mark(active_mark); w.redirect(o.port); };
-            bypass([&]{w.meta(NFT_META_L4PROTO);w.compare(std::array{std::uint8_t(IPPROTO_TCP)},NFT_CMP_NEQ);});
-            if (o.exclude_mptcp) bypass([&]{
-                w.expr("exthdr",[&]{
-                    w.u32(NFTA_EXTHDR_DREG,reg);w.u8(NFTA_EXTHDR_TYPE,30);
-                    w.u32(NFTA_EXTHDR_OFFSET,0);w.u32(NFTA_EXTHDR_LEN,1);
-                    w.u32(NFTA_EXTHDR_FLAGS,NFT_EXTHDR_F_PRESENT);w.u32(NFTA_EXTHDR_OP,NFT_EXTHDR_OP_TCPOPT);
-                });
+            auto active_mark=output ? o.output_mark : o.input_mark, active_mask=output ? o.output_mark_mask : o.input_mark_mask;
+            auto divert=[&]{ if (active_mark) w.set_meta_mark(active_mark,active_mask); w.redirect(o.port); };
+            w.emit_bypass(tbl,name,[&]{w.meta(NFT_META_L4PROTO);w.compare(std::array{std::uint8_t(IPPROTO_TCP)},NFT_CMP_NEQ);});
+            if (o.exclude_mptcp) w.emit_bypass(tbl,name,[&]{
+                w.expr("exthdr",[&]{ w.u32(NFTA_EXTHDR_DREG,reg);w.u8(NFTA_EXTHDR_TYPE,30);w.u32(NFTA_EXTHDR_OFFSET,0);w.u32(NFTA_EXTHDR_LEN,1);w.u32(NFTA_EXTHDR_FLAGS,NFT_EXTHDR_F_PRESENT);w.u32(NFTA_EXTHDR_OP,NFT_EXTHDR_OP_TCPOPT); });
                 w.compare(std::array{std::uint8_t(1)});
             });
             emit_common_filters(w,tbl,name,output,o);
             if (!output && (!o.protected_destinations.empty() || o.port==53)) emit_local_bypass(w,tbl,name,o,s,IPPROTO_TCP,o.port);
-            for (auto const& prefix : o.protected_destinations) rule([&]{tcp();w.destination(prefix);},divert);
-            if (o.intercept_dns && o.port!=53)
-                rule([&]{tcp();w.payload(NFT_PAYLOAD_TRANSPORT_HEADER,2,2);w.compare(std::array<std::uint8_t,2>{0,53});},divert);
+            for (auto const& prefix : o.protected_destinations) gated([&]{tcp();w.destination(prefix);},divert);
             if (!output) emit_local_bypass(w,tbl,name,o,s);
             emit_dest_filters(w,tbl,name,o,s);
-            if (output && !o.include_uids.empty())
-                for (auto const& range : o.include_uids) rule([&]{tcp();w.uid_range(range);},divert);
-            else rule(tcp,divert);
+            if (o.intercept_dns && o.port!=53) gated([&]{tcp();w.payload(NFT_PAYLOAD_TRANSPORT_HEADER,2,2);w.compare(std::array<std::uint8_t,2>{0,53});},divert);
+            gated(tcp,divert);
         }
 
         auto tproxy_chain(Writer& w,std::string_view tbl,std::string_view name,bool output,Redirect const& o,SetFlags const& s,int mode=1) -> void {
             if (mode==1) w.open_chain(tbl,name,output ? "route" : "filter",output ? NF_INET_LOCAL_OUT : NF_INET_PRE_ROUTING,-150);
             else if (mode==0) w.flush_chain(tbl,name);
             auto rule=[&](auto&& m,auto&& a){w.emit_rule(tbl,name,m,a);};
+            auto gated=[&](auto&& m,auto&& a){
+                if (output && !o.include_uids.empty()) for (auto const& r : o.include_uids) rule([&]{w.uid_range(r);m();},a);
+                else rule(m,a);
+            };
             auto udp=[&]{w.meta(NFT_META_L4PROTO);w.compare(std::array{std::uint8_t(IPPROTO_UDP)});};
             std::uint16_t port = o.tproxy_port ? o.tproxy_port : o.port;
+            auto mark_udp=[&]{w.set_meta_mark(o.tproxy_mark,o.tproxy_mark_mask);};
             w.emit_bypass(tbl,name,[&]{w.meta(NFT_META_L4PROTO);w.compare(std::array{std::uint8_t(IPPROTO_UDP)},NFT_CMP_NEQ);});
             if (!output) {
                 // Locally-originated UDP marked in tproxy_output re-enters prerouting on "lo":
                 // divert before emit_common_filters's iifname=="lo" bypass!
                 constexpr std::array<std::uint8_t,16> lo{'l','o'};
                 auto emit_lo_tp=[&](std::uint8_t fam){
-                    rule([&]{w.meta(NFT_META_IIFNAME);w.compare(lo);w.matches_mark({o.tproxy_mark});
+                    rule([&]{w.meta(NFT_META_IIFNAME);w.compare(lo);w.matches_mark({o.tproxy_mark,o.tproxy_mark_mask});
                              w.meta(NFT_META_NFPROTO);w.compare(std::array{fam});udp();},
                          [&]{w.tproxy(fam,port);w.accept();});
                 };
@@ -330,36 +332,25 @@ namespace platform::nftables {
             }
             emit_common_filters(w,tbl,name,output,o);
             if (!output && (!o.protected_destinations.empty() || port==53)) emit_local_bypass(w,tbl,name,o,s,IPPROTO_UDP,port);
-            for (auto const& prefix : o.protected_destinations) {
-                if ((prefix.family==4 && o.ipv4) || (prefix.family==6 && o.ipv6)) {
-                    std::uint8_t fam = prefix.family==4 ? NFPROTO_IPV4 : NFPROTO_IPV6;
-                    if (output) rule([&]{udp();w.destination(prefix);},[&]{w.set_meta_mark(o.tproxy_mark);});
-                    else rule([&]{udp();w.destination(prefix);},[&]{w.set_meta_mark(o.tproxy_mark);w.tproxy(fam,port);w.accept();});
-                }
+            for (auto const& prefix : o.protected_destinations) if ((prefix.family==4 && o.ipv4) || (prefix.family==6 && o.ipv6)) {
+                std::uint8_t fam = prefix.family==4 ? NFPROTO_IPV4 : NFPROTO_IPV6;
+                if (output) gated([&]{udp();w.destination(prefix);},mark_udp);
+                else rule([&]{udp();w.destination(prefix);},[&]{mark_udp();w.tproxy(fam,port);w.accept();});
             }
+            if (!output) emit_local_bypass(w,tbl,name,o,s);
+            emit_dest_filters(w,tbl,name,o,s);
             if (o.intercept_udp_dns && port!=53) {
                 auto dns53=[&]{w.payload(NFT_PAYLOAD_TRANSPORT_HEADER,2,2);w.compare(std::array<std::uint8_t,2>{0,53});};
-                if (output) rule([&]{udp();dns53();},[&]{w.set_meta_mark(o.tproxy_mark);});
+                if (output) gated([&]{udp();dns53();},mark_udp);
                 else {
-                    auto divert_dns=[&](std::uint8_t fam){
-                        rule([&]{w.meta(NFT_META_NFPROTO);w.compare(std::array{fam});udp();dns53();},
-                             [&]{w.set_meta_mark(o.tproxy_mark);w.tproxy(fam,port);w.accept();});
-                    };
+                    auto divert_dns=[&](std::uint8_t fam){ rule([&]{w.meta(NFT_META_NFPROTO);w.compare(std::array{fam});udp();dns53();},[&]{mark_udp();w.tproxy(fam,port);w.accept();}); };
                     if (o.ipv4) divert_dns(NFPROTO_IPV4);
                     if (o.ipv6) divert_dns(NFPROTO_IPV6);
                 }
             }
-            if (!output) emit_local_bypass(w,tbl,name,o,s);
-            emit_dest_filters(w,tbl,name,o,s);
-            if (output) {
-                auto mark_udp=[&]{w.set_meta_mark(o.tproxy_mark);};
-                if (!o.include_uids.empty()) for (auto const& r : o.include_uids) rule([&]{udp();w.uid_range(r);},mark_udp);
-                else rule(udp,mark_udp);
-            } else {
-                auto emit_tp=[&](std::uint8_t fam){
-                    rule([&]{w.meta(NFT_META_NFPROTO);w.compare(std::array{fam});udp();},
-                         [&]{w.set_meta_mark(o.tproxy_mark);w.tproxy(fam,port);w.accept();});
-                };
+            if (output) gated(udp,mark_udp);
+            else {
+                auto emit_tp=[&](std::uint8_t fam){ rule([&]{w.meta(NFT_META_NFPROTO);w.compare(std::array{fam});udp();},[&]{mark_udp();w.tproxy(fam,port);w.accept();}); };
                 if (o.ipv4) emit_tp(NFPROTO_IPV4);
                 if (o.ipv6) emit_tp(NFPROTO_IPV6);
             }
@@ -375,10 +366,14 @@ namespace platform::nftables {
                 return name[0]!='\0' && nul!=name.end() && std::ranges::all_of(std::span(name).subspan(static_cast<std::size_t>(nul-name.begin())),[](char c){return c=='\0';});
             };
             auto valid_uid=[](UidRange const& r){return r.min<=r.max;};
+            auto valid_opt_mark=[](std::uint32_t m,std::uint32_t mask){return !m || RoutingMarkFilter{m,mask}.valid();};
             return table.starts_with("nexus_auto_redirect_") && table.size()<=63 &&
                 std::ranges::all_of(table,[](char c){return c=='_'||(c>='0'&&c<='9')||(c>='a'&&c<='z');}) &&
                 first && first<=std::numeric_limits<std::uint32_t>::max()-65536 &&
                 (!redirect || (redirect->port && redirect->socket_mark && (redirect->ipv4 || redirect->ipv6) &&
+                    RoutingMarkFilter{redirect->socket_mark,redirect->socket_mark_mask}.valid() &&
+                    valid_opt_mark(redirect->input_mark,redirect->input_mark_mask) && valid_opt_mark(redirect->output_mark,redirect->output_mark_mask) &&
+                    valid_opt_mark(redirect->reset_mark,redirect->reset_mark_mask) && valid_opt_mark(redirect->tproxy_mark,redirect->tproxy_mark_mask) &&
                     (!redirect->include_mark || redirect->include_mark->valid()) && (!redirect->exclude_mark || redirect->exclude_mark->valid()) &&
                     redirect->excludes.size()<=kMaxCidrs && redirect->includes.size()<=kMaxCidrs &&
                     redirect->protected_destinations.size()<=2 && redirect->local_destinations.size()<=32 &&
@@ -497,4 +492,3 @@ namespace platform::nftables {
         w.fence(NFNL_MSG_BATCH_END); return w.release();
     }
 }
-#endif

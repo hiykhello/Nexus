@@ -6,6 +6,7 @@ import std;
 import crypto;
 import naive.h2_connect;
 import net.connection_pool;
+import net.operation_token;
 import net.datagram_frame;
 import net.stream_relay;
 import platform.socket_options;
@@ -221,7 +222,7 @@ namespace relay::naive_out_detail {
             if (auto reused = pool.acquire(exclude_seq)) co_return AcquireResult{.lease = std::move(*reused), .reused = true};
         }
         auto wait = corosio::timeout(starting.scoped_lock(), deadline);
-        auto [lock_ec, lock] = co_await LocalOpToken(std::move(wait), caller_stop);
+        auto [lock_ec, lock] = co_await net::OperationToken(std::move(wait), caller_stop);
         if (lock_ec || caller_stop.stop_requested() || stopped || Clock::now() >= deadline)
             co_return AcquireResult{.error = Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
         if (allow_reuse) {
@@ -318,7 +319,7 @@ namespace relay::naive_out_detail {
                 auto open_dl = (attempt == 0 && res.reused) ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
                 auto open_op = lease_->connection().open_connect(
                     authority, profile_.auth_header, profile_.extra_headers, profile_.padding, open_dl);
-                auto st = co_await LocalOpToken(std::move(open_op), stop_);
+                auto st = co_await net::OperationToken(std::move(open_op), stop_);
                 if (st && !canceled_ && !session_.closed) {
                     stream_ = std::move(*st);
                     ready_ = true;

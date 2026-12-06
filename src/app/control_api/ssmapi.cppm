@@ -85,6 +85,11 @@ export namespace control_api::ssmapi {
         auto find_mut(std::string_view name) noexcept -> UserRecord*;
         auto find_const(std::string_view name) const noexcept -> UserRecord const*;
     public:
+        UserStore() = default;
+        UserStore(UserStore const&) = delete;
+        auto operator=(UserStore const&) -> UserStore& = delete;
+        UserStore(UserStore&& other) noexcept;
+        auto operator=(UserStore&& other) noexcept -> UserStore&;
         ~UserStore();
         [[nodiscard]] auto upsert_user(UserRecord user) -> std::expected<void, std::string>;
         [[nodiscard]] auto remove_user(std::string_view username) -> bool;

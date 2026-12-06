@@ -40,6 +40,22 @@ namespace control_api::ssmapi {
         }
     }
 
+    UserStore::UserStore(UserStore&& other) noexcept {
+        std::lock_guard lock(other.mutex_);
+        users_ = std::move(other.users_);
+        index_ = std::move(other.index_);
+    }
+
+    auto UserStore::operator=(UserStore&& other) noexcept -> UserStore& {
+        if (this != &other) {
+            std::scoped_lock lock(mutex_, other.mutex_);
+            for (auto& u : users_) cleanse_string(u.u_psk);
+            users_ = std::move(other.users_);
+            index_ = std::move(other.index_);
+        }
+        return *this;
+    }
+
     UserStore::~UserStore() {
         std::lock_guard lock(mutex_);
         for (auto& u : users_) cleanse_string(u.u_psk);

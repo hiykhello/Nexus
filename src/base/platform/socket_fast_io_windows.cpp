@@ -18,6 +18,7 @@ module platform.socket_fast_io;
 import std;
 import platform.ip_address;
 import platform.socket_options;
+import platform.udp_batch;
 
 namespace platform {
     namespace {
@@ -203,6 +204,7 @@ namespace platform {
             close_unadopted_socket(handle);
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));
         }
+        tune_udp_buffers_native(handle);
         return BoundUdpSocketHandle{handle, *peer};
     }
 

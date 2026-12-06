@@ -31,6 +31,9 @@ export namespace dns {
         bool initialized_ = false;
         mutable std::shared_mutex mutex_;
         bool shared_;
+        [[nodiscard]] auto key_hash(CacheKeyView key) const noexcept -> std::size_t {
+            return detail::siphash_cache_key(hash_key_, key);
+        }
         [[nodiscard]] auto key_hash(CacheKey const& key) const noexcept -> std::size_t {
             return detail::siphash_cache_key(hash_key_, key);
         }
@@ -67,6 +70,8 @@ export namespace dns {
             std::shared_lock lock(mutex_);
             return entries_.size();
         }
+        [[nodiscard]] auto lookup_state(CacheKeyView key, std::uint64_t now, bool want_stale = false)
+            -> std::expected<AddressLookupResult, CacheError>;
         [[nodiscard]] auto lookup(CacheKey key, std::uint64_t now)
             -> std::expected<std::optional<AddressAnswer>, CacheError>;
         // Positive entries only. A stale hit has TTL 1 and is unavailable when

@@ -338,33 +338,26 @@ namespace platform::network {
             routes.push_back(route);
             return {};
         }
+        auto drain_watch(detail::MonitorBackend& backend, bool* saw_topology = nullptr)
+            -> std::expected<std::size_t, nl::Failure> {
+            return backend.watch.drain(backend.query.receive_buffer(),
+                [saw_topology](nl::Message msg) -> std::expected<void, nl::Failure> {
+                    if (saw_topology && msg.header.nlmsg_type != abi::RTM_NEWNEIGH &&
+                        msg.header.nlmsg_type != abi::RTM_NEWNEIGH + 1)
+                        *saw_topology = true;
+                    return {};
+                });
+        }
     }
 
-    struct Monitor::Impl {
-        nl::Socket<> query_;
-        nl::Watch watch_;
-        auto drain(bool* saw_topology = nullptr) -> std::expected<std::size_t, nl::Failure> {
-            return watch_.drain(query_.receive_buffer(), [saw_topology](nl::Message msg) -> std::expected<void, nl::Failure> {
-                if (saw_topology && msg.header.nlmsg_type != abi::RTM_NEWNEIGH && msg.header.nlmsg_type != abi::RTM_NEWNEIGH + 1)
-                    *saw_topology = true;
-                return {};
-            });
-        }
-    };
-
-    Monitor::Monitor(bool include_neighbors)
-        : impl_(std::make_unique<Impl>()), include_neighbors_(include_neighbors) {}
-    Monitor::~Monitor() = default;
-
-    auto Monitor::started() const noexcept -> bool { return impl_ && impl_->watch_.native_handle() >= 0; }
+    auto Monitor::started() const noexcept -> bool { return backend_.watch.native_handle() >= 0; }
 
     auto Monitor::start(Clock::time_point deadline) -> std::expected<void, MonitorFailure> {
-        if (!impl_) return fail_monitor(MonitorError::closed);
-        if (impl_->watch_.native_handle() >= 0 || impl_->query_.native_handle() >= 0)
+        if (backend_.watch.native_handle() >= 0 || backend_.query.native_handle() >= 0)
             return fail_monitor(MonitorError::configuration);
-        if (auto watched = impl_->watch_.open(std::span(groups).first(groups.size() - (include_neighbors_ ? 0 : 1))); !watched)
+        if (auto watched = backend_.watch.open(std::span(groups).first(groups.size() - (include_neighbors_ ? 0 : 1))); !watched)
             return std::unexpected(to_monitor_failure(watched.error()));
-        if (auto queried = impl_->query_.open(); !queried) {
+        if (auto queried = backend_.query.open(); !queried) {
             stop();
             return std::unexpected(to_monitor_failure(queried.error()));
         }
@@ -374,9 +367,9 @@ namespace platform::network {
     }
 
     auto Monitor::poll(Clock::time_point deadline) -> std::expected<bool, MonitorFailure> {
-        if (!impl_ || impl_->watch_.native_handle() < 0) return fail_monitor(MonitorError::closed);
+        if (backend_.watch.native_handle() < 0) return fail_monitor(MonitorError::closed);
         bool saw_topology = false;
-        auto notices = impl_->drain(&saw_topology);
+        auto notices = drain_watch(backend_, &saw_topology);
         if (!notices) { saw_topology = true; invalidate(); }
         else if (*notices && saw_topology) invalidate();
         if (!notices && notices.error().code != nl::Error::uncertain && notices.error().code != nl::Error::limit)
@@ -388,7 +381,7 @@ namespace platform::network {
                 next->neighbors.clear();
                 next->gateway_macs = {};
                 bool overflow = false;
-                auto neighbors = impl_->query_.dump(abi::RTM_GETNEIGH, abi::AF_UNSPEC, deadline,
+                auto neighbors = backend_.query.dump(abi::RTM_GETNEIGH, abi::AF_UNSPEC, deadline,
                     [&](nl::Message message) { return read_neighbor(message, *next, overflow, neighbor_limit_); });
                 if (!neighbors) return std::unexpected(to_monitor_failure(neighbors.error()));
                 std::ranges::sort(next->neighbors, {}, neighbor_key);
@@ -404,36 +397,36 @@ namespace platform::network {
     }
 
     auto Monitor::refresh(Clock::time_point deadline) -> std::expected<void, MonitorFailure> {
-        if (!impl_ || impl_->watch_.native_handle() < 0) return fail_monitor(MonitorError::closed);
+        if (backend_.watch.native_handle() < 0) return fail_monitor(MonitorError::closed);
         invalidate();
         if (generation_ == std::numeric_limits<std::uint64_t>::max()) return fail_monitor(MonitorError::sequence_exhausted);
         while (Clock::now() < deadline) {
-            auto previous = impl_->drain();
+            auto previous = drain_watch(backend_);
             if (!previous) {
                 if (previous.error().code == nl::Error::uncertain || previous.error().code == nl::Error::limit) continue;
                 return std::unexpected(to_monitor_failure(previous.error()));
             }
             auto candidate = std::make_shared<Snapshot>();
-            auto links = impl_->query_.dump(abi::RTM_GETLINK, abi::AF_UNSPEC, deadline,
+            auto links = backend_.query.dump(abi::RTM_GETLINK, abi::AF_UNSPEC, deadline,
                 [&](nl::Message message) { return read_link(message, candidate->links); });
             if (!links) return std::unexpected(to_monitor_failure(links.error()));
-            auto addresses = impl_->query_.dump(abi::RTM_GETADDR, abi::AF_UNSPEC, deadline,
+            auto addresses = backend_.query.dump(abi::RTM_GETADDR, abi::AF_UNSPEC, deadline,
                 [&](nl::Message message) { return read_address(message, candidate->addresses); });
             if (!addresses) return std::unexpected(to_monitor_failure(addresses.error()));
             for (auto family : {abi::AF_INET, abi::AF_INET6}) {
-                auto routes = impl_->query_.dump(abi::RTM_GETROUTE, family, deadline,
+                auto routes = backend_.query.dump(abi::RTM_GETROUTE, family, deadline,
                     [&](nl::Message message) { return read_route(message, candidate->routes); });
                 if (!routes) return std::unexpected(to_monitor_failure(routes.error()));
             }
             if (include_neighbors_) {
                 bool overflow = false;
-                auto neighbors = impl_->query_.dump(abi::RTM_GETNEIGH, abi::AF_UNSPEC, deadline,
+                auto neighbors = backend_.query.dump(abi::RTM_GETNEIGH, abi::AF_UNSPEC, deadline,
                     [&](nl::Message message) { return read_neighbor(message, *candidate, overflow, neighbor_limit_); });
                 if (!neighbors) return std::unexpected(to_monitor_failure(neighbors.error()));
                 std::ranges::sort(candidate->neighbors, {}, neighbor_key);
                 set_gateway_macs(*candidate);
             }
-            auto changed = impl_->drain();
+            auto changed = drain_watch(backend_);
             if (!changed) {
                 if (changed.error().code == nl::Error::uncertain || changed.error().code == nl::Error::limit) continue;
                 return std::unexpected(to_monitor_failure(changed.error()));
@@ -476,6 +469,7 @@ namespace platform::network {
 
     auto Monitor::stop() noexcept -> void {
         invalidate();
-        if (impl_) { impl_->watch_.close(); impl_->query_.close(); }
+        backend_.watch.close();
+        backend_.query.close();
     }
 }

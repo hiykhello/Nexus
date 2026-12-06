@@ -1,5 +1,4 @@
 module;
-#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -8,19 +7,29 @@ module;
 #include <windows.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
-#endif
 
 module packet.tun_network_windows;
 import std;
 
 namespace packet {
-    auto plan_windows_tun_network(TunRoutePlanInput const& input)
-        -> std::expected<TunRoutePlan, std::string> {
-        return plan_cross_platform_tun_routes(input);
-    }
+    struct WindowsTunNetworkHelper {
+        using RawFn = WindowsTunNetwork::RawFn;
+        using RawUnicastRow = WindowsTunNetwork::RawUnicastRow;
+        using ForwardRecord = WindowsTunNetwork::ForwardRecord;
+        using SavedIfaceState = WindowsTunNetwork::SavedIfaceState;
+        static_assert(std::is_trivially_copyable_v<MIB_UNICASTIPADDRESS_ROW>);
+        static_assert(std::is_trivially_copyable_v<MIB_IPFORWARD_ROW2>);
+        static_assert(std::is_trivially_copyable_v<MIB_IPINTERFACE_ROW>);
+        static_assert(sizeof(MIB_UNICASTIPADDRESS_ROW) <= sizeof(RawUnicastRow::bytes) &&
+                      alignof(MIB_UNICASTIPADDRESS_ROW) <= alignof(RawUnicastRow));
+        static_assert(sizeof(MIB_IPFORWARD_ROW2) <= sizeof(ForwardRecord::row) &&
+                      alignof(MIB_IPFORWARD_ROW2) <= alignof(ForwardRecord));
+        static_assert(sizeof(MIB_IPINTERFACE_ROW) <= sizeof(SavedIfaceState::row) &&
+                      alignof(MIB_IPINTERFACE_ROW) <= alignof(SavedIfaceState));
+    };
 
-#if defined(_WIN32)
     namespace {
+        using RawFn = WindowsTunNetworkHelper::RawFn;
         using InitUnicastFn = decltype(&::InitializeUnicastIpAddressEntry);
         using CreateUnicastFn = decltype(&::CreateUnicastIpAddressEntry);
         using GetUnicastFn = decltype(&::GetUnicastIpAddressEntry);
@@ -42,6 +51,17 @@ namespace packet {
         static_assert(!std::is_invocable_v<InitIpIfaceFn, ADDRESS_FAMILY, PMIB_IPINTERFACE_ROW>,
             "InitializeIpInterfaceEntry does not take an ADDRESS_FAMILY parameter");
 
+        template <class Fn> auto as_fn(RawFn fn) noexcept -> Fn { return reinterpret_cast<Fn>(fn); }
+        template <class Fn> auto to_raw_fn(Fn fn) noexcept -> RawFn { return reinterpret_cast<RawFn>(fn); }
+        template <class T, std::size_t N> auto load_row(std::array<std::uint8_t, N> const& src) noexcept -> T {
+            static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= N);
+            T dst{}; std::memcpy(&dst, src.data(), sizeof(T)); return dst;
+        }
+        template <std::size_t N, class T> auto store_row(T const& src) noexcept -> std::array<std::uint8_t, N> {
+            static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= N);
+            std::array<std::uint8_t, N> dst{}; std::memcpy(dst.data(), &src, sizeof(T)); return dst;
+        }
+
         struct ResolvedExclude {
             NET_LUID luid{};
             SOCKADDR_INET next_hop{};
@@ -57,15 +77,6 @@ namespace packet {
                 std::memcpy(&dst.Ipv6.sin6_addr, cidr.address.data(), 16);
             }
         }
-        struct SavedIfaceState {
-            bool valid = false;
-            MIB_IPINTERFACE_ROW row{};
-        };
-
-        struct ForwardRecord {
-            MIB_IPFORWARD_ROW2 row{};
-            bool is_capture = false;
-        };
 
         auto same_sockaddr_inet(SOCKADDR_INET const& a, SOCKADDR_INET const& b) noexcept -> bool {
             if (a.si_family != b.si_family) return false;
@@ -152,107 +163,118 @@ namespace packet {
         }
     }
 
-    struct WindowsTunNetwork::Impl {
-        HMODULE iphlp = nullptr;
-        std::vector<MIB_UNICASTIPADDRESS_ROW> addresses;
-        std::vector<ForwardRecord> routes;
-        std::array<SavedIfaceState, 2> saved_iface{};
-        InitIpIfaceFn init_if = nullptr;
-        GetIpIfaceFn get_if = nullptr;
-        SetIpIfaceFn set_if = nullptr;
-        DeleteUnicastFn del_unicast = nullptr;
-        DeleteForwardFn del_forward = nullptr;
-        std::uint64_t adapter_luid = 0;
-        bool active = false, registered_luid = false, final_dropped = false, leak_observed = false;
+    WindowsTunNetwork::WindowsTunNetwork() = default;
+    WindowsTunNetwork::~WindowsTunNetwork() { shutdown(true); }
+    WindowsTunNetwork::WindowsTunNetwork(WindowsTunNetwork&& other) noexcept
+        : iphlp_(std::exchange(other.iphlp_, nullptr)), addresses_(std::exchange(other.addresses_, {})),
+          routes_(std::exchange(other.routes_, {})), saved_iface_(std::exchange(other.saved_iface_, {})),
+          init_if_(std::exchange(other.init_if_, nullptr)), get_if_(std::exchange(other.get_if_, nullptr)),
+          set_if_(std::exchange(other.set_if_, nullptr)), del_unicast_(std::exchange(other.del_unicast_, nullptr)),
+          del_forward_(std::exchange(other.del_forward_, nullptr)), adapter_luid_(std::exchange(other.adapter_luid_, 0)),
+          active_(std::exchange(other.active_, false)), registered_luid_(std::exchange(other.registered_luid_, false)),
+          final_dropped_(std::exchange(other.final_dropped_, false)), leak_observed_(std::exchange(other.leak_observed_, false)) {}
+    auto WindowsTunNetwork::operator=(WindowsTunNetwork&& other) noexcept -> WindowsTunNetwork& {
+        if (this != &other) {
+            shutdown(true);
+            iphlp_ = std::exchange(other.iphlp_, nullptr); addresses_ = std::exchange(other.addresses_, {});
+            routes_ = std::exchange(other.routes_, {}); saved_iface_ = std::exchange(other.saved_iface_, {});
+            init_if_ = std::exchange(other.init_if_, nullptr); get_if_ = std::exchange(other.get_if_, nullptr);
+            set_if_ = std::exchange(other.set_if_, nullptr); del_unicast_ = std::exchange(other.del_unicast_, nullptr);
+            del_forward_ = std::exchange(other.del_forward_, nullptr); adapter_luid_ = std::exchange(other.adapter_luid_, 0);
+            active_ = std::exchange(other.active_, false); registered_luid_ = std::exchange(other.registered_luid_, false);
+            final_dropped_ = std::exchange(other.final_dropped_, false); leak_observed_ = std::exchange(other.leak_observed_, false);
+        }
+        return *this;
+    }
 
-        ~Impl() { shutdown(true); }
-        auto shutdown(bool final_destroy = false) noexcept -> void {
-            auto drop_bypass_refs = [&] {
-                if (final_dropped) return;
-                final_dropped = true;
+    auto WindowsTunNetwork::shutdown(bool final_destroy) noexcept -> void {
+        auto del_forward = as_fn<DeleteForwardFn>(del_forward_);
+        auto del_unicast = as_fn<DeleteUnicastFn>(del_unicast_);
+        auto init_if = as_fn<InitIpIfaceFn>(init_if_);
+        auto get_if = as_fn<GetIpIfaceFn>(get_if_);
+        auto set_if = as_fn<SetIpIfaceFn>(set_if_);
+        auto drop_bypass_refs = [&] {
+            if (final_dropped_) return;
+            final_dropped_ = true;
+            auto& [mu, entries] = windows_bypass_registry();
+            std::lock_guard lk(mu);
+            for (auto it = routes_.begin(); it != routes_.end();) {
+                if (it->is_capture) { ++it; continue; }
+                auto row = load_row<MIB_IPFORWARD_ROW2>(it->row);
+                if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, row); });
+                    eit != entries.end()) {
+                    if (eit->refs > 1) --eit->refs;
+                    else if (!eit->owned) entries.erase(eit);
+                    else { eit->refs = 0; leak_observed_ = true; }
+                }
+                it = routes_.erase(it);
+            }
+        };
+        if (del_forward) {
+            for (auto it = routes_.end(); it != routes_.begin();) {
+                --it;
+                if (!it->is_capture) continue;
+                auto row = load_row<MIB_IPFORWARD_ROW2>(it->row);
+                auto st = del_forward(&row);
+                if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes_.erase(it);
+            }
+            if (std::ranges::none_of(routes_, [](auto const& r) { return r.is_capture; })) {
                 auto& [mu, entries] = windows_bypass_registry();
                 std::lock_guard lk(mu);
-                for (auto it = routes.begin(); it != routes.end();) {
-                    if (it->is_capture) { ++it; continue; }
-                    if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, it->row); });
-                        eit != entries.end()) {
-                        if (eit->refs > 1) --eit->refs;
-                        else if (!eit->owned) entries.erase(eit);
-                        else { eit->refs = 0; leak_observed = true; }
-                    }
-                    it = routes.erase(it);
-                }
-            };
-            if (del_forward) {
-                for (auto it = routes.end(); it != routes.begin();) {
+                for (auto it = routes_.end(); it != routes_.begin();) {
                     --it;
-                    if (!it->is_capture) continue;
-                    auto st = del_forward(&it->row);
-                    if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = routes.erase(it);
+                    auto row = load_row<MIB_IPFORWARD_ROW2>(it->row);
+                    auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, row); });
+                    if (eit == entries.end()) { it = routes_.erase(it); continue; }
+                    if (eit->refs > 1) { --eit->refs; it = routes_.erase(it); continue; }
+                    if (!eit->owned) { entries.erase(eit); it = routes_.erase(it); continue; }
+                    auto st = del_forward(&row);
+                    if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes_.erase(it); }
+                    else if (final_destroy && !final_dropped_) { eit->refs = 0; leak_observed_ = true; it = routes_.erase(it); }
                 }
-                if (std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
-                    auto& [mu, entries] = windows_bypass_registry();
-                    std::lock_guard lk(mu);
-                    for (auto it = routes.end(); it != routes.begin();) {
-                        --it;
-                        auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, it->row); });
-                        if (eit == entries.end()) { it = routes.erase(it); continue; }
-                        if (eit->refs > 1) { --eit->refs; it = routes.erase(it); continue; }
-                        if (!eit->owned) { entries.erase(eit); it = routes.erase(it); continue; }
-                        auto st = del_forward(&it->row);
-                        if (st == NO_ERROR || st == ERROR_NOT_FOUND) { entries.erase(eit); it = routes.erase(it); }
-                        else if (final_destroy && !final_dropped) { eit->refs = 0; leak_observed = true; it = routes.erase(it); }
-                    }
-                    if (final_destroy) final_dropped = true;
-                } else if (final_destroy) {
-                    drop_bypass_refs();
-                }
+                if (final_destroy) final_dropped_ = true;
             } else if (final_destroy) {
                 drop_bypass_refs();
             }
-            if (registered_luid && std::ranges::none_of(routes, [](auto const& r) { return r.is_capture; })) {
-                auto& [mu, list] = active_windows_tun_luids();
-                std::lock_guard lk(mu); std::erase(list, adapter_luid); registered_luid = false;
-            }
-            if (del_unicast) {
-                for (auto it = addresses.end(); it != addresses.begin();) {
-                    --it;
-                    auto st = del_unicast(&*it);
-                    if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = addresses.erase(it);
-                }
-            }
-            if (set_if && adapter_luid != 0) {
-                for (auto& s : saved_iface) {
-                    if (!s.valid) continue;
-                    auto st = set_if(&s.row);
-                    if (st == NO_ERROR || st == ERROR_NOT_FOUND || st == ERROR_DEV_NOT_EXIST) {
-                        s.valid = false;
-                    } else if (st == ERROR_INVALID_PARAMETER && init_if && get_if) {
-                        MIB_IPINTERFACE_ROW probe{};
-                        init_if(&probe); probe.Family = s.row.Family; probe.InterfaceLuid.Value = adapter_luid;
-                        auto gst = get_if(&probe);
-                        if (gst == ERROR_NOT_FOUND || gst == ERROR_DEV_NOT_EXIST) s.valid = false;
-                    }
-                }
-            }
-            bool const clean = addresses.empty() && routes.empty() &&
-                std::ranges::none_of(saved_iface, [](auto const& s) { return s.valid; });
-            if ((final_destroy || clean) && iphlp) {
-                ::FreeLibrary(iphlp);
-                iphlp = nullptr;
-                init_if = nullptr; get_if = nullptr; set_if = nullptr;
-                del_unicast = nullptr; del_forward = nullptr;
-            }
-            active = false;
+        } else if (final_destroy) {
+            drop_bypass_refs();
         }
-    };
-
-    WindowsTunNetwork::WindowsTunNetwork() : impl_(std::make_unique<Impl>()) {}
-    WindowsTunNetwork::~WindowsTunNetwork() { stop(); }
-    WindowsTunNetwork::WindowsTunNetwork(WindowsTunNetwork&&) noexcept = default;
-    auto WindowsTunNetwork::operator=(WindowsTunNetwork&& other) noexcept -> WindowsTunNetwork& {
-        if (this != &other) { stop(); impl_ = std::move(other.impl_); }
-        return *this;
+        if (registered_luid_ && std::ranges::none_of(routes_, [](auto const& r) { return r.is_capture; })) {
+            auto& [mu, list] = active_windows_tun_luids();
+            std::lock_guard lk(mu); std::erase(list, adapter_luid_); registered_luid_ = false;
+        }
+        if (del_unicast) {
+            for (auto it = addresses_.end(); it != addresses_.begin();) {
+                --it;
+                auto row = load_row<MIB_UNICASTIPADDRESS_ROW>(it->bytes);
+                auto st = del_unicast(&row);
+                if (st == NO_ERROR || st == ERROR_NOT_FOUND) it = addresses_.erase(it);
+            }
+        }
+        if (set_if && adapter_luid_ != 0) {
+            for (auto& s : saved_iface_) {
+                if (!s.valid) continue;
+                auto row = load_row<MIB_IPINTERFACE_ROW>(s.row);
+                auto st = set_if(&row);
+                if (st == NO_ERROR || st == ERROR_NOT_FOUND || st == ERROR_DEV_NOT_EXIST) {
+                    s.valid = false;
+                } else if (st == ERROR_INVALID_PARAMETER && init_if && get_if) {
+                    MIB_IPINTERFACE_ROW probe{};
+                    init_if(&probe); probe.Family = row.Family; probe.InterfaceLuid.Value = adapter_luid_;
+                    auto gst = get_if(&probe);
+                    if (gst == ERROR_NOT_FOUND || gst == ERROR_DEV_NOT_EXIST) s.valid = false;
+                }
+            }
+        }
+        bool const clean = addresses_.empty() && routes_.empty() &&
+            std::ranges::none_of(saved_iface_, [](auto const& s) { return s.valid; });
+        if ((final_destroy || clean) && iphlp_) {
+            ::FreeLibrary(static_cast<HMODULE>(iphlp_));
+            iphlp_ = nullptr;
+            init_if_ = nullptr; get_if_ = nullptr; set_if_ = nullptr;
+            del_unicast_ = nullptr; del_forward_ = nullptr;
+        }
+        active_ = false;
     }
 
     auto WindowsTunNetwork::start(std::uint64_t adapter_luid, TunRoutePlan const& plan)
@@ -260,27 +282,27 @@ namespace packet {
         stop();
         if (!drained()) return std::unexpected(std::make_error_code(std::errc::device_or_resource_busy));
         if (!adapter_luid) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-        HMODULE iphlp = impl_ ? impl_->iphlp : nullptr;
+        HMODULE iphlp = static_cast<HMODULE>(iphlp_);
         if (!iphlp) iphlp = ::LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!iphlp) return std::unexpected(std::error_code{static_cast<int>(::GetLastError()), std::system_category()});
-        if (!impl_) impl_ = std::make_unique<Impl>();
-        impl_->iphlp = iphlp;
-        impl_->adapter_luid = adapter_luid;
+        final_dropped_ = false;
+        iphlp_ = static_cast<void*>(iphlp);
+        adapter_luid_ = adapter_luid;
         {
             auto& [mu, list] = active_windows_tun_luids();
             std::lock_guard lk(mu);
             if (!std::ranges::contains(list, adapter_luid)) list.push_back(adapter_luid);
-            impl_->registered_luid = true;
+            registered_luid_ = true;
         }
 
         auto init_u = reinterpret_cast<InitUnicastFn>(::GetProcAddress(iphlp, "InitializeUnicastIpAddressEntry"));
         auto add_u = reinterpret_cast<CreateUnicastFn>(::GetProcAddress(iphlp, "CreateUnicastIpAddressEntry"));
         auto get_u = reinterpret_cast<GetUnicastFn>(::GetProcAddress(iphlp, "GetUnicastIpAddressEntry"));
-        impl_->del_unicast = reinterpret_cast<DeleteUnicastFn>(::GetProcAddress(iphlp, "DeleteUnicastIpAddressEntry"));
+        auto del_u = reinterpret_cast<DeleteUnicastFn>(::GetProcAddress(iphlp, "DeleteUnicastIpAddressEntry"));
         auto init_f = reinterpret_cast<InitForwardFn>(::GetProcAddress(iphlp, "InitializeIpForwardEntry"));
         auto add_f = reinterpret_cast<CreateForwardFn>(::GetProcAddress(iphlp, "CreateIpForwardEntry2"));
         auto get_f = reinterpret_cast<GetForwardFn>(::GetProcAddress(iphlp, "GetIpForwardEntry2"));
-        impl_->del_forward = reinterpret_cast<DeleteForwardFn>(::GetProcAddress(iphlp, "DeleteIpForwardEntry2"));
+        auto del_f = reinterpret_cast<DeleteForwardFn>(::GetProcAddress(iphlp, "DeleteIpForwardEntry2"));
         auto get_best = reinterpret_cast<GetBestRoute2Fn>(::GetProcAddress(iphlp, "GetBestRoute2"));
         auto get_best_if = reinterpret_cast<GetBestInterfaceExFn>(::GetProcAddress(iphlp, "GetBestInterfaceEx"));
         auto get_fwd_table = reinterpret_cast<GetIpForwardTable2Fn>(::GetProcAddress(iphlp, "GetIpForwardTable2"));
@@ -288,18 +310,20 @@ namespace packet {
         auto init_if = reinterpret_cast<InitIpIfaceFn>(::GetProcAddress(iphlp, "InitializeIpInterfaceEntry"));
         auto get_if = reinterpret_cast<GetIpIfaceFn>(::GetProcAddress(iphlp, "GetIpInterfaceEntry"));
         auto set_if = reinterpret_cast<SetIpIfaceFn>(::GetProcAddress(iphlp, "SetIpInterfaceEntry"));
-        impl_->init_if = init_if;
-        impl_->get_if = get_if;
-        impl_->set_if = set_if;
-        if (!init_u || !add_u || !get_u || !impl_->del_unicast || !init_f || !add_f || !get_f || !impl_->del_forward ||
+        del_unicast_ = to_raw_fn(del_u);
+        del_forward_ = to_raw_fn(del_f);
+        init_if_ = to_raw_fn(init_if);
+        get_if_ = to_raw_fn(get_if);
+        set_if_ = to_raw_fn(set_if);
+        if (!init_u || !add_u || !get_u || !del_u || !init_f || !add_f || !get_f || !del_f ||
             !init_if || !get_if || !set_if) {
             stop();
             return std::unexpected(std::make_error_code(std::errc::function_not_supported));
         }
         auto req_excludes = required_tun_excludes(plan);
         auto opt_excludes = required_tun_optional_excludes(plan);
-        impl_->addresses.reserve(plan.addresses.size());
-        impl_->routes.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
+        addresses_.reserve(plan.addresses.size());
+        routes_.reserve(req_excludes.size() + opt_excludes.size() + plan.routes.size());
 
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<ResolvedExclude, std::error_code> {
             auto r = query_win_physical_egress(exc, adapter_luid, init_f, get_best_if, get_best, get_fwd_table, free_mib);
@@ -327,7 +351,7 @@ namespace packet {
                     if (required) return {static_cast<int>(gst), std::system_category()};
                     continue;
                 }
-                impl_->saved_iface[idx] = {true, ifrow};
+                saved_iface_[idx] = {store_row<256>(ifrow), true};
                 ifrow.NlMtu = plan.mtu;
                 ifrow.UseAutomaticMetric = FALSE;
                 ifrow.Metric = 0;
@@ -343,7 +367,7 @@ namespace packet {
                 row.DadState = IpDadStatePreferred;
                 to_sockaddr_inet(addr, row.Address);
                 auto st = add_u(&row);
-                if (st == NO_ERROR) impl_->addresses.push_back(row);
+                if (st == NO_ERROR) addresses_.push_back({store_row<128>(row)});
                 else if (st == ERROR_OBJECT_ALREADY_EXISTS) {
                     MIB_UNICASTIPADDRESS_ROW existing = row;
                     if (get_u(&existing) != NO_ERROR || existing.InterfaceLuid.Value != adapter_luid ||
@@ -369,7 +393,7 @@ namespace packet {
             auto& [mu, entries] = windows_bypass_registry();
             std::lock_guard lk(mu);
             entries.reserve(entries.size() + 1);
-            impl_->routes.reserve(impl_->routes.size() + 1);
+            routes_.reserve(routes_.size() + 1);
             if (auto eit = std::ranges::find_if(entries, [&](auto const& e) { return same_bypass_row(e.row, row); });
                 eit != entries.end()) {
                 if (!matches_existing()) {
@@ -378,17 +402,17 @@ namespace packet {
                     else if (st != ERROR_OBJECT_ALREADY_EXISTS || !matches_existing())
                         return {static_cast<int>(st), std::system_category()};
                 }
-                ++eit->refs; impl_->routes.push_back({row, false}); return {};
+                ++eit->refs; routes_.push_back({store_row<192>(row), false}); return {};
             }
             auto st = add_f(&row);
-            if (st == NO_ERROR) { entries.push_back({row, 1, true}); impl_->routes.push_back({row, false}); }
+            if (st == NO_ERROR) { entries.push_back({row, 1, true}); routes_.push_back({store_row<192>(row), false}); }
             else if (st == ERROR_OBJECT_ALREADY_EXISTS && matches_existing()) {
-                entries.push_back({row, 1, false}); impl_->routes.push_back({row, false});
+                entries.push_back({row, 1, false}); routes_.push_back({store_row<192>(row), false});
             } else return {static_cast<int>(st), std::system_category()};
             return {};
         };
         auto install_capture = [&](TunCidr const& rt) -> std::error_code {
-            impl_->routes.reserve(impl_->routes.size() + 1);
+            routes_.reserve(routes_.size() + 1);
             MIB_IPFORWARD_ROW2 row{};
             init_f(&row);
             row.InterfaceLuid.Value = adapter_luid;
@@ -397,7 +421,7 @@ namespace packet {
             row.DestinationPrefix.PrefixLength = rt.prefix;
             row.Metric = 0;
             auto st = add_f(&row);
-            if (st == NO_ERROR) impl_->routes.push_back({row, true});
+            if (st == NO_ERROR) routes_.push_back({store_row<192>(row), true});
             else if (st == ERROR_OBJECT_ALREADY_EXISTS) {
                 MIB_IPFORWARD_ROW2 existing = row;
                 if (get_f(&existing) != NO_ERROR || existing.InterfaceLuid.Value != adapter_luid ||
@@ -409,32 +433,23 @@ namespace packet {
         auto applied = apply_tun_route_plan(
             plan, resolve_exclude, configure_interface, install_exclude, install_capture, [&]() noexcept { stop(); });
         if (!applied) return std::unexpected(applied.error());
-        impl_->active = true;
+        active_ = true;
         return {};
     }
 
-    auto WindowsTunNetwork::stop() noexcept -> void {
-        if (impl_) impl_->shutdown();
-    }
-    auto WindowsTunNetwork::close_final() noexcept -> bool {
-        if (impl_) impl_->shutdown(true);
-        return drained();
-    }
-
-    auto WindowsTunNetwork::active() const noexcept -> bool {
-        return impl_ && impl_->active;
-    }
-
+    auto WindowsTunNetwork::stop() noexcept -> void { shutdown(false); }
+    auto WindowsTunNetwork::close_final() noexcept -> bool { shutdown(true); return drained(); }
+    auto WindowsTunNetwork::active() const noexcept -> bool { return active_; }
     auto WindowsTunNetwork::drained() const noexcept -> bool {
-        return !impl_ || (!impl_->leak_observed && impl_->routes.empty() && impl_->addresses.empty() &&
-            std::ranges::none_of(impl_->saved_iface, [](auto const& s) { return s.valid; }));
+        return !leak_observed_ && routes_.empty() && addresses_.empty() &&
+            std::ranges::none_of(saved_iface_, [](auto const& s) { return s.valid; });
     }
     auto WindowsTunNetwork::active_excludes() const -> std::vector<TunCidr> {
         std::vector<TunCidr> out;
-        if (!impl_) return out;
-        for (auto const& r : impl_->routes) {
+        for (auto const& r : routes_) {
             if (r.is_capture) continue;
-            auto const& pfx = r.row.DestinationPrefix;
+            auto row = load_row<MIB_IPFORWARD_ROW2>(r.row);
+            auto const& pfx = row.DestinationPrefix;
             if (pfx.Prefix.si_family == AF_INET) {
                 std::array<std::uint8_t, 16> a{};
                 std::memcpy(a.data(), &pfx.Prefix.Ipv4.sin_addr, 4);
@@ -461,21 +476,4 @@ namespace packet {
         auto r = query_win_physical_egress(exc, 0, init_f, get_best_if, get_best, get_fwd_table, free_mib);
         return r ? std::optional<bool>(r->has_value()) : std::nullopt;
     }
-#else
-    struct WindowsTunNetwork::Impl { bool active = false; };
-    WindowsTunNetwork::WindowsTunNetwork() : impl_(std::make_unique<Impl>()) {}
-    WindowsTunNetwork::~WindowsTunNetwork() = default;
-    WindowsTunNetwork::WindowsTunNetwork(WindowsTunNetwork&&) noexcept = default;
-    auto WindowsTunNetwork::operator=(WindowsTunNetwork&&) noexcept -> WindowsTunNetwork& = default;
-    auto WindowsTunNetwork::start(std::uint64_t, TunRoutePlan const&)
-        -> std::expected<void, std::error_code> {
-        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
-    }
-    auto WindowsTunNetwork::stop() noexcept -> void { if (impl_) impl_->active = false; }
-    auto WindowsTunNetwork::close_final() noexcept -> bool { return true; }
-    auto WindowsTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
-    auto WindowsTunNetwork::drained() const noexcept -> bool { return true; }
-    auto WindowsTunNetwork::active_excludes() const -> std::vector<TunCidr> { return {}; }
-    auto has_windows_physical_underlay_route(std::uint8_t, std::array<std::uint8_t, 16> const&) noexcept -> std::optional<bool> { return std::nullopt; }
-#endif
 }

@@ -1,12 +1,20 @@
 export module tailscale.wireguard_tun;
 import std;
+import containers.inplace_vector;
 import net.udp_socket;
 import tailscale.control;
 import tailscale.control_messages;
+import tailscale.discovery;
 import tailscale.magic_dns;
 import tailscale.map_session;
+import tailscale.netlink_worker;
+import tailscale.packet_filter;
+import tailscale.wireguard_routes;
 import packet.endpoint_tun;
 import wireguard;
+import wireguard.port;
+import wireguard.port_types;
+import wireguard.routing;
 
 export namespace tailscale::wireguard_tun {
     struct Options {
@@ -28,14 +36,90 @@ export namespace tailscale::wireguard_tun {
     // Thread-safe WireGuard+TUN device wrapper for Tailscale control snapshots.
     // A failed update withdraws the device, peer permissions, and MagicDNS records.
     class Device {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
     public:
         struct RelayPacket {
             wireguard::Key peer;
             std::vector<std::uint8_t> bytes;
             std::uint64_t revision;
         };
+        struct UserspaceNetwork {
+            std::optional<std::array<std::uint8_t,4>> ipv4;
+            std::optional<std::array<std::uint8_t,16>> ipv6;
+            std::uint64_t revision;
+        };
+
+    private:
+        using Clock = std::chrono::steady_clock;
+        using Bytes = std::span<const std::uint8_t>;
+        struct Outer {
+            Device* owner = nullptr;
+            auto allows(net::UdpEndpoint const& ep) const noexcept -> bool;
+            auto allows_peer(wireguard::routing::PeerHandle p, net::UdpEndpoint const& ep) const noexcept -> bool;
+            auto receive_auxiliary(net::UdpEndpoint const& src, Bytes b, Clock::time_point now) const -> bool;
+            auto send_relay(wireguard::routing::PeerHandle p, Bytes b) const -> std::expected<void, std::error_code>;
+        };
+        using Port = wireguard::UdpPort<64, 32, 2048, 64, wireguard::PortNoHooks, Outer>;
+        struct ActivePeer { wireguard::routing::PeerHandle handle; wireguard_routes::Peer config; };
+        struct Flow {
+            packet_filter::Address source, destination;
+            std::uint8_t protocol = 0;
+            std::uint16_t source_port = 0, destination_port = 0;
+            auto operator==(Flow const&) const -> bool = default;
+            auto reverse() const noexcept -> Flow { return {destination, source, protocol, destination_port, source_port}; }
+        };
+        struct Reply { Flow flow; Clock::time_point expires; };
+
+        mutable std::mutex mutex_;
+        Options options_;
+        std::vector<net::UdpEndpoint> protected_endpoints_owned_, optional_protected_endpoints_owned_;
+        std::string exit_node_name_owned_;
+        std::vector<control_messages::Prefix> advertise_routes_owned_, lan_bypass_routes_;
+        std::shared_ptr<magic_dns::Resolver> magic_dns_;
+        discovery::Paths paths_;
+        std::expected<Port, wireguard::PortFailure> port_;
+        mutable wireguard_tun_detail::NetlinkWorker netlink_;
+        bool tun_ready_ = false;
+        std::uint64_t netlink_sync_ver_ = 0, last_underlay_ver_ = 0;
+        std::vector<std::uint8_t> tun_scratch_{std::vector<std::uint8_t>(65536)};
+        std::vector<std::uint8_t> pending_tun_tx_, pending_tun_rx_;
+        std::optional<packet::EndpointTunConfig> desired_tun_cfg_, applied_tun_cfg_;
+        std::optional<wireguard_routes::RouteNetwork> userspace_network_, desired_network_, applied_network_;
+        std::uint64_t userspace_revision_ = 0, relay_revision_ = 0, applied_tun_version_ = 0;
+        containers::inplace_vector<ActivePeer, 64> peers_;
+        map_session::State const* state_ = nullptr;
+        std::optional<std::chrono::sys_seconds> expires_;
+        mutable std::array<Reply, 512> replies_{};
+        std::size_t reply_cursor_ = 0;
+        bool failed_ = false, closed_ = false, relay_ready_ = false, relay_dirty_ = false, uses_exit_node_ = false, applied_uses_exit_node_ = false;
+        std::deque<RelayPacket> relay_packets_;
+        void (*relay_wake_fn_)(void*) noexcept = nullptr;
+        void* relay_wake_ctx_ = nullptr;
+
+        static auto tuple(Bytes wire) noexcept -> std::optional<Flow>;
+        static auto same(wireguard_routes::Peer const& a, wireguard_routes::Peer const& b) noexcept -> bool;
+        auto receive_auxiliary(net::UdpEndpoint source, Bytes bytes, Clock::time_point now) -> bool;
+        auto outer_peer_allowed(wireguard::routing::PeerHandle peer, net::UdpEndpoint const& source) const noexcept -> bool;
+        auto outer_allowed(net::UdpEndpoint const& endpoint) const noexcept -> bool;
+        auto send_relay_node_locked(wireguard::Key const& peer, Bytes bytes) -> bool;
+        auto send_relay(wireguard::routing::PeerHandle peer, Bytes bytes) -> std::expected<void, std::error_code>;
+        auto local(packet_filter::Address const& address) const noexcept -> bool;
+        auto longest_cidr_match(std::vector<control_messages::Prefix> const& cidrs, packet_filter::Address const& address) const noexcept -> std::optional<std::uint8_t>;
+        auto in_advertised_route(packet_filter::Address const& address) const noexcept -> bool;
+        auto has_more_specific_peer_route(packet_filter::Address const& address, std::uint8_t min_bits) const noexcept -> bool;
+        auto permits(Flow const& flow, bool inbound, Clock::time_point now) const noexcept -> bool;
+        auto remember(Flow const& flow, Clock::time_point now) noexcept -> void;
+        auto tun_send(Bytes wire) -> std::expected<void, wireguard::PortFailure>;
+        auto tun_receive_packet() noexcept -> std::expected<std::optional<Port::Packet>, wireguard::PortFailure>;
+        auto tun_valid_output(Port::Packet const& packet) const noexcept -> bool;
+        auto fail_locked() noexcept -> bool;
+        auto attach_locked(wireguard_routes::Plan const& plan, bool paths_only = false) -> bool;
+        auto sync_netlink_locked() -> bool;
+        auto pump_tun_locked() -> bool;
+        auto install_locked(map_session::State const& state, bool paths_only = false) -> bool;
+        auto revoke_locked() noexcept -> void;
+        auto exit_node_relay_region_locked(map_session::State const* next_state) const noexcept -> std::uint16_t;
+
+    public:
         Device(std::span<const std::uint8_t> key, Options options);
         ~Device();
         Device(Device const&) = delete;
@@ -50,11 +134,6 @@ export namespace tailscale::wireguard_tun {
         auto install(map_session::State const&) -> bool;
         auto revoke() noexcept -> void;
         auto poll() -> bool;
-        struct UserspaceNetwork {
-            std::optional<std::array<std::uint8_t,4>> ipv4;
-            std::optional<std::array<std::uint8_t,16>> ipv6;
-            std::uint64_t revision;
-        };
         auto userspace_network() const noexcept -> std::optional<UserspaceNetwork>;
         auto send_ip(std::span<const std::uint8_t>) -> bool;
         auto receive_ip() -> std::optional<std::vector<std::uint8_t>>;

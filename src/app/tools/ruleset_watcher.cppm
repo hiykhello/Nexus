@@ -1,13 +1,7 @@
 // Portable local rule-set file watcher (Linux inotify + cross-platform stat fallback with debounce).
-module;
-#if defined(__linux__)
-#include <poll.h>
-#include <sys/inotify.h>
-#include <unistd.h>
-#endif
-
 export module cli.ruleset_watcher;
 import std;
+import cli.dir_watcher;
 import cli.route_files;
 import config;
 import logging;
@@ -105,40 +99,15 @@ export namespace cli::run_detail {
         }
 
         auto watch_loop(std::stop_token st, std::vector<std::string> watched_paths) -> void {
-#if defined(__linux__)
-            int ifd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-            if (ifd >= 0) {
-                std::vector<std::string> dirs;
-                dirs.reserve(watched_paths.size());
-                for (auto const& p : watched_paths) {
-                    auto dir = std::filesystem::path(p).parent_path().string();
-                    if (dir.empty()) dir = ".";
-                    dirs.push_back(std::move(dir));
-                }
-                std::ranges::sort(dirs);
-                dirs.erase(std::unique(dirs.begin(), dirs.end()), dirs.end());
-                for (auto const& dir : dirs)
-                    (void)::inotify_add_watch(ifd, dir.c_str(),
-                        IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_ATTRIB | IN_MODIFY);
-            }
-            struct CloseIfd { int fd; ~CloseIfd() { if (fd >= 0) ::close(fd); } } guard{ifd};
-#else
-            (void)watched_paths;
-#endif
+            DirWatcher watcher;
+            (void)watcher.open_for_files(watched_paths);
             while (!st.stop_requested() && !stopping_.load(std::memory_order_acquire)) {
                 auto wait_ms = next_wait_ms();
-#if defined(__linux__)
-                if (ifd >= 0) {
-                    auto slice = std::min<long long>(wait_ms, 200);
-                    pollfd pfd{ifd, POLLIN, 0};
-                    if (::poll(&pfd, 1, static_cast<int>(std::max<long long>(slice, 10))) > 0 && (pfd.revents & POLLIN)) {
-                        alignas(inotify_event) std::array<char, 2048> drain{};
-                        while (::read(ifd, drain.data(), drain.size()) > 0) {}
-                    }
+                if (watcher.active()) {
+                    (void)watcher.wait_and_drain(wait_ms);
                     (void)check_now(false);
                     continue;
                 }
-#endif
                 std::unique_lock lk(cv_mu_);
                 cv_.wait_for(lk, st, std::chrono::milliseconds(std::max<long long>(wait_ms, 10)),
                     [this] { return stopping_.load(std::memory_order_acquire); });

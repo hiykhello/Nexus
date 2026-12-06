@@ -114,14 +114,6 @@ namespace relay {
             if (::listen(fd, SOMAXCONN) < 0) return {errno, std::generic_category()};
             return {};
         }
-
-        auto tune_accepted_tcp_low_latency(NativeSocketHandle h) noexcept -> void {
-#if !defined(__linux__)
-            if (is_valid_native_socket(h)) platform::tune_tcp_low_latency(h);
-#else
-            (void)h;
-#endif
-        }
     }
 
     namespace udp_batch_platform {

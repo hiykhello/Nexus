@@ -7,6 +7,7 @@ import packet.tun_device;
 import packet.tun_network_plan;
 import packet.tun_pump;
 import platform.tun_bridge;
+import cli.tun_redirect_config;
 export import cli.tun_device_runtime_common;
 
 export namespace cli::tun_enabled {
@@ -41,6 +42,18 @@ export namespace cli::tun_enabled {
             std::optional<packet::PlatformTun>) -> std::expected<std::string, std::string> {
             return std::unexpected("native TUN device is unsupported on this platform; supply an ExternalTunBridge");
         }
+
+        template<class Server>
+        [[nodiscard]] auto start_platform_device(Server& routing, Server& parent, config::TunInbound const& cfg,
+            TunRedirectConfig const&, packet::MemoryLink& link, bool,
+            std::optional<packet::PlatformTun> supplied) -> std::expected<std::string, std::string> {
+            routing.inherit_routing(parent, 0, 1, cfg.socket_mark);
+            if (auto ok = routing.prepare_routing(1, false); !ok) return std::unexpected(ok.error().message());
+            if (auto ok = routing.activate_context(); !ok) return std::unexpected(ok.error().message());
+            return start_other_device(cfg, link, std::move(supplied));
+        }
+
+        [[nodiscard]] auto activate_strict_policy() -> std::expected<void, std::string> { return {}; }
 
         [[nodiscard]] auto update_route_sets(config::TunInbound const& next_cfg) -> std::expected<void, std::string> {
             if (bridge_pump) return {};

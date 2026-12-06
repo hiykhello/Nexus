@@ -16,6 +16,7 @@ export module relay.listener_options;
 import std;
 import config.listen_types;
 import platform.socket_options;
+import platform.udp_batch;
 import capy;
 import corosio;
 
@@ -178,7 +179,9 @@ export namespace relay {
             if (!platform::supports_reuse_port()) return std::make_error_code(std::errc::operation_not_supported);
             if (auto err = sock.set_option(corosio::socket_option::reuse_port(true))) return err;
         }
-        return sock.bind(endpoint);
+        if (auto err = sock.bind(endpoint)) return err;
+        platform::tune_udp_buffers_native(platform::to_socket_handle(sock.native_handle()));
+        return {};
     }
 
     template<class CloseFn>

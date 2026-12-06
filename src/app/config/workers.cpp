@@ -1,13 +1,14 @@
 // Host parallelism detection and KDL workers specification parser.
 module;
-#if defined(__linux__)
 #include <cerrno>
+#if __has_include(<sched.h>)
 #include <sched.h>
 #endif
 
 module config;
 import std;
 import config.kdl_common;
+import platform.platform_defaults;
 import platform.worker_affinity;
 
 namespace config {
@@ -31,7 +32,6 @@ namespace config {
             return {};
         }
 
-#if defined(__linux__)
         auto parse_u64_token(std::string_view text) noexcept -> std::optional<std::uint64_t> {
             if (text.empty()) return {};
             for (unsigned char c : text)
@@ -174,7 +174,6 @@ namespace config {
             }
             return best;
         }
-#endif
     }
 
     auto detect_host_parallelism() noexcept -> unsigned {
@@ -183,7 +182,7 @@ namespace config {
             if (v > 0 && (result == 0 || v < result)) result = v;
         };
         combine(std::thread::hardware_concurrency());
-#if defined(__linux__)
+#if defined(CPU_ZERO) && defined(CPU_COUNT)
         try {
             cpu_set_t set{};
             CPU_ZERO(&set);
@@ -211,10 +210,16 @@ namespace config {
                 }
             }
 #endif
-            combine(detect_cgroup_quota_cpus());
         } catch (...) {
         }
 #endif
+        auto const host_os = platform::host_os_name();
+        if (host_os == "linux" || host_os == "android") {
+            try {
+                combine(detect_cgroup_quota_cpus());
+            } catch (...) {
+            }
+        }
         return result > 0 ? result : 1u;
     }
 

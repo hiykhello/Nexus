@@ -16,8 +16,7 @@ utility = { path = "../../src/base/utility" }
 encoding = { path = "../../src/base/encoding" }
 platform = { path = "../../src/base/platform" }
 capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
-"nexus.glaze-kdl" = "=0.1.2"
-"nexus.ngcpp-proxy" = { version = "=0.1.0", patches = ["../../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
+glaze-kdl = "=0.1.2"
 
 [features]
 default = ["io-uring"]

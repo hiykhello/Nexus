@@ -45,13 +45,13 @@ namespace relay {
             shadowtls::WildcardSniMode wildcard_sni = shadowtls::WildcardSniMode::off;
             mutable std::array<ReplayShard, kReplayShards> replay_shards;
 
-            auto record_fresh_client_hello(std::span<std::uint8_t const> rec) const -> bool {
-                constexpr std::size_t rnd_off = shadowtls::tls_header_size + 6;
+            auto record_fresh_client_hello(std::span<std::uint8_t const> handshake) const -> bool {
+                constexpr std::size_t rnd_off = 6;
                 constexpr std::size_t sid_off = rnd_off + shadowtls::tls_random_size + 1;
-                if (rec.size() < sid_off + shadowtls::tls_session_id_size) return false;
+                if (handshake.size() < sid_off + shadowtls::tls_session_id_size) return false;
                 std::array<std::uint8_t, 64> key{};
-                std::copy_n(rec.begin() + rnd_off, shadowtls::tls_random_size, key.begin());
-                std::copy_n(rec.begin() + sid_off, shadowtls::tls_session_id_size, key.begin() + shadowtls::tls_random_size);
+                std::copy_n(handshake.begin() + rnd_off, shadowtls::tls_random_size, key.begin());
+                std::copy_n(handshake.begin() + sid_off, shadowtls::tls_session_id_size, key.begin() + shadowtls::tls_random_size);
                 auto& shard = replay_shards[ReplayKeyHash{}(key) & (kReplayShards - 1)];
                 std::lock_guard lk(shard.mu);
                 if (!shard.seen.insert(key).second) return false;
@@ -97,31 +97,51 @@ namespace relay {
             auto deadline = session.started + std::chrono::seconds(15);
 
             shadowtls::TlsRecordReader reader;
+            shadowtls::ClientHelloAssembler ch_assembler;
             std::array<std::uint8_t, 16640> rx{};
             std::vector<std::uint8_t> first_rec;
             std::vector<std::uint8_t> leftover;
-            while (first_rec.empty()) {
+            bool ch_complete = false;
+            while (!ch_complete && first_rec.empty()) {
                 auto [ec, n] = co_await io::timeout(
                     session.client.read_some(capy::mutable_buffer(rx.data(), rx.size())), deadline);
                 if (ec || !n || session.closed) { finish(); co_return; }
-                auto step = reader.feed(std::span(rx).first(n));
-                if (step.status == shadowtls::RecordStatus::malformed || step.status == shadowtls::RecordStatus::too_large) {
-                    finish(); co_return;
-                }
-                if (step.status == shadowtls::RecordStatus::complete) {
-                    first_rec.assign(step.record.begin(), step.record.end());
-                    leftover.assign(rx.begin() + static_cast<std::ptrdiff_t>(step.consumed),
-                                    rx.begin() + static_cast<std::ptrdiff_t>(n));
+                auto chunk = std::span(rx).first(n);
+                while (!chunk.empty() && !ch_complete && first_rec.empty()) {
+                    auto step = reader.feed(chunk);
+                    chunk = chunk.subspan(step.consumed);
+                    if (step.status == shadowtls::RecordStatus::malformed || step.status == shadowtls::RecordStatus::too_large) {
+                        finish(); co_return;
+                    }
+                    if (step.status != shadowtls::RecordStatus::complete) continue;
+                    auto st = ch_assembler.feed_record(step.record);
+                    if (st == shadowtls::ClientHelloStatus::complete) {
+                        ch_complete = true;
+                        first_rec = ch_assembler.take_wire_records();
+                        leftover.assign(chunk.begin(), chunk.end());
+                    } else if (st == shadowtls::ClientHelloStatus::malformed) {
+                        if (!ch_assembler.too_large() && ch_assembler.record_count() == 0) {
+                            first_rec.assign(step.record.begin(), step.record.end());
+                            leftover.assign(chunk.begin(), chunk.end());
+                        } else {
+                            finish(); co_return;
+                        }
+                    }
                     reader.consume();
                 }
             }
 
-            auto matched = shadowtls::verify_client_hello(first_rec, profile.password_views);
-            if (matched && !profile.record_fresh_client_hello(first_rec)) matched.reset();
-            if (matched && *matched < profile.names.size() && !session.admit_principal(profile.names[*matched])) {
-                finish(); co_return;
+            std::optional<std::size_t> matched;
+            std::optional<std::string> sni;
+            if (ch_complete) {
+                auto ch_hs = ch_assembler.handshake();
+                matched = shadowtls::verify_client_hello_handshake(ch_hs, profile.password_views);
+                if (matched && !profile.record_fresh_client_hello(ch_hs)) matched.reset();
+                if (matched && *matched < profile.names.size() && !session.admit_principal(profile.names[*matched])) {
+                    finish(); co_return;
+                }
+                sni = shadowtls::extract_client_hello_sni_handshake(ch_hs);
             }
-            auto const sni = shadowtls::extract_client_hello_sni(first_rec);
             auto chosen = shadowtls::select_handshake_target(
                 sni ? std::optional<std::string_view>{*sni} : std::nullopt,
                 matched.has_value(),

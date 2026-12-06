@@ -1,5 +1,6 @@
 export module state.core;
 import std;
+import blake3;
 
 export namespace state {
     enum class Tier : std::uint8_t { authority = 1, lease, cache, secret };
@@ -62,13 +63,19 @@ export namespace state {
         -> std::expected<void, StateError>;
 
     class PayloadVerifier {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit PayloadVerifier(std::unique_ptr<Impl> impl) noexcept;
+        blake3::blake3_hasher hash_{};
+        Fingerprint expected_checksum_{};
+        std::uint64_t expected_bytes_ = 0;
+        std::uint64_t fed_bytes_ = 0;
+        bool valid_ = false;
+        bool overflow_ = false;
+        PayloadVerifier() noexcept = default;
     public:
-        ~PayloadVerifier();
-        PayloadVerifier(PayloadVerifier&&) noexcept;
-        auto operator=(PayloadVerifier&&) noexcept -> PayloadVerifier&;
+        ~PayloadVerifier() = default;
+        PayloadVerifier(PayloadVerifier const&) = delete;
+        auto operator=(PayloadVerifier const&) -> PayloadVerifier& = delete;
+        PayloadVerifier(PayloadVerifier&& other) noexcept;
+        auto operator=(PayloadVerifier&& other) noexcept -> PayloadVerifier&;
         [[nodiscard]] static auto begin(std::span<std::byte const> wire, EnvelopeHeader const& header,
                                         Fingerprint const& fingerprint = {})
             -> std::expected<PayloadVerifier, StateError>;

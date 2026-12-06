@@ -7,7 +7,7 @@ import relay;
 import cli.tailscale_outbound;
 
 namespace cli {
-    namespace {
+    namespace endpoint_tun_detail {
         auto to_tun_config(relay::endpoints::RawIpNetworkSpec const& spec) -> packet::EndpointTunConfig {
             return {
                 .interface_name = spec.interface_name,
@@ -112,8 +112,9 @@ namespace cli {
                                 }
                                 if (!rd) {
                                     auto ec = rd.error();
-                                    if (ec == std::errc::operation_would_block ||
-                                        ec == std::errc::resource_unavailable_try_again)
+                                    if (ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again ||
+                                        ec == std::errc::interrupted || ec == std::errc::no_buffer_space ||
+                                        ec == std::errc::not_enough_memory)
                                         break;
                                     fail_reader("system TUN read failed: " + ec.message());
                                     return;
@@ -358,19 +359,23 @@ namespace cli {
         };
     }
 
-    struct EndpointSystemTunRuntime::Impl {
-        std::vector<std::shared_ptr<RawSlot>> raw_slots;
-        std::vector<std::unique_ptr<TsSlot>> ts_slots;
-        std::vector<std::pair<bool, std::size_t>> order;
-        std::atomic_bool draining{false};
-    };
+    using endpoint_tun_detail::RawSlot;
+    using endpoint_tun_detail::TsSlot;
 
-    EndpointSystemTunRuntime::EndpointSystemTunRuntime() : impl_(std::make_shared<Impl>()) {}
+    EndpointSystemTunRuntime::EndpointSystemTunRuntime() = default;
     EndpointSystemTunRuntime::~EndpointSystemTunRuntime() { stop(); }
-    EndpointSystemTunRuntime::EndpointSystemTunRuntime(EndpointSystemTunRuntime&&) noexcept = default;
+    EndpointSystemTunRuntime::EndpointSystemTunRuntime(EndpointSystemTunRuntime&& other) noexcept
+        : raw_slots_(std::move(other.raw_slots_)), ts_slots_(std::move(other.ts_slots_)),
+          order_(std::move(other.order_)), draining_(std::exchange(other.draining_, false)) {}
     auto EndpointSystemTunRuntime::operator=(EndpointSystemTunRuntime&& other) noexcept
         -> EndpointSystemTunRuntime& {
-        if (this != &other) { stop(); impl_ = std::move(other.impl_); }
+        if (this != &other) {
+            stop();
+            raw_slots_ = std::move(other.raw_slots_);
+            ts_slots_ = std::move(other.ts_slots_);
+            order_ = std::move(other.order_);
+            draining_ = std::exchange(other.draining_, false);
+        }
         return *this;
     }
 
@@ -385,8 +390,8 @@ namespace cli {
             slot->cfg = std::get<config::TailscaleEndpoint>(ep.config);
             slot->dns = cfg.dns;
             slot->config_generation = config_generation;
-            impl_->order.emplace_back(true, impl_->ts_slots.size());
-            impl_->ts_slots.push_back(std::move(slot));
+            order_.emplace_back(true, ts_slots_.size());
+            ts_slots_.push_back(std::move(slot));
             return {};
         }
         auto slot = std::make_shared<RawSlot>();
@@ -402,54 +407,51 @@ namespace cli {
             slot->cfg = std::get<config::OpenConnectEndpoint>(ep.config);
         else
             return std::unexpected("unsupported endpoint kind in EndpointSystemTunRuntime");
-        impl_->order.emplace_back(false, impl_->raw_slots.size());
-        impl_->raw_slots.push_back(std::move(slot));
+        order_.emplace_back(false, raw_slots_.size());
+        raw_slots_.push_back(std::move(slot));
         return {};
     }
 
     auto EndpointSystemTunRuntime::start(std::shared_ptr<relay::Server> endpoint_server)
         -> std::expected<void, std::string> {
-        for (auto& ts : impl_->ts_slots) {
+        for (auto& ts : ts_slots_) {
             if (auto r = ts->start(endpoint_server); !r) { stop(); return r; }
         }
-        for (auto& raw : impl_->raw_slots) {
+        for (auto& raw : raw_slots_) {
             if (auto r = raw->start(raw, endpoint_server); !r) { stop(); return r; }
         }
         return {};
     }
 
     auto EndpointSystemTunRuntime::has_endpoints() const noexcept -> bool {
-        return impl_ && !impl_->order.empty();
+        return !order_.empty();
     }
     auto EndpointSystemTunRuntime::endpoint_count() const noexcept -> std::size_t {
-        return impl_ ? impl_->order.size() : 0u;
+        return order_.size();
     }
     auto EndpointSystemTunRuntime::endpoint_healthy(std::size_t index) const noexcept -> bool {
-        if (!impl_ || index >= impl_->order.size()) return false;
-        auto [is_ts, slot_idx] = impl_->order[index];
-        return is_ts ? impl_->ts_slots[slot_idx]->healthy()
-                     : (impl_->raw_slots[slot_idx]->ok.load(std::memory_order_acquire) &&
-                        impl_->raw_slots[slot_idx]->all_drained.load(std::memory_order_acquire));
+        if (index >= order_.size()) return false;
+        auto [is_ts, slot_idx] = order_[index];
+        return is_ts ? ts_slots_[slot_idx]->healthy()
+                     : (raw_slots_[slot_idx]->ok.load(std::memory_order_acquire) &&
+                        raw_slots_[slot_idx]->all_drained.load(std::memory_order_acquire));
     }
     auto EndpointSystemTunRuntime::endpoint_status(std::string_view name) const
         -> std::optional<EndpointSystemTunStatus> {
-        if (!impl_) return std::nullopt;
-        for (auto const& ts : impl_->ts_slots)
+        for (auto const& ts : ts_slots_)
             if (ts->name == name) return ts->status();
-        for (auto const& raw : impl_->raw_slots)
+        for (auto const& raw : raw_slots_)
             if (raw->name == name) return raw->status();
         return std::nullopt;
     }
     auto EndpointSystemTunRuntime::healthy() const noexcept -> bool {
-        if (!impl_) return true;
-        for (auto const& ts : impl_->ts_slots) if (!ts->healthy()) return false;
-        for (auto const& raw : impl_->raw_slots)
+        for (auto const& ts : ts_slots_) if (!ts->healthy()) return false;
+        for (auto const& raw : raw_slots_)
             if (!raw->ok.load(std::memory_order_acquire) || !raw->all_drained.load(std::memory_order_acquire)) return false;
         return true;
     }
     auto EndpointSystemTunRuntime::failure() const -> std::optional<std::string> {
-        if (!impl_) return std::nullopt;
-        for (auto const& ts : impl_->ts_slots) {
+        for (auto const& ts : ts_slots_) {
             if (!ts->healthy()) {
                 auto st = ts->status();
                 if (!st.detail.empty()) return st.detail;
@@ -458,7 +460,7 @@ namespace cli {
                     : "Tailscale system TUN failed";
             }
         }
-        for (auto const& raw : impl_->raw_slots) {
+        for (auto const& raw : raw_slots_) {
             bool const ok = raw->ok.load(std::memory_order_acquire);
             bool const d = raw->all_drained.load(std::memory_order_acquire);
             if (!ok || !d) {
@@ -471,15 +473,14 @@ namespace cli {
         return std::nullopt;
     }
     auto EndpointSystemTunRuntime::begin_drain() noexcept -> void {
-        if (impl_) impl_->draining.store(true, std::memory_order_release);
+        draining_ = true;
         stop();
     }
     auto EndpointSystemTunRuntime::drained() const noexcept -> bool {
-        if (!impl_) return true;
-        for (auto const& ts : impl_->ts_slots) {
+        for (auto const& ts : ts_slots_) {
             if (ts && !ts->drained()) return false;
         }
-        for (auto const& raw : impl_->raw_slots) {
+        for (auto const& raw : raw_slots_) {
             if (!raw) continue;
             if (!raw->all_drained.load(std::memory_order_acquire)) return false;
             std::lock_guard lk(raw->tun_mu);
@@ -488,8 +489,7 @@ namespace cli {
         return true;
     }
     auto EndpointSystemTunRuntime::stop() noexcept -> void {
-        if (!impl_) return;
-        for (auto& raw : impl_->raw_slots) if (raw) raw->stop();
-        for (auto& ts : impl_->ts_slots) if (ts) ts->stop();
+        for (auto& raw : raw_slots_) if (raw) raw->stop();
+        for (auto& ts : ts_slots_) if (ts) ts->stop();
     }
 }

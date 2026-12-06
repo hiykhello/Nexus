@@ -1,19 +1,178 @@
 export module cli.tun_host;
 import std;
+import capy;
+import corosio;
 import config;
+import containers.cache_index;
+import containers.ring_queue;
+import net.datagram_frame;
+import net.udp_dial;
+import net.udp_socket;
+import packet;
+import packet.mux;
+import platform.socket_options;
 import relay;
 import relay.dns_routing;
+import rules;
+import tcp.connection;
+import tcp.engine;
+import tcp.table;
+import udp;
+import udp.route;
+import uot;
+import cli.tun_device_runtime;
+import cli.tun_event_wait;
+import cli.tun_fakeip;
+import cli.tun_owner_lookup;
 import cli.tun_redirect_config;
+import cli.tun_tcp;
+import cli.tun_tcp_dns;
+import cli.tun_udp;
+import cli.tun_udp_fragments;
+import cli.tun_udp_proxy;
+import cli.tun_udp_quic;
+import cli.tun_udp_reply_fragments;
 export import packet.tun_device;
 export import platform.tun_bridge;
 
 export namespace cli::tun_enabled {
     class TunHost {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        using Clock = std::chrono::steady_clock;
+
+        template<class, bool> friend struct TcpChannel;
+        friend struct TunTcpOps;
+        friend struct TunUdpOps;
+        friend struct TunUdpProxyOps;
+        friend struct TunUdpQuicOps;
+        friend struct TunTcpDnsOps;
+        friend struct TunFakeIpOps;
+
+        struct TcpFlowSlot {
+            capy::async_event read_changed, write_changed;
+            bool closed = false;
+            auto wake() noexcept -> void { read_changed.set(); write_changed.set(); }
+        };
+        struct UdpProxyFlow;
+        struct UdpReply {
+            bool ipv6 = false;
+            udp::FlowId flow = 0;
+            std::array<std::uint8_t, 16> source{};
+            std::uint16_t source_port = 0;
+            std::vector<std::uint8_t> payload;
+            std::shared_ptr<UdpProxyFlow> owner;
+        };
+        struct UdpProxyFlow {
+            relay::Session session;
+            std::unique_ptr<relay::PacketTunnel> tunnel;
+            net::DatagramFraming framing{};
+            bool needs_uot_request = false;
+            uot::Address first_target{};
+            Clock::time_point connect_deadline{};
+            std::size_t outbound = 0;
+            bool connected = false, failed = false;
+            CachedUdpRoute cached_route{};
+            struct Pending { std::vector<std::uint8_t> wire; std::size_t payload_size; Clock::time_point deadline; };
+            containers::BoundedRing<Pending, 64> tx_queue;
+            capy::async_event work;
+            explicit UdpProxyFlow(corosio::io_context& ctx) : session(ctx) {}
+        };
+        struct UdpDirectFlow {
+            net::UdpDialSockets socket;
+            relay::TrafficRegistration traffic;
+            std::shared_ptr<relay::RouteSnapshot const> route;
+            CachedUdpRoute cached_route{};
+            UdpDirectFlow(platform::SocketBinding const* binding, relay::TrafficRegistration registration,
+                std::shared_ptr<relay::RouteSnapshot const> snapshot)
+                : socket(binding), traffic(std::move(registration)), route(std::move(snapshot)) {}
+        };
+#ifdef NEXUS_ENABLE_FAKEIP
+        struct UdpAliasFlow {
+            static constexpr std::size_t kMaxPendingPackets = 8;
+            static constexpr std::size_t kMaxPendingBytes = 256 * 1024;
+            struct PendingPacket {
+                std::uint64_t token = 0;
+                std::vector<std::uint8_t> payload;
+            };
+            // Close the socket before the session releases its mapping lease.
+            relay::Session session;
+            net::UdpDialSockets socket;
+            net::UdpEndpoint alias, target;
+            std::uint64_t route_generation = 0;
+            rules::RouteMode route_mode = rules::RouteMode::rule;
+            std::size_t global_outbound = 0;
+            containers::BoundedRing<PendingPacket, kMaxPendingPackets> pending_packets;
+            std::size_t pending_bytes = 0;
+            capy::async_event pending_event;
+            UdpAliasFlow(corosio::io_context& context, platform::SocketBinding const* binding,
+                net::UdpEndpoint original) : session(context), socket(binding), alias(original) {}
+        };
+        using UdpAliases = containers::SlotMap<udp::FlowId, std::shared_ptr<UdpAliasFlow>, 20>;
+        UdpAliases udp4_aliases, udp6_aliases;
+#endif
+        TunRedirectConfig redirect;
+        relay::Server& parent;
+        config::TunInbound cfg;
+        bool supervise_strict_network;
+        std::optional<relay::DnsRouting> initial_dns_routing;
+        relay::Server routing{relay::RoutingOnly{}};
+        platform::SocketBinding udp_binding{};
+        TunDeviceRuntime device;
+        TunEventWait events;
+        std::shared_ptr<platform::ExternalTunBridge> bridge_handle;
+        Clock::time_point next_udp_sweep{};
+        std::atomic_bool tx_notify{false};
+        packet::DeviceLimits link_limits;
+        packet::MemoryLink link, tcp4_link, udp_link, tcp6_link;
+        packet::MemorySwitch mux;
+        std::optional<tcp::ConnectionTable> table4;
+        std::optional<tcp::ConnectionTable6> table6;
+        std::optional<tcp::MemoryEngine> engine4;
+        std::optional<tcp::MemoryEngine6> engine6;
+        std::optional<udp::RoutedBridge4> udp4;
+        std::optional<udp::RoutedBridge6> udp6;
+        TunUdpFragments udp_fragments;
+        TunUdpReplyFragments udp_reply_fragments;
+        TunUdpQuicPending udp_quic_pending;
+        TunUdpOwnerCache udp_owner_cache;
+        std::uint64_t udp_icmp_window_ms = 0;
+        unsigned udp_icmp_replies = 0;
+        std::uint64_t udp_self_loop_drops = 0;
+        containers::FlatIdMap<std::uint64_t, std::shared_ptr<TcpFlowSlot>> tcp4_flows, tcp6_flows;
+        containers::SlotMap<std::uint64_t, std::unique_ptr<UdpDirectFlow>, 20> udp4_direct, udp6_direct;
+        using UdpProxyFlows = containers::FlatIdMap<udp::FlowId, std::vector<std::shared_ptr<UdpProxyFlow>>>;
+        UdpProxyFlows udp4_proxy, udp6_proxy;
+        containers::BoundedRing<UdpReply, TunUdpProxyOps::kMaxUdpReplies> udp_replies;
+        std::unique_ptr<std::uint8_t[]> udp_poll_buf;
+        std::uint64_t last_udp_expire_ms = 0;
+        std::array<std::uint64_t, 2> iss_key_{};
+        std::uint64_t iss_counter_ = 0;
+        bool iss_seeded_ = false, in_blocking_poll_ = false;
+        std::thread::id pump_thread_id_{};
+        std::atomic_bool stop_flag{false}, draining_flag{false}, failed_flag{false};
+        std::atomic<std::size_t> active_flows{0};
+        std::optional<std::string> failure_msg;
+        mutable std::mutex failure_mutex;
+        std::mutex policy_mutex;
+        std::thread worker;
+        bool start_attempted = false;
+
+        auto record_failure(std::string msg) -> void;
+        auto udp_rx_buffer() -> std::span<std::uint8_t, 65536>;
+        auto next_iss(std::uint64_t now) noexcept -> std::uint32_t;
+        auto notify_tx() noexcept -> void;
+        auto queue_udp_reply(packet::Bytes bytes) -> bool;
+        template<bool IsV6> auto step_tcp(std::uint64_t now, std::uint32_t iss) -> bool;
+        auto valid_output(packet::QueuedPacket const& output) const noexcept -> bool;
+        auto device_name() const noexcept -> std::string_view;
+        auto init_engines_and_spawn() -> std::expected<void, std::string>;
+        auto start_bridge_impl(std::shared_ptr<platform::ExternalTunBridge> bridge) -> std::expected<std::string, std::string>;
+        auto start_impl(std::optional<packet::PlatformTun> supplied = {}) -> std::expected<std::string, std::string>;
+        auto pump_loop() noexcept -> void;
+        auto release_device() noexcept -> void;
+        auto stop_internal() noexcept -> void;
     public:
-        TunHost(relay::Server& routing_source, config::TunInbound options,bool supervise_strict_network=false,
-            TunRedirectConfig redirect={}, std::optional<relay::DnsRouting> initial_dns={});
+        TunHost(relay::Server& routing_source, config::TunInbound options, bool supervise_strict_network = false,
+            TunRedirectConfig redirect = {}, std::optional<relay::DnsRouting> initial_dns = {});
         ~TunHost();
         TunHost(TunHost const&) = delete;
         auto operator=(TunHost const&) -> TunHost& = delete;
@@ -21,7 +180,7 @@ export namespace cli::tun_enabled {
         [[nodiscard]] auto start() -> std::expected<std::string, std::string>;
         // Uses an already configured TUN descriptor. The address and route
         // configuration belongs to the embedding host.
-        [[nodiscard]] auto start(packet::PlatformTun device) -> std::expected<std::string,std::string>;
+        [[nodiscard]] auto start(packet::PlatformTun device) -> std::expected<std::string, std::string>;
         [[nodiscard]] auto start(std::shared_ptr<platform::ExternalTunBridge> bridge)
             -> std::expected<std::string, std::string>;
         [[nodiscard]] auto healthy() const noexcept -> bool;

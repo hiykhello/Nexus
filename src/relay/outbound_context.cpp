@@ -159,23 +159,15 @@ namespace relay {
         }
         return prewarm_allowed_for(owner, factories, factory_index, dns);
     }
-    struct PacketTunnel::Impl {
-        pro::proxy<TunnelFacade> tunnel;
-        std::chrono::milliseconds timeout;
-        bool fixed_peer;
-        Impl(pro::proxy<TunnelFacade>&& value,TunnelFactory const& factory)
-            : tunnel(std::move(value)),timeout(factory.timeout_ms),fixed_peer(factory.packet_fixed_peer) {}
-    };
-    PacketTunnel::PacketTunnel(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
     PacketTunnel::~PacketTunnel()=default;
     auto PacketTunnel::transport() const noexcept -> net::PacketTransport {
-        return impl_ && impl_->tunnel ? impl_->tunnel->packet_transport() : net::PacketTransport{};
+        return tunnel_ ? tunnel_->packet_transport() : net::PacketTransport{};
     }
     auto PacketTunnel::fixed_peer() const noexcept -> bool {
-        return impl_ && impl_->fixed_peer;
+        return fixed_peer_;
     }
     auto PacketTunnel::connection_deadline(Clock::time_point limit) const noexcept -> Clock::time_point {
-        return impl_ ? std::min(limit,Clock::now()+impl_->timeout) : limit;
+        return std::min(limit,Clock::now()+timeout_);
     }
     auto PacketTunnel::connect(Clock::time_point deadline) -> capy::task<PacketConnectResult> {
         return connect_until(connection_deadline(deadline));
@@ -187,9 +179,9 @@ namespace relay {
         co_return co_await connect_until(net::ProxyAddress{},deadline);
     }
     auto PacketTunnel::connect_until(net::ProxyAddress peer,Clock::time_point deadline) -> capy::task<PacketConnectResult> {
-        if (!impl_ || !impl_->tunnel) co_return PacketConnectResult::failed;
+        if (!tunnel_) co_return PacketConnectResult::failed;
         if (Clock::now()>=deadline) co_return PacketConnectResult::timeout;
-        auto result=co_await impl_->tunnel->connect_packets(peer,deadline);
+        auto result=co_await tunnel_->connect_packets(peer,deadline);
         switch(result) {
         case TunnelConnectResult::connected: co_return PacketConnectResult::connected;
         case TunnelConnectResult::retryable: co_return PacketConnectResult::retryable;
@@ -199,14 +191,14 @@ namespace relay {
         co_return PacketConnectResult::failed;
     }
     auto PacketTunnel::send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
-        if (!impl_ || !impl_->tunnel) co_return false;
-        co_return co_await impl_->tunnel->send(bytes);
+        if (!tunnel_) co_return false;
+        co_return co_await tunnel_->send(bytes);
     }
     auto PacketTunnel::read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t,std::string>> {
-        if (!impl_ || !impl_->tunnel) co_return std::unexpected("packet tunnel closed");
-        co_return co_await impl_->tunnel->read(bytes);
+        if (!tunnel_) co_return std::unexpected("packet tunnel closed");
+        co_return co_await tunnel_->read(bytes);
     }
-    auto PacketTunnel::cancel() noexcept -> void {if(impl_ && impl_->tunnel)impl_->tunnel->cancel();}
+    auto PacketTunnel::cancel() noexcept -> void {if(tunnel_)tunnel_->cancel();}
     auto Server::share_outbounds() -> std::expected<SharedOutboundsHandle, std::string> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
             return std::unexpected("stop the server before sharing outbounds");
@@ -265,7 +257,8 @@ namespace relay {
         if (index>=factories.size()) return {};
         auto tunnel=factories[index](session,context,false);
         if (!tunnel || tunnel->packet_transport().kind==net::PacketTransportKind::none) return {};
-        return std::unique_ptr<PacketTunnel>(new PacketTunnel(std::make_unique<PacketTunnel::Impl>(std::move(tunnel),factories[index])));
+        return std::unique_ptr<PacketTunnel>(new PacketTunnel(
+            std::move(tunnel), std::chrono::milliseconds(factories[index].timeout_ms), factories[index].packet_fixed_peer));
     }
     auto Server::start_outbound_contexts() -> bool {
         if (outbound_contexts_started) return false;

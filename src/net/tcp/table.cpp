@@ -1,6 +1,5 @@
 module tcp.table;
 import std;
-import containers.swiss_group;
 
 namespace tcp {
     namespace {
@@ -24,12 +23,12 @@ namespace tcp {
     }
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
-    auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::hash_tuple(TupleKey const& k) noexcept -> std::size_t {
-        auto h = containers::mul_mix64(
-            containers::fast_hash_bytes(std::span<std::uint8_t const>(k.source)),
-            containers::fast_hash_bytes(std::span<std::uint8_t const>(k.destination)));
-        return static_cast<std::size_t>(containers::mul_mix64(
-            h, containers::fast_hash_u64((static_cast<std::uint64_t>(k.source_port) << 16) | k.destination_port)));
+    auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::prune_expired_watches() noexcept -> void {
+        for (auto it = watches_.begin(); it != watches_.end(); ) {
+            if (it->second.expired()) it = watches_.erase(it);
+            else ++it;
+        }
+        watches_prune_threshold_ = std::max<std::size_t>(64, watches_.size() * 2);
     }
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
@@ -88,6 +87,17 @@ namespace tcp {
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
     auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::erase_slot(std::uint32_t idx) noexcept -> void {
         auto& slot = slots_[idx];
+        if (slot.flow_generation) {
+            if (slot.flow_generation.use_count() > 1) {
+                if (watches_.size() >= watches_prune_threshold_) prune_expired_watches();
+                try {
+                    watches_.insert_or_assign(slot.key, std::weak_ptr<packet::TcpGeneration>(slot.flow_generation));
+                } catch (...) {
+                    slot.flow_generation->valid = false;
+                }
+            }
+            slot.flow_generation.reset();
+        }
         bucket_erase(idx);
         auto p = slot.prev_active, n = slot.next_active;
         if (p != kNull) slots_[p].next_active = n; else active_head_ = n;
@@ -146,27 +156,48 @@ namespace tcp {
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
     auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::watch(SegmentView segment) -> std::shared_ptr<packet::TcpGeneration> {
-        std::shared_ptr<packet::TcpGeneration> current;
-        if (!watches_.empty()) {
-            std::erase_if(watches_, [&](auto const& watch) {
-                if (watch.token.expired()) return true;
-                if (!current && watch.source == segment.source && watch.destination == segment.destination &&
-                    watch.source_port == segment.source_port && watch.destination_port == segment.destination_port) {
-                    auto token = watch.token.lock();
-                    if (token && token->valid) current = std::move(token);
-                }
-                return false;
-            });
-            if (current) return current;
+        TupleKey key{segment.source, segment.destination, segment.source_port, segment.destination_port};
+        if (auto idx = bucket_find(key, hash_tuple(key)); idx != kNull && slots_[idx].flow_generation)
+            return slots_[idx].flow_generation;
+        if (auto it = watches_.find(key); it != watches_.end()) {
+            if (auto token = it->second.lock(); token && token->valid) return token;
+            auto token = std::make_shared<packet::TcpGeneration>();
+            it->second = token;
+            return token;
         }
+        if (watches_.size() >= watches_prune_threshold_) prune_expired_watches();
         auto token = std::make_shared<packet::TcpGeneration>();
-        watches_.push_back({segment.source, segment.destination, segment.source_port, segment.destination_port, token});
+        watches_.try_emplace(key, token);
         return token;
     }
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
+    auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::watch(ConnectionId id) -> std::shared_ptr<packet::TcpGeneration> {
+        auto* s = lookup_slot(id);
+        if (!s) return {};
+        if (s->flow_generation) return s->flow_generation;
+        if (auto it = watches_.find(s->key); it != watches_.end()) {
+            auto existing = it->second.lock();
+            watches_.erase(it);
+            if (existing && existing->valid) {
+                s->flow_generation = std::move(existing);
+                return s->flow_generation;
+            }
+        }
+        s->flow_generation = std::make_shared<packet::TcpGeneration>();
+        return s->flow_generation;
+    }
+
+    template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
     auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::watched_generations() const noexcept -> std::size_t {
-        return std::ranges::count_if(watches_, [](auto const& watch) { return !watch.token.expired(); });
+        std::size_t count = 0;
+        for (auto const& [k, w] : watches_) {
+            (void)k;
+            if (!w.expired()) ++count;
+        }
+        for (auto cur = active_head_; cur != kNull; cur = slots_[cur].next_active)
+            if (slots_[cur].flow_generation && slots_[cur].flow_generation.use_count() > 1) ++count;
+        return count;
     }
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
@@ -193,6 +224,7 @@ namespace tcp {
         slot.hash = h;
         slot.key = key;
         slot.connection.emplace(std::move(*connection));
+        slot.flow_generation.reset();
         slot.eof_observed = false;
         slot.reset_pending = false;
         slot.app_detached = false;
@@ -203,16 +235,9 @@ namespace tcp {
         active_tail_ = idx;
         bucket_insert(h, idx);
         ++active_count_;
-        if (!watches_.empty()) {
-            std::erase_if(watches_, [&](auto const& watch) {
-                auto token = watch.token.lock();
-                if (!token) return true;
-                if (watch.source == syn.source && watch.destination == syn.destination &&
-                    watch.source_port == syn.source_port && watch.destination_port == syn.destination_port) {
-                    token->valid = false; return true;
-                }
-                return false;
-            });
+        if (auto it = watches_.find(key); it != watches_.end()) {
+            if (auto token = it->second.lock()) token->valid = false;
+            watches_.erase(it);
         }
         return id;
     }

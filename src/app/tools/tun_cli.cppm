@@ -8,6 +8,11 @@ import cli.masque_tun;
 import cli.tun_redirect_config;
 export import cli.tun_network_owner;
 
+namespace cli::tun_enabled {
+    auto receive_tun_fd_from_env_socket() -> std::expected<std::optional<int>, std::string>;
+    auto close_adopted_override_fd(int fd) noexcept -> void;
+}
+
 export namespace cli::tun_enabled {
     [[nodiscard]] inline auto update_active_tun_route_sets(relay::Server const* server,
         config::TunInbound const& next_tun) -> std::expected<bool, std::string> {

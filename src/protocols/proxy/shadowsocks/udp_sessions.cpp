@@ -3,7 +3,7 @@ import net.principal_bytes;
 import std;
 import crypto;
 namespace shadowsocks {
-    UdpServerSessions::~UdpServerSessions() { crypto::cleanse(key_); }
+    UdpServerSessions::~UdpServerSessions() { psk_state_.clear(); }
     auto UdpServerSessions::touch_order(std::uint32_t idx) noexcept -> void {
         constexpr auto kNull=udp_detail::IntrusiveU64Table<Entry>::kNull;
         auto const ts=entries_.at(idx).last;
@@ -46,11 +46,40 @@ namespace shadowsocks {
         if ((peer.family!=4 && peer.family!=6) || !peer.port ||
             (peer.family==4 && std::ranges::any_of(std::span{peer.address}.subspan(4),[](auto byte){return byte!=0;})))
             return std::unexpected(UdpSessionError::invalid_peer);
-        if (key_size_ && !crypto::constant_time_equal(psk,std::span{key_}.first(key_size_)))
+        if (psk_state_.valid() && !psk_state_.matches(psk))
             return std::unexpected(UdpSessionError::key_mismatch);
         if (scope.identity && method_!=CipherMethod::aes) return std::unexpected(UdpSessionError::packet);
-        auto packet=scope.identity ? decode_udp_identity_packet(psk,scope.identity->header,wire,wall) :
-            decode_udp_packet(psk,UdpDirection::client,wire,wall,{},method_);
+        std::expected<UdpPacket,UdpPacketError> packet=std::unexpected(UdpPacketError::crypto);
+        if (scope.identity) {
+            if (psk_state_.valid()) {
+                std::array<std::uint8_t,8> sid{};
+                std::memcpy(sid.data(),scope.identity->header.data(),8);
+                auto cached_found=entries_.find(udp_detail::id_to_u64(sid));
+                crypto::AeadContext const* cached=(cached_found && entries_.at(*cached_found).rx_aead.valid())
+                    ? &entries_.at(*cached_found).rx_aead : nullptr;
+                packet=decode_udp_aes_body_packet(psk_state_,scope.identity->header,wire,UdpDirection::client,wall,{},cached);
+            } else {
+                packet=decode_udp_identity_packet(psk,scope.identity->header,wire,wall);
+            }
+        } else if (psk_state_.valid()) {
+            if (method_==CipherMethod::chacha20) {
+                packet=decode_udp_packet(psk_state_,UdpDirection::client,wire,wall,{});
+            } else {
+                if (wire.size()<udp_cipher_overhead(CipherMethod::aes) || wire.size()>65535)
+                    return std::unexpected(UdpSessionError::packet);
+                std::array<std::uint8_t,16> header{};
+                if (!psk_state_.decrypt_header(wire.first<16>(),header))
+                    return std::unexpected(UdpSessionError::packet);
+                std::array<std::uint8_t,8> sid{};
+                std::memcpy(sid.data(),header.data(),8);
+                auto cached_found=entries_.find(udp_detail::id_to_u64(sid));
+                crypto::AeadContext const* cached=(cached_found && entries_.at(*cached_found).rx_aead.valid())
+                    ? &entries_.at(*cached_found).rx_aead : nullptr;
+                packet=decode_udp_aes_body_packet(psk_state_,header,wire.subspan(16),UdpDirection::client,wall,{},cached);
+            }
+        } else {
+            packet=decode_udp_packet(psk,UdpDirection::client,wire,wall,{},method_);
+        }
         if (!packet) return std::unexpected(UdpSessionError::packet);
         auto const sid_key=udp_detail::id_to_u64(packet->session_id);
         if (issued_server_ids_.contains(sid_key)) return std::unexpected(UdpSessionError::session_id_conflict);
@@ -60,7 +89,9 @@ namespace shadowsocks {
         if ((fresh && !scope.allow_new) || (!fresh && (entries_.at(*found).listener_generation!=scope.listener_generation ||
             entries_.at(*found).byte_budget!=byte_budget)))
             return std::unexpected(UdpSessionError::other_listener_generation);
-        if (!key_size_) { std::ranges::copy(psk,key_.begin()); key_size_=psk.size(); }
+        if (!psk_state_.valid()) {
+            if (!psk_state_.reset(psk,method_)) return std::unexpected(UdpSessionError::packet);
+        }
         if (!advance(now,wall)) return std::unexpected(UdpSessionError::time_reversed);
         if (!fresh && entries_.at(*found).retired) return std::unexpected(UdpSessionError::missing);
         std::uint32_t idx=0;
@@ -81,6 +112,7 @@ namespace shadowsocks {
             entry.byte_budget=byte_budget;
             entry.generation=next_generation_;
             entry.listener_generation=scope.listener_generation;
+            if (method_==CipherMethod::aes) (void)psk_state_.init_session_aead(packet->session_id,entry.rx_aead);
             if (next_generation_==std::numeric_limits<std::uint64_t>::max()) generations_exhausted_=true;
             else ++next_generation_;
         } else {
@@ -118,7 +150,7 @@ namespace shadowsocks {
         std::span<std::uint8_t const> address,std::span<std::uint8_t const> payload,
         std::span<std::uint8_t const> padding,Clock::time_point now,std::uint64_t wall)
         -> std::expected<UdpResponse,UdpSessionError> {
-        if (key_size_ && !crypto::constant_time_equal(psk,std::span{key_}.first(key_size_)))
+        if (psk_state_.valid() && !psk_state_.matches(psk))
             return std::unexpected(UdpSessionError::key_mismatch);
         auto found=entries_.find(udp_detail::id_to_u64(client));
         if (!found || entries_.at(*found).retired) return std::unexpected(UdpSessionError::missing);
@@ -134,13 +166,15 @@ namespace shadowsocks {
             // without being recorded. The consumed allocator ID is not reused.
             try { issued_server_ids_.insert(udp_detail::id_to_u64(*entry.server_id)); }
             catch (...) { entry.server_id.reset(); throw; }
+            if (method_==CipherMethod::aes) (void)psk_state_.init_session_aead(*entry.server_id,entry.tx_aead);
         }
         if (entry.exhausted) return std::unexpected(UdpSessionError::exhausted);
         auto packet_id=entry.next_packet;
         if (packet_id==std::numeric_limits<std::uint64_t>::max()) entry.exhausted=true;
         else ++entry.next_packet;
         UdpPacketView packet{*entry.server_id,packet_id,wall,client,address,payload};
-        auto wire=encode_udp_packet_view(psk,UdpDirection::server,packet,padding,method_);
+        auto wire=encode_udp_packet_view(psk_state_,UdpDirection::server,packet,padding,
+            entry.tx_aead.valid() ? &entry.tx_aead : nullptr);
         if (!wire) return std::unexpected(UdpSessionError::packet);
         entry.last=now;
         touch_order(*found);
@@ -178,6 +212,8 @@ namespace shadowsocks {
             if (entry.listener_generation==listener_generation && !entry.retired) {
                 entry.retired=true;
                 entry.principal_lease.reset();
+                entry.rx_aead.clear();
+                entry.tx_aead.clear();
                 if (now>entry.last) { entry.last=now; touch_order(cur); }
             }
             cur=prev;
@@ -190,6 +226,8 @@ namespace shadowsocks {
         auto& entry=entries_.at(idx);
         entry.retired=true;
         entry.principal_lease.reset();
+        entry.rx_aead.clear();
+        entry.tx_aead.clear();
         if (now>entry.last) { entry.last=now; touch_order(idx); }
         return true;
     }

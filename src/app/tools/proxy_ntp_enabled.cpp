@@ -34,18 +34,6 @@ namespace cli {
         }
     }
 
-    struct NtpRuntime::Impl {
-        corosio::io_context io;
-        std::stop_source stop_src;
-        std::jthread worker;
-
-        auto shutdown() noexcept -> void {
-            stop_src.request_stop();
-            if (worker.joinable()) worker.join();
-        }
-        ~Impl() { shutdown(); }
-    };
-
     NtpRuntime::NtpRuntime() = default;
     NtpRuntime::~NtpRuntime() { stop(); }
 
@@ -54,21 +42,20 @@ namespace cli {
         stop();
         if (!cfg) return {};
         auto opts = *cfg;
-        impl_ = std::make_unique<Impl>();
-        auto* state = impl_.get();
-        state->worker = std::jthread([state, opts = std::move(opts), &logs]() {
-            auto tok = state->stop_src.get_token();
-            capy::run_async(state->io.get_executor(), tok, []() noexcept {},
-                [](std::exception_ptr) noexcept {})(run_ntp_loop(state->io, opts, logs, tok));
-            state->io.run();
+        auto& state = session_.emplace();
+        state.worker = std::jthread([state_ptr = &state, opts = std::move(opts), &logs]() {
+            auto tok = state_ptr->stop_src.get_token();
+            capy::run_async(state_ptr->io.get_executor(), tok, []() noexcept {},
+                [](std::exception_ptr) noexcept {})(run_ntp_loop(state_ptr->io, opts, logs, tok));
+            state_ptr->io.run();
         });
         return {};
     }
 
     auto NtpRuntime::stop() noexcept -> void {
-        if (impl_) {
-            impl_->shutdown();
-            impl_.reset();
+        if (session_) {
+            session_->shutdown();
+            session_.reset();
         }
         ntp::reset_offset();
     }

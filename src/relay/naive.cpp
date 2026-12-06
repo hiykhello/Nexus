@@ -175,9 +175,21 @@ namespace relay::naive_out_detail {
                 raw->workers_epoch.bump();
             };
             f.reap_context = [raw](corosio::io_context& ctx) noexcept {
+                bool const force = network_change_reap_active();
                 std::lock_guard lock(raw->mutex);
-                for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) w->pool.reap(Clock::time_point::max());
-                for (auto& w : raw->layered) if (w && &w->environment.context == &ctx) w->pool.reap(Clock::time_point::max());
+                auto reap_one = [&](auto& arr) noexcept {
+                    for (auto& w : arr) {
+                        if (!w || &w->environment.context != &ctx) continue;
+                        if (force) {
+                            if (auto* active = w->starting_conn) active->stop();
+                            w->pool.retire_all();
+                        } else {
+                            w->pool.reap(Clock::time_point::max());
+                        }
+                    }
+                };
+                reap_one(raw->physical);
+                reap_one(raw->layered);
             };
             f.quiesced_context = [raw](corosio::io_context& ctx) noexcept {
                 std::lock_guard lock(raw->mutex);

@@ -71,6 +71,8 @@ export namespace tls::detail {
     };
     using TlsIoBuffer = TlsPooledBuffer<133120, 4>;
 
+    [[nodiscard]] auto supports_nonblock_recv_fast_path() noexcept -> bool;
+
     enum class NonblockWriteStatus { done, would_block, error };
     template<class Socket>
     auto try_send_nonblock(Socket& socket, std::uint8_t const* data, std::size_t len, std::size_t& off) noexcept -> NonblockWriteStatus {
@@ -162,9 +164,8 @@ export namespace tls::detail {
                     ensure_large_buffer();
                     auto* buf=active_data();
                     auto const cap=active_capacity();
-#ifndef _WIN32
                     if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                        if (!deadline && large_buf_) {
+                        if (!deadline && large_buf_ && supports_nonblock_recv_fast_path()) {
                             auto const handle = platform::to_socket_handle(socket.native_handle());
                             if (handle != platform::kInvalidSocketHandle) {
                                 auto const r = platform::try_recv_nonblock(handle,
@@ -187,7 +188,6 @@ export namespace tls::detail {
                             }
                         }
                     }
-#endif
                     auto operation=socket.read_some(capy::mutable_buffer(buf,cap));
                     auto [error,n]=deadline ? co_await corosio::timeout(std::move(operation),*deadline) : co_await std::move(operation);
                     if (n>cap) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }
@@ -240,9 +240,8 @@ export namespace tls::detail {
                     auto* buf = active_data();
                     auto const cap = active_capacity();
                     auto const free_cap = cap - size_;
-#ifndef _WIN32
                     if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                        if (!deadline && large_buf_ && free_cap > 0) {
+                        if (!deadline && large_buf_ && free_cap > 0 && supports_nonblock_recv_fast_path()) {
                             auto const handle = platform::to_socket_handle(socket.native_handle());
                             if (handle != platform::kInvalidSocketHandle) {
                                 auto const r = platform::try_recv_nonblock(handle,
@@ -276,7 +275,6 @@ export namespace tls::detail {
                             }
                         }
                     }
-#endif
                     auto operation = socket.read_some(capy::mutable_buffer(buf + size_, free_cap));
                     auto [error, n] = deadline ? co_await corosio::timeout(std::move(operation), *deadline) : co_await std::move(operation);
                     if (n > free_cap) { large_buf_.reset(); app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }

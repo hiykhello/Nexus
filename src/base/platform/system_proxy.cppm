@@ -126,3 +126,8 @@ export namespace platform {
     [[nodiscard]] auto enable_system_proxy(SystemProxyConfig const& cfg) -> std::expected<void, std::string>;
     [[nodiscard]] auto disable_system_proxy() -> std::expected<void, std::string>;
 }
+
+namespace platform::system_proxy_detail {
+    auto run_proxy_cmd_capture(char const* program, char const* const argv[],
+        std::string* out = nullptr, bool strip_quotes = true) -> bool;
+}

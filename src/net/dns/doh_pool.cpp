@@ -59,6 +59,8 @@ namespace dns::doh_detail {
                         connection->start(context,connection);
                         co_return co_await connection->query(query,id,std::move(*request),deadline,budget,stop);
                     }
+                    stream->cancel();
+                    co_return std::unexpected(stop.stop_requested() || pool.stopped() ? Error::canceled : Error::budget_exhausted);
                 }
                 std::stop_callback cancellation(stop,[&] noexcept {stream->cancel();});
                 co_return co_await stream->fresh(profile->authority,profile->path,endpoint.port(),

@@ -179,9 +179,7 @@ namespace relay {
                             auto sent=state.direct.send_selected(udp_target,selected->target,packet->payload,now+std::chrono::seconds(10));
                             auto const after_fds=state.direct.native_handles();
                             if(after_fds!=before_fds){state.direct_wake.watch(after_fds);state.direct_wake.notify();}
-#if !defined(__linux__)
-                            else state.direct_wake.notify();
-#endif
+                            else if(direct_wake_requires_eager_notify()) state.direct_wake.notify();
                             if(sent){
                                 credit->complete(packet->payload.size());
                                 slot->session.record_datagram_route(false,*selected);

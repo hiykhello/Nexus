@@ -6,6 +6,7 @@ module;
 export module dns.shared_coordinator;
 import std;
 import dns.corosio_cached;
+import dns.corosio_local;
 import dns.local_config;
 import dns.message;
 import dns.corosio_query;
@@ -44,6 +45,11 @@ namespace dns_shared {
         ResponseFlightOwner(ResponseFlightOwner const&)=delete;
         auto start(FlightGroup::Flight*) noexcept -> void;
         auto stop() noexcept -> void;
+        auto reset_network() noexcept -> void {
+            for (auto& [id,entry]:active_) { group_.retire(entry->flight); entry->query.cancel(); }
+            group_.reset_network();
+            try { (void)cache_.clear(); } catch (...) {}
+        }
         [[nodiscard]] auto available() const noexcept -> bool;
         [[nodiscard]] auto drained() const noexcept -> bool;
         [[nodiscard]] auto cache_generation() const noexcept -> std::uint64_t;
@@ -81,6 +87,7 @@ export namespace dns_shared {
         auto operator=(Coordinator const&) -> Coordinator& = delete;
         [[nodiscard]] auto counts() const noexcept -> std::pair<std::size_t,std::size_t>;
         [[nodiscard]] auto direct_active() const noexcept -> std::size_t;
+        auto reset_network() noexcept -> void;
     };
 #ifdef NEXUS_DNS_RESPONSE
     class ResponseCoordinatorOwner {
@@ -95,6 +102,7 @@ export namespace dns_shared {
         ~ResponseCoordinatorOwner();
         ResponseCoordinatorOwner(ResponseCoordinatorOwner const&)=delete;
         auto stop() noexcept -> void;
+        auto reset_network() noexcept -> void { owner_.reset_network(); }
         [[nodiscard]] auto drained() const noexcept -> bool;
     };
     class ResponseCoordinatorQuery {
@@ -132,6 +140,7 @@ export namespace dns_shared {
         CoordinatorOwner(CoordinatorOwner const&)=delete;
         auto operator=(CoordinatorOwner const&) -> CoordinatorOwner& = delete;
         auto stop() noexcept -> void;
+        auto reset_network() noexcept -> void;
         [[nodiscard]] auto drained() const noexcept -> bool;
     };
     class CoordinatorQuery {
@@ -220,6 +229,9 @@ export namespace dns_shared {
         std::optional<dns::detail::FamilyCachePolicy> cache_policy_;
         std::optional<dns::ClientSubnet> subnet_;
         std::uint32_t rule_scope_=0;
+        platform::SocketBinding binding_{};
+        std::shared_ptr<dns::detail::ProtectedQuery const> udp_protection_{};
+        std::shared_ptr<dns::detail::ProtectedQuery const> tcp_protection_{};
         std::optional<CoordinatorQuery> active_;
         template<bool Full>
         auto resolve_endpoint(corosio::endpoint,bool,dns::detail::AddressStrategy,std::string const&,
@@ -232,7 +244,8 @@ export namespace dns_shared {
         LocalCoordinatedResolver(CoordinatorOwner&,GroupBinding::Reader&,LocalViewBinding&,
             std::shared_ptr<dns::LocalSnapshot const>,dns::detail::AddressStrategy,
             std::size_t rotation,bool disable_cache,std::optional<dns::detail::FamilyCachePolicy> cache_policy={},
-            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0);
+            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0,
+            platform::SocketBinding binding={});
         LocalCoordinatedResolver(LocalCoordinatedResolver const&)=delete;
         auto operator=(LocalCoordinatedResolver const&) -> LocalCoordinatedResolver& = delete;
         auto cancel() noexcept -> void;

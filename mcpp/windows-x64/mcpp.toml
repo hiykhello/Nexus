@@ -13,7 +13,7 @@ default = "llvm@23.1.6"
 sysroot = "msvc@system"
 
 [indices]
-nexus = { path = "../../3rdparty/mcpp-index" }
+default = { path = "../../3rdparty/mcpp-index" }
 
 [dependencies]
 nexus = { path = "../..", default-features = false, features = ["profile-sidecar"] }

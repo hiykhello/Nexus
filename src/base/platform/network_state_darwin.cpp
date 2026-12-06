@@ -1,5 +1,4 @@
 module;
-#if defined(__APPLE__)
 #include <cerrno>
 #include <cstddef>
 #include <dlfcn.h>
@@ -13,13 +12,11 @@ module;
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
-#endif
 
 module platform.network_state;
 import std;
 
 namespace platform::network {
-#if defined(__APPLE__)
     namespace {
         auto netmask_prefix(sockaddr const* mask, int family,
             std::size_t avail_bytes = std::numeric_limits<std::size_t>::max()) noexcept -> std::uint8_t {
@@ -218,27 +215,18 @@ namespace platform::network {
         }
     }
 
-    struct Monitor::Impl {
-        bool active = false;
-    };
-
-    Monitor::Monitor(bool include_neighbors)
-        : impl_(std::make_unique<Impl>()), include_neighbors_(include_neighbors) {}
-    Monitor::~Monitor() = default;
-
-    auto Monitor::started() const noexcept -> bool { return impl_ && impl_->active; }
+    auto Monitor::started() const noexcept -> bool { return backend_.active; }
 
     auto Monitor::start(Clock::time_point deadline) -> std::expected<void, MonitorFailure> {
-        if (!impl_) return fail_monitor(MonitorError::closed);
-        if (impl_->active) return fail_monitor(MonitorError::configuration);
-        impl_->active = true;
+        if (backend_.active) return fail_monitor(MonitorError::configuration);
+        backend_.active = true;
         auto loaded = refresh(deadline);
-        if (!loaded) impl_->active = false;
+        if (!loaded) backend_.active = false;
         return loaded;
     }
 
     auto Monitor::poll(Clock::time_point deadline) -> std::expected<bool, MonitorFailure> {
-        if (!impl_ || !impl_->active) return fail_monitor(MonitorError::closed);
+        if (!backend_.active) return fail_monitor(MonitorError::closed);
         if (get()) return false;
         auto loaded = refresh(deadline);
         if (!loaded) return std::unexpected(loaded.error());
@@ -246,7 +234,7 @@ namespace platform::network {
     }
 
     auto Monitor::refresh(Clock::time_point deadline) -> std::expected<void, MonitorFailure> {
-        if (!impl_ || !impl_->active) return fail_monitor(MonitorError::closed);
+        if (!backend_.active) return fail_monitor(MonitorError::closed);
         if (Clock::now() >= deadline) return fail_monitor(MonitorError::timeout);
         if (generation_ == std::numeric_limits<std::uint64_t>::max())
             return fail_monitor(MonitorError::sequence_exhausted);
@@ -317,16 +305,6 @@ namespace platform::network {
 
     auto Monitor::stop() noexcept -> void {
         invalidate();
-        if (impl_) impl_->active = false;
+        backend_.active = false;
     }
-#else
-    struct Monitor::Impl {};
-    Monitor::Monitor(bool include_neighbors) : impl_(std::make_unique<Impl>()), include_neighbors_(include_neighbors) {}
-    Monitor::~Monitor() = default;
-    auto Monitor::started() const noexcept -> bool { return false; }
-    auto Monitor::start(Clock::time_point) -> std::expected<void, MonitorFailure> { return fail_monitor(MonitorError::unsupported); }
-    auto Monitor::poll(Clock::time_point) -> std::expected<bool, MonitorFailure> { return fail_monitor(MonitorError::unsupported); }
-    auto Monitor::refresh(Clock::time_point) -> std::expected<void, MonitorFailure> { return fail_monitor(MonitorError::unsupported); }
-    auto Monitor::stop() noexcept -> void { invalidate(); }
-#endif
 }

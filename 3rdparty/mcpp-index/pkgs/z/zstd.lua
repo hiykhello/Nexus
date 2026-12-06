@@ -1,0 +1,43 @@
+-- Pinned upstream Zstandard source archive (common + decompressor), compiled statically for all platforms.
+package = {
+  spec = "1",
+  name = "zstd",
+  description = "Pinned Zstandard static decompressor library",
+  licenses = { "BSD-3-Clause" },
+  repo = "https://github.com/facebook/zstd",
+  type = "package",
+  archs = { "x86_64", "arm64", "aarch64" },
+  xpm = {
+    linux = { ["1.6.0"] = {
+      url = "https://github.com/facebook/zstd/archive/refs/tags/v1.6.0.tar.gz",
+      sha256 = "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e",
+    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
+  },
+  mcpp = {
+    language = "c++26",
+    c_standard = "gnu11",
+    import_std = false,
+    include_dirs = { "*/lib", "*/lib/common", "*/lib/decompress" },
+    private_include_dirs = { "*/lib/common", "*/lib/decompress" },
+    cflags = { "-DZSTD_DISABLE_ASM=1", "-DZSTD_LEGACY_SUPPORT=0" },
+    sources = {
+      "*/lib/common/debug.c",
+      "*/lib/common/entropy_common.c",
+      "*/lib/common/error_private.c",
+      "*/lib/common/fse_decompress.c",
+      "*/lib/common/pool.c",
+      "*/lib/common/threading.c",
+      "*/lib/common/xxhash.c",
+      "*/lib/common/zstd_common.c",
+      "*/lib/decompress/huf_decompress.c",
+      "*/lib/decompress/zstd_ddict.c",
+      "*/lib/decompress/zstd_decompress.c",
+      "*/lib/decompress/zstd_decompress_block.c",
+    },
+    windows = { cflags = { "-D_CRT_SECURE_NO_WARNINGS" } },
+    targets = { ["zstd"] = { kind = "lib" } },
+    deps = {},
+  },
+}

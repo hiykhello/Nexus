@@ -104,11 +104,62 @@ export namespace logging {
     };
 
     class Logger {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit Logger(std::unique_ptr<Impl> impl) noexcept;
+        friend class Producer;
+        friend struct ProducerState;
+
+        class Wake {
+            std::atomic<bool> pending_{false};
+            std::binary_semaphore semaphore_{0};
+        public:
+            auto signal(this Wake& self) noexcept -> void {
+                if (!self.pending_.exchange(true, std::memory_order_acq_rel)) self.semaphore_.release();
+            }
+            auto wait(this Wake& self, Clock::time_point deadline) -> void {
+                if (self.semaphore_.try_acquire_until(deadline))
+                    self.pending_.store(false, std::memory_order_release);
+            }
+        };
+
+        using QueueLimits = std::array<std::size_t, max_producers>;
+
+        Sink sink_;
+        Settings settings_;
+        std::size_t count_;
+        bool active_queues_ = false;
+        mutable std::mutex producer_mutex_;
+        mutable std::array<std::unique_ptr<ProducerState>, max_producers> owned_producers_;
+        mutable std::array<std::atomic<ProducerState*>, max_producers> producers_;
+        mutable Wake wake_;
+        std::thread writer_;
+        std::mutex control_;
+        std::condition_variable changed_;
+        std::atomic<bool> stopping_{false};
+        bool finished_;
+        bool reopen_requested_ = false;
+        std::optional<SinkResult> reopen_result_;
+        std::atomic<std::uint64_t> sink_errors_{0};
+        std::atomic<std::int64_t> last_success_ns_{0};
+        DropCounts reported_{};
+        std::size_t next_producer_ = 0;
+        mutable std::mutex ring_mutex_;
+        std::deque<LogRingEntry> ring_;
+        std::uint64_t next_seq_ = 0;
+        std::uint64_t evicted_ = 0;
+
+        Logger(Sink selected, std::size_t size, Settings options);
+        auto get_or_create_producer(this Logger const& self, std::size_t index) noexcept -> ProducerState*;
+        auto emit(this Logger& self, std::span<SinkRecord const> lines) noexcept -> void;
+        auto record_ring(this Logger& self, LogSlot const& slot) -> void;
+        auto report_drops(this Logger& self) -> void;
+        auto take_batch(this Logger& self, QueueLimits& remaining) -> bool;
+        auto limits(this Logger const& self) noexcept -> QueueLimits;
+        auto settled(this Logger const& self) noexcept -> bool;
+        auto run(this Logger& self) -> void;
+        auto stop(this Logger& self) noexcept -> void;
 
     public:
+        Logger(Logger const&) = delete;
+        auto operator=(Logger const&) -> Logger& = delete;
         // With no sink, submissions short-circuit and no writer or queues are started.
         [[nodiscard]] static auto start(Sink sink, std::size_t producers, Settings settings = {})
             -> std::expected<std::unique_ptr<Logger>, std::error_code>;

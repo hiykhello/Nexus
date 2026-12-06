@@ -5,6 +5,8 @@ import packet.endpoint_tun;
 import tailscale.wireguard_routes;
 
 export namespace tailscale::wireguard_tun_detail {
+    [[nodiscard]] auto uses_native_tun_fd() noexcept -> bool;
+
     class NetlinkWorker {
         enum class Op { none, apply, revoke };
         std::string interface_;
@@ -58,11 +60,7 @@ export namespace tailscale::wireguard_tun_detail {
             wait_thread_ = {};
         }
         auto start_waiter_if_needed(packet::EndpointTunPort* p) noexcept -> void {
-#if defined(__linux__)
-            if (!p || p->native_fd() >= 0 || wait_thread_.joinable()) return;
-#else
-            if (!p || wait_thread_.joinable()) return;
-#endif
+            if (!p || (uses_native_tun_fd() && p->native_fd() >= 0) || wait_thread_.joinable()) return;
             {
                 std::lock_guard wlk(wait_mu_);
                 waiter_armed_ = true;
@@ -279,21 +277,13 @@ export namespace tailscale::wireguard_tun_detail {
             return port_->write_packet(pkt);
         }
         auto native_fd() const noexcept -> int {
-#if defined(__linux__)
+            if (!uses_native_tun_fd()) return -1;
             std::lock_guard io_lk(io_mutex_);
             return port_ ? port_->native_fd() : -1;
-#else
-            return -1;
-#endif
         }
         auto native_fd_with_gen() const noexcept -> std::pair<int, std::uint64_t> {
-#if defined(__linux__)
             std::lock_guard io_lk(io_mutex_);
-            return {port_ ? port_->native_fd() : -1, fd_gen_};
-#else
-            std::lock_guard io_lk(io_mutex_);
-            return {-1, fd_gen_};
-#endif
+            return {(uses_native_tun_fd() && port_) ? port_->native_fd() : -1, fd_gen_};
         }
         auto flush_sync(std::chrono::milliseconds timeout = std::chrono::seconds(2)) noexcept -> bool {
             bool active = false;

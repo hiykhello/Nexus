@@ -4,6 +4,7 @@ import vision;
 import vision.corosio_writer;
 import tls.corosio_application;
 import tls.application_io;
+import platform.socket_fast_io;
 import capy;
 import corosio;
 
@@ -19,7 +20,7 @@ export namespace vision::detail {
         Writer<Socket>& writer_;
         TrafficFilter& filter_;
         Receiver receiver_;
-        std::array<std::uint8_t,8192> input_{};
+        std::array<std::uint8_t,16640> input_{};
         std::array<std::uint8_t,8192> decoded_{};
         std::size_t begin_=0,end_=0,detached_offset_=0;
         std::size_t decoded_begin_=0,decoded_end_=0;
@@ -64,6 +65,23 @@ export namespace vision::detail {
                         }
                         detached_.transport.clear(); detached_offset_=0;
                         if (canceled_) co_return fail(ReadError::transport);
+                        if (!deadline) {
+                            if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
+                                if (tls::detail::supports_nonblock_recv_fast_path()) {
+                                    auto const handle=platform::to_socket_handle(socket_.native_handle());
+                                    if (handle!=platform::kInvalidSocketHandle) {
+                                        auto const res=platform::try_recv_nonblock(handle,std::as_writable_bytes(output));
+                                        if (canceled_) co_return fail(ReadError::transport);
+                                        if (res.status==platform::FastIoStatus::ok) {
+                                            if (res.bytes>output.size()) co_return fail(ReadError::transport);
+                                            co_return res.bytes;
+                                        }
+                                        if (res.status==platform::FastIoStatus::eof) co_return 0;
+                                        if (res.status==platform::FastIoStatus::error) co_return fail(ReadError::transport);
+                                    }
+                                }
+                            }
+                        }
                         auto op=socket_.read_some(capy::mutable_buffer(output.data(),output.size()));
                         auto [error,n]=deadline ? co_await corosio::timeout(std::move(op),*deadline) : co_await std::move(op);
                         if (canceled_) co_return fail(ReadError::transport);

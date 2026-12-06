@@ -12,19 +12,20 @@ export namespace quic {
         static auto port(std::uint16_t value) noexcept -> std::uint16_t {
             return std::bit_cast<std::uint16_t>(std::array<std::uint8_t,2>{static_cast<std::uint8_t>(value>>8),static_cast<std::uint8_t>(value)});
         }
+        template<class SockAddr>
+        static constexpr auto set_sockaddr_len(SockAddr& addr) noexcept -> void {
+            if constexpr (requires { addr.sin_len; }) addr.sin_len=static_cast<decltype(addr.sin_len)>(sizeof(addr));
+            else if constexpr (requires { addr.sin6_len; }) addr.sin6_len=static_cast<decltype(addr.sin6_len)>(sizeof(addr));
+        }
         static auto convert(ngtcp2::ngtcp2_sockaddr_union& output,corosio::endpoint const& input) noexcept -> ngtcp2::ngtcp2_addr {
             namespace n=::ngtcp2;
             if(input.address().is_v4()){
-#if defined(__APPLE__)
-                output.in.sin_len=sizeof(output.in);
-#endif
+                set_sockaddr_len(output.in);
                 output.in.sin_family=n::af_inet;output.in.sin_port=port(input.port());auto bytes=input.address().to_v4().to_bytes();std::memcpy(&output.in.sin_addr.s_addr,bytes.data(),bytes.size());
                 return {reinterpret_cast<n::ngtcp2_sockaddr*>(&output.in),sizeof(output.in)};
             }
             auto address=input.address().to_v6();
-#if defined(__APPLE__)
-            output.in6.sin6_len=sizeof(output.in6);
-#endif
+            set_sockaddr_len(output.in6);
             output.in6.sin6_family=n::af_inet6;output.in6.sin6_port=port(input.port());output.in6.sin6_scope_id=address.scope_id();auto bytes=address.to_bytes();std::memcpy(output.in6.sin6_addr.s6_addr,bytes.data(),bytes.size());
             return {reinterpret_cast<n::ngtcp2_sockaddr*>(&output.in6),sizeof(output.in6)};
         }

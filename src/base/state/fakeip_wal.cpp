@@ -3,7 +3,6 @@ import std;
 import crypto;
 import state.serde;
 import state.snapshot;
-import state.fakeip;
 import state.file;
 
 namespace state {
@@ -245,14 +244,17 @@ namespace state {
     auto append_fakeip(NativeHandle wal, FakeIpMeta const& meta, std::uint64_t sequence, FakeIpRow const& row)
         -> std::expected<std::size_t,StateError> {
         Bytes payload;
+        payload.reserve(14+row.domain.size());
         encode_row(payload,row);
         auto prefix=encode_header({magic,current_schema_version,Tier::lease,0,static_cast<std::uint64_t>(payload.size()),sequence,0},
                                   payload,identity(meta));
         if (!prefix) return std::unexpected(prefix.error());
-        for (auto bytes:{std::span<std::byte const>(*prefix),std::span<std::byte const>(payload)}) {
-            if (auto w=write_handle_all(wal,bytes,Stage::write); !w) return std::unexpected(w.error());
-        }
-        return header_bytes+payload.size();
+        Bytes record;
+        record.reserve(prefix->size()+payload.size());
+        record.append_range(*prefix);
+        record.append_range(payload);
+        if (auto w=write_handle_all(wal,record,Stage::write); !w) return std::unexpected(w.error());
+        return record.size();
     }
 
     auto compact_fakeip(InstanceLock const& directory, FakeIpMeta const& meta, NativeHandle wal,

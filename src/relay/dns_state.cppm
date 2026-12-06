@@ -65,6 +65,13 @@ export namespace relay {
         inline auto stop_message_refresh() noexcept -> void {
             if (message_cache) message_cache->stop_refreshes();
         }
+        inline auto reset_network() noexcept -> void {
+            if (message_cache) message_cache->cancel_and_clear();
+            if (coordinator) coordinator->reset_network();
+#ifdef NEXUS_DNS_RESPONSE
+            if (response_coordinator) response_coordinator->reset_network();
+#endif
+        }
         inline auto endpoint(std::size_t index) const -> corosio::endpoint {
             auto const& server=routing.servers[index];
             if (server.ipv6) return corosio::endpoint(corosio::ipv6_address(server.address),server.port);

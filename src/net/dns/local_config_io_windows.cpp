@@ -1,5 +1,4 @@
 module;
-#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -11,14 +10,12 @@ module;
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #endif
-#endif
 
 module dns.local_config;
 import std;
 import platform.platform_defaults;
 
 namespace dns::detail {
-#ifdef _WIN32
     namespace {
         auto win32_wide_to_utf8(wchar_t const* wide) -> std::string {
             if (!wide || !*wide) return {};
@@ -134,9 +131,4 @@ namespace dns::detail {
         if (wpath.empty()) return std::unexpected(LocalConfigError::io_error);
         return win32_read_file_bytes(wpath, max_bytes);
     }
-#else
-    auto read_local_config_file(std::string_view, std::size_t) -> std::expected<std::string, LocalConfigError> {
-        return std::unexpected(LocalConfigError::io_error);
-    }
-#endif
 }

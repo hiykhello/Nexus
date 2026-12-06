@@ -3,6 +3,7 @@ export module relay:shared_worker_pool;
 import std;
 import corosio;
 import functional;
+import dns.tls_query;
 
 export namespace relay {
     class Server;
@@ -10,9 +11,42 @@ export namespace relay {
     // Shares N pinned single-threaded io_contexts across all ordinary TCP listeners
     // so K listeners x N workers run on strictly N worker threads instead of K * N.
     class SharedWorkerPool {
-        struct Impl;
-        Impl* impl_ = nullptr;
-        explicit SharedWorkerPool(Impl* impl) noexcept : impl_(impl) {}
+        struct Entry {
+            Server* parent = nullptr;
+            Server* worker = nullptr;
+            bool failed_reported = false;
+        };
+        struct CmdNode {
+            functional::function_ref<void()> fn;
+            std::mutex mu;
+            std::condition_variable cv;
+            bool done = false;
+            std::exception_ptr ex;
+            CmdNode* next = nullptr;
+            explicit CmdNode(functional::function_ref<void()> f) noexcept : fn(f) {}
+        };
+        struct Slot {
+            std::unique_ptr<corosio::io_context> io;
+            dns::TlsQueryMaintenance dns_maint;
+            std::vector<Entry> servers;
+            std::mutex ctrl_mu;
+            std::condition_variable ctrl_cv;
+            CmdNode* cmd_head = nullptr;
+            CmdNode* cmd_tail = nullptr;
+            std::atomic_bool has_cmds{false};
+            std::atomic_bool stop_requested{false};
+            std::atomic_bool exited{false};
+            std::thread thread;
+        };
+        std::vector<std::unique_ptr<Slot>> slots_;
+        bool started_ = false;
+
+        SharedWorkerPool() noexcept = default;
+        static auto run_cmd_list(CmdNode* head) noexcept -> void;
+        static auto drain_cmds(Slot& slot) noexcept -> void;
+        static auto fail_all_attached(Slot& slot) noexcept -> void;
+        static auto run_slot_bounded(Slot& slot, std::chrono::milliseconds wait) -> void;
+        static auto run_slot(Slot& slot, std::size_t index, std::size_t count) noexcept -> void;
     public:
         ~SharedWorkerPool() noexcept;
         SharedWorkerPool(SharedWorkerPool const&) = delete;

@@ -47,18 +47,6 @@ export namespace cli::tailscale_endpoint::runner_detail {
                a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
     }
 
-    struct DeferOnExecutor {
-        capy::continuation cont{};
-        auto await_ready() const noexcept -> bool { return false; }
-        template<class Ctx>
-        auto await_suspend(std::coroutine_handle<> h, Ctx const* ctx) noexcept -> std::coroutine_handle<> {
-            cont.h = h;
-            ctx->executor.post(cont);
-            return std::noop_coroutine();
-        }
-        auto await_resume() const noexcept -> void {}
-    };
-
     struct Dns01WakeBridge : WakeBridge, std::enable_shared_from_this<Dns01WakeBridge> {
         std::mutex mu;
         std::condition_variable cv;
@@ -100,7 +88,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
             try {
                 capy::run_async(target_ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
                     [](std::shared_ptr<Dns01WakeBridge> br) -> capy::task<> {
-                        co_await DeferOnExecutor{};
+                        co_await capy::yield_to_executor();
                         capy::async_event* target_ev = nullptr;
                         {
                             std::lock_guard inner_lk(br->mu);
@@ -159,7 +147,10 @@ export namespace cli::tailscale_endpoint::runner_detail {
     }
 
     struct MapSink {
-        RelayState& relay; std::uint16_t port; UserspaceLink* userspace; bool ready = false;
+        RelayState& relay; std::uint16_t port; UserspaceLink* userspace;
+        std::stop_token stop{}; bool (*stop_fn)(void const*) noexcept = nullptr; void const* stop_ctx = nullptr;
+        bool ready = false;
+        auto is_stopping() const noexcept -> bool { return stop.stop_requested() || (stop_fn && stop_fn(stop_ctx)); }
         auto is_authorized_static(tailscale::map_session::State const& state, PreparedRelay const& entry) const -> bool {
             if (relay.config.relay) return true;
             auto const& policy = *entry.config;
@@ -201,7 +192,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
             relay.stop_wake.set(); relay.sel_wake.set();
         }
         auto install(tailscale::map_session::State const& state) -> bool {
-            if (!state.self()) return false;
+            if (is_stopping() || !state.self()) return false;
             relay.pinned_exit_derp_region = relay.device.exit_node_relay_region(&state);
             PreparedRelay const* next_static = nullptr; std::optional<ds::DerpTarget> next_dynamic;
             bool map_changed = false; std::uint16_t next_region = 0;
@@ -223,15 +214,21 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 next_dynamic = relay.pick_dynamic_relay();
                 next_region = next_dynamic ? next_dynamic->region_id : std::uint16_t{0};
             }
+            if (is_stopping()) return false;
             relay.device.select_relay(next_region);
-            if (!relay.device.install(state)) { std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n"; return false; }
+            if (!relay.device.install(state)) {
+                if (!is_stopping()) std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
+                return false;
+            }
             if (!userspace) {
+                if (is_stopping()) return false;
                 (void)sync_system_dns_tun_state(relay);
-                if (!relay.device.flush_tun_sync() || !sync_system_dns_tun_state(relay, true)) {
+                if (is_stopping() || !relay.device.flush_tun_sync() || !sync_system_dns_tun_state(relay, true)) {
                     if (relay.services) relay.services->set_system_tun_state(false, {}, {}, {});
                     return false;
                 }
             }
+            if (is_stopping()) return false;
             if (relay.services) relay.services->sync_state(state);
             if (!relay.relays.empty()) set_static_relay(next_static);
             else { set_dynamic_relay(std::move(next_dynamic)); if (map_changed) { relay.probe_wake.set(); relay.sel_wake.set(); } }

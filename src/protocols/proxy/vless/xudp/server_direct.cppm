@@ -103,8 +103,23 @@ export namespace xudp {
             if (dropped) *dropped=false;
             if (closed_) return std::unexpected(ServerDirectFailure{ServerDirectError::closed});
             if (slots_.empty()) return std::optional<ServerDirectReply>{};
+            // Max UDP payload is 65527 B (IPv6) / 65507 B (IPv4); a >=65535 B buffer cannot truncate valid UDP.
+            bool const full_datagram_buffer = buffer.size() >= 65535;
             for (std::size_t i=0;i<slots_.size();++i) {
                 auto index=(cursor_+i)%slots_.size(); auto& slot=*slots_[index];
+                if (full_datagram_buffer) {
+                    auto packet=slot.socket.receive(buffer);
+                    if (!packet) return std::unexpected(ServerDirectFailure{packet.error()});
+                    if (!*packet) continue;
+                    auto metadata=**packet;
+                    cursor_=(index+1)%slots_.size();
+                    auto source=to_address(metadata.source);
+                    if (!metadata.valid || !sessions_.accepts(slot.token,source)) {
+                        if (dropped) *dropped=true; return std::optional<ServerDirectReply>{};
+                    }
+                    slot.touched=Clock::now();
+                    return std::optional{ServerDirectReply{slot.token,source,metadata.size}};
+                }
                 auto packet=slot.socket.peek(buffer); if (!packet) return std::unexpected(ServerDirectFailure{packet.error()});
                 if (!*packet) continue;
                 auto metadata=**packet; auto consumed=slot.socket.consume();

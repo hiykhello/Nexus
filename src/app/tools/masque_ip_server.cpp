@@ -152,21 +152,24 @@ namespace cli::masque_enabled {
                 }
             }
             auto healthy() const noexcept -> bool { return !cleanup_failed_ && (!tun_ || tun_->healthy()); }
+            static auto recoverable_io_error(std::error_code ec) noexcept -> bool {
+                return ec == std::errc::resource_unavailable_try_again ||
+                    ec == std::errc::operation_would_block ||
+                    ec == std::errc::no_buffer_space ||
+                    ec == std::errc::not_enough_memory ||
+                    ec == std::errc::interrupted;
+            }
             auto read(std::span<std::uint8_t> bytes) noexcept -> std::optional<std::size_t> {
                 if (!tun_) return {};
                 auto rd = tun_->read_packet(bytes);
-                if (!rd) return {};
+                if (!rd) return recoverable_io_error(rd.error()) ? std::optional<std::size_t>{0} : std::nullopt;
                 return rd->value_or(0);
             }
             auto write(std::span<std::uint8_t const> bytes) noexcept -> masque::IpServerWrite {
                 if (!tun_) return masque::IpServerWrite::failed;
                 auto wr = tun_->write_packet(bytes);
                 if (wr) return masque::IpServerWrite::sent;
-                if (wr.error() == std::errc::resource_unavailable_try_again ||
-                    wr.error() == std::errc::operation_would_block ||
-                    wr.error() == std::errc::no_buffer_space ||
-                    wr.error() == std::errc::not_enough_memory ||
-                    wr.error() == std::errc::interrupted)
+                if (recoverable_io_error(wr.error()))
                     return masque::IpServerWrite::blocked;
                 return masque::IpServerWrite::failed;
             }

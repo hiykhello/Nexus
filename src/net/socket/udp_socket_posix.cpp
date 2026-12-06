@@ -70,6 +70,7 @@ namespace net {
             platform::close_unadopted_socket(handle_);
             handle_ = platform::kInvalidSocketHandle;
         }
+        cached_local_.reset();
     }
 
     auto UdpSocket::open(bool ipv6_only, std::string const& network_namespace) -> std::expected<void, std::error_code> {
@@ -95,6 +96,7 @@ namespace net {
     auto UdpSocket::local_endpoint() const -> std::expected<UdpEndpoint, std::error_code> {
         int const fd = to_fd(handle_);
         if (closed_ || fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+        if (cached_local_) return *cached_local_;
         sockaddr_in6 local{};
         socklen_t length = sizeof(local);
         if (::getsockname(fd, reinterpret_cast<sockaddr*>(&local), &length) < 0)
@@ -102,7 +104,9 @@ namespace net {
         if (length != sizeof(local) || local.sin6_family != AF_INET6 || local.sin6_scope_id)
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));
         if (!local.sin6_port) return std::unexpected(std::make_error_code(std::errc::not_connected));
-        return peer(local);
+        auto ep = peer(local);
+        cached_local_ = ep;
+        return ep;
     }
 
     auto UdpSocket::bind(UdpEndpoint local) -> std::expected<void, std::error_code> {
@@ -118,6 +122,8 @@ namespace net {
         auto selected = address(local);
         if (::bind(to_fd(handle_), reinterpret_cast<sockaddr*>(&selected), sizeof(selected)) < 0)
             return std::unexpected(error());
+        if (local.port) cached_local_ = peer(selected);
+        else cached_local_.reset();
         return {};
     }
 
@@ -155,30 +161,17 @@ namespace net {
     }
 
     auto UdpSocket::peek(std::span<std::uint8_t> buffer) -> std::expected<std::optional<UdpPacket>, std::error_code> {
-#ifdef __linux__
-        return receive_impl(buffer, MSG_TRUNC | MSG_PEEK);
-#else
-        return receive_impl(buffer, MSG_PEEK);
-#endif
+        return receive_impl(buffer, udp_socket_detail::peek_flags());
     }
 
     auto UdpSocket::receive(std::span<std::uint8_t> buffer) -> std::expected<std::optional<UdpPacket>, std::error_code> {
-#ifdef __linux__
-        return receive_impl(buffer, MSG_TRUNC);
-#else
-        return receive_impl(buffer, 0);
-#endif
+        return receive_impl(buffer, udp_socket_detail::receive_flags());
     }
 
     auto UdpSocket::consume() -> std::expected<std::optional<std::size_t>, std::error_code> {
         int const fd = to_fd(handle_);
         if (closed_ || fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
-#ifdef __linux__
-        auto n = ::recvfrom(fd, nullptr, 0, MSG_TRUNC, nullptr, nullptr);
-#else
-        std::array<std::uint8_t, 65536> discard;
-        auto n = ::recvfrom(fd, discard.data(), discard.size(), 0, nullptr, nullptr);
-#endif
+        auto n = udp_socket_detail::consume_raw(fd);
         if (n < 0) {
             int const err = errno;
             if (is_retryable(err)) return std::optional<std::size_t>{};

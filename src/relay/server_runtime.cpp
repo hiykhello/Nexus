@@ -254,7 +254,7 @@ namespace relay {
     auto Server::request_network_change(std::shared_ptr<platform::network::Snapshot const> previous,
         std::shared_ptr<platform::network::Snapshot const> current) noexcept -> void {
         if (!current) return;
-        { std::lock_guard lock(network_change_mutex); if (!pending_net_prev) pending_net_prev = previous; pending_net_curr = current; }
+        { std::lock_guard lock(network_change_mutex); if (!previous) pending_net_prev.reset(); else if (!pending_net_prev) pending_net_prev = previous; pending_net_curr = current; }
         for (auto& w : workers) w->request_network_change(previous, current);
     }
     auto Server::set_shadowsocks_dynamic_users(std::shared_ptr<ShadowsocksUserDirectory> users) noexcept -> void {
@@ -266,12 +266,14 @@ namespace relay {
         if (level>=1) {
             direct_buffers.clear();
             splice_pipe_pool.clear();
-            dns::reap_idle_tls_queries(context,Clock::time_point::max());
-            dns::reap_idle_https_queries(context,Clock::time_point::max());
+            if (curr != nullptr) { dns::reset_tls_queries(context); dns::reset_https_queries(context); dns::reset_quic_queries(context); }
+            else { dns::reap_idle_tls_queries(context,Clock::time_point::max()); dns::reap_idle_https_queries(context,Clock::time_point::max()); }
+            ScopedNetworkChangeReap net_reap(curr != nullptr);
             reap_outbound_contexts(prev,curr);
         }
         if (level>=2) {
-            if (dns && dns->message_cache) dns->message_cache->clear_entries();
+            if (curr != nullptr) { clear_dns_caches(); if (dns_coordinator) dns_coordinator->reset_network(); if (dns) dns->reset_network(); }
+            else if (dns && dns->message_cache) dns->message_cache->clear_entries();
             if (reverse_cache) (void)reverse_cache->clear();
         }
         if (level>=1) platform::reclaim_allocator_memory(true);

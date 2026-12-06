@@ -46,6 +46,7 @@ export namespace net {
         inline auto recv_batch_slab(std::size_t required) noexcept -> SlabLease { thread_local Slab slab; return acquire_slab(slab,required); }
         inline auto send_batch_slab(std::size_t required) noexcept -> SlabLease { thread_local Slab slab; return acquire_slab(slab,required); }
         [[nodiscard]] auto supports_sync_udp_batch() noexcept -> bool;
+        [[nodiscard]] auto supports_udp_gro() noexcept -> bool;
         [[nodiscard]] auto is_transient_peer_send_error(std::error_code const& e) noexcept -> bool;
         [[nodiscard]] auto is_transient_unconnected_recv_error(std::error_code const& e) noexcept -> bool;
         [[nodiscard]] auto is_unconnected_socket(std::uintptr_t handle) noexcept -> bool;
@@ -145,7 +146,6 @@ export namespace net {
             catch (...) { fail({DatagramError::callback}); }
             return false;
         }
-#if defined(__linux__)
         auto drain_gro_batch(int fd) noexcept -> bool {
             auto slab=datagram_detail::recv_batch_slab(platform::kUdpGroBufferSize);
             if (!slab) { fail({DatagramError::allocation}); return false; }
@@ -185,33 +185,32 @@ export namespace net {
             if (delivered>0) notify();
             return true;
         }
-#endif
         auto reader() -> capy::task<capy::results<>> {
-#if defined(__linux__)
             if constexpr (requires(Socket& s) { { s.native_handle() } -> std::same_as<int>; s.wait(corosio::wait_type::read); }) {
-                if (int const fd=socket_.native_handle();
-                    fd>=0 && bool(datagram_detail::recv_batch_slab(platform::kUdpGroBufferSize)) && platform::enable_udp_gro(fd)) {
-                    gro_enabled_=true;
-                    // Once UDP_GRO is enabled on fd, NEVER call recv_from() or recv_udp_batch() on it.
-                    while (!stopped_) {
-                        int const cur_fd=socket_.native_handle();
-                        if (cur_fd<0) { fail({DatagramError::receive,std::make_error_code(std::errc::bad_file_descriptor)}); break; }
-                        if (!drain_gro_batch(cur_fd) || stopped_) break;
-                        if (socket_.native_handle()<0) { fail({DatagramError::receive,std::make_error_code(std::errc::bad_file_descriptor)}); break; }
-                        auto [werr]=co_await socket_.wait(corosio::wait_type::read);
-                        if (stopped_ || expired(DatagramClock::now())) break;
-                        if (werr) {
-                            if (werr==capy::make_error_condition(capy::cond::canceled) || werr==std::errc::operation_canceled) {
-                                fail({DatagramError::canceled,werr}); break;
+                if (datagram_detail::supports_udp_gro()) {
+                    if (int const fd=socket_.native_handle();
+                        fd>=0 && bool(datagram_detail::recv_batch_slab(platform::kUdpGroBufferSize)) && platform::enable_udp_gro(fd)) {
+                        gro_enabled_=true;
+                        // Once UDP_GRO is enabled on fd, NEVER call recv_from() or recv_udp_batch() on it.
+                        while (!stopped_) {
+                            int const cur_fd=socket_.native_handle();
+                            if (cur_fd<0) { fail({DatagramError::receive,std::make_error_code(std::errc::bad_file_descriptor)}); break; }
+                            if (!drain_gro_batch(cur_fd) || stopped_) break;
+                            if (socket_.native_handle()<0) { fail({DatagramError::receive,std::make_error_code(std::errc::bad_file_descriptor)}); break; }
+                            auto [werr]=co_await socket_.wait(corosio::wait_type::read);
+                            if (stopped_ || expired(DatagramClock::now())) break;
+                            if (werr) {
+                                if (werr==capy::make_error_condition(capy::cond::canceled) || werr==std::errc::operation_canceled) {
+                                    fail({DatagramError::canceled,werr}); break;
+                                }
+                                if (unconnected_socket() && is_transient_unconnected_recv_error(werr)) continue;
+                                fail({DatagramError::receive,werr}); break;
                             }
-                            if (unconnected_socket() && is_transient_unconnected_recv_error(werr)) continue;
-                            fail({DatagramError::receive,werr}); break;
                         }
+                        co_return capy::results<>{};
                     }
-                    co_return capy::results<>{};
                 }
             }
-#endif
             std::array<std::uint8_t,ReceiveCapacity> bytes;
             while (!stopped_) {
                 corosio::endpoint source;

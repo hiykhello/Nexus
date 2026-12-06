@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -22,48 +21,16 @@ import platform.unix_socket;
 import proxy.v4;
 import capy;
 import corosio;
+import :platform;
 
 namespace relay {
     namespace {
         namespace unix_stream=platform::unix_stream;
 
-        auto configure_unix_fd(int fd) noexcept -> bool {
-            if (fd<0) return false;
-#if defined(SO_NOSIGPIPE)
-            int one=1;
-            (void)::setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
-#endif
-#if !defined(__linux__)
-            int fl=::fcntl(fd,F_GETFL,0);
-            if (fl<0 || ::fcntl(fd,F_SETFL,fl|O_NONBLOCK)<0 || ::fcntl(fd,F_SETFD,FD_CLOEXEC)<0) return false;
-#endif
-            return true;
-        }
-
-        auto open_unix_socket() noexcept -> unix_stream::Fd {
-#if defined(__linux__)
-            return unix_stream::Fd(::socket(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0));
-#else
-            unix_stream::Fd fd(::socket(AF_UNIX,SOCK_STREAM,0));
-            if (fd && !configure_unix_fd(fd.get())) { int err=errno; fd.reset(); errno=err; }
-            return fd;
-#endif
-        }
-
-        auto accept_unix_socket(int listener_fd) noexcept -> unix_stream::Fd {
-#if defined(__linux__)
-            return unix_stream::Fd(::accept4(listener_fd,nullptr,nullptr,SOCK_NONBLOCK|SOCK_CLOEXEC));
-#else
-            unix_stream::Fd fd(::accept(listener_fd,nullptr,nullptr));
-            if (fd && !configure_unix_fd(fd.get())) { int err=errno; fd.reset(); errno=err; }
-            return fd;
-#endif
-        }
-
         auto open_local(io::local_stream_socket& destination,io::io_context& context,
             std::string_view path,Clock::time_point deadline) -> capy::task<bool> {
             auto endpoint=unix_stream::address(path);
-            unix_stream::Fd socket=open_unix_socket();
+            unix_stream::Fd socket=unix_listener_detail::open_unix_socket();
             if (!endpoint || !socket) co_return false;
             if (::connect(socket.get(),reinterpret_cast<sockaddr*>(&endpoint->value),endpoint->size)<0) {
                 if (errno!=EINPROGRESS) co_return false;
@@ -173,7 +140,7 @@ namespace relay {
                 record_failure({FailureKind::accept,wait_error});
                 co_return;
             }
-            unix_stream::Fd fd=accept_unix_socket(listener_readiness->native_handle());
+            unix_stream::Fd fd=unix_listener_detail::accept_unix_socket(listener_readiness->native_handle());
             if (!fd) {
                 if (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR || errno==ECONNABORTED) continue;
                 record_failure({FailureKind::accept,unix_stream::error()});
@@ -209,7 +176,7 @@ namespace relay {
         if (running || workers!=1 || (fixed_unix_target.empty() && !fixed_tcp_target) || path==fixed_unix_target)
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         auto owner=std::make_unique<ListenerPath>();
-        Fd socket=open_unix_socket();
+        Fd socket=unix_listener_detail::open_unix_socket();
         if (!socket) return std::unexpected(error());
         if (auto ec=owner->bind(socket.get(),path)) return std::unexpected(ec);
         if (::listen(socket.get(),SOMAXCONN)<0) return std::unexpected(error());

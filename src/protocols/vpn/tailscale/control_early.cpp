@@ -1,6 +1,7 @@
 module tailscale.control_early;
 import std;
 import containers.inplace_vector;
+import encoding.hex;
 import tailscale.control;
 import tailscale.control_http;
 import glaze;
@@ -9,7 +10,6 @@ namespace tailscale::control_early {
     namespace detail {
         struct Options : glaze::opts {bool validate_trailing_whitespace=true,validate_skipped=true;};
         inline constexpr auto options=[] {Options value;value.null_terminated=false;value.error_on_unknown_keys=true;return value;}();
-        inline auto hex(char c) noexcept -> int {return c>='0' && c<='9' ? c-'0' : c>='a' && c<='f' ? c-'a'+10 : c>='A' && c<='F' ? c-'A'+10 : -1;}
     }
     // One narrow EarlyNoise schema. The public challenge is a hint for a
     // future node-key proof, never an authorization result. Unknown/duplicate
@@ -28,7 +28,7 @@ namespace tailscale::control_early {
         auto text=fields[0].second;constexpr std::string_view prefix="chalpub:";
         if (text.size()!=prefix.size()+64 || !text.starts_with(prefix)) return std::unexpected(Error::identity);
         control::KeyBytes bytes{};
-        for (unsigned i=0;i<32;++i) {auto a=detail::hex(text[prefix.size()+i*2]),b=detail::hex(text[prefix.size()+i*2+1]);
+        for (unsigned i=0;i<32;++i) {auto a=encoding::hex_value(text[prefix.size()+i*2]),b=encoding::hex_value(text[prefix.size()+i*2+1]);
             if (a<0 || b<0) return std::unexpected(Error::identity);bytes[i]=static_cast<std::uint8_t>(a*16+b);}
         auto key=ChallengePublic::from_bytes(bytes);if (!key) return std::unexpected(Error::identity);
         result.challenge=*key;result.present=true;return result;

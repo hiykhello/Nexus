@@ -2,7 +2,14 @@ export module http.named_client;
 import std;
 import functional;
 import config;
+import cli.dns_transports;
+import cli.rule_fetch_h2;
+import cli.rule_fetch_h3;
+import http.connect;
 import http.header;
+import http.named_http1_pool;
+import relay;
+import tls.profiles;
 import capy;
 import corosio;
 
@@ -25,9 +32,21 @@ export namespace http {
     // client. Request views and the consumers remain valid through completion.
     // The body is provisional until the result confirms a complete response.
     class NamedHttpClient {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit NamedHttpClient(std::unique_ptr<Impl>) noexcept;
+        config::Config config_;
+        std::size_t index_;
+        ConnectRequest destination_;
+        std::string authority_;
+        tls::ShapedClientProfile tls_;
+        std::vector<cli::DnsProtection> dns_transports_;
+        std::optional<corosio::io_context> direct_;
+        std::unique_ptr<relay::Server> server_;
+        std::size_t active_=0;
+        cli::rule_fetch::Http2Pool h2_;
+        cli::rule_fetch::Http3Pool h3_;
+        detail::Http1Pool h1_;
+
+        NamedHttpClient(config::Config value,std::size_t selected,ConnectRequest target,std::string host,
+            tls::ShapedClientProfile profile,std::vector<cli::DnsProtection> transports);
     public:
         ~NamedHttpClient();
         NamedHttpClient(NamedHttpClient const&)=delete;

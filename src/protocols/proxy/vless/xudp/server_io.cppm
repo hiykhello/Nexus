@@ -1,15 +1,8 @@
-module;
-#if defined(__linux__)
-#include <fcntl.h>
-#include <sys/epoll.h>
-#include <unistd.h>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/wait_type.hpp>
-#endif
 export module xudp.server_io;
 import std;
 import platform.socket_options;
 import xudp;
+import xudp.server_activity_wait;
 import xudp.server_sessions;
 import xudp.server_direct;
 import net.udp_socket;
@@ -44,49 +37,9 @@ export namespace xudp {
             else return std::optional<Unmetered>(std::in_place);
         }
         capy::async_mutex mutex_;
-        capy::async_event activity_wake_;
-#if defined(__linux__)
-        int ep_=-1,wake_rd_=-1,wake_wr_=-1;
-        bool epoll_failed_=false;
-        std::vector<int> watched_fds_;
-        std::optional<corosio::posix_stream_descriptor> ep_desc_;
-        auto init_epoll(corosio::io_context& ctx) noexcept -> void {
-            if (ep_>=0 || closed_ || epoll_failed_) return;
-            ep_=::epoll_create1(EPOLL_CLOEXEC);
-            if (ep_<0) { epoll_failed_=true; return; }
-            int pfds[2]{-1,-1};
-            if (::pipe2(pfds,O_NONBLOCK|O_CLOEXEC)==0) {
-                wake_rd_=pfds[0]; wake_wr_=pfds[1];
-                epoll_event ev{.events=EPOLLIN,.data={.fd=wake_rd_}};
-                if (::epoll_ctl(ep_,EPOLL_CTL_ADD,wake_rd_,&ev)!=0) { ::close(wake_rd_); ::close(wake_wr_); wake_rd_=wake_wr_=-1; }
-            }
-            ep_desc_.emplace(ctx);
-            if (ep_desc_->assign(ep_)) {
-                ep_desc_.reset(); ::close(ep_); ep_=-1;
-                if (wake_rd_>=0) { ::close(wake_rd_); wake_rd_=-1; }
-                if (wake_wr_>=0) { ::close(wake_wr_); wake_wr_=-1; }
-                epoll_failed_=true;
-            }
-        }
-        auto sync_epoll() -> void {
-            if (ep_<0) return;
-            std::vector<int> cur;
-            direct_.for_each_fd([&](int fd){ cur.push_back(fd); });
-            std::ranges::sort(cur);
-            for (int old_fd : watched_fds_)
-                if (!std::ranges::binary_search(cur,old_fd)) (void)::epoll_ctl(ep_,EPOLL_CTL_DEL,old_fd,nullptr);
-            for (int fd : cur) {
-                epoll_event ev{.events=EPOLLIN,.data={.fd=fd}};
-                (void)::epoll_ctl(ep_,EPOLL_CTL_ADD,fd,&ev); // EEXIST for unchanged fds; registers reused fd numbers
-            }
-            watched_fds_=std::move(cur);
-        }
-#endif
+        detail::ServerActivityWait activity_wait_;
         auto notify_activity() noexcept -> void {
-            activity_wake_.set();
-#if defined(__linux__)
-            if (wake_wr_>=0) { char b=1; (void)::write(wake_wr_,&b,1); }
-#endif
+            activity_wait_.notify();
         }
         std::array<std::uint8_t,16384> input_{};
         std::array<std::uint8_t,65535> output_{};
@@ -116,22 +69,10 @@ export namespace xudp {
         auto operator=(ServerIo const&) -> ServerIo& = delete;
         auto cancel() noexcept -> void {
             if (closed_) return; closed_=true;
-            notify_activity();
-#if defined(__linux__)
-            if (ep_desc_) ep_desc_->close();
-            watched_fds_.clear();
-            if (wake_rd_>=0) { ::close(wake_rd_); wake_rd_=-1; }
-            if (wake_wr_>=0) { ::close(wake_wr_); wake_wr_=-1; }
-#endif
+            activity_wait_.close();
             direct_.close(); accounting_.close(); decoder_.close(); resolver_.cancel(); stream_.cancel();
         }
-        ~ServerIo() {
-#if defined(__linux__)
-            if (ep_desc_) { ep_desc_->close(); ep_desc_.reset(); }
-            if (wake_rd_>=0) ::close(wake_rd_);
-            if (wake_wr_>=0) ::close(wake_wr_);
-#endif
-        }
+        ~ServerIo() = default;
         // Consumes exactly one frame; stream tail remains buffered. Resolving
         // can suspend, so the decoder retains the frame until delivery finishes.
         [[nodiscard]] auto read_one() -> capy::task<std::expected<void,ServerIoError>> {
@@ -268,20 +209,14 @@ export namespace xudp {
         [[nodiscard]] auto has_sessions() const noexcept -> bool { return !direct_.empty(); }
         [[nodiscard]] auto wait_activity(std::chrono::steady_clock::time_point until) -> capy::task<bool> {
             if (closed_) co_return false;
-#if defined(__linux__)
-            if constexpr (requires { resolver_.context; }) {
-                init_epoll(resolver_.context);
-                if (ep_desc_) {
-                    sync_epoll();
-                    (void)co_await corosio::timeout(ep_desc_->wait(corosio::wait_type::read), until);
-                    if (wake_rd_>=0) { std::array<char,64> b{}; while (::read(wake_rd_,b.data(),b.size())>0) {} }
-                    co_return !closed_;
+            if constexpr (requires { resolver_.context; } && detail::ServerActivityWait::kSupportsFdWatch) {
+                if (activity_wait_.prepare(resolver_.context)) {
+                    std::vector<int> cur;
+                    direct_.for_each_fd([&](int fd) { cur.push_back(fd); });
+                    co_return co_await activity_wait_.wait_fds(cur, until, closed_);
                 }
             }
-#endif
-            activity_wake_.clear();
-            (void)co_await corosio::timeout(activity_wake_.wait(), until);
-            co_return !closed_;
+            co_return co_await activity_wait_.wait_event(until, closed_);
         }
     };
 }

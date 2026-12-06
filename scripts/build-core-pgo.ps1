@@ -60,7 +60,7 @@ default = "llvm@23.1.6"
 sysroot = "msvc@system"
 
 [indices]
-nexus = { path = "$RepoRootFwd/3rdparty/mcpp-index" }
+default = { path = "$RepoRootFwd/3rdparty/mcpp-index" }
 
 [dependencies]
 nexus = { path = "$RepoRootFwd", default-features = false, features = [
@@ -69,7 +69,7 @@ nexus = { path = "$RepoRootFwd", default-features = false, features = [
     "trojan-client", "ss2022-client", "anytls-client",
     "hy2-client", "tuic-client", "masque-ip-endpoint",
     "wireguard-outbound", "ssh", "naive-client",
-    "tls-resumption-client", "quic-resumption-client",
+    "tls-resumption-client", "quic-resumption-client", "tls-certificate-compression",
     "dns-https", "dns-quic-resumption", "dns-https3", "dns-fakeip", "dns-response",
     "http-client-h2", "http-client-h3", "srs", "control-http-json",
 ] }

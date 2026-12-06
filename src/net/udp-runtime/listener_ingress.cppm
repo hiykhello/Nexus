@@ -178,7 +178,6 @@ export namespace shadowsocks::detail {
             return Datagram{source, res.bytes};
         }
 
-#if defined(__linux__)
         [[nodiscard]] static auto read_batch(int fd, std::span<platform::UdpRecvSlot> slots,
             std::span<std::optional<Datagram>> out) -> std::expected<std::size_t, std::error_code> {
             auto n = platform::recv_udp_batch(fd, slots);
@@ -197,7 +196,6 @@ export namespace shadowsocks::detail {
             }
             return *n;
         }
-#endif
 
         [[nodiscard]] auto replay(std::span<std::uint8_t const> key, std::size_t capacity, CipherMethod method = CipherMethod::aes)
             -> std::shared_ptr<UdpServerSessions> {

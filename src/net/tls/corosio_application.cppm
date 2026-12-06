@@ -287,8 +287,10 @@ export namespace tls::detail {
                     off+=n;
                 }
                 if (!app_.finish_external_output()) { cancel(); stream_writing_=false; co_return std::unexpected(AsyncApplicationError::state); }
-                auto flushed=co_await flush_pending_locked(deadline);
-                if (!flushed) { stream_writing_=false; co_return std::unexpected(flushed.error()); }
+                if (!app_.pending_output().empty()) {
+                    auto flushed=co_await flush_pending_locked(deadline);
+                    if (!flushed) { stream_writing_=false; co_return std::unexpected(flushed.error()); }
+                }
                 if (app_.overflow()) { cancel(); stream_writing_=false; co_return std::unexpected(AsyncApplicationError::protocol); }
                 data=data.subspan(sealed->consumed);
             }

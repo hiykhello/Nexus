@@ -207,10 +207,6 @@ namespace platform {
             reinterpret_cast<sockaddr const*>(&ss), slen) >= 0;
     }
 
-    auto socket_recvfrom_bytes(std::uintptr_t handle, std::span<std::uint8_t> buf) noexcept -> std::ptrdiff_t {
-        return socket_recvfrom_peer(handle, buf, nullptr);
-    }
-
     auto socket_recvfrom_peer_status(std::uintptr_t handle, std::span<std::uint8_t> buf, SocketPeer* src) noexcept -> RecvFromResult {
         int const fd = to_fd(handle);
         if (fd < 0 || buf.empty()) return {RecvFromResult::Status::error, 0};

@@ -2,20 +2,17 @@ module;
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
-#if defined(__APPLE__)
 #include <net/if_utun.h>
 #include <sys/ioctl.h>
 #include <sys/kern_control.h>
 #include <sys/socket.h>
 #include <sys/sys_domain.h>
 #include <sys/uio.h>
-#endif
 
 module packet.tun_darwin;
 import std;
 
 namespace packet {
-#if defined(__APPLE__)
     namespace {
         auto parse_utun_unit(std::string_view name) noexcept -> std::optional<std::uint32_t> {
             if (name.empty()) return 0u; // kernel allocates lowest free utunN when unit == 0
@@ -164,20 +161,4 @@ namespace packet {
         }
         restore_flags_.reset();
     }
-#else
-    auto DarwinTun::open(DarwinTunConfig const&) -> std::expected<DarwinTun, DarwinTunFailure> {
-        return std::unexpected(DarwinTunFailure{DarwinTunError::unsupported});
-    }
-    auto DarwinTun::attach(int, DarwinTunFdOwnership, bool) -> std::expected<DarwinTun, DarwinTunFailure> {
-        return std::unexpected(DarwinTunFailure{DarwinTunError::unsupported});
-    }
-    auto DarwinTun::read_packet(std::span<std::uint8_t>)
-        -> std::expected<std::optional<std::size_t>, DarwinTunFailure> {
-        return std::unexpected(DarwinTunFailure{DarwinTunError::unsupported});
-    }
-    auto DarwinTun::write_packet(std::span<std::uint8_t const>) -> std::expected<void, DarwinTunFailure> {
-        return std::unexpected(DarwinTunFailure{DarwinTunError::unsupported});
-    }
-    auto DarwinTun::close() noexcept -> void {}
-#endif
 }

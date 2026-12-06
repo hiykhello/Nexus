@@ -6,7 +6,6 @@ module;
 #include <unistd.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
-#include <boost/capy/continuation.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/corosio/backend.hpp>
 #include <boost/corosio/io_context.hpp>

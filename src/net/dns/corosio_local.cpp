@@ -12,10 +12,12 @@ namespace dns::detail {
         AddressAnswers<Full> answers;
         auto types=address_types(strategy);
         auto count=address_type_count(strategy);
+        if (binding_.configured()) bound_.emplace(make_bound_query(binding_,tcp));
+        else bound_.reset();
         for (unsigned i=0;i<count;++i) {
             if (canceled_) co_return std::unexpected(ResolveError::canceled);
             if (std::chrono::steady_clock::now()>=deadline) co_return std::unexpected(ResolveError::timeout);
-            active_.emplace(context_,tcp,false,subnet_);
+            active_.emplace(context_,tcp,false,subnet_,bound_ ? &*bound_ : nullptr);
             auto result=co_await active_->resolve_random(endpoint,{name,types[i]},deadline);
             active_.reset();
             if (canceled_) co_return std::unexpected(ResolveError::canceled);

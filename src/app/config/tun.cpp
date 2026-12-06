@@ -2,6 +2,7 @@ module config;
 import std;
 import containers.swiss_group;
 import config.kdl_common;
+import platform.platform_defaults;
 import platform.socket_options;
 import glaze;
 
@@ -328,17 +329,13 @@ namespace config {
                 return error("TUN device-fd requires host-managed addresses and routes on a routed TUN inbound");
             if (!if_seen) cfg.interface_name.clear();
         }
-#if !defined(__linux__)
-        if (cfg.strict_route) return error("TUN strict-route is only supported on Linux hosts");
-#endif
+        auto const host_os = platform::host_os_name();
+        bool const is_linux_host = (host_os == "linux" || host_os == "android");
+        if (!is_linux_host && cfg.strict_route)
+            return error("TUN strict-route is only supported on Linux hosts");
         if (cfg.strict_route && !cfg.auto_route) return error("TUN strict-route requires auto-route");
         if (cfg.host_dns_resolved && !cfg.strict_route) return error("TUN host-dns requires strict-route");
-#if defined(__linux__)
-        constexpr bool kExcludeNeedsStrict = true;
-#else
-        constexpr bool kExcludeNeedsStrict = false;
-#endif
-        bool route_ok = kExcludeNeedsStrict ? cfg.strict_route : cfg.auto_route;
+        bool const route_ok = is_linux_host ? cfg.strict_route : cfg.auto_route;
         if (!cfg.route_excludes.empty() && !route_ok) return error("TUN route-exclude requires routed TUN strict-route");
         if (!cfg.route_exclude_address_sets.empty() && !route_ok) return error("TUN route-exclude-address-set requires routed TUN strict-route");
         if ((!cfg.route_address_sets.empty() || !cfg.route_includes.empty()) && !cfg.auto_route)

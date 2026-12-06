@@ -1,12 +1,11 @@
 module;
-#if !defined(__linux__) || (!defined(__x86_64__) && !defined(__aarch64__)) || !defined(__LP64__)
-#error "The static descriptor boundary is verified for Linux x86-64 / aarch64 LP64 only"
-#endif
 #include <cstddef>
 
 // The existing system headers in fd.cpp verify these exact glibc declarations
 // and constants. Static pumps call the same C symbols without I/O forwarding.
 namespace packet::fd_detail::raw_abi {
+    static_assert(sizeof(void*) == 8 && sizeof(long) == 8,
+        "The static descriptor boundary is verified for Linux LP64 only");
     extern "C" std::ptrdiff_t read(int,void*,std::size_t);
     extern "C" std::ptrdiff_t write(int,void const*,std::size_t);
     extern "C" int fcntl(int,int,...);

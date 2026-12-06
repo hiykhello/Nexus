@@ -8,7 +8,7 @@ nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 # Configuration and rule-file parsing share the rule model and its Glaze
 # adapter; this member owns those modules independently of the proxy runtime.
 [dependencies]
-nexus.glaze-kdl = "=0.1.2"
+glaze-kdl = "=0.1.2"
 containers = { path = "../../base/containers" }
 crypto = { path = "../../base/crypto" }
 functional = { path = "../../base/functional" }
@@ -20,11 +20,8 @@ platform = { path = "../../base/platform" }
 dns-response = { defines = ["NEXUS_DNS_RESPONSE"] }
 srs = { sources = ["srs_file.cppm", "srs_input_enabled.cpp", "!srs_input_disabled.cpp"] }
 
-[target.'cfg(not(os = "windows"))'.feature-deps.srs]
-zlib-system = { path = "../../../3rdparty/mcpp-zlib" }
-
-[target.'cfg(os = "windows")'.feature-deps.srs]
-compat.zlib = "=1.3.2"
+[feature-deps.srs]
+zlib = "=1.4.0"
 
 [build]
 sources = [

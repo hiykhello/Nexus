@@ -47,15 +47,16 @@ import json, pathlib, re, subprocess, sys
 
 root = pathlib.Path(sys.argv[1])
 out_arg = sys.argv[2]
-descs = sorted((root / "3rdparty/mcpp-index/pkgs/n").glob("nexus.*.lua"))
-if len(descs) != 12:
-    raise SystemExit(f"expected 12 pinned xpkg descriptors, found {len(descs)}")
+descs = sorted((root / "3rdparty/mcpp-index/pkgs").glob("*/*.lua"))
+if len(descs) != 17:
+    raise SystemExit(f"expected 17 pinned xpkg descriptors, found {len(descs)}")
 
 lines = ["Nexus Third-Party Pinned Source Notices", ""]
 for path in descs:
     raw = path.read_text(encoding="utf-8")
     meta = json.loads(subprocess.check_output(["mcpp", "xpkg", "parse", str(path), "--json"], cwd=root, text=True))
-    name = f"{meta.get('namespace', 'nexus')}.{meta['name']}"
+    ns = meta.get("namespace", "")
+    name = f"{ns}.{meta['name']}" if ns else meta["name"]
     versions = meta.get("versions", {}).get("linux") or []
     lic_m = re.search(r'licenses\s*=\s*\{([^}]*)\}', raw)
     licenses = ", ".join(re.findall(r'"([^"]+)"', lic_m.group(1))) if lic_m else ""

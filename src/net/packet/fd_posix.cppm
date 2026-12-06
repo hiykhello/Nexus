@@ -1,8 +1,3 @@
-module;
-#include <cerrno>
-#include <fcntl.h>
-#include <unistd.h>
-
 export module packet.fd;
 export import packet;
 import std;
@@ -20,7 +15,10 @@ export namespace packet {
 
     namespace fd_detail {
         using SetupFailure = std::variant<FdError, std::error_code>;
-        inline auto system_error() noexcept -> std::error_code { return {errno, std::generic_category()}; }
+        [[nodiscard]] auto system_error() noexcept -> std::error_code;
+        [[nodiscard]] auto raw_is_nonblocking(int fd) noexcept -> std::expected<bool, std::error_code>;
+        [[nodiscard]] auto raw_read(int fd, void* data, std::size_t size) noexcept -> std::ptrdiff_t;
+        [[nodiscard]] auto raw_write(int fd, void const* data, std::size_t size) noexcept -> std::ptrdiff_t;
         inline auto temporary(std::error_code error) noexcept -> bool {
             return error == std::errc::resource_unavailable_try_again ||
                    error == std::errc::operation_would_block ||
@@ -31,9 +29,9 @@ export namespace packet {
         inline auto validate(int fd, std::size_t mtu, std::size_t capacity) noexcept -> std::expected<void, SetupFailure> {
             if (fd < 0) return std::unexpected(SetupFailure{FdError::invalid_fd});
             if (!mtu || mtu > 65535 || mtu > capacity) return std::unexpected(SetupFailure{FdError::invalid_limit});
-            int flags = ::fcntl(fd, F_GETFL, 0);
-            if (flags < 0) return std::unexpected(SetupFailure{system_error()});
-            if (!(flags & O_NONBLOCK)) return std::unexpected(SetupFailure{FdError::blocking_fd});
+            auto nonblock = raw_is_nonblocking(fd);
+            if (!nonblock) return std::unexpected(SetupFailure{nonblock.error()});
+            if (!*nonblock) return std::unexpected(SetupFailure{FdError::blocking_fd});
             return {};
         }
         template<class Failure> inline auto convert(SetupFailure error) -> Failure {
@@ -54,7 +52,7 @@ export namespace packet {
                 auto bytes = device.packet_bytes(*output);
                 if (bytes.size() > mtu) { result.output_error = Failure{FdError::packet_too_large}; output.reset(); }
                 else {
-                    auto count = ::write(fd, bytes.data(), bytes.size());
+                    auto count = raw_write(fd, bytes.data(), bytes.size());
                     if (count < 0) {
                         auto error = system_error();
                         if (temporary(error)) result.output_backpressured = true;
@@ -78,7 +76,7 @@ export namespace packet {
             FdStepFor<typename Device::Failure> result;
             step_output(fd, device, mtu, output, result);
             if (!input_size) {
-                auto count = ::read(fd, buffer.data(), buffer.size());
+                auto count = raw_read(fd, buffer.data(), buffer.size());
                 if (count < 0) {
                     auto error = system_error();
                     if (!temporary(error)) result.input_error = Failure{error};

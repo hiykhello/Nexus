@@ -12,9 +12,20 @@ export namespace packet {
     };
 
     class WindowsTun {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit WindowsTun(std::unique_ptr<Impl>) noexcept;
+        using RawFn = void (*)();
+        void* dll_ = nullptr;
+        void* adapter_ = nullptr;
+        void* session_ = nullptr;
+        RawFn close_adapter_ = nullptr;
+        RawFn end_session_ = nullptr;
+        RawFn receive_packet_ = nullptr;
+        RawFn release_packet_ = nullptr;
+        RawFn alloc_send_ = nullptr;
+        RawFn send_packet_ = nullptr;
+        void* read_event_ = nullptr;
+        std::uint64_t luid_ = 0;
+        std::string name_;
+        WindowsTun() noexcept = default;
     public:
         ~WindowsTun();
         WindowsTun(WindowsTun const&) = delete;

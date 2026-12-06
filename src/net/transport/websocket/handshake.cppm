@@ -18,23 +18,6 @@ export namespace websocket {
     };
 
     namespace detail {
-        inline auto base64(std::span<std::uint8_t const> bytes) -> std::string {
-            constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            std::string result;
-            result.reserve((bytes.size()+2)/3*4);
-            for (std::size_t index=0;index<bytes.size();index+=3) {
-                bool middle=index+1<bytes.size(),last=index+2<bytes.size();
-                std::uint32_t bits=std::uint32_t(bytes[index])<<16;
-                if (middle) bits|=std::uint32_t(bytes[index+1])<<8;
-                if (last) bits|=bytes[index+2];
-                result.push_back(alphabet[bits>>18]);
-                result.push_back(alphabet[(bits>>12)&63]);
-                result.push_back(middle ? alphabet[(bits>>6)&63] : '=');
-                result.push_back(last ? alphabet[bits&63] : '=');
-            }
-            return result;
-        }
-
         inline auto decode_base64url(std::string_view input,std::size_t max_bytes)
             -> std::optional<std::vector<std::uint8_t>> {
             if (input.empty()) return std::vector<std::uint8_t>{};
@@ -79,7 +62,7 @@ export namespace websocket {
             unsigned length=0;
             if (!boringssl::EVP_Digest(input.data(),input.size(),hash.data(),&length,
                 boringssl::EVP_sha1(),nullptr) || length!=hash.size()) return {};
-            return base64(hash);
+            return encoding::encode_base64(hash);
         }
 
         struct ValidationResult {
@@ -142,7 +125,7 @@ export namespace websocket {
         if (client) {
             std::array<std::uint8_t,16> random;
             if (!crypto::random_bytes(random)) co_return std::unexpected(Violation::closed);
-            auto key=detail::base64(random);
+            auto key=encoding::encode_base64(random);
             expected=detail::proof(key);
             auto fields="Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "+key+"\r\n";
             if (!client_early.empty()) {

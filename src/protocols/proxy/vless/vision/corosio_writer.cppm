@@ -3,6 +3,7 @@ import std;
 import vision;
 import vision.random;
 import tls.corosio_application;
+import platform.socket_fast_io;
 import capy;
 import corosio;
 
@@ -49,14 +50,32 @@ export namespace vision::detail {
             if (error || canceled_ || closed_ || data.empty()) co_return false;
             try {
                 while (!data.empty()) {
-                    auto count=std::min<std::size_t>(8192,data.size());
-                    auto part=data.first(count);
                     if (sender_.status()==SendStatus::direct) {
-                        auto op=socket_.write_some(capy::const_buffer(part.data(),part.size()));
+                        if (!deadline) {
+                            if constexpr (requires(Socket& s) { { s.native_handle() } -> std::integral; }) {
+                                auto const handle=platform::to_socket_handle(socket_.native_handle());
+                                if (handle!=platform::kInvalidSocketHandle) {
+                                    while (!data.empty() && !canceled_) {
+                                        auto const res=platform::try_send_nonblock(handle,std::as_bytes(data));
+                                        if (res.status==platform::FastIoStatus::ok && res.bytes>0 && res.bytes<=data.size()) {
+                                            data=data.subspan(res.bytes); continue;
+                                        }
+                                        if (res.status==platform::FastIoStatus::would_block ||
+                                            res.status==platform::FastIoStatus::unsupported) break;
+                                        fail(); co_return false;
+                                    }
+                                    if (canceled_) { fail(); co_return false; }
+                                    if (data.empty()) co_return true;
+                                }
+                            }
+                        }
+                        auto op=socket_.write_some(capy::const_buffer(data.data(),data.size()));
                         auto [ec,n]=deadline ? co_await corosio::timeout(std::move(op),*deadline) : co_await std::move(op);
-                        if (ec || !n || n>part.size() || canceled_) { fail(); co_return false; }
+                        if (ec || !n || n>data.size() || canceled_) { fail(); co_return false; }
                         data=data.subspan(n); continue;
                     }
+                    auto count=std::min<std::size_t>(8192,data.size());
+                    auto part=data.first(count);
                     filter_.observe(part);
                     auto block=count>=8171 ? prepare_large_secure(sender_,filter_,part) : prepare_secure(sender_,filter_,part);
                     if (!block) { fail(); co_return false; }

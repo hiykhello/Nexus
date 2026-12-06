@@ -85,7 +85,10 @@ namespace cli::openvpn_server_detail {
                     auto rd = tun_->read_packet(*scratch);
                     if (!rd) {
                         auto ec = rd.error();
-                        if (ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again) break;
+                        if (ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again ||
+                            ec == std::errc::interrupted || ec == std::errc::no_buffer_space ||
+                            ec == std::errc::not_enough_memory)
+                            break;
                         reader_failed_.store(true, std::memory_order_release);
                         return;
                     }

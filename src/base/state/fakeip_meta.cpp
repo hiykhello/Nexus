@@ -3,7 +3,6 @@ import std;
 import crypto;
 import state.serde;
 import state.snapshot;
-import state.fakeip;
 import state.file;
 
 namespace state {

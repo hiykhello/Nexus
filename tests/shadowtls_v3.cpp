@@ -367,7 +367,7 @@ int main() {
 
         // Valid fragmented HRR with a 20 KiB cookie (>16 KiB handshake message split across two TLS records) must be accepted.
         std::vector<std::uint8_t> big_hrr{st::tls_handshake_server_hello, 0, 0, 0, 0x03, 0x03};
-        big_hrr.insert(big_hrr.end(), hrr_sentinel.begin(), hrr_sentinel.end());
+        big_hrr.insert(big_hrr.end(), kHrr.begin(), kHrr.end());
         big_hrr.insert(big_hrr.end(), {0x00, 0x13, 0x01, 0x00});
         std::size_t const big_ext_len = 6 + 4 + 2 + 20000;
         big_hrr.insert(big_hrr.end(), {static_cast<std::uint8_t>(big_ext_len >> 8), static_cast<std::uint8_t>(big_ext_len),

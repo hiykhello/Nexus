@@ -1,7 +1,13 @@
 module relay:platform;
 import std;
 import corosio;
+import platform.unique_fd;
 import :types;
+
+namespace relay::unix_listener_detail {
+    [[nodiscard]] auto open_unix_socket() noexcept -> platform::UniqueFd;
+    [[nodiscard]] auto accept_unix_socket(int listener_fd) noexcept -> platform::UniqueFd;
+}
 
 namespace relay::udp_batch_platform {
     struct UdpBatchOutItem {

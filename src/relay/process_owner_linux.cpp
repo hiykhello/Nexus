@@ -45,12 +45,13 @@ namespace relay {
             return {bytes.data(),static_cast<std::size_t>(size)};
         }
 
-        auto effective_uid(int process) -> std::optional<std::uint32_t> {
+        auto effective_uid(int process,int& read_error) noexcept -> std::optional<std::uint32_t> {
+            read_error=0;
             Fd file(::openat(process,"status",O_RDONLY|O_CLOEXEC|O_NOFOLLOW));
-            if (file.get()<0) return {};
+            if (file.get()<0) { read_error=errno; return {}; }
             std::array<char,4096> bytes;
             auto size=::read(file.get(),bytes.data(),bytes.size());
-            if (size<=0) return {};
+            if (size<=0) { read_error=size<0 ? errno : 0; return {}; }
             auto status=std::string_view(bytes.data(),static_cast<std::size_t>(size));
             auto start=status.find("\nUid:\t");
             if (start==status.npos) return {};
@@ -169,10 +170,13 @@ namespace relay {
                 return;
             }
             auto process_fd=::dirfd(process.get());
-            auto owner=effective_uid(process_fd);
+            int uid_error=0;
+            auto owner=effective_uid(process_fd,uid_error);
             if (!owner) {
+                if (uid_error==ENOENT || uid_error==ESRCH) continue;
                 struct stat info{};
-                if (::fstatat(process_fd,"status",&info,AT_SYMLINK_NOFOLLOW)<0 && errno==ENOENT) continue;
+                if (::fstatat(process_fd,"status",&info,AT_SYMLINK_NOFOLLOW)<0 &&
+                    (errno==ENOENT || errno==ESRCH)) continue;
                 // Missing credentials may hide a second same-UID holder.
                 return;
             }
@@ -187,14 +191,16 @@ namespace relay {
                 errno=0;
                 auto* fd=::readdir(fds.get());
                 if (!fd) {
-                    if (errno) return;
+                    if (errno && errno!=ENOENT && errno!=ESRCH) return;
                     break;
                 }
                 if (!decimal_name(fd->d_name)) continue;
                 if (!descriptors-- || Clock::now()>=deadline) return;
                 std::array<char,64> link;
+                errno=0;
                 if (read_link(fds_fd,fd->d_name,link)!=socket) {
                     if (errno==EACCES || errno==EPERM) return;
+                    if (errno==ESRCH) break;
                     continue;
                 }
                 auto candidate=executable(process_fd,fds_fd,fd->d_name,socket,mount_namespace);

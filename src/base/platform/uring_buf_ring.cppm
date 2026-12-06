@@ -30,23 +30,36 @@ export namespace platform {
     // Single-executor io_uring Provided Buffer Ring + Multishot Recv engine.
     // Owns a bounded power-of-2 kernel buffer ring and contiguous backing slab.
     class UringMultishotLoop {
-        struct Impl;
-        struct ImplDeleter {
-            auto operator()(Impl* ptr) const noexcept -> void;
-        };
-        std::unique_ptr<Impl, ImplDeleter> impl_;
+        static constexpr std::size_t kRingStorageBytes = 256;
 
-        explicit UringMultishotLoop(std::unique_ptr<Impl, ImplDeleter> impl) noexcept;
+        alignas(std::max_align_t) std::array<std::byte, kRingStorageBytes> ring_storage_{};
+        void* buf_ring_ = nullptr;
+        bool ring_init_ = false;
+        std::uint32_t entries_ = 0;
+        std::uint32_t buf_size_ = 0;
+        std::uint16_t bgid_ = 0;
+        int ring_mask_ = 0;
+        std::vector<std::uint8_t> slab_;
+        std::vector<std::uint8_t> leased_;
+        UringMultishotStats stats_{};
+
+        auto reset() noexcept -> void;
+        [[nodiscard]] auto slot_ptr(std::uint16_t bid) noexcept -> std::uint8_t* {
+            return slab_.data() + static_cast<std::size_t>(bid) * buf_size_;
+        }
+        [[nodiscard]] auto slot_ptr(std::uint16_t bid) const noexcept -> std::uint8_t const* {
+            return slab_.data() + static_cast<std::size_t>(bid) * buf_size_;
+        }
 
     public:
         static constexpr std::size_t kMaxMemoryBudget = 16u * 1024u * 1024u;
 
         UringMultishotLoop() noexcept = default;
-        UringMultishotLoop(UringMultishotLoop&&) noexcept = default;
-        auto operator=(UringMultishotLoop&&) noexcept -> UringMultishotLoop& = default;
+        UringMultishotLoop(UringMultishotLoop&& other) noexcept;
+        auto operator=(UringMultishotLoop&& other) noexcept -> UringMultishotLoop&;
         UringMultishotLoop(UringMultishotLoop const&) = delete;
         auto operator=(UringMultishotLoop const&) -> UringMultishotLoop& = delete;
-        ~UringMultishotLoop() = default;
+        ~UringMultishotLoop();
 
         [[nodiscard]] static auto create(UringBufRingConfig cfg = {})
             -> std::expected<UringMultishotLoop, int>;

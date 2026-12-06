@@ -55,8 +55,6 @@ export namespace platform {
         std::uint32_t timeout_ms) noexcept -> bool;
     [[nodiscard]] auto socket_sendto_peer(std::uintptr_t handle, SocketPeer const& dst,
         std::span<std::uint8_t const> payload) noexcept -> bool;
-    [[nodiscard]] auto socket_recvfrom_bytes(std::uintptr_t handle, std::span<std::uint8_t> buf) noexcept
-        -> std::ptrdiff_t;
     [[nodiscard]] auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf,
         SocketPeer* src = nullptr) noexcept -> std::ptrdiff_t;
     [[nodiscard]] auto socket_recvfrom_peer_status(std::uintptr_t handle, std::span<std::uint8_t> buf,

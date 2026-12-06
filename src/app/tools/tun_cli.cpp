@@ -1,14 +1,3 @@
-module;
-#if defined(__linux__)
-#include <cerrno>
-#include <cstdlib>
-#include <cstring>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/un.h>
-#include <unistd.h>
-#endif
-
 module cli.tun_enabled;
 import std;
 import config;
@@ -21,57 +10,6 @@ import cli.tun_redirect_config;
 import platform.platform_defaults;
 
 namespace cli::tun_enabled {
-    namespace {
-        auto receive_tun_fd_from_env_socket() -> std::expected<std::optional<int>, std::string> {
-#if defined(__linux__)
-            char const* env = std::getenv("NEXUS_TUN_FD_SOCK");
-            if (!env || env[0] == '\0') return std::optional<int>{};
-            std::string_view path(env);
-            sockaddr_un addr{};
-            if (path.size() >= sizeof(addr.sun_path)) return std::unexpected("NEXUS_TUN_FD_SOCK path exceeds sun_path");
-            addr.sun_family = AF_UNIX;
-            std::ranges::copy(path, addr.sun_path);
-            int sock = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-            if (sock < 0) return std::unexpected(std::string("NEXUS_TUN_FD_SOCK socket failed: ") + std::strerror(errno));
-            struct CloseSock { int fd; ~CloseSock() { if (fd >= 0) ::close(fd); } } guard{sock};
-            timeval tv{.tv_sec = 2, .tv_usec = 0};
-            (void)::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            (void)::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-            if (::connect(sock, reinterpret_cast<sockaddr const*>(&addr), sizeof(addr)) != 0)
-                return std::unexpected(std::string("NEXUS_TUN_FD_SOCK connect failed: ") + std::strerror(errno));
-            char req = 1;
-            if (::send(sock, &req, 1, MSG_NOSIGNAL) != 1)
-                return std::unexpected(std::string("NEXUS_TUN_FD_SOCK send failed: ") + std::strerror(errno));
-            char resp = 0;
-            iovec iov{&resp, 1};
-            alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int) * 4)> cbuf{};
-            msghdr msg{};
-            msg.msg_iov = &iov;
-            msg.msg_iovlen = 1;
-            msg.msg_control = cbuf.data();
-            msg.msg_controllen = cbuf.size();
-            auto n = ::recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
-            if (n <= 0) return std::unexpected("NEXUS_TUN_FD_SOCK recvmsg failed");
-            int received_fd = -1;
-            for (cmsghdr* cm = CMSG_FIRSTHDR(&msg); cm; cm = CMSG_NXTHDR(&msg, cm)) {
-                if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS &&
-                    cm->cmsg_len >= CMSG_LEN(sizeof(int))) {
-                    std::size_t count = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
-                    for (std::size_t i = 0; i < count; ++i) {
-                        int fd = -1;
-                        std::memcpy(&fd, CMSG_DATA(cm) + i * sizeof(int), sizeof(int));
-                        if (received_fd < 0 && fd >= 0) received_fd = fd;
-                        else if (fd >= 0) ::close(fd);
-                    }
-                }
-            }
-            if (received_fd < 0) return std::unexpected("NEXUS_TUN_FD_SOCK yielded no TUN descriptor");
-            return std::optional<int>{received_fd};
-#else
-            return std::optional<int>{};
-#endif
-        }
-    }
     Runtime::~Runtime() { stop(); }
     auto Runtime::resize(std::size_t count) -> void { entries_.resize(count); }
 
@@ -187,9 +125,7 @@ namespace cli::tun_enabled {
             bool skip_ioctl = e.config.extra.device_fd_skip_ioctl || (fd_override && fd_override->skip_ioctl);
             auto device = packet::attach_platform_tun(fd_num, adopt, skip_ioctl);
             if (!device) {
-#if defined(__linux__)
-                if (adopt && fd_override && fd_num >= 0) ::close(fd_num);
-#endif
+                if (adopt && fd_override && fd_num >= 0) close_adopted_override_fd(fd_num);
                 if (auto* system = std::get_if<std::error_code>(&device.error()))
                     return std::unexpected("failed attaching TUN device-fd: " + system->message());
                 return std::unexpected("TUN device-fd must be a valid nonblocking read/write TUN");

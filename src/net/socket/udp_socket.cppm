@@ -19,6 +19,7 @@ export namespace net {
         std::uintptr_t handle_=platform::kInvalidSocketHandle;
         bool closed_=false;
         [[maybe_unused]] bool bound_=false;
+        mutable std::optional<UdpEndpoint> cached_local_;
         auto receive_impl(std::span<std::uint8_t> buffer,int flags)
             -> std::expected<std::optional<UdpPacket>,std::error_code>;
     public:
@@ -47,4 +48,10 @@ export namespace net {
         auto discard() noexcept -> void;
         auto close() noexcept -> void;
     };
+}
+
+namespace net::udp_socket_detail {
+    [[nodiscard]] auto peek_flags() noexcept -> int;
+    [[nodiscard]] auto receive_flags() noexcept -> int;
+    [[nodiscard]] auto consume_raw(int fd) noexcept -> std::ptrdiff_t;
 }

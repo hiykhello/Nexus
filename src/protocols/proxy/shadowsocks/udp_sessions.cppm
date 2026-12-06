@@ -1,7 +1,9 @@
 export module shadowsocks.udp_sessions;
 export import shadowsocks.udp_common;
 import std;
+import crypto.aead_context;
 import shadowsocks.key;
+import shadowsocks.udp_cipher;
 import shadowsocks.udp_packet;
 import shadowsocks.udp_replay;
 import net.principal_bytes;
@@ -65,6 +67,8 @@ export namespace shadowsocks {
             std::shared_ptr<void> principal_lease;
             net::PrincipalBytes const* byte_budget=nullptr;
             std::optional<std::array<std::uint8_t,8>> server_id;
+            crypto::AeadContext rx_aead{};
+            crypto::AeadContext tx_aead{};
             std::uint64_t next_packet=0; bool exhausted=false,retired=false;
         };
         udp_detail::IntrusiveU64Table<Entry> entries_;
@@ -75,8 +79,7 @@ export namespace shadowsocks {
         static constexpr std::size_t max_server_ids_=65536;
         std::size_t capacity_;
         CipherMethod method_;
-        std::array<std::uint8_t,32> key_{};
-        std::size_t key_size_=0;
+        UdpPskState psk_state_{};
         std::optional<Clock::time_point> last_;
         Clock::time_point anchor_mono_{};
         std::uint64_t anchor_wall_=0;
@@ -94,7 +97,7 @@ export namespace shadowsocks {
             : capacity_(capacity),method_(method) {}
         [[nodiscard]] auto method() const noexcept -> CipherMethod {return method_;}
         ~UdpServerSessions();
-        [[nodiscard]] auto has_history() const noexcept -> bool {return key_size_!=0;}
+        [[nodiscard]] auto has_history() const noexcept -> bool {return psk_state_.valid();}
         [[nodiscard]] auto active(std::uint64_t generation) const noexcept -> bool {
             for (auto cur=entries_.head();cur!=udp_detail::IntrusiveU64Table<Entry>::kNull;cur=entries_.next_of(cur)) {
                 auto const& e=entries_.at(cur);

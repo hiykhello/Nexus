@@ -1,5 +1,4 @@
 module;
-#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -11,13 +10,11 @@ module;
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "ws2_32.lib")
 #endif
-#endif
 
 module platform.process_owner;
 import std;
 
 namespace platform {
-#if defined(_WIN32)
     namespace {
         auto pid_executable(std::uint32_t pid) -> std::string {
             HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -106,7 +103,4 @@ namespace platform {
         if (!best_pid || *best_pid == 0) return std::nullopt;
         return ProcessOwner{.pid = *best_pid, .uid = 0, .executable = pid_executable(*best_pid)};
     }
-#else
-    auto lookup_socket_owner(SocketTuple const&) -> std::optional<ProcessOwner> { return std::nullopt; }
-#endif
 }

@@ -4,7 +4,9 @@ import config;
 import dns.corosio_query;
 import dns.input_budget;
 import dns.message;
+import functional;
 import platform.ip_address;
+import platform.socket_options;
 import relay;
 export import cli.dns_endpoint_transports;
 
@@ -23,9 +25,47 @@ namespace cli {
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
     auto prepare_mdns_transport(config::DnsServer const&)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
+    auto bind_mdns_ipv4_interface(std::uintptr_t native_socket, std::string const& iface) noexcept -> bool;
     auto prepare_proxy_plain_dns(bool tcp,std::size_t outbound,dns::detail::TransportSnapshotRef,
         std::weak_ptr<relay::SharedOutbounds const> outbounds = {},bool require_outbounds = false)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
+
+    namespace dhcp_binding_detail {
+        inline auto current_slot() noexcept -> platform::SocketBinding const*& {
+            thread_local platform::SocketBinding const* active = nullptr;
+            return active;
+        }
+        struct ScopedFallback {
+            platform::SocketBinding const* prev;
+            explicit ScopedFallback(platform::SocketBinding const& binding) noexcept
+                : prev(std::exchange(current_slot(), &binding)) {}
+            ~ScopedFallback() { current_slot() = prev; }
+        };
+    }
+
+    namespace dhcp_reset_detail {
+        struct Registry {
+            std::mutex mu;
+            std::uint64_t next_id = 1;
+            std::vector<std::pair<std::uint64_t, functional::copyable_function<void()>>> callbacks;
+        };
+        inline auto registry() -> Registry& { static Registry r; return r; }
+        inline auto register_callback(functional::copyable_function<void()> cb) -> std::uint64_t {
+            auto& r = registry();
+            std::lock_guard lk(r.mu);
+            auto id = r.next_id++;
+            r.callbacks.emplace_back(id, std::move(cb));
+            return id;
+        }
+        inline auto unregister_callback(std::uint64_t id) noexcept -> void {
+            if (!id) return;
+            try {
+                auto& r = registry();
+                std::lock_guard lk(r.mu);
+                std::erase_if(r.callbacks, [id](auto const& e) { return e.first == id; });
+            } catch (...) {}
+        }
+    }
 }
 
 export namespace cli {
@@ -40,6 +80,18 @@ export namespace cli {
         std::span<corosio::endpoint const> endpoints, dns::QueryMessage const& query, std::uint16_t id,
         std::chrono::steady_clock::time_point deadline, dns::InputBudget& budget, std::stop_token stop)
         -> capy::task<std::expected<dns::Response, dns::detail::UdpError>>;
+    inline auto reset_dhcp_dns_caches() noexcept -> void {
+        try {
+            std::vector<functional::copyable_function<void()>> snapshot;
+            {
+                auto& r = dhcp_reset_detail::registry();
+                std::lock_guard lk(r.mu);
+                snapshot.reserve(r.callbacks.size());
+                for (auto const& [id, fn] : r.callbacks) if (fn) snapshot.push_back(fn);
+            }
+            for (auto& fn : snapshot) { try { fn(); } catch (...) {} }
+        } catch (...) {}
+    }
 
     [[nodiscard]] inline auto uses_dns_groups(std::optional<config::DnsRouting> const& dns) noexcept -> bool {
         return dns && std::ranges::any_of(dns->servers,[](auto const& entry) {
@@ -175,6 +227,7 @@ export namespace cli {
                     binding.outbound_index = resolve_endpoint_outbound_index(config, server.kind, server.endpoint_tag);
                 }
                 std::optional<std::string> hosts_hash;
+                dhcp_binding_detail::ScopedFallback dhcp_fallback(config.direct_tcp_options.binding);
                 auto query=prepare_extra_dns_transport(server, std::move(binding),
                     server.kind == config::DnsServerKind::hosts ? &hosts_hash : nullptr);
                 if (!query) return std::unexpected("DNS "+server.name+": "+query.error());

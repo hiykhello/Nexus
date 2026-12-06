@@ -1,5 +1,6 @@
 export module httpupgrade;
 import std;
+import encoding.hex;
 import http.header;
 
 export namespace httpupgrade {
@@ -74,12 +75,6 @@ export namespace httpupgrade {
             ++count;
             return {http::HeaderFieldStatus::field,*field};
         }
-        inline auto hex(char c) noexcept -> int {
-            if (c>='0' && c<='9') return c-'0';
-            if (c>='a' && c<='f') return c-'a'+10;
-            if (c>='A' && c<='F') return c-'A'+10;
-            return -1;
-        }
         // Host is an HTTP authority, never the dial destination. Keep it
         // opaque and case preserving, but reject separators and injection.
         inline auto valid_host(std::string_view host) noexcept -> bool {
@@ -90,7 +85,7 @@ export namespace httpupgrade {
             if (host.front()=='[') {
                 auto bracket=host.find(']');
                 if (bracket==host.npos || bracket<3 || host.substr(1,bracket-1).find(':')==host.npos) return false;
-                for (char c:host.substr(1,bracket-1)) if (hex(c)<0 && c!=':' && c!='.') return false;
+                for (char c:host.substr(1,bracket-1)) if (encoding::hex_value(c)<0 && c!=':' && c!='.') return false;
                 auto rest=host.substr(bracket+1);
                 if (!rest.empty()) { if (rest.front()!=':') return false; port=rest.substr(1); if (port.empty()) return false; }
             } else {
@@ -118,8 +113,8 @@ export namespace httpupgrade {
                 auto c=static_cast<unsigned char>(target[i]);
                 if (c<33 || c>126 || c=='#') return false;
                 if (c=='%') {
-                    if (i+2>=target.size() || hex(target[i+1])<0 || hex(target[i+2])<0) return false;
-                    auto decoded=hex(target[i+1])*16+hex(target[i+2]);
+                    if (i+2>=target.size() || encoding::hex_value(target[i+1])<0 || encoding::hex_value(target[i+2])<0) return false;
+                    auto decoded=encoding::hex_value(target[i+1])*16+encoding::hex_value(target[i+2]);
                     if (decoded<32 || decoded==127) return false;
                     i+=2;
                 }
@@ -131,7 +126,7 @@ export namespace httpupgrade {
             std::size_t offset=0;
             for (std::size_t i=0;i<target.size();++i) {
                 auto c=static_cast<unsigned char>(target[i]);
-                if (c=='%') { c=static_cast<unsigned char>(hex(target[i+1])*16+hex(target[i+2])); i+=2; }
+                if (c=='%') { c=static_cast<unsigned char>(encoding::hex_value(target[i+1])*16+encoding::hex_value(target[i+2])); i+=2; }
                 if (offset>=expected.size() || c!=static_cast<unsigned char>(expected[offset++])) return false;
             }
             return offset==expected.size();

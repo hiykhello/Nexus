@@ -6,7 +6,7 @@ version = "0.1.0"
 nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 [dependencies]
-nexus.beman-inplace-vector = "=0.1.0"
+beman-inplace-vector = "=0.1.0"
 
 [features]
 byte-ring = { sources = ["byte_ring.cppm"] }

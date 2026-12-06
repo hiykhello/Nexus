@@ -111,7 +111,10 @@ namespace relay::snell_detail {
                     co_return n;
                 }
                 if (!stream_) co_return std::unexpected("Snell v6 stream not started");
-                auto value = co_await stream_->read(data, Clock::now() + 300s);
+                auto const read_timeout = stream_->reply_pending()
+                    ? std::chrono::milliseconds(profile_.timeout ? profile_.timeout : 10000u)
+                    : std::chrono::milliseconds(300000);
+                auto value = co_await stream_->read(data, Clock::now() + read_timeout);
                 if (!value) {
                     auto const& remote = stream_->reply_error();
                     if (remote && std::holds_alternative<snell::RemoteError>(*remote)) {
@@ -359,7 +362,10 @@ namespace relay::snell_detail {
                 if (packet_tunnel_) co_return co_await packet_tunnel_->read(data);
                 if (!ready_ || stop_.stop_requested()) co_return std::unexpected("Snell v6 stream closed");
                 auto* stream = lease_->node().stream();
-                auto result = co_await stream->read(data, Clock::now() + 300s);
+                auto const read_timeout = stream->reply_pending()
+                    ? std::chrono::milliseconds(worker_.profile.timeout ? worker_.profile.timeout : 10000u)
+                    : std::chrono::milliseconds(300000);
+                auto result = co_await stream->read(data, Clock::now() + read_timeout);
                 if (!result) {
                     auto const& remote = stream->reply_error();
                     if (remote && std::holds_alternative<snell::RemoteError>(*remote)) {

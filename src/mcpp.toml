@@ -15,13 +15,15 @@ utility = { path = "base/utility" }
 encoding = { path = "base/encoding" }
 platform = { path = "base/platform" }
 capy-corosio = { path = "../3rdparty/mcpp-corosio" }
-nexus.ngcpp-proxy = { version = "=0.1.0", patches = ["../3rdparty/patches/ngcpp-proxy/mcpp-exact.patch"] }
 
 [features]
 android-sidecar = { defines = ["NEXUS_ANDROID_SIDECAR"] }
 io-uring = ["capy-corosio/io-uring"]
 logging = { sources = [
-    "base/logging/core.cppm", "base/logging/core.cpp", "base/logging/fd_posix.cppm", "base/logging/fd_windows.cppm", "base/logging/logging.cppm", "base/logging/logging.cpp",
+    "base/logging/core.cppm", "base/logging/core.cpp",
+    "base/logging/fd_posix.cppm", "base/logging/fd_posix.cpp", "base/logging/fd_sigpipe_linux.cpp", "base/logging/fd_sigpipe_posix.cpp",
+    "base/logging/fd_windows.cppm", "base/logging/fd_windows.cpp",
+    "base/logging/logging.cppm", "base/logging/logging.cpp",
     "base/logging/record.cppm", "base/logging/record.cpp", "base/logging/sink.cppm", "base/logging/sink_posix.cpp", "base/logging/sink_windows.cpp",
     "base/logging/sink_group.cpp", "base/logging/journald_disabled.cpp",
 ] }
@@ -29,7 +31,7 @@ log-journald = { implies = ["logging"], sources = ["base/logging/journald_enable
 byte-ring = ["containers/byte-ring"]
 blake3 = { sources = ["../3rdparty/modules/blake3.cppm"] }
 state = { implies = ["blake3"], sources = ["base/state/*.cpp", "base/state/*.cppm"] }
-memory-budget = { sources = ["base/memory/budget.cppm", "base/memory/watchdog.cppm", "base/memory/watchdog.cpp", "base/memory/watchdog_posix.cpp", "base/memory/watchdog_windows.cpp"] }
+memory-budget = { sources = ["base/memory/budget.cppm", "base/memory/watchdog.cppm", "base/memory/watchdog.cpp", "base/memory/watchdog_linux.cpp", "base/memory/watchdog_darwin.cpp", "base/memory/watchdog_other.cpp", "base/memory/watchdog_windows.cpp"] }
 ntp = { sources = ["protocols/service/ntp/sntp.cppm", "protocols/service/ntp/sntp.cpp", "protocols/service/ntp/sntp_posix.cpp", "protocols/service/ntp/sntp_windows.cpp"] }
 acme = { implies = ["tls"], sources = ["protocols/service/acme/types.cppm", "protocols/service/acme/jws.cppm", "protocols/service/acme/jws.cpp", "protocols/service/acme/store.cppm", "protocols/service/acme/store.cpp", "protocols/service/acme/client.cppm", "protocols/service/acme/client.cpp", "protocols/service/acme/dns01_providers.cppm", "protocols/service/acme/dns01_providers.cpp"] }
 tls = { implies = ["memory-budget", "unified-stream"], sources = [
@@ -55,7 +57,9 @@ vless = { implies = ["vless-client", "xhttp"], sources = [
     "protocols/proxy/vless/reality/fallback.cppm", "protocols/proxy/vless/reality/server_auth.cppm", "protocols/proxy/vless/reality/server_credential.cppm",
     "protocols/proxy/vless/reality/server_probe.cppm", "protocols/proxy/vless/reality/server_profile.cppm",
     "protocols/proxy/vless/server_profile.cppm", "protocols/proxy/vless/tls_server.cppm", "protocols/proxy/vless/vision_server.cppm",
-    "protocols/proxy/vless/xudp/server_sessions.cppm", "protocols/proxy/vless/xudp/server_direct.cppm", "protocols/proxy/vless/xudp/server_io.cppm",
+    "protocols/proxy/vless/xudp/server_sessions.cppm", "protocols/proxy/vless/xudp/server_direct.cppm",
+    "protocols/proxy/vless/xudp/server_activity_wait_linux.cppm", "protocols/proxy/vless/xudp/server_activity_wait_linux.cpp",
+    "protocols/proxy/vless/xudp/server_activity_wait_other.cppm", "protocols/proxy/vless/xudp/server_io.cppm",
 ] }
 snell = { implies = ["stream-datagrams", "unified-stream"], sources = ["protocols/proxy/snell/http_obfs.cppm", "protocols/proxy/snell/http_obfs.cpp", "protocols/proxy/snell/tls_obfs.cppm", "protocols/proxy/snell/tls_obfs.cpp", "protocols/proxy/snell/record.cppm", "protocols/proxy/snell/users.cppm", "protocols/proxy/snell/kdf.cppm", "protocols/proxy/snell/cipher.cppm", "protocols/proxy/snell/async_record.cppm", "protocols/proxy/snell/packet.cppm", "protocols/proxy/snell/async_packet.cppm", "protocols/proxy/snell/replay.cppm", "protocols/proxy/snell/server_start.cppm", "protocols/proxy/snell/server_reply.cppm", "protocols/proxy/snell/server_stream.cppm", "protocols/proxy/snell/owner.cppm", "protocols/proxy/snell/credential_file.cppm", "protocols/proxy/snell/client_start.cppm", "protocols/proxy/snell/client_owner.cppm", "protocols/proxy/snell/client_pool.cppm", "protocols/proxy/snell/v6_profile.cppm", "protocols/proxy/snell/v6_profile.cpp", "protocols/proxy/snell/v6_shaping.cpp", "protocols/proxy/snell/v6_record.cppm", "protocols/proxy/snell/v6_async.cppm", "protocols/proxy/snell/v6_server.cppm", "protocols/proxy/snell/v6_client.cppm"] }
 trojan = { implies = ["tls", "websocket", "grpc-tls", "stream-datagrams"], sources = ["protocols/proxy/trojan/auth.cppm", "protocols/proxy/trojan/stream.cppm"] }
@@ -67,7 +71,7 @@ tailscale = { sources = ["protocols/vpn/tailscale/derp.cppm", "protocols/vpn/tai
 
 unified-stream = { sources = ["net/socket/unified_stream.cppm"] }
 stream-framing = { sources = ["net/socket/framed_stream.cppm"] }
-datagram-driver = { sources = ["net/socket/datagram_driver.cppm", "net/socket/datagram_driver_posix.cpp", "net/socket/datagram_driver_windows.cpp"] }
+datagram-driver = { sources = ["net/socket/datagram_driver.cppm", "net/socket/datagram_driver_posix.cpp", "net/socket/datagram_driver_windows.cpp", "net/socket/datagram_driver_gro_linux.cpp", "net/socket/datagram_driver_gro_other.cpp"] }
 packet-stream-socket = { sources = ["net/socket/packet_stream_socket.cppm", "net/socket/unified_datagram.cppm"] }
 tailscale-policy = { sources = ["protocols/vpn/tailscale/packet_filter.cppm", "protocols/vpn/tailscale/packet_filter.cpp"] }
 tailscale-map-projection = { implies = ["tailscale-control", "tailscale-policy"], sources = [
@@ -76,7 +80,7 @@ tailscale-map-projection = { implies = ["tailscale-control", "tailscale-policy"]
     "protocols/vpn/tailscale/map_session.cppm", "protocols/vpn/tailscale/dns_transport.cppm", "protocols/vpn/tailscale/dns_transport.cpp",
     "protocols/vpn/tailscale/cert_client.cppm", "protocols/vpn/tailscale/cert_client.cpp", "protocols/vpn/tailscale/control_application.cppm",
 ] }
-tailscale-wireguard-tun = { implies = ["tailscale-map-projection", "wireguard"], sources = ["protocols/vpn/tailscale/discovery.cppm", "protocols/vpn/tailscale/wireguard_routes.cppm", "protocols/vpn/tailscale/netlink_worker.cppm", "protocols/vpn/tailscale/multi_worker.cppm", "protocols/vpn/tailscale/wireguard_tun.cppm", "protocols/vpn/tailscale/wireguard_tun.cpp", "protocols/vpn/tailscale/derp_connection.cppm"] }
+tailscale-wireguard-tun = { implies = ["tailscale-map-projection", "wireguard"], sources = ["protocols/vpn/tailscale/discovery.cppm", "protocols/vpn/tailscale/wireguard_routes.cppm", "protocols/vpn/tailscale/netlink_worker.cppm", "protocols/vpn/tailscale/netlink_worker_linux.cpp", "protocols/vpn/tailscale/netlink_worker_other.cpp", "protocols/vpn/tailscale/multi_worker.cppm", "protocols/vpn/tailscale/wireguard_tun.cppm", "protocols/vpn/tailscale/wireguard_tun.cpp", "protocols/vpn/tailscale/derp_connection.cppm"] }
 tailscale-control = { implies = ["tailscale", "tls", "http2", "stream-framing"], sources = [
     "protocols/vpn/tailscale/control_http.cppm", "protocols/vpn/tailscale/control_messages.cppm", "protocols/vpn/tailscale/control_messages.cpp",
     "protocols/vpn/tailscale/control_record_codec.cppm", "protocols/vpn/tailscale/control_stream.cppm",
@@ -85,14 +89,14 @@ tailscale-control = { implies = ["tailscale", "tls", "http2", "stream-framing"],
 ] }
 quic-core = { sources = ["net/quic/varint.cppm"] }
 quic-crypto = { implies = ["quic-core"], sources = ["net/quic/packet_keys.cppm", "net/quic/packet_keys.cpp"] }
-quic-sniff = { implies = ["quic-crypto"], defines = ["NEXUS_QUIC_SNIFF"], sources = ["net/sniff/quic.cppm", "net/sniff/udp_quic_enabled.cpp"] }
+quic-sniff = { implies = ["quic-crypto"], sources = ["net/sniff/quic.cppm", "net/sniff/udp_quic_enabled.cppm", "net/sniff/udp_quic_enabled.cpp", "!net/sniff/udp_quic_stub.cppm"] }
 quic-native = { sources = ["../3rdparty/modules/ngtcp2.cppm"] }
 quic-transport = { implies = ["quic-native", "quic-crypto", "memory-budget"], sources = ["net/quic/packet_protection.cppm", "net/quic/connection.cppm", "net/quic/transport_parameters.cppm", "net/quic/transport_parameters.cpp", "net/quic/transport_memory.cppm"] }
 quic-tls-client = { implies = ["quic-transport", "tls"], sources = ["net/quic/tls_common.cppm", "net/quic/tls_client.cppm"] }
 quic-tls-server = { implies = ["quic-tls-client"], sources = ["net/quic/tls_server.cppm"] }
 quic-tls = ["quic-tls-server"]
 quic-resumption-client = { implies = ["quic-tls-client", "tls-resumption-client"], defines = ["NEXUS_QUIC_RESUMPTION"], sources = ["net/quic/client_resumption.cppm", "net/quic/optional_client_resumption_client.cppm", "!net/quic/optional_client_resumption_disabled.cppm"] }
-quic-resumption = { implies = ["quic-resumption-client", "quic-tls-server", "tls-resumption"], defines = ["NEXUS_QUIC_RESUMPTION"], sources = ["net/quic/resumption.cppm", "net/quic/server_early_data.cppm", "net/quic/optional_client_resumption.cppm", "!net/quic/optional_client_resumption_client.cppm", "!net/quic/optional_client_resumption_disabled.cppm"] }
+quic-resumption = { implies = ["quic-resumption-client", "quic-tls-server", "tls-resumption"], sources = ["net/quic/resumption.cppm", "net/quic/server_early_data.cppm", "net/quic/optional_client_resumption.cppm", "!net/quic/optional_client_resumption_client.cppm", "!net/quic/optional_client_resumption_disabled.cppm"] }
 http3-core = { implies = ["quic-core"], sources = ["../3rdparty/modules/nghttp3.cppm", "net/quic/http3.cppm", "net/quic/http3_headers.cppm"] }
 masque-core = { implies = ["quic-core"], sources = ["protocols/vpn/masque/datagram.cppm", "protocols/vpn/masque/capsule.cppm", "protocols/vpn/masque/ip_control.cppm", "protocols/vpn/masque/ip_receiver.cppm", "protocols/vpn/masque/ip_packet.cppm", "protocols/vpn/masque/ip_packet.cpp", "protocols/vpn/masque/connect_ip.cppm", "protocols/vpn/masque/http3.cppm"] }
 masque-session = { implies = ["masque-core", "http3-core", "quic-transport"], sources = ["protocols/vpn/masque/udp_session.cppm", "protocols/vpn/masque/session.cppm"] }
@@ -117,7 +121,7 @@ grpc = { implies = ["http2-client"], sources = ["net/transport/grpc/session.cppm
 grpc-tls = { implies = ["grpc", "tls"], sources = ["net/transport/grpc/connection.cppm"] }
 h2mux = { implies = ["http2-client"], sources = ["net/transport/mux/h2mux_policy.cppm", "net/transport/mux/h2mux_session.cppm"] }
 udp-direct = { sources = ["net/socket/udp_direct.cpp", "net/socket/udp_direct.cppm"] }
-stream-datagrams = { implies = ["udp-direct"], sources = ["net/socket/stream_datagram_quic.cppm", "net/socket/stream_datagram_reply.cppm", "net/socket/stream_datagrams.cppm"] }
+stream-datagrams = { implies = ["udp-direct"], sources = ["net/socket/stream_datagram_quic.cppm", "net/socket/stream_datagram_wait_linux.cppm", "net/socket/stream_datagram_wait_linux.cpp", "net/socket/stream_datagram_wait_other.cppm", "net/socket/stream_datagram_reply.cppm", "net/socket/stream_datagrams.cppm"] }
 ss2022-client = { implies = ["blake3", "stream-datagrams"], sources = [
     "protocols/proxy/shadowsocks/chunk.cppm", "protocols/proxy/shadowsocks/chunk.cpp", "protocols/proxy/shadowsocks/header.cppm", "protocols/proxy/shadowsocks/header.cpp",
     "protocols/proxy/shadowsocks/key.cppm", "protocols/proxy/shadowsocks/key.cpp", "protocols/proxy/shadowsocks/identity.cppm",
@@ -145,27 +149,20 @@ derp-server = { implies = ["tailscale"], sources = ["protocols/vpn/tailscale/der
 openvpn = { implies = ["tls"], sources = ["protocols/vpn/openvpn/wire.cppm", "protocols/vpn/openvpn/wire.cpp", "protocols/vpn/openvpn/push.cpp", "protocols/vpn/openvpn/session.cppm", "protocols/vpn/openvpn/session.cpp", "protocols/vpn/openvpn/control.cppm", "protocols/vpn/openvpn/control.cpp", "protocols/vpn/openvpn/tls_crypt.cppm", "protocols/vpn/openvpn/tls_crypt.cpp", "protocols/vpn/openvpn/tls_crypt_v2.cpp", "protocols/vpn/openvpn/mssfix.cppm"] }
 openconnect = { implies = ["tls"], sources = ["protocols/vpn/openconnect/types.cppm", "protocols/vpn/openconnect/auth.cppm", "protocols/vpn/openconnect/auth.cpp", "protocols/vpn/openconnect/cstp.cppm", "protocols/vpn/openconnect/cstp.cpp", "protocols/vpn/openconnect/dtls.cppm", "protocols/vpn/openconnect/dtls.cpp", "protocols/vpn/openconnect/dtls_fallback.cpp"] }
 
-[feature-deps.acme]
-crypto = { path = "base/crypto" }
-
 [feature-deps.shadowtls]
 crypto = { path = "base/crypto" }
 
 [feature-deps.snell]
 crypto = { path = "base/crypto" }
-nexus.argon2-source = { version = "=20190702-nexus.2", embed = true }
+argon2 = { version = "=20190702", embed = true }
 
 [feature-deps.tls]
 crypto = { path = "base/crypto", features = ["ecdh", "hpke"] }
 
-[target.'cfg(os = "linux")'.feature-deps.tls-certificate-compression]
-zlib-system = { path = "../3rdparty/mcpp-zlib" }
-tls-cert-compression-system = { path = "../3rdparty/mcpp-cert-compression" }
-
-[target.'cfg(not(os = "linux"))'.feature-deps.tls-certificate-compression]
-compat.zlib = "=1.3.2"
-compat.brotli = "=1.2.1"
-compat.zstd = "=1.5.7"
+[feature-deps.tls-certificate-compression]
+zlib = "=1.4.0"
+brotli = "=1.2.1"
+zstd = "=1.6.0"
 
 [target.'cfg(os = "linux")'.feature-deps.wireguard-tun]
 tun = { path = "net/tun" }
@@ -188,17 +185,14 @@ crypto = { path = "base/crypto" }
 [feature-deps.quic-crypto]
 crypto = { path = "base/crypto" }
 
-[feature-deps.quic-tls-client]
-crypto = { path = "base/crypto", features = ["hpke"] }
-
 [feature-deps.quic-native]
-nexus.ngtcp2-source = { version = "=1.26.0-nexus.1", patches = ["../3rdparty/patches/ngtcp2/pmtud-restart.patch", "../3rdparty/patches/ngtcp2/brutal.patch"], embed = true }
+ngtcp2 = { version = "=1.26.0", patches = ["../3rdparty/patches/ngtcp2/mcpp-exact.patch"], embed = true }
 
 [feature-deps.http3-core]
-nexus.nghttp3-source = { version = "=1.19.0-nexus.1", embed = true }
+nghttp3 = { version = "=1.19.0", embed = true }
 
 [feature-deps.http2-client]
-nexus.nghttp2-source = { version = "=1.71.0", embed = true }
+nghttp2 = { version = "=1.71.0", embed = true }
 
 [feature-deps.ss2022-client]
 crypto = { path = "base/crypto" }
@@ -207,7 +201,7 @@ crypto = { path = "base/crypto" }
 crypto = { path = "base/crypto" }
 
 [feature-deps.blake3]
-nexus.blake3-source = { version = "=1.8.9", embed = true }
+blake3 = { version = "=1.8.9", embed = true }
 
 [build]
 c_standard = "gnu23"
@@ -215,7 +209,7 @@ defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
 sources = [
     "base/coro/quitter.cppm", "../3rdparty/modules/capy.cppm", "../3rdparty/modules/corosio.cppm", "../3rdparty/modules/corosio.cpp",
-    "net/socket/udp_socket.cppm", "net/socket/udp_dial.cppm", "net/socket/udp_dial.cpp", "net/socket/udp_connect.cppm", "net/socket/udp_route.cppm", "net/socket/udp_route.cpp", "net/socket/datagram_frame.cppm", "net/socket/ordered_datagram.cppm",
+    "net/socket/udp_socket.cppm", "net/socket/udp_domain_cache.cppm", "net/socket/udp_dial.cppm", "net/socket/udp_dial.cpp", "net/socket/udp_connect.cppm", "net/socket/udp_route.cppm", "net/socket/udp_route.cpp", "net/socket/datagram_frame.cppm", "net/socket/ordered_datagram.cppm",
     "net/socket/udp_authorization.cppm", "net/socket/principal_bytes.cppm", "net/socket/stream_relay.cppm", "net/socket/happy_eyeballs.cppm", "net/socket/tcp_connect.cppm", "net/socket/tcp_fast_open.cppm", "net/socket/connection_pool.cppm", "net/socket/operation_token.cppm",
     "protocols/proxy/socks5/socks5.cppm", "protocols/proxy/socks5/parse.cpp",
     "protocols/proxy/socks5/udp_route.cppm", "protocols/proxy/socks5/udp_route.cpp",
@@ -234,7 +228,7 @@ sources = [
     "protocols/proxy/vless/vless.cppm", "protocols/proxy/vless/vless.cpp",
     "protocols/proxy/vless/xudp/xudp.cppm", "protocols/proxy/vless/xudp/xudp.cpp",
     "protocols/proxy/vless/xudp/client_sessions.cppm", "protocols/proxy/vless/xudp/client_io.cppm",
-    "net/sniff/tls.cppm", "net/sniff/tls_record_fragment.cppm", "net/sniff/extra_protocols.cppm", "net/sniff/tcp.cppm", "net/sniff/tcp_io.cppm", "net/sniff/route_tcp.cppm", "net/sniff/udp_quic.cppm", "net/sniff/udp_quic_stub.cpp", "net/sniff/stun.cppm", "net/http/sniff.cppm",
+    "net/sniff/tls.cppm", "net/sniff/tls_record_fragment.cppm", "net/sniff/extra_protocols.cppm", "net/sniff/tcp.cppm", "net/sniff/tcp_io.cppm", "net/sniff/route_tcp.cppm", "net/sniff/udp_quic_stub.cppm", "net/sniff/stun.cppm", "net/http/sniff.cppm",
     "net/transport/mux/smux_wire.cppm", "net/transport/mux/sing_wire.cppm", "net/transport/mux/smux_streams.cppm", "net/transport/mux/smux_session.cppm",
 ]
 
@@ -242,10 +236,11 @@ sources = [
 sources = [
     "net/socket/udp_socket_posix.cpp", "net/socket/tcp_connect_posix.cpp",
     "!net/tls/certificate_trust_os_windows.cpp",
+    "!net/tls/corosio_application_io_windows.cpp",
     "!net/socket/datagram_driver_windows.cpp",
     "!base/memory/watchdog_windows.cpp",
     "!protocols/service/ntp/sntp_windows.cpp",
-    "!base/logging/fd_windows.cppm", "!base/logging/sink_windows.cpp",
+    "!base/logging/fd_windows.cppm", "!base/logging/fd_windows.cpp", "!base/logging/sink_windows.cpp",
     "!base/state/file_windows.cppm", "!base/state/file_windows.cpp",
     "!base/state/lock_windows.cppm", "!base/state/lock_windows.cpp",
 ]
@@ -253,27 +248,84 @@ sources = [
 [target.'cfg(os = "windows")'.build]
 ldflags = ["-lws2_32", "-liphlpapi", "-ladvapi32", "-lcrypt32", "-lbcrypt", "-lpsapi"]
 sources = [
+    "../3rdparty/modules/corosio_windows.cpp",
     "net/socket/udp_socket_windows.cpp", "net/socket/tcp_connect_windows.cpp",
-    "!net/tls/certificate_trust_os_posix.cpp",
+    "!net/tls/certificate_trust_os_unix.cpp",
+    "!net/tls/certificate_trust_os_darwin.cpp",
+    "!net/tls/certificate_trust_os_macos.cpp",
+    "!net/tls/certificate_trust_os_ios.cpp",
+    "!net/tls/corosio_application_io_posix.cpp",
     "!net/socket/datagram_driver_posix.cpp",
-    "!base/memory/watchdog_posix.cpp",
+    "!base/memory/watchdog_linux.cpp", "!base/memory/watchdog_darwin.cpp", "!base/memory/watchdog_other.cpp",
     "!protocols/service/ntp/sntp_posix.cpp",
-    "!base/logging/fd_posix.cppm", "!base/logging/sink_posix.cpp",
-    "!base/state/file_posix.cppm", "!base/state/file_posix.cpp",
+    "!base/logging/fd_posix.cppm", "!base/logging/fd_posix.cpp", "!base/logging/fd_sigpipe_linux.cpp", "!base/logging/fd_sigpipe_posix.cpp", "!base/logging/sink_posix.cpp",
+    "!base/state/file_posix.cppm", "!base/state/file_posix.cpp", "!base/state/file_rename_darwin.cpp", "!base/state/file_rename_unix.cpp",
     "!base/state/lock_posix.cppm", "!base/state/lock_posix.cpp",
 ]
 
 [target.'cfg(os = "linux")'.build]
 ldflags = ["-lpthread"]
 sources = [
+    "../3rdparty/modules/corosio_linux.cpp",
+    "net/socket/udp_socket_flags_linux.cpp",
+    "net/socket/tcp_fast_open_linux.cpp",
     "!net/tls/ktls/ktls_stub.cpp",
+    "!net/tls/certificate_trust_os_darwin.cpp",
+    "!net/tls/certificate_trust_os_macos.cpp",
+    "!net/tls/certificate_trust_os_ios.cpp",
+    "!net/tls/outbound_fragment_other.cpp",
+    "!net/socket/datagram_driver_gro_other.cpp",
+    "!net/socket/stream_datagram_wait_other.cppm",
+    "!base/logging/fd_sigpipe_posix.cpp",
+    "!base/state/file_rename_darwin.cpp",
+    "!base/memory/watchdog_darwin.cpp", "!base/memory/watchdog_other.cpp",
+    "!protocols/proxy/vless/xudp/server_activity_wait_other.cppm",
+    "!protocols/vpn/tailscale/netlink_worker_other.cpp",
 ]
 
 [target.'cfg(not(os = "linux"))'.build]
 sources = [
+    "net/socket/tcp_fast_open_other.cpp",
     "!net/tls/ktls/ktls.cpp",
+    "!net/tls/outbound_fragment_linux.cpp",
+    "!net/socket/datagram_driver_gro_linux.cpp",
+    "!net/socket/stream_datagram_wait_linux.cppm", "!net/socket/stream_datagram_wait_linux.cpp",
+    "!base/logging/fd_sigpipe_linux.cpp",
+    "!protocols/proxy/vless/xudp/server_activity_wait_linux.cppm", "!protocols/proxy/vless/xudp/server_activity_wait_linux.cpp",
+    "!protocols/vpn/tailscale/netlink_worker_linux.cpp",
     "!protocols/vpn/wireguard/packet_link.cppm", "!protocols/vpn/wireguard/tun.cppm",
+]
+
+[target.'cfg(all(not(os = "linux"), not(os = "windows")))'.build]
+sources = [
+    "net/socket/udp_socket_flags_posix.cpp",
 ]
 
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 ldflags = ["-framework", "Security", "-framework", "CoreFoundation"]
+sources = [
+    "../3rdparty/modules/corosio_darwin.cpp",
+    "!net/tls/certificate_trust_os_unix.cpp",
+    "!base/state/file_rename_unix.cpp",
+    "!base/memory/watchdog_linux.cpp", "!base/memory/watchdog_other.cpp",
+]
+
+[target.'cfg(os = "macos")'.build]
+sources = [
+    "!net/tls/certificate_trust_os_ios.cpp",
+]
+
+[target.'cfg(os = "ios")'.build]
+sources = [
+    "!net/tls/certificate_trust_os_macos.cpp",
+]
+
+[target.'cfg(all(not(os = "linux"), not(os = "macos"), not(os = "ios"), not(os = "windows")))'.build]
+sources = [
+    "../3rdparty/modules/corosio_other.cpp",
+    "!net/tls/certificate_trust_os_darwin.cpp",
+    "!net/tls/certificate_trust_os_macos.cpp",
+    "!net/tls/certificate_trust_os_ios.cpp",
+    "!base/state/file_rename_darwin.cpp",
+    "!base/memory/watchdog_linux.cpp", "!base/memory/watchdog_darwin.cpp",
+]
