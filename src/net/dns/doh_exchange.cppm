@@ -189,10 +189,10 @@ export namespace dns::doh_detail {
         bool success=false;
         constexpr std::array<std::uint8_t,2> h2{'h','2'};
         if (negotiated && negotiated->alpn && std::ranges::equal(*negotiated->alpn,h2)) {
-            auto client=http2::Client<1>::create();
+            auto client=http2::Client::create();
             if (!client) co_return std::unexpected(Error::budget_exhausted);
             tls::detail::ByteStream<typename Connector::Socket> lower(*connector.application());
-            http2::ClientChannel<decltype(lower),1> channel(lower,std::move(*client),deadline);
+            http2::ClientChannel<decltype(lower)> channel(lower,std::move(*client),deadline);
             (void)co_await capy::when_all(
                 channel.run(),detail::collect_h2(channel,host,path,encoded,deadline,body,success));
         } else {

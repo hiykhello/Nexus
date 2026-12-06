@@ -382,7 +382,7 @@
             if (!co_await stream.send(up, dl)) co_return;
 
             // Run HTTP/2 ServerStreams over Noise records
-            auto h2 = http2::ServerStreams<8>::create();
+            auto h2 = http2::ServerStreams::create();
             if (!h2) co_return;
             auto flush_h2 = [&]() -> capy::task<bool> {
                 std::array<std::uint8_t, noise::max_record_plaintext> plain{};

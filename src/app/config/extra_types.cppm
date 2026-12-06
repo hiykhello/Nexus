@@ -101,7 +101,7 @@ export namespace config {
         MultiplexProtocol protocol = MultiplexProtocol::smux_v2;
         std::uint32_t max_connections = 4;
         std::uint32_t min_streams = 4;
-        std::uint32_t max_streams = 16;
+        std::uint32_t max_streams = 0; // 0 = unbounded per carrier (aligned with sing-box)
         bool padding = false;
         bool only_tcp = false;
         auto operator==(MultiplexConfig const&) const -> bool = default;
@@ -109,7 +109,7 @@ export namespace config {
     struct InboundMultiplexConfig {
         bool enabled = false;
         bool padding = false;
-        std::uint32_t max_streams = 64;
+        std::uint32_t max_streams = 0; // 0 = unbounded (aligned with sing-box)
         auto operator==(InboundMultiplexConfig const&) const -> bool = default;
     };
 

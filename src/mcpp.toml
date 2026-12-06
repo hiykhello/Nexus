@@ -117,7 +117,7 @@ http2-client = { implies = ["memory-budget"], sources = [
 ] }
 http2-server = { implies = ["http2-client"], sources = ["net/http2/server_streams.cppm"] }
 http2 = ["http2-server"]
-grpc = { implies = ["http2-client"], sources = ["net/transport/grpc/session.cppm", "net/transport/grpc/stream_operations.cppm", "net/transport/grpc/stream.cppm", "net/transport/grpc/multiplex.cppm", "net/transport/grpc/multiplex_channel.cppm"] }
+grpc = { implies = ["http2-client"], sources = ["net/transport/grpc/session.cppm", "net/transport/grpc/stream_operations.cppm", "net/transport/grpc/stream.cppm", "net/transport/grpc/multiplex.cppm", "net/transport/grpc/multiplex.cpp", "net/transport/grpc/multiplex_channel.cppm"] }
 grpc-tls = { implies = ["grpc", "tls"], sources = ["net/transport/grpc/connection.cppm"] }
 h2mux = { implies = ["http2-client"], sources = ["net/transport/mux/h2mux_policy.cppm", "net/transport/mux/h2mux_session.cppm"] }
 udp-direct = { sources = ["net/socket/udp_direct.cpp", "net/socket/udp_direct.cppm"] }

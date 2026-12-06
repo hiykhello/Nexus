@@ -1,5 +1,6 @@
 module;
 #include <boost/capy/ex/run.hpp>
+#include <boost/capy/ex/run_async.hpp>
 #include <boost/corosio/socket_option.hpp>
 
 module relay;
@@ -96,17 +97,48 @@ namespace relay {
             H2Driver driver(lower,std::move(*native));
             RelaySlots slots;
             session.relaying=true;
+            std::size_t active_children=0;
+            capy::async_event child_done;
+            auto on_child_done=[&]() noexcept {
+                if (active_children>0) --active_children;
+                child_done.set();
+            };
             auto run=[&]() -> capy::task<capy::results<>> {
                 auto result=co_await driver.run();
                 session.close();
                 co_return result;
             };
-            std::vector<capy::task<capy::results<>>> workers;
-            workers.reserve(17);
-            workers.push_back(run());
-            for (unsigned i=0;i<16;++i) workers.push_back(h2_worker(session,context,policy,profile,driver,slots));
-            try {(void)co_await capy::when_all(std::move(workers));}
+            auto accept_loop=[&]() -> capy::task<capy::results<>> {
+                while (!session.closed) {
+                    auto accepted=driver.protocol().accept();
+                    if (!accepted) {
+                        if (!co_await driver.wait_change()) break;
+                        continue;
+                    }
+                    ++active_children;
+                    try {
+                        capy::run_async(context.get_executor(),
+                            [on_child_done]() noexcept {on_child_done();},
+                            [on_child_done](std::exception_ptr) noexcept {on_child_done();})(
+                            run_h2_request(session,context,policy,profile,driver,slots,*accepted));
+                    } catch (...) {
+                        on_child_done();
+                        driver.protocol().release(*accepted,true);
+                        driver.wake();
+                    }
+                }
+                co_return capy::results<>{};
+            };
+            try {(void)co_await capy::when_all(run(),accept_loop());}
             catch (...) {driver.cancel();}
+            session.close();
+            driver.cancel();
+            while (active_children>0) {
+                child_done.clear();
+                if (active_children==0) break;
+                auto [ec]=co_await child_done.wait();
+                if (ec && active_children>0) co_await capy::yield_to_executor();
+            }
         }
     }
 

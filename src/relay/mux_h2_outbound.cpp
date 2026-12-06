@@ -68,8 +68,7 @@ namespace relay {
 
             Carrier(OutboundContext const& env, config::MultiplexConfig const& cfg, bool direct)
                 : state(env.context), lower(cfg.padding),
-                  proto(lower, true, mux::h2mux::Limits{.max_streams = std::max<std::size_t>(
-                      {cfg.max_streams > 0 ? cfg.max_streams : 64u, cfg.min_streams, 64u})}) {
+                  proto(lower, true, mux::h2mux::Limits{.max_streams = cfg.max_streams}) {
                 state.dns = env.resolve_dns();
                 state.local_dns = env.resolve_local_dns();
                 state.route_snapshot = env.resolve_route_snapshot();
@@ -147,7 +146,7 @@ namespace relay {
                 std::shared_ptr<Carrier> best;
                 std::size_t best_streams = std::numeric_limits<std::size_t>::max();
                 for (auto const& c : carriers) {
-                    if (!c || c->starting || !c->running || !c->usable()) continue;
+                    if (!c || c->starting || !c->running || !c->proto.has_stream_capacity()) continue;
                     auto n = c->proto.active_streams();
                     if (cfg.max_streams > 0 && n >= cfg.max_streams) continue;
                     if (below_min && n >= cfg.min_streams) continue;

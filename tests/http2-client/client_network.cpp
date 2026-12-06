@@ -9,7 +9,7 @@ namespace io = ::corosio;
 using namespace std::chrono_literals;
 using Clock=std::chrono::steady_clock;
 using Lower=net::SocketByteStream<io::tcp_socket>;
-using Channel=h::ClientChannel<Lower,4>;
+using Channel=h::ClientChannel<Lower>;
 struct Fixture {
     io::io_context context;
     io::tcp_socket socket{context};
@@ -84,7 +84,7 @@ auto exercise(Fixture& fixture,std::uint16_t port) -> capy::task<> {
     try {
         auto deadline=Clock::now()+15s;fixture.stage="connect";
         auto [error]=co_await fixture.socket.connect(io::endpoint(io::ipv4_address::loopback(),port));if(error)throw 1;
-        Lower lower(fixture.socket);h::ClientLimits limits;limits.stream_window=4096;auto made=h::Client<4>::create(limits);if(!made)throw 2;
+        Lower lower(fixture.socket);h::ClientLimits limits;limits.stream_window=4096;auto made=h::Client::create(limits);if(!made)throw 2;
         Channel channel(lower,std::move(*made),deadline);
         auto [signal,run,app,waiter]=co_await capy::when_all(channel.run(),application(fixture,channel,deadline),isolated_waiter(fixture,channel));(void)run;(void)app;(void)waiter;
         fixture.success=!signal&&fixture.app_complete&&fixture.waiter_complete&&channel.finished()&&channel.drained()&&!channel.failure();

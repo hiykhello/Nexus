@@ -15,28 +15,62 @@ export namespace http2 {
     };
 
     namespace detail {
-        template<std::size_t Capacity>
-        struct StreamingServerPolicy : ClientPolicy<Capacity> {
-            using Parent=ClientPolicy<Capacity>;
+        struct StreamingServerPolicy : ClientPolicy {
+            using Parent=ClientPolicy;
             using Parent::Parent;
-            std::array<bool,Capacity> accepted{},responded{},released{};
+            std::deque<StreamTicket> ready_accept;
+            std::deque<std::uint32_t> pending_reclaim;
+            bool reclaim_scan_needed=false;
+            auto cleanup() noexcept -> void {
+                Parent::cleanup();
+                ready_accept.clear();
+                pending_reclaim.clear();
+                reclaim_scan_needed=false;
+            }
+            auto schedule_reclaim(std::uint32_t idx) noexcept -> void {
+                try { pending_reclaim.push_back(idx); }
+                catch (...) { reclaim_scan_needed=true; }
+            }
             template<class Core>
             auto begin(Core& core,h2::nghttp2_frame const& frame) noexcept -> int {
                 if (frame.headers.cat!=h2::NGHTTP2_HCAT_REQUEST) return 0;
-                auto entry=std::ranges::find_if(this->streams,[](auto const& stream){return !stream;});
-                auto index=static_cast<std::size_t>(entry-this->streams.begin());
+                auto const max_s=this->limits.max_concurrent_streams.value_or(250u);
                 auto capacity=this->limits.stream_window;
-                if (entry==this->streams.end() || this->local_draining || capacity>core.available() ||
-                    this->generations[index]==std::numeric_limits<std::uint32_t>::max()) {
+                if (this->local_draining || (max_s>0 && this->active_streams>=max_s) || capacity>core.available()) {
                     auto rc=h2::nghttp2_submit_rst_stream(core.native(),0,frame.hd.stream_id,h2::NGHTTP2_REFUSED_STREAM);
                     return rc ? this->core_fail(CoreError::http2,rc) : h2::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
                 }
-                try {entry->emplace(capacity,BodyView{{},false});}
-                catch (...) {return this->core_fail(CoreError::allocation);}
-                (**entry).id=frame.hd.stream_id;
+                while (!this->free_slots.empty() &&
+                    this->slots[this->free_slots.front()].generation==std::numeric_limits<std::uint32_t>::max())
+                    this->free_slots.pop_front();
+                bool const reused=!this->free_slots.empty();
+                std::uint32_t selected=0;
+                try {
+                    this->id_to_slot.prepare_insert();
+                    if (reused) {
+                        selected=this->free_slots.front();
+                    } else {
+                        if (this->slots.size()>=std::numeric_limits<std::uint32_t>::max() ||
+                            this->base_generation==std::numeric_limits<std::uint32_t>::max()) {
+                            auto rc=h2::nghttp2_submit_rst_stream(core.native(),0,frame.hd.stream_id,h2::NGHTTP2_REFUSED_STREAM);
+                            return rc ? this->core_fail(CoreError::http2,rc) : h2::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
+                        }
+                        selected=static_cast<std::uint32_t>(this->slots.size());
+                        this->slots.emplace_back(Slot{.generation=this->base_generation});
+                    }
+                    this->slots[selected].stream.emplace(capacity,BodyView{{},false});
+                } catch (...) {
+                    if (!reused && selected<this->slots.size()) this->slots.pop_back();
+                    return this->core_fail(CoreError::allocation);
+                }
+                if (reused) this->free_slots.pop_front();
+                auto& slot=this->slots[selected];
+                slot.stream->id=frame.hd.stream_id;
+                slot.accepted=slot.responded=slot.released=false;
+                this->id_to_slot.emplace(frame.hd.stream_id,selected);
                 ++this->active_streams;
-                ++this->generations[index];
-                accepted[index]=responded[index]=released[index]=false;
+                ++this->live_slots;
+                ++slot.generation;
                 return 0;
             }
             template<class Core>
@@ -46,8 +80,11 @@ export namespace http2 {
                     if (frame.goaway.error_code) return this->core_fail(CoreError::http2,static_cast<int>(frame.goaway.error_code));
                     return 0;
                 }
-                auto* stream=this->find(frame.hd.stream_id);
-                if (!stream || stream->failure) return 0;
+                auto idx=this->find_slot(frame.hd.stream_id);
+                if (!idx) return 0;
+                auto& slot=this->slots[*idx];
+                auto* stream=&*slot.stream;
+                if (stream->failure) return 0;
                 bool end=(frame.hd.flags&h2::NGHTTP2_FLAG_END_STREAM)!=0;
                 if (frame.hd.type==h2::NGHTTP2_HEADERS) {
                     if (stream->status) {
@@ -61,8 +98,10 @@ export namespace http2 {
                                 return this->reject(core,*stream,ClientError::headers);
                             stream->response_length=length;
                         }
-                        try {stream->headers.assign(fields.begin(),fields.end());}
-                        catch (...) {return this->reject(core,*stream,ClientError::allocation,h2::NGHTTP2_INTERNAL_ERROR);}
+                        try {
+                            stream->headers.assign(fields.begin(),fields.end());
+                            ready_accept.push_back(StreamTicket{*idx,slot.generation,stream->id});
+                        } catch (...) {return this->reject(core,*stream,ClientError::allocation,h2::NGHTTP2_INTERNAL_ERROR);}
                         stream->status=200;
                     }
                 }
@@ -73,21 +112,38 @@ export namespace http2 {
                 }
                 return 0;
             }
+            template<class Core>
+            auto closed(Core& core,std::int32_t id,std::uint32_t code) noexcept -> int {
+                auto idx=this->find_slot(id);
+                auto rc=Parent::closed(core,id,code);
+                if (!rc && idx && *idx<this->slots.size()) {
+                    auto const& slot=this->slots[*idx];
+                    if (slot.stream && slot.stream->closed && (!slot.accepted || slot.released))
+                        schedule_reclaim(*idx);
+                }
+                return rc;
+            }
         };
     }
 
     // The owner drives one HTTP/2 connection on one executor. Submitted
     // response data is owned until nghttp2 has consumed or discarded it.
-    template<std::size_t Capacity=16>
     class ServerStreams {
-        static_assert(Capacity>0 && Capacity<=256);
-        using Policy=detail::StreamingServerPolicy<Capacity>;
+        using Policy=detail::StreamingServerPolicy;
         using Core=detail::SessionCore<Policy,detail::SharedAccounting>;
         Core core_;
-        std::array<std::unique_ptr<std::uint8_t[]>,Capacity> bodies_;
         static auto settings(ClientLimits const& limits) noexcept -> detail::CoreLimits {
-            return {limits.stream_window*Capacity,limits.stream_window,limits.header_fields,limits.header_bytes,
-                static_cast<std::uint32_t>(Capacity),limits.decoder_table,limits.encoder_table,limits.outbound_ack,limits.outbound_queue_limit};
+            auto max_s=limits.max_concurrent_streams.value_or(250u);
+            auto advertised=max_s==0 ? std::uint32_t{0x7fffffffu} : std::min(max_s,std::uint32_t{0x7fffffffu});
+            auto mult=max_s==0 ? std::size_t{32} : std::clamp<std::size_t>(max_s,1,32);
+            auto cwin=limits.connection_window;
+            if (!cwin) {
+                auto scaled=limits.stream_window>std::size_t(std::numeric_limits<std::int32_t>::max())/mult
+                    ? std::size_t(std::numeric_limits<std::int32_t>::max()) : limits.stream_window*mult;
+                cwin=std::max(limits.stream_window,std::min<std::size_t>(scaled,32*1024*1024));
+            }
+            return {cwin,limits.stream_window,limits.header_fields,limits.header_bytes,
+                advertised,limits.decoder_table,limits.encoder_table,limits.outbound_ack,limits.outbound_queue_limit};
         }
         explicit ServerStreams(ClientLimits limits,std::shared_ptr<memory::Budget> budget)
             :core_(settings(limits),detail::SharedAccounting(limits.library_bytes,std::move(budget)),limits) {}
@@ -97,7 +153,7 @@ export namespace http2 {
         }
         auto active_stream(StreamTicket ticket) noexcept -> detail::ClientStream* {
             auto stream=state().ticket(ticket);
-            return stream && !state().released[ticket.slot] ? stream : nullptr;
+            return stream && !state().slots[ticket.slot].released ? stream : nullptr;
         }
         auto stop_native(ClientFailure reason) noexcept -> void {
             core_.abort_native();
@@ -105,29 +161,34 @@ export namespace http2 {
             if (!state().connection_failure) state().connection_failure=reason;
             state().cleanup();
             state().active_streams=0;
-            state().accepted.fill(false);
-            state().responded.fill(false);
-            state().released.fill(false);
-            for (auto& body:bodies_) body.reset();
+        }
+        auto reclaim_slot(std::uint32_t idx) noexcept -> bool {
+            if (idx>=state().slots.size()) return true;
+            auto& slot=state().slots[idx];
+            if (!slot.stream || !slot.stream->closed || (slot.accepted && !slot.released)) return true;
+            if (slot.stream->input.size() && !state().discard_input(core_,*slot.stream)) {
+                if (core_.failure()) stop_native(*core_.failure());
+                return false;
+            }
+            state().free_slot(idx);
+            return true;
         }
         auto reclaim() noexcept -> void {
-            for (std::size_t i=0;i<Capacity;++i) {
-                auto& stream=state().streams[i];
-                if (!stream) continue;
-                if (stream->body.empty()) bodies_[i].reset();
-                if (stream->closed && (!state().accepted[i] || state().released[i])) {
-                    if (stream->input.size() && !state().discard_input(core_,*stream)) {
-                        if (core_.failure()) stop_native(*core_.failure());
-                        return;
-                    }
-                    state().accepted[i]=state().responded[i]=state().released[i]=false;
-                    stream.reset();
-                }
+            while (!state().pending_reclaim.empty()) {
+                auto idx=state().pending_reclaim.front();
+                state().pending_reclaim.pop_front();
+                if (!reclaim_slot(idx)) return;
+            }
+            if (std::exchange(state().reclaim_scan_needed,false)) {
+                for (std::uint32_t i=0;i<state().slots.size();++i)
+                    if (!reclaim_slot(i)) return;
             }
         }
     public:
         static auto create(ClientLimits limits={}) -> std::expected<std::unique_ptr<ServerStreams>,ClientFailure> {
-            if (limits.stream_window<65535 || limits.stream_window>std::size_t(std::numeric_limits<std::int32_t>::max())/Capacity ||
+            if (limits.stream_window<65535 || limits.stream_window>std::size_t(std::numeric_limits<std::int32_t>::max()) ||
+                (limits.connection_window && (limits.connection_window<limits.stream_window ||
+                 limits.connection_window>std::size_t(std::numeric_limits<std::int32_t>::max()))) ||
                 limits.header_fields==0 || limits.header_fields>100 || limits.header_bytes<32 || !limits.library_bytes ||
                 !limits.shared_bytes || !limits.max_body_chunk || !limits.outbound_queue_limit)
                 return std::unexpected(ClientFailure{ClientError::limit});
@@ -193,12 +254,17 @@ export namespace http2 {
         }
         auto accept() noexcept -> std::optional<StreamTicket> {
             if (!core_.usable()) return {};
-            for (std::size_t i=0;i<Capacity;++i)
-                if (auto& stream=state().streams[i];stream && stream->status && !stream->failure &&
-                    !state().accepted[i] && !state().released[i]) {
-                    state().accepted[i]=true;
-                    return StreamTicket{static_cast<std::uint32_t>(i),state().generations[i],stream->id};
-                }
+            auto& q=state().ready_accept;
+            while (!q.empty()) {
+                auto ticket=q.front();
+                q.pop_front();
+                auto* stream=state().ticket(ticket);
+                if (!stream || !stream->status || stream->failure) continue;
+                auto& slot=state().slots[ticket.slot];
+                if (slot.accepted || slot.released) continue;
+                slot.accepted=true;
+                return ticket;
+            }
             return {};
         }
         auto inspect(StreamTicket ticket) noexcept -> std::expected<IncomingView,ClientFailure> {
@@ -208,7 +274,7 @@ export namespace http2 {
         }
         auto respond(StreamTicket ticket,std::span<FieldView const> fields,bool end=false) noexcept -> std::expected<void,ClientFailure> {
             auto stream=active_stream(ticket);
-            if (!stream || !core_.usable() || stream->closed || stream->failure || state().responded[ticket.slot] ||
+            if (!stream || !core_.usable() || stream->closed || stream->failure || state().slots[ticket.slot].responded ||
                 fields.empty() || fields.size()>state().limits.header_fields) return error();
             std::array<detail::h2::nghttp2_nv,100> wire;
             auto const limit=state().limits.header_bytes;
@@ -228,21 +294,21 @@ export namespace http2 {
                 }
                 return std::unexpected(ClientFailure{ClientError::http2,rc,ticket.id});
             }
-            state().responded[ticket.slot]=true;
+            state().slots[ticket.slot].responded=true;
             stream->end_requested=end;
             return {};
         }
         auto provide(StreamTicket ticket,BodyView data) noexcept -> std::expected<bool,ClientFailure> {
             auto stream=active_stream(ticket);
-            if (!stream || !core_.usable() || stream->closed || stream->failure || !state().responded[ticket.slot] ||
+            if (!stream || !core_.usable() || stream->closed || stream->failure || !state().slots[ticket.slot].responded ||
                 stream->end_requested) return error();
             if (!stream->body.empty()) return false;
             if (data.bytes.size()>core_.available() || data.bytes.size()>state().limits.max_body_chunk) return error(ClientError::limit);
             if (!data.bytes.empty()) {
-                try {bodies_[ticket.slot]=std::make_unique_for_overwrite<std::uint8_t[]>(data.bytes.size());}
+                try {stream->owned_body=std::make_unique_for_overwrite<std::uint8_t[]>(data.bytes.size());}
                 catch (...) {return error(ClientError::allocation);}
-                std::ranges::copy(data.bytes,bodies_[ticket.slot].get());
-                stream->body={bodies_[ticket.slot].get(),data.bytes.size()};
+                std::ranges::copy(data.bytes,stream->owned_body.get());
+                stream->body={stream->owned_body.get(),data.bytes.size()};
                 stream->body_reserved=data.bytes.size();
             }
             stream->end_requested=data.end_stream;
@@ -250,7 +316,6 @@ export namespace http2 {
                 auto rc=detail::h2::nghttp2_session_resume_data(core_.native(),ticket.id);
                 if (rc) {
                     stream->release_body();
-                    bodies_[ticket.slot].reset();
                     stream->end_requested=false;
                     state().core_fail(detail::CoreError::http2,rc);
                     stop_native(*core_.failure());
@@ -298,8 +363,10 @@ export namespace http2 {
                 stop_native(*core_.failure());
                 return;
             }
-            state().accepted[ticket.slot]=false;
-            state().released[ticket.slot]=true;
+            auto& slot=state().slots[ticket.slot];
+            slot.accepted=false;
+            slot.released=true;
+            if (stream->closed) state().schedule_reclaim(ticket.slot);
             reclaim();
         }
     };

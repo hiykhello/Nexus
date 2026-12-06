@@ -95,7 +95,7 @@ namespace cli::rule_fetch {
             }
             auto cancel() noexcept -> void {stream->cancel();}
         };
-        using Channel=http2::ClientChannel<Lower,streams>;
+        using Channel=http2::ClientChannel<Lower>;
         using Ticket=http2::StreamTicket;
 
     private:
@@ -103,13 +103,15 @@ namespace cli::rule_fetch {
         Lower lower_{stream_};
         Channel channel_;
         capy::async_event idle_changed_;
-        std::array<std::optional<Ticket>,streams> retired_;
+        std::vector<Ticket> retired_;
         detail::Clock::time_point idle_since_=detail::Clock::now();
         std::size_t active_=0;
         bool stopped_=false;
 
         auto release(Ticket ticket) noexcept -> void {
-            if (auto released=channel_.release(ticket); released && !*released) retired_[ticket.slot]=ticket;
+            if (auto released=channel_.release(ticket); released && !*released) {
+                try { retired_.push_back(ticket); } catch (...) {}
+            }
             if (!--active_) {
                 idle_since_=detail::Clock::now();
                 idle_changed_.set();
@@ -144,7 +146,7 @@ namespace cli::rule_fetch {
         }
 
     public:
-        Connection(Http2Stream stream,std::unique_ptr<http2::Client<streams>> client)
+        Connection(Http2Stream stream,std::unique_ptr<http2::Client> client)
             :stream_(std::move(stream)),channel_(lower_,std::move(client)) {}
 
         auto start(corosio::io_context& io,std::shared_ptr<Connection> owner) -> void {
@@ -167,9 +169,10 @@ namespace cli::rule_fetch {
         }
 
         [[nodiscard]] auto submit(std::span<http2::FieldView const> fields) -> std::optional<Ticket> {
-            if (stopped_ || channel_.failure() || channel_.goaway() || active_>=streams) return {};
-            for (auto& entry:retired_)
-                if (entry && channel_.release(*entry).value_or(false)) entry.reset();
+            if (stopped_ || channel_.failure() || channel_.goaway() || !channel_.available()) return {};
+            std::erase_if(retired_,[this](Ticket const& entry) noexcept {
+                return channel_.release(entry).value_or(false);
+            });
             if (auto ticket=channel_.submit(fields)) {
                 if (!active_++) idle_changed_.set();
                 return *ticket;
@@ -227,7 +230,7 @@ namespace cli::rule_fetch {
         auto slot=std::ranges::find_if(connections_,[](auto const& connection) {return !connection || connection->idle();});
         if (slot==connections_.end())
             co_return TransferResult(std::unexpected("HTTP/2 connection pool is full"));
-        auto client=http2::Client<Connection::streams>::create();
+        auto client=http2::Client::create();
         if (!client) co_return TransferResult(std::unexpected("cannot start HTTP/2 connection"));
         auto connection=std::make_shared<Connection>(std::move(stream),std::move(*client));
         auto ticket=connection->submit(fields);

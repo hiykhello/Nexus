@@ -49,7 +49,8 @@ export namespace cli {
             return a.service_name == b.service_name && a.authority == b.authority && a.response_policy == b.response_policy &&
                 a.input_window == b.input_window && a.message_bytes == b.message_bytes && a.hunk_bytes == b.hunk_bytes &&
                 a.output_bytes == b.output_bytes && a.output_messages == b.output_messages && a.library_bytes == b.library_bytes &&
-                a.max_sessions == b.max_sessions && a.tcp_fast_open == b.tcp_fast_open && a.idle_timeout_ms == b.idle_timeout_ms &&
+                a.max_sessions == b.max_sessions && a.max_concurrent_streams == b.max_concurrent_streams &&
+                a.tcp_fast_open == b.tcp_fast_open && a.idle_timeout_ms == b.idle_timeout_ms &&
                 a.ping_timeout_ms == b.ping_timeout_ms && a.permit_without_stream == b.permit_without_stream;
         }
         inline auto same_pw_tls(config::PasswordTlsOutbound const& a, config::PasswordTlsOutbound const& b) noexcept -> bool {

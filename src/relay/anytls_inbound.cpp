@@ -38,6 +38,7 @@ import socks5;
 import uot;
 import capy;
 import corosio;
+import :grpc_pool;
 import :transport_helpers;
 
 namespace relay {
@@ -267,7 +268,7 @@ namespace relay {
         auto accept_streams(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
             Protocol& protocol, StreamPool& pool, unsigned max_streams) -> capy::task<capy::results<>> {
             while (!parent.closed && !pool.stop_children.stop_requested()) {
-                while (pool.active >= max_streams && !parent.closed && !pool.stop_children.stop_requested()) {
+                while (max_streams > 0 && pool.active >= max_streams && !parent.closed && !pool.stop_children.stop_requested()) {
                     pool.changed.clear();
                     if (pool.active < max_streams || parent.closed || pool.stop_children.stop_requested()) break;
                     auto [err] = co_await pool.changed.wait();
@@ -336,6 +337,26 @@ namespace relay {
             if (err_ptr) std::rethrow_exception(err_ptr);
         }
 
+        using GrpcLower = tls::detail::ByteStream<corosio::tcp_socket>;
+        using GrpcChannel = grpc::MultiplexChannel<GrpcLower, grpc::detail::ByteStreamReadPolicy>;
+
+        auto serve_anytls_grpc_rpc(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
+            Profile const& profile, GrpcChannel& channel, grpc::RpcTicket ticket) -> capy::task<> {
+            GrpcChannel::Stream rpc(channel, ticket);
+            transport_detail::GrpcByteStream<GrpcChannel::Stream> adapted{rpc, &parent};
+            auto erased = ErasedLowerStream::from(adapted);
+            try {
+                co_await serve_anytls_lower(
+                    parent, context, policy, profile, erased,
+                    Clock::now() + std::chrono::seconds(10), false, 0);
+            } catch (std::bad_alloc const&) {
+                rpc.cancel({grpc::Error::allocation});
+            } catch (...) {
+                rpc.cancel({grpc::Error::canceled});
+            }
+            rpc.cancel();
+        }
+
         auto serve(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy, Profile const& profile)
             -> capy::task<> {
             ParentGuard guard{parent};
@@ -379,37 +400,15 @@ namespace relay {
             dyn_cred.reset();
             budget.reset();
             if (profile.grpc) {
-                using Lower = tls::detail::ByteStream<corosio::tcp_socket>;
-                using Channel = grpc::MultiplexChannel<Lower, 16, grpc::detail::ByteStreamReadPolicy>;
-                Lower lower(application);
-                auto proto = grpc::MultiplexSession<16>::create(
+                GrpcLower lower(application);
+                auto proto = grpc::MultiplexSession::create(
                     grpc::Role::server, profile.grpc->request, grpc::ResponsePolicy::standard, profile.grpc->limits);
                 if (!proto) co_return;
-                Channel channel(lower, std::move(*proto));
+                GrpcChannel channel(lower, std::move(*proto));
                 parent.relaying = true; parent.touched = Clock::now();
-                auto run_ch = [&]() -> capy::task<capy::results<>> { co_return co_await channel.run(); };
-                auto rpc_worker = [&]() -> capy::task<capy::results<>> {
-                    while (!parent.closed) {
-                        if (auto ticket = channel.accept()) {
-                            typename Channel::Stream rpc(channel, *ticket);
-                            transport_detail::GrpcByteStream<typename Channel::Stream> adapted{rpc, &parent};
-                            auto erased = ErasedLowerStream::from(adapted);
-                            try {
-                                co_await serve_anytls_lower(
-                                    parent, context, policy, profile, erased,
-                                    Clock::now() + std::chrono::seconds(10), false, 8);
-                            } catch (...) {}
-                            rpc.cancel();
-                            continue;
-                        }
-                        if (!co_await channel.wait_change()) break;
-                    }
-                    co_return capy::results<>{};
-                };
-                std::vector<capy::task<capy::results<>>> tasks;
-                tasks.reserve(17); tasks.push_back(run_ch());
-                for (unsigned i = 0; i < 16; ++i) tasks.push_back(rpc_worker());
-                try { (void)co_await capy::when_all(std::move(tasks)); } catch (...) { channel.cancel(); }
+                co_await grpc_pool::drive_server_channel(parent, context, channel, [&](grpc::RpcTicket ticket) {
+                    return serve_anytls_grpc_rpc(parent, context, policy, profile, channel, ticket);
+                });
                 co_return;
             }
             TlsStream lower(application);
@@ -422,7 +421,7 @@ namespace relay {
                     co_return;
             }
             auto erased = ErasedLowerStream::from(lower);
-            co_await serve_anytls_lower(parent, context, policy, profile, erased, deadline, true, 64);
+            co_await serve_anytls_lower(parent, context, policy, profile, erased, deadline, true, 0);
         }
     }
 

@@ -23,7 +23,7 @@ namespace config {
         }
         if (type!="grpc") return std::unexpected("transport must be httpupgrade, websocket, grpc or xhttp");
         GrpcTransport result;
-        containers::inplace_vector<std::string_view,16> seen;
+        containers::inplace_vector<std::string_view,24> seen;
         for (auto const& field:node.children) {
             if (field.tag || !field.properties.empty() || !field.children.empty() || field.arguments.size()!=1 || field.arguments[0].tag ||
                 std::ranges::find(seen,field.name)!=seen.end() || seen.size()==seen.capacity()) return std::unexpected("invalid or duplicate gRPC field");
@@ -59,6 +59,20 @@ namespace config {
                 else result.ping_timeout_ms=static_cast<std::uint32_t>(*value);
                 continue;
             }
+            if (field.name=="max-concurrent-streams") {
+                auto value=kdl::integer(field.arguments[0]);
+                if (!value || *value>std::numeric_limits<std::uint32_t>::max())
+                    return std::unexpected("invalid gRPC max-concurrent-streams");
+                result.max_concurrent_streams=static_cast<std::uint32_t>(*value);
+                continue;
+            }
+            if (field.name=="max-sessions") {
+                if (!outbound) return std::unexpected("unsupported gRPC field: max-sessions");
+                auto value=kdl::integer(field.arguments[0]);
+                if (!value) return std::unexpected("non-negative gRPC max-sessions required");
+                result.max_sessions=static_cast<std::size_t>(*value);
+                continue;
+            }
             auto value=kdl::integer(field.arguments[0]);
             if (!value || !*value) return std::unexpected("positive gRPC integer field required");
             std::size_t* destination=nullptr;
@@ -68,7 +82,6 @@ namespace config {
             else if (field.name=="output-bytes") destination=&result.output_bytes;
             else if (field.name=="output-messages") destination=&result.output_messages;
             else if (field.name=="library-bytes") destination=&result.library_bytes;
-            else if (field.name=="max-sessions" && outbound) destination=&result.max_sessions;
             if (!destination) return std::unexpected("unsupported gRPC field: "+field.name);
             *destination=static_cast<std::size_t>(*value);
         }
@@ -76,7 +89,7 @@ namespace config {
         if (result.hunk_bytes>1024*1024 || result.message_bytes>4*1024*1024 || result.message_bytes<result.hunk_bytes+4 ||
             result.input_window<result.message_bytes+5 || result.input_window>std::size_t(std::numeric_limits<std::int32_t>::max()) ||
             result.output_bytes<5 || result.output_bytes>64*1024*1024 || result.output_messages>64 ||
-            result.library_bytes>64*1024*1024 || result.max_sessions>256) return std::unexpected("invalid gRPC resource limits");
+            result.library_bytes>64*1024*1024) return std::unexpected("invalid gRPC resource limits");
         return result;
     }
 }

@@ -16,6 +16,7 @@ export namespace grpc {
         std::size_t output_bytes=2*1024*1024,output_messages=64,library_bytes=4*1024*1024;
         std::uint32_t idle_timeout_ms=0,ping_timeout_ms=0;
         bool permit_without_stream=false;
+        std::uint32_t max_concurrent_streams=250; // 0 = unbounded
     };
     struct Pull { std::size_t size=0; bool eof=false; };
     namespace detail {

@@ -16,6 +16,7 @@ export namespace http2 {
         std::size_t max_body_chunk=2*1024*1024;
         std::uint32_t decoder_table=4096;
         std::size_t outbound_queue_limit=5000;
+        std::optional<std::uint32_t> max_concurrent_streams{}; // unset => client: 0 (unbounded), server: 250; explicit 0 = unbounded
     };
     struct ResponseView {
         unsigned status=0;
@@ -54,6 +55,7 @@ export namespace http2 {
             std::int32_t id=0;
             InputRing input;
             std::vector<Header> headers,trailers;
+            std::unique_ptr<std::uint8_t[]> owned_body;
             std::span<std::uint8_t const> body;
             std::size_t body_offset=0,body_reserved=0,received=0,provided=0;
             std::optional<std::size_t> request_length,response_length;
@@ -63,7 +65,7 @@ export namespace http2 {
             bool local_end=false,remote_end=false,closed=false,cancel_requested=false;
             ClientStream(std::size_t capacity,BodyView initial)
                 : input(capacity),body(initial.bytes),body_reserved(initial.bytes.size()),provided(initial.bytes.size()),end_requested(initial.end_stream) {}
-            auto release_body() noexcept -> void { body={}; body_offset=body_reserved=0; }
+            auto release_body() noexcept -> void { body={}; body_offset=body_reserved=0; owned_body.reset(); }
             auto charge() const noexcept -> std::size_t { return input.capacity()+header_charge(headers)+header_charge(trailers)+body_reserved; }
         };
     }

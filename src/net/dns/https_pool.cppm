@@ -32,7 +32,7 @@ export namespace dns::doh_detail {
             }
             auto cancel() noexcept -> void { owner->cancel(); }
         };
-        using Channel = http2::ClientChannel<ByteStream, capacity>;
+        using Channel = http2::ClientChannel<ByteStream>;
         using Ticket = http2::StreamTicket;
 
         struct Outgoing {
@@ -47,7 +47,7 @@ export namespace dns::doh_detail {
 
         std::shared_ptr<HttpsProfile const> profile_;
         Endpoint endpoint_;
-        std::array<std::optional<Slot>, capacity> slots_;
+        std::unordered_map<std::int32_t, Slot> slots_;
         Stream stream_;
         ByteStream lower_{stream_};
         Channel channel_;
@@ -57,9 +57,10 @@ export namespace dns::doh_detail {
         bool stopped_ = false;
 
         auto discard(Ticket ticket) noexcept -> void {
-            auto& slot = slots_[ticket.slot];
-            if (channel_.release(ticket).value_or(false)) slot.reset();
-            else slot->abandoned = true;
+            auto it = slots_.find(ticket.id);
+            if (it == slots_.end()) return;
+            if (channel_.release(ticket).value_or(false)) slots_.erase(it);
+            else it->second.abandoned = true;
         }
 
         auto leave(Ticket ticket) noexcept -> void {
@@ -69,15 +70,17 @@ export namespace dns::doh_detail {
         }
 
         auto prune() noexcept -> void {
-            for (auto& slot : slots_) {
-                if (slot && slot->abandoned && channel_.release(slot->ticket).value_or(false))
-                    slot.reset();
+            for (auto it = slots_.begin(); it != slots_.end();) {
+                if (it->second.abandoned && channel_.release(it->second.ticket).value_or(false))
+                    it = slots_.erase(it);
+                else
+                    ++it;
             }
         }
 
     public:
         H2Connection(std::shared_ptr<HttpsProfile const> profile, Endpoint endpoint,
-            Stream stream, std::unique_ptr<http2::Client<capacity>> client)
+            Stream stream, std::unique_ptr<http2::Client> client)
             : profile_(std::move(profile)), endpoint_(endpoint), stream_(std::move(stream)),
               channel_(lower_, std::move(client)) {}
 
@@ -108,7 +111,7 @@ export namespace dns::doh_detail {
             if (profile_.get() != &profile || endpoint_ != endpoint || stopped_ ||
                 channel_.failure() || channel_.goaway() || channel_.finished()) return false;
             prune();
-            return std::ranges::any_of(slots_, [](auto const& slot) { return !slot; });
+            return slots_.size() < capacity && channel_.available();
         }
 
         auto query(QueryMessage const& question, std::uint16_t id, Bytes wire,
@@ -130,7 +133,7 @@ export namespace dns::doh_detail {
             auto submitted = channel_.submit(fields, {pending.data});
             if (!submitted) co_return std::unexpected(fail(Error::transport));
             auto ticket = *submitted;
-            slots_[ticket.slot].emplace(Slot{ticket, std::move(pending)});
+            slots_.emplace(ticket.id, Slot{ticket, std::move(pending)});
             auto const epoch_before = served_epoch_;
             ++waiting_;
             bool const probe_liveness = check_reused_liveness && waiting_ == 1 && epoch_before > 0;
@@ -182,7 +185,7 @@ export namespace dns::doh_detail {
             co_return detail::finish(std::move(body), question, id);
         }
 
-        static auto client() { return http2::Client<capacity>::create(); }
+        static auto client() { return http2::Client::create(); }
     };
 
     class Handshake {

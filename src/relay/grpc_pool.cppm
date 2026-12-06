@@ -6,6 +6,7 @@ module relay:grpc_pool;
 import std;
 import grpc.headers;
 import grpc.session;
+import grpc.multiplex;
 import grpc.connection;
 import tls.profiles;
 import tls.connector;
@@ -125,7 +126,69 @@ namespace relay::grpc_pool {
         inline auto cancel() noexcept -> void { ech_dns_.cancel(); connector_->cancel(); state_.close(); }
     };
 
-    using Connection = g::OwnedConnection<Node, g::detail::ByteStreamReadPolicy, 16>;
+    using Connection = g::OwnedConnection<Node, g::detail::ByteStreamReadPolicy, true>;
+
+    // On-demand per-RPC coroutine dispatcher for gRPC multiplexed inbounds.
+    // Keeps only 2 resident coroutines (I/O driver + accept loop) per idle H2
+    // connection and spawns a child task only when a stream is accepted.
+    template<class Channel, class Spawn>
+    auto drive_server_channel(Session& parent, corosio::io_context& context, Channel& channel, Spawn&& spawn) -> capy::task<> {
+        std::stop_callback stop_parent(parent.stop.get_token(), [&]() noexcept { channel.cancel(); });
+        if (parent.closed) co_return;
+        std::size_t active = 0;
+        capy::async_event done;
+        auto finish = [&]() noexcept {
+            if (active > 0) --active;
+            if (active == 0) done.set();
+        };
+        auto run_proto = [&]() -> capy::task<capy::results<>> {
+            struct Close {
+                Session& parent;
+                bool normal = false;
+                ~Close() { if (!normal) parent.close(); }
+            } close{parent};
+            auto res = co_await channel.run();
+            close.normal = channel.finished() && !channel.failure();
+            co_return res;
+        };
+        auto accept_loop = [&]() -> capy::task<capy::results<>> {
+            while (!parent.closed) {
+                bool dispatched = false;
+                while (!parent.closed) {
+                    auto ticket = channel.accept();
+                    if (!ticket) break;
+                    dispatched = true;
+                    ++active;
+                    try {
+                        capy::run_async(context.get_executor(),
+                            [finish]() noexcept { finish(); },
+                            [finish](std::exception_ptr) noexcept { finish(); })(
+                            spawn(*ticket));
+                    } catch (...) {
+                        finish();
+                        typename Channel::Stream dropped(channel, *ticket);
+                        dropped.cancel({grpc::Error::allocation});
+                    }
+                }
+                if (dispatched) continue;
+                if (!co_await channel.wait_change()) break;
+            }
+            co_return capy::results<>{};
+        };
+        try {
+            (void)co_await capy::when_all(run_proto(), accept_loop());
+        } catch (...) {
+            channel.cancel();
+        }
+        parent.close();
+        channel.cancel();
+        while (active > 0) {
+            done.clear();
+            if (active == 0) break;
+            auto [ec] = co_await done.wait();
+            if (ec && active > 0) co_await capy::yield_to_executor();
+        }
+    }
 
     struct PoolWorker {
         using Conn = grpc_pool::Connection;
@@ -144,7 +207,7 @@ namespace relay::grpc_pool {
         inline PoolWorker(OutboundContext const& env, EndpointSpec value, TunnelFactory const* lower,
                    TcpSocketOptions selected, Mode m)
             : environment_(env), spec(value), detour(lower), options(selected), mode(m),
-              pool(net::PoolOptions{.max_sessions = value.max_sessions}) {}
+              pool(net::PoolOptions{.max_sessions = value.max_sessions, .max_leases = std::size_t{0}}) {}
 
         inline auto reap_loop() -> capy::task<> {
             struct Done { bool& flag; ~Done() { flag = false; } } done{reaper_active_};

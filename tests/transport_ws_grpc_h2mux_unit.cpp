@@ -194,7 +194,7 @@ namespace {
 
     void test_grpc_keepalive_ping() {
         using Lower = net::SocketByteStream<io::local_stream_socket>;
-        using MChan = grpc::MultiplexChannel<Lower, 8>;
+        using MChan = grpc::MultiplexChannel<Lower>;
 
         {
             auto ctx = io::make_io_context(false);
@@ -202,8 +202,8 @@ namespace {
             require(!io::connect_pair(cs, ss), "grpc ka pair");
             auto prof = grpc::RequestProfile::create("nexus.Service", "cover.example", false);
             grpc::Limits clim{}; clim.idle_timeout_ms = 35; clim.ping_timeout_ms = 250; clim.permit_without_stream = true;
-            auto csess = grpc::MultiplexSession<8>::create(grpc::Role::client, *prof, grpc::ResponsePolicy::standard, clim);
-            auto ssess = grpc::MultiplexSession<8>::create(grpc::Role::server, *prof, grpc::ResponsePolicy::standard, {});
+            auto csess = grpc::MultiplexSession::create(grpc::Role::client, *prof, grpc::ResponsePolicy::standard, clim);
+            auto ssess = grpc::MultiplexSession::create(grpc::Role::server, *prof, grpc::ResponsePolicy::standard, {});
             Lower cl(cs), sl(ss);
             MChan client(cl, std::move(*csess)), server(sl, std::move(*ssess));
             bool rpc_ok = false;
@@ -221,8 +221,8 @@ namespace {
             require(!io::connect_pair(cs, ss), "grpc ka no-stream pair");
             auto prof = grpc::RequestProfile::create("nexus.Service", "cover.example", false);
             grpc::Limits clim{}; clim.idle_timeout_ms = 30; clim.ping_timeout_ms = 200; clim.permit_without_stream = false;
-            auto csess = grpc::MultiplexSession<8>::create(grpc::Role::client, *prof, grpc::ResponsePolicy::standard, clim);
-            auto ssess = grpc::MultiplexSession<8>::create(grpc::Role::server, *prof, grpc::ResponsePolicy::standard, {});
+            auto csess = grpc::MultiplexSession::create(grpc::Role::client, *prof, grpc::ResponsePolicy::standard, clim);
+            auto ssess = grpc::MultiplexSession::create(grpc::Role::server, *prof, grpc::ResponsePolicy::standard, {});
             Lower cl(cs), sl(ss);
             MChan client(cl, std::move(*csess)), server(sl, std::move(*ssess));
             capy::run_async(ctx.get_executor())(run_chan(client));
@@ -237,7 +237,7 @@ namespace {
             require(!io::connect_pair(active_sock, blackhole), "grpc blackhole pair");
             auto prof = grpc::RequestProfile::create("nexus.Service", "cover.example", false);
             grpc::Limits lim{}; lim.idle_timeout_ms = 35; lim.ping_timeout_ms = 60; lim.permit_without_stream = true;
-            auto sess = grpc::MultiplexSession<8>::create(
+            auto sess = grpc::MultiplexSession::create(
                 test_server ? grpc::Role::server : grpc::Role::client, *prof, grpc::ResponsePolicy::standard, lim);
             Lower lower(active_sock);
             MChan chan(lower, std::move(*sess));

@@ -24,14 +24,14 @@ template<class Factory>auto task(std::string_view name,Factory factory) -> void 
     capy::set_current_frame_allocator(previous);if(frames.live)std::abort();std::println("{} frame_allocations={} requested_bytes={}",name,frames.calls,frames.bytes);
 }
 auto main() -> int {
-    using Lower=net::SocketByteStream<io::local_stream_socket>;using Channel=h::ClientChannel<Lower,4>;
-    static_assert(!std::is_polymorphic_v<Channel>&&!std::is_polymorphic_v<h::Client<4>>);
+    using Lower=net::SocketByteStream<io::local_stream_socket>;using Channel=h::ClientChannel<Lower>;
+    static_assert(!std::is_polymorphic_v<Channel>&&!std::is_polymorphic_v<h::Client>);
     auto context=io::make_io_context(false);io::local_stream_socket socket(context);Lower lower(socket);h::ClientLimits limits;
     auto budget=std::make_shared<m::Budget>(limits.shared_bytes);auto reservation=m::Budget::reserve(budget,Channel::transport_buffer_bytes+sizeof(Channel)+4096);if(!reservation)return 1;
-    auto client=h::Client<4>::create(limits,budget);if(!client)return 2;
+    auto client=h::Client::create(limits,budget);if(!client)return 2;
     {
         meter_begin(1,0);Channel channel(lower,std::move(*client));auto constructors=meter_end();if(constructors||meter_live())return 3;
-        std::println("HTTP2 Client1={} Client4={} Client16={} Channel={} lower={} constructor_cpp_allocations={} lower_plaintext_buffers={} explicit_transport_reservation={}",sizeof(h::Client<1>),sizeof(h::Client<4>),sizeof(h::Client<16>),sizeof(Channel),sizeof(Lower),constructors,Channel::transport_buffer_bytes,reservation->size());
+        std::println("HTTP2 Client={} Channel={} lower={} constructor_cpp_allocations={} lower_plaintext_buffers={} explicit_transport_reservation={}",sizeof(h::Client),sizeof(Channel),sizeof(Lower),constructors,Channel::transport_buffer_bytes,reservation->size());
         task("run",[&]{return channel.run();});task("wait_change",[&]{return channel.wait_change();});
         Frames running;capy::run_async(context.get_executor(),static_cast<std::pmr::memory_resource*>(&running))(channel.run());context.run();
         if(!context.stopped()||!channel.drained()||running.live||!channel.failure())return 4;

@@ -137,8 +137,8 @@ namespace config {
                 cfg.extra_headers.emplace_back(std::move(lowered), *val);
             } else if (child.name == "max-sessions") {
                 auto v = integer(child);
-                if (std::exchange(max_seen, true) || !v || *v < 1 || *v > 4096)
-                    return error("NaiveProxy max-sessions must be 1..4096");
+                if (std::exchange(max_seen, true) || !v)
+                    return error("invalid NaiveProxy max-sessions");
                 cfg.max_sessions = static_cast<std::size_t>(*v);
             } else if (child.name == "connect-timeout-ms") {
                 auto v = connect_timeout(child);

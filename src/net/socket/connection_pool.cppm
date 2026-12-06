@@ -7,8 +7,9 @@ export namespace net {
     struct PoolOptions {
         std::size_t max_sessions=64,min_idle=0;
         std::chrono::milliseconds idle_timeout{30000},check_interval{30000};
+        std::optional<std::size_t> max_leases{};
         auto valid() const noexcept -> bool {
-            return max_sessions && max_sessions<=256 && min_idle<=max_sessions &&
+            return (max_sessions==0 || min_idle<=max_sessions) &&
                 idle_timeout>=std::chrono::milliseconds(1) && idle_timeout<=std::chrono::hours(24) &&
                 check_interval>=std::chrono::milliseconds(1) && check_interval<=std::chrono::hours(24);
         }
@@ -24,7 +25,7 @@ export namespace net {
             std::unique_ptr<Connection> connection;
             std::uint64_t sequence;
             PoolClock::time_point idle_since;
-            std::conditional_t<Shared,std::uint16_t,bool> leased=0;
+            std::conditional_t<Shared,std::size_t,bool> leased=0;
             bool retiring=false;
         };
         PoolOptions options_;
@@ -33,6 +34,9 @@ export namespace net {
         std::uint64_t next_sequence_=1;
         bool closed_=false;
         [[no_unique_address]] std::conditional_t<Shared,std::size_t,EmptyLeaseCount> leases_{};
+        auto lease_limit() const noexcept -> std::size_t {
+            return options_.max_leases.value_or(options_.max_sessions);
+        }
         auto retire(Entry& entry) noexcept -> void {
             if (entry.retiring) return;
             entry.retiring=true; entry.connection->cancel();
@@ -97,13 +101,13 @@ export namespace net {
         };
         explicit ConnectionPool(PoolOptions options) : options_(options) {
             if (!options.valid()) throw std::invalid_argument("invalid connection pool limits");
-            entries_.reserve(options.max_sessions);
+            entries_.reserve(options.max_sessions ? std::min<std::size_t>(options.max_sessions,64) : 16);
         }
         ConnectionPool(ConnectionPool const&)=delete;
         auto operator=(ConnectionPool const&) -> ConnectionPool& = delete;
         auto acquire(std::uint64_t exclude_seq = 0) noexcept -> std::optional<Lease> {
             if (closed_) return {};
-            if constexpr(Shared)if(leases_+creating_>=options_.max_sessions)return {};
+            if constexpr(Shared)if(auto cap=lease_limit();cap && leases_+creating_>=cap)return {};
             Entry* selected=nullptr;
             for (auto& owned:entries_) {
                 auto& entry=*owned;
@@ -124,8 +128,8 @@ export namespace net {
         auto reserve() noexcept -> std::expected<Creation,PoolError> {
             if (closed_) return std::unexpected(PoolError::closed);
             if (!next_sequence_) return std::unexpected(PoolError::exhausted);
-            if constexpr(Shared)if(leases_+creating_>=options_.max_sessions)return std::unexpected(PoolError::full);
-            if (active_count()+creating_>=options_.max_sessions) return std::unexpected(PoolError::full);
+            if constexpr(Shared)if(auto cap=lease_limit();cap && leases_+creating_>=cap)return std::unexpected(PoolError::full);
+            if (options_.max_sessions && active_count()+creating_>=options_.max_sessions) return std::unexpected(PoolError::full);
             return Creation(*this);
         }
         auto idle_count() const noexcept -> std::size_t {
@@ -138,9 +142,15 @@ export namespace net {
             auto available=idle_count()+creating_;
             auto deficit=available<options_.min_idle ? options_.min_idle-available : 0;
             auto active=active_count();
-            if constexpr(Shared)return std::min({deficit,options_.max_sessions-std::min(options_.max_sessions,active+creating_),
-                options_.max_sessions-std::min(options_.max_sessions,leases_+creating_)});
-            return std::min(deficit,options_.max_sessions-std::min(options_.max_sessions,active+creating_));
+            auto sess_headroom=options_.max_sessions
+                ? options_.max_sessions-std::min(options_.max_sessions,active+creating_)
+                : deficit;
+            if constexpr(Shared) {
+                auto cap=lease_limit();
+                auto lease_headroom=cap ? cap-std::min(cap,leases_+creating_) : deficit;
+                return std::min({deficit,sess_headroom,lease_headroom});
+            }
+            return std::min(deficit,sess_headroom);
         }
         auto reap(PoolClock::time_point now,bool maintain_min_idle=true) noexcept -> void {
             auto idle=idle_count();

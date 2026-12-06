@@ -25,18 +25,18 @@ export namespace grpc {
     // One connection is retained by a worker pool independently of any
     // business session. A borrowing lease and the queued/running I/O root
     // must both end before its connector or native protocol can be cleared.
-    template<class Connector,class ReadPolicy=detail::ReadFailurePolicy,std::size_t Streams=1>
+    template<class Connector,class ReadPolicy=detail::ReadFailurePolicy,bool Multiplex=false>
     class OwnedConnection {
     public:
         using Stream=tls::detail::ByteStream<typename Connector::Socket>;
-        using Protocol=std::conditional_t<Streams==1,Channel<Stream,ReadPolicy>,MultiplexChannel<Stream,Streams,ReadPolicy>>;
-        using Native=std::conditional_t<Streams==1,Session,MultiplexSession<Streams>>;
+        using Protocol=std::conditional_t<Multiplex,MultiplexChannel<Stream,ReadPolicy>,Channel<Stream,ReadPolicy>>;
+        using Native=std::conditional_t<Multiplex,MultiplexSession,Session>;
     private:
         std::optional<Connector> connector_;
         std::optional<Stream> stream_;
         std::optional<Protocol> protocol_;
         bool starting_=false,running_=false;
-        std::conditional_t<Streams==1,bool,std::uint16_t> leased_=0;
+        std::conditional_t<Multiplex,std::size_t,bool> leased_=0;
         bool returned_=false,canceled_=false,stopped_=false;
         unsigned active_calls_=0;
         auto clear() noexcept -> void {
@@ -72,10 +72,10 @@ export namespace grpc {
         }
         OwnedConnection(OwnedConnection const&)=delete;
         auto operator=(OwnedConnection const&) -> OwnedConnection& = delete;
-        auto acquired() noexcept -> void {if constexpr(Streams==1)leased_=true;else ++leased_;}
+        auto acquired() noexcept -> void {if constexpr(!Multiplex)leased_=true;else ++leased_;}
         auto released() noexcept -> void {
             Call call(*this);
-            if constexpr(Streams==1){leased_=false;returned_=true;cancel();}else --leased_;
+            if constexpr(!Multiplex){leased_=false;returned_=true;cancel();}else --leased_;
         }
         // Retirement preserves a normal END_STREAM/last-write/TLS/FIN drain.
         // Explicit business failure calls stop before returning its lease.
@@ -83,7 +83,7 @@ export namespace grpc {
         // worker shutdown even after a normal stream has been returned.
         auto cancel() noexcept -> void {
             Call call(*this);
-            if constexpr(Streams!=1)if(!stopped_&&protocol_&&!protocol_->failure()){
+            if constexpr(Multiplex)if(!stopped_&&protocol_&&!protocol_->failure()){
                 returned_=true;
                 if(protocol_->shutdown())return;
             }
@@ -97,9 +97,9 @@ export namespace grpc {
         }
         auto usable() const noexcept -> bool {
             if(canceled_||returned_||!protocol_||protocol_->failure()||protocol_->finished())return false;
-            if constexpr(Streams==1)return true;else return protocol_->accepting();
+            if constexpr(!Multiplex)return true;else return protocol_->accepting();
         }
-        auto available() noexcept -> bool requires(Streams!=1){return usable()&&protocol_->available();}
+        auto available() noexcept -> bool requires(Multiplex){return usable()&&protocol_->available();}
         auto drained() const noexcept -> bool {return !starting_ && !running_ && !leased_ && !active_calls_;}
         auto protocol() noexcept -> Protocol* {return protocol_ ? &*protocol_ : nullptr;}
         auto start(RequestProfile const& profile,Limits limits,ResponsePolicy policy,Deadline deadline) -> capy::task<tls::detail::ConnectResult> {

@@ -32,5 +32,19 @@ int main(){try{
     pool.stop();require(p0->stops==1&&p0->cancels==1&&!pool.drained()&&!pool.acquire()&&!pool.reserve(),"hard worker stop preserves outstanding leases");
     b->reset();e->reset();require(!pool.drained()&&p0->leases==0,"physical run root still pending");
     p0->running=false;pool.reap(net::PoolClock::now());require(pool.drained()&&!pool.size()&&Connection::destroyed==2,"all physical owners naturally destroyed");
-    std::println("shared pool physical slots, global business cap, soft GOAWAY, hard stop and drain passed; exclusive-size={} shared-size={} lease-size={}",sizeof(net::ConnectionPool<Connection>),sizeof(Pool),sizeof(Pool::Lease));return 0;
+    // Unbounded carriers + unbounded leases (max_sessions=0, max_leases=0)
+    Pool unbounded({.max_sessions=0,.max_leases=std::size_t{0}});
+    std::vector<Connection*> raw;std::vector<Pool::Lease> held;
+    for(unsigned i=0;i<4;++i){
+        auto cr=unbounded.reserve();require(bool(cr),"unbounded reserve");
+        auto conn=std::make_unique<Connection>(100+i);raw.push_back(conn.get());
+        auto l0=cr->commit(std::move(conn));require(bool(l0),"unbounded commit");
+        auto l1=unbounded.acquire();require(l1&&l1->connection().id==100+i,"unbounded shared lease");
+        held.push_back(std::move(*l0));held.push_back(std::move(*l1));
+    }
+    require(held.size()==8&&unbounded.size()==4,"8 leases across 4 carriers with unbounded limits");
+    unbounded.stop();held.clear();
+    for(auto* p:raw)p->running=false;
+    unbounded.reap(net::PoolClock::now());require(unbounded.drained()&&!unbounded.size(),"unbounded pool drained");
+    std::println("shared pool physical slots, global business cap, unbounded mode, soft GOAWAY, hard stop and drain passed; exclusive-size={} shared-size={} lease-size={}",sizeof(net::ConnectionPool<Connection>),sizeof(Pool),sizeof(Pool::Lease));return 0;
 }catch(std::exception const& error){std::println("{}",error.what());return 1;}}

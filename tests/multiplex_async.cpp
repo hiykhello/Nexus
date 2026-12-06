@@ -11,7 +11,7 @@ namespace g=grpc;
 namespace io = ::corosio;
 using namespace std::chrono_literals;
 using Lower=net::SocketByteStream<io::local_stream_socket>;
-using Channel=g::MultiplexChannel<Lower,4>;
+using Channel=g::MultiplexChannel<Lower>;
 using Stream=Channel::Stream;
 auto failed()->capy::results<>{return {std::make_error_code(std::errc::io_error)};}
 struct Result {bool done=false,success=false;unsigned clients=0,servers=0;};
@@ -94,8 +94,8 @@ auto selective_exercise(Channel& client,Channel& server,std::span<std::uint8_t c
 }
 auto selective(bool uring,bool manual)->bool{
     auto context=io::make_io_context(uring);io::local_stream_socket left(context),right(context);if(io::connect_pair(left,right))return false;
-    auto profile=*g::RequestProfile::create("multiplex","localhost",false);g::Limits limits{8192,4160,4096,65536,64,4*1024*1024};
-    auto c=g::MultiplexSession<4>::create(g::Role::client,profile,g::ResponsePolicy::standard,limits),s=g::MultiplexSession<4>::create(g::Role::server,profile,g::ResponsePolicy::standard,limits);if(!c||!s)return false;
+    auto profile=*g::RequestProfile::create("multiplex","localhost",false);g::Limits limits{8192,4160,4096,65536,64,4*1024*1024};limits.max_concurrent_streams=4;
+    auto c=g::MultiplexSession::create(g::Role::client,profile,g::ResponsePolicy::standard,limits),s=g::MultiplexSession::create(g::Role::server,profile,g::ResponsePolicy::standard,limits);if(!c||!s)return false;
     Lower clower(left),slower(right);Channel client(clower,std::move(*c),g::Clock::now()+3s),server(slower,std::move(*s),g::Clock::now()+3s);
     std::vector<std::uint8_t> payload(128*1024,17);Result result;
     capy::run_async(context.get_executor(),[]{},[&](std::exception_ptr){client.cancel();server.cancel();})(selective_exercise(client,server,payload,result,manual));context.run_for(4s);
@@ -107,9 +107,9 @@ auto test(bool uring)->bool{
     auto context=io::make_io_context(uring);io::local_stream_socket left(context),right(context);
     if(io::connect_pair(left,right))return false;
     auto profile=*g::RequestProfile::create("multiplex","localhost",false);
-    g::Limits limits{8192,4160,4096,65536,64,4*1024*1024};
-    auto c=g::MultiplexSession<4>::create(g::Role::client,profile,g::ResponsePolicy::standard,limits);
-    auto s=g::MultiplexSession<4>::create(g::Role::server,profile,g::ResponsePolicy::standard,limits);if(!c||!s)return false;
+    g::Limits limits{8192,4160,4096,65536,64,4*1024*1024};limits.max_concurrent_streams=4;
+    auto c=g::MultiplexSession::create(g::Role::client,profile,g::ResponsePolicy::standard,limits);
+    auto s=g::MultiplexSession::create(g::Role::server,profile,g::ResponsePolicy::standard,limits);if(!c||!s)return false;
     Lower clower(left),slower(right);Channel client(clower,std::move(*c),g::Clock::now()+5s),server(slower,std::move(*s),g::Clock::now()+5s);
     Payload payload;for(unsigned i=0;i<4;++i){payload[i].resize(i==0?512*1024:32768+i*119);for(unsigned j=0;j<payload[i].size();++j)payload[i][j]=(j+i*79)%251;}
     Result result;capy::run_async(context.get_executor(),[]{},[&](std::exception_ptr){client.cancel();server.cancel();})(exercise(client,server,payload,result));context.run_for(6s);

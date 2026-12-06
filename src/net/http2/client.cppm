@@ -10,16 +10,16 @@ export namespace http2 {
     namespace detail { struct ClientTest; }
     // Synchronous state only. One external driver owns receive/output and its
     // transport; caller body spans remain borrowed until tx_consumed is true.
-    template<std::size_t Capacity=16>
     class Client {
         friend struct detail::ClientTest;
-        static_assert(Capacity>0 && Capacity<=1024);
-        using Policy=detail::ClientPolicy<Capacity>;
+        using Policy=detail::ClientPolicy;
         using Core=detail::SessionCore<Policy,detail::SharedAccounting>;
         Core core_;
         static auto settings(ClientLimits const& limits) noexcept -> detail::CoreLimits {
+            auto max_s=limits.max_concurrent_streams.value_or(0u);
+            auto advertised=max_s==0 ? std::uint32_t{250u} : std::min(max_s,std::uint32_t{0x7fffffffu});
             return {limits.connection_window,limits.stream_window,limits.header_fields,limits.header_bytes,
-                static_cast<std::uint32_t>(Capacity),limits.decoder_table,limits.encoder_table,limits.outbound_ack,limits.outbound_queue_limit};
+                advertised,limits.decoder_table,limits.encoder_table,limits.outbound_ack,limits.outbound_queue_limit};
         }
         explicit Client(ClientLimits limits,std::shared_ptr<memory::Budget> budget)
             : core_(settings(limits),
@@ -29,9 +29,9 @@ export namespace http2 {
             core_.abort_native();
             auto& state=core_.policy();state.local_draining=true;
             if(!state.connection_failure)state.connection_failure=reason;
-            for(auto& stream:state.streams)if(stream){
-                if(!stream->closed&&!stream->failure)stream->failure=ClientFailure{reason.error,reason.code,stream->id};
-                stream->closed=true;stream->release_body();
+            for(auto& slot:state.slots)if(slot.stream){
+                if(!slot.stream->closed&&!slot.stream->failure)slot.stream->failure=ClientFailure{reason.error,reason.code,slot.stream->id};
+                slot.stream->closed=true;slot.stream->release_body();
             }
             state.active_streams=0;
         }
@@ -80,11 +80,17 @@ export namespace http2 {
             -> std::expected<std::unique_ptr<Client>,ClientFailure> {
             auto capacity=std::max(limits.stream_window,std::size_t{65535});
             if (!limits.stream_window || limits.stream_window>std::size_t(std::numeric_limits<std::int32_t>::max()) ||
-                capacity>std::size_t(std::numeric_limits<std::int32_t>::max())/Capacity || !limits.header_fields || limits.header_fields>100 ||
+                !limits.header_fields || limits.header_fields>100 ||
                 limits.header_bytes<32 || !limits.library_bytes || !limits.shared_bytes || !limits.outbound_ack || !limits.outbound_queue_limit || !limits.max_body_chunk)
                 return std::unexpected(ClientFailure{ClientError::limit});
-            if (!limits.connection_window) limits.connection_window=capacity*Capacity;
-            if (limits.connection_window<capacity*Capacity || limits.connection_window>std::size_t(std::numeric_limits<std::int32_t>::max()) ||
+            if (!limits.connection_window) {
+                auto max_s=limits.max_concurrent_streams.value_or(0u);
+                auto mult=max_s==0 ? std::size_t{16} : std::clamp<std::size_t>(max_s,1,32);
+                auto scaled=capacity>std::size_t(std::numeric_limits<std::int32_t>::max())/mult
+                    ? std::size_t(std::numeric_limits<std::int32_t>::max()) : capacity*mult;
+                limits.connection_window=std::max(capacity,std::min<std::size_t>(scaled,32*1024*1024));
+            }
+            if (limits.connection_window<capacity || limits.connection_window>std::size_t(std::numeric_limits<std::int32_t>::max()) ||
                 limits.shared_bytes<sizeof(Client) || (budget && budget->limit()!=limits.shared_bytes)) return std::unexpected(ClientFailure{ClientError::limit});
             std::unique_ptr<Client> self;
             try {
@@ -103,6 +109,16 @@ export namespace http2 {
         auto write_pending() const noexcept -> bool { return core_.write_pending(); }
         auto draining() const noexcept -> bool {auto const& state=core_.policy();return state.local_draining||state.goaway.has_value();}
         auto all_closed() const noexcept -> bool {return core_.policy().active_streams==0;}
+        [[nodiscard]] auto available() const noexcept -> bool {
+            if (!core_.usable() || failure()) return false;
+            auto const& state=core_.policy();
+            if (state.goaway || state.local_draining || state.last_id==std::numeric_limits<std::int32_t>::max()) return false;
+            auto const local_cap=state.limits.max_concurrent_streams.value_or(0u);
+            if (local_cap>0 && state.active_streams>=local_cap) return false;
+            auto const remote_cap=nghttp2::nghttp2_session_get_remote_settings(
+                core_.native(),nghttp2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
+            return state.active_streams<remote_cap;
+        }
         auto receive(std::span<std::uint8_t const> bytes) noexcept -> std::expected<std::size_t,ClientFailure> {
             auto result=core_.receive(bytes);if(!result&&core_.failure())stop_native(*core_.failure());return result;
         }
@@ -124,35 +140,59 @@ export namespace http2 {
             if (!core_.usable()) return std::unexpected(failure_or_state());
             auto& state=core_.policy();
             if (state.goaway || state.local_draining) return std::unexpected(ClientFailure{ClientError::goaway});
+            auto const local_cap=state.limits.max_concurrent_streams.value_or(0u);
             if (state.last_id==std::numeric_limits<std::int32_t>::max() || body.bytes.size()>state.limits.max_body_chunk ||
+                (local_cap>0 && state.active_streams>=local_cap) ||
                 state.active_streams>=nghttp2::nghttp2_session_get_remote_settings(core_.native(),nghttp2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS))
                 return std::unexpected(ClientFailure{ClientError::limit});
             auto checked=request(fields); if (!checked) return std::unexpected(checked.error());
             if (checked->length && (body.bytes.size()>*checked->length || (body.end_stream && body.bytes.size()!=*checked->length)))
                 return std::unexpected(ClientFailure{ClientError::headers});
-            auto selected=Capacity;
-            for (std::size_t index=0;index<Capacity;++index)
-                if (!state.streams[index] && state.generations[index]!=std::numeric_limits<std::uint32_t>::max()) { selected=index; break; }
-            if (selected==Capacity) return std::unexpected(ClientFailure{ClientError::limit});
             auto capacity=std::max(state.limits.stream_window,std::size_t{65535});
             if (capacity>core_.available() || body.bytes.size()>core_.available()-capacity) return std::unexpected(ClientFailure{ClientError::limit});
-            state.pending_charge=capacity+body.bytes.size();
-            try { state.streams[selected].emplace(capacity,body); }
-            catch (...) { state.pending_charge=0; return std::unexpected(ClientFailure{ClientError::allocation}); }
-            state.pending_charge=0;
-            auto& stream=*state.streams[selected]; stream.head=checked->head; stream.request_length=checked->length;
+            while (!state.free_slots.empty() && state.slots[state.free_slots.front()].generation==std::numeric_limits<std::uint32_t>::max())
+                state.free_slots.pop_front();
+            bool const reused=!state.free_slots.empty();
+            std::uint32_t selected=0;
+            try {
+                state.id_to_slot.prepare_insert();
+                if (reused) {
+                    selected=state.free_slots.front();
+                } else {
+                    if (state.slots.size()>=std::numeric_limits<std::uint32_t>::max() ||
+                        state.base_generation==std::numeric_limits<std::uint32_t>::max())
+                        return std::unexpected(ClientFailure{ClientError::limit});
+                    selected=static_cast<std::uint32_t>(state.slots.size());
+                    state.slots.emplace_back(Policy::Slot{.generation=state.base_generation});
+                }
+                state.pending_charge=capacity+body.bytes.size();
+                state.slots[selected].stream.emplace(capacity,body);
+                state.pending_charge=0;
+            } catch (...) {
+                state.pending_charge=0;
+                if (!reused && selected<state.slots.size()) state.slots.pop_back();
+                return std::unexpected(ClientFailure{ClientError::allocation});
+            }
+            auto& stream=*state.slots[selected].stream; stream.head=checked->head; stream.request_length=checked->length;
             std::array<nghttp2::nghttp2_nv,100> headers{};
             std::ranges::transform(fields,headers.begin(),[](auto field) { return Core::nv(field.name,field.value); });
             auto provider=core_.provider(&stream);
             auto id=nghttp2::nghttp2_submit_request2(core_.native(),nullptr,headers.data(),fields.size(),body.bytes.empty() && body.end_stream ? nullptr : &provider,&stream);
             if (id<0) {
-                state.streams[selected].reset();
+                state.slots[selected].stream.reset();
+                if (!reused) state.slots.pop_back();
                 if (nghttp2::nghttp2_is_fatal(id)) {state.core_fail(detail::CoreError::http2,id);stop_native(*core_.failure());}
                 return std::unexpected(ClientFailure{ClientError::http2,id});
             }
-            if (!(id&1) || id<=state.last_id) { state.core_fail(detail::CoreError::state);stop_native(*core_.failure());return std::unexpected(*failure()); }
-            stream.id=id; state.last_id=id; ++state.active_streams; ++state.generations[selected];
-            return StreamTicket{static_cast<std::uint32_t>(selected),state.generations[selected],id};
+            if (!(id&1) || id<=state.last_id) {
+                state.slots[selected].stream.reset();
+                if (!reused) state.slots.pop_back();
+                state.core_fail(detail::CoreError::state);stop_native(*core_.failure());return std::unexpected(*failure());
+            }
+            if (reused) state.free_slots.pop_front();
+            stream.id=id; state.last_id=id; state.id_to_slot.emplace(id,selected);
+            ++state.active_streams; ++state.live_slots; ++state.slots[selected].generation;
+            return StreamTicket{selected,state.slots[selected].generation,id};
         }
         auto provide(StreamTicket ticket,BodyView body) noexcept -> std::expected<bool,ClientFailure> {
             if (!core_.usable() || failure()) return std::unexpected(failure_or_state());
@@ -212,14 +252,14 @@ export namespace http2 {
                 auto rejected=reset(ticket); if (!rejected) return std::unexpected(rejected.error()); return false;
             }
             if (!core_.failure() && !state.discard_input(core_,*stream)) return std::unexpected(*failure());
-            state.streams[ticket.slot].reset(); return true;
+            state.free_slot(ticket.slot); return true;
         }
         auto finish_input() noexcept -> std::expected<void,ClientFailure> {
             if (!core_.usable()) return std::unexpected(failure_or_state());
             auto& state=core_.policy(); state.local_draining=true;
             bool truncated=false;
-            for (auto& stream:state.streams) if (stream && !stream->closed) {
-                truncated=true; stream->failure=ClientFailure{ClientError::truncated,0,stream->id};
+            for (auto& slot:state.slots) if (slot.stream && !slot.stream->closed) {
+                truncated=true; slot.stream->failure=ClientFailure{ClientError::truncated,0,slot.stream->id};
             }
             if (truncated) {stop_native({ClientError::truncated});return std::unexpected(*failure());}
             return {};

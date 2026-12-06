@@ -15,8 +15,6 @@ export namespace naive {
     using Clock = std::chrono::steady_clock;
     using Deadline = std::optional<Clock::time_point>;
 
-    inline constexpr std::size_t kH2StreamCapacity = 32;
-
     inline auto make_h2_limits() noexcept -> http2::ClientLimits {
         http2::ClientLimits limits;
         limits.stream_window = 65535;
@@ -30,7 +28,7 @@ export namespace naive {
     template<class Lower>
     class H2ClientStream {
     public:
-        using Channel = http2::ClientChannel<Lower, kH2StreamCapacity>;
+        using Channel = http2::ClientChannel<Lower>;
         using RetireCallback = void (*)(void*, http2::StreamTicket) noexcept;
 
     private:
@@ -188,21 +186,21 @@ export namespace naive {
     class OwnedH2Connection {
     public:
         using Stream = tls::detail::ByteStream<typename Connector::Socket>;
-        using Client = http2::Client<kH2StreamCapacity>;
-        using Channel = http2::ClientChannel<Stream, kH2StreamCapacity>;
+        using Client = http2::Client;
+        using Channel = http2::ClientChannel<Stream>;
 
     private:
         std::unique_ptr<Connector> connector_;
         std::optional<Stream> stream_;
         std::optional<Channel> channel_;
-        std::array<std::optional<http2::StreamTicket>, kH2StreamCapacity> retired_{};
+        std::vector<http2::StreamTicket> retired_{};
         bool starting_ = false, running_ = false, stopped_ = false, canceled_ = false;
-        std::uint16_t leased_ = 0;
+        std::size_t leased_ = 0;
         unsigned active_calls_ = 0;
 
         auto clear() noexcept -> void {
             if (active_calls_ > 1 || starting_ || running_ || leased_ || !canceled_) return;
-            for (auto& ticket : retired_) ticket.reset();
+            retired_.clear();
             channel_.reset();
             stream_.reset();
             connector_.reset();
@@ -229,21 +227,20 @@ export namespace naive {
         }
 
         auto retire_ticket(http2::StreamTicket t) noexcept -> void {
-            if (t.slot < retired_.size()) retired_[t.slot] = t;
+            try { retired_.push_back(t); } catch (...) {}
         }
         static auto on_stream_retire(void* ctx, http2::StreamTicket t) noexcept -> void {
             static_cast<OwnedH2Connection*>(ctx)->retire_ticket(t);
         }
 
         auto reap() noexcept -> void {
-            if (!channel_) return;
-            for (auto& ticket : retired_) {
-                if (!ticket) continue;
-                auto state = channel_->response(*ticket);
-                if (state && !state->closed && !channel_->failure()) continue;
-                auto res = channel_->release(*ticket);
-                if (!res || *res) ticket.reset();
-            }
+            if (!channel_ || retired_.empty()) return;
+            std::erase_if(retired_, [this](http2::StreamTicket const& ticket) noexcept {
+                auto state = channel_->response(ticket);
+                if (state && !state->closed && !channel_->failure()) return false;
+                auto res = channel_->release(ticket);
+                return !res || *res;
+            });
         }
 
     public:
@@ -269,8 +266,8 @@ export namespace naive {
         auto usable() const noexcept -> bool {
             return !canceled_ && !stopped_ && channel_ && !channel_->failure() && !channel_->goaway();
         }
-        auto leased_count() const noexcept -> std::uint16_t { return leased_; }
-        auto available() const noexcept -> bool { return usable() && leased_ < kH2StreamCapacity; }
+        auto leased_count() const noexcept -> std::size_t { return leased_; }
+        auto available() const noexcept -> bool { return usable() && channel_->available(); }
         auto drained() const noexcept -> bool { return !starting_ && !running_ && !leased_ && !active_calls_; }
         auto connector() noexcept -> Connector* { return connector_.get(); }
 

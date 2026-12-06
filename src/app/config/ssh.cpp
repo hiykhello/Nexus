@@ -115,7 +115,7 @@ namespace config {
                 ka = true;
             } else if (child.name == "max-sessions") {
                 auto v = integer(child);
-                if (maxs || !v || *v < 1 || *v > 256) return error("SSH max-sessions must be 1..256");
+                if (maxs || !v) return error("invalid SSH max-sessions");
                 cfg.max_sessions = static_cast<std::size_t>(*v);
                 maxs = true;
             } else if (child.name == "tcp-fast-open") {

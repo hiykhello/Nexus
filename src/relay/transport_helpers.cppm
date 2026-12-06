@@ -5,6 +5,7 @@ import httpupgrade;
 import httpupgrade.stream;
 import grpc.headers;
 import grpc.session;
+import grpc.multiplex;
 import platform.ip_address;
 import tls.byte_stream;
 import capy;
@@ -35,8 +36,6 @@ namespace relay::transport_detail {
 
     inline auto compile_grpc(GrpcTransport const& cfg, bool client, std::string_view fallback_host)
         -> std::expected<GrpcSettings, std::string> {
-        if (client && (!cfg.max_sessions || cfg.max_sessions > 256))
-            return std::unexpected("invalid gRPC max-sessions");
         if (!client && (cfg.response_policy != GrpcTransport::ResponsePolicy::standard || cfg.authority.empty()))
             return std::unexpected("invalid gRPC inbound policy/authority");
         std::string authority = cfg.authority;
@@ -50,8 +49,9 @@ namespace relay::transport_detail {
             ? grpc::ResponsePolicy::standard : grpc::ResponsePolicy::sing_box_lite;
         grpc::Limits lim{cfg.input_window, cfg.message_bytes, cfg.hunk_bytes,
                          cfg.output_bytes, cfg.output_messages, cfg.library_bytes,
-                         cfg.idle_timeout_ms, cfg.ping_timeout_ms, cfg.permit_without_stream};
-        if (!req || !grpc::Session::create(client ? grpc::Role::client : grpc::Role::server, *req, resp, lim))
+                         cfg.idle_timeout_ms, cfg.ping_timeout_ms, cfg.permit_without_stream,
+                         cfg.effective_max_concurrent_streams(client)};
+        if (!req || !grpc::MultiplexSession::create(client ? grpc::Role::client : grpc::Role::server, *req, resp, lim))
             return std::unexpected("invalid gRPC request/limits");
         return GrpcSettings{std::move(*req), resp, lim, cfg.max_sessions, cfg.tcp_fast_open};
     }

@@ -6,10 +6,10 @@ export namespace anytls {
     enum class StreamError { closed,full,exhausted,invalid,duplicate,backpressure };
     enum class PushResult { queued,discarded,backpressure };
     struct StreamLimits {
-        std::size_t max_streams=64,per_stream_bytes=524288,total_bytes=4*1024*1024;
+        std::size_t max_streams=0,per_stream_bytes=524288,total_bytes=4*1024*1024;
         std::size_t per_stream_frames=64,total_frames=512;
         auto valid() const noexcept -> bool {
-            return max_streams && max_streams<=64 && per_stream_bytes && per_stream_bytes<=1024*1024 &&
+            return per_stream_bytes && per_stream_bytes<=1024*1024 &&
                 total_bytes>=per_stream_bytes && total_bytes<=16*1024*1024 &&
                 per_stream_frames && per_stream_frames<=256 && total_frames>=per_stream_frames && total_frames<=4096;
         }
@@ -24,7 +24,7 @@ export namespace anytls {
             std::size_t buffered=0,offset=0;
             bool ended=false,acknowledged=false,rejected=false;
         };
-        std::array<Stream,64> streams_;
+        std::unordered_map<std::uint32_t,Stream> streams_;
         StreamLimits limits_;
         std::size_t count_=0,rx_open_=0,buffered_=0,queued_=0;
         std::uint64_t next_=1;
@@ -32,13 +32,13 @@ export namespace anytls {
         bool closed_=false;
         auto find(std::uint32_t id) noexcept -> Stream* {
             if (!id) return nullptr;
-            for (auto& stream:streams_) if (stream.id==id) return &stream;
-            return nullptr;
+            auto it=streams_.find(id);
+            return it==streams_.end() ? nullptr : &it->second;
         }
         auto find(std::uint32_t id) const noexcept -> Stream const* {
             if (!id) return nullptr;
-            for (auto const& stream:streams_) if (stream.id==id) return &stream;
-            return nullptr;
+            auto it=streams_.find(id);
+            return it==streams_.end() ? nullptr : &it->second;
         }
     public:
         explicit StreamTable(StreamLimits limits={}) : limits_(limits) {
@@ -58,12 +58,15 @@ export namespace anytls {
             if (closed_) return std::unexpected(StreamError::closed);
             if (!id) return std::unexpected(StreamError::invalid);
             if (id<=highest_) return std::unexpected(StreamError::duplicate);
-            if (count_>=limits_.max_streams) return std::unexpected(StreamError::full);
-            for (auto& stream:streams_) if (!stream.id) {
-                stream.id=id; highest_=id; ++count_; ++rx_open_;
-                next_=std::max(next_,std::uint64_t(id)+1); return {};
+            if (limits_.max_streams>0 && count_>=limits_.max_streams) return std::unexpected(StreamError::full);
+            try {
+                streams_.try_emplace(id,Stream{.id=id});
+            } catch (...) {
+                return std::unexpected(StreamError::full);
             }
-            return std::unexpected(StreamError::full);
+            highest_=id; ++count_; ++rx_open_;
+            next_=std::max(next_,std::uint64_t(id)+1);
+            return {};
         }
         auto push(std::uint32_t id,std::span<std::uint8_t const> payload) -> PushResult {
             auto* stream=find(id);
@@ -112,17 +115,17 @@ export namespace anytls {
         auto rejected(std::uint32_t id) const noexcept -> bool { auto* stream=find(id); return stream && stream->rejected; }
         auto writable(std::uint32_t id) const noexcept -> bool { auto* stream=find(id); return !closed_ && stream && !stream->ended && !stream->rejected; }
         auto release(std::uint32_t id) noexcept -> bool {
-            auto* stream=find(id);
-            if (!stream) return false;
-            if (!stream->ended && rx_open_) --rx_open_;
-            buffered_-=stream->buffered; queued_-=stream->pending.size();
-            std::deque<std::vector<std::uint8_t>>{}.swap(stream->pending);
-            stream->id=0; stream->buffered=stream->offset=0; stream->ended=stream->acknowledged=stream->rejected=false;
+            auto it=streams_.find(id);
+            if (it==streams_.end()) return false;
+            auto& stream=it->second;
+            if (!stream.ended && rx_open_) --rx_open_;
+            buffered_-=stream.buffered; queued_-=stream.pending.size();
+            streams_.erase(it);
             --count_; return true;
         }
         auto close() noexcept -> void {
             closed_=true;
-            for (auto& stream:streams_) { std::deque<std::vector<std::uint8_t>>{}.swap(stream.pending); stream.buffered=stream.offset=0; stream.ended=true; }
+            for (auto& [_,stream]:streams_) { std::deque<std::vector<std::uint8_t>>{}.swap(stream.pending); stream.buffered=stream.offset=0; stream.ended=true; }
             rx_open_=buffered_=queued_=0;
         }
         auto size() const noexcept -> std::size_t { return count_; }

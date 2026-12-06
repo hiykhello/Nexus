@@ -19,7 +19,7 @@ import :xhttp_inbound_types;
 
 namespace relay::vless_xhttp {
     using H2Ticket = http2::StreamTicket;
-    using H2Session = http2::ServerStreams<16>;
+    using H2Session = http2::ServerStreams;
     struct H2Policy {
         using Failure = http2::ClientFailure;
         static auto canceled_failure() noexcept -> Failure { return {http2::ClientError::canceled}; }
@@ -292,18 +292,10 @@ namespace relay::vless_xhttp {
             co_await serve_stream_payload(session, context, policy, profile, request, down, split->sides.deadline, slots);
     }
 
-    inline auto h2_worker(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
-        InboundProfile& profile, H2Driver& driver, RelaySlots& slots) -> capy::task<capy::results<>> {
-        while (!session.closed) {
-            auto accepted = driver.protocol().accept();
-            if (!accepted) {
-                if (!co_await driver.wait_change()) break;
-                continue;
-            }
-            H2Request request(driver, session, *accepted);
-            try { co_await handle_request(session, context, policy, profile, request, slots); }
-            catch (...) { request.cancel(); }
-        }
-        co_return capy::results<>{};
+    inline auto run_h2_request(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
+        InboundProfile& profile, H2Driver& driver, RelaySlots& slots, H2Ticket ticket) -> capy::task<> {
+        H2Request request(driver, session, ticket);
+        try { co_await handle_request(session, context, policy, profile, request, slots); }
+        catch (...) { request.cancel(); }
     }
 }

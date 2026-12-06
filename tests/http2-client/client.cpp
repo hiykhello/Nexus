@@ -10,14 +10,15 @@ struct Peer {
     std::map<std::int32_t,std::vector<std::uint8_t>> request;
     struct PendingBody { std::vector<std::uint8_t> data; std::size_t offset = 0; };
     std::map<std::int32_t,PendingBody> pending_bodies;
-    std::unique_ptr<h::ServerStreams<8>> server;
-    Peer() {
+    std::unique_ptr<h::ServerStreams> server;
+    Peer(std::optional<std::uint32_t> max_streams = {}) {
         h::ClientLimits limits;
         limits.stream_window = 65535;
-        limits.shared_bytes = 8 * 1024 * 1024;
-        limits.library_bytes = 4 * 1024 * 1024;
+        limits.shared_bytes = 32 * 1024 * 1024;
+        limits.library_bytes = 8 * 1024 * 1024;
         limits.max_body_chunk = 16384;
-        auto result = h::ServerStreams<8>::create(limits);
+        limits.max_concurrent_streams = max_streams;
+        auto result = h::ServerStreams::create(limits);
         if (!result) std::abort();
         server = std::move(*result);
     }
@@ -110,7 +111,7 @@ template<class Client> auto take(Client& client,h::StreamTicket ticket,std::uint
 }
 auto concurrent() -> void {
     h::ClientLimits limits; limits.stream_window=4096;
-    auto made=h::Client<4>::create(limits); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
+    auto made=h::Client::create(limits); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
     std::array<std::uint8_t,3> json{'{','}','\n'};
     auto map=client.submit(fields("/machine/map"),{json,true});
     auto registration=client.submit(fields(),{json,true});
@@ -145,7 +146,7 @@ auto concurrent() -> void {
 }
 auto cancel_and_credit() -> void {
     h::ClientLimits limits; limits.stream_window=4096;
-    auto made=h::Client<2>::create(limits); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
+    auto made=h::Client::create(limits); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
     auto canceled=client.submit(fields(),{{},false}); require(canceled.has_value(),__LINE__);
     require(client.release(*canceled)==std::expected<bool,h::ClientFailure>{false},__LINE__);
     require(client.tx_consumed(*canceled)==std::expected<bool,h::ClientFailure>{true},__LINE__);
@@ -168,7 +169,7 @@ auto cancel_and_credit() -> void {
     std::println("HTTP2 client pending-request cancellation and RST unread DATA credit preserve sibling progress");
 }
 auto shutdown() -> void {
-    auto made=h::Client<2>::create(); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
+    auto made=h::Client::create(); require(made.has_value(),__LINE__); auto& client=**made; Peer peer;
     auto first=client.submit(fields()),second=client.submit(fields()); require(first && second,__LINE__);
     pump(client,peer); require(peer.server->start_shutdown().has_value(),__LINE__); pump(client,peer);
     require(client.goaway() && !client.submit(fields()),__LINE__);
@@ -178,4 +179,38 @@ auto shutdown() -> void {
     require(client.response(*first)->closed && client.response(*second)->closed && client.goaway()->last_id==second->id,__LINE__);
     std::println("HTTP2 client GOAWAY rejects new streams while accepted streams drain");
 }
-auto main() -> int { concurrent(); cancel_and_credit(); shutdown(); }
+auto high_concurrency_burst() -> void {
+    h::ClientLimits limits;
+    limits.stream_window = 65535;
+    limits.shared_bytes = 32 * 1024 * 1024;
+    limits.library_bytes = 8 * 1024 * 1024;
+    auto made = h::Client::create(limits);
+    require(made.has_value(), __LINE__);
+    auto& client = **made;
+    Peer peer(std::nullopt); // default 250 concurrent streams on server
+    pump(client, peer);
+    constexpr std::size_t kBurst = 128;
+    std::vector<h::StreamTicket> tickets;
+    tickets.reserve(kBurst);
+    for (std::size_t i = 0; i < kBurst; ++i) {
+        auto t = client.submit(fields("/burst"));
+        require(t.has_value(), __LINE__);
+        tickets.push_back(*t);
+    }
+    pump(client, peer);
+    require(peer.opened.size() == kBurst, __LINE__);
+    for (auto t : tickets) require(peer.respond_empty(t.id, 200), __LINE__);
+    pump(client, peer);
+    for (auto t : tickets) {
+        require(client.response(t) && client.response(t)->closed, __LINE__);
+        require(client.release(t) == std::expected<bool, h::ClientFailure>{true}, __LINE__);
+    }
+    auto after = client.submit(fields("/after-shrink"));
+    require(after && after->slot == 0 && after->generation > 1, __LINE__);
+    pump(client, peer);
+    require(peer.respond_empty(after->id, 200), __LINE__);
+    pump(client, peer);
+    require(client.release(*after) == std::expected<bool, h::ClientFailure>{true}, __LINE__);
+    std::println("HTTP2 dynamic 128-stream concurrent burst + shrink-after-burst passed");
+}
+auto main() -> int { concurrent(); cancel_and_credit(); shutdown(); high_concurrency_burst(); }

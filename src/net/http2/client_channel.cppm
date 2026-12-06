@@ -8,7 +8,6 @@ import capy;
 export namespace http2 {
     using ChannelDeadline=std::optional<std::chrono::steady_clock::time_point>;
     namespace detail {
-        template<std::size_t Capacity>
         struct ClientDriverPolicy {
             using Failure=ClientFailure;
             static auto canceled_failure() noexcept -> Failure{return {ClientError::canceled};}
@@ -21,25 +20,25 @@ export namespace http2 {
                 if constexpr(requires{error==std::errc::operation_canceled;})if(error==std::errc::operation_canceled)return canceled_failure();
                 return {ClientError::transport};
             }
-            static auto input_complete(Client<Capacity> const& client) noexcept -> bool{return client.draining()&&client.all_closed()&&!client.failure();}
-            static auto finish_after_drain(Client<Capacity> const& client) noexcept -> bool{return input_complete(client);}
-            static auto output_failure(Client<Capacity> const& client) noexcept -> std::optional<Failure>{return client.failure();}
-            static auto on_stop(Client<Capacity>& client,Failure reason) noexcept -> void{client.cancel(reason);}
+            static auto input_complete(Client const& client) noexcept -> bool{return client.draining()&&client.all_closed()&&!client.failure();}
+            static auto finish_after_drain(Client const& client) noexcept -> bool{return input_complete(client);}
+            static auto output_failure(Client const& client) noexcept -> std::optional<Failure>{return client.failure();}
+            static auto on_stop(Client& client,Failure reason) noexcept -> void{client.cancel(reason);}
             template<class Driver>static auto after_receive(Driver&) noexcept -> void{}
         };
     }
     // run() owns the only lower reader/writer. Application tasks use synchronous
     // ticket operations between awaits, then await a shared change notification.
-    template<class Lower,std::size_t Capacity=16>
+    template<class Lower>
     class ClientChannel {
-        using Driver=detail::Driver<Lower,Client<Capacity>,detail::ClientDriverPolicy<Capacity>>;
+        using Driver=detail::Driver<Lower,Client,detail::ClientDriverPolicy>;
         Driver driver_;
         template<class Result>auto changed(Result result){driver_.wake();return result;}
     public:
         // The caller reserves these lower plaintext buffers in its shared
         // transport budget, alongside this object and coroutine overhead.
         static constexpr std::size_t transport_buffer_bytes=Driver::input_bytes+Driver::output_bytes;
-        ClientChannel(Lower& lower,std::unique_ptr<Client<Capacity>> client,ChannelDeadline deadline={})
+        ClientChannel(Lower& lower,std::unique_ptr<Client> client,ChannelDeadline deadline={})
             :driver_(lower,std::move(client),deadline){}
         ClientChannel(ClientChannel const&)=delete;
         auto operator=(ClientChannel const&) -> ClientChannel& = delete;
@@ -49,6 +48,7 @@ export namespace http2 {
         auto cancel() noexcept -> void{driver_.cancel();}
         auto finished() const noexcept -> bool{return driver_.finished();}
         auto drained() const noexcept -> bool{return driver_.drained();}
+        [[nodiscard]] auto available() const noexcept -> bool{return driver_.protocol().available();}
         auto failure() const noexcept -> std::optional<ClientFailure>{return driver_.failure();}
         auto goaway() const noexcept -> std::optional<Goaway>{return driver_.protocol().goaway();}
         auto submit(std::span<FieldView const> fields,BodyView body={}) {

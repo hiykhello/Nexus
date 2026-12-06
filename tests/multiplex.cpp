@@ -21,7 +21,7 @@ template<class A,class B>static auto pump(A& a,B& b,std::size_t fragment)->void 
     for(unsigned i=0;i<1000000;++i){auto up=move(a,b,fragment);auto down=move(b,a,fragment);if(!up&&!down)return;}
     throw std::runtime_error("pump stuck");
 }
-static auto limits()->Limits {Limits value;value.hunk_bytes=4096;value.message_bytes=4160;value.input_window=8192;value.output_bytes=32768;return value;}
+static auto limits(std::uint32_t max_streams=4)->Limits {Limits value;value.hunk_bytes=4096;value.message_bytes=4160;value.input_window=8192;value.output_bytes=32768;value.max_concurrent_streams=max_streams;return value;}
 template<class P>static auto bytes(P& peer,RpcTicket ticket,std::span<std::uint8_t const> expected,bool allow_eof=false)->void {
     std::vector<std::uint8_t> received;std::array<std::uint8_t,711> buffer{};
     for(unsigned i=0;i<100;++i){auto pulled=take(peer.pull(ticket,buffer),"pull");if(pulled.size)received.insert(received.end(),buffer.begin(),buffer.begin()+pulled.size);else{require(!pulled.eof||allow_eof,"not early EOF");break;}}
@@ -29,9 +29,9 @@ template<class P>static auto bytes(P& peer,RpcTicket ticket,std::span<std::uint8
 }
 static auto run(std::size_t fragment)->void {
     auto profile=take(RequestProfile::create("test","localhost",false).transform_error([](auto){return Failure{Error::headers};}),"profile");
-    using Peer=MultiplexSession<4>;
-    auto client=take(Peer::create(Role::client,profile,ResponsePolicy::standard,limits()),"client");
-    auto server=take(Peer::create(Role::server,profile,ResponsePolicy::standard,limits()),"server");
+    using Peer=MultiplexSession;
+    auto client=take(Peer::create(Role::client,profile,ResponsePolicy::standard,limits(4)),"client");
+    auto server=take(Peer::create(Role::server,profile,ResponsePolicy::standard,limits(4)),"server");
     pump(*client,*server,fragment);
     std::array<RpcTicket,4> c{},s{};
     for(auto& ticket:c)ticket=take(client->open(),"open");
@@ -75,8 +75,8 @@ static auto run(std::size_t fragment)->void {
 }
 static auto pressure(std::size_t fragment)->void {
     auto profile=*RequestProfile::create("test","localhost",false);
-    auto client=take(MultiplexSession<4>::create(Role::client,profile,ResponsePolicy::standard,limits()),"pressure client");
-    auto server=take(MultiplexSession<2>::create(Role::server,profile,ResponsePolicy::standard,limits()),"pressure server");
+    auto client=take(MultiplexSession::create(Role::client,profile,ResponsePolicy::standard,limits(4)),"pressure client");
+    auto server=take(MultiplexSession::create(Role::server,profile,ResponsePolicy::standard,limits(2)),"pressure server");
     pump(*client,*server,fragment);auto c0=take(client->open(),"pressure open0"),c1=take(client->open(),"pressure open1");
     auto extra=client->open();require(!extra&&extra.error().error==Error::limit,"peer concurrency honored before submit");
     pump(*client,*server,fragment);auto s0=*server->accept(),s1=*server->accept();
@@ -103,8 +103,8 @@ static auto pressure(std::size_t fragment)->void {
 }
 static auto refused(std::size_t fragment)->void{
     auto profile=*RequestProfile::create("test","localhost",false),bad=*RequestProfile::create("other","localhost",false);
-    auto client=take(MultiplexSession<4>::create(Role::client,profile,ResponsePolicy::standard,limits()),"reject client");
-    auto server=take(MultiplexSession<2>::create(Role::server,profile,ResponsePolicy::standard,limits()),"reject server");
+    auto client=take(MultiplexSession::create(Role::client,profile,ResponsePolicy::standard,limits(4)),"reject client");
+    auto server=take(MultiplexSession::create(Role::server,profile,ResponsePolicy::standard,limits(2)),"reject server");
     pump(*client,*server,fragment);auto good=take(client->open(),"good call");pump(*client,*server,fragment);auto accepted=server->accept();require(accepted.has_value(),"good accepted");
     std::array<std::uint8_t,3> data{1,2,3};
     for(unsigned turn=0;turn<12;++turn){
@@ -118,8 +118,8 @@ static auto refused(std::size_t fragment)->void{
 }
 static auto goaway_unprocessed(std::size_t fragment)->void{
     auto profile=*RequestProfile::create("test","localhost",false);
-    auto client=take(MultiplexSession<4>::create(Role::client,profile,ResponsePolicy::standard,limits()),"goaway client");
-    auto server=take(MultiplexSession<4>::create(Role::server,profile,ResponsePolicy::standard,limits()),"goaway server");
+    auto client=take(MultiplexSession::create(Role::client,profile,ResponsePolicy::standard,limits(4)),"goaway client");
+    auto server=take(MultiplexSession::create(Role::server,profile,ResponsePolicy::standard,limits(4)),"goaway server");
     pump(*client,*server,fragment);auto ticket=take(client->open(),"not yet sent request");require(bool(server->shutdown()),"server rejects future work");
     while(move(*server,*client,fragment)){}
     pump(*client,*server,fragment);auto failure=client->rpc_failure(ticket);require(failure.has_value(),"unprocessed call fails");
@@ -129,8 +129,8 @@ static auto goaway_unprocessed(std::size_t fragment)->void{
 }
 static auto write_completion(std::size_t fragment)->void{
     auto profile=*RequestProfile::create("test","localhost",false);
-    auto client=take(MultiplexSession<4>::create(Role::client,profile,ResponsePolicy::standard,limits()),"write client");
-    auto server=take(MultiplexSession<4>::create(Role::server,profile,ResponsePolicy::standard,limits()),"write server");
+    auto client=take(MultiplexSession::create(Role::client,profile,ResponsePolicy::standard,limits(4)),"write client");
+    auto server=take(MultiplexSession::create(Role::server,profile,ResponsePolicy::standard,limits(4)),"write server");
     pump(*client,*server,fragment);auto a=take(client->open(),"write open0"),b=take(client->open(),"write open1");pump(*client,*server,fragment);
     require(server->accept().has_value()&&server->accept().has_value(),"write accept2");
     std::array<std::uint8_t,1024> payload{};require(take(client->queue(a,payload),"write queue0")&&take(client->queue(b,payload),"write queue1"),"write queue admitted");
@@ -153,4 +153,43 @@ static auto write_completion(std::size_t fragment)->void{
     }
     throw std::runtime_error("write fence did not complete");
 }
-int main(){try{for(auto n:{1u,7u,4096u,16384u}){run(n);pressure(n);refused(n);goaway_unprocessed(n);write_completion(n);}return 0;}catch(std::exception const& error){std::println("{}",error.what());return 1;}}
+static auto unbounded_burst(std::size_t fragment)->void{
+    auto profile=*RequestProfile::create("test","localhost",false);
+    auto lim=limits(0);
+    auto client=take(MultiplexSession::create(Role::client,profile,ResponsePolicy::standard,lim),"unbounded client");
+    auto server=take(MultiplexSession::create(Role::server,profile,ResponsePolicy::standard,lim),"unbounded server");
+    pump(*client,*server,fragment);
+    constexpr unsigned N=128;
+    std::vector<RpcTicket> c(N),s(N);
+    for(unsigned i=0;i<N;++i)c[i]=take(client->open(),"unbounded open");
+    require(client->live_streams()==N&&client->available(),"128 simultaneous streams open and still available");
+    pump(*client,*server,fragment);
+    for(unsigned i=0;i<N;++i){auto accepted=server->accept();require(accepted.has_value(),"unbounded accept");s[i]=*accepted;}
+    require(!server->accept(),"all 128 accepted once");
+    for(unsigned i=0;i<N;++i){
+        std::array<std::uint8_t,8> msg{std::uint8_t(i),std::uint8_t(i^0x5a),1,2,3,4,5,6};
+        require(take(client->queue(c[i],msg),"unbounded queue"),"unbounded admitted");
+        require(bool(client->close_output(c[i])),"unbounded client FIN");
+    }
+    pump(*client,*server,fragment);
+    for(unsigned i=0;i<N;++i){
+        std::array<std::uint8_t,8> expected{std::uint8_t(i),std::uint8_t(i^0x5a),1,2,3,4,5,6};
+        bytes(*server,s[i],expected,true);
+        require(take(server->queue(s[i],expected),"unbounded echo"),"unbounded echo admitted");
+        require(bool(server->close_output(s[i])),"unbounded server FIN");
+    }
+    pump(*client,*server,fragment);
+    for(unsigned i=0;i<N;++i){
+        std::array<std::uint8_t,8> expected{std::uint8_t(i),std::uint8_t(i^0x5a),1,2,3,4,5,6};
+        bytes(*client,c[i],expected,true);
+        require(take(client->release(c[i]),"unbounded client release"),"unbounded client released");
+        require(take(server->release(s[i]),"unbounded server release"),"unbounded server released");
+    }
+    require(client->live_streams()==0&&client->slot_capacity()==0,"client shrinks after burst");
+    require(server->live_streams()==0&&server->slot_capacity()==0,"server shrinks after burst");
+    auto next=take(client->open(),"post-shrink open");
+    require(next.slot==0&&next.generation>c[0].generation,"post-shrink generation advances");
+    require(!client->queue(c[0],std::array<std::uint8_t,1>{1}),"pre-shrink ticket rejected");
+    std::println("unbounded burst fragment {} passed N={} shrink+generation",fragment,N);
+}
+int main(){try{for(auto n:{1u,7u,4096u,16384u}){run(n);pressure(n);refused(n);goaway_unprocessed(n);write_completion(n);}unbounded_burst(4096u);return 0;}catch(std::exception const& error){std::println("{}",error.what());return 1;}}

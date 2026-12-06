@@ -72,7 +72,7 @@ namespace config {
                 else return error("HTTP proxy http-version must be h1, auto, h2 or h3");
             } else if (child.name=="max-sessions" && protocol==TcpProxyProtocol::http_connect) {
                 auto v=integer(child);
-                if (std::exchange(max_seen,true) || !v || *v<1 || *v>64) return error("HTTP proxy max-sessions must be 1..64");
+                if (std::exchange(max_seen,true) || !v) return error("invalid HTTP proxy max-sessions");
                 result.max_sessions=static_cast<std::size_t>(*v);
             } else if (child.name=="handshake-timeout-ms" && protocol==TcpProxyProtocol::http_connect) {
                 auto v=integer(child);

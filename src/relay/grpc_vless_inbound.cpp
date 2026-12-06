@@ -25,13 +25,14 @@ import relay.vless_mux;
 import xudp.server_io;
 import capy;
 import corosio;
+import :grpc_pool;
 
 namespace relay {
     namespace grpc_vless_inbound {
         namespace g=grpc;
         using Lower=tls::detail::ByteStream<corosio::tcp_socket>;
         using ReadPolicy=g::detail::ByteStreamReadPolicy;
-        using Channel=g::MultiplexChannel<Lower,16,ReadPolicy>;
+        using Channel=g::MultiplexChannel<Lower,ReadPolicy>;
         struct RpcTransport {
             Channel::Stream rpc;Session& parent;
             RpcTransport(Channel& channel,Session& owner,g::RpcTicket ticket) :rpc(channel,ticket),parent(owner){}
@@ -188,19 +189,6 @@ namespace relay {
                 transport.rpc.cancel({g::Error::canceled});
             }
         }
-        auto worker(Session& parent,corosio::io_context& context,rules::RouteProgram const& policy,
-            Profile const& profile,Channel& channel,Slots& slots) -> capy::task<capy::results<>> {
-            while(!parent.closed){
-                if(auto accepted=channel.accept()){co_await serve_rpc(parent,context,policy,profile,channel,*accepted,slots);continue;}
-                if(!co_await channel.wait_change())break;
-            }
-            co_return capy::results<>{};
-        }
-        auto run_protocol(Session& parent,Channel& channel) -> capy::task<capy::results<>> {
-            struct Close {Session& parent;bool normal=false;~Close(){if(!normal)parent.close();}} close{parent};
-            auto result=co_await channel.run();close.normal=channel.finished()&&!channel.failure();
-            co_return result;
-        }
         auto serve(Session& session,corosio::io_context& context,rules::RouteProgram const& policy,Profile const& profile) -> capy::task<> {
             struct Close {Session& session;~Close() {session.close();session.done=true;}} close{session};
             auto limit=session.started+std::chrono::seconds(10);
@@ -211,14 +199,12 @@ namespace relay {
             auto established=co_await tls::detail::server_handshake(session.client,*handshake,budget);if (!established || session.closed) co_return;
             tls::detail::ApplicationConnection connection(session.client,std::move(established->records),std::move(established->unread));
             if (!established->release_unread_reservation()) co_return;
-            Lower lower(connection);auto protocol=g::MultiplexSession<16>::create(g::Role::server,profile.grpc,g::ResponsePolicy::standard,profile.limits);if (!protocol) co_return;
+            Lower lower(connection);auto protocol=g::MultiplexSession::create(g::Role::server,profile.grpc,g::ResponsePolicy::standard,profile.limits);if (!protocol) co_return;
             Channel channel(lower,std::move(*protocol));
             Slots slots;session.relaying=true;session.touched=Clock::now();
-            try {
-                std::vector<capy::task<capy::results<>>> tasks;tasks.reserve(17);tasks.push_back(run_protocol(session,channel));
-                for(unsigned i=0;i<16;++i)tasks.push_back(worker(session,context,policy,profile,channel,slots));
-                (void)co_await capy::when_all(std::move(tasks));
-            } catch (...) {channel.cancel();session.close();}
+            co_await grpc_pool::drive_server_channel(session,context,channel,[&](g::RpcTicket ticket) {
+                return serve_rpc(session,context,policy,profile,channel,ticket,slots);
+            });
         }
     }
     auto make_vless_grpc_inbound_factory(std::string_view certificate,std::string_view key,std::span<std::string const> users,
@@ -234,8 +220,8 @@ namespace relay {
             ? vless::ServerProfile::load_dynamic(std::static_pointer_cast<tls::AtomicServerCredential>(tls_rt.atomic_credential),users)
             : vless::ServerProfile::load(certificate,key,users);
         auto request=grpc::RequestProfile::create(transport.service_name,transport.authority,true);
-        grpc::Limits limits{transport.input_window,transport.message_bytes,transport.hunk_bytes,transport.output_bytes,transport.output_messages,transport.library_bytes,transport.idle_timeout_ms,transport.ping_timeout_ms,transport.permit_without_stream};
-        if (!profile || !request || !grpc::Session::create(grpc::Role::server,*request,grpc::ResponsePolicy::standard,limits)) return std::unexpected("invalid gRPC VLESS inbound profile");
+        grpc::Limits limits{transport.input_window,transport.message_bytes,transport.hunk_bytes,transport.output_bytes,transport.output_messages,transport.library_bytes,transport.idle_timeout_ms,transport.ping_timeout_ms,transport.permit_without_stream,transport.effective_max_concurrent_streams(false)};
+        if (!profile || !request || !grpc::MultiplexSession::create(grpc::Role::server,*request,grpc::ResponsePolicy::standard,limits)) return std::unexpected("invalid gRPC VLESS inbound profile");
         if (!tls_rt.alpn.empty()) profile->set_alpn(tls_rt.alpn);
         if (!tls_rt.ech_key_file.empty()) {
             auto ech=tls::load_ech_server_keys_file(tls_rt.ech_key_file);

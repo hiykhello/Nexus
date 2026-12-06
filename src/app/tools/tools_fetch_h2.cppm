@@ -15,7 +15,7 @@ export namespace cli::fetch {
         std::chrono::steady_clock::time_point started, std::chrono::steady_clock::time_point deadline,
         std::size_t preview_limit, FetchResult& out) -> capy::task<std::expected<void, std::string>> {
         using Clock = std::chrono::steady_clock;
-        auto client = http2::Client<4>::create();
+        auto client = http2::Client::create();
         if (!client) co_return std::unexpected("cannot initialize HTTP/2 client");
 
         std::vector<std::pair<std::string, std::string>> owned_headers;
@@ -39,7 +39,7 @@ export namespace cli::fetch {
         fields.reserve(fields.size() + owned_headers.size());
         for (auto const& [k, v] : owned_headers) fields.push_back({k, v});
 
-        http2::ClientChannel<Lower, 4> channel(lower, std::move(*client), deadline);
+        http2::ClientChannel<Lower> channel(lower, std::move(*client), deadline);
         http2::BodyView body_view{
             {reinterpret_cast<std::uint8_t const*>(req_body.data()), req_body.size()},
             true
@@ -51,7 +51,7 @@ export namespace cli::fetch {
         auto drive = [&]() -> capy::task<capy::results<>> { co_return co_await channel.run(); };
         auto reader = [&]() -> capy::task<capy::results<>> {
             struct CancelGuard {
-                http2::ClientChannel<Lower, 4>& ch;
+                http2::ClientChannel<Lower>& ch;
                 ~CancelGuard() { ch.cancel(); }
             } guard{channel};
 

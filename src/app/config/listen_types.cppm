@@ -22,33 +22,8 @@ export namespace config {
         std::optional<bool> udp_fragment;
         std::optional<std::uint32_t> udp_timeout_ms;
         std::optional<std::string> detour;
-        [[nodiscard]] auto configured() const noexcept -> bool {
-            return !bind_interface.empty() || routing_mark.has_value() || !netns.empty() ||
-                tcp_fast_open.has_value() || multipath_tcp.has_value() || tcp_keepalive.has_value() ||
-                tcp_keepalive_idle_s.has_value() || tcp_keepalive_interval_s.has_value() ||
-                tcp_keepalive_count.has_value() || reuse_addr.has_value() || udp_fragment.has_value() ||
-                udp_timeout_ms.has_value() || detour.has_value();
-        }
-        [[nodiscard]] auto valid() const noexcept -> bool {
-            if (!bind_interface.empty()) {
-                if (bind_interface.size() >= 16 || bind_interface == "." || bind_interface == ".." ||
-                    std::ranges::any_of(bind_interface, [](unsigned char c) {
-                        return c == '/' || c == ':' || c <= 32 || c == 127;
-                    }))
-                    return false;
-            }
-            if (!netns.empty() && (netns.front() != '/' || netns.size() >= 4096 || netns.contains('\0')))
-                return false;
-            auto secs = [](auto v) { return !v || (*v >= 1 && *v <= 32767); };
-            if (!secs(tcp_keepalive_idle_s) || !secs(tcp_keepalive_interval_s) ||
-                (tcp_keepalive_count && (*tcp_keepalive_count < 1 || *tcp_keepalive_count > 127)))
-                return false;
-            if (tcp_keepalive == false && (tcp_keepalive_idle_s || tcp_keepalive_interval_s || tcp_keepalive_count))
-                return false;
-            if (udp_timeout_ms && (*udp_timeout_ms < 1000 || *udp_timeout_ms > 3600000))
-                return false;
-            return true;
-        }
+        [[nodiscard]] auto configured() const noexcept -> bool;
+        [[nodiscard]] auto valid() const noexcept -> bool;
         auto operator==(ListenOptions const&) const -> bool = default;
     };
 
@@ -86,9 +61,11 @@ export namespace config {
         ResponsePolicy response_policy = ResponsePolicy::standard;
         std::size_t input_window = 2 * 1024 * 1024, message_bytes = 1024 * 1024 + 64, hunk_bytes = 1024 * 1024;
         std::size_t output_bytes = 2 * 1024 * 1024, output_messages = 64, library_bytes = 4 * 1024 * 1024, max_sessions = 64;
+        std::optional<std::uint32_t> max_concurrent_streams{}; // unset => client: 0 (unbounded), server: 250; explicit 0 = unbounded
         bool tcp_fast_open = false;
         std::uint32_t idle_timeout_ms = 0, ping_timeout_ms = 0;
         bool permit_without_stream = false;
+        [[nodiscard]] auto effective_max_concurrent_streams(bool client) const noexcept -> std::uint32_t;
     };
     struct VlessInbound {
         struct Reality {
@@ -291,4 +268,41 @@ export namespace config {
         ListenOptions listen{};
         std::optional<std::size_t> detour_index;
     };
+}
+
+module :private;
+
+namespace config {
+    auto ListenOptions::configured() const noexcept -> bool {
+        return !bind_interface.empty() || routing_mark.has_value() || !netns.empty() ||
+            tcp_fast_open.has_value() || multipath_tcp.has_value() || tcp_keepalive.has_value() ||
+            tcp_keepalive_idle_s.has_value() || tcp_keepalive_interval_s.has_value() ||
+            tcp_keepalive_count.has_value() || reuse_addr.has_value() || udp_fragment.has_value() ||
+            udp_timeout_ms.has_value() || detour.has_value();
+    }
+
+    auto ListenOptions::valid() const noexcept -> bool {
+        if (!bind_interface.empty()) {
+            if (bind_interface.size() >= 16 || bind_interface == "." || bind_interface == ".." ||
+                std::ranges::any_of(bind_interface, [](unsigned char c) {
+                    return c == '/' || c == ':' || c <= 32 || c == 127;
+                }))
+                return false;
+        }
+        if (!netns.empty() && (netns.front() != '/' || netns.size() >= 4096 || netns.contains('\0')))
+            return false;
+        auto secs = [](auto v) { return !v || (*v >= 1 && *v <= 32767); };
+        if (!secs(tcp_keepalive_idle_s) || !secs(tcp_keepalive_interval_s) ||
+            (tcp_keepalive_count && (*tcp_keepalive_count < 1 || *tcp_keepalive_count > 127)))
+            return false;
+        if (tcp_keepalive == false && (tcp_keepalive_idle_s || tcp_keepalive_interval_s || tcp_keepalive_count))
+            return false;
+        if (udp_timeout_ms && (*udp_timeout_ms < 1000 || *udp_timeout_ms > 3600000))
+            return false;
+        return true;
+    }
+
+    auto GrpcTransport::effective_max_concurrent_streams(bool client) const noexcept -> std::uint32_t {
+        return max_concurrent_streams.value_or(client ? 0u : 250u);
+    }
 }

@@ -142,7 +142,7 @@ namespace relay::naive_out_detail {
             : environment(env), host(std::move(h)), port(p), bootstrap(bs),
               client_profile(mp), ech(e), options(std::move(opts)), detour(lower), enable_datagrams(dgram),
               pool(net::PoolOptions{.max_sessions = max_sessions, .min_idle = 0,
-                                    .idle_timeout = std::chrono::seconds(120)}) {}
+                                    .idle_timeout = std::chrono::seconds(120), .max_leases = std::size_t{0}}) {}
 
         auto reap_loop() -> capy::task<> {
             struct Done { bool& flag; ~Done() { flag = false; } } done{reaper_active_};

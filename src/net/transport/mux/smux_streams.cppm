@@ -1,4 +1,4 @@
-// Bounded smux v2 stream table and sliding-window flow-control accounting.
+// Dynamic O(1) smux v2 stream table and sliding-window flow-control accounting.
 export module mux.smux_streams;
 import std;
 import mux.smux_wire;
@@ -8,7 +8,7 @@ export namespace mux::smux {
     enum class PushResult { queued, discarded, backpressure };
 
     struct Limits {
-        std::size_t max_streams = 64;
+        std::size_t max_streams = 0; // 0 = unbounded (aligned with sing-box)
         std::size_t max_frame_size = default_max_frame_size;
         std::size_t per_stream_rx_bytes = initial_peer_window;
         std::size_t total_rx_bytes = 4 * 1024 * 1024;
@@ -16,7 +16,7 @@ export namespace mux::smux {
         std::size_t total_frames = 2048;
 
         [[nodiscard]] auto valid() const noexcept -> bool {
-            return max_streams > 0 && max_streams <= 1024 && max_frame_size > 0 && max_frame_size <= 65535 &&
+            return max_frame_size > 0 && max_frame_size <= 65535 &&
                    per_stream_rx_bytes > 0 && total_rx_bytes >= per_stream_rx_bytes &&
                    per_stream_frames > 0 && total_frames >= per_stream_frames;
         }
@@ -38,7 +38,7 @@ export namespace mux::smux {
             std::uint32_t tx_sent = 0, tx_peer_consumed = 0, tx_peer_window = initial_peer_window;
         };
 
-        std::vector<Stream> streams_;
+        std::unordered_map<std::uint32_t, Stream> streams_;
         Limits limits_;
         bool client_;
         std::uint8_t version_;
@@ -48,20 +48,20 @@ export namespace mux::smux {
 
         auto find(std::uint32_t id) noexcept -> Stream* {
             if (!id) return nullptr;
-            for (auto& s : streams_) if (s.id == id) return &s;
-            return nullptr;
+            auto it = streams_.find(id);
+            return it == streams_.end() ? nullptr : &it->second;
         }
         auto find(std::uint32_t id) const noexcept -> Stream const* {
             if (!id) return nullptr;
-            for (auto const& s : streams_) if (s.id == id) return &s;
-            return nullptr;
+            auto it = streams_.find(id);
+            return it == streams_.end() ? nullptr : &it->second;
         }
     public:
         StreamTable(bool client, std::uint8_t version = version_2, Limits limits = {})
             : limits_(limits), client_(client), version_(version), next_id_(client ? 1u : 2u) {
             if (!limits.valid() || version != version_2)
                 throw std::invalid_argument("invalid smux stream limits");
-            streams_.reserve(std::min<std::size_t>(limits_.max_streams, 64));
+            streams_.reserve(limits_.max_streams > 0 ? std::min<std::size_t>(limits_.max_streams, 64) : 16);
         }
 
         StreamTable(StreamTable const&) = delete;
@@ -72,14 +72,14 @@ export namespace mux::smux {
         [[nodiscard]] auto open() -> std::expected<std::uint32_t, StreamError> {
             if (closed_) return std::unexpected(StreamError::closed);
             if (next_id_ > std::numeric_limits<std::uint32_t>::max()) return std::unexpected(StreamError::exhausted);
-            if (streams_.size() >= limits_.max_streams) return std::unexpected(StreamError::full);
+            if (limits_.max_streams > 0 && streams_.size() >= limits_.max_streams) return std::unexpected(StreamError::full);
             auto id = static_cast<std::uint32_t>(next_id_);
-            if (find(id)) return std::unexpected(StreamError::duplicate);
-            streams_.push_back(Stream{
+            auto [it, inserted] = streams_.try_emplace(id, Stream{
                 .id = id,
                 .rx_window = static_cast<std::uint32_t>(limits_.per_stream_rx_bytes),
                 .tx_peer_window = initial_peer_window,
             });
+            if (!inserted) return std::unexpected(StreamError::duplicate);
             next_id_ += 2;
             return id;
         }
@@ -88,9 +88,9 @@ export namespace mux::smux {
             if (closed_) return std::unexpected(StreamError::closed);
             bool const peer_parity_ok = client_ ? ((id & 1u) == 0u) : ((id & 1u) == 1u);
             if (!id || !peer_parity_ok) return std::unexpected(StreamError::invalid);
-            if (find(id)) return std::unexpected(StreamError::duplicate);
-            if (streams_.size() >= limits_.max_streams) return std::unexpected(StreamError::full);
-            streams_.push_back(Stream{
+            if (streams_.contains(id)) return std::unexpected(StreamError::duplicate);
+            if (limits_.max_streams > 0 && streams_.size() >= limits_.max_streams) return std::unexpected(StreamError::full);
+            streams_.try_emplace(id, Stream{
                 .id = id,
                 .rx_window = static_cast<std::uint32_t>(limits_.per_stream_rx_bytes),
                 .tx_peer_window = initial_peer_window,
@@ -199,19 +199,16 @@ export namespace mux::smux {
         [[nodiscard]] auto exists(std::uint32_t id) const noexcept -> bool { return find(id) != nullptr; }
 
         auto release(std::uint32_t id) noexcept -> bool {
-            for (auto it = streams_.begin(); it != streams_.end(); ++it) {
-                if (it->id == id) {
-                    buffered_ -= it->rx_buffered;
-                    streams_.erase(it);
-                    return true;
-                }
-            }
-            return false;
+            auto it = streams_.find(id);
+            if (it == streams_.end()) return false;
+            buffered_ -= it->second.rx_buffered;
+            streams_.erase(it);
+            return true;
         }
 
         auto close() noexcept -> void {
             closed_ = true;
-            for (auto& s : streams_) {
+            for (auto& [_, s] : streams_) {
                 s.local_fin = true;
                 if (!s.remote_fin) {
                     buffered_ -= s.rx_buffered;

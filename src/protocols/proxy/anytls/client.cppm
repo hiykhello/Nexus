@@ -29,7 +29,7 @@ export namespace anytls {
         PaddingScheme padding_;
         capy::async_event changed_;
         Pool pool_;
-        std::array<Connection*,256> starting_{};
+        std::vector<Connection*> starting_{};
         std::chrono::milliseconds timeout_;
         std::stop_source stop_;
         bool stopped_=false,monitor_running_=false,failed_=false;
@@ -53,6 +53,14 @@ export namespace anytls {
             explicit Registration(Connection*& value,Connection* connection) noexcept : slot(value) { slot=connection; }
             ~Registration() { slot=nullptr; }
         };
+        struct StartingGuard {
+            std::vector<Connection*>& list;
+            Connection* conn;
+            StartingGuard(std::vector<Connection*>& v,Connection* c) : list(v),conn(c) { list.push_back(conn); }
+            ~StartingGuard() {
+                if (auto it=std::ranges::find(list,conn); it!=list.end()) { *it=list.back(); list.pop_back(); }
+            }
+        };
         struct Monitor {
             Client* owner;
             explicit Monitor(Client& value) noexcept : owner(&value) {}
@@ -68,10 +76,6 @@ export namespace anytls {
             Warm(Warm&& other) noexcept : owner(std::exchange(other.owner,nullptr)),ticket(std::move(other.ticket)) {}
             ~Warm() { ticket.reset(); if (owner) owner->changed_.set(); }
         };
-        auto vacant() noexcept -> Connection** {
-            auto slot=std::ranges::find(starting_,nullptr);
-            return slot==starting_.end() ? nullptr : &*slot;
-        }
         auto prewarm_allowed() const noexcept -> bool {
             if constexpr (requires { { factory_.prewarm_allowed() } noexcept -> std::same_as<bool>; })
                 return factory_.prewarm_allowed();
@@ -81,9 +85,8 @@ export namespace anytls {
             auto& owner=*job.owner;
             if (owner.stopped_ || !owner.prewarm_allowed()) co_return;
             auto connection=owner.factory_(owner.padding_,&owner.changed_);
-            auto* slot=owner.vacant();
-            if (!connection || !slot) co_return;
-            Registration registration(*slot,connection.get());
+            if (!connection) co_return;
+            StartingGuard registration(owner.starting_,connection.get());
             auto result=co_await connection->start(owner.key_,IoClock::now()+owner.timeout_,owner.metadata_);
             if (result!=tls::detail::ConnectResult::connected || owner.stopped_ || !owner.prewarm_allowed()) co_return;
             auto lease=job.ticket->commit(std::move(connection));
@@ -153,9 +156,8 @@ export namespace anytls {
                 auto creation=pool_.reserve();
                 if (creation) {
                     auto connection=factory_(padding_,&changed_);
-                    auto* slot=vacant();
-                    if (!connection || !slot) co_return std::unexpected(ClientError::unavailable);
-                    Registration registration(*slot,connection.get());
+                    if (!connection) co_return std::unexpected(ClientError::unavailable);
+                    StartingGuard registration(starting_,connection.get());
                     Registration active(request.active,connection.get());
                     auto result=co_await connection->start(key_,deadline,metadata_);
                     if (stopped_ || request.canceled) co_return std::unexpected(ClientError::closed);

@@ -29,7 +29,7 @@ export namespace tailscale::control_connection {
         using TlsStream=tls::detail::ByteStream<typename Connector::Socket>;
         using NoiseStream=control_stream::Stream<TlsStream>;
         using Frame=typename NoiseStream::Frame;
-        using Channel=http2::ClientChannel<Frame,Capacity>;
+        using Channel=http2::ClientChannel<Frame>;
     private:
         std::shared_ptr<memory::Budget> budget_;
         std::optional<memory::Budget::Reservation> transport_charge_;
@@ -106,7 +106,7 @@ export namespace tailscale::control_connection {
                 if (!decoded) {Failure error{Error::early};error.early=decoded.error();co_return fail(error);}
                 early_=*decoded;
             }
-            auto client=http2::Client<Capacity>::create(limits,budget_);
+            auto client=http2::Client::create(limits,budget_);
             if (!client) {Failure error{Error::http2};error.http2=client.error();co_return fail(error);}
             auto prefix=ready->http2_prefix();
             if (!prefix.empty()) {

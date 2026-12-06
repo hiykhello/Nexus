@@ -5,6 +5,7 @@ import config;
 import tls.fingerprint;
 import grpc.headers;
 import grpc.session;
+import grpc.multiplex;
 import grpc.connection;
 import net.connection_pool;
 import net.operation_token;
@@ -147,7 +148,7 @@ namespace relay {
         -> std::expected<TunnelFactory, std::string> {
         namespace v = grpc_vless;
         if (host.empty() || host.size() > 253 || !port || std::ranges::any_of(host, [](unsigned char c) { return c < 33 || c > 126; }) ||
-            !timeout || timeout > 3600000 || !options.valid() || !transport.max_sessions || transport.max_sessions > 256)
+            !timeout || timeout > 3600000 || !options.valid())
             return std::unexpected("invalid gRPC VLESS options");
         if ((ech.dns || !ech.config_file.empty()) && fingerprint == TlsFingerprint::tls12)
             return std::unexpected("VLESS ECH requires TLS 1.3");
@@ -170,8 +171,8 @@ namespace relay {
             default_authority = "[" + default_authority + "]";
         auto request = grpc::RequestProfile::create(transport.service_name, transport.authority.empty() ? default_authority : transport.authority, true);
         auto response = transport.response_policy == GrpcTransport::ResponsePolicy::standard ? grpc::ResponsePolicy::standard : grpc::ResponsePolicy::sing_box_lite;
-        grpc::Limits limits{transport.input_window, transport.message_bytes, transport.hunk_bytes, transport.output_bytes, transport.output_messages, transport.library_bytes, transport.idle_timeout_ms, transport.ping_timeout_ms, transport.permit_without_stream};
-        if (!request || !grpc::Session::create(grpc::Role::client, *request, response, limits))
+        grpc::Limits limits{transport.input_window, transport.message_bytes, transport.hunk_bytes, transport.output_bytes, transport.output_messages, transport.library_bytes, transport.idle_timeout_ms, transport.ping_timeout_ms, transport.permit_without_stream, transport.effective_max_concurrent_streams(true)};
+        if (!request || !grpc::MultiplexSession::create(grpc::Role::client, *request, response, limits))
             return std::unexpected("invalid gRPC TLS/request/limits");
         auto profile = std::make_unique<v::Profile>(std::string(host), port, *user, std::move(*shaped), std::move(*request), response, limits, transport.max_sessions, bootstrap, timeout, options, transport.tcp_fast_open, std::move(*ech_profile));
         auto* borrowed = profile.get();

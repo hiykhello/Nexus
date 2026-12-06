@@ -7,13 +7,13 @@ namespace g=grpc;
 namespace h=http2;
 struct Test {
     std::unique_ptr<g::Session> server;
-    std::unique_ptr<h::Client<2>> client;
+    std::unique_ptr<h::Client> client;
     std::optional<h::StreamTicket> first,second;
     std::vector<std::uint8_t> received,wire;
     bool failed=false;
     Test() {
         auto profile=g::RequestProfile::create("nexus.Service","host",false);if (!profile) {failed=true;return;}
-        auto s=g::Session::create(g::Role::server,*profile);auto c=h::Client<2>::create();if (!s || !c) {failed=true;return;}
+        auto s=g::Session::create(g::Role::server,*profile);auto c=h::Client::create();if (!s || !c) {failed=true;return;}
         server=std::move(*s);client=std::move(*c);
     }
     auto fields() const -> std::array<h::FieldView,7> {

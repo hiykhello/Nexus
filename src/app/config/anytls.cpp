@@ -32,7 +32,7 @@ namespace config {
                 else if (field.name=="idle-timeout-ms") index=2;
                 else if (field.name=="check-interval-ms") index=3;
                 else return std::unexpected("unsupported AnyTLS pool field: "+field.name);
-                if (!value || fields[index] || (index<2 ? *value>256 || (index==0 && !*value) : !*value || *value>86400000))
+                if (!value || fields[index] || (index>=2 && (!*value || *value>86400000)))
                     return std::unexpected("invalid or duplicate AnyTLS pool field");
                 fields[index]=true;
                 if (index==0) result.pool.max_sessions=static_cast<std::size_t>(*value);
@@ -41,7 +41,7 @@ namespace config {
                 else result.pool.check_interval_ms=static_cast<std::uint32_t>(*value);
             }
         }
-        if (result.pool.min_idle>result.pool.max_sessions) return std::unexpected("AnyTLS min-idle exceeds max-sessions");
+        if (result.pool.max_sessions>0 && result.pool.min_idle>result.pool.max_sessions) return std::unexpected("AnyTLS min-idle exceeds max-sessions");
         return result;
     }
     auto validate_anytls(Config& result,std::string_view direct,std::optional<std::string> const& block) -> std::expected<void,std::string> {

@@ -1,21 +1,29 @@
 export module http2.client_state;
 import std;
+import containers.flat_id_map;
 import http2.client_types;
 import http2.headers;
 import http2.session_core;
 import nghttp2;
 
 export namespace http2::detail {
-    template<std::size_t Capacity>
     struct ClientPolicy {
         using Failure=ClientFailure;
-        std::array<std::optional<ClientStream>,Capacity> streams;
-        std::array<std::uint32_t,Capacity> generations{};
+        struct Slot {
+            std::optional<ClientStream> stream;
+            std::uint32_t generation=0;
+            bool accepted=false,responded=false,released=false;
+        };
+        static constexpr std::size_t kShrinkThreshold=64;
+        std::deque<Slot> slots;
+        std::deque<std::uint32_t> free_slots;
+        containers::FlatIdMap<std::int32_t,std::uint32_t> id_to_slot;
         ClientLimits limits;
         std::optional<ClientFailure> connection_failure;
         std::optional<Goaway> goaway;
         std::optional<Goaway> local_goaway;
-        std::size_t pending_charge=0,active_streams=0,credited_connection=0,credited_stream=0;
+        std::size_t pending_charge=0,active_streams=0,live_slots=0,credited_connection=0,credited_stream=0;
+        std::uint32_t base_generation=0;
         std::int32_t last_id=0;
         bool local_draining=false;
         explicit ClientPolicy(ClientLimits value) : limits(value) {}
@@ -37,15 +45,45 @@ export namespace http2::detail {
         }
         auto memory_charge() const noexcept -> std::size_t {
             std::size_t result=pending_charge;
-            for (auto const& stream:streams) if (stream) result+=stream->charge(); return result;
+            for (auto const& slot:slots) if (slot.stream) result+=slot.stream->charge(); return result;
         }
-        auto cleanup() noexcept -> void { for (auto& stream:streams) stream.reset(); }
+        auto cleanup() noexcept -> void {
+            slots.clear(); free_slots.clear(); id_to_slot.clear(); live_slots=0;
+        }
+        auto find_slot(std::int32_t id) const noexcept -> std::optional<std::uint32_t> {
+            auto it=id_to_slot.find(id);
+            if (it==id_to_slot.end() || it->second>=slots.size() || !slots[it->second].stream) return std::nullopt;
+            return it->second;
+        }
         auto find(std::int32_t id) noexcept -> ClientStream* {
-            for (auto& stream:streams) if (stream && stream->id==id) return &*stream; return nullptr;
+            auto idx=find_slot(id);
+            return idx ? &*slots[*idx].stream : nullptr;
+        }
+        auto free_slot(std::uint32_t idx) noexcept -> void {
+            if (idx>=slots.size() || !slots[idx].stream) return;
+            auto id=slots[idx].stream->id;
+            if (id) id_to_slot.erase(id);
+            slots[idx].stream.reset();
+            slots[idx].accepted=slots[idx].responded=slots[idx].released=false;
+            if (live_slots>0) --live_slots;
+            if (live_slots==0 && slots.size()>kShrinkThreshold) {
+                std::uint32_t max_gen=base_generation;
+                for (auto const& slot:slots) max_gen=std::max(max_gen,slot.generation);
+                base_generation=max_gen;
+                std::deque<Slot>{}.swap(slots);
+                std::deque<std::uint32_t>{}.swap(free_slots);
+                id_to_slot={};
+                return;
+            }
+            if (slots[idx].generation!=std::numeric_limits<std::uint32_t>::max()) {
+                try { free_slots.push_back(idx); } catch (...) {}
+            }
         }
         auto ticket(StreamTicket value) noexcept -> ClientStream* {
-            if (!value.id || value.slot>=Capacity || generations[value.slot]!=value.generation || !streams[value.slot] || streams[value.slot]->id!=value.id) return nullptr;
-            return &*streams[value.slot];
+            if (!value.id || value.slot>=slots.size()) return nullptr;
+            auto& slot=slots[value.slot];
+            if (slot.generation!=value.generation || !slot.stream || slot.stream->id!=value.id) return nullptr;
+            return &*slot.stream;
         }
         auto accepts_header(std::int32_t id) noexcept -> bool { auto stream=find(id); return stream && !stream->closed && !stream->cancel_requested; }
         template<class Core>
@@ -142,9 +180,9 @@ export namespace http2::detail {
                 auto last=frame.goaway.last_stream_id;
                 if (goaway && last>goaway->last_id) return core_fail(CoreError::http2,h2::NGHTTP2_PROTOCOL_ERROR);
                 goaway=Goaway{last,frame.goaway.error_code};
-                for (auto& stream:streams) if (stream && stream->id>last) {
-                    stream->failure=Failure{ClientError::unprocessed,static_cast<int>(frame.goaway.error_code),stream->id};
-                    stream->cancel_requested=true;
+                for (auto& slot:slots) if (slot.stream && slot.stream->id>last) {
+                    slot.stream->failure=Failure{ClientError::unprocessed,static_cast<int>(frame.goaway.error_code),slot.stream->id};
+                    slot.stream->cancel_requested=true;
                 }
                 return 0;
             }

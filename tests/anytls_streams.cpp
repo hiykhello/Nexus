@@ -32,5 +32,13 @@ auto main() -> int {
         frames.push(*frame_id,std::span(data).first(1))!=PushResult::queued ||
         frames.push(*frame_id,std::span(data).first(1))!=PushResult::backpressure ||
         !frames.read(*frame_id,buffer) || frames.push(*frame_id,std::span(data).first(1))!=PushResult::queued) return 13;
+    StreamTable unbounded;
+    for (std::uint32_t i=1;i<=128;++i) {
+        auto opened=unbounded.open();
+        if (!opened || *opened!=i) return 14;
+    }
+    if (unbounded.size()!=128) return 14;
+    for (std::uint32_t i=1;i<=128;++i) if (!unbounded.release(i)) return 14;
+    if (unbounded.size()!=0) return 14;
     std::println("AnyTLS stream IDs, independent byte budgets, retained backpressure, FIN/rejection and exhaustion passed");
 }

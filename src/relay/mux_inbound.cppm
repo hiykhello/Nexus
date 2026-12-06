@@ -281,12 +281,11 @@ namespace relay::mux_in {
     template<class Lower>
     auto run_mux_server(Session& parent, corosio::io_context& context, rules::RouteProgram const& policy,
         Lower& lower, std::uint8_t proto, std::uint32_t max_streams) -> capy::task<> {
-        auto const capped = std::clamp<std::size_t>(max_streams, 1, 1024);
         if (proto == mux::sing::proto_h2mux) {
-            mux::h2mux::Session<Lower> mux(lower, false, mux::h2mux::Limits{.max_streams = capped});
+            mux::h2mux::Session<Lower> mux(lower, false, mux::h2mux::Limits{.max_streams = max_streams});
             co_await drive_mux_server(parent, context, policy, mux);
         } else {
-            mux::smux::Session<Lower> mux(lower, false, mux::smux::version_2, mux::smux::Limits{.max_streams = capped});
+            mux::smux::Session<Lower> mux(lower, false, mux::smux::version_2, mux::smux::Limits{.max_streams = max_streams});
             co_await drive_mux_server(parent, context, policy, mux);
         }
     }

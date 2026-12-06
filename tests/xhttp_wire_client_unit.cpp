@@ -93,8 +93,8 @@ namespace {
     }
 
     auto h2_streaming() -> void {
-        auto client_result=http2::Client<2>::create();
-        auto server_result=http2::ServerStreams<2>::create();
+        auto client_result=http2::Client::create();
+        auto server_result=http2::ServerStreams::create();
         require(client_result.has_value() && server_result.has_value(),"initialize H2 client and server");
         auto& client=**client_result;
         auto& server=**server_result;

@@ -31,9 +31,8 @@ export namespace anytls {
             std::size_t filled = 0;
             bool waiting = false;
         };
-        std::array<DirectReader,64> readers_{};
-        std::array<std::uint32_t,64> finishes_{};
-        std::size_t finish_begin_=0,finish_count_=0;
+        std::unordered_map<std::uint32_t,DirectReader> readers_{};
+        std::deque<std::uint32_t> finishes_{};
         bool client_,started_=false,closed_=false,running_=false,settings_=false;
         std::uint32_t peer_version_=0;
         std::uint64_t received_frames_=0;
@@ -41,10 +40,10 @@ export namespace anytls {
         struct RunGuard { Session& owner; ~RunGuard() { owner.running_=false; owner.cancel(); } };
         struct PartGuard { Session& owner; ~PartGuard() { owner.cancel(); } };
         struct OpenGuard { Session& owner; std::uint32_t id; bool done=false; ~OpenGuard() { if (!done) { (void)owner.streams_.release(id); if (owner.writer_.failed()) owner.cancel(); } } };
-        struct ReaderGuard { DirectReader& slot; ~ReaderGuard() { slot = {}; } };
+        struct ReaderGuard { std::unordered_map<std::uint32_t,DirectReader>& map; std::uint32_t id; ~ReaderGuard() { map.erase(id); } };
         auto discard_reader(std::uint32_t id) noexcept -> void {
-            for (auto& r : readers_) {
-                if (r.id == id) { r.output = {}; r.filled = 0; r.waiting = false; break; }
+            if (auto it=readers_.find(id); it!=readers_.end()) {
+                it->second.output={}; it->second.filled=0; it->second.waiting=false;
             }
         }
         struct EraseInput { std::array<std::uint8_t,4096>& bytes; ~EraseInput() { crypto::cleanse(bytes); } };
@@ -91,13 +90,12 @@ export namespace anytls {
             if (header.command==Command::push) {
                 if (frame.payload.size()>streams_.max_frame_payload()) return false;
                 if (!frame.payload.empty() && streams_.writable(header.stream) && streams_.buffered(header.stream)==0) {
-                    for (auto& r : readers_) {
-                        if (r.id==header.stream && r.waiting && r.output.size()-r.filled>=frame.payload.size()) {
-                            std::memcpy(r.output.data()+r.filled,frame.payload.data(),frame.payload.size());
-                            r.filled+=frame.payload.size();
-                            changed_.set();
-                            return !closed_;
-                        }
+                    if (auto it=readers_.find(header.stream); it!=readers_.end() && it->second.waiting &&
+                        it->second.output.size()-it->second.filled>=frame.payload.size()) {
+                        std::memcpy(it->second.output.data()+it->second.filled,frame.payload.data(),frame.payload.size());
+                        it->second.filled+=frame.payload.size();
+                        changed_.set();
+                        return !closed_;
                     }
                 }
                 auto pushed=streams_.push(header.stream,frame.payload);
@@ -244,7 +242,7 @@ export namespace anytls {
             while (!closed_) {
                 if (open_deadline_ && IoClock::now()>=*open_deadline_)
                     co_return capy::results<>{std::make_error_code(std::errc::timed_out)};
-                if (!finish_count_) {
+                if (finishes_.empty()) {
                     controls_.clear();
                     auto limit=open_deadline_;
                     auto operation=controls_.wait();
@@ -255,8 +253,8 @@ export namespace anytls {
                     }
                     continue;
                 }
-                auto id=finishes_[finish_begin_];
-                finish_begin_=(finish_begin_+1)%finishes_.size(); --finish_count_;
+                auto id=finishes_.front();
+                finishes_.pop_front();
                 IoClock::duration lock_wait=std::chrono::seconds(30);
                 if (open_deadline_) {
                     auto now=IoClock::now();
@@ -337,14 +335,11 @@ export namespace anytls {
         }
         auto read(std::uint32_t id,std::span<std::uint8_t> output,Deadline deadline={})
             -> capy::task<std::expected<std::size_t,SessionError>> {
-            DirectReader* slot=nullptr;
-            for (auto& r : readers_) {
-                if (r.id==id) co_return std::unexpected(SessionError::state);
-                if (!slot && !r.id) slot=&r;
-            }
-            if (!id || !slot) co_return std::unexpected(SessionError::state);
-            slot->id=id; slot->output={}; slot->filled=0; slot->waiting=false;
-            ReaderGuard guard{*slot};
+            if (!id) co_return std::unexpected(SessionError::state);
+            auto [it,inserted]=readers_.try_emplace(id,DirectReader{.id=id});
+            if (!inserted) co_return std::unexpected(SessionError::state);
+            auto* slot=&it->second;
+            ReaderGuard guard{readers_,id};
             while (!closed_) {
                 if (slot->filled>0) {
                     auto const n=std::exchange(slot->filled,0);
@@ -374,8 +369,10 @@ export namespace anytls {
                                : co_await writer_.frame_timeout(Command::fin,id,{});
             if (!sent) {
                 if (writer_.failed()) cancel();
-                else if (finish_count_==finishes_.size()) cancel();
-                else { finishes_[(finish_begin_+finish_count_)%finishes_.size()]=id; ++finish_count_; controls_.set(); }
+                else {
+                    try { finishes_.push_back(id); controls_.set(); }
+                    catch (...) { cancel(); }
+                }
             }
             co_return sent;
         }
@@ -383,8 +380,8 @@ export namespace anytls {
             if (closed_ || !streams_.writable(id)) return;
             discard_reader(id);
             (void)streams_.acknowledge(id,false); changed_.set(); space_.set();
-            if (finish_count_==finishes_.size()) { cancel(); return; }
-            finishes_[(finish_begin_+finish_count_)%finishes_.size()]=id; ++finish_count_; controls_.set();
+            try { finishes_.push_back(id); controls_.set(); }
+            catch (...) { cancel(); }
         }
         auto release(std::uint32_t id) noexcept -> void { (void)streams_.release(id); space_.set(); changed_.set(); }
     };

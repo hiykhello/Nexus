@@ -13,7 +13,7 @@ export namespace mux::h2mux {
     enum class StreamError : std::uint8_t { closed, limit, protocol };
 
     struct Limits {
-        std::size_t max_streams = 256;
+        std::size_t max_streams = 0; // 0 = unbounded (aligned with sing-box)
         std::size_t stream_window = 256 * 1024;
         std::size_t max_tx_queue = 256 * 1024;
         std::size_t library_bytes = 8 * 1024 * 1024;
@@ -89,7 +89,8 @@ export namespace mux::h2mux {
             template<class Core>
             auto begin(Core& core, h2::nghttp2_frame const& frame) noexcept -> int {
                 if (!client && frame.headers.cat == h2::NGHTTP2_HCAT_REQUEST) {
-                    if (draining || open_count() >= limits.max_streams || streams.size() >= limits.max_streams * 2 + 16) {
+                    if (draining || (limits.max_streams > 0 &&
+                        (open_count() >= limits.max_streams || streams.size() >= limits.max_streams * 2 + 16))) {
                         auto rc = h2::nghttp2_submit_rst_stream(core.native(), 0, frame.hd.stream_id, h2::NGHTTP2_REFUSED_STREAM);
                         return rc ? core_fail(http2::detail::CoreError::http2, rc) : h2::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
                     }

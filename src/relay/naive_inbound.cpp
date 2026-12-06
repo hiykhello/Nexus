@@ -1,4 +1,5 @@
 module;
+#include <boost/capy/ex/run_async.hpp>
 #include <boost/corosio/socket_option.hpp>
 
 module relay;
@@ -159,6 +160,15 @@ namespace relay::naive_in_detail {
                 stream_relay::direction(child, stream_relay::download(child, stream)));
         }
 
+        auto run_naive_h2_stream(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
+                                 NaiveH2Profile const& profile,
+                                 naive::H2ServerDriver<tls::detail::ByteStream<corosio::tcp_socket>>& driver,
+                                 http2::StreamTicket ticket) -> capy::task<> {
+            naive::H2ServerStream<tls::detail::ByteStream<corosio::tcp_socket>> st(driver, ticket);
+            try { co_await handle_h2_stream(session, context, policy, profile, st); }
+            catch (...) { st.cancel(); }
+        }
+
         auto serve_naive_h2(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
                             NaiveH2Profile const& profile) -> capy::task<> {
             struct Done { Session& s; ~Done() { s.close(); s.done = true; } } done{session};
@@ -201,34 +211,52 @@ namespace relay::naive_in_detail {
             }
             auto limits = naive::make_h2_limits();
             limits.header_bytes = http::max_header_bytes;
-            auto srv = http2::ServerStreams<naive::kH2StreamCapacity>::create(limits);
+            auto srv = http2::ServerStreams::create(limits);
             if (!srv) co_return;
             naive::H2ServerDriver<tls::detail::ByteStream<corosio::tcp_socket>> driver(tls_stream, std::move(*srv));
             session.relaying = true;
+            std::size_t active_children = 0;
+            capy::async_event child_done;
+            auto on_child_done = [&]() noexcept {
+                if (active_children > 0) --active_children;
+                child_done.set();
+            };
             auto run_drv = [&]() -> capy::task<capy::results<>> {
                 auto r = co_await driver.run();
                 session.close();
                 co_return r;
             };
-            auto worker = [&]() -> capy::task<capy::results<>> {
+            auto accept_loop = [&]() -> capy::task<capy::results<>> {
                 while (!session.closed) {
                     auto ticket = driver.protocol().accept();
                     if (!ticket) {
                         if (!co_await driver.wait_change()) break;
                         continue;
                     }
-                    naive::H2ServerStream<tls::detail::ByteStream<corosio::tcp_socket>> st(driver, *ticket);
-                    try { co_await handle_h2_stream(session, context, policy, profile, st); }
-                    catch (...) { st.cancel(); }
+                    ++active_children;
+                    try {
+                        capy::run_async(context.get_executor(),
+                            [on_child_done]() noexcept { on_child_done(); },
+                            [on_child_done](std::exception_ptr) noexcept { on_child_done(); })(
+                            run_naive_h2_stream(session, context, policy, profile, driver, *ticket));
+                    } catch (...) {
+                        on_child_done();
+                        driver.protocol().release(*ticket, true);
+                        driver.wake();
+                    }
                 }
                 co_return capy::results<>{};
             };
-            std::vector<capy::task<capy::results<>>> tasks;
-            tasks.reserve(17);
-            tasks.push_back(run_drv());
-            for (unsigned i = 0; i < 16; ++i) tasks.push_back(worker());
-            try { (void)co_await capy::when_all(std::move(tasks)); }
+            try { (void)co_await capy::when_all(run_drv(), accept_loop()); }
             catch (...) { driver.cancel(); }
+            session.close();
+            driver.cancel();
+            while (active_children > 0) {
+                child_done.clear();
+                if (active_children == 0) break;
+                auto [ec] = co_await child_done.wait();
+                if (ec && active_children > 0) co_await capy::yield_to_executor();
+            }
         }
     }
 }

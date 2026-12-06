@@ -65,8 +65,7 @@ namespace relay {
             MuxCarrier(OutboundContext const& env, config::MultiplexConfig const& cfg, bool direct)
                 : state(env.context), lower(cfg.padding),
                   proto(lower, true, mux::smux::version_2,
-                        mux::smux::Limits{.max_streams = std::max<std::size_t>(
-                            {cfg.max_streams > 0 ? cfg.max_streams : 64u, cfg.min_streams, 64u})}) {
+                        mux::smux::Limits{.max_streams = cfg.max_streams}) {
                 state.dns = env.resolve_dns(); state.local_dns = env.resolve_local_dns();
                 state.route_snapshot = env.resolve_route_snapshot();
                 state.tunnel_factories = env.factories;
@@ -417,7 +416,7 @@ namespace relay {
     auto make_mux_factory(TunnelFactory inner, config::MultiplexConfig cfg)
         -> std::expected<TunnelFactory, std::string> {
         if (!cfg.enabled) return inner;
-        if (cfg.max_connections == 0 || cfg.max_connections > 4096 ||
+        if (cfg.max_connections == 0 ||
             (cfg.max_streams > 0 && cfg.min_streams > cfg.max_streams))
             return std::unexpected("invalid multiplex pool limits");
         if (cfg.protocol == config::MultiplexProtocol::h2mux) {

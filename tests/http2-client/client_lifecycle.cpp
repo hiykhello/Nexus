@@ -99,7 +99,7 @@ struct Lower {
         }
     }
 };
-using Channel=h::ClientChannel<Lower,4>;
+using Channel=h::ClientChannel<Lower>;
 auto fields() -> std::array<h::FieldView,4>{return {{{":method","POST"},{":scheme","https"},{":authority","control.example"},{":path","/map"}}};}
 auto application(State& state,Channel& channel) -> capy::task<capy::results<>> {
     auto first=channel.submit(fields(),{state.active?std::span<std::uint8_t const>(state.body):std::span<std::uint8_t const>{},true});
@@ -142,7 +142,7 @@ auto root(io::io_context& context,State& state,Channel& channel) -> capy::task<>
 auto exercise(bool uring,std::string_view mode) -> bool {
     State state{mode};state.active=mode.starts_with("active-");
     auto context=std::unique_ptr<io::io_context>(new io::io_context(io::make_io_context(uring)));
-    Lower lower(state);auto made=h::Client<4>::create();if(!made)return false;
+    Lower lower(state);auto made=h::Client::create();if(!made)return false;
     auto deadline=Clock::now()+(mode.ends_with("deadline")?70ms:1500ms);
     Channel channel(lower,std::move(*made),deadline);
     capy::run_async(context->get_executor(),state.stop.get_token(),[] {},[&](std::exception_ptr){state.valid=false;})(root(*context,state,channel));

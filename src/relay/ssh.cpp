@@ -129,7 +129,8 @@ namespace relay {
 
             SshWorker(OutboundContext const& env, SshProfile const& value, TunnelFactory const* lower, TcpSocketOptions opts)
                 : environment(env), profile(value), detour(lower), options(opts),
-                  pool(net::PoolOptions{.max_sessions = value.max_sessions, .min_idle = 0, .idle_timeout = std::chrono::seconds(120)}) {}
+                  pool(net::PoolOptions{.max_sessions = value.max_sessions, .min_idle = 0,
+                      .idle_timeout = std::chrono::seconds(120), .max_leases = std::size_t{0}}) {}
 
             auto reap_loop() -> capy::task<> {
                 struct Done { bool& flag; ~Done() { flag = false; } } done{reaper_active_};
@@ -368,7 +369,7 @@ namespace relay {
             return v.empty() || v.size() > max_len || std::ranges::any_of(v, [](unsigned char c) { return c < 33 || c > 126; });
         };
         if (bad_text(host, 253) || !port || bad_text(user, 128) || host_key_sha256.empty() ||
-            !timeout_ms || timeout_ms > 3600000 || !max_sessions || max_sessions > 256 || !options.valid())
+            !timeout_ms || timeout_ms > 3600000 || !options.valid())
             return std::unexpected("invalid SSH outbound options");
         if (!password_file && !private_key_file)
             return std::unexpected("SSH outbound requires password-file or private-key-file");

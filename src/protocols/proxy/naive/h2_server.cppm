@@ -20,13 +20,13 @@ export namespace naive {
         static auto read_failure(Error const&, bool timeout) noexcept -> Failure {
             return {timeout ? http2::ClientError::timeout : http2::ClientError::transport};
         }
-        static auto input_complete(http2::ServerStreams<kH2StreamCapacity> const& session) noexcept -> bool {
+        static auto input_complete(http2::ServerStreams const& session) noexcept -> bool {
             return session.draining() && session.all_closed();
         }
-        static auto finish_after_drain(http2::ServerStreams<kH2StreamCapacity> const& session) noexcept -> bool {
+        static auto finish_after_drain(http2::ServerStreams const& session) noexcept -> bool {
             return input_complete(session);
         }
-        static auto on_stop(http2::ServerStreams<kH2StreamCapacity>& session, Failure failure) noexcept -> void {
+        static auto on_stop(http2::ServerStreams& session, Failure failure) noexcept -> void {
             session.cancel(failure);
         }
         template<class Driver>
@@ -34,7 +34,7 @@ export namespace naive {
     };
 
     template<class Lower>
-    using H2ServerDriver = http2::detail::Driver<Lower, http2::ServerStreams<kH2StreamCapacity>, H2ServerDriverPolicy>;
+    using H2ServerDriver = http2::detail::Driver<Lower, http2::ServerStreams, H2ServerDriverPolicy>;
 
     template<class Lower>
     class H2ServerStream {

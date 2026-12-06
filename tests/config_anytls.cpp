@@ -54,7 +54,13 @@ tls { server-name "localhost"; ca-file "/tmp/ca"; verify #true; }
     auto const& value=configured->anytls_outbounds[0].config;
     if (value.connection.detour_index!=2 || value.connection.bootstrap_index!=0 || value.connection.connect_timeout_ms!=12000 ||
         value.pool.max_sessions!=8 || value.pool.min_idle!=2 || value.pool.idle_timeout_ms!=60000 || value.pool.check_interval_ms!=1000) return 4;
-    for (auto bad:{"pool { max-sessions 0; }","pool { max-sessions 257; }","pool { min-idle 65; }",
+    auto unbounded_pool=document("pool { max-sessions 0; min-idle 4; }");
+    if (!unbounded_pool || unbounded_pool->anytls_outbounds[0].config.pool.max_sessions!=0 ||
+        unbounded_pool->anytls_outbounds[0].config.pool.min_idle!=4) return 4;
+    auto large_pool=document("pool { max-sessions 512; min-idle 128; }");
+    if (!large_pool || large_pool->anytls_outbounds[0].config.pool.max_sessions!=512 ||
+        large_pool->anytls_outbounds[0].config.pool.min_idle!=128) return 4;
+    for (auto bad:{"pool { max-sessions -1; }","pool { min-idle 65; }",
         "pool { idle-timeout-ms 0; }","pool { idle-timeout-ms 86400001; }","pool { check-interval-ms -1; }",
         "pool { max-sessions 1; min-idle 2; }","pool { min-idle 0; min-idle 1; }","pool { unknown 1; }",
         "pool value=1","pool {}\npool {}","pool { max-sessions #true; }","pool { min-idle 1 { unexpected 0; } }",

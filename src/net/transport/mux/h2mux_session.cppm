@@ -26,10 +26,13 @@ export namespace mux::h2mux {
         bool closed_ = false, running_ = false;
 
         static auto make_core_limits(Limits lim) noexcept -> http2::detail::CoreLimits {
-            auto max_s = std::clamp<std::size_t>(lim.max_streams, 1, 1024);
+            auto advertised = lim.max_streams == 0
+                ? std::uint32_t{0x7fffffffu}
+                : static_cast<std::uint32_t>(std::min<std::size_t>(lim.max_streams, 0x7fffffffu));
+            auto win_mult = lim.max_streams == 0 ? std::size_t{32} : std::clamp<std::size_t>(lim.max_streams, 1, 32);
             auto swin = std::clamp<std::size_t>(lim.stream_window, 65535, 16 * 1024 * 1024);
-            auto cwin = std::min<std::size_t>(swin * std::min<std::size_t>(max_s, 32), 32 * 1024 * 1024);
-            return {cwin, swin, 32, 4096, static_cast<std::uint32_t>(max_s), 4096, 4096, 64, 5000, 16384};
+            auto cwin = std::min<std::size_t>(swin * win_mult, 32 * 1024 * 1024);
+            return {cwin, swin, 32, 4096, advertised, 4096, 4096, 64, 5000, 16384};
         }
 
         struct RunGuard {
@@ -149,6 +152,17 @@ export namespace mux::h2mux {
         }
         [[nodiscard]] auto drained() const noexcept -> bool { return !running_; }
         [[nodiscard]] auto active_streams() const noexcept -> std::size_t { return core_.policy().active_user_streams(); }
+        [[nodiscard]] auto has_stream_capacity() const noexcept -> bool {
+            if (!usable()) return false;
+            auto const& pol = core_.policy();
+            std::size_t cap = limits_.max_streams > 0 ? limits_.max_streams : std::numeric_limits<std::size_t>::max();
+            if (client_) {
+                auto remote_cap = static_cast<std::size_t>(
+                    h2::nghttp2_session_get_remote_settings(core_.native(), h2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS));
+                cap = std::min(cap, remote_cap);
+            }
+            return pol.streams.size() < cap || pol.open_count() < cap;
+        }
 
         auto run() -> capy::task<capy::results<>> {
             if (running_ || closed_)
@@ -163,9 +177,11 @@ export namespace mux::h2mux {
         auto open_stream() -> capy::task<std::expected<std::uint32_t, StreamError>> {
             if (!usable() || !client_) co_return std::unexpected(StreamError::closed);
             auto& pol = core_.policy();
-            auto open = pol.open_count();
-            auto remote_cap = h2::nghttp2_session_get_remote_settings(core_.native(), h2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS);
-            if (open >= limits_.max_streams || open >= remote_cap)
+            std::size_t cap = limits_.max_streams > 0 ? limits_.max_streams : std::numeric_limits<std::size_t>::max();
+            auto remote_cap = static_cast<std::size_t>(
+                h2::nghttp2_session_get_remote_settings(core_.native(), h2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS));
+            cap = std::min(cap, remote_cap);
+            if (pol.streams.size() >= cap && pol.open_count() >= cap)
                 co_return std::unexpected(StreamError::limit);
             auto st = std::make_unique<detail::StreamState>();
             auto* raw = st.get();

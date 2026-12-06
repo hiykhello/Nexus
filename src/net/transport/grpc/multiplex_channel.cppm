@@ -10,15 +10,15 @@ import capy;
 
 export namespace grpc {
     namespace detail {
-        template<std::size_t Capacity,class ReadPolicy>
+        template<class ReadPolicy>
         struct MultiplexDriverPolicy {
             using Failure=grpc::Failure;
             static constexpr bool host_cancels=true;
             static auto canceled_failure() noexcept -> Failure{return {Error::canceled};}
             static auto transport_failure(bool timeout) noexcept -> Failure{return {timeout?Error::timeout:Error::transport};}
             static auto protocol_failure() noexcept -> Failure{return {Error::http2};}
-            static auto input_complete(MultiplexSession<Capacity> const& session) noexcept -> bool{return session.transport_ended();}
-            static auto finish_after_drain(MultiplexSession<Capacity> const& session) noexcept -> bool{return session.transport_ended();}
+            static auto input_complete(MultiplexSession const& session) noexcept -> bool{return session.transport_ended();}
+            static auto finish_after_drain(MultiplexSession const& session) noexcept -> bool{return session.transport_ended();}
             template<class Driver>static auto before_close(Driver& driver) noexcept -> void requires requires {ReadPolicy::close_deadline();} {
                 driver.shorten(ReadPolicy::close_deadline());
             }
@@ -26,9 +26,9 @@ export namespace grpc {
             template<class Driver>static auto after_write(Driver& driver) noexcept -> void{driver.protocol().written();}
         };
     }
-    template<class Lower,std::size_t Capacity=16,class ReadPolicy=detail::ReadFailurePolicy>
+    template<class Lower,class ReadPolicy=detail::ReadFailurePolicy>
     class MultiplexChannel {
-        using Driver=http2::detail::Driver<Lower,MultiplexSession<Capacity>,detail::MultiplexDriverPolicy<Capacity,ReadPolicy>>;
+        using Driver=http2::detail::Driver<Lower,MultiplexSession,detail::MultiplexDriverPolicy<ReadPolicy>>;
         Driver driver_;
     public:
         class Stream : public detail::StreamOperations<Stream,ReadPolicy> {
@@ -39,7 +39,7 @@ export namespace grpc {
             bool reading_=false,read_end_=false,write_end_=false;
             capy::async_mutex writer_;
             struct View {
-                MultiplexSession<Capacity>& session;RpcTicket ticket;
+                MultiplexSession& session;RpcTicket ticket;
                 auto ready() const noexcept -> bool{return session.ready(ticket);}
                 auto local_ended() const noexcept -> bool{return session.local_ended(ticket);}
                 auto queued_bytes() const noexcept -> std::size_t{return session.queued_bytes(ticket);}
@@ -80,7 +80,7 @@ export namespace grpc {
             auto complete() const noexcept -> bool{return read_end_&&write_end_&&connection_.driver_.protocol().rpc_complete(ticket_);}
             auto ticket() const noexcept -> RpcTicket{return ticket_;}
         };
-        MultiplexChannel(Lower& lower,std::unique_ptr<MultiplexSession<Capacity>> session,Deadline deadline={})
+        MultiplexChannel(Lower& lower,std::unique_ptr<MultiplexSession> session,Deadline deadline={})
             :driver_(lower,std::move(session),deadline){}
         MultiplexChannel(MultiplexChannel const&)=delete;
         auto operator=(MultiplexChannel const&) -> MultiplexChannel& = delete;

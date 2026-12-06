@@ -15,30 +15,24 @@ import :xhttp_http1_dial;
 
 namespace relay::vless_xhttp {
     class Http2Carrier {
-        static constexpr std::size_t capacity = 3 * 256;
-        using Client = http2::Client<capacity>;
-        using Channel = http2::ClientChannel<Lower, capacity>;
+        using Client = http2::Client;
+        using Channel = http2::ClientChannel<Lower>;
         CarrierDns dns_;
         Connection connection_;
         std::optional<Channel> channel_;
-        std::array<std::optional<http2::StreamTicket>, capacity> retired_{};
-        std::size_t retired_count_ = 0;
+        std::vector<http2::StreamTicket> retired_{};
         capy::async_event ready_;
         bool connecting_ = true, stopped_ = false;
         std::uint16_t last_status_ = 0;
 
         auto reap() noexcept -> void {
-            if (!retired_count_) return;
-            for (auto& ticket : retired_) {
-                if (!ticket) continue;
-                auto state = channel_->response(*ticket);
-                if (state && !state->closed && !channel_->failure()) continue;
-                auto result = channel_->release(*ticket);
-                if (!result || *result) {
-                    ticket.reset();
-                    if (--retired_count_ == 0) return;
-                }
-            }
+            if (retired_.empty()) return;
+            std::erase_if(retired_, [this](http2::StreamTicket const& ticket) noexcept {
+                auto state = channel_->response(ticket);
+                if (state && !state->closed && !channel_->failure()) return false;
+                auto result = channel_->release(ticket);
+                return !result || *result;
+            });
         }
     public:
         using Ticket = http2::StreamTicket;
@@ -145,9 +139,8 @@ namespace relay::vless_xhttp {
         }
         auto release(http2::StreamTicket stream) noexcept -> void {
             auto released = channel_->release(stream);
-            if (released && !*released && stream.slot < retired_.size()) {
-                if (!retired_[stream.slot]) ++retired_count_;
-                retired_[stream.slot] = stream;
+            if (released && !*released) {
+                try { retired_.push_back(stream); } catch (...) {}
             }
         }
     };

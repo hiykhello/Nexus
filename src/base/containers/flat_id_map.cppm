@@ -181,6 +181,12 @@ export namespace containers {
             else rehash_to(bsz);
         }
 
+        auto prepare_insert() -> void {
+            ensure_insert_space();
+            if (items_.size() == items_.capacity())
+                items_.reserve(std::max<std::size_t>(items_.capacity() * 2, kGroupWidth));
+        }
+
         [[nodiscard]] auto size() const noexcept -> std::size_t { return items_.size(); }
         [[nodiscard]] auto empty() const noexcept -> bool { return items_.empty(); }
         [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }

@@ -136,7 +136,7 @@ namespace relay::naive_out_detail {
                  TunnelFactory const* lower, TcpSocketOptions opts, std::size_t max_sessions)
             : mode(m), environment(env), profile(p), detour(lower), options(std::move(opts)),
               pool(net::PoolOptions{.max_sessions = max_sessions, .min_idle = 0,
-                                    .idle_timeout = std::chrono::seconds(120)}) {}
+                                    .idle_timeout = std::chrono::seconds(120), .max_leases = std::size_t{0}}) {}
 
         auto reap_loop() -> capy::task<> {
             struct Done { bool& flag; ~Done() { flag = false; } } done{reaper_active_};
