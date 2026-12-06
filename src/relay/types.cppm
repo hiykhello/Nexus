@@ -157,5 +157,20 @@ namespace relay {
     struct Credentials {
         std::array<std::uint8_t, 255> username{}, password{};
         std::uint8_t username_size = 0, password_size = 0;
+        constexpr Credentials() noexcept = default;
+        constexpr Credentials(Credentials const& rhs) noexcept
+            : username_size(rhs.username_size), password_size(rhs.password_size) {
+            std::ranges::copy(rhs.username, username.begin());
+            std::ranges::copy(rhs.password, password.begin());
+        }
+        constexpr auto operator=(Credentials const& rhs) noexcept -> Credentials& {
+            if (this != &rhs) {
+                std::ranges::copy(rhs.username, username.begin());
+                std::ranges::copy(rhs.password, password.begin());
+                username_size = rhs.username_size;
+                password_size = rhs.password_size;
+            }
+            return *this;
+        }
     };
 }

@@ -89,7 +89,7 @@ final class DisplayAndStateTests: XCTestCase {
         XCTAssertEqual(WorkspaceOutbound(id: "ob_123").displayName, "未命名节点")
         XCTAssertEqual(WorkspaceGroup(id: "grp_123").displayName, "未命名策略组")
         XCTAssertEqual(WorkspaceSubscriptionItem(id: "sub_123").displayName, "未命名订阅")
-        XCTAssertEqual(WorkspaceRawConfig(id: "raw_123").displayName, "原始配置")
+        XCTAssertEqual(WorkspaceRawConfig(id: "raw_123", name: "").displayName, "原始配置")
         XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "grp_unknown"), "未命名策略组")
         XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "ob_unknown"), "未命名节点")
     }
