@@ -31,7 +31,6 @@ import tls.connector;
 import vless.corosio_client;
 import vless.vision_client;
 import vless.client_profile;
-import platform.ip_address;
 import platform.wall_clock;
 import net.stream_relay;
 import net.tcp_connect;
@@ -64,21 +63,6 @@ namespace relay {
             if (profile.fixed_udp) return {net::PacketTransportKind::framed, {.connected = true}};
             if (profile.packetaddr) return {net::PacketTransportKind::framed, {net::AddressWire::packetaddr}};
             return {net::PacketTransportKind::xudp};
-        }
-        auto parse_static_endpoint(std::string_view host, std::uint16_t port) noexcept -> std::optional<io::endpoint> {
-            auto parsed = platform::parse_ip_address(host);
-            if (!parsed) return std::nullopt;
-            if (parsed->size == 4) {
-                io::ipv4_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(), 4, b.begin());
-                return io::endpoint(io::ipv4_address(b), port);
-            }
-            if (parsed->size == 16) {
-                io::ipv6_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(), 16, b.begin());
-                return io::endpoint(io::ipv6_address(b), port);
-            }
-            return std::nullopt;
         }
         struct OwnedProfile {
             static constexpr std::uint32_t kNoBootstrap = ~std::uint32_t{0};

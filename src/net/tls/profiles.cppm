@@ -73,8 +73,6 @@ export namespace tls {
         [[nodiscard]] auto client_credential() const noexcept -> SharedClientCredential const& { return profile_.client_credential; }
         [[nodiscard]] auto profile() const noexcept -> ClientProfile const& { return profile_; }
         [[nodiscard]] auto fingerprint() const noexcept -> Fingerprint { return selected_; }
-        [[nodiscard]] auto make_quic_hello(std::span<std::string_view const> alpn) const
-            -> std::expected<FingerprintHello,std::string>;
         auto handshake(std::uint64_t now,std::uint64_t deadline,std::int64_t verification_time,
             std::span<std::uint8_t const> target={},quic::EchConfig const* ech=nullptr) const -> std::expected<ClientHandshakeIo,std::string>;
     };
@@ -90,8 +88,6 @@ export namespace tls {
     auto load_server_credential(std::string_view certificate_path,std::string_view private_key_path)
         -> std::expected<ServerCredential,std::string>;
     auto load_client_credential(std::string_view certificate_path,std::string_view private_key_path)
-        -> std::expected<ClientCredential,std::string>;
-    auto load_client_credential_pem(std::string_view certificate_pem,std::string_view private_key_pem)
         -> std::expected<ClientCredential,std::string>;
 }
 
@@ -259,18 +255,6 @@ namespace tls {
         return result;
     }
 
-    auto ShapedClientProfile::make_quic_hello(std::span<std::string_view const> alpn) const
-        -> std::expected<FingerprintHello,std::string> {
-        if (alpn.empty()) return std::unexpected("QUIC ClientHello requires ALPN");
-        auto sni=platform::parse_ip_address(profile_.server_name)
-            ? std::optional<std::string_view>{}
-            : std::optional<std::string_view>{profile_.server_name};
-        auto config=make_profile_fingerprint_config(selected_,profile_.key_share,profile_.hybrid_only,HandshakeTransport::quic);
-        auto hello=make_fingerprint_hello(sni,alpn,config,HandshakeTransport::quic,std::span<std::uint8_t const>{});
-        if (!hello) return std::unexpected("invalid QUIC ClientHello fingerprint configuration");
-        return std::move(*hello);
-    }
-
     auto ShapedClientProfile::handshake(std::uint64_t now,std::uint64_t deadline,std::int64_t verification_time,
         std::span<std::uint8_t const> target,quic::EchConfig const* ech) const -> std::expected<ClientHandshakeIo,std::string> {
         if(selected_==Fingerprint::native && !record_size_limit_)return profile_.handshake(now,deadline,verification_time,target,ech);
@@ -351,13 +335,6 @@ namespace tls {
         auto key_bytes=key->bytes();
         auto loaded=ClientCredential::create_file_contents(cert_bytes,{reinterpret_cast<std::uint8_t const*>(key_bytes.data()),key_bytes.size()});
         if (!loaded) return std::unexpected("invalid or mismatched TLS client credential");
-        return std::move(*loaded);
-    }
-
-    auto load_client_credential_pem(std::string_view certificate_pem,std::string_view private_key_pem)
-        -> std::expected<ClientCredential,std::string> {
-        auto loaded=ClientCredential::create_pem(certificate_pem,private_key_pem);
-        if (!loaded) return std::unexpected("invalid or mismatched TLS client credential PEM");
         return std::move(*loaded);
     }
 }

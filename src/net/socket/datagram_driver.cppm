@@ -54,9 +54,6 @@ export namespace net {
         [[nodiscard]] auto encode_udp_peer(corosio::endpoint const& ep, void* out, std::size_t cap) noexcept -> std::size_t;
         using SockAddrStorage = decltype(platform::UdpRecvSlot::peer);
         using SockLen = decltype(platform::UdpRecvSlot::peer_len);
-        [[nodiscard]] inline auto sockaddr_to_endpoint(SockAddrStorage const& s, SockLen len) noexcept -> std::optional<corosio::endpoint> {
-            return decode_udp_peer(&s, len > 0 ? static_cast<std::size_t>(len) : 0u);
-        }
         [[nodiscard]] inline auto endpoint_to_sockaddr(corosio::endpoint const& ep, SockAddrStorage& s) noexcept -> SockLen {
             return static_cast<SockLen>(encode_udp_peer(ep, &s, sizeof(s)));
         }

@@ -2,14 +2,10 @@ module;
 #include <cerrno>
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/socket.h>
 #include <unistd.h>
 #include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
 #include <boost/capy/task.hpp>
-#include <boost/corosio/backend.hpp>
 #include <boost/corosio/io_context.hpp>
-#include <boost/corosio/posix_stream_descriptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 
 module relay;
@@ -165,100 +161,6 @@ namespace relay {
             flush();
             co_return !session.closed;
         }
-
-#if BOOST_COROSIO_HAVE_LIBURING
-        struct WaitSlotGuard {
-            bool* slot = nullptr;
-            ~WaitSlotGuard() { if (slot) *slot = false; }
-        };
-
-        // Direct async IORING_OP_RECV fallback when the peer direction occupies
-        // input's single corosio wait_op_ slot (avoids F_DUPFD_CLOEXEC + POLL_ADD
-        // waitqueue contention under multi-stream io_uring workloads).
-        auto read_wait_fallback(io::tcp_socket& input, io::tcp_socket& output,
-            Session& session, bool upstream, std::size_t& burst_delivered,
-            std::size_t& sent_since_yield) -> capy::task<std::optional<bool>> {
-            DirectBufferPool::Lease pooled = session.direct_buffers ? session.direct_buffers->try_acquire() : DirectBufferPool::Lease{};
-            std::array<std::uint8_t, 16384> small;
-            auto* ptr = pooled ? pooled.data() : small.data();
-            auto const cap = pooled ? DirectBufferPool::kBufferSize : small.size();
-            auto [ec, n] = co_await input.read_some(capy::mutable_buffer(ptr, cap));
-            if (ec == capy::cond::eof || (!ec && n == 0)) {
-                session.mark_half_closed();
-                (void)output.shutdown(io::shutdown_send);
-                co_return true;
-            }
-            if (ec || session.closed) co_return false;
-            auto buffer = std::span(ptr, n);
-            while (!buffer.empty() && !session.closed) {
-                int const out_fd = output.native_handle();
-                if (out_fd < 0) co_return false;
-#ifdef MSG_NOSIGNAL
-                constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-                constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
-                ssize_t written = ::send(out_fd, buffer.data(), buffer.size(), kSendFlags);
-                if (written > 0) {
-                    auto const w = static_cast<std::size_t>(written);
-                    burst_delivered += w;
-                    sent_since_yield += w;
-                    buffer = buffer.subspan(w);
-                    continue;
-                }
-                if (written < 0 && errno == EINTR) continue;
-                if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                    if (burst_delivered) {
-                        session.count_traffic(upstream, burst_delivered);
-                        session.touched = Clock::now();
-                        burst_delivered = 0;
-                    }
-                    sent_since_yield = 0;
-                    auto [we, wn] = co_await output.write_some(
-                        capy::const_buffer(buffer.data(), buffer.size()));
-                    if (wn) {
-                        burst_delivered += wn;
-                        sent_since_yield += wn;
-                        buffer = buffer.subspan(wn);
-                    }
-                    if (we || !wn || session.closed) co_return false;
-                    continue;
-                }
-                co_return false;
-            }
-            co_return std::nullopt;
-        }
-
-        // Direct async IORING_OP_SEND fallback when the peer coroutine occupies
-        // output's single wait_op_ slot; drains up to 128 KiB per async op.
-        auto write_backpressure_head(SplicePipePool::Pipe const& pipe, io::tcp_socket& output,
-            Session& session, std::size_t& remaining, std::size_t& burst_delivered,
-            PipeLease& pipe_lease) -> capy::task<bool> {
-            DirectBufferPool::Lease pooled = session.direct_buffers ? session.direct_buffers->try_acquire() : DirectBufferPool::Lease{};
-            std::array<std::uint8_t, 16384> small;
-            auto* ptr = pooled ? pooled.data() : small.data();
-            auto const cap = pooled ? DirectBufferPool::kBufferSize : small.size();
-            auto const want = std::min(remaining, cap);
-            ssize_t got = -1;
-            do {
-                got = ::read(pipe.fd[0], ptr, want);
-            } while (got < 0 && errno == EINTR);
-            if (got <= 0) {
-                pipe_lease.mark_dirty();
-                co_return false;
-            }
-            remaining -= static_cast<std::size_t>(got);
-            auto buffer = std::span(ptr, static_cast<std::size_t>(got));
-            while (!buffer.empty() && !session.closed) {
-                auto [error, written] = co_await output.write_some(
-                    capy::const_buffer(buffer.data(), buffer.size()));
-                if (written) burst_delivered += written;
-                if (error || !written) co_return false;
-                buffer = buffer.subspan(written);
-            }
-            co_return !session.closed;
-        }
-#endif
     }
 
     auto SplicePipePool::acquire() noexcept -> Pipe {
@@ -314,24 +216,10 @@ namespace relay {
         return true;
     }
 
-    auto relay_splice(Session& session, bool upstream, bool already_ready)
+    auto relay_splice(Session& session, bool upstream)
         -> capy::task<std::optional<bool>> {
         auto& input = upstream ? session.client : session.target;
         auto& output = upstream ? session.target : session.client;
-#if BOOST_COROSIO_HAVE_LIBURING
-        std::size_t const in_idx = upstream ? 0 : 1;
-        std::size_t const out_idx = upstream ? 1 : 0;
-#endif
-        if (session.closed) co_return false;
-        if (!already_ready) {
-#if BOOST_COROSIO_HAVE_LIBURING
-            if (session.splice_wait_busy[in_idx]) co_return std::nullopt;
-            session.splice_wait_busy[in_idx] = true;
-            WaitSlotGuard wait_guard{&session.splice_wait_busy[in_idx]};
-#endif
-            auto [ready] = co_await input.wait(io::wait_type::read);
-            if (ready || session.closed) co_return false;
-        }
         if (session.closed) co_return false;
         auto lease = session.splice_pipes->try_acquire();
         if (!lease) co_return std::nullopt;
@@ -377,26 +265,9 @@ namespace relay {
                 }
                 flush_accounting();
                 sent_since_yield = 0;
-#if BOOST_COROSIO_HAVE_LIBURING
-                if (!session.splice_wait_busy[in_idx]) {
-                    session.splice_wait_busy[in_idx] = true;
-                    WaitSlotGuard wait_guard{&session.splice_wait_busy[in_idx]};
-                    auto [wait_error] = co_await input.wait(io::wait_type::read);
-                    if (wait_error || session.closed) co_return false;
-                    continue;
-                }
-                auto fb = co_await read_wait_fallback(
-                    input, output, session, upstream, burst_delivered, sent_since_yield);
-                if (fb.has_value()) {
-                    flush_accounting();
-                    co_return *fb;
-                }
-                continue;
-#else
                 auto [wait_error] = co_await input.wait(io::wait_type::read);
                 if (wait_error || session.closed) co_return false;
                 continue;
-#endif
             }
             if (received == 0) {
                 flush_accounting();
@@ -439,20 +310,8 @@ namespace relay {
                     if (!co_await drain_splice_pipe(pipe, output, session, upstream, remaining)) co_return false;
                     co_return std::nullopt;
                 }
-#if BOOST_COROSIO_HAVE_LIBURING
-                if (!session.splice_wait_busy[out_idx]) {
-                    session.splice_wait_busy[out_idx] = true;
-                    WaitSlotGuard wait_guard{&session.splice_wait_busy[out_idx]};
-                    auto [wait_error] = co_await output.wait(io::wait_type::write);
-                    if (wait_error || session.closed) co_return false;
-                } else if (!co_await write_backpressure_head(pipe, output, session, remaining, burst_delivered, pipe_lease)) {
-                    flush_accounting();
-                    co_return false;
-                }
-#else
                 auto [wait_error] = co_await output.wait(io::wait_type::write);
                 if (wait_error || session.closed) co_return false;
-#endif
             }
             auto const active_sessions = session.registry ? session.registry->size() : std::size_t{1};
             auto const yield_limit = active_sessions <= 32 ? (kYieldBurst * 8) : kYieldBurst;

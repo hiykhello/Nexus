@@ -11,7 +11,7 @@ import acme.types;
 import acme.jws;
 import acme.dns01_providers;
 import http.header;
-import platform.ip_address;
+import cli.proxy_services;
 import rulefile;
 import tls.profiles;
 import tls.corosio_client;
@@ -32,16 +32,6 @@ export namespace cli::acme_detail {
         std::string out(s);
         for (char& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         return out;
-    }
-    inline auto parse_ip_ep(std::string_view host, std::uint16_t port) -> std::expected<corosio::endpoint, std::string> {
-        auto ip = platform::parse_ip_address(host);
-        if (!ip) return std::unexpected("acme: invalid listen IP: " + std::string(host));
-        if (ip->size == 4) {
-            corosio::ipv4_address::bytes_type b{};
-            std::copy_n(ip->bytes.begin(), 4, b.begin());
-            return corosio::endpoint(corosio::ipv4_address(b), port);
-        }
-        return corosio::endpoint(corosio::ipv6_address(ip->bytes), port);
     }
 
     struct ParsedUrl { bool tls = false; std::string host; std::uint16_t port = 80; std::string path = "/"; };
@@ -140,7 +130,8 @@ export namespace cli::acme_detail {
 
     inline auto resolve_acme_eps(corosio::io_context& io, std::string const& host, std::uint16_t port,
         Clock::time_point dl) -> capy::task<std::expected<std::vector<corosio::endpoint>, std::string>> {
-        if (auto ip = parse_ip_ep(host, port); ip) co_return std::vector<corosio::endpoint>{*ip};
+        if (auto ip = svc_detail::parse_ip_ep(host, port, "acme: invalid listen IP: "); ip)
+            co_return std::vector<corosio::endpoint>{*ip};
         auto stop = co_await capy::this_coro::stop_token;
         if (stop.stop_requested()) co_return std::unexpected("acme: resolve canceled");
         corosio::resolver res(io);
@@ -151,13 +142,6 @@ export namespace cli::acme_detail {
         for (auto const& ep : list) eps.push_back(ep);
         if (eps.empty()) co_return std::unexpected("acme: cannot resolve host: " + host);
         co_return eps;
-    }
-
-    inline auto resolve_acme_ep(corosio::io_context& io, std::string const& host, std::uint16_t port,
-        Clock::time_point dl) -> capy::task<std::expected<corosio::endpoint, std::string>> {
-        auto eps = co_await resolve_acme_eps(io, host, port, dl);
-        if (!eps) co_return std::unexpected(std::move(eps.error()));
-        co_return eps->front();
     }
 
     auto http_exchange_coro(corosio::io_context& io, acme::HttpRequest const& req, std::string_view ca_file)

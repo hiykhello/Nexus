@@ -100,12 +100,6 @@ namespace tls {
         return create_file_contents(cert_bytes, key_bytes);
     }
 
-    auto ClientCredential::from_server_credential(ServerCredential&& credential)
-        -> std::expected<ClientCredential, ClientCredentialError> {
-        if (!credential.scheme()) return std::unexpected(ClientCredentialError::invalid_state);
-        return ClientCredential(std::move(credential));
-    }
-
     auto ClientCredential::clone() const -> std::expected<ClientCredential, ClientCredentialError> {
         if (!inner_) return std::unexpected(ClientCredentialError::invalid_state);
         auto copy = inner_->clone();

@@ -290,12 +290,6 @@ namespace tailscale::control_key_fetch {
         }
     }
 
-    auto parse_key_response(unsigned status, std::span<std::uint8_t const> body) noexcept
-        -> std::expected<ControlPublicKeys, Failure> {
-        if (status != 200) return fail_err(Error::http_status, status);
-        return parse_key_response_json(body);
-    }
-
     auto KeyHttpResponseDecoder::fail(Failure f) noexcept -> void {
         stage_ = Stage::failed;
         failure_ = f;

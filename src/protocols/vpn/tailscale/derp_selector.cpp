@@ -209,12 +209,6 @@ namespace tailscale::derp_selector {
         return options_;
     }
 
-    auto DerpMapSelector::set_preferred_home(std::uint16_t region_id) -> void {
-        std::lock_guard lock(mutex_);
-        options_.preferred_home_region = region_id;
-        if (region_id != 0) current_home_ = region_id;
-    }
-
     auto DerpMapSelector::apply_map_json(cm::JsonField derp_map_field, std::uint16_t self_home_derp) noexcept
         -> std::expected<bool, cm::Failure> {
         std::lock_guard lock(mutex_);
@@ -267,23 +261,6 @@ namespace tailscale::derp_selector {
         h.consecutive_failures = 0;
     }
 
-    auto DerpMapSelector::record_region_rtt(std::uint16_t region_id, std::chrono::microseconds rtt,
-                                            Clock::time_point now) -> void {
-        if (region_id == 0 || rtt.count() < 0) return;
-        std::lock_guard lock(mutex_);
-        auto it = map_.regions.find(region_id);
-        if (it == map_.regions.end()) return;
-        for (auto const& node : it->second.nodes) {
-            if (!node_usable(node)) continue;
-            auto& h = health_[node_key(node)];
-            h.rtt = rtt;
-            h.rtt_updated = now;
-            h.failed_until = Clock::time_point{};
-            h.consecutive_failures = 0;
-            break;
-        }
-    }
-
     auto DerpMapSelector::record_failure(std::uint16_t region_id, std::string_view node_name,
                                          Clock::time_point now) -> void {
         if (region_id == 0) return;
@@ -329,11 +306,6 @@ namespace tailscale::derp_selector {
         return out;
     }
 
-    auto DerpMapSelector::ranked_targets(Clock::time_point now) const -> std::vector<DerpTarget> {
-        std::lock_guard lock(mutex_);
-        return rank_locked(now);
-    }
-
     auto DerpMapSelector::select_home(Clock::time_point now) -> std::optional<DerpTarget> {
         std::lock_guard lock(mutex_);
         auto ranked = rank_locked(now);
@@ -349,12 +321,6 @@ namespace tailscale::derp_selector {
         if (it == map_.regions.end()) return std::nullopt;
         bool healthy = false;
         return best_node_in_region(it->second, now, healthy);
-    }
-
-    auto DerpMapSelector::home_region(Clock::time_point now) const -> std::uint16_t {
-        std::lock_guard lock(mutex_);
-        auto ranked = rank_locked(now);
-        return ranked.empty() ? std::uint16_t{0} : ranked.front().region_id;
     }
 
     auto DerpMapSelector::generation() const noexcept -> std::uint64_t {

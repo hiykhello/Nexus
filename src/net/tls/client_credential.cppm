@@ -40,9 +40,6 @@ export namespace tls {
         // Loads certificate PEM/DER file and private key file (owner-only permissions, cleansed on release).
         [[nodiscard]] static auto load_files(std::string_view certificate_path, std::string_view private_key_path)
             -> std::expected<ClientCredential, ClientCredentialError>;
-        // Wraps an existing validated ServerCredential without re-parsing.
-        [[nodiscard]] static auto from_server_credential(ServerCredential&& credential)
-            -> std::expected<ClientCredential, ClientCredentialError>;
 
         [[nodiscard]] auto clone() const -> std::expected<ClientCredential, ClientCredentialError>;
         [[nodiscard]] auto valid() const noexcept -> bool;

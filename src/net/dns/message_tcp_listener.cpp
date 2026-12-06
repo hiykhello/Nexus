@@ -4,7 +4,6 @@ import dns.message_tcp;
 import dns.message_program;
 import dns.message_cache;
 import dns.policy;
-import platform.os_socket;
 import rules;
 import capy;
 import corosio;
@@ -18,10 +17,20 @@ namespace dns {
         InputBudget* query_budget, MessageRuleSource const& rule_source)
         : socket(std::move(peer)),
           connection(socket, context, rules, upstreams, fallback, cache, disable_cache, input_budget, query_budget, &rule_source) {
-        if (auto ep = platform::query_peer_endpoint(platform::to_socket_handle(socket.native_handle()))) {
-            source_size = (ep->family == 6) ? 16 : (ep->family == 4 ? 4 : 0);
-            source_port = ep->port;
-            if (source_size > 0) std::memcpy(source.data(), ep->address.data(), source_size);
+        if (socket.is_open()) {
+            auto const ep = socket.remote_endpoint();
+            if (ep.port() != 0 || !ep.address().is_unspecified()) {
+                source_port = ep.port();
+                if (ep.address().is_v4()) {
+                    auto const bytes = ep.address().to_v4().to_bytes();
+                    std::ranges::copy(bytes, source.begin());
+                    source_size = 4;
+                } else {
+                    auto const bytes = ep.address().to_v6().to_bytes();
+                    std::ranges::copy(bytes, source.begin());
+                    source_size = 16;
+                }
+            }
         }
     }
 
@@ -121,6 +130,5 @@ namespace dns {
     }
     auto MessageTcpListener::drained() noexcept -> bool { reap(); return !accepting_ && slots_.empty(); }
     auto MessageTcpListener::failure() const noexcept -> std::exception_ptr { return failure_; }
-    auto MessageTcpListener::io_failure() const noexcept -> std::error_code { return io_failure_; }
     auto MessageTcpListener::healthy() const noexcept -> bool { return started_ && !stopped_ && !failure_ && !io_failure_; }
 }

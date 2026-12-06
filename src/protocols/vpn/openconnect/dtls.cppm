@@ -153,7 +153,6 @@ export namespace openconnect {
         auto on_dpd_response(std::uint64_t now_ms) noexcept -> void;
         auto on_invalid_datagram() noexcept -> FallbackAction;
         auto on_transport_error(Session& session) noexcept -> FallbackAction;
-        auto on_unsupported(Session& session) noexcept -> FallbackAction;
         auto poll(std::uint64_t now_ms, Session& session) noexcept -> FallbackAction;
 
         [[nodiscard]] auto active() const noexcept -> bool { return active_; }

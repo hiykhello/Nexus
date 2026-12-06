@@ -42,9 +42,9 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 - **每 Worker `SplicePipePool` 与管道配额**：
   - 管道并发总数受监听器 `SessionQuota` 约束；每个 worker 拥有独立的无锁 `SplicePipePool`（默认通过 `F_SETPIPE_SZ` 申请 `kTargetPipeSize = 1 MiB` 管道，受内核上限约束时自动回退至 `kFallbackPipeSize = 256 KiB`），缓存管道的空闲生存时间 `kIdleTtl = 500 ms`。
   - 管道生命周期由 RAII `PipeLease` 管理：仅当管道内零残余字节（`remaining == 0`）且读写两端均无错误（`!dirty`）时才清洁归还池中复用，否则立即关闭销毁。
-  - 在 `io_uring` 后端下，若反向协程正占用同一 socket 的单等待槽（`splice_wait_busy`），自动切换至 `read_wait_fallback` / `write_backpressure_head` 直接执行异步 `read_some` / `write_some`，避免 `POLL_ADD` 等待队列争用；遇到 `EINVAL` / `ENOSYS` 等后端不支持错误时，经 `drain_splice_pipe` 无损排空管道内已读数据并回退常规缓冲转发。
+  - 遇到 `EAGAIN` 时直接通过 `tcp_socket::wait(read/write)`（Corosio 独立读写等待槽）挂起等待就绪；遇到 `EINVAL` / `ENOSYS` 等后端不支持错误时，经 `drain_splice_pipe` 无损排空管道内已读数据并回退常规缓冲转发。
 - **自适应让出阈值**：连续零拷贝转发达到单轮字节预算后，通过无定时器 `YieldToExecutor`（向当前执行器 `post` 续体）主动让出事件循环。低并发场景（当前 worker 活跃会话数 `<= 32`）让出阈值取 `8 × 256 KiB`（`2 MiB`）以兼顾单流大吞吐；高并发场景（`> 32`）取 `256 KiB`（`kYieldBurst`）以保障多流公平性与尾延迟。
-- **每 Worker `DirectBufferPool` 与 `128 KiB` 转发缓冲对齐**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）、HTTP 转发大块载荷（`src/relay/http_forward.cpp`）及 splice 背压排空复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。通用流转发大块池 `net.stream_relay`（`src/net/socket/stream_relay.cppm`，`4 × 128 KiB`）与 Shadowsocks 2022 缓冲池 `PooledBuffer128K`（`src/protocols/proxy/shadowsocks/corosio_client.cppm`，`16 × 128 KiB`）同步对齐至 `128 KiB` 单次 I/O 粒度，同时 Shadowsocks 稳态读写路径向底层传递 `Clock::time_point::max()` 以免除每帧定时器装卸并激活 `try_send_nonblock` / `try_recv_nonblock` 零挂起快路径（会话空闲超时仍由 worker 轮询统一接管）。
+- **每 Worker `DirectBufferPool` 与 `128 KiB` 转发缓冲对齐**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）与 HTTP 转发大块载荷（`src/relay/http_forward.cpp`）复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。通用流转发大块池 `net.stream_relay`（`src/net/socket/stream_relay.cppm`，`4 × 128 KiB`）与 Shadowsocks 2022 缓冲池 `PooledBuffer128K`（`src/protocols/proxy/shadowsocks/corosio_client.cppm`，`16 × 128 KiB`）同步对齐至 `128 KiB` 单次 I/O 粒度，同时 Shadowsocks 稳态读写路径向底层传递 `Clock::time_point::max()` 以免除每帧定时器装卸并激活 `try_send_nonblock` / `try_recv_nonblock` 零挂起快路径（会话空闲超时仍由 worker 轮询统一接管）。
 
 ## 2. 事件驱动多 Worker QUIC 与零分配 UDP 路径
 

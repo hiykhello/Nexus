@@ -17,21 +17,10 @@ namespace cli {
         using Clock = std::chrono::steady_clock;
         using namespace std::chrono_literals;
 
-        auto parse_ip_ep(std::string_view host, std::uint16_t port) -> std::expected<corosio::endpoint, std::string> {
-            auto ip = platform::parse_ip_address(host);
-            if (!ip) return std::unexpected("sni-demux: invalid IP address: " + std::string(host));
-            if (ip->size == 4) {
-                corosio::ipv4_address::bytes_type b{};
-                std::copy_n(ip->bytes.begin(), 4, b.begin());
-                return corosio::endpoint(corosio::ipv4_address(b), port);
-            }
-            return corosio::endpoint(corosio::ipv6_address(ip->bytes), port);
-        }
-
         auto parse_host_port(std::string_view spec) -> std::expected<corosio::endpoint, std::string> {
             auto parsed = platform::split_host_port(spec);
             if (!parsed) return std::unexpected("sni-demux: invalid upstream host:port: " + std::string(spec));
-            return parse_ip_ep(parsed->host, parsed->port);
+            return svc_detail::parse_ip_ep(parsed->host, parsed->port, "sni-demux: invalid IP address: ");
         }
 
         auto to_role(std::string_view name) noexcept -> relay::DemuxRole {
@@ -196,7 +185,7 @@ namespace cli {
 
     auto init_sni_demux_service(config::SniDemuxConfig const& cfg, logging::Runtime& logs)
         -> std::expected<ServiceHandle, std::string> {
-        auto listen_ep = parse_ip_ep(cfg.listen_host, cfg.listen_port);
+        auto listen_ep = svc_detail::parse_ip_ep(cfg.listen_host, cfg.listen_port, "sni-demux: invalid IP address: ");
         if (!listen_ep) return std::unexpected(listen_ep.error());
         auto fb_ep = parse_host_port(cfg.fallback_upstream);
         if (!fb_ep) return std::unexpected(fb_ep.error());

@@ -113,7 +113,6 @@ export namespace cli::tailscale_outbound {
     }
 
     [[nodiscard]] inline auto dns_metadata(std::string_view, std::uint64_t = 0) -> DnsMetadata { return {}; }
-    [[nodiscard]] inline auto all_dns_metadata(std::uint64_t = 0) -> DnsMetadata { return {}; }
     [[nodiscard]] inline auto dns_metadata_epoch() noexcept -> std::uint64_t { return 1; }
     inline auto set_dns_metadata_change_hook(void(*)() noexcept) noexcept -> void {}
 
@@ -152,10 +151,6 @@ export namespace cli::tailscale_outbound {
     }
     using CertCommitFn = functional::function_ref<std::expected<void, std::string>(std::string_view state_dir)>;
 
-    [[nodiscard]] inline auto cert_store(std::string_view, std::string_view, CertPem)
-        -> std::expected<void, std::string> {
-        return std::unexpected("Tailscale endpoint is unavailable in this build");
-    }
     [[nodiscard]] inline auto cert_store_for_generation(std::string_view, std::uint64_t,
                                                         std::string_view, CertPem)
         -> std::expected<void, std::string> {

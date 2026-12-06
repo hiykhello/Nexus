@@ -148,13 +148,10 @@ export namespace tailscale::wireguard_tun {
         [[nodiscard]] auto applied_tun_config() const -> std::optional<packet::EndpointTunConfig>;
         [[nodiscard]] auto applied_tun_snapshot() const -> std::pair<std::uint64_t, std::optional<packet::EndpointTunConfig>>;
         [[nodiscard]] auto applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>>;
-        [[nodiscard]] auto has_verified_path(control::NodePublic const&) const noexcept -> bool;
         [[nodiscard]] auto exit_node_relay_region(map_session::State const* next_state = nullptr) const noexcept -> std::uint16_t;
-        [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
         [[nodiscard]] auto watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t>;
         [[nodiscard]] auto device_name() const -> std::string;
         [[nodiscard]] auto has_active_peers() const noexcept -> bool;
-        [[nodiscard]] auto using_exit_node() const noexcept -> bool;
         [[nodiscard]] auto lan_bypass_routes() const -> std::vector<control_messages::Prefix>;
         [[nodiscard]] auto magic_dns() const noexcept -> std::shared_ptr<magic_dns::Resolver>;
         auto next_relay_packet() -> std::optional<RelayPacket>;

@@ -17,6 +17,7 @@ import dns.reverse;
 import net.datagram_frame;
 import net.ordered_datagram;
 import net.udp_socket;
+import platform.ip_address;
 import sniff.tcp;
 import sniff.tcp_io;
 import sniff.route_tcp;
@@ -232,6 +233,23 @@ namespace relay {
 
     auto handshake(Session& session, io::io_context& context,
         rules::RouteProgram const& policy, ProxyHandshake mode, std::optional<Credentials> const& credentials) -> capy::task<>;
-    auto relay_splice(Session&, bool, bool = false) -> capy::task<std::optional<bool>>;
+    auto relay_splice(Session&, bool) -> capy::task<std::optional<bool>>;
     export [[nodiscard]] auto direct_wake_requires_eager_notify() noexcept -> bool;
+
+    [[nodiscard]] inline auto parse_static_endpoint(std::string_view host, std::uint16_t port) noexcept
+        -> std::optional<io::endpoint> {
+        auto parsed = platform::parse_ip_address(host);
+        if (!parsed) return std::nullopt;
+        if (parsed->size == 4) {
+            io::ipv4_address::bytes_type b{};
+            std::copy_n(parsed->bytes.begin(), 4, b.begin());
+            return io::endpoint(io::ipv4_address(b), port);
+        }
+        if (parsed->size == 16) {
+            io::ipv6_address::bytes_type b{};
+            std::copy_n(parsed->bytes.begin(), 16, b.begin());
+            return io::endpoint(io::ipv6_address(b), port);
+        }
+        return std::nullopt;
+    }
 }

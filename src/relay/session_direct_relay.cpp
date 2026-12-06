@@ -168,7 +168,7 @@ namespace relay::session_detail {
         if (outcome != DirectOutcome::promote_splice)
             co_return outcome == DirectOutcome::done_eof;
         // Buffered small_buf frame (<= 16 KiB) is destroyed before relay_splice begins.
-        auto transferred = co_await relay_splice(session, upstream, true);
+        auto transferred = co_await relay_splice(session, upstream);
         if (transferred.has_value()) co_return *transferred;
         if (session.closed) co_return false;
         auto fallback = co_await relay_direct_buffered(session, upstream, false);

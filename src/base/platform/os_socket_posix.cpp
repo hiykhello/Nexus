@@ -53,15 +53,6 @@ namespace platform {
         (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     }
 
-    auto query_peer_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
-        int const fd = to_fd(handle);
-        if (fd < 0) return std::nullopt;
-        sockaddr_storage ss{};
-        socklen_t len = sizeof(ss);
-        if (::getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &len) != 0) return std::nullopt;
-        return decode_sockaddr_peer_scoped(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
-    }
-
     auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
         int const fd = to_fd(handle);
         if (fd < 0) return std::nullopt;

@@ -428,7 +428,6 @@ namespace cli {
 
 #ifdef NEXUS_ENABLE_FAKEIP
     auto DnsMessageRuntime::fakeip() const -> std::shared_ptr<dns::FakeIpShared> { auto const& p = current_program(); return p ? p->fakeip : nullptr; }
-    auto DnsMessageRuntime::flush_fakeip_unpinned() noexcept -> std::optional<std::size_t> { auto const& p = current_program(); return (p && p->fakeip) ? std::optional(p->fakeip->flush_unpinned()) : std::nullopt; }
 #endif
 
     auto DnsMessageRuntime::start(bool admit) -> std::expected<void, std::string> {

@@ -11,7 +11,6 @@ import corosio;
 import config;
 import logging;
 import logging.cli;
-import platform.ip_address;
 import relay.reverse_tunnel;
 
 namespace cli {
@@ -22,16 +21,6 @@ namespace cli {
 
         auto now_ms() noexcept -> std::int64_t {
             return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
-        }
-        auto parse_ip_ep(std::string_view host, std::uint16_t port) -> std::expected<corosio::endpoint, std::string> {
-            auto ip = platform::parse_ip_address(host);
-            if (!ip) return std::unexpected("reverse-tunnel: invalid IP: " + std::string(host));
-            if (ip->size == 4) {
-                corosio::ipv4_address::bytes_type b{};
-                std::copy_n(ip->bytes.begin(), 4, b.begin());
-                return corosio::endpoint(corosio::ipv4_address(b), port);
-            }
-            return corosio::endpoint(corosio::ipv6_address(ip->bytes), port);
         }
 
         auto write_all(corosio::tcp_socket& s, std::span<std::uint8_t const> data) -> capy::task<bool> {
@@ -446,13 +435,13 @@ namespace cli {
     auto init_reverse_tunnel_service(config::ReverseTunnelServiceConfig const& cfg, logging::Runtime& logs)
         -> std::expected<ServiceHandle, std::string> {
         if (cfg.token.empty()) return std::unexpected("reverse-tunnel: token is required");
-        auto ctrl_ep = parse_ip_ep(cfg.control_host, cfg.control_port);
+        auto ctrl_ep = svc_detail::parse_ip_ep(cfg.control_host, cfg.control_port, "reverse-tunnel: invalid IP: ");
         if (!ctrl_ep) return std::unexpected(ctrl_ep.error());
 
         auto st = std::make_unique<ReverseTunnelState>(cfg);
         st->control_ep = *ctrl_ep;
         if (cfg.mode == "server") {
-            auto exp_ep = parse_ip_ep(cfg.expose_host, cfg.expose_port);
+            auto exp_ep = svc_detail::parse_ip_ep(cfg.expose_host, cfg.expose_port, "reverse-tunnel: invalid IP: ");
             if (!exp_ep) return std::unexpected(exp_ep.error());
             auto bind_acc = [](corosio::tcp_acceptor& acc, corosio::endpoint const& ep, std::string_view tag) -> std::expected<void, std::string> {
                 if (auto ec = acc.open(ep.address().family()); ec) return std::unexpected(std::format("reverse-tunnel {} open: {}", tag, ec.message()));
@@ -470,7 +459,7 @@ namespace cli {
         } else if (cfg.mode == "client") {
             if (cfg.control_port == 0 || cfg.target_port == 0)
                 return std::unexpected("reverse-tunnel client requires control_port and target_port");
-            auto tep = parse_ip_ep(cfg.target_host, cfg.target_port);
+            auto tep = svc_detail::parse_ip_ep(cfg.target_host, cfg.target_port, "reverse-tunnel: invalid IP: ");
             if (!tep) return std::unexpected(tep.error());
             st->target_ep = *tep;
             capy::run_async(st->io.get_executor())(st->client_loop());

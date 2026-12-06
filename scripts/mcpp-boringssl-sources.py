@@ -4,7 +4,8 @@
 The archive is an input supplied by the caller; this script never downloads it.
 The list is the upstream non-FIPS static crypto target, including its generated
 assembly sources. All platforms in the archive use the same preprocessor-guarded
-assembly list; this descriptor is currently restricted to Linux x86-64.
+assembly list; this descriptor targets Linux, macOS, and Windows
+(with OPENSSL_NO_ASM on Windows) across x86_64 and arm64/aarch64.
 """
 
 import argparse

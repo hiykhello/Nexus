@@ -154,9 +154,6 @@ export namespace cli {
         auto clear_live_cache() noexcept -> void;
         auto reset_network() noexcept -> void;
         [[nodiscard]] auto active_dns_context() const -> ActiveDnsContextSnapshot;
-#ifdef NEXUS_ENABLE_FAKEIP
-        auto flush_fakeip_unpinned() noexcept -> std::optional<std::size_t>;
-#endif
         auto reclaim_memory(bool hard) noexcept -> void;
         auto stop() noexcept -> void;
     };

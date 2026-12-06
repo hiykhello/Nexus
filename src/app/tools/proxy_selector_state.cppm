@@ -20,8 +20,6 @@ export namespace cli::run_detail {
     };
 
     auto parse_probe_target(std::string_view url) -> std::expected<ParsedProbeTarget, std::string>;
-    auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
-        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr) -> std::size_t;
     auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,
         logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr,
         config::Config const* automatic_source = nullptr) -> config::Config;
@@ -133,25 +131,6 @@ namespace cli::run_detail {
         auto wire = "HEAD " + std::string(path.starts_with('/') ? "" : "/") + std::string(path) +
             " HTTP/1.1\r\nHost: " + std::string(authority) + "\r\nConnection: close\r\n\r\n";
         return ParsedProbeTarget{request, std::move(wire), use_tls, std::move(host_name)};
-    }
-
-    auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
-        logging::Runtime const* logs, std::vector<SelectorChoice>* stale_out) -> std::size_t {
-        std::size_t pruned = 0;
-        for (auto const& choice : choices) {
-            auto group = std::ranges::find(candidate.selectors, choice.group, [](auto const& x) noexcept -> auto const& { return x.name; });
-            if (group == candidate.selectors.end() || group->mode != config::OutboundGroupMode::select ||
-                std::ranges::find(group->members, choice.member) == group->members.end()) {
-                ++pruned;
-                if (stale_out) stale_out->push_back(choice);
-                if (logs) logs->emit(logging::Level::warn, logging::Domain::core, 103, {},
-                    "pruning stale persisted selector choice for group '{}' member '{}'",
-                    logs->private_text(choice.group), logs->private_text(choice.member));
-                continue;
-            }
-            group->selected = choice.member;
-        }
-        return pruned;
     }
 
     auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,

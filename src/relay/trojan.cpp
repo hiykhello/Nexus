@@ -13,7 +13,6 @@ import grpc.stream;
 import grpc.multiplex;
 import grpc.multiplex_channel;
 import grpc.connection;
-import platform.ip_address;
 import tls.byte_stream;
 import tls.profiles;
 import tls.fingerprint;
@@ -40,21 +39,6 @@ namespace relay {
             case Connected::timeout: return TunnelConnectResult::timeout;
             }
             std::terminate();
-        }
-        auto parse_static_endpoint(std::string_view host,std::uint16_t port) noexcept -> std::optional<corosio::endpoint> {
-            auto parsed=platform::parse_ip_address(host);
-            if (!parsed) return std::nullopt;
-            if (parsed->size==4) {
-                corosio::ipv4_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(),4,b.begin());
-                return corosio::endpoint(corosio::ipv4_address(b),port);
-            }
-            if (parsed->size==16) {
-                corosio::ipv6_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(),16,b.begin());
-                return corosio::endpoint(corosio::ipv6_address(b),port);
-            }
-            return std::nullopt;
         }
         struct Profile {
             std::string host;

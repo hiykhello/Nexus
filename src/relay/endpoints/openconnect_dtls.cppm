@@ -21,6 +21,7 @@ import net.udp_socket;
 import openconnect.types;
 import openconnect.cstp;
 import openconnect.dtls;
+import relay.endpoints.vpn_dns_registry;
 import :types;
 
 export namespace relay::oc_detail {
@@ -29,10 +30,6 @@ export namespace relay::oc_detail {
     inline auto oc_now_ms() noexcept -> std::uint64_t {
         return static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
-    }
-
-    inline auto trim_crlf(std::string& s) noexcept -> void {
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     }
 
     inline auto extract_cstp_search_domains(std::string_view raw_headers) -> std::vector<std::string> {
@@ -100,20 +97,6 @@ export namespace relay::oc_detail {
         io::ipv6_address::bytes_type b{};
         std::ranges::copy(peer.address, b.begin());
         return io::endpoint(io::ipv6_address(b), peer.port);
-    }
-
-    inline auto to_socket_peer(io::endpoint const& ep) noexcept -> platform::SocketPeer {
-        platform::SocketPeer p{.port = ep.port()};
-        if (ep.address().is_v4()) {
-            p.family = 4;
-            auto b = ep.address().to_v4().to_bytes();
-            std::ranges::copy(b, p.address.begin());
-        } else {
-            p.family = 6;
-            auto b = ep.address().to_v6().to_bytes();
-            std::ranges::copy(b, p.address.begin());
-        }
-        return p;
     }
 
     inline auto oc_endpoints_match(io::endpoint const& a, io::endpoint const& b) noexcept -> bool {
@@ -266,7 +249,7 @@ export namespace relay::oc_detail {
             auto target_peer = peer;
             if (parsed.dtls_port) target_peer.port = parsed.dtls_port;
             target = to_corosio_endpoint(target_peer);
-            target_sock_peer = to_socket_peer(target);
+            target_sock_peer = endpoints::to_socket_peer(target);
 
             udp.emplace(ctx);
             if (net::prepare_udp_socket(*udp, target, binding.configured() ? &binding : nullptr, dl)) {
@@ -289,7 +272,7 @@ export namespace relay::oc_detail {
             auto ch = dtls.build_client_hello();
             if (!ch) { close(); return false; }
             auto sent = platform::send_raw_datagram(
-                platform::to_socket_handle(udp->native_handle()), to_socket_peer(target),
+                platform::to_socket_handle(udp->native_handle()), endpoints::to_socket_peer(target),
                 std::as_bytes(std::span(*ch)));
             if (sent.status == platform::FastIoStatus::error) { close(); return false; }
             client_hello_wire = std::move(*ch);

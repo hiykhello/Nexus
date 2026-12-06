@@ -294,12 +294,4 @@ namespace tailscale::derp_selector {
             return fail(cm::Error::limit);
         }
     }
-
-    auto parse_derp_map(cm::JsonField field) noexcept -> std::expected<std::optional<DerpMap>, cm::Failure> {
-        if (field.presence != cm::Presence::value) return std::nullopt;
-        DerpMap map;
-        auto applied = apply_derp_map_delta(map, field);
-        if (!applied) return std::unexpected(applied.error());
-        return std::optional<DerpMap>(std::move(map));
-    }
 }

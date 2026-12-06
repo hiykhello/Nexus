@@ -1,8 +1,24 @@
 // Thread-safe shared snapshot registry for live VPN-pushed DNS servers & search domains.
 export module relay.endpoints.vpn_dns_registry;
 import std;
+import corosio;
+import platform.socket_fast_io;
 
 export namespace relay::endpoints {
+    [[nodiscard]] inline auto to_socket_peer(corosio::endpoint const& ep) noexcept -> platform::SocketPeer {
+        platform::SocketPeer peer{};
+        peer.port = ep.port();
+        if (ep.address().is_v4()) {
+            peer.family = 4;
+            auto const b = ep.address().to_v4().to_bytes();
+            std::ranges::copy(b, peer.address.begin());
+        } else {
+            peer.family = 6;
+            auto const b = ep.address().to_v6().to_bytes();
+            std::ranges::copy(b, peer.address.begin());
+        }
+        return peer;
+    }
     enum class VpnDnsKind : std::uint8_t { openvpn, openconnect };
 
     struct VpnDnsSnapshot {
@@ -17,10 +33,8 @@ export namespace relay::endpoints {
 
     inline constexpr std::uint64_t kSystemVpnDnsGeneration = std::numeric_limits<std::uint64_t>::max();
 
-    [[nodiscard]] inline auto keyed_vpn_dns_id(VpnDnsKind kind, std::string_view tag) -> std::string {
-        std::string out(kind == VpnDnsKind::openvpn ? "openvpn:" : "openconnect:");
-        out.append(tag);
-        return out;
+    inline auto trim_crlf(std::string& s) noexcept -> void {
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     }
 
     namespace vpn_dns_gen_detail {
@@ -55,10 +69,6 @@ export namespace relay::endpoints {
 
     [[nodiscard]] inline auto current_vpn_dns_config_generation() noexcept -> std::uint64_t {
         return vpn_dns_gen_detail::current();
-    }
-
-    [[nodiscard]] inline auto current_vpn_dns_executor() noexcept -> void const* {
-        return vpn_dns_gen_detail::current_executor();
     }
 
     class ScopedVpnDnsConfigGeneration {

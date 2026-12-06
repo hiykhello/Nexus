@@ -66,12 +66,6 @@ namespace relay {
             entries.push_back(std::move(entry));
             return pair;
         }
-        auto acquire(snell::View key, std::uint32_t window, std::optional<std::size_t> replay_cap = std::nullopt)
-            -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
-            auto pair = acquire_caches(key, window, replay_cap);
-            if (!pair) return std::unexpected(pair.error());
-            return std::move(pair->first);
-        }
     };
 
     auto create_snell_replay_registry() -> std::shared_ptr<SnellReplayRegistry> {
@@ -79,11 +73,6 @@ namespace relay {
     }
 
     namespace snell_detail {
-        auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
-                                  std::optional<std::size_t> replay_cap)
-            -> std::expected<std::shared_ptr<snell::ReplayCache<0>>, std::string> {
-            return registry.acquire(key, window, replay_cap);
-        }
         auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window,
                                        std::optional<std::size_t> replay_cap)
             -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<0>>, std::shared_ptr<snell::ReplayCache<0>>>, std::string> {

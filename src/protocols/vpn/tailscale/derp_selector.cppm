@@ -27,7 +27,6 @@ export namespace tailscale::derp_selector {
         bool can_port_80 = false;
         std::string stun_test_ip;
 
-        [[nodiscard]] auto can_derp() const noexcept -> bool { return !stun_only; }
         [[nodiscard]] auto stun_enabled() const noexcept -> bool { return stun_port > 0 && stun_port <= 65535; }
         [[nodiscard]] auto pinned_cert_sha256() const noexcept -> std::optional<std::string_view>;
         [[nodiscard]] auto effective_tls_server_name() const noexcept -> std::string_view;
@@ -103,10 +102,6 @@ export namespace tailscale::derp_selector {
     [[nodiscard]] auto apply_derp_map_delta(DerpMap& target, control_messages::JsonField field) noexcept
         -> std::expected<bool, control_messages::Failure>;
 
-    // Parses a standalone DERPMap JSON field into a fresh DerpMap (std::nullopt if missing/null).
-    [[nodiscard]] auto parse_derp_map(control_messages::JsonField field) noexcept
-        -> std::expected<std::optional<DerpMap>, control_messages::Failure>;
-
     // Thread-safe dynamic DERPMap relay selector supporting RTT ranking, home_derp
     // hysteresis, hot MapResponse delta updates, and automatic failover without static pins.
     class DerpMapSelector {
@@ -140,7 +135,6 @@ export namespace tailscale::derp_selector {
 
         auto set_options(SelectorOptions options) -> void;
         [[nodiscard]] auto options() const -> SelectorOptions;
-        auto set_preferred_home(std::uint16_t region_id) -> void;
 
         // Apply a MapResponse DERPMap JSON delta; optionally pass Self.HomeDERP hint.
         [[nodiscard]] auto apply_map_json(control_messages::JsonField derp_map_field,
@@ -154,8 +148,6 @@ export namespace tailscale::derp_selector {
 
         auto record_probe_rtt(std::uint16_t region_id, std::string_view node_name,
                               std::chrono::microseconds rtt, Clock::time_point now = Clock::now()) -> void;
-        auto record_region_rtt(std::uint16_t region_id, std::chrono::microseconds rtt,
-                               Clock::time_point now = Clock::now()) -> void;
         auto record_failure(std::uint16_t region_id, std::string_view node_name,
                             Clock::time_point now = Clock::now()) -> void;
         auto record_success(std::uint16_t region_id, std::string_view node_name,
@@ -163,9 +155,6 @@ export namespace tailscale::derp_selector {
 
         // Returns STUN probe targets across measurable regions (first 2 STUN nodes/region).
         [[nodiscard]] auto probe_targets() const -> std::vector<StunProbeTarget>;
-
-        // Returns ranked live DERP targets for home selection and failover.
-        [[nodiscard]] auto ranked_targets(Clock::time_point now = Clock::now()) const -> std::vector<DerpTarget>;
 
         // Selects the best live home DERP connection target (updating hysteresis anchor).
         [[nodiscard]] auto select_home(Clock::time_point now = Clock::now()) -> std::optional<DerpTarget>;
@@ -175,7 +164,6 @@ export namespace tailscale::derp_selector {
         [[nodiscard]] auto select_for_region(std::uint16_t region_id,
                                              Clock::time_point now = Clock::now()) const -> std::optional<DerpTarget>;
 
-        [[nodiscard]] auto home_region(Clock::time_point now = Clock::now()) const -> std::uint16_t;
         [[nodiscard]] auto generation() const noexcept -> std::uint64_t;
         [[nodiscard]] auto empty() const noexcept -> bool;
         [[nodiscard]] auto snapshot() const -> DerpMap;

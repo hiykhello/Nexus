@@ -184,6 +184,5 @@ namespace dns {
     auto MessageUdpListener::dropped() const noexcept -> std::uint64_t { return dropped_; }
     auto MessageUdpListener::send_failures() const noexcept -> std::uint64_t { return send_failures_; }
     auto MessageUdpListener::failure() const noexcept -> std::exception_ptr { return failure_; }
-    auto MessageUdpListener::io_failure() const noexcept -> std::error_code { return io_failure_; }
     auto MessageUdpListener::healthy() const noexcept -> bool { return started_ && !stopped_ && !failure_ && !io_failure_; }
 }

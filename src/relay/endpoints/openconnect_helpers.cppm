@@ -19,6 +19,7 @@ import openconnect.auth;
 import capy;
 import corosio;
 import relay.endpoints.openconnect_otp;
+import relay.endpoints.vpn_dns_registry;
 import :types;
 import :tunnel_facade;
 import :route_interface;
@@ -118,13 +119,13 @@ export namespace relay::oc_detail {
             auto f = rulefile::read_password_file(*cfg.password_file);
             if (!f) return std::unexpected("OpenConnect password-file: " + f.error());
             pw = std::move(*f);
-            trim_crlf(pw);
+            endpoints::trim_crlf(pw);
         }
         if (cfg.cookie_file) {
             auto f = rulefile::read_private_file(*cfg.cookie_file);
             if (!f) return std::unexpected("OpenConnect cookie-file: " + f.error());
             cookie.assign(f->bytes().data(), f->bytes().size());
-            trim_crlf(cookie);
+            endpoints::trim_crlf(cookie);
             if (cookie.empty()) return std::unexpected("OpenConnect cookie-file is empty");
         }
         std::optional<endpoints::OtpConfig> otp_cfg;

@@ -359,7 +359,6 @@ namespace tailscale::wireguard_tun {
     auto Device::healthy() const noexcept -> bool { std::lock_guard lock(mutex_); return !failed_ && !netlink_.failed(); }
     auto Device::mapping() const noexcept -> std::optional<net::UdpEndpoint> { std::lock_guard lock(mutex_); return paths_.mapped_endpoint(); }
     auto Device::discovery_key() const noexcept -> std::optional<control_messages::DiscoKey> { std::lock_guard lock(mutex_); return paths_.public_key(); }
-    auto Device::using_exit_node() const noexcept -> bool { std::lock_guard lock(mutex_); return uses_exit_node_; }
     auto Device::lan_bypass_routes() const -> std::vector<control_messages::Prefix> { std::lock_guard lock(mutex_); return lan_bypass_routes_; }
     auto Device::magic_dns() const noexcept -> std::shared_ptr<magic_dns::Resolver> { return magic_dns_; }
     auto Device::install(map_session::State const& state) -> bool { std::lock_guard lock(mutex_); return install_locked(state, false); }
@@ -395,7 +394,6 @@ namespace tailscale::wireguard_tun {
 
     auto Device::exit_node_relay_region(map_session::State const* s) const noexcept -> std::uint16_t { std::lock_guard lock(mutex_); return exit_node_relay_region_locked(s); }
     auto Device::applied_tun_excludes() const -> std::optional<std::vector<packet::TunCidr>> { return netlink_.applied_excludes(); }
-    auto Device::has_verified_path(control::NodePublic const& n) const noexcept -> bool { std::lock_guard lock(mutex_); discovery::Key k; std::ranges::copy(n.view(), k.begin()); return paths_.verified(k).has_value(); }
 
     auto Device::flush_tun_sync(std::chrono::milliseconds timeout) noexcept -> bool {
         if (options_.interface.empty()) return true;
@@ -413,7 +411,6 @@ namespace tailscale::wireguard_tun {
     auto Device::drained() const noexcept -> bool { return netlink_.drained(); }
     auto Device::shutdown_tun() noexcept -> bool { { std::lock_guard lock(mutex_); closed_ = true; revoke_locked(); } netlink_.shutdown_and_join(); return netlink_.drained(); }
     auto Device::set_tun_wake(void (*fn)(void*) noexcept, void* ctx) noexcept -> void { netlink_.set_notify_cb(fn, ctx); }
-    auto Device::watch_fds() const noexcept -> std::array<int, 2> { std::lock_guard lock(mutex_); return {port_ ? port_->native_handle() : -1, netlink_.native_fd()}; }
     auto Device::watch_fds_with_gen() const noexcept -> std::pair<std::array<int, 2>, std::uint64_t> { std::lock_guard lock(mutex_); auto [fd, gen] = netlink_.native_fd_with_gen(); return {{port_ ? port_->native_handle() : -1, fd}, gen}; }
     auto Device::device_name() const -> std::string { return netlink_.device_name(); }
     auto Device::has_active_peers() const noexcept -> bool { std::lock_guard lock(mutex_); return !peers_.empty(); }

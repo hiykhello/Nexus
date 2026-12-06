@@ -43,8 +43,6 @@ export namespace state {
         -> std::expected<void, StateError>;
     auto same_directory_entry(NativeHandle held_dir, NativeHandle parent_dir, std::string_view name)
         -> std::expected<bool, StateError>;
-    auto read_dir_file(NativeHandle dir, std::string_view name, std::size_t max_bytes, bool require_private)
-        -> std::expected<std::vector<std::byte>, StateError>;
     auto write_dir_file_atomic(NativeHandle dir, std::string_view name, std::string_view tmp_prefix,
                                std::span<std::byte const> data, Stage stage) -> std::expected<void, StateError>;
 

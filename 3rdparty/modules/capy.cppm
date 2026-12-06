@@ -5,7 +5,6 @@ module;
 #include <boost/capy/task.hpp>
 #include <boost/capy/when_all.hpp>
 #include <boost/capy/when_any.hpp>
-#include <boost/capy/ex/root_promise_base.hpp>
 #include <boost/capy/ex/run.hpp>
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/ex/execution_context.hpp>
@@ -24,14 +23,9 @@ export namespace capy {
     using ::boost::capy::execution_context;
     using ::boost::capy::const_buffer;
     using ::boost::capy::mutable_buffer;
-    using ::boost::capy::frame_cb;
-    using ::boost::capy::work_node;
     using ::boost::capy::chain_state;
     using ::boost::capy::coro_chain;
     using ::boost::capy::chain_queue;
-    using ::boost::capy::work_item;
-    using ::boost::capy::work_queue;
-    using ::boost::capy::root_promise_base;
     using ::boost::capy::task;
     using ::coro::quitter;
     using ::boost::capy::when_all;

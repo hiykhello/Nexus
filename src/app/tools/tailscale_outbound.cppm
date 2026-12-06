@@ -108,7 +108,6 @@ export namespace cli::tailscale_outbound {
                                          std::uint64_t config_generation = 0) -> DnsQueryPlan;
 
     [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag, std::uint64_t config_generation = 0) -> DnsMetadata;
-    [[nodiscard]] auto all_dns_metadata(std::uint64_t config_generation = 0) -> DnsMetadata;
     [[nodiscard]] auto dns_metadata_epoch() noexcept -> std::uint64_t;
     auto set_dns_metadata_change_hook(void(*fn)() noexcept) noexcept -> void;
 
@@ -147,8 +146,6 @@ export namespace cli::tailscale_outbound {
                                 std::int64_t now_epoch, std::int64_t min_validity_s = 0) -> std::optional<CertPem>;
     using CertCommitFn = functional::function_ref<std::expected<void, std::string>(std::string_view state_dir)>;
 
-    [[nodiscard]] auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
-        -> std::expected<void, std::string>;
     [[nodiscard]] auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
                                                  std::string_view domain, CertPem cert)
         -> std::expected<void, std::string>;

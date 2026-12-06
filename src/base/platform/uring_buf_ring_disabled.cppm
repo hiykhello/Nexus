@@ -35,9 +35,6 @@ export namespace platform {
         [[nodiscard]] static auto create(UringBufRingConfig = {}) -> std::expected<UringMultishotLoop, int> {
             return std::unexpected(EOPNOTSUPP);
         }
-        [[nodiscard]] auto arm_recv_multishot(int, std::uint64_t) noexcept -> std::expected<void, int> {
-            return std::unexpected(EOPNOTSUPP);
-        }
         [[nodiscard]] auto arm_read_multishot(int, std::uint64_t) noexcept -> std::expected<void, int> {
             return std::unexpected(EOPNOTSUPP);
         }

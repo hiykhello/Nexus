@@ -14,5 +14,5 @@ namespace relay {
         splice_pipes.reset();
         return true;
     }
-    auto relay_splice(Session&, bool, bool) -> capy::task<std::optional<bool>> { co_return std::nullopt; }
+    auto relay_splice(Session&, bool) -> capy::task<std::optional<bool>> { co_return std::nullopt; }
 }

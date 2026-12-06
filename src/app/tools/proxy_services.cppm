@@ -1,9 +1,25 @@
 export module cli.proxy_services;
 import std;
 import config;
+import corosio;
 import functional;
 import logging;
 import logging.cli;
+import platform.ip_address;
+
+export namespace cli::svc_detail {
+    [[nodiscard]] inline auto parse_ip_ep(std::string_view host, std::uint16_t port, std::string_view err_prefix)
+        -> std::expected<corosio::endpoint, std::string> {
+        auto ip = platform::parse_ip_address(host);
+        if (!ip) return std::unexpected(std::string(err_prefix) + std::string(host));
+        if (ip->size == 4) {
+            corosio::ipv4_address::bytes_type b{};
+            std::copy_n(ip->bytes.begin(), 4, b.begin());
+            return corosio::endpoint(corosio::ipv4_address(b), port);
+        }
+        return corosio::endpoint(corosio::ipv6_address(ip->bytes), port);
+    }
+}
 
 namespace cli::cert_provider_detail {
     struct IssuedCertBundle {
@@ -151,9 +167,7 @@ export namespace cli {
     [[nodiscard]] auto acme_alpn01_port(ServiceHandle const&) noexcept -> std::uint16_t;
     [[nodiscard]] auto acme_credential_generation(ServiceHandle const&) noexcept -> std::uint64_t;
     [[nodiscard]] auto acme_has_valid_credential(ServiceHandle const&) noexcept -> bool;
-    [[nodiscard]] auto acme_credential_provider_erased(ServiceHandle const&) noexcept -> std::shared_ptr<void>;
     [[nodiscard]] auto acme_dns01_record(ServiceHandle const&, std::string_view domain) -> std::optional<std::string>;
-    [[nodiscard]] auto tailscale_cert_provider_credential_erased(ServiceHandle const&) noexcept -> std::shared_ptr<void>;
     [[nodiscard]] auto tailscale_cert_provider_generation(ServiceHandle const&) noexcept -> std::uint64_t;
     [[nodiscard]] auto tailscale_cert_provider_domains(ServiceHandle const&) -> std::vector<std::string>;
     [[nodiscard]] auto tailscale_cert_provider_sync(ServiceHandle&, std::string_view sni = {})
@@ -168,8 +182,6 @@ export namespace cli {
     auto tailscale_cert_provider_configure_acme(
         ServiceHandle&, std::string directory_url, std::string ca_file = {},
         std::int64_t renew_before_seconds = 30 * 24 * 3600) -> void;
-    [[nodiscard]] auto tailscale_cert_provider_issue_now(ServiceHandle&, logging::Runtime* logs = nullptr)
-        -> std::expected<std::uint64_t, std::string>;
     [[nodiscard]] auto tor_signal_newnym(ServiceHandle&) -> std::expected<void, std::string>;
     [[nodiscard]] auto tor_query_bootstrap(ServiceHandle&) -> std::expected<int, std::string>;
     [[nodiscard]] auto derp_bound_port(ServiceHandle const&) noexcept -> std::uint16_t;

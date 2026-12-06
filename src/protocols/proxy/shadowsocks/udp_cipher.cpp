@@ -296,16 +296,4 @@ namespace shadowsocks {
         if (!opened) return std::unexpected(opened.error());
         return UdpPlaintext{opened->separate_header,std::move(body)};
     }
-
-    auto open_udp_aes_body(std::span<std::uint8_t const> psk,
-        std::array<std::uint8_t,16> header,std::span<std::uint8_t const> ciphertext)
-        -> std::expected<UdpPlaintext,UdpCipherError> {
-        if (psk.size()!=16 && psk.size()!=32) return std::unexpected(UdpCipherError::invalid_key);
-        if (ciphertext.size()<16 || ciphertext.size()>max_packet-header.size())
-            return std::unexpected(UdpCipherError::invalid_length);
-        std::vector<std::uint8_t> body(ciphertext.size()-16);
-        auto opened=open_udp_aes_body_into(psk,header,ciphertext,body);
-        if (!opened) return std::unexpected(opened.error());
-        return UdpPlaintext{opened->separate_header,std::move(body)};
-    }
 }

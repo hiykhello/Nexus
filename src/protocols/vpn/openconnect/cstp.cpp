@@ -77,9 +77,4 @@ namespace openconnect {
         ++tx_frames_;
         return CstpFrame{.type = CstpType::keepalive, .payload = {}};
     }
-
-    auto Session::trigger_reconnect() noexcept -> void {
-        dtls_active_ = false;
-        state_ = State::reconnecting;
-    }
 }

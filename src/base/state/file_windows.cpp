@@ -286,24 +286,6 @@ namespace state {
         return {};
     }
 
-    auto read_dir_file(NativeHandle dir, std::string_view name, std::size_t max_bytes, bool require_private)
-        -> std::expected<std::vector<std::byte>, StateError> {
-        auto fd = open_dir_read(dir, name, require_private, Stage::open);
-        if (!fd) return std::unexpected(fd.error());
-        auto sz = handle_size(fd->get(), Stage::read);
-        if (!sz) return std::unexpected(sz.error());
-        if (*sz > max_bytes) return std::unexpected(StateError{Stage::format});
-        std::vector<std::byte> out(static_cast<std::size_t>(*sz));
-        auto got = read_handle(fd->get(), out, Stage::read);
-        if (!got) return std::unexpected(got.error());
-        if (*got != out.size()) return std::unexpected(StateError{Stage::format});
-        std::byte probe{};
-        auto extra = read_handle(fd->get(), std::span(&probe, 1), Stage::read);
-        if (!extra) return std::unexpected(extra.error());
-        if (*extra != 0) return std::unexpected(StateError{Stage::format});
-        return out;
-    }
-
     auto write_dir_file_atomic(NativeHandle dir, std::string_view name, std::string_view tmp_prefix,
                                std::span<std::byte const> data, Stage stage) -> std::expected<void, StateError> {
         auto cleared = unlink_dir_file(dir, tmp_prefix, Stage::remove_stage);

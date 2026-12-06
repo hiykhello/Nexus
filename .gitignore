@@ -15,8 +15,10 @@ __pycache__/
 /gcm.cache/
 /.agents/
 /android/.gradle/
+/android/.kotlin/
 /android/build/
 /android/*/build/
 /android/local.properties
 /apple/.build/
 /apple/.swiftpm/
+**/.xlings-index-cache.json

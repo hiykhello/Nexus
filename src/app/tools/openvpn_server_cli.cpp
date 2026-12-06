@@ -433,30 +433,6 @@ namespace cli {
         auto s = entries_[index]->host->stats();
         return {s.active_clients, s.handshakes_completed, s.rekeys_completed, s.mtls_verified_clients, s.exit_notifies_received, s.data_rx_packets, s.data_tx_packets};
     }
-    auto OpenVpnServerRuntime::inject_ip_packet(std::size_t index, std::span<std::uint8_t const> ip_packet) -> bool {
-        if (index >= entries_.size() || ip_packet.empty()) return false;
-        auto& e = *entries_[index];
-        if (!e.host || !e.io || e.stopping.load(std::memory_order_acquire)) return false;
-        if (!e.worker.joinable() || std::this_thread::get_id() == e.worker.get_id()) {
-            bool ok = e.host->send_ip_packet(ip_packet);
-            if (ok && e.hooks) e.hooks->packets_out.fetch_add(1, std::memory_order_relaxed);
-            return ok;
-        }
-        auto prom = std::make_shared<std::promise<bool>>();
-        auto fut = prom->get_future();
-        std::vector<std::uint8_t> copy(ip_packet.begin(), ip_packet.end());
-        try {
-            capy::run_async(e.io->get_executor(), []() noexcept {},
-                [prom](std::exception_ptr) noexcept { try { prom->set_value(false); } catch (...) {} })(
-                [](std::shared_ptr<relay::endpoints::OpenVpnServerHost> h, std::shared_ptr<OpenVpnServerPacketHooks> hk,
-                   std::vector<std::uint8_t> pkt, std::shared_ptr<std::promise<bool>> p) -> capy::task<> {
-                    bool ok = h && h->send_ip_packet(pkt);
-                    if (ok && hk) hk->packets_out.fetch_add(1, std::memory_order_relaxed);
-                    p->set_value(ok); co_return;
-                }(e.host, e.hooks, std::move(copy), prom));
-        } catch (...) { return false; }
-        return fut.wait_for(std::chrono::seconds(2)) == std::future_status::ready && fut.get();
-    }
     auto OpenVpnServerRuntime::stop() noexcept -> void { for (auto& e : entries_) if (e) e->stop(); started_ = false; }
     auto OpenVpnServerRuntime::begin_drain() noexcept -> void { for (auto& e : entries_) if (e) e->begin_drain(); }
     auto OpenVpnServerRuntime::drained() const noexcept -> bool {

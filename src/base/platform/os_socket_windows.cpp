@@ -58,15 +58,6 @@ namespace platform {
             reinterpret_cast<char const*>(&one), sizeof(one));
     }
 
-    auto query_peer_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
-        if (handle == kInvalidSocketHandle) return std::nullopt;
-        sockaddr_storage ss{};
-        int len = static_cast<int>(sizeof(ss));
-        if (::getpeername(static_cast<SOCKET>(handle), reinterpret_cast<sockaddr*>(&ss), &len) != 0 || len <= 0)
-            return std::nullopt;
-        return decode_sockaddr_peer_scoped(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
-    }
-
     auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
         if (handle == kInvalidSocketHandle) return std::nullopt;
         sockaddr_storage ss{};

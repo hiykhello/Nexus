@@ -31,7 +31,6 @@ import shadowsocks.corosio_relay;
 import net.stream_relay;
 import net.tcp_connect;
 import net.tcp_fast_open_stream;
-import platform.ip_address;
 import uot;
 import :shadowsocks_native;
 #ifdef NEXUS_TEST_TUNNEL_PROFILE
@@ -41,21 +40,6 @@ extern "C" void nexus_test_tunnel_profile_destroy();
 #endif
 namespace relay {
     namespace {
-        auto parse_static_endpoint(std::string_view host,std::uint16_t port) noexcept -> std::optional<io::endpoint> {
-            auto parsed=platform::parse_ip_address(host);
-            if (!parsed) return std::nullopt;
-            if (parsed->size==4) {
-                io::ipv4_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(),4,b.begin());
-                return io::endpoint(io::ipv4_address(b),port);
-            }
-            if (parsed->size==16) {
-                io::ipv6_address::bytes_type b{};
-                std::copy_n(parsed->bytes.begin(),16,b.begin());
-                return io::endpoint(io::ipv6_address(b),port);
-            }
-            return std::nullopt;
-        }
         using AddressBuf = containers::inplace_vector<std::uint8_t, 264>;
         struct Profile {
             std::string host; std::uint16_t port; std::optional<io::endpoint> static_endpoint;

@@ -75,7 +75,6 @@ export namespace dns {
         auto stop() noexcept -> void;
         auto drained() noexcept -> bool;
         auto failure() const noexcept -> std::exception_ptr;
-        auto io_failure() const noexcept -> std::error_code;
         auto healthy() const noexcept -> bool;
         auto dropped() const noexcept -> std::uint64_t;
         auto send_failures() const noexcept -> std::uint64_t;

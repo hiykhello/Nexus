@@ -313,7 +313,7 @@ namespace cli {
 
         auto bind_acc = [](corosio::tcp_acceptor& acc, std::string_view host, std::uint16_t port, std::string_view tag)
             -> std::expected<std::uint16_t, std::string> {
-            auto ep = parse_ip_ep(host, port);
+            auto ep = svc_detail::parse_ip_ep(host, port, "acme: invalid listen IP: ");
             if (!ep) return std::unexpected(ep.error());
             if (auto ec = acc.open(ep->address().family()); ec) return std::unexpected(std::format("acme {} open: {}", tag, ec.message()));
             if (auto ec = corosio::set_listener_address_reuse(acc); ec) return std::unexpected(std::format("acme {} reuse: {}", tag, ec.message()));
@@ -359,9 +359,6 @@ namespace cli {
     }
     auto acme_has_valid_credential(ServiceHandle const& h) noexcept -> bool {
         return h.state && !static_cast<AcmeRuntimeState const*>(h.state.get())->live_credential->empty();
-    }
-    auto acme_credential_provider_erased(ServiceHandle const& h) noexcept -> std::shared_ptr<void> {
-        return h.state ? std::static_pointer_cast<void>(static_cast<AcmeRuntimeState const*>(h.state.get())->live_credential) : nullptr;
     }
     auto acme_dns01_record(ServiceHandle const& h, std::string_view domain) -> std::optional<std::string> {
         if (!h.state) return std::nullopt;

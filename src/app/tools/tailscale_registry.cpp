@@ -373,13 +373,6 @@ namespace cli::tailscale_endpoint {
         return Registration{this, std::move(tag), alias_token, it->second.services, next_config_generation, true};
     }
 
-    auto EndpointRegistry::find_slot(std::string_view tag) const -> std::optional<Slot> {
-        std::lock_guard lock(mutex_);
-        auto it = entries_.find(tag);
-        if (it == entries_.end()) return std::nullopt;
-        return it->second;
-    }
-
     auto EndpointRegistry::find(std::string_view tag, std::uint64_t config_generation) const -> std::shared_ptr<EndpointServices> {
         std::lock_guard lock(mutex_);
         if (config_generation != 0) {
@@ -398,25 +391,5 @@ namespace cli::tailscale_endpoint {
         std::lock_guard lock(mutex_);
         auto it = entries_.find(tag);
         return it == entries_.end() ? 0 : it->second.generation;
-    }
-
-    auto EndpointRegistry::snapshot_all(std::uint64_t config_generation) const -> std::vector<std::shared_ptr<EndpointServices>> {
-        std::lock_guard lock(mutex_);
-        std::vector<std::shared_ptr<EndpointServices>> out;
-        if (config_generation != 0) {
-            std::vector<std::string_view> seen;
-            for (auto const& [k, v] : by_config_gen_) {
-                if (k.config_generation != config_generation) continue;
-                if (auto svc = v.resolve()) { seen.push_back(k.tag); out.push_back(std::move(svc)); }
-            }
-            for (auto const& [tag, slot] : entries_) {
-                if (!slot.services || !slot.services->is_system_mode()) continue;
-                if (std::ranges::find(seen, std::string_view(tag)) == seen.end()) out.push_back(slot.services);
-            }
-            return out;
-        }
-        out.reserve(entries_.size());
-        for (auto const& [k, v] : entries_) if (v.services) out.push_back(v.services);
-        return out;
     }
 }

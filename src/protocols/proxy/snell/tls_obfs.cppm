@@ -95,19 +95,6 @@ export namespace snell {
             co_return ReadExactResult{{}, false};
         }
 
-        auto skip_exact(std::size_t total, bool allow_clean_eof_at_start) -> capy::task<ReadExactResult> {
-            std::array<std::uint8_t, 256> scratch{};
-            bool at_start = allow_clean_eof_at_start;
-            while (total > 0) {
-                auto const chunk = std::min(total, scratch.size());
-                auto res = co_await read_exact(std::span(scratch).first(chunk), at_start);
-                if (res.clean_eof || res.error) co_return res;
-                at_start = false;
-                total -= chunk;
-            }
-            co_return ReadExactResult{{}, false};
-        }
-
         auto read_client_hello_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
             std::array<std::uint8_t, tls_obfs_client_hello_payload_offset> hdr{};
             auto res = co_await read_exact(hdr, false);

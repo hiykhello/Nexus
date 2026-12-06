@@ -191,7 +191,6 @@ namespace relay {
         DirectBufferPool* direct_buffers = nullptr;
         SplicePipePool* splice_pipe_pool = nullptr;
         std::size_t splice_max_idle_pipes = SplicePipePool::kMaxIdlePipes;
-        std::array<bool, 2> splice_wait_busy{};
         [[nodiscard]] auto needs_source_owner(rules::RouteProgram const& policy) const noexcept -> bool {
             auto const* program = ordered_tcp ? &ordered_tcp->program : nullptr;
             return find_process || policy.uses_process() || policy.uses_source_uid() ||
@@ -359,7 +358,10 @@ namespace relay {
         if (!socket.is_open()) return {};
         return normalize_v4_mapped_endpoint(socket.local_endpoint());
     }
-    [[nodiscard]] auto accepted_peer(io::tcp_socket const&) noexcept -> io::endpoint;
+    [[nodiscard]] inline auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
+        if (!socket.is_open()) return {};
+        return normalize_v4_mapped_endpoint(socket.remote_endpoint());
+    }
     inline auto traffic_endpoint(io::endpoint const& endpoint) noexcept -> net::UdpEndpoint {
         auto address = endpoint.address();
         net::UdpEndpoint result{address.is_v4() ? std::uint8_t{4} : std::uint8_t{6}, {}, endpoint.port()};

@@ -23,13 +23,6 @@ namespace tls {
         }
     }
 
-    auto RecordLayer::create_tls12_gcm(RecordDirection direction,crypto::Aead algorithm,
-        std::span<std::uint8_t const> key,std::span<std::uint8_t const,4> iv) -> std::expected<RecordLayer,RecordError> {
-        if (algorithm!=crypto::Aead::aes_128_gcm && algorithm!=crypto::Aead::aes_256_gcm)
-            return std::unexpected(RecordError::invalid_key);
-        return create_tls12(direction,algorithm,key,iv);
-    }
-
     auto RecordLayer::create_tls12(RecordDirection direction,crypto::Aead algorithm,
         std::span<std::uint8_t const> key,std::span<std::uint8_t const> iv) -> std::expected<RecordLayer,RecordError> {
         if (iv.size()!=(algorithm==crypto::Aead::chacha20_poly1305 ? 12u : 4u))

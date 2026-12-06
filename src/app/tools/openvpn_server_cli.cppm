@@ -85,7 +85,6 @@ export namespace cli {
         [[nodiscard]] auto endpoint_healthy(std::size_t index) const noexcept -> bool;
         [[nodiscard]] auto device_name(std::size_t index) const -> std::string;
         [[nodiscard]] auto stats(std::size_t index) const -> OpenVpnServerRuntimeStats;
-        [[nodiscard]] auto inject_ip_packet(std::size_t index, std::span<std::uint8_t const> ip_packet) -> bool;
         [[nodiscard]] auto healthy() const noexcept -> bool;
         [[nodiscard]] auto failure() const -> std::optional<std::string>;
         auto begin_drain() noexcept -> void;

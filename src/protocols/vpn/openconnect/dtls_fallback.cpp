@@ -92,14 +92,6 @@ namespace openconnect {
         return FallbackAction::none;
     }
 
-    auto DtlsFallbackController::on_unsupported(Session& session) noexcept -> FallbackAction {
-        active_ = false;
-        established_ = false;
-        reason_ = FallbackReason::unsupported_peer;
-        session.fallback_to_cstp();
-        return FallbackAction::fallback_to_cstp;
-    }
-
     auto DtlsFallbackController::poll(std::uint64_t now_ms, Session& session) noexcept -> FallbackAction {
         if (!active_) return FallbackAction::none;
         if (!established_) {

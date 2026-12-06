@@ -351,11 +351,6 @@ namespace cli {
         return ServiceHandle::create(std::move(st), &tick_tailscale_cert_provider);
     }
 
-    auto tailscale_cert_provider_credential_erased(ServiceHandle const& handle) noexcept -> std::shared_ptr<void> {
-        auto const* st = static_cast<TailscaleCertProviderState const*>(handle.state.get());
-        return st ? st->credential : nullptr;
-    }
-
     auto tailscale_cert_provider_generation(ServiceHandle const& handle) noexcept -> std::uint64_t {
         auto const* st = static_cast<TailscaleCertProviderState const*>(handle.state.get());
         return st ? cert_provider_detail::credential_generation(st->credential) : 0;
@@ -406,14 +401,6 @@ namespace cli {
         if (!directory_url.empty()) st->acme_directory_url = std::move(directory_url);
         st->acme_ca_file = std::move(ca_file);
         st->renew_before_seconds = renew_before_seconds;
-    }
-
-    auto tailscale_cert_provider_issue_now(ServiceHandle& handle, logging::Runtime* logs)
-        -> std::expected<std::uint64_t, std::string> {
-        auto* st = static_cast<TailscaleCertProviderState*>(handle.state.get());
-        if (!st) return std::unexpected("Tailscale certificate-provider handle is empty");
-        auto domains = tailscale_outbound::cert_domains(st->endpoint_tag);
-        return st->run_issuance_once(domains, logs, {});
     }
 
     auto OptionalServicesRuntime::start(config::ServicesConfig const& cfg, logging::Runtime& logs, ServiceHooks hooks)

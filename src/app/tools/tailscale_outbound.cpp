@@ -313,22 +313,6 @@ namespace cli::tailscale_outbound {
         return out;
     }
 
-    auto all_dns_metadata(std::uint64_t config_generation) -> DnsMetadata {
-        DnsMetadata out;
-        auto add_unique = [](std::vector<std::string>& dst, std::vector<std::string> const& src) {
-            for (auto const& v : src) {
-                if (!v.empty() && std::ranges::find(dst, v) == dst.end()) dst.push_back(v);
-            }
-        };
-        for (auto const& svc : tailscale_endpoint::EndpointRegistry::instance().snapshot_all(config_generation)) {
-            if (auto eng = svc->dns_engine(); eng && eng->ready()) {
-                add_unique(out.server_addresses, eng->server_addresses());
-                add_unique(out.search_domains, eng->search_domains());
-            }
-        }
-        return out;
-    }
-
     auto dns_metadata_epoch() noexcept -> std::uint64_t {
         return tailscale_endpoint::EndpointRegistry::metadata_epoch();
     }
@@ -379,11 +363,6 @@ namespace cli::tailscale_outbound {
         out.not_after_epoch = found->not_after_epoch;
         out.domains = found->domains;
         return out;
-    }
-
-    auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
-        -> std::expected<void, std::string> {
-        return cert_store_for_generation(endpoint_tag, 0, domain, std::move(cert));
     }
 
     auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,

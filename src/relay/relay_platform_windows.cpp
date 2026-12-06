@@ -19,11 +19,6 @@ import :tcp_listener_helpers;
 import :platform;
 
 namespace relay {
-    auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        if (!socket.is_open()) return {};
-        return normalize_v4_mapped_endpoint(socket.remote_endpoint());
-    }
-
     auto direct_wake_requires_eager_notify() noexcept -> bool {
         return true;
     }

@@ -40,10 +40,6 @@ export namespace cli::tailscale_endpoint {
         inline auto notify_metadata_change() noexcept -> void {
             if (auto* fn = metadata_change_hook().load(std::memory_order_acquire)) fn();
         }
-        inline auto bump_metadata_epoch() noexcept -> void {
-            bump_metadata_epoch_only();
-            notify_metadata_change();
-        }
     }
 
     inline auto set_metadata_change_hook(void(*fn)() noexcept) noexcept -> void {
@@ -236,7 +232,6 @@ export namespace cli::tailscale_endpoint {
         [[nodiscard]] auto register_endpoint(std::string tag, std::shared_ptr<EndpointServices> services,
                                              std::uint64_t config_generation = 0) -> Registration;
         [[nodiscard]] auto alias_generation(std::string tag, std::uint64_t next_config_generation) -> Registration;
-        [[nodiscard]] auto find_slot(std::string_view tag) const -> std::optional<Slot>;
 
         template<class Fn>
         auto with_authorized_slot(std::string_view tag, std::uint64_t expected_generation, Fn&& fn) const
@@ -253,7 +248,5 @@ export namespace cli::tailscale_endpoint {
         [[nodiscard]] auto find(std::string_view tag, std::uint64_t config_generation = 0) const
             -> std::shared_ptr<EndpointServices>;
         [[nodiscard]] auto find_generation(std::string_view tag) const -> std::uint64_t;
-        [[nodiscard]] auto snapshot_all(std::uint64_t config_generation = 0) const
-            -> std::vector<std::shared_ptr<EndpointServices>>;
     };
 }

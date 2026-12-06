@@ -26,6 +26,7 @@ import openvpn.types;
 import openvpn.wire;
 import openvpn.session;
 import relay.listener_options;
+import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openvpn_server_pool;
 import relay.endpoints.openvpn_server_session;
 import capy;
@@ -43,11 +44,6 @@ namespace relay::endpoints {
             ServerEndpointKey k{.v6 = ep.address().is_v6(), .port = ep.port()};
             if (k.v6) std::ranges::copy(ep.address().to_v6().to_bytes(), k.addr.begin()); else std::ranges::copy(ep.address().to_v4().to_bytes(), k.addr.begin());
             return k;
-        }
-        auto to_socket_peer(io::endpoint const& ep) noexcept -> platform::SocketPeer {
-            platform::SocketPeer p{.family = static_cast<std::uint8_t>(ep.address().is_v4() ? 4 : 6), .port = ep.port()};
-            if (p.family == 4) std::ranges::copy(ep.address().to_v4().to_bytes(), p.address.begin()); else std::ranges::copy(ep.address().to_v6().to_bytes(), p.address.begin());
-            return p;
         }
         auto make_listen_endpoint(config::OpenVpnServerEndpoint const& cfg) -> std::expected<io::endpoint, std::string> {
             auto mk = [&](bool v6, std::span<std::uint8_t const> a) {

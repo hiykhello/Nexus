@@ -90,7 +90,4 @@ export namespace shadowsocks {
     [[nodiscard]] auto open_udp(std::span<std::uint8_t const> psk, std::span<std::uint8_t const> packet,
                                CipherMethod method=CipherMethod::aes)
         -> std::expected<UdpPlaintext,UdpCipherError>;
-    [[nodiscard]] auto open_udp_aes_body(std::span<std::uint8_t const> psk,
-        std::array<std::uint8_t,16> header,std::span<std::uint8_t const> ciphertext)
-        -> std::expected<UdpPlaintext,UdpCipherError>;
 }

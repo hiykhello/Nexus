@@ -137,24 +137,6 @@ namespace platform {
         return loop;
     }
 
-    auto UringMultishotLoop::arm_recv_multishot(int fd, std::uint64_t tag) noexcept
-        -> std::expected<void, int> {
-        if (!ring_init_ || !buf_ring_ || fd < 0 || tag == kCancelTag) return std::unexpected(EINVAL);
-        auto* ring = ring_of(ring_storage_);
-        struct io_uring_sqe* sqe = io_uring_get_sqe(ring);
-        if (!sqe) {
-            if (int rc = io_uring_submit(ring); rc < 0) return std::unexpected(-rc);
-            sqe = io_uring_get_sqe(ring);
-            if (!sqe) return std::unexpected(EAGAIN);
-        }
-        io_uring_prep_recv_multishot(sqe, fd, nullptr, 0, 0);
-        sqe->flags |= IOSQE_BUFFER_SELECT;
-        sqe->buf_group = bgid_;
-        io_uring_sqe_set_data64(sqe, tag);
-        ++stats_.rearms;
-        return {};
-    }
-
     auto UringMultishotLoop::arm_read_multishot(int fd, std::uint64_t tag) noexcept
         -> std::expected<void, int> {
         if (!ring_init_ || !buf_ring_ || fd < 0 || tag == kCancelTag) return std::unexpected(EINVAL);

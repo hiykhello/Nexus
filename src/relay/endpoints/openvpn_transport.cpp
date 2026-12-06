@@ -82,7 +82,7 @@ namespace relay::ovpn_detail {
         } else {
             if (tx_ring.empty() && !udp_tx_in_flight && udp && udp->is_open() && platform::has_nonblock_udp_sendto()) {
                 auto const r = platform::try_sendto_nonblock(
-                    platform::to_socket_handle(udp->native_handle()), to_socket_peer(udp_target),
+                    platform::to_socket_handle(udp->native_handle()), endpoints::to_socket_peer(udp_target),
                     std::as_bytes(std::span(pkt)));
                 if (r.status == platform::FastIoStatus::ok) return true;
             }
@@ -117,7 +117,7 @@ namespace relay::ovpn_detail {
             auto n = h->data.seal_data_v2_to(wire, payload);
             if (!n) return false;
             auto const r = platform::try_sendto_nonblock(
-                platform::to_socket_handle(h->udp->native_handle()), to_socket_peer(h->udp_target),
+                platform::to_socket_handle(h->udp->native_handle()), endpoints::to_socket_peer(h->udp_target),
                 std::as_bytes(std::span(wire).first(*n)));
             if (r.status == platform::FastIoStatus::ok) {
                 ok = true;
@@ -291,7 +291,7 @@ namespace relay::ovpn_detail {
     auto HostState::udp_tx_loop(HostState* h) -> capy::task<capy::results<>> {
         struct FinishGuard { HostState* h; ~FinishGuard() { h->udp_tx_finished = true; h->udp_tx_draining = false; h->exit_notify_pkts.clear(); h->timer_wake.set(); if (h->stopped && h->udp) h->udp->cancel(); } } guard{h};
         bool const fast = platform::has_nonblock_udp_sendto();
-        auto const peer = to_socket_peer(h->udp_target);
+        auto const peer = endpoints::to_socket_peer(h->udp_target);
         auto send_one = [&](std::vector<std::uint8_t> const& pkt, std::optional<Clock::time_point> dl) -> capy::task<bool> {
             if (fast) {
                 auto const r = platform::try_sendto_nonblock(platform::to_socket_handle(h->udp->native_handle()), peer, std::as_bytes(std::span(pkt)));

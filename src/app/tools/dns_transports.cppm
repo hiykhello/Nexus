@@ -71,7 +71,6 @@ namespace cli {
 export namespace cli {
     using DnsProtection=dns::detail::Protection;
 
-    [[nodiscard]] auto dns_system_trust_identity() -> std::expected<std::string, std::string>;
     [[nodiscard]] auto convert_mdns_response(dns::Question const& question, std::uint16_t id,
         std::span<std::uint8_t const> mdns_wire) -> std::expected<std::optional<dns::Response>, dns::detail::UdpError>;
     [[nodiscard]] auto resolve_dhcp_endpoint(platform::IpAddress const& ip, std::string_view scope,

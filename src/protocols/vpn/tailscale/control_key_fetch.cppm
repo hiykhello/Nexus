@@ -88,10 +88,6 @@ export namespace tailscale::control_key_fetch {
     [[nodiscard]] auto parse_key_response_json(std::string_view body) noexcept
         -> std::expected<ControlPublicKeys, Failure>;
 
-    // Validates HTTP status code (must be 200) and parses the JSON body.
-    [[nodiscard]] auto parse_key_response(unsigned status, std::span<std::uint8_t const> body) noexcept
-        -> std::expected<ControlPublicKeys, Failure>;
-
     // Incremental HTTP/1.1 response decoder bounded to max_header_bytes + max_key_response_bytes.
     class KeyHttpResponseDecoder {
         enum class Stage : std::uint8_t { header, fixed, chunked, close_delimited, complete, failed };

@@ -4,7 +4,6 @@ module;
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
-#include <unistd.h>
 
 module relay;
 import std;
@@ -22,30 +21,6 @@ namespace relay {
                 handle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max()))
                 return -1;
             return static_cast<int>(handle);
-        }
-
-        auto accepted_peer_endpoint(io::tcp_socket const& socket) noexcept -> io::endpoint {
-            auto const raw = socket.native_handle();
-            if (raw < 0) return {};
-            sockaddr_storage storage{};
-            socklen_t size = sizeof(storage);
-            if (::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size) != 0) return {};
-            if (storage.ss_family == AF_INET && size >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
-                sockaddr_in peer{};
-                std::memcpy(&peer, &storage, sizeof(peer));
-                io::ipv4_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin_addr, bytes.size());
-                return {io::ipv4_address(bytes), platform::net_to_host16(peer.sin_port)};
-            }
-            if (storage.ss_family == AF_INET6 && size >= static_cast<socklen_t>(sizeof(sockaddr_in6))) {
-                sockaddr_in6 peer{};
-                std::memcpy(&peer, &storage, sizeof(peer));
-                io::ipv6_address::bytes_type bytes;
-                std::memcpy(bytes.data(), &peer.sin6_addr, bytes.size());
-                return normalize_v4_mapped_endpoint(
-                    {io::ipv6_address(bytes, peer.sin6_scope_id), platform::net_to_host16(peer.sin6_port)});
-            }
-            return {};
         }
 
         auto sockaddr_to_io_endpoint(sockaddr_storage const& s, socklen_t len) noexcept -> std::optional<io::endpoint> {
@@ -87,12 +62,6 @@ namespace relay {
             std::memcpy(&out, &in, sizeof(in));
             return static_cast<socklen_t>(sizeof(in));
         }
-    }
-
-    auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        // Linux io_uring multishot accept shares one peer_storage across CQEs;
-        // read the accepted fd via getpeername instead of trusting cached peer.
-        return accepted_peer_endpoint(socket);
     }
 
     namespace tcp_listener_detail {

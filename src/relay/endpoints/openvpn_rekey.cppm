@@ -10,7 +10,7 @@ import config;
 import crypto;
 import rulefile;
 import platform.linux_random;
-import platform.socket_fast_io;
+import relay.endpoints.vpn_dns_registry;
 import tls.profiles;
 import tls.fingerprint;
 import tls.client_handshake_io;
@@ -23,10 +23,6 @@ import corosio;
 
 export namespace relay::ovpn_detail {
     namespace io = ::corosio;
-
-    inline auto trim_crlf(std::string& s) noexcept -> void {
-        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-    }
 
     [[nodiscard]] inline auto to_openvpn_cipher(config::OpenVpnCipher c) noexcept -> openvpn::Cipher {
         switch (c) {
@@ -101,21 +97,6 @@ export namespace relay::ovpn_detail {
         return a4 && b4 && *a4 == *b4;
     }
 
-    [[nodiscard]] inline auto to_socket_peer(io::endpoint const& ep) noexcept -> platform::SocketPeer {
-        platform::SocketPeer peer{};
-        peer.port = ep.port();
-        if (ep.address().is_v4()) {
-            peer.family = 4;
-            auto b = ep.address().to_v4().to_bytes();
-            std::ranges::copy(b, peer.address.begin());
-        } else {
-            peer.family = 6;
-            auto b = ep.address().to_v6().to_bytes();
-            std::ranges::copy(b, peer.address.begin());
-        }
-        return peer;
-    }
-
     [[nodiscard]] inline auto build_remote_candidates(config::OpenVpnClientEndpoint const& cfg, std::size_t cursor)
         -> std::vector<config::OpenVpnRemote> {
         std::vector<config::OpenVpnRemote> remotes;
@@ -158,7 +139,7 @@ export namespace relay::ovpn_detail {
         if (cfg.password_file) {
             auto f = rulefile::read_password_file(*cfg.password_file);
             if (!f) return std::unexpected("OpenVPN password-file: " + f.error());
-            pw = std::move(*f); trim_crlf(pw);
+            pw = std::move(*f); endpoints::trim_crlf(pw);
         }
         std::optional<std::array<std::uint8_t, 256>> static_key;
         std::optional<openvpn::TlsCryptV2ClientKey> v2_key;

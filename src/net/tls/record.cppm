@@ -49,8 +49,6 @@ export namespace tls {
         // Receive keys are not subject to this local send policy.
         [[nodiscard]] static auto create(RecordDirection direction, crypto::Aead algorithm,
             std::span<std::uint8_t const> key, std::span<std::uint8_t const> iv, std::uint64_t send_limit = 1u << 24) -> std::expected<RecordLayer,RecordError>;
-        [[nodiscard]] static auto create_tls12_gcm(RecordDirection direction,crypto::Aead algorithm,
-            std::span<std::uint8_t const> key,std::span<std::uint8_t const,4> iv) -> std::expected<RecordLayer,RecordError>;
         [[nodiscard]] static auto create_tls12(RecordDirection direction,crypto::Aead algorithm,
             std::span<std::uint8_t const> key,std::span<std::uint8_t const> iv) -> std::expected<RecordLayer,RecordError>;
         [[nodiscard]] auto tls12() const noexcept -> bool { return legacy_; }

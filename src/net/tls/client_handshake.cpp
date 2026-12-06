@@ -57,26 +57,6 @@ namespace tls {
         auto flight=ClientFlight::create_x25519(c,s,std::move(key)); if (!flight) return std::unexpected(ClientHandshakeError::invalid_hello);
         return setup_verifier(std::move(*flight),std::move(verifier));
     }
-    auto ClientHandshake::create_hybrid_with_verifier(std::span<std::uint8_t const> c, std::span<std::uint8_t const> s,
-        HybridClient&& key, CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError> {
-        if (!verifier) return std::unexpected(ClientHandshakeError::invalid_configuration);
-        auto flight=ClientFlight::create_hybrid(c,s,std::move(key)); if (!flight) return std::unexpected(ClientHandshakeError::invalid_hello);
-        return setup_verifier(std::move(*flight),std::move(verifier));
-    }
-    auto ClientHandshake::create_x25519_retry_with_verifier(std::span<std::uint8_t const> first, std::span<std::uint8_t const> retry,
-        std::span<std::uint8_t const> second, std::span<std::uint8_t const> server, crypto::X25519Private&& key,
-        CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError> {
-        if (!verifier) return std::unexpected(ClientHandshakeError::invalid_configuration);
-        auto flight=ClientFlight::create_x25519_retry(first,retry,second,server,std::move(key)); if (!flight) return std::unexpected(ClientHandshakeError::invalid_hello);
-        return setup_verifier(std::move(*flight),std::move(verifier));
-    }
-    auto ClientHandshake::create_hybrid_retry_with_verifier(std::span<std::uint8_t const> first, std::span<std::uint8_t const> retry,
-        std::span<std::uint8_t const> second, std::span<std::uint8_t const> server, HybridClient&& key,
-        CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError> {
-        if (!verifier) return std::unexpected(ClientHandshakeError::invalid_configuration);
-        auto flight=ClientFlight::create_hybrid_retry(first,retry,second,server,std::move(key)); if (!flight) return std::unexpected(ClientHandshakeError::invalid_hello);
-        return setup_verifier(std::move(*flight),std::move(verifier));
-    }
     auto ClientHandshake::create_x25519_retry(std::span<std::uint8_t const> first, std::span<std::uint8_t const> retry, std::span<std::uint8_t const> second, std::span<std::uint8_t const> server, crypto::X25519Private&& key,
         std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError> {
         auto flight=ClientFlight::create_x25519_retry(first,retry,second,server,std::move(key)); if (!flight) return std::unexpected(ClientHandshakeError::invalid_hello);

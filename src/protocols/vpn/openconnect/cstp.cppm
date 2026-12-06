@@ -22,7 +22,6 @@ export namespace openconnect {
         [[nodiscard]] auto handle_frame(CstpFrame const& frame) -> std::optional<CstpFrame>;
         [[nodiscard]] auto make_dpd_req() -> CstpFrame;
         [[nodiscard]] auto make_keepalive() -> CstpFrame;
-        auto trigger_reconnect() noexcept -> void;
         auto fallback_to_cstp() noexcept -> void { dtls_active_ = false; }
 
         [[nodiscard]] auto state() const noexcept -> State { return state_; }

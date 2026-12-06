@@ -43,11 +43,6 @@ namespace cli {
         }
     }
 
-    auto dns_system_trust_identity() -> std::expected<std::string, std::string> {
-        auto anchors = tls::load_shared_system_trust_bundle();
-        if (!anchors) return std::unexpected("cannot read DNS cache system trust identity");
-        return hash_trust_anchors(**anchors);
-    }
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const& options,
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
         dns::detail::TransportSnapshotRef snapshot,std::optional<std::string>* trust_identity_out,

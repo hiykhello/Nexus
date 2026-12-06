@@ -12,13 +12,10 @@ import openvpn.types;
 import openvpn.wire;
 import openvpn.control;
 import openvpn.tls_crypt;
+import relay.endpoints.vpn_dns_registry;
 
 namespace relay::endpoints::ovpn_srv_detail {
     namespace {
-        auto trim_crlf(std::string& s) noexcept -> void {
-            while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-        }
-
         auto to_ovpn_cipher(config::OpenVpnCipher c) noexcept -> openvpn::Cipher {
             switch (c) {
             case config::OpenVpnCipher::aes_128_gcm: return openvpn::Cipher::aes_128_gcm;

@@ -50,17 +50,6 @@ export namespace tls {
         [[nodiscard]] static auto create_x25519_with_verifier(std::span<std::uint8_t const> client_hello,
             std::span<std::uint8_t const> server_hello, crypto::X25519Private&& key, CertificateVerifier verifier)
             -> std::expected<ClientHandshake,ClientHandshakeError>;
-        [[nodiscard]] static auto create_hybrid_with_verifier(std::span<std::uint8_t const> client_hello,
-            std::span<std::uint8_t const> server_hello, HybridClient&& key, CertificateVerifier verifier)
-            -> std::expected<ClientHandshake,ClientHandshakeError>;
-        [[nodiscard]] static auto create_x25519_retry_with_verifier(std::span<std::uint8_t const> first,
-            std::span<std::uint8_t const> retry, std::span<std::uint8_t const> second,
-            std::span<std::uint8_t const> server, crypto::X25519Private&& key, CertificateVerifier verifier)
-            -> std::expected<ClientHandshake,ClientHandshakeError>;
-        [[nodiscard]] static auto create_hybrid_retry_with_verifier(std::span<std::uint8_t const> first,
-            std::span<std::uint8_t const> retry, std::span<std::uint8_t const> second,
-            std::span<std::uint8_t const> server, HybridClient&& key, CertificateVerifier verifier)
-            -> std::expected<ClientHandshake,ClientHandshakeError>;
         [[nodiscard]] static auto create_hybrid(std::span<std::uint8_t const> client_hello, std::span<std::uint8_t const> server_hello,
             HybridClient&& key, std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
             std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;

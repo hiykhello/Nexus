@@ -36,10 +36,6 @@ export namespace provider {
         return config::kdl::is_windows_absolute_path(path);
     }
 
-    [[nodiscard]] inline auto is_portable_absolute_path(std::string_view path) noexcept -> bool {
-        return is_posix_absolute_path(path) || is_windows_absolute_path(path);
-    }
-
     [[nodiscard]] auto is_host_absolute_path(std::string_view path) noexcept -> bool;
 
     // Lexically splits an accepted Windows absolute path into its complete openable Win32 root
