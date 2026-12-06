@@ -17,10 +17,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -43,6 +41,14 @@ import org.nexus.android.ui.theme.NexusTheme
 
 internal const val GROUPS_SORT_DEFAULT = "default"
 internal const val GROUPS_SORT_LATENCY = "latency"
+
+internal fun formatGroupModeLabel(mode: String): String = when (mode.trim().lowercase()) {
+    "selector", "select" -> "手动选择"
+    "url-test", "urltest" -> "自动测速"
+    "fallback" -> "故障转移"
+    "load-balance", "loadbalance" -> "负载均衡"
+    else -> mode.ifBlank { "手动选择" }
+}
 
 @Composable
 internal fun GroupChipRow(
@@ -101,6 +107,8 @@ internal fun GroupFilterToolbar(
     sortMode: String,
     hideTimeout: Boolean,
     showResetAuto: Boolean,
+    isProbing: Boolean = false,
+    onProbeGroup: (() -> Unit)? = null,
     onSortChange: (String) -> Unit,
     onToggleHideTimeout: () -> Unit,
     onResetAuto: () -> Unit,
@@ -194,6 +202,49 @@ internal fun GroupFilterToolbar(
             ),
             modifier = Modifier.heightIn(min = 44.dp),
         )
+        if (onProbeGroup != null) {
+            Surface(
+                onClick = {
+                    if (!isProbing) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onProbeGroup()
+                    }
+                },
+                enabled = !isProbing,
+                modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 44.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (isProbing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_speed),
+                            contentDescription = "测速",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Text(
+                        text = if (isProbing) "测速中" else "测速",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
         if (showResetAuto) {
             Surface(
                 onClick = {
@@ -221,42 +272,4 @@ internal fun GroupFilterToolbar(
             }
         }
     }
-}
-
-@Composable
-internal fun GroupProbeFab(
-    isProbing: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ExtendedFloatingActionButton(
-        onClick = { if (!isProbing) onClick() },
-        shape = RoundedCornerShape(16.dp),
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
-        modifier = modifier,
-        icon = {
-            if (isProbing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            } else {
-                Icon(
-                    painter = painterResource(R.drawable.ic_speed),
-                    contentDescription = "全部测速",
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        },
-        text = {
-            Text(
-                text = if (isProbing) "测速中" else "全部测速",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-            )
-        },
-    )
 }

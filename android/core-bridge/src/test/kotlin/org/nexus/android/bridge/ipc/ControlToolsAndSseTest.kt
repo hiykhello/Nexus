@@ -117,7 +117,7 @@ class ControlToolsAndSseTest {
         assertFalse(status.components.dns.healthy)
         assertEquals("upstream-timeout", status.components.dns.detail)
         assertTrue(status.components.tun.healthy)
-        assertEquals(listOf("dns:degraded (upstream-timeout)"), status.components.degradedSummaries())
+        assertEquals(listOf("DNS 异常 (upstream-timeout)"), status.components.degradedSummaries())
 
         val health = ControlToolsJsonParser.parseHealth(
             """{"status":"degraded","instance":"android","restart_required":true,"restart_reasons":["dns"],"components":{"listeners":{"state":"running","healthy":true,"count":1},"dns":{"state":"error","healthy":false,"count":0,"detail":"bind-failed"},"tun":{"state":"disabled","healthy":true,"count":0}}}""",

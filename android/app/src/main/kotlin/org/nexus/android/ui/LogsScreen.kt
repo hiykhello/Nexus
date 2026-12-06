@@ -3,7 +3,6 @@ package org.nexus.android.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -216,7 +214,7 @@ fun LogsScreen(
         } else {
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
                 color = ext.wellSurface,
                 border = BorderStroke(1.dp, ext.hairline),
             ) {
@@ -235,7 +233,7 @@ fun LogsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = if (sseStreaming) "实时日志流" else "运行日志",
+                                text = "日志",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -277,38 +275,6 @@ fun LogsScreen(
                                 onLogLevelChange(lvl)
                             },
                         )
-                        Surface(
-                            onClick = { pauseAutoScroll = !pauseAutoScroll },
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (pauseAutoScroll) ext.warningContainer else ext.successContainer,
-                            border = BorderStroke(
-                                1.dp,
-                                (if (pauseAutoScroll) ext.warning else ext.success).copy(alpha = 0.42f),
-                            ),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .background(
-                                            color = if (pauseAutoScroll) ext.warning else ext.success,
-                                            shape = CircleShape,
-                                        ),
-                                )
-                                Text(
-                                    text = if (pauseAutoScroll) "暂停" else "跟随",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (pauseAutoScroll) ext.warning else ext.success,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
                         if (pauseAutoScroll && visibleLogs.isNotEmpty()) {
                             Surface(
                                 onClick = {

@@ -117,7 +117,7 @@ internal fun GroupEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Text("调度模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("策略", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 GROUP_MODES.forEach { (key, label) ->
                     EditorChoiceChip(label, selected = mode == key) { mode = key }
@@ -125,12 +125,12 @@ internal fun GroupEditorSheet(
             }
 
             PickerTriggerRow(
-                label = "静态成员",
+                label = "成员",
                 valueText = if (staticMembers.isEmpty()) "未选" else "${staticMembers.size} 项",
                 onClick = { showMemberPicker = true },
             )
 
-            Text("动态筛选范围", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("订阅筛选", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EditorChoiceChip("不启用", selected = filterScope.isEmpty()) { filterScope = "" }
                 EditorChoiceChip("全部订阅", selected = filterScope == "*") { filterScope = "*" }
@@ -150,14 +150,14 @@ internal fun GroupEditorSheet(
             if (mode != "selector") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(probeUrl, { probeUrl = it }, label = { Text("测速 URL") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.54f))
-                    OutlinedTextField(probeSec, { probeSec = it.filter(Char::isDigit) }, label = { Text("间隔秒") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.23f))
-                    OutlinedTextField(toleranceMs, { toleranceMs = it.filter(Char::isDigit) }, label = { Text("容差ms") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.23f))
+                    OutlinedTextField(probeSec, { probeSec = it.filter(Char::isDigit) }, label = { Text("间隔 (秒)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.23f))
+                    OutlinedTextField(toleranceMs, { toleranceMs = it.filter(Char::isDigit) }, label = { Text("容差 (ms)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.23f))
                 }
             }
 
             Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    EditorSwitchRow("切换断旧连接", interruptOld) { interruptOld = it }
+                    EditorSwitchRow("切换断开旧连接", interruptOld) { interruptOld = it }
                 }
             }
 
@@ -176,7 +176,7 @@ internal fun GroupEditorSheet(
                         listOf(GroupFilter(subscriptionId = filterScope, includeRegex = includeRegex.trim(), excludeRegex = excludeRegex.trim()))
                     } else emptyList()
                     if (staticMembers.isEmpty() && filters.isEmpty()) {
-                        errorMsg = "需选成员或动态筛选"; return@Button
+                        errorMsg = "请选择成员或筛选"; return@Button
                     }
                     saving = true
                     val gid = editingGroup?.id ?: WorkspaceStore.newGroupId()
@@ -218,7 +218,7 @@ internal fun GroupEditorSheet(
 
     if (showMemberPicker) {
         MultiTargetPickerModal(
-            title = "选择静态成员",
+            title = "选择成员",
             options = remember(workspaceState.document, editingGroup?.id) {
                 buildGroupMemberOptions(workspaceState.document, excludeGroupId = editingGroup?.id.orEmpty())
             },

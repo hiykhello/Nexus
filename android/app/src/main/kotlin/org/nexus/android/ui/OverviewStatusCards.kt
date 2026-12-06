@@ -114,9 +114,9 @@ internal fun RuntimeHealthNoticeCard(
     val accent = if (isDegraded) ext.danger else ext.warning
     val container = if (isDegraded) ext.dangerContainer else ext.warningContainer
     val title = when {
-        isDegraded && health.restartRequired -> "运行组件异常 · 需重启核心"
-        isDegraded -> "部分核心组件降级"
-        else -> "配置变更需重启核心生效"
+        isDegraded && health.restartRequired -> "运行异常 · 需重启"
+        isDegraded -> "部分功能异常"
+        else -> "配置已变更 · 需重启"
     }
     val reasonLine = buildString {
         if (health.restartRequired && health.restartReasons.isNotEmpty()) {
@@ -195,9 +195,15 @@ private fun ComponentHealthChip(
     val ext = NexusTheme.colors
     val suffix = when {
         component.state.equals("disabled", ignoreCase = true) -> "关闭"
-        component.healthy && component.count > 0 -> "${component.count} 活跃"
+        component.healthy && component.count > 0 -> "${component.count} 个监听"
         component.healthy -> "正常"
-        else -> component.state.ifBlank { "异常" }
+        else -> when (component.state.trim().lowercase()) {
+            "off", "stopped" -> "已停用"
+            "starting", "restarting" -> "启动中"
+            "unavailable", "missing" -> "不可用"
+            "error", "failed" -> "失败"
+            else -> "异常"
+        }
     }
     StatusPill(
         text = "$label · $suffix",

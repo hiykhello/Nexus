@@ -414,7 +414,7 @@ class WorkspaceCoordinator(
                     workspaceStore.save(replaced.workspace.copy(subscriptions = nextSubs))
                     true to "已更新 · 保留 ${replaced.matchedCount} 新增 ${replaced.addedCount}"
                 }
-            }.getOrElse { err -> false to "订阅拉取失败: ${err.message}" }
+            }.getOrElse { err -> false to "订阅更新失败: ${err.message}" }
         }
         if (running && changed) reloadCurrentRunning()
         loadInitialState() to msg
@@ -442,7 +442,7 @@ class WorkspaceCoordinator(
                 val compose = composeForLaunch()
                 val reload = if (compose.ok) performReload() else null
                 if (reload?.ok == true) {
-                    loadInitialState() to (notice ?: "已热重载")
+                    loadInitialState() to (notice ?: "已重载")
                 } else {
                     onRestartNeeded?.invoke()
                     loadInitialState() to (notice ?: "正在重连")

@@ -67,13 +67,20 @@ data class RuntimeComponentsSnapshot(
     val allHealthy: Boolean get() = listeners.healthy && dns.healthy && tun.healthy
 
     fun degradedSummaries(): List<String> = buildList {
-        if (!listeners.healthy) add(formatComponent("listeners", listeners))
-        if (!dns.healthy) add(formatComponent("dns", dns))
-        if (!tun.healthy) add(formatComponent("tun", tun))
+        if (!listeners.healthy) add(formatComponent("入站", listeners))
+        if (!dns.healthy) add(formatComponent("DNS ", dns))
+        if (!tun.healthy) add(formatComponent("TUN ", tun))
     }
 
-    private fun formatComponent(name: String, item: ComponentHealthSnapshot): String = buildString {
-        append(name).append(':').append(item.state.ifBlank { "degraded" })
+    private fun formatComponent(label: String, item: ComponentHealthSnapshot): String = buildString {
+        val stateLabel = when (item.state.trim().lowercase()) {
+            "disabled", "off", "stopped" -> "已停用"
+            "starting", "restarting" -> "启动中"
+            "unavailable", "missing" -> "不可用"
+            "error", "failed" -> "失败"
+            else -> "异常"
+        }
+        append(label).append(stateLabel)
         if (item.detail.isNotBlank()) append(" (").append(item.detail).append(')')
     }
 }
@@ -186,7 +193,7 @@ object ControlToolsJsonParser {
             return FakeIpFlushResult(
                 ok = false,
                 unavailable = code == "fakeip-unavailable" || msg.contains("fakeip", ignoreCase = true),
-                message = if (code == "fakeip-unavailable") "当前未启用 FakeIP 池" else msg,
+                message = if (code == "fakeip-unavailable") "未启用 FakeIP" else msg,
             )
         }
         if (!reply.ok) {
@@ -196,7 +203,7 @@ object ControlToolsJsonParser {
         return runCatching {
             val root = JSONObject(reply.body)
             val flushed = root.optLong("flushed", 0L).coerceAtLeast(0L)
-            FakeIpFlushResult(ok = true, flushed = flushed, message = "已清理 $flushed 条未固定 FakeIP 映射")
+            FakeIpFlushResult(ok = true, flushed = flushed, message = "已清理 $flushed 条 FakeIP")
         }.getOrElse {
             FakeIpFlushResult(ok = true, flushed = 0L, message = "FakeIP 映射已刷新")
         }

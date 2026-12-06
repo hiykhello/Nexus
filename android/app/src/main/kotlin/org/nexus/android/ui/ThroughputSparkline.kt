@@ -113,7 +113,7 @@ fun ThroughputSparklineCard(
                     modifier = Modifier.weight(1f),
                 )
                 StatusPill(
-                    text = if (running && activeSessions > 0L) "$activeSessions 流 · $ceilingText" else "峰值 $ceilingText",
+                    text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
                     containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
                     contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
                     mono = true,
@@ -248,7 +248,7 @@ fun ThroughputSparklineCard(
                     if (!running) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "待机中 · 启动连接后实时采样上下行曲线",
+                                text = "未连接",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

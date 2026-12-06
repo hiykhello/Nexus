@@ -50,10 +50,10 @@ data class TargetPickerOption(
 )
 
 internal fun buildRoutingTargetOptions(doc: WorkspaceDocument): List<TargetPickerOption> = buildList {
-    add(TargetPickerOption("direct", "直连", "DIRECT"))
-    add(TargetPickerOption("block", "拦截", "BLOCK"))
+    add(TargetPickerOption("direct", "直连", "直连"))
+    add(TargetPickerOption("block", "拦截", "拦截"))
     doc.groups.forEach { g ->
-        add(TargetPickerOption(g.id, g.displayName, g.mode.uppercase()))
+        add(TargetPickerOption(g.id, g.displayName, formatGroupModeLabel(g.mode)))
     }
     doc.outbounds.forEach { ob ->
         add(
@@ -71,7 +71,7 @@ internal fun buildLeafDetourOptions(
     doc: WorkspaceDocument,
     excludeOutboundId: String = "",
 ): List<TargetPickerOption> = buildList {
-    add(TargetPickerOption("", "无前置", "NONE"))
+    add(TargetPickerOption("", "无前置", "无"))
     doc.outbounds.forEach { ob ->
         if (ob.id != excludeOutboundId && !doc.hasDetourCycle(excludeOutboundId, ob.id)) {
             add(
@@ -91,7 +91,7 @@ internal fun buildGroupMemberOptions(
     excludeGroupId: String = "",
 ): List<TargetPickerOption> = buildList {
     doc.groups.filter { it.id != excludeGroupId }.forEach { g ->
-        add(TargetPickerOption(g.id, g.displayName, "组 · ${g.mode}"))
+        add(TargetPickerOption(g.id, g.displayName, formatGroupModeLabel(g.mode)))
     }
     doc.outbounds.forEach { ob ->
         add(
@@ -103,8 +103,8 @@ internal fun buildGroupMemberOptions(
             ),
         )
     }
-    add(TargetPickerOption("direct", "直连", "DIRECT"))
-    add(TargetPickerOption("block", "拦截", "BLOCK"))
+    add(TargetPickerOption("direct", "直连", "直连"))
+    add(TargetPickerOption("block", "拦截", "拦截"))
 }
 
 @Composable
@@ -119,7 +119,6 @@ internal fun PickerTriggerRow(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
         color = ext.wellSurface,
-        border = BorderStroke(1.dp, ext.hairline),
         modifier = modifier.fillMaxWidth().minimumInteractiveComponentSize().heightIn(min = 48.dp),
     ) {
         Row(
@@ -219,7 +218,7 @@ internal fun SingleTargetPickerModal(
                                 }
                             }
                             if (opt.badge.isNotBlank()) {
-                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = opt.badge.all { it.code < 128 })
                             }
                             if (active) {
                                 Icon(painterResource(R.drawable.ic_check), null, tint = primary, modifier = Modifier.size(16.dp))
@@ -319,7 +318,7 @@ internal fun MultiTargetPickerModal(
                                 }
                             }
                             if (opt.badge.isNotBlank()) {
-                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = opt.badge.all { it.code < 128 })
                             }
                         }
                     }

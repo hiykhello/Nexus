@@ -173,7 +173,7 @@ fun OpticalSegmentedControl(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                         .clip(slotShape)
                         .clickable(enabled = enabled && !selected) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -340,7 +340,7 @@ fun EmptyStateCard(
 ) {
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
+        cornerRadius = 12.dp,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),

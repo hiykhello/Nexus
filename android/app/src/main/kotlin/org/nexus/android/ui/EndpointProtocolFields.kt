@@ -56,7 +56,7 @@ internal fun EndpointProtocolFields(
                     { raw ->
                         onChange(node.copy(extra = node.extra.copy(wgLocalAddresses = splitCsvList(raw))))
                     },
-                    label = { Text("隧道地址 CIDR") },
+                    label = { Text("本地地址 CIDR") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.65f),
@@ -120,7 +120,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.extra.tsExitNode,
                     { onChange(node.copy(extra = node.extra.copy(tsExitNode = it))) },
-                    label = { Text("Exit Node (可选)") },
+                    label = { Text("出口节点 (可选)") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.5f),
@@ -236,7 +236,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.extra.ocGroup,
                     { onChange(node.copy(extra = node.extra.copy(ocGroup = it))) },
-                    label = { Text("认证组 (Group)") },
+                    label = { Text("认证组") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.65f),
@@ -343,11 +343,11 @@ internal fun EndpointProtocolFields(
     if (NodeConfig.isL3EndpointProtocol(proto)) {
         Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("L3 端点选项", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                EditorSwitchRow("系统接口模式 (System)", node.extra.endpointSystem) {
+                Text("端点选项", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EditorSwitchRow("系统接口", node.extra.endpointSystem) {
                     onChange(node.copy(extra = node.extra.copy(endpointSystem = it)))
                 }
-                EditorSwitchRow("按需启动 (On-Demand)", node.extra.endpointOnDemand) {
+                EditorSwitchRow("按需启动", node.extra.endpointOnDemand) {
                     onChange(node.copy(extra = node.extra.copy(endpointOnDemand = it)))
                 }
                 if (node.extra.endpointSystem) {

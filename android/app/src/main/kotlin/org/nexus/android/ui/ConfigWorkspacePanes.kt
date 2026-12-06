@@ -251,7 +251,7 @@ private fun NodesToolbarCard(
         "latency" -> "按延迟"
         "name" -> "按名称"
         "protocol" -> "按协议"
-        else -> "默认序"
+        else -> "默认排序"
     }
 
     OpticalCard(cornerRadius = 12.dp) {
@@ -374,7 +374,7 @@ private fun OutboundListRow(
             ) {
                 OutboundKindBadge(outbound)
                 val meta = if (outbound.kind == OutboundKind.PROTOCOL) {
-                    "${shortOutboundEndpoint(outbound)} · ${formatNodeTransportSummary(outbound.node)}"
+                    shortOutboundEndpoint(outbound)
                 } else {
                     "自定义出站"
                 }

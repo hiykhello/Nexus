@@ -71,7 +71,7 @@ class WebDavSyncClient {
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
         if (isLegacyV1Url(config.baseUrl)) {
-            return@withContext SyncOutcome.Error("不支持旧版 v1 同步目标，请改用目录或 nexus-workspace-v2.enc")
+            return@withContext SyncOutcome.Error("不支持旧版 v1 同步地址")
         }
         val target = resolveEnvelopeUrl(config.baseUrl)
             ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
@@ -169,14 +169,14 @@ class WebDavSyncClient {
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
         if (isLegacyV1Url(config.baseUrl)) {
-            return@withContext SyncOutcome.Error("不支持旧版 v1 同步目标，请改用目录或 nexus-workspace-v2.enc")
+            return@withContext SyncOutcome.Error("不支持旧版 v1 同步地址")
         }
         val targetV2 = resolveEnvelopeUrl(config.baseUrl)
             ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
 
         when (val result = fetchRemoteMeta(targetV2, auth, config.timeoutMs, fetchBody = true)) {
-            is ProbeResult.NotFound -> SyncOutcome.NotFound("远端无快照")
+            is ProbeResult.NotFound -> SyncOutcome.NotFound("远端为空")
             is ProbeResult.Failed -> SyncOutcome.Error(result.message)
             is ProbeResult.Found -> {
                 val m = result.meta

@@ -135,7 +135,7 @@ internal fun CoreLogLevelDropdownPill(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         ) {
             Text(
-                text = "内核:${currentLevel.uppercase()} ▾",
+                text = "级别: ${currentLevel.uppercase()} ▾",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -155,7 +155,7 @@ internal fun CoreLogLevelDropdownPill(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = "内核输出: ${lvl.uppercase()}",
+                            text = "级别: ${lvl.uppercase()}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -177,10 +177,10 @@ internal fun LogLevelDropdownPill(
 ) {
     val ext = NexusTheme.colors
     val (pillBg, pillFg, pillText) = when (selectedLevel) {
-        "error" -> Triple(ext.dangerContainer, ext.danger, "ERR ▾")
-        "warn" -> Triple(ext.warningContainer, ext.warning, "WRN ▾")
-        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "INF ▾")
-        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "DBG ▾")
+        "error" -> Triple(ext.dangerContainer, ext.danger, "ERROR ▾")
+        "warn" -> Triple(ext.warningContainer, ext.warning, "WARN ▾")
+        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "INFO ▾")
+        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "DEBUG ▾")
         else -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurface, "全部 ▾")
     }
 
@@ -269,10 +269,10 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
     var level = "LOG"
     LOG_LEVEL_TAG_REGEX.matchEntire(rest)?.let { m ->
         level = when (m.groupValues[1].lowercase()) {
-            "error" -> "ERR"
-            "warn", "warning" -> "WRN"
-            "info" -> "INF"
-            "debug", "trace" -> "DBG"
+            "error" -> "ERROR"
+            "warn", "warning" -> "WARN"
+            "info" -> "INFO"
+            "debug", "trace" -> "DEBUG"
             else -> "LOG"
         }
         rest = m.groupValues[2]
@@ -291,12 +291,12 @@ internal fun LogLineRow(line: String) {
     val ext = NexusTheme.colors
     val parsed = remember(line) { parseLogEntry(line) }
     val (badgeBg, badgeFg, railColor) = when (parsed.level) {
-        "ERR" -> Triple(ext.dangerContainer, ext.danger, ext.danger)
-        "WRN" -> Triple(ext.warningContainer, ext.warning, ext.warning)
-        "INF" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.telemetryDownload.copy(alpha = 0.72f))
+        "ERROR" -> Triple(ext.dangerContainer, ext.danger, ext.danger)
+        "WARN" -> Triple(ext.warningContainer, ext.warning, ext.warning)
+        "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.telemetryDownload.copy(alpha = 0.72f))
         else -> Triple(ext.mutedContainer, ext.muted, ext.muted.copy(alpha = 0.40f))
     }
-    val rowTint = if (parsed.level == "ERR") ext.dangerContainer.copy(alpha = 0.16f) else Color.Transparent
+    val rowTint = if (parsed.level == "ERROR") ext.dangerContainer.copy(alpha = 0.16f) else Color.Transparent
 
     Row(
         modifier = Modifier
@@ -314,7 +314,7 @@ internal fun LogLineRow(line: String) {
                 .background(railColor, CircleShape),
         )
         Surface(
-            modifier = Modifier.width(30.dp),
+            modifier = Modifier.width(44.dp),
             shape = RoundedCornerShape(4.dp),
             color = badgeBg,
         ) {
@@ -341,7 +341,7 @@ internal fun LogLineRow(line: String) {
         Text(
             text = parsed.message,
             style = NexusNumericStyles.codeBlock,
-            color = if (parsed.level == "ERR") ext.danger else MaterialTheme.colorScheme.onSurface,
+            color = if (parsed.level == "ERROR") ext.danger else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
     }

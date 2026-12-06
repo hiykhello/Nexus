@@ -183,7 +183,7 @@ class NexusVpnService : VpnService() {
     private fun validateLaunchTarget(req: LaunchRequest): Boolean {
         val ok = if (req.isConfigDir) req.configTarget.isDirectory else req.configTarget.isFile
         if (ok) return true
-        appendLog("[error] vpn: runtime config is not ready")
+        appendLog("[error] tun: runtime config is not ready")
         _lastError.value = "配置未就绪"
         _tunnelState.value = VpnTunnelState.ERROR
         requestTileSync()
@@ -306,7 +306,7 @@ class NexusVpnService : VpnService() {
                 for (pkg in plan.allowedPackages) runCatching { builder.addAllowedApplication(pkg) }
                 for (pkg in plan.disallowedPackages) runCatching { builder.addDisallowedApplication(pkg) }
 
-                val tun = builder.establish() ?: error("系统未授予 VPN 接口权限")
+                val tun = builder.establish() ?: error("系统未授予 TUN 权限")
                 tunInterface = tun
 
                 val fdSrv = TunFdSocketServer(paths.tunFdSocket, tun)
@@ -336,7 +336,7 @@ class NexusVpnService : VpnService() {
                 onExit = { code ->
                     appendLog("[error] core: sidecar exited unexpectedly (code=$code)")
                     runCatching { telemetryStore.recordUnexpectedCrash("exit=$code") }
-                    _lastError.value = "内核进程异常退出 (exit=$code)"
+                    _lastError.value = "核心异常退出 (code=$code)"
                     _tunnelState.value = VpnTunnelState.ERROR
                     submitLifecycle { stopTunnelLocked(stopSelfAfter = true, preserveError = true) }
                 },
@@ -375,7 +375,7 @@ class NexusVpnService : VpnService() {
             requestTileSync()
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
-            appendLog("[error] vpn: startup failed: $msg")
+            appendLog("[error] tun: startup failed: $msg")
             _lastError.value = msg
             _tunnelState.value = VpnTunnelState.ERROR
             stopTunnelLocked(stopSelfAfter = true, preserveError = true)

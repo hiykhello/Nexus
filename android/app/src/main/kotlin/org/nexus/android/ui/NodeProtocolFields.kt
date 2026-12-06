@@ -77,7 +77,7 @@ internal fun NodeProtocolFields(
     val usesTransport = proto in setOf("vless", "trojan", "shadowsocks", "socks5", "http-connect", "anytls")
     val usesMux = proto in setOf("vless", "trojan", "shadowsocks", "anytls", "socks5", "http-connect")
 
-    Text("出站协议 / L3 端点", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("协议", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ALL_NEXUS_PROTOCOLS.forEach { (key, label) ->
             EditorChoiceChip(label, selected = proto == key) {
@@ -129,7 +129,7 @@ internal fun NodeProtocolFields(
         "trojan", "anytls", "shadowtls" -> {
             OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("认证密码") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
             if (proto == "shadowtls") {
-                EditorSwitchRow("严格 TLS 1.3 (Strict TLS 1.3)", node.extra.shadowtlsStrictTls13) {
+                EditorSwitchRow("严格 TLS 1.3", node.extra.shadowtlsStrictTls13) {
                     onChange(node.copy(extra = node.extra.copy(shadowtlsStrictTls13 = it)))
                 }
             }
@@ -196,7 +196,7 @@ internal fun NodeProtocolFields(
                         EditorChoiceChip(l, node.extra.snellObfs == k) { onChange(node.copy(extra = node.extra.copy(snellObfs = k))) }
                     }
                 } else {
-                    listOf("default" to "Default", "unshaped" to "Unshaped", "unsafe-raw" to "Unsafe-Raw").forEach { (k, l) ->
+                    listOf("default" to "默认", "unshaped" to "不限速", "unsafe-raw" to "原始直通").forEach { (k, l) ->
                         EditorChoiceChip(l, node.extra.snellMode.ifBlank { "default" } == k) {
                             onChange(node.copy(extra = node.extra.copy(snellMode = k)))
                         }
@@ -212,7 +212,7 @@ internal fun NodeProtocolFields(
         }
         "tor" -> {
             Text(
-                "本地 Tor SOCKS5 出口 (默认 127.0.0.1:9050)",
+                "本地 Tor SOCKS5 · 127.0.0.1:9050",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -293,7 +293,7 @@ internal fun NodeProtocolFields(
                 if (node.multiplex.enabled) {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MUX_PROTOS.forEach { mp -> EditorChoiceChip(mp, node.multiplex.protocol.ifBlank { "h2mux" } == mp) { onChange(node.copy(multiplex = node.multiplex.copy(protocol = mp))) } }
-                        EditorChoiceChip("Padding", node.multiplex.padding) { onChange(node.copy(multiplex = node.multiplex.copy(padding = !node.multiplex.padding))) }
+                        EditorChoiceChip("填充", node.multiplex.padding) { onChange(node.copy(multiplex = node.multiplex.copy(padding = !node.multiplex.padding))) }
                     }
                 }
             }

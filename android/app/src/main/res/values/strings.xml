@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Nexus</string>
-    <string name="vpn_service_desc">Nexus VPN</string>
+    <string name="vpn_service_desc">Nexus TUN</string>
     <string name="qs_tile_label">Nexus</string>
 </resources>

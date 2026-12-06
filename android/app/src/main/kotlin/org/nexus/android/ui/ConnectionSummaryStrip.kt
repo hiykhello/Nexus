@@ -73,9 +73,9 @@ internal fun ConnectionsKpiStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LedgerMetricColumn(
-                label = "活跃流",
+                label = "活跃连接",
                 value = "$activeCount",
-                sub = "T:$tcpCount U:$udpCount",
+                sub = "TCP $tcpCount · UDP $udpCount",
                 valueColor = MaterialTheme.colorScheme.onSurface,
                 compact = compact,
                 modifier = Modifier.weight(1f),

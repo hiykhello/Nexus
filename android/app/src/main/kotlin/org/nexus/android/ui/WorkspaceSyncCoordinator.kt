@@ -203,7 +203,7 @@ class WorkspaceSyncCoordinator(
                         if (wsOut.isFile) wsOut.readText(Charsets.UTF_8) else opened.workspaceJson
                     }
                     if (decryptedJson.isBlank()) {
-                        return Triple(state, null, "快照为空")
+                        return Triple(state, null, "远端为空")
                     }
                     val imported = runCatching {
                         withContext(Dispatchers.IO) {
@@ -229,7 +229,7 @@ class WorkspaceSyncCoordinator(
                     if (running && imported.outbounds.isNotEmpty()) {
                         coordinator.reloadCurrentRunning()
                     }
-                    return Triple(nextState, null, "已拉取 · rev $syncedRev")
+                    return Triple(nextState, null, "已下载")
                 } finally {
                     WorkspaceSyncBridge.wipeAndDelete(envFile)
                     WorkspaceSyncBridge.wipeAndDelete(wsOut)

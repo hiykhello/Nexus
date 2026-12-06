@@ -29,8 +29,8 @@ internal class VpnNotificationController(private val service: Service) {
     fun ensureChannel() {
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Nexus VPN", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Nexus background proxy tunnel status"
+                NotificationChannel(CHANNEL_ID, "Nexus", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Nexus 后台代理状态"
                     setShowBadge(false)
                 },
             )
@@ -116,7 +116,7 @@ internal class VpnNotificationController(private val service: Service) {
             Intent(service, NexusVpnService::class.java).setAction(NexusVpnService.ACTION_RESTART),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val modeLabel = if (runMode == AndroidRunMode.PROXY_ONLY) "本地代理" else "VPN 隧道"
+        val modeLabel = if (runMode == AndroidRunMode.PROXY_ONLY) "仅代理" else "TUN"
         val cleanProfile = profileName.trim().ifEmpty { "默认配置" }
         val title = "Nexus · $cleanProfile"
         val subtitle = when {

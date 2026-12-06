@@ -54,7 +54,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Non-root local VPN tunnel and DNS routing proxy service" />
+                android:value="Non-root local TUN and DNS proxy service" />
         </service>
 
         <service

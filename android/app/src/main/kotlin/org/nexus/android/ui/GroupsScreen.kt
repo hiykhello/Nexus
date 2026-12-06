@@ -77,6 +77,7 @@ fun GroupsScreen(
     onEditGroup: ((WorkspaceGroup) -> Unit)? = null,
     onDeleteGroup: ((String) -> Unit)? = null,
     onSelectStandbyTarget: ((groupId: String, targetId: String) -> Unit)? = null,
+    onFeedback: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -93,6 +94,10 @@ fun GroupsScreen(
     var isProbing by remember { mutableStateOf(false) }
     var probingMembers by remember { mutableStateOf<Set<String>>(emptySet()) }
     var feedback by remember { mutableStateOf("") }
+
+    fun emitFeedback(msg: String) {
+        if (onFeedback != null) onFeedback(msg) else feedback = msg
+    }
 
     suspend fun reload() {
         val loaded = onFetchGroups()
@@ -266,19 +271,35 @@ fun GroupsScreen(
                     sortMode = sortMode,
                     hideTimeout = hideTimeout,
                     showResetAuto = activeGroup?.manualOverride == true,
+                    isProbing = isProbing,
+                    onProbeGroup = if (activeGroup != null) {
+                        {
+                            scope.launch {
+                                isProbing = true
+                                val ok = onProbeGroup(activeGroup.tag)
+                                emitFeedback(if (ok) "测速中…" else "测速失败")
+                                if (ok) {
+                                    delay(650L)
+                                    reload()
+                                    emitFeedback("${activeGroup.label} 测速完成")
+                                }
+                                isProbing = false
+                            }
+                        }
+                    } else null,
                     onSortChange = { sortMode = it },
                     onToggleHideTimeout = { hideTimeout = !hideTimeout },
                     onResetAuto = {
                         val tag = activeGroup?.tag ?: return@GroupFilterToolbar
                         scope.launch {
                             val ok = onResetAuto(tag)
-                            feedback = if (ok) "已恢复自动" else "恢复失败"
+                            emitFeedback(if (ok) "已恢复自动" else "恢复失败")
                             reload()
                         }
                     },
                 )
 
-                if (feedback.isNotEmpty()) {
+                if (onFeedback == null && feedback.isNotEmpty()) {
                     val ext = NexusTheme.colors
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -314,7 +335,7 @@ fun GroupsScreen(
                         state = memberGridState,
                         columns = gridCells,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = bottomPad + 86.dp),
+                        contentPadding = PaddingValues(bottom = bottomPad + 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -333,7 +354,7 @@ fun GroupsScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         val ok = onSelectMember(g, member.name)
-                                        feedback = if (ok) "已切换 ${member.label}" else "切换失败"
+                                        emitFeedback(if (ok) "已切换 ${member.label}" else "切换失败")
                                         reload()
                                     }
                                 },
@@ -358,9 +379,16 @@ fun GroupsScreen(
                                                                 },
                                                             )
                                                         }
-                                                        feedback = if (res.latencyMs > 0L) "${member.label} ${res.latencyMs} ms" else "${member.label} ${res.state}"
+                                                        val stateLabel = when (res.state.trim().lowercase()) {
+                                                            "healthy", "ok" -> "可用"
+                                                            "timeout" -> "超时"
+                                                            else -> "不可用"
+                                                        }
+                                                        emitFeedback(
+                                                            if (res.latencyMs > 0L) "${member.label} ${res.latencyMs} ms" else "${member.label} $stateLabel",
+                                                        )
                                                     } else {
-                                                        feedback = "${member.label} 测速失败"
+                                                        emitFeedback("${member.label} 测速失败")
                                                     }
                                                 } finally {
                                                     probingMembers = probingMembers - member.name
@@ -374,29 +402,6 @@ fun GroupsScreen(
                     }
                 }
             }
-        }
-
-        if (activeGroup != null) {
-            GroupProbeFab(
-                isProbing = isProbing,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = endPad, bottom = bottomPad + 14.dp),
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    scope.launch {
-                        isProbing = true
-                        val ok = onProbeGroup(activeGroup.tag)
-                        feedback = if (ok) "测速中…" else "测速失败"
-                        if (ok) {
-                            delay(650L)
-                            reload()
-                            feedback = "${activeGroup.label} 测速完成"
-                        }
-                        isProbing = false
-                    }
-                },
-            )
         }
     }
 }
@@ -440,7 +445,7 @@ private fun StandbyGroupsList(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(grp.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        StatusPill(grp.mode.uppercase(), ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                        StatusPill(formatGroupModeLabel(grp.mode), ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
                         if (onEditGroup != null) {
                             IconButton(onClick = { onEditGroup(grp) }) {
                                 Icon(painterResource(R.drawable.ic_edit), "编辑", tint = ext.muted, modifier = Modifier.size(18.dp))

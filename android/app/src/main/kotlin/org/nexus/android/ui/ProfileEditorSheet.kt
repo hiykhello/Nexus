@@ -159,7 +159,7 @@ internal fun ProfileEditorSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "自定义 KDL / 导入的 .ovpn 端点",
+                            text = "导入的 .ovpn 节点",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -175,7 +175,7 @@ internal fun ProfileEditorSheet(
                             )
                         }
                         Text(
-                            text = "完整 TLS 与认证配置已原样保留。此处仅修改名称、所属订阅与前置代理；如需修改协议参数请重新导入 .ovpn 或使用高级原始配置。",
+                            text = "仅可编辑名称、订阅与前置代理",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -266,7 +266,7 @@ internal fun buildEditedOutbound(
     }
     if (editingOutbound != null && editingOutbound.kind == OutboundKind.CUSTOM_KDL && editingOutbound.customKdl.isNotBlank()) {
         if (nodeDraft != editingOutbound.node) {
-            return Result.failure(IllegalArgumentException("自定义 KDL 节点仅支持修改名称/订阅/前置代理，请重新导入 .ovpn 或使用高级原始配置"))
+            return Result.failure(IllegalArgumentException("仅支持修改名称、订阅与前置代理"))
         }
         val finalName = name.trim().ifEmpty { editingOutbound.name.ifBlank { editingOutbound.id } }
         return Result.success(

@@ -153,7 +153,7 @@ class AuditFixesRound3C2AppTest {
             coordinator.workspaceStore.save(WorkspaceDocument(revision = 1L), bumpRevision = false)
             val (pulledState, pullConflict, pullMsg) = syncCoord.pullWebDav(forceOverwrite = true, running = false)
             assertEquals("Unexpected pull conflict: $pullConflict", null, pullConflict)
-            assertTrue("Expected pull success, got: $pullMsg", pullMsg.contains("已拉取"))
+            assertTrue("Expected pull success, got: $pullMsg", pullMsg.contains("已下载"))
             val restoredExtra = pulledState.document.outbounds.single().node.extra
             assertEquals(18_446_744_073_709_551_615uL, restoredExtra.ovpnRenegBytes)
             assertEquals(18_446_744_073_709_551_614uL, restoredExtra.ovpnRenegPkts)

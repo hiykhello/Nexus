@@ -88,23 +88,11 @@ internal fun HostSettingsCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "外观与网络",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusPill(
-                    text = "仅本机",
-                    containerColor = ext.insetSurface,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = "外观与网络",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
 
             ThemePresetSwatches(
                 selectedPreset = a.themePreset,
@@ -119,8 +107,8 @@ internal fun HostSettingsCard(
                 Text("运行模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OpticalSegmentedControl(
                     options = listOf(
-                        AndroidRunMode.VPN.wire to "VPN 隧道",
-                        AndroidRunMode.PROXY_ONLY.wire to "本地代理",
+                        AndroidRunMode.VPN.wire to "TUN",
+                        AndroidRunMode.PROXY_ONLY.wire to "仅代理",
                     ),
                     selectedKey = a.runMode.wire,
                     onSelect = { key -> updateAndroid { it.copy(runMode = AndroidRunMode.fromWire(key)) } },
@@ -266,19 +254,19 @@ internal fun HostSettingsCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HostToggleItem("自动探测网卡", c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
+                    HostToggleItem("自动选择网卡", c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("进程识别", c.findProcess) { v -> updateCommon { it.copy(findProcess = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("排除本应用", a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("允许绕过 VPN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
+                    HostToggleItem("允许绕过 TUN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("绕过局域网", a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("IPv6 隧道", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
+                    HostToggleItem("IPv6", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("附加 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
+                    HostToggleItem("系统 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("开机自启", a.autoStartOnBoot) { v -> updateAndroid { it.copy(autoStartOnBoot = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)

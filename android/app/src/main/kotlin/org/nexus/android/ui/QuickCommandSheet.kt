@@ -249,7 +249,7 @@ internal fun QuickCommandContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜节点、输入域名诊断或 > 命令…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("搜索节点、域名或 > 命令", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -314,7 +314,7 @@ internal fun QuickCommandContent(
 
         if (nodeMatches.isNotEmpty()) {
             Text(
-                text = if (query.isBlank()) "快捷切点" else "匹配节点 (${nodeMatches.size})",
+                text = if (query.isBlank()) "切换节点" else "匹配节点 (${nodeMatches.size})",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -402,7 +402,7 @@ private fun DomainDiagnosticCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                else if (!running) StatusPill("核心未运行 · 仅本地匹配", ext.mutedContainer, ext.muted)
+                else if (!running) StatusPill("未运行 · 仅本地匹配", ext.mutedContainer, ext.muted)
             }
             if (explain != null) {
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -418,7 +418,7 @@ private fun DomainDiagnosticCard(
                 }
             } else if (!loading && dns == null) {
                 Text(
-                    text = if (running) "暂无诊断结果" else "核心未运行",
+                    text = if (running) "暂无诊断结果" else "未运行",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -437,16 +437,16 @@ private fun DomainDiagnosticCard(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onCreateRule("route", "direct") }, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.weight(1f).heightIn(min = 40.dp)) { Text("设为直连", maxLines = 1) }
+                OutlinedButton(onClick = { onCreateRule("route", "direct") }, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp)) { Text("设为直连", maxLines = 1) }
                 FilledTonalButton(
                     onClick = { onCreateRule("route", "proxy") },
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
                     contentPadding = pillPad,
-                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
                 ) { Text("设为代理", maxLines = 1) }
                 if (hasFakeIp && running) {
-                    OutlinedButton(onClick = onFlushFakeIp, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.heightIn(min = 40.dp)) { Text("刷新 FakeIP", maxLines = 1) }
+                    OutlinedButton(onClick = onFlushFakeIp, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp)) { Text("刷新 FakeIP", maxLines = 1) }
                 }
             }
         }

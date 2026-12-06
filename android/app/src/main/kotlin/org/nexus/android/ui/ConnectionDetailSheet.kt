@@ -233,7 +233,7 @@ fun ConnectionDetailContent(
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("快速分流", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OpticalSegmentedControl(
-                    options = listOf("direct" to "直连", "proxy" to "代理", "reject" to "拒绝"),
+                    options = listOf("direct" to "直连", "proxy" to "代理", "reject" to "拦截"),
                     selectedKey = ruleTargetMode,
                     onSelect = { ruleTargetMode = it },
                 )

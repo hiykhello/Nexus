@@ -135,7 +135,7 @@ class WorkspaceCoordinatorTest {
         assertTrue(merged.hasDegradedComponents)
         assertEquals(listOf("listeners", "tun"), merged.restartReasons)
         assertEquals("监听入站", formatRestartReasonLabel("listeners"))
-        assertEquals("TUN 隧道", formatRestartReasonLabel("tun"))
+        assertEquals("TUN", formatRestartReasonLabel("tun"))
     }
 
     @Test

@@ -65,7 +65,7 @@ private val THEME_SWATCHES = listOf(
     ),
     ThemeSwatchSpec(
         preset = AndroidThemePreset.PAPER,
-        label = "雾白卡片",
+        label = "浅色",
         railColor = Color(0xFFEEF2F7),
         canvasColor = Color(0xFFF4F6F9),
         cardColor = Color(0xFFFFFFFF),
@@ -74,7 +74,7 @@ private val THEME_SWATCHES = listOf(
     ),
     ThemeSwatchSpec(
         preset = AndroidThemePreset.OBSIDIAN,
-        label = "曜石深色",
+        label = "深色",
         railColor = Color(0xFF131923),
         canvasColor = Color(0xFF0F141C),
         cardColor = Color(0xFF171E29),
@@ -83,7 +83,7 @@ private val THEME_SWATCHES = listOf(
     ),
     ThemeSwatchSpec(
         preset = AndroidThemePreset.STUDIO_AMBER,
-        label = "暖金深色",
+        label = "琥珀",
         railColor = Color(0xFF161411),
         canvasColor = Color(0xFF12100E),
         cardColor = Color(0xFF1B1815),
@@ -116,7 +116,7 @@ internal fun ThemePresetSwatches(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "外观主题与卡片透明度",
+            text = "外观",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -169,7 +169,7 @@ internal fun ThemePresetSwatches(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "界面与卡片透明度",
+                            text = "透明度",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,

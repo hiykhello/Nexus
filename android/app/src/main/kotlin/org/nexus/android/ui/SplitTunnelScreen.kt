@@ -127,7 +127,7 @@ fun SplitTunnelScreen(
             .padding(start = startPad, end = endPad, top = topPad),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        OpticalCard(cornerRadius = 16.dp) {
+        OpticalCard(cornerRadius = 12.dp) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,7 +200,7 @@ fun SplitTunnelScreen(
                             onToggleExcludeSelf(!excludeSelfFromVpn)
                             if (running) needsRestartBanner = true
                         },
-                        label = { Text("本应用走 VPN") },
+                        label = { Text("本应用走 TUN") },
                     )
                     FilterChip(
                         selected = allowBypass,
@@ -365,7 +365,7 @@ private fun SplitTunnelAppRow(
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
+        cornerRadius = 12.dp,
         borderColor = if (checked) MaterialTheme.colorScheme.primary else ext.hairline,
         accentTint = if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f) else Color.Transparent,
         onClick = { onToggle(!checked) },

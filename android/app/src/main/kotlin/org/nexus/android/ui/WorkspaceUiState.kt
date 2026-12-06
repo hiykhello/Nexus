@@ -48,7 +48,7 @@ internal fun resolveRuntimeHealthUi(
 internal fun formatRestartReasonLabel(reason: String): String = when (reason.trim().lowercase()) {
     "listeners", "inbounds" -> "监听入站"
     "dns" -> "DNS 引擎"
-    "tun" -> "TUN 隧道"
+    "tun" -> "TUN"
     "workers" -> "工作线程"
     "control", "control_api" -> "控制接口"
     else -> reason.trim().ifEmpty { "配置变更" }

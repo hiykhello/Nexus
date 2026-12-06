@@ -57,7 +57,6 @@ internal fun SubscriptionsPane(
     var subName by rememberSaveable { mutableStateOf("") }
     var subUrl by rememberSaveable { mutableStateOf("") }
     var kindWire by rememberSaveable { mutableStateOf(SubscriptionKind.NODE_LIST.wire) }
-    var fullModeWire by rememberSaveable { mutableStateOf(FullConfigMode.IMPORTED_GRAPH.wire) }
     var autoMin by rememberSaveable { mutableStateOf("0") }
     var incRegex by rememberSaveable { mutableStateOf("") }
     var excRegex by rememberSaveable { mutableStateOf("") }
@@ -68,7 +67,6 @@ internal fun SubscriptionsPane(
     fun resetForm() {
         editingSubId = ""; subName = ""; subUrl = ""
         kindWire = SubscriptionKind.NODE_LIST.wire
-        fullModeWire = FullConfigMode.IMPORTED_GRAPH.wire
         autoMin = "0"; incRegex = ""; excRegex = ""; userAgent = ""; defaultDetourId = ""
     }
 
@@ -97,11 +95,7 @@ internal fun SubscriptionsPane(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditorChoiceChip("节点订阅", kindWire == SubscriptionKind.NODE_LIST.wire) { kindWire = SubscriptionKind.NODE_LIST.wire }
-                    EditorChoiceChip("完整订阅", kindWire == SubscriptionKind.FULL_CONFIG.wire) { kindWire = SubscriptionKind.FULL_CONFIG.wire }
-                    if (kindWire == SubscriptionKind.FULL_CONFIG.wire) {
-                        EditorChoiceChip("导入图", fullModeWire == FullConfigMode.IMPORTED_GRAPH.wire) { fullModeWire = FullConfigMode.IMPORTED_GRAPH.wire }
-                        EditorChoiceChip("原始配置", fullModeWire == FullConfigMode.RAW_KDL.wire) { fullModeWire = FullConfigMode.RAW_KDL.wire }
-                    }
+                    EditorChoiceChip("完整配置", kindWire == SubscriptionKind.FULL_CONFIG.wire) { kindWire = SubscriptionKind.FULL_CONFIG.wire }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,7 +105,7 @@ internal fun SubscriptionsPane(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(incRegex, { incRegex = it }, label = { Text("包含正则") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.36f))
                     OutlinedTextField(excRegex, { excRegex = it }, label = { Text("排除正则") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.36f))
-                    OutlinedTextField(autoMin, { autoMin = it.filter(Char::isDigit) }, label = { Text("间隔分") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.28f))
+                    OutlinedTextField(autoMin, { autoMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.32f))
                 }
 
                 PickerTriggerRow(
@@ -133,7 +127,7 @@ internal fun SubscriptionsPane(
                                 id = editingSubId,
                                 name = subName.trim().ifEmpty { "订阅" },
                                 kind = SubscriptionKind.fromWire(kindWire),
-                                fullConfigMode = FullConfigMode.fromWire(fullModeWire),
+                                fullConfigMode = FullConfigMode.IMPORTED_GRAPH,
                                 defaultDetourTarget = defaultDetourId,
                                 defaultDetourBroken = false,
                                 includeRegex = incRegex.trim(),
@@ -150,7 +144,7 @@ internal fun SubscriptionsPane(
                             resetForm()
                             scope.launch { onFeedback(actions.onSaveSubscription(item, !isUpdate)) }
                         },
-                    ) { Text(if (editingSubId.isNotEmpty()) "保存" else "添加并拉取") }
+                    ) { Text(if (editingSubId.isNotEmpty()) "保存" else "添加并更新") }
                 }
             }
         }
@@ -175,7 +169,6 @@ internal fun SubscriptionsPane(
                             subName = sub.name
                             subUrl = sub.url
                             kindWire = sub.kind.wire
-                            fullModeWire = sub.fullConfigMode.wire
                             autoMin = "${sub.autoUpdateMinutes}"
                             incRegex = sub.includeRegex
                             excRegex = sub.excludeRegex
@@ -236,7 +229,7 @@ private fun SubscriptionRowCard(
                     val meta = buildList {
                         add("$nodeCount 节点")
                         if (sub.usage.expireUnixSec > 0L) add(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sub.usage.expireUnixSec * 1000L)))
-                        if (sub.autoUpdateMinutes > 0) add("${sub.autoUpdateMinutes}m")
+                        if (sub.autoUpdateMinutes > 0) add("每 ${sub.autoUpdateMinutes} 分")
                     }.joinToString(" · ")
                     Text(meta, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

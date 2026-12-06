@@ -83,7 +83,7 @@ internal fun AdvancedRawConfigCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) ext.warningContainer else ext.wellSurface,
-                        border = BorderStroke(1.dp, if (active) ext.warning.copy(alpha = 0.55f) else ext.hairline),
+                        border = if (active) BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f)) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -101,7 +101,7 @@ internal fun AdvancedRawConfigCard(
                                 )
                                 val flags = buildList {
                                     if (active) add("运行中")
-                                    if (rc.untrusted) add("非信任源")
+                                    if (rc.untrusted) add("未验证")
                                     if (rc.overrideDns) add("覆盖 DNS")
                                 }.joinToString(" · ")
                                 if (flags.isNotEmpty()) {
@@ -205,7 +205,7 @@ private fun RawConfigEditorSheet(
             )
             Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EditorSwitchRow("非信任源", untrusted) { untrusted = it }
+                    EditorSwitchRow("未验证", untrusted) { untrusted = it }
                     HorizontalDivider(color = ext.hairline)
                     EditorSwitchRow("覆盖 DNS", overrideDns) { overrideDns = it }
                 }

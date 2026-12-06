@@ -281,7 +281,7 @@ class AndroidHostConfigAndComposerTest {
             allowLan = true,
         )
         assertEquals("127.0.0.1" to 10809, AndroidHostConfig.selectHttpProxyEndpoint(httpAndSocksLan))
-        assertEquals("HTTP :10809 · SOCKS :10806", AndroidHostConfig.formatActiveInboundsSummary(httpAndSocksLan))
+        assertEquals("HTTP :10809 · SOCKS5 :10806", AndroidHostConfig.formatActiveInboundsSummary(httpAndSocksLan))
         assertEquals("local-http", AndroidHostConfig.selectActiveInboundTag(httpAndSocksLan))
 
         val allThreeVpn = AndroidHostSection(
@@ -300,7 +300,7 @@ class AndroidHostConfigAndComposerTest {
 
         val pureVpn = allThreeVpn.copy(enableLocalProxy = false, enableHttp = false, enableSocks = false)
         assertEquals(null, AndroidHostConfig.selectHttpProxyEndpoint(pureVpn))
-        assertEquals("本地监听关", AndroidHostConfig.formatActiveInboundsSummary(pureVpn))
+        assertEquals("本地代理关闭", AndroidHostConfig.formatActiveInboundsSummary(pureVpn))
         assertEquals("tun-in", AndroidHostConfig.selectActiveInboundTag(pureVpn))
 
         val (normEmptyProxy, warn) = AndroidHostConfig.normalizeForSave(

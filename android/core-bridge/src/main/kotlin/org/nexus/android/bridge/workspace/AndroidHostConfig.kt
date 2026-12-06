@@ -405,9 +405,9 @@ data class AndroidHostConfig(
             val parts = buildList {
                 if (host.enableLocalProxy) add("Mixed :" + (parseHostPort(host.localListen)?.second ?: 10808))
                 if (host.enableHttp) add("HTTP :" + (parseHostPort(host.httpListen)?.second ?: 10809))
-                if (host.enableSocks) add("SOCKS :" + (parseHostPort(host.socksListen)?.second ?: 10806))
+                if (host.enableSocks) add("SOCKS5 :" + (parseHostPort(host.socksListen)?.second ?: 10806))
             }
-            return if (parts.isEmpty()) "本地监听关" else parts.joinToString(" · ")
+            return if (parts.isEmpty()) "本地代理关闭" else parts.joinToString(" · ")
         }
 
         fun isLoopbackHost(host: String): Boolean = AndroidHostInbounds.isLoopbackHost(host)

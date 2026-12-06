@@ -146,6 +146,7 @@ fun ProxiesScreen(
                 onSelectStandbyTarget = { gid, tid ->
                     scope.launch { feedback = workspaceActions.onSelectGroupTarget(gid, tid) }
                 },
+                onFeedback = { feedback = it },
                 modifier = Modifier.weight(1f),
             )
 

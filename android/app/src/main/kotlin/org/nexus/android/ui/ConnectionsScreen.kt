@@ -420,7 +420,7 @@ fun ConnectionsScreen(
                             .padding(start = 14.dp, bottom = bottomPad + 8.dp),
                     ) {
                         OpticalCard(
-                            cornerRadius = 16.dp,
+                            cornerRadius = 12.dp,
                             borderColor = primary.copy(alpha = 0.55f),
                         ) {
                             ConnectionDetailContent(

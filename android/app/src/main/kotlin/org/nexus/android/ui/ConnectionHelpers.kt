@@ -39,7 +39,7 @@ fun computePerAppConnectionAction(
             PerAppConnectionAction(
                 enabled = true,
                 label = "绕过应用",
-                feedbackText = "已加入绕过列表: $packageName（重启隧道生效）",
+                feedbackText = "已绕过 $packageName · 重启生效",
                 removeFromList = false,
                 switchToExcludeMode = false,
             )
@@ -48,7 +48,7 @@ fun computePerAppConnectionAction(
             PerAppConnectionAction(
                 enabled = true,
                 label = "移出代理列表",
-                feedbackText = "已将 $packageName 移出代理列表（重启隧道生效）",
+                feedbackText = "已移出 $packageName · 重启生效",
                 removeFromList = true,
                 switchToExcludeMode = false,
             )
@@ -56,7 +56,7 @@ fun computePerAppConnectionAction(
             PerAppConnectionAction(
                 enabled = false,
                 label = "已直连绕过",
-                feedbackText = "$packageName 未在仅代理列表中，已直连",
+                feedbackText = "$packageName 已直连",
                 removeFromList = false,
                 switchToExcludeMode = false,
             )
@@ -64,7 +64,7 @@ fun computePerAppConnectionAction(
         AndroidPerAppMode.OFF -> PerAppConnectionAction(
             enabled = true,
             label = "启用并绕过应用",
-            feedbackText = "已切换至「排除所选」并绕过 $packageName（重启隧道生效）",
+            feedbackText = "已排除 $packageName · 重启生效",
             removeFromList = false,
             switchToExcludeMode = true,
         )

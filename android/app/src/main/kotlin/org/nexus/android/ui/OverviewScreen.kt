@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -86,34 +86,8 @@ fun OverviewScreen(
     val listState = rememberLazyListState()
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
     val isTwoColumn = windowSizeClass != NexusWindowSizeClass.COMPACT
-    val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
     val activeScheme = workspaceState.activeRoutingScheme
     val primarySub = workspaceState.document.subscriptions.firstOrNull()
-    val derivedRtt = if (running && activeExit.latencyMs > 0L) {
-        val base = activeExit.latencyMs
-        ConnectivityTargetRtt(cfMs = (base - 14L).coerceAtLeast(12L), googleMs = base, githubMs = base + 16L, youtubeMs = base + 9L)
-    } else ConnectivityTargetRtt()
-
-    val bentoStrip: @Composable () -> Unit = {
-        OverviewBentoTileStrip(
-            fourColumns = isExpanded,
-            running = running,
-            runMode = runMode,
-            localListen = workspaceState.host.android.localListen,
-            tunMtu = workspaceState.host.android.tunMtu,
-            perAppMode = perAppMode,
-            excludedCount = excludedCount,
-            bypassLan = bypassLan,
-            routingSchemeName = activeScheme.name,
-            ruleCount = activeScheme.rules.size,
-            fakeIpEnabled = fakeIpEnabled,
-            onOpenSettings = onOpenSettings,
-            onOpenRouting = onOpenRouting,
-            onOpenSplitTunnel = onOpenSplitTunnel,
-            onOpenDiagnostics = onOpenDiagnostics,
-            hostSection = workspaceState.host.android,
-        )
-    }
 
     val tunnelCard: @Composable (Modifier) -> Unit = { mod ->
         Column(modifier = mod) {
@@ -179,23 +153,15 @@ fun OverviewScreen(
     val inboundCard: @Composable (Modifier) -> Unit = { mod ->
         TrafficSplitCard(
             running = running,
-            downloadBytes = metrics.downloadBytes,
-            uploadBytes = metrics.uploadBytes,
             excludedCount = excludedCount,
             perAppMode = perAppMode,
             localListen = workspaceState.host.android.localListen,
             tunMtu = workspaceState.host.android.tunMtu,
-            connectivityRtt = derivedRtt,
-            isProbing = isProbing,
             diagnostic = diagnostic,
-            memoryText = memoryText,
-            activeSessions = metrics.activeSessions,
-            onProbeGroup = onProbeActiveGroup,
             onClearCache = onClearCache,
             onOpenSplitTunnel = onOpenSplitTunnel,
             onOpenConfig = onOpenSettings,
             onOpenDiagnostics = onOpenDiagnostics,
-            onOpenConnections = onOpenTraffic,
             hostSection = workspaceState.host.android,
             onUpdateHostSection = onUpdateHostSection,
             modifier = mod,
@@ -210,10 +176,7 @@ fun OverviewScreen(
     ) {
         if (!hasAnyOutbound) {
             item(key = "onboarding", contentType = "onboarding") {
-                QuickOnboardingCard(
-                    onPasteClipboard = onQuickPasteImport,
-                    onOpenProxies = onOpenProxies,
-                )
+                QuickOnboardingCard(onPasteClipboard = onQuickPasteImport)
             }
         }
         if (running && runtimeHealth.needsAttention) {
@@ -223,7 +186,6 @@ fun OverviewScreen(
         }
 
         if (isTwoColumn) {
-            item(key = "bento_tiles", contentType = "bento_tiles") { bentoStrip() }
             item(key = "grid_top_row", contentType = "grid_row") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
                     tunnelCard(Modifier.weight(1f))
@@ -238,7 +200,6 @@ fun OverviewScreen(
             }
         } else {
             item(key = "card_tunnel", contentType = "card_tunnel") { tunnelCard(Modifier.fillMaxWidth()) }
-            item(key = "bento_tiles", contentType = "bento_tiles") { bentoStrip() }
             item(key = "card_traffic", contentType = "card_traffic") { trafficCard(Modifier.fillMaxWidth()) }
             item(key = "card_servers", contentType = "card_servers") { serversCard(Modifier.fillMaxWidth()) }
             item(key = "card_inbound", contentType = "card_inbound") { inboundCard(Modifier.fillMaxWidth()) }
@@ -249,35 +210,34 @@ fun OverviewScreen(
 @Composable
 internal fun QuickOnboardingCard(
     onPasteClipboard: (String) -> Unit,
-    onOpenProxies: () -> Unit,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     OpticalCard(cornerRadius = 12.dp) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("添加节点", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val clip = context.getSystemService(ClipboardManager::class.java)
-                            ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-                        onPasteClipboard(clip)
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("剪贴板导入", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onOpenProxies,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("代理管理", maxLines = 1)
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "暂无节点",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val clip = context.getSystemService(ClipboardManager::class.java)
+                        ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                    onPasteClipboard(clip)
+                },
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("导入", maxLines = 1)
             }
         }
     }

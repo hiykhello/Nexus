@@ -86,7 +86,7 @@ internal fun LatencyReadoutText(
 
 internal fun shortOutboundBadge(ob: WorkspaceOutbound): String {
     val p = ob.node.protocol.lowercase()
-    if (ob.kind == OutboundKind.CUSTOM_KDL && p.isBlank()) return "OUT"
+    if (ob.kind == OutboundKind.CUSTOM_KDL && p.isBlank()) return "自定义"
     return when (p) {
         "hysteria2" -> "HY2"
         "shadowsocks" -> "SS"
@@ -102,23 +102,23 @@ internal fun shortOutboundBadge(ob: WorkspaceOutbound): String {
             else -> "SNELL"
         }
         "http-connect", "http" -> "HTTP"
-        "" -> "NODE"
+        "" -> "节点"
         else -> p.uppercase()
     }
 }
 
 internal fun formatNodeTransportSummary(n: NodeConfig): String = when (n.protocol.lowercase()) {
-    "wireguard" -> "l3 · mtu ${n.extra.wgMtu.takeIf { it > 0 } ?: 1420}"
+    "wireguard" -> "mtu ${n.extra.wgMtu.takeIf { it > 0 } ?: 1420}"
     "tailscale" -> buildString {
-        append("l3 · tailscale")
+        append("tailscale")
         if (n.extra.tsExitNode.isNotBlank()) append(" · exit:${n.extra.tsExitNode}")
     }
     "openvpn-client", "openvpn" -> buildString {
-        append("l3 · ${n.extra.ovpnTransport.ifBlank { "udp" }}")
+        append(n.extra.ovpnTransport.ifBlank { "udp" })
         if (n.extra.ovpnCipher.isNotBlank()) append(" · ${n.extra.ovpnCipher}")
     }
-    "openconnect" -> if (n.extra.ocDtls) "l3 · dtls+tls" else "l3 · tls"
-    "masque-client" -> "l3 · connect-ip"
+    "openconnect" -> if (n.extra.ocDtls) "dtls+tls" else "tls"
+    "masque-client" -> "connect-ip"
     "masque" -> "h3 · ${n.extra.masqueMode.ifBlank { "connect-udp" }}"
     "shadowtls" -> if (n.extra.shadowtlsStrictTls13) "tls1.3" else "tls"
     "tor" -> "socks5 · onion"
@@ -210,7 +210,7 @@ internal fun QuickNodesCarouselCard(
         }
     }
     val stats = remember(filteredNodes) { computeGroupLatencyStats(filteredNodes) }
-    val groupBadge = groupDisplayName.ifBlank { groupTag.ifEmpty { "LIVE" } }
+    val groupBadge = groupDisplayName.ifBlank { groupTag }
 
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(
@@ -376,10 +376,14 @@ private fun BentoQuickNodeTile(
                 Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, color = if (active) primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (latencyMs >= 0L || state == "timeout") LatencyReadoutText(latencyMs = latencyMs, state = state)
             }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(badge, style = NexusNumericStyles.monoBadge, fontWeight = FontWeight.Bold, color = if (active) primary else ext.muted, maxLines = 1)
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (badge.isNotBlank() || subtitle.isNotBlank()) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (badge.isNotBlank()) {
+                        Text(badge, style = NexusNumericStyles.monoBadge, fontWeight = FontWeight.Bold, color = if (active) primary else ext.muted, maxLines = 1)
+                    }
+                    if (subtitle.isNotBlank()) {
+                        Text(subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

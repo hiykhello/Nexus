@@ -45,10 +45,22 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 private val DOMAIN_STRATEGIES = listOf(
-    "as-is" to "as-is",
-    "ip-if-non-match" to "ip-if-non-match",
-    "ip-on-demand" to "ip-on-demand",
+    "as-is" to "保持域名",
+    "ip-if-non-match" to "未命中时解析 IP",
+    "ip-on-demand" to "按需解析 IP",
 )
+
+private fun formatRuleScopeLabel(scope: String): String = when (scope.trim().lowercase()) {
+    "routing_only" -> "仅路由"
+    "dns_only" -> "仅 DNS"
+    else -> "路由与 DNS"
+}
+
+private fun formatRuleSetSourceLabel(sourceType: String): String = when (sourceType.trim().lowercase()) {
+    "remote" -> "远程"
+    "local" -> "本地"
+    else -> sourceType
+}
 
 /**
  * Routing -> Schemes (`方案`) pane:
@@ -81,10 +93,7 @@ internal fun RoutingSchemesPane(
                         onClick = { scope.launch { onFeedback(actions.onSelectRoutingScheme(scheme.id)) } },
                         shape = RoundedCornerShape(10.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else ext.wellSurface,
-                        border = BorderStroke(
-                            if (isSelected) 1.5.dp else 1.dp,
-                            if (isSelected) MaterialTheme.colorScheme.primary else ext.hairline,
-                        ),
+                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -203,9 +212,8 @@ internal fun RoutingRulesPane(
     val active = doc.activeRoutingScheme()
 
     var rsTag by rememberSaveable { mutableStateOf("") }
-    var rsSource by rememberSaveable { mutableStateOf("remote") }
     var rsFormat by rememberSaveable { mutableStateOf("srs") }
-    var rsLocation by rememberSaveable { mutableStateOf("") }
+    var rsUrl by rememberSaveable { mutableStateOf("") }
     var rsIntervalMin by rememberSaveable { mutableStateOf("1440") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -252,9 +260,9 @@ internal fun RoutingRulesPane(
                                 onCheckedChange = { en -> scope.launch { onFeedback(actions.onToggleRoutingRule(r.id, en)) } },
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(matchSummary.ifBlank { r.id }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(matchSummary.ifBlank { "规则" }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = r.scope + if (r.tlsFragment) " · TLS分片" else "",
+                                    text = formatRuleScopeLabel(r.scope) + if (r.tlsFragment) " · TLS 分片" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -279,32 +287,30 @@ internal fun RoutingRulesPane(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("规则集", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EditorChoiceChip("远程", rsSource == "remote") { rsSource = "remote" }
-                    EditorChoiceChip("本地", rsSource == "local") { rsSource = "local" }
                     EditorChoiceChip("srs", rsFormat == "srs") { rsFormat = "srs" }
                     EditorChoiceChip("nxmm", rsFormat == "nxmm") { rsFormat = "nxmm" }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(rsTag, { rsTag = it }, label = { Text("标签") }, placeholder = { Text("geosite-cn") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.42f))
-                    OutlinedTextField(rsLocation, { rsLocation = it }, label = { Text(if (rsSource == "remote") "URL" else "路径") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.58f))
+                    OutlinedTextField(rsUrl, { rsUrl = it }, label = { Text("规则集 URL") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.58f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("间隔分") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.45f))
+                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
                     FilledTonalButton(
-                        enabled = rsTag.isNotBlank() && rsLocation.isNotBlank(),
+                        enabled = rsTag.isNotBlank() && rsUrl.isNotBlank(),
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(0.55f).heightIn(min = 48.dp),
+                        modifier = Modifier.weight(0.5f).heightIn(min = 48.dp),
                         onClick = {
                             val asset = RuleSetAsset(
                                 tag = rsTag.trim(),
-                                sourceType = rsSource,
+                                sourceType = "remote",
                                 format = rsFormat,
-                                path = if (rsSource == "local") rsLocation.trim() else "",
-                                url = if (rsSource == "remote") rsLocation.trim() else "",
+                                path = "",
+                                url = rsUrl.trim(),
                                 updateIntervalMs = (rsIntervalMin.toLongOrNull() ?: 1440L) * 60_000L,
                             )
-                            rsTag = ""; rsLocation = ""
+                            rsTag = ""; rsUrl = ""
                             scope.launch { onFeedback(actions.onSaveRuleSetAsset(asset)) }
                         },
                     ) { Text("添加") }
@@ -315,8 +321,8 @@ internal fun RoutingRulesPane(
                     Row(modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("@${rs.tag}", ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(if (rs.sourceType == "remote") rs.url else rs.path, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${rs.format} · ${rs.sourceType}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(rs.url.ifBlank { rs.path }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${rs.format.uppercase()} · ${formatRuleSetSourceLabel(rs.sourceType)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRuleSetAsset(rs.tag)) } }) {
                             Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))

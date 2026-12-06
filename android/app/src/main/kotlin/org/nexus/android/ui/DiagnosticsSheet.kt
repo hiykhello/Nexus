@@ -58,6 +58,31 @@ import org.nexus.android.ui.theme.NexusTheme
 
 private val DNS_QTYPES = listOf("A", "AAAA", "HTTPS", "TXT", "SRV")
 
+private fun formatLiveRuleType(type: String): String = when (type.trim().lowercase()) {
+    "domain", "domain-full" -> "域名"
+    "domain-suffix" -> "域名后缀"
+    "domain-keyword" -> "关键词"
+    "domain-regex" -> "正则"
+    "ip", "ip-cidr", "ip_cidr" -> "IP"
+    "rule-set", "rule_set", "ruleset" -> "规则集"
+    "port" -> "端口"
+    "protocol" -> "协议"
+    "network" -> "传输层"
+    "package", "android-package", "android_packages" -> "应用"
+    "default", "final" -> "默认"
+    "" -> "规则"
+    else -> type
+}
+
+private fun formatLiveRuleAction(action: String): String = when (action.trim().lowercase()) {
+    "route" -> "分流"
+    "reject", "block" -> "拦截"
+    "direct" -> "直连"
+    "hijack-dns" -> "DNS 劫持"
+    "" -> "分流"
+    else -> action
+}
+
 /**
  * Diagnostics & Live Control Sheet:
  * - Live compiled rules (`GET /v1/rules`) + editable workspace rules (toggle/delete)
@@ -125,7 +150,7 @@ internal fun DiagnosticsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(painterResource(R.drawable.ic_rule), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Text("内核诊断与规则视图", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("规则与 DNS 诊断", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onDismiss) {
                     Icon(painterResource(R.drawable.ic_close), "关闭", Modifier.size(20.dp))
                 }
@@ -209,13 +234,11 @@ internal fun DiagnosticsSheet(
 
                 "cache" -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = ext.wellSurface,
-                        border = BorderStroke(1.dp, ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("缓存清理", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             FilledTonalButton(
                                 enabled = running && !cacheBusy,
                                 onClick = {
@@ -278,7 +301,7 @@ internal fun DiagnosticsSheet(
                     val doc = workspaceState.document
                     val activeRules = doc.activeRoutingScheme().rules
                     if (activeRules.isNotEmpty()) {
-                        Text("工作区规则 (${activeRules.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("规则 (${activeRules.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             activeRules.take(20).forEach { rule ->
                                 WorkspaceRuleManageRow(
@@ -354,8 +377,8 @@ internal fun DiagnosticsSheet(
                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             StatusPill("#${r.index}", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
-                                            StatusPill(r.type.ifBlank { "rule" }, ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
-                                            StatusPill("${r.action}→${r.targetLabel}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                            StatusPill(formatLiveRuleType(r.type), ext.telemetryDownloadContainer, ext.telemetryDownload)
+                                            StatusPill("${formatLiveRuleAction(r.action)} → ${r.targetLabel}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
                                         if (r.summary.isNotBlank()) {
                                             Text(r.summary, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -393,7 +416,7 @@ private fun WorkspaceRuleManageRow(
             if (isNotEmpty()) append(" · ")
             append(rule.ruleSets.joinToString(", "))
         }
-    }.ifBlank { rule.id }
+    }.ifBlank { "规则" }
 
     Surface(
         shape = RoundedCornerShape(12.dp),

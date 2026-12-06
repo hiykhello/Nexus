@@ -118,24 +118,6 @@ internal fun NexusTopAppBar(
                     },
                     fontWeight = FontWeight.ExtraBold,
                 )
-                if (!showSplitTunnel && currentTab == NexusTab.OVERVIEW && activeProfileName.isNotEmpty()) {
-                    Surface(
-                        onClick = onOpenConfig,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        shape = RoundedCornerShape(999.dp),
-                        color = ext.wellSurface,
-                        border = BorderStroke(1.dp, ext.hairlineStrong),
-                    ) {
-                        Text(
-                            text = activeProfileName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
-                    }
-                }
             }
         },
         actions = {

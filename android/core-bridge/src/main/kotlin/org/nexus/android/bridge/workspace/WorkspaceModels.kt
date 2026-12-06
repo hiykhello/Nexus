@@ -44,7 +44,7 @@ data class WorkspaceOutbound(
     val pinned: Boolean = false,
     val sortOrder: Int = 0,
 ) {
-    val displayName: String get() = name.ifBlank { id }
+    val displayName: String get() = name.ifBlank { if (id.startsWith("ob_")) "未命名节点" else id }
 }
 
 data class GroupFilter(
@@ -84,7 +84,7 @@ data class WorkspaceGroup(
     val selectedTarget: String = "",
     val sortOrder: Int = 0,
 ) {
-    val displayName: String get() = name.ifBlank { id }
+    val displayName: String get() = name.ifBlank { if (id.startsWith("grp_")) "未命名策略组" else id }
 }
 
 data class SubscriptionUsage(
@@ -118,7 +118,7 @@ data class SubscriptionItem(
     val usage: SubscriptionUsage = SubscriptionUsage(),
     val updatedAtMs: Long = 0L,
 ) {
-    val displayName: String get() = name.ifBlank { id }
+    val displayName: String get() = name.ifBlank { if (id.startsWith("sub_")) "未命名订阅" else id }
 }
 
 data class RoutingRuleItem(
@@ -210,7 +210,7 @@ data class RawConfigItem(
     val overrideDns: Boolean = false,
     val kdl: String = "",
 ) {
-    val displayName: String get() = name.ifBlank { id }
+    val displayName: String get() = name.ifBlank { if (id.startsWith("raw_") || id.startsWith("rc_")) "未命名配置" else id }
 }
 
 data class WorkspaceDocument(
@@ -258,7 +258,11 @@ data class WorkspaceDocument(
             "block" -> "拦截"
             else -> groups.firstOrNull { it.id == norm || it.tag == norm }?.displayName
                 ?: outbounds.firstOrNull { it.id == norm || it.tag == norm }?.displayName
-                ?: norm
+                ?: when {
+                    norm.startsWith("ob_") -> "未命名节点"
+                    norm.startsWith("grp_") -> "未命名策略组"
+                    else -> norm
+                }
         }
     }
 
