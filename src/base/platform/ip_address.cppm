@@ -132,24 +132,6 @@ export namespace platform {
             }
             return true;
         }
-
-        inline auto append_decimal(std::string& out, std::uint8_t value) -> void {
-            if (value >= 100) out.push_back(static_cast<char>('0' + value / 100));
-            if (value >= 10) out.push_back(static_cast<char>('0' + (value / 10) % 10));
-            out.push_back(static_cast<char>('0' + value % 10));
-        }
-
-        inline auto append_hex16(std::string& out, std::uint16_t value) -> void {
-            static constexpr char kHex[] = "0123456789abcdef";
-            bool started = false;
-            for (int shift = 12; shift >= 0; shift -= 4) {
-                auto nibble = static_cast<unsigned>((value >> shift) & 0xfu);
-                if (nibble || started || shift == 0) {
-                    out.push_back(kHex[nibble]);
-                    started = true;
-                }
-            }
-        }
     }
 
     // Pure C++26 numeric IPv4/IPv6 parser (cross-platform, zero libc symbols).
@@ -166,18 +148,54 @@ export namespace platform {
         return result;
     }
 
-    [[nodiscard]] inline auto format_ipv4(std::span<std::uint8_t const, 4> bytes) -> std::string {
+    [[nodiscard]] auto format_ipv4(std::span<std::uint8_t const, 4> bytes) -> std::string;
+    // RFC 5952 + POSIX inet_ntop(AF_INET6) canonical formatter.
+    [[nodiscard]] auto format_ipv6(std::span<std::uint8_t const, 16> bytes) -> std::string;
+    [[nodiscard]] auto format_ip_address(std::span<std::uint8_t const> bytes) -> std::optional<std::string>;
+
+    struct HostPortView {
+        std::string_view host;
+        std::uint16_t port = 0;
+    };
+
+    [[nodiscard]] auto split_host_port(std::string_view spec, bool strict = false) noexcept
+        -> std::optional<HostPortView>;
+}
+
+module :private;
+
+namespace platform {
+    namespace {
+        auto append_decimal(std::string& out, std::uint8_t value) -> void {
+            if (value >= 100) out.push_back(static_cast<char>('0' + value / 100));
+            if (value >= 10) out.push_back(static_cast<char>('0' + (value / 10) % 10));
+            out.push_back(static_cast<char>('0' + value % 10));
+        }
+
+        auto append_hex16(std::string& out, std::uint16_t value) -> void {
+            static constexpr char kHex[] = "0123456789abcdef";
+            bool started = false;
+            for (int shift = 12; shift >= 0; shift -= 4) {
+                auto nibble = static_cast<unsigned>((value >> shift) & 0xfu);
+                if (nibble || started || shift == 0) {
+                    out.push_back(kHex[nibble]);
+                    started = true;
+                }
+            }
+        }
+    }
+
+    auto format_ipv4(std::span<std::uint8_t const, 4> bytes) -> std::string {
         std::string out;
         out.reserve(15);
         for (std::size_t i = 0; i < 4; ++i) {
             if (i > 0) out.push_back('.');
-            ip_detail::append_decimal(out, bytes[i]);
+            append_decimal(out, bytes[i]);
         }
         return out;
     }
 
-    // RFC 5952 + POSIX inet_ntop(AF_INET6) canonical formatter.
-    [[nodiscard]] inline auto format_ipv6(std::span<std::uint8_t const, 16> bytes) -> std::string {
+    auto format_ipv6(std::span<std::uint8_t const, 16> bytes) -> std::string {
         std::array<std::uint16_t, 8> words{};
         for (std::size_t i = 0; i < 8; ++i) {
             words[i] = static_cast<std::uint16_t>((static_cast<unsigned>(bytes[i * 2]) << 8) | bytes[i * 2 + 1]);
@@ -215,25 +233,19 @@ export namespace platform {
                 out += format_ipv4(bytes.subspan<12, 4>());
                 break;
             }
-            ip_detail::append_hex16(out, words[static_cast<std::size_t>(i)]);
+            append_hex16(out, words[static_cast<std::size_t>(i)]);
         }
         if (best_base >= 0 && best_base + best_len == 8) out.push_back(':');
         return out;
     }
 
-    [[nodiscard]] inline auto format_ip_address(std::span<std::uint8_t const> bytes) -> std::optional<std::string> {
+    auto format_ip_address(std::span<std::uint8_t const> bytes) -> std::optional<std::string> {
         if (bytes.size() == 4) return format_ipv4(bytes.first<4>());
         if (bytes.size() == 16) return format_ipv6(bytes.first<16>());
         return {};
     }
 
-    struct HostPortView {
-        std::string_view host;
-        std::uint16_t port = 0;
-    };
-
-    [[nodiscard]] inline auto split_host_port(std::string_view spec, bool strict = false) noexcept
-        -> std::optional<HostPortView> {
+    auto split_host_port(std::string_view spec, bool strict) noexcept -> std::optional<HostPortView> {
         if (spec.empty()) return std::nullopt;
         std::string_view host, port_text;
         if (spec.front() == '[') {

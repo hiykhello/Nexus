@@ -2,7 +2,24 @@ export module encoding.base64;
 import std;
 
 export namespace encoding {
-    namespace base64_detail {
+    [[nodiscard]] auto decode_base64_exact(std::span<char const> input, std::span<std::uint8_t> output) noexcept -> bool;
+    [[nodiscard]] auto encode_base64(std::span<std::uint8_t const> input, bool url_safe = false, bool pad = true) -> std::string;
+    [[nodiscard]] auto encode_base64url(std::span<std::uint8_t const> input, bool pad = false) -> std::string;
+    // Strict RFC 4648 standard Base64 decode into a caller-provided span (zero heap allocation).
+    [[nodiscard]] auto decode_base64_strict(std::string_view in, std::span<std::uint8_t> out) noexcept
+        -> std::optional<std::size_t>;
+    // Strict RFC 4648 standard Base64 decode (non-empty, multiple of 4, canonical padding bits).
+    [[nodiscard]] auto decode_base64_strict(std::string_view in, std::vector<std::uint8_t>& out) -> bool;
+    // PEM / OpenSSH Base64 decode: ignores ASCII whitespace, rejects characters after '=', enforces zero tail bits.
+    [[nodiscard]] auto decode_base64_pem(std::string_view text) -> std::optional<std::vector<std::uint8_t>>;
+    // Flexible subscription/URI Base64 decode: accepts standard and URL-safe alphabets, ignores whitespace and '='.
+    [[nodiscard]] auto decode_base64_flexible(std::string_view in) -> std::optional<std::string>;
+}
+
+module :private;
+
+namespace encoding {
+    namespace {
         inline constexpr std::string_view kStdAlphabet =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         inline constexpr std::string_view kUrlAlphabet =
@@ -18,14 +35,14 @@ export namespace encoding {
         }
     }
 
-    [[nodiscard]] inline auto decode_base64_exact(std::span<char const> input, std::span<std::uint8_t> output) noexcept -> bool {
+    auto decode_base64_exact(std::span<char const> input, std::span<std::uint8_t> output) noexcept -> bool {
         if (input.size() != ((output.size() + 2) / 3) * 4) return false;
         std::size_t out = 0;
         for (std::size_t i = 0; i < input.size(); i += 4) {
-            int a = base64_detail::std_digit(input[i]);
-            int b = base64_detail::std_digit(input[i + 1]);
-            int c = input[i + 2] == '=' ? -1 : base64_detail::std_digit(input[i + 2]);
-            int d = input[i + 3] == '=' ? -1 : base64_detail::std_digit(input[i + 3]);
+            int a = std_digit(input[i]);
+            int b = std_digit(input[i + 1]);
+            int c = input[i + 2] == '=' ? -1 : std_digit(input[i + 2]);
+            int d = input[i + 3] == '=' ? -1 : std_digit(input[i + 3]);
             auto remaining = output.size() - out;
             if (a < 0 || b < 0 || (remaining > 1 && c < 0) || (remaining > 2 && d < 0) ||
                 (remaining == 1 && (input[i + 2] != '=' || input[i + 3] != '=' || (b & 15))) ||
@@ -37,8 +54,8 @@ export namespace encoding {
         return true;
     }
 
-    [[nodiscard]] inline auto encode_base64(std::span<std::uint8_t const> input, bool url_safe = false, bool pad = true) -> std::string {
-        auto const alpha = url_safe ? base64_detail::kUrlAlphabet : base64_detail::kStdAlphabet;
+    auto encode_base64(std::span<std::uint8_t const> input, bool url_safe, bool pad) -> std::string {
+        auto const alpha = url_safe ? kUrlAlphabet : kStdAlphabet;
         std::string out;
         out.reserve(((input.size() + 2) / 3) * 4);
         for (std::size_t i = 0; i < input.size(); i += 3) {
@@ -55,12 +72,11 @@ export namespace encoding {
         return out;
     }
 
-    [[nodiscard]] inline auto encode_base64url(std::span<std::uint8_t const> input, bool pad = false) -> std::string {
+    auto encode_base64url(std::span<std::uint8_t const> input, bool pad) -> std::string {
         return encode_base64(input, true, pad);
     }
 
-    // Strict RFC 4648 standard Base64 decode into a caller-provided span (zero heap allocation).
-    [[nodiscard]] inline auto decode_base64_strict(std::string_view in, std::span<std::uint8_t> out) noexcept
+    auto decode_base64_strict(std::string_view in, std::span<std::uint8_t> out) noexcept
         -> std::optional<std::size_t> {
         if (in.empty() || in.size() % 4 != 0) return std::nullopt;
         std::size_t pad = 0;
@@ -72,10 +88,10 @@ export namespace encoding {
         std::size_t written = 0;
         for (std::size_t i = 0; i < in.size(); i += 4) {
             bool last = (i + 4 == in.size());
-            int a = base64_detail::std_digit(in[i]);
-            int b = base64_detail::std_digit(in[i + 1]);
-            int c = (last && in[i + 2] == '=') ? -2 : base64_detail::std_digit(in[i + 2]);
-            int d = (last && in[i + 3] == '=') ? -2 : base64_detail::std_digit(in[i + 3]);
+            int a = std_digit(in[i]);
+            int b = std_digit(in[i + 1]);
+            int c = (last && in[i + 2] == '=') ? -2 : std_digit(in[i + 2]);
+            int d = (last && in[i + 3] == '=') ? -2 : std_digit(in[i + 3]);
             if (a < 0 || b < 0 || c == -1 || d == -1) return std::nullopt;
             if (c == -2 && d != -2) return std::nullopt;
             if (last && pad == 1 && (c & 3) != 0) return std::nullopt;
@@ -87,8 +103,7 @@ export namespace encoding {
         return written;
     }
 
-    // Strict RFC 4648 standard Base64 decode (non-empty, multiple of 4, canonical padding bits).
-    [[nodiscard]] inline auto decode_base64_strict(std::string_view in, std::vector<std::uint8_t>& out) -> bool {
+    auto decode_base64_strict(std::string_view in, std::vector<std::uint8_t>& out) -> bool {
         if (in.empty() || in.size() % 4 != 0) return false;
         std::size_t pad = 0;
         if (in.back() == '=') ++pad;
@@ -105,8 +120,7 @@ export namespace encoding {
         return true;
     }
 
-    // PEM / OpenSSH Base64 decode: ignores ASCII whitespace, rejects characters after '=', enforces zero tail bits.
-    [[nodiscard]] inline auto decode_base64_pem(std::string_view text) -> std::optional<std::vector<std::uint8_t>> {
+    auto decode_base64_pem(std::string_view text) -> std::optional<std::vector<std::uint8_t>> {
         std::vector<std::uint8_t> out;
         out.reserve((text.size() / 4) * 3);
         std::uint32_t acc = 0;
@@ -116,7 +130,7 @@ export namespace encoding {
             if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
             if (c == '=') { pad_seen = true; continue; }
             if (pad_seen) return std::nullopt;
-            int val = base64_detail::std_digit(static_cast<char>(c));
+            int val = std_digit(static_cast<char>(c));
             if (val < 0) return std::nullopt;
             acc = (acc << 6) | static_cast<std::uint32_t>(val);
             bits += 6;
@@ -129,8 +143,7 @@ export namespace encoding {
         return out;
     }
 
-    // Flexible subscription/URI Base64 decode: accepts standard and URL-safe alphabets, ignores whitespace and '='.
-    [[nodiscard]] inline auto decode_base64_flexible(std::string_view in) -> std::optional<std::string> {
+    auto decode_base64_flexible(std::string_view in) -> std::optional<std::string> {
         std::string out;
         out.reserve((in.size() / 4) * 3);
         std::uint32_t acc = 0;
@@ -138,7 +151,7 @@ export namespace encoding {
         for (char ch : in) {
             if (ch == '=' || std::isspace(static_cast<unsigned char>(ch))) continue;
             char m = ch == '-' ? '+' : (ch == '_' ? '/' : ch);
-            int val = base64_detail::std_digit(m);
+            int val = std_digit(m);
             if (val < 0) return std::nullopt;
             acc = (acc << 6) | static_cast<std::uint32_t>(val);
             bits += 6;

@@ -120,11 +120,7 @@ export namespace platform {
 
         using InterfaceSelection = functional::copyable_function<InterfaceCandidates(bool) const noexcept>;
 
-        [[nodiscard]] auto retry_interface_error(std::error_code error) noexcept -> bool {
-            return error == std::errc::network_unreachable || error == std::errc::host_unreachable ||
-                error == std::errc::network_down || error == std::errc::no_such_device ||
-                error == std::errc::address_not_available || error == std::errc::operation_not_permitted;
-        }
+        [[nodiscard]] auto retry_interface_error(std::error_code error) noexcept -> bool;
     }
 
     struct SocketBinding {
@@ -140,32 +136,12 @@ export namespace platform {
         bool auto_detect_interface = false;
         std::optional<network::Strategy> network_strategy;
         std::optional<network::Type> network_type;
-        [[nodiscard]] auto interface_name() const noexcept -> std::string_view {
-            auto end = std::ranges::find(bind_interface, '\0');
-            return {bind_interface.data(), static_cast<std::size_t>(end - bind_interface.begin())};
-        }
-        [[nodiscard]] auto configured() const noexcept -> bool {
-            return !network_namespace.empty() || !protect_path.empty() || bind_interface.front() || network ||
-                interface_index || inet4_bind_address || inet6_bind_address || routing_mark ||
-                udp_bind_port.has_value() || reuse_addr.has_value() || udp_fragment.has_value() ||
-                auto_detect_interface || network_strategy.has_value() || has_protect_fd_callback();
-        }
+        [[nodiscard]] auto interface_name() const noexcept -> std::string_view;
+        [[nodiscard]] auto configured() const noexcept -> bool;
         [[nodiscard]] auto separate_families() const noexcept -> bool {
             return network || inet4_bind_address || inet6_bind_address;
         }
-        [[nodiscard]] auto valid() const noexcept -> bool {
-            auto absolute_path = [](std::string const& path, std::size_t capacity) {
-                return path.empty() || (path.front() == '/' && path.size() < capacity && path.find('\0') == path.npos);
-            };
-            if (!absolute_path(network_namespace, 4096) || !absolute_path(protect_path, 108) ||
-                ((network || auto_detect_interface) && !network_namespace.empty())) return false;
-            auto name = interface_name();
-            if ((!name.empty() && (network || interface_index)) || (network && interface_index)) return false;
-            if (name.size() == bind_interface.size() || name == "." || name == ".." ||
-                std::ranges::any_of(name, [](unsigned char c) { return c == '/' || c == ':' || c <= 32 || c == 127; }))
-                return false;
-            return std::ranges::all_of(std::span(bind_interface).subspan(name.size()), [](auto c) { return c == '\0'; });
-        }
+        [[nodiscard]] auto valid() const noexcept -> bool;
         auto operator==(SocketBinding const&) const -> bool = default;
     };
 
@@ -185,12 +161,7 @@ export namespace platform {
                 tcp_fast_open.has_value();
         }
         [[nodiscard]] auto configured() const noexcept -> bool { return tcp_configured() || binding.configured(); }
-        [[nodiscard]] auto valid() const noexcept -> bool {
-            auto seconds = [](auto value) { return !value || (*value >= 1 && *value <= 32767); };
-            if (!binding.valid() || !seconds(keepalive_idle_seconds) || !seconds(keepalive_interval_seconds) ||
-                (keepalive_count && (*keepalive_count < 1 || *keepalive_count > 127))) return false;
-            return keepalive != false || (!keepalive_idle_seconds && !keepalive_interval_seconds && !keepalive_count);
-        }
+        [[nodiscard]] auto valid() const noexcept -> bool;
         auto operator==(TcpSocketOptions const&) const -> bool = default;
     };
 

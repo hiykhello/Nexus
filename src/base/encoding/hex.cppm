@@ -9,16 +9,7 @@ export namespace encoding {
         return -1;
     }
 
-    [[nodiscard]] inline auto hex_encode(std::span<std::uint8_t const> bytes) -> std::string {
-        static constexpr char kHex[] = "0123456789abcdef";
-        std::string out;
-        out.reserve(bytes.size() * 2);
-        for (std::uint8_t b : bytes) {
-            out.push_back(kHex[(b >> 4) & 0xfu]);
-            out.push_back(kHex[b & 0xfu]);
-        }
-        return out;
-    }
+    [[nodiscard]] auto hex_encode(std::span<std::uint8_t const> bytes) -> std::string;
 
     [[nodiscard]] constexpr auto hex_decode(std::string_view hex, std::span<std::uint8_t> out) noexcept -> bool {
         if (hex.size() != out.size() * 2) return false;
@@ -29,5 +20,20 @@ export namespace encoding {
             out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
         }
         return true;
+    }
+}
+
+module :private;
+
+namespace encoding {
+    auto hex_encode(std::span<std::uint8_t const> bytes) -> std::string {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string out;
+        out.reserve(bytes.size() * 2);
+        for (std::uint8_t b : bytes) {
+            out.push_back(kHex[(b >> 4) & 0xfu]);
+            out.push_back(kHex[b & 0xfu]);
+        }
+        return out;
     }
 }
