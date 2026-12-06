@@ -1,0 +1,168 @@
+module config.kdl_common;
+import std;
+import glaze;
+import platform.platform_defaults;
+
+namespace config::kdl {
+    auto error(std::string text) -> std::unexpected<std::string> { return std::unexpected(std::move(text)); }
+    auto string(Value const& value) -> std::string const* {
+        return value.tag ? nullptr : std::get_if<std::string>(&value.data);
+    }
+    auto argument(Node const& node) -> std::string const* {
+        if (node.tag || node.arguments.size() != 1) return nullptr;
+        return string(node.arguments.front());
+    }
+    auto property(Node const& node, std::string_view name) -> Value const* {
+        for (auto const& [key, value] : node.properties) if (key == name) return &value;
+        return nullptr;
+    }
+    auto text_property(Node const& node, std::string_view name) -> std::string const* {
+        auto value = property(node, name);
+        return value ? string(*value) : nullptr;
+    }
+    auto scalar(Node const& node) -> std::string const* {
+        return node.properties.empty() && node.children.empty() ? argument(node) : nullptr;
+    }
+    auto integer(Value const& value) -> std::optional<std::uint64_t> {
+        if (value.tag) return {};
+        if (auto number = std::get_if<std::uint64_t>(&value.data)) return *number;
+        if (auto number = std::get_if<std::int64_t>(&value.data); number && *number >= 0)
+            return static_cast<std::uint64_t>(*number);
+        return {};
+    }
+    auto connect_timeout(Node const& node) -> std::optional<std::uint32_t> {
+        if (node.tag || node.arguments.size()!=1 || !node.properties.empty() || !node.children.empty()) return {};
+        auto value=integer(node.arguments.front());
+        if (!value || !*value || *value>3600000) return {};
+        return static_cast<std::uint32_t>(*value);
+    }
+    auto valid_name(std::string_view name) -> bool {
+        return !name.empty() && name.size() <= 255 && name.find('\0') == std::string_view::npos;
+    }
+    auto is_windows_absolute_path(std::string_view path) noexcept -> bool {
+        if (path.empty() || path.find('\0') != path.npos) return false;
+        auto is_drive_letter = [](char c) noexcept {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        };
+        if (path.size() >= 3 && is_drive_letter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+            return true;
+        if (path.size() >= 5 && path[0] == '\\' && path[1] == '\\') {
+            auto rest = path.substr(2);
+            bool extended = false;
+            if (rest.starts_with("?\\")) {
+                extended = true;
+                auto tail = rest.substr(2);
+                if (tail.size() >= 3 && is_drive_letter(tail[0]) && tail[1] == ':' && tail[2] == '\\')
+                    return true;
+                if (tail.starts_with("UNC\\") || tail.starts_with("unc\\")) rest = tail.substr(4);
+                else return false;
+            }
+            if (extended && rest.find('/') != std::string_view::npos) return false;
+            auto sep = rest.find('\\');
+            if (sep == 0 || sep == rest.npos || sep + 1 >= rest.size()) return false;
+            auto server = rest.substr(0, sep);
+            if (server == "." || server == ".." || server.find('/') != std::string_view::npos) return false;
+            auto share_rest = rest.substr(sep + 1);
+            auto share_end = share_rest.find_first_of("\\/");
+            auto share = share_end == std::string_view::npos ? share_rest : share_rest.substr(0, share_end);
+            return !share.empty() && share != "." && share != "..";
+        }
+        return false;
+    }
+    auto is_posix_absolute_path(std::string_view path) noexcept -> bool {
+        return !path.empty() && path.find('\0') == path.npos && path.front() == '/';
+    }
+    auto absolute_path(std::string_view path) noexcept -> bool {
+        return platform::kIsWindows ? is_windows_absolute_path(path) : is_posix_absolute_path(path);
+    }
+    auto endpoint_name(std::string_view name) -> bool {
+        return !name.empty() && name.size() <= 253 && std::all_of(name.begin(), name.end(),
+            [](unsigned char c) { return c >= 33 && c <= 126; });
+    }
+    auto version(Node const& node) -> bool {
+        return !node.tag && node.properties.empty() && node.children.empty() && node.arguments.size() == 1 &&
+               integer(node.arguments.front()) == 1;
+    }
+    auto value(Node const& node) -> Value const* {
+        return !node.tag && node.properties.empty() && node.children.empty() && node.arguments.size()==1 && !node.arguments.front().tag ? &node.arguments.front() : nullptr;
+    }
+    auto integer(Node const& node) -> std::optional<std::uint64_t> { auto item=value(node); return item ? integer(*item) : std::nullopt; }
+    auto boolean(Node const& node) -> std::optional<bool> { auto item=value(node); auto flag=item ? std::get_if<bool>(&item->data) : nullptr; return flag ? std::optional(*flag) : std::nullopt; }
+    auto deployment_role(Node const& node) -> std::optional<std::string_view> {
+        auto role=scalar(node); if (!role || (*role!="client" && *role!="server")) return {}; return *role;
+    }
+    auto read_document(std::string_view input, std::size_t limit) -> std::expected<glaze::KdlDocument, std::string> {
+        if (input.size()>limit) return error(std::format("configuration exceeds {} bytes", limit));
+        auto document=glaze::read_kdl<glaze::KdlDocument>(input);
+        if (!document) return error(glaze::format_error(document.error(),input));
+        return std::move(*document);
+    }
+    auto parse_certificate_sha256(Node const& field, std::vector<std::array<std::uint8_t, 32>>& out)
+        -> std::expected<void, std::string> {
+        if (field.tag || !field.properties.empty() || !field.children.empty() ||
+            field.arguments.empty() || field.arguments.size()>16-out.size())
+            return error("certificate-sha256 requires up to 16 hexadecimal fingerprints");
+        for (auto const& arg : field.arguments) {
+            auto text=string(arg);
+            if (!text || (text->size()!=64 && text->size()!=95))
+                return error("invalid certificate-sha256 fingerprint length");
+            std::array<std::uint8_t,32> bytes{};
+            auto stride=text->size()==64 ? 2u : 3u;
+            for (std::size_t i=0;i<bytes.size();++i) {
+                auto begin=text->data()+i*stride;
+                auto [end,ec]=std::from_chars(begin,begin+2,bytes[i],16);
+                if (ec!=std::errc{} || end!=begin+2 || (stride==3 && i+1<bytes.size() && begin[2]!=':'))
+                    return error("invalid certificate-sha256 fingerprint");
+            }
+            out.push_back(bytes);
+        }
+        return {};
+    }
+    auto parse_hex_bytes(std::string_view text, std::span<std::uint8_t> out) -> std::optional<std::size_t> {
+        if (text.empty() || (text.size()%2)!=0 || text.size()/2>out.size()) return {};
+        for (std::size_t i=0;i<text.size()/2;++i) {
+            auto begin=text.data()+i*2;
+            auto [end,ec]=std::from_chars(begin,begin+2,out[i],16);
+            if (ec!=std::errc{} || end!=begin+2) return {};
+        }
+        return text.size()/2;
+    }
+    auto parse_duration_ms(std::string_view text) -> std::optional<std::uint32_t> {
+        if (text.empty() || text.size() > 32) return {};
+        std::uint64_t total_ms = 0;
+        std::size_t pos = 0;
+        while (pos < text.size()) {
+            if (text[pos] < '0' || text[pos] > '9') return {};
+            std::uint64_t whole = 0;
+            while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+                if (whole > 1000000000ull) return {};
+                whole = whole * 10 + static_cast<std::uint64_t>(text[pos++] - '0');
+            }
+            double frac = 0.0;
+            if (pos < text.size() && text[pos] == '.') {
+                ++pos;
+                if (pos >= text.size() || text[pos] < '0' || text[pos] > '9') return {};
+                double scale = 0.1;
+                while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+                    frac += static_cast<double>(text[pos++] - '0') * scale;
+                    scale *= 0.1;
+                }
+            }
+            auto ustart = pos;
+            while (pos < text.size() && ((text[pos] >= 'a' && text[pos] <= 'z') || (text[pos] >= 'A' && text[pos] <= 'Z'))) ++pos;
+            auto unit = text.substr(ustart, pos - ustart);
+            double mult = 0.0;
+            if (unit == "ms") mult = 1.0;
+            else if (unit == "s") mult = 1000.0;
+            else if (unit == "m") mult = 60000.0;
+            else if (unit == "h") mult = 3600000.0;
+            else return {};
+            double seg = (static_cast<double>(whole) + frac) * mult;
+            if (seg < 0.0 || seg > 360000000.0) return {};
+            total_ms += static_cast<std::uint64_t>(seg + 0.5);
+            if (total_ms > 360000000ull) return {};
+        }
+        if (total_ms == 0 || total_ms > std::numeric_limits<std::uint32_t>::max()) return {};
+        return static_cast<std::uint32_t>(total_ms);
+    }
+}

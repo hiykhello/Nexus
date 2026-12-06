@@ -209,7 +209,7 @@ defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
 sources = [
     "base/coro/quitter.cppm", "../3rdparty/modules/capy.cppm", "../3rdparty/modules/corosio.cppm", "../3rdparty/modules/corosio.cpp",
-    "net/socket/udp_socket.cppm", "net/socket/udp_domain_cache.cppm", "net/socket/udp_dial.cppm", "net/socket/udp_dial.cpp", "net/socket/udp_connect.cppm", "net/socket/udp_route.cppm", "net/socket/udp_route.cpp", "net/socket/datagram_frame.cppm", "net/socket/ordered_datagram.cppm",
+    "net/socket/udp_socket.cppm", "net/socket/udp_domain_cache.cppm", "net/socket/udp_dial.cppm", "net/socket/udp_dial.cpp", "net/socket/udp_connect.cppm", "net/socket/udp_route.cppm", "net/socket/udp_route.cpp", "net/socket/datagram_frame.cppm", "net/socket/datagram_frame.cpp", "net/socket/ordered_datagram.cppm",
     "net/socket/udp_authorization.cppm", "net/socket/principal_bytes.cppm", "net/socket/stream_relay.cppm", "net/socket/happy_eyeballs.cppm", "net/socket/tcp_connect.cppm", "net/socket/tcp_fast_open.cppm", "net/socket/connection_pool.cppm", "net/socket/operation_token.cppm",
     "protocols/proxy/socks5/socks5.cppm", "protocols/proxy/socks5/parse.cpp",
     "protocols/proxy/socks5/udp_route.cppm", "protocols/proxy/socks5/udp_route.cpp",
