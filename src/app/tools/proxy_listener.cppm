@@ -14,6 +14,7 @@ import corosio;
 import functional;
 import logging;
 import logging.cli;
+import platform.socket_options;
 import relay;
 import relay.principal_limits;
 import rulefile;
@@ -113,16 +114,24 @@ export namespace cli::run_detail {
             std::ranges::any_of(config.inbounds, [](auto const& entry) { return entry.shadowsocks.has_value(); });
     }
 
-    inline auto native_udp_dns_readers(config::Config const& config) -> std::size_t {
+    inline auto native_udp_shard_count(relay::SharedWorkerPool const* shared_pool = nullptr) noexcept -> std::size_t {
+        return (shared_pool && shared_pool->worker_count() > 1 && platform::supports_reuse_port())
+            ? static_cast<std::size_t>(shared_pool->worker_count())
+            : std::size_t{1};
+    }
+
+    inline auto native_udp_dns_readers(config::Config const& config, relay::SharedWorkerPool const* shared_pool = nullptr) -> std::size_t {
         if (!uses_native_udp(config)) return 0;
         auto native_outbound = std::ranges::any_of(config.shadowsocks_outbounds, [](auto const& entry) {
             return entry.config.udp_native;
         });
-        return config.ordered_tcp || native_outbound || uses_proxy_dns(config.dns) ? 2 : 1;
+        auto const per_shard = (config.ordered_tcp || native_outbound || uses_proxy_dns(config.dns)) ? std::size_t{2} : std::size_t{1};
+        return per_shard * native_udp_shard_count(shared_pool);
     }
 
     inline auto configure_native_udp(auto& udp, config::Config const& config, RouteFiles const& files,
-        std::vector<Listener> const& listeners, std::span<DnsProtection const> protections, bool traffic_stats) -> std::expected<void, std::string> {
+        std::vector<Listener> const& listeners, std::span<DnsProtection const> protections, bool traffic_stats,
+        relay::SharedWorkerPool* shared_pool = nullptr) -> std::expected<void, std::string> {
         auto parent = std::ranges::find_if(config.inbounds, [](auto const& entry) { return entry.shadowsocks.has_value(); });
         auto* server = parent == config.inbounds.end() ? nullptr : listeners[parent - config.inbounds.begin()].server.get();
         std::vector<relay::Server*> traffic;
@@ -134,7 +143,7 @@ export namespace cli::run_detail {
             for (std::size_t index = 0; index < listeners.size(); ++index)
                 traffic.push_back(config.inbounds[index].shadowsocks ? listeners[index].server.get() : nullptr);
         }
-        return udp.configure(config, files.ordered, server, traffic, protections);
+        return udp.configure(config, files.ordered, server, traffic, protections, shared_pool);
     }
 
     inline auto same_tcp_binding(Listener const& first, Listener const& second) noexcept -> bool {
@@ -437,6 +446,15 @@ export namespace cli::run_detail {
 
     inline auto clear_listener_detours(std::vector<Listener>& listeners) noexcept -> void {
         for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
+    }
+
+    template<class UdpRuntime>
+    inline auto release_retained_udp_contexts(std::unique_ptr<corosio::io_context>& shared_io,
+        std::unique_ptr<relay::SharedWorkerPool>& shared_pool) noexcept -> void {
+        if (shared_io && UdpRuntime::has_retained_shared_context(shared_io.get())) (void)shared_io.release();
+        if (!shared_pool) return;
+        for (unsigned i = 0; i < shared_pool->worker_count(); ++i)
+            if (UdpRuntime::has_retained_shared_context(&shared_pool->context(i))) { (void)shared_pool.release(); break; }
     }
 
     inline auto init_run_listeners(config::Config const& cfg, unsigned workers, std::vector<Listener>& listeners,

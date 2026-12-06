@@ -11,7 +11,14 @@ import ss_udp.shared_coordinator;
 
 export namespace cli {
     class ShadowsocksUdpRuntime {
-        std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress_;
+        struct Shard {
+            std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
+            std::unique_ptr<relay::Server> routing;
+            std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds;
+            bool routing_active = false;
+        };
+        std::vector<std::shared_ptr<shadowsocks::detail::UdpListenerIngress>> staged_ingresses_;
+        bool staged_admission_ = false;
         std::uint64_t generation_ = 0;
         std::optional<relay::DnsRouting> dns_;
         struct SecretKey {
@@ -27,24 +34,27 @@ export namespace cli {
         std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users_;
         struct UndrainedNode {
             UndrainedNode* next = nullptr;
-            corosio::io_context const* shared_io_ptr = nullptr;
+            std::vector<corosio::io_context const*> shared_io_ptrs;
             std::unique_ptr<relay::SharedDnsGeneration> dns_gen;
             std::vector<std::unique_ptr<relay::Server>> servers;
-            std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
             std::optional<relay::DnsRouting> dns;
             std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users;
-            std::unique_ptr<relay::Server> routing;
-            std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds;
+            std::vector<Shard> shards;
         };
         std::unique_ptr<UndrainedNode> retention_slot_;
-        std::unique_ptr<relay::Server> routing_;
-        std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
+        std::vector<Shard> shards_;
         std::size_t borrowed_server_cap_ = 0;
-        corosio::io_context const* shared_io_ptr_ = nullptr;
+        std::vector<corosio::io_context const*> shared_io_ptrs_;
+        relay::SharedWorkerPool* shared_pool_ = nullptr;
+        std::uint64_t last_dynamic_rev_ = std::numeric_limits<std::uint64_t>::max();
         static std::atomic<UndrainedNode*> undrained_head_;
         static std::atomic<bool> undrained_fallback_shared_io_;
-        bool routing_active_ = false;
         bool shared_context_ = false;
+
+        auto exec_shard(std::size_t index, auto&& fn) const -> void {
+            if (shared_pool_) shared_pool_->exec_on_worker(index, fn);
+            else fn();
+        }
     public:
         ShadowsocksUdpRuntime() = default;
         ShadowsocksUdpRuntime(ShadowsocksUdpRuntime const&) = delete;
@@ -54,23 +64,30 @@ export namespace cli {
             dynamic_users_ = std::move(users);
         }
         auto stage_admission(ShadowsocksUdpRuntime const* previous, std::uint64_t generation) -> void {
-            ingress_ = previous && previous->ingress_ ? previous->ingress_ :
-                std::make_shared<shadowsocks::detail::UdpListenerIngress>();
+            staged_admission_ = true;
             generation_ = generation;
+            staged_ingresses_.clear();
+            if (!previous) return;
+            if (!previous->shards_.empty()) {
+                staged_ingresses_.reserve(previous->shards_.size());
+                for (auto const& s : previous->shards_) staged_ingresses_.push_back(s.ingress);
+            } else if (!previous->staged_ingresses_.empty()) {
+                staged_ingresses_ = previous->staged_ingresses_;
+            }
         }
-        auto publish_admission() noexcept -> void {
-            if (ingress_) ingress_->publish(generation_);
+        auto publish_admission() noexcept -> void;
+        [[nodiscard]] auto has_listeners() const noexcept -> bool {
+            return std::ranges::any_of(shards_, [](auto const& s) noexcept { return s.inbounds != nullptr; });
         }
-        [[nodiscard]] auto has_listeners() const noexcept -> bool { return inbounds_ != nullptr; }
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context_; }
-        [[nodiscard]] auto idle() const noexcept -> bool { return !inbounds_ || inbounds_->idle(); }
-        [[nodiscard]] auto drained() const noexcept -> bool { return !inbounds_ || inbounds_->drained(); }
+        [[nodiscard]] auto idle() const noexcept -> bool;
+        [[nodiscard]] auto drained() const noexcept -> bool;
         auto resize(std::size_t count, bool has_shadowsocks) -> void;
         auto remember(std::size_t index, std::span<std::uint8_t const> bytes,
             std::span<relay::ShadowsocksUserKey const> users) -> void;
         [[nodiscard]] auto configure(config::Config const&, std::span<rules::ProgramRule const> = {},
             relay::Server* = nullptr, std::span<relay::Server* const> = {},
-            std::span<DnsProtection const> = {}) -> std::expected<void, std::string>;
+            std::span<DnsProtection const> = {}, relay::SharedWorkerPool* = nullptr) -> std::expected<void, std::string>;
         [[nodiscard]] auto bind_shared_dns(relay::SharedDnsGeneration&, std::size_t, std::size_t) -> bool;
         [[nodiscard]] auto start() -> std::expected<void, std::string>;
         [[nodiscard]] auto healthy() const noexcept -> bool;

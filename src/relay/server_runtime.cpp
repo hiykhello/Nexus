@@ -84,6 +84,7 @@ namespace relay {
     Server::Server(WorkerContext) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
     Server::Server(io::io_context& external_context, WorkerContext) : owned_context(std::nullopt), context(external_context), shared_context(true), worker_context(true), listener(std::in_place, external_context) {}
     Server::Server(RoutingOnly) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context) {}
+    Server::Server(RoutingOnly, io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true) {}
     Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
         publish_detour(false); detour_target.reset(); detour_enabled = false;

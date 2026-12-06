@@ -81,7 +81,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     unsigned workers = 1, host_parallelism = 1; std::optional<unsigned> workers_clamped_from;
     std::chrono::milliseconds shutdown_grace{}; logging::Runtime logs;
     std::unique_ptr<corosio::io_context> shared_io; std::unique_ptr<relay::SharedWorkerPool> shared_pool;
-    utility::scope_exit retain_shared_io([&]() noexcept { if (shared_io && UdpRuntime::has_retained_shared_context(shared_io.get())) (void)shared_io.release(); });
+    utility::scope_exit retain_shared_io([&]() noexcept { release_retained_udp_contexts<UdpRuntime>(shared_io, shared_pool); });
     std::unique_ptr<relay::SharedDnsGeneration> dns_generation; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
     std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
     std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id, masque_secrets_id;
@@ -191,18 +191,19 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         else endpoint_server = std::move(*ep_srv);
         route_mode.restore(selector_state, *config); route_mode.attach(listeners);
         auto has_udp=uses_native_udp(*config);
+        auto const udp_shards = native_udp_shard_count(shared_pool.get());
         if (has_udp && (traffic_stats || !control_socket.empty() || control_http_config))
             for (std::size_t index=0;index<listeners.size();++index)
-                if (config->inbounds[index].shadowsocks) listeners[index].packet_slots=64;
+                if (config->inbounds[index].shadowsocks) listeners[index].packet_slots=64 * udp_shards;
         if (services_config.ssmapi && services_config.ssmapi->enabled) {
             ssmapi_users=std::make_shared<relay::ShadowsocksUserDirectory>(); udp->set_dynamic_users(ssmapi_users);
             for (auto& l:listeners) l.server->set_shadowsocks_dynamic_users(ssmapi_users);
         }
         if (auto result=configure_native_udp(*udp,*config,*route_files,listeners,*dns_transports,
-                traffic_stats || !control_socket.empty() || control_http_config); !result)
+                traffic_stats || !control_socket.empty() || control_http_config, shared_pool.get()); !result)
             return log_failure(logs,logging::Domain::proxy,"Shadowsocks UDP configuration failed",result.error());
         if (listeners.size()+has_udp>0) {
-            auto readers=listeners.size()*workers+native_udp_dns_readers(*config);
+            auto readers=listeners.size()*workers+native_udp_dns_readers(*config, shared_pool.get());
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
                 dns_generation=std::make_unique<relay::SharedDnsGeneration>(

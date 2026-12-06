@@ -196,7 +196,7 @@ export namespace relay::udp_runtime {
             platform::SocketBinding binding;
             std::optional<shadowsocks::detail::UdpListenerIngress> owned_ingress;
             shadowsocks::detail::UdpListenerIngress* ingress=nullptr;
-            std::uint64_t generation=0;
+            std::uint64_t generation=0; bool reuse_port=false;
             shadowsocks::detail::UdpListenerRegistry registry{0};
             std::deque<Group> groups;
             Setup setup;
@@ -275,7 +275,7 @@ export namespace relay::udp_runtime {
                     auto lst = std::make_unique<Listener>(context_, *st, unused, 64, std::chrono::milliseconds(5),
                         g.started_dns_config->options, g.started_dns_config->routing, &g.setup.cache(), g.setup.reader(),
                         g.setup.extra(), g.ordered, g.ingress, g.generation);
-                    lst->set_stop_ordered(false);
+                    lst->set_stop_ordered(false); lst->set_reuse_port(g.reuse_port);
                     if (lst->start(grp->endpoints, grp->policies, grp->traffic_listeners, grp->identities)) {
                         complete = false;
                         continue;
@@ -337,6 +337,8 @@ export namespace relay::udp_runtime {
         auto set_ingress(shadowsocks::detail::UdpListenerIngress& owner,std::uint64_t generation) noexcept -> void {
             gen_->ingress=&owner; gen_->generation=generation;
         }
+        auto set_reuse_port(bool value) noexcept -> void { gen_->reuse_port=value; }
+        auto poll_dynamic_users() -> void { sync_dynamic_users(); }
         // The callbacks and their transferred work must remain valid until
         // stop() has drained the listeners and the external sender owner.
         [[nodiscard]] auto set_ordered(shadowsocks::detail::UdpOrderedRouting routing) -> bool {
@@ -423,6 +425,7 @@ export namespace relay::udp_runtime {
                 for (auto const& group:g.groups) {
                     g.listeners.push_back(std::make_unique<Listener>(context_,*group.state,unused,64,
                         std::chrono::milliseconds(5),config->options,config->routing,&g.setup.cache(),g.setup.reader(),g.setup.extra(),g.ordered,g.ingress,g.generation));
+                    g.listeners.back()->set_reuse_port(g.reuse_port);
                     if (auto error=g.listeners.back()->start(group.endpoints,group.policies,group.traffic_listeners,group.identities)) {
                         (void)stop(); return error;
                     }

@@ -70,8 +70,8 @@ export namespace shadowsocks::detail {
 #ifdef NEXUS_DNS_RESPONSE
         bool has_response_program_=false;
 #endif
-        bool started_=false,stopped_=false,timer_active_=false,timer_waiting_=false,relay_active_=false,attached_=false,stop_ordered_=true;
-        std::size_t receive_active_=0;
+        bool started_=false,stopped_=false,timer_active_=false,timer_waiting_=false,relay_active_=false,attached_=false,stop_ordered_=true,reuse_port_=false;
+        std::atomic_bool running_atomic_{false}; std::size_t receive_active_=0;
         std::stop_source timer_stop_,relay_stop_;
         UdpRelayWaiter relay_waiter_;
         udp_capy::async_event send_space_;
@@ -306,6 +306,7 @@ export namespace shadowsocks::detail {
             }
         }
         auto set_stop_ordered(bool value) noexcept -> void { stop_ordered_ = value; }
+        auto set_reuse_port(bool value) noexcept -> void { reuse_port_ = value; }
         BasicUdpListener(BasicUdpListener const&)=delete;
         auto operator=(BasicUdpListener const&) -> BasicUdpListener& = delete;
         [[nodiscard]] auto start(udp_io::endpoint listen) -> std::error_code {
@@ -355,7 +356,7 @@ export namespace shadowsocks::detail {
                 throw;
             }
             policies_=policies;
-            state_.set_attached(true); attached_=true; started_=true;
+            state_.set_attached(true); attached_=true; started_=true; running_atomic_.store(true,std::memory_order_release);
             for (std::size_t i=0;i<sockets_.size();++i) {
                 if (!receivers[i]) continue;
                 ++receive_active_;
@@ -464,7 +465,7 @@ export namespace shadowsocks::detail {
     public:
         auto stop() noexcept -> void {
             if (stopped_) return;
-            stopped_=true;
+            stopped_=true; running_atomic_.store(false,std::memory_order_release);
             if (attached_) state_.dispatcher().observe_fds({});
             if (ingress_) ingress_->remove(this);
             for (auto& receive : receive_stops_) receive.request_stop();
@@ -479,7 +480,7 @@ export namespace shadowsocks::detail {
             for (auto& socket:sockets_) socket->close(); if (attached_) state_.dispatcher().close_relays();
         }
         [[nodiscard]] auto timer_waiting() const noexcept -> bool { return timer_waiting_; }
-        [[nodiscard]] auto running() const noexcept -> bool { return started_ && !stopped_; }
+        [[nodiscard]] auto running() const noexcept -> bool { return running_atomic_.load(std::memory_order_acquire); }
         [[nodiscard]] auto relay_sockets() const noexcept -> std::size_t { return state_.dispatcher().sockets(); }
 #ifdef NEXUS_TEST_UDP_PENDING
         [[nodiscard]] auto pending_for_test() const noexcept -> std::size_t { return state_.dispatcher().pending(); }

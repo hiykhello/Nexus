@@ -192,7 +192,8 @@ export namespace cli::run_detail {
             candidate_udp->stage_admission(udp.get(), next);
             candidate_udp->resize(config->inbounds.size(), std::ranges::any_of(config->inbounds, [](auto const& entry) { return entry.shadowsocks.has_value(); }));
             auto has_udp = uses_native_udp(*config);
-            auto native_readers = native_udp_dns_readers(*config);
+            auto native_readers = native_udp_dns_readers(*config, shared_pool);
+            auto const udp_shards = native_udp_shard_count(shared_pool);
             auto tcp_readers = config->inbounds.size() * workers;
             candidate.listeners.reserve(config->inbounds.size());
             if (config->inbounds.size() + has_udp > 0) {
@@ -261,7 +262,7 @@ export namespace cli::run_detail {
                 }
                 if (pipes && !(*server)->set_tcp_splice_pipes(pipes))
                     return std::unexpected("cannot configure TCP splice");
-                auto packet_slots = has_udp && entry.shadowsocks ? 64u : 0u;
+                auto packet_slots = has_udp && entry.shadowsocks ? 64u * udp_shards : 0u;
                 if (need_traffic && !(*server)->enable_traffic_stats(packet_slots))
                     return std::unexpected("cannot enable traffic statistics");
                 if (auto bound = (*server)->bind_shared_dns(*candidate.dns, index, index * workers); !bound)
@@ -280,7 +281,7 @@ export namespace cli::run_detail {
                 candidate.listeners.push_back(std::move(listener));
             }
             wire_listener_detours(*config, candidate.listeners);
-            if (auto result = configure_native_udp(*candidate_udp, *config, *files, candidate.listeners, *protections, traffic_stats);
+            if (auto result = configure_native_udp(*candidate_udp, *config, *files, candidate.listeners, *protections, traffic_stats, shared_pool);
                 !result) return result;
             if (has_udp && !candidate_udp->bind_shared_dns(*candidate.dns, candidate.listeners.size(), tcp_readers))
                 return std::unexpected("DNS UDP shared setup failed");

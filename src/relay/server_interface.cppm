@@ -272,7 +272,7 @@ export namespace relay {
 #endif
         explicit Server(WorkerContext); Server(io::io_context& external_context, WorkerContext);
     public:
-        Server(); explicit Server(RoutingOnly); explicit Server(io::io_context& external_context);
+        Server(); explicit Server(RoutingOnly); Server(RoutingOnly, io::io_context& external_context); explicit Server(io::io_context& external_context);
         auto set_shared_worker_pool(SharedWorkerPool* pool) noexcept -> void { if (!running && workers.empty()) shared_pool = pool; }
         [[nodiscard]] auto start_tun_redirect(bool ipv4, bool ipv6, bool dns) -> std::expected<std::uint16_t, std::error_code>;
         auto set_network_monitor(std::shared_ptr<platform::network::Monitor const>) noexcept -> void;

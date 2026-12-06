@@ -3,6 +3,7 @@ import std;
 import cli.route_files;
 import config;
 import cli.dns_transports;
+import platform.socket_options;
 import rules;
 import rules.rule_input;
 import relay;
@@ -35,42 +36,47 @@ namespace cli {
 
     auto ShadowsocksUdpRuntime::configure(config::Config const& config,
         std::span<rules::ProgramRule const> ordered_rules,
-        relay::Server* parent, std::span<relay::Server* const> traffic, std::span<DnsProtection const> protection)
+        relay::Server* parent, std::span<relay::Server* const> traffic, std::span<DnsProtection const> protection,
+        relay::SharedWorkerPool* shared_pool)
         -> std::expected<void, std::string> {
         if (config.ordered_tcp && !config.ordered_tcp->udp) { decltype(keys_){}.swap(keys_); return {}; }
         if (!std::ranges::any_of(config.inbounds, [](auto const& item) { return item.shadowsocks.has_value(); })) {
             return {};
         }
-        if (!ingress_ && (dynamic_users_ || std::ranges::any_of(keys_, [](auto const& keys) { return keys && !keys->users.empty(); })))
-            stage_admission(nullptr, 1);
+        bool const need_ingress = staged_admission_ || dynamic_users_ ||
+            std::ranges::any_of(keys_, [](auto const& keys) { return keys && !keys->users.empty(); });
+        if (need_ingress && generation_ == 0) generation_ = 1;
         borrowed_server_cap_ = std::max(traffic.size(), config.inbounds.size());
-        auto native_outbound = std::ranges::any_of(config.shadowsocks_outbounds, [](auto const& entry) { return entry.config.udp_native; });
-        if (config.ordered_tcp || native_outbound || uses_proxy_dns(config.dns)) {
-            if (!parent) return std::unexpected("UDP routing parent is unavailable");
-            routing_ = std::make_unique<relay::Server>(relay::RoutingOnly{});
-            routing_->inherit_routing(*parent, 0, 1);
-            inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(routing_->executor_context());
-        } else if (parent && parent->uses_shared_context()) {
-            inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(parent->executor_context());
-            shared_context_ = true;
-            shared_io_ptr_ = &parent->executor_context();
-        } else inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>();
+        auto const native_outbound = std::ranges::any_of(config.shadowsocks_outbounds, [](auto const& entry) { return entry.config.udp_native; });
+        auto const need_routing = config.ordered_tcp.has_value() || native_outbound || uses_proxy_dns(config.dns);
+        if (need_routing && !parent) return std::unexpected("UDP routing parent is unavailable");
+
+        std::size_t const shard_count = (shared_pool && shared_pool->worker_count() > 1 && platform::supports_reuse_port())
+            ? static_cast<std::size_t>(shared_pool->worker_count())
+            : std::size_t{1};
+        shared_pool_ = shard_count > 1 ? shared_pool : nullptr;
+        shared_context_ = false;
+        shared_io_ptrs_.clear();
+        shards_.clear();
+        shards_.resize(shard_count);
+
+        std::shared_ptr<rules::RouteProgram const> ordered_policy;
         if (config.ordered_tcp || native_outbound) {
             auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
             if (!program) return std::unexpected("UDP routing: " + program.error().message);
-            auto policy = std::make_shared<rules::RouteProgram const>(std::move(*program));
-            auto* ordered = config.ordered_tcp ? &*config.ordered_tcp : nullptr;
-            if (!inbounds_->set_ordered(relay::udp_runtime::make_ordered_udp_sender(*routing_, std::move(policy),
-                config.default_outbound, ordered && ordered->skip_unknown,
-                std::chrono::milliseconds(ordered ? ordered->sniff_timeout_ms : 200))))
-                return std::unexpected("cannot configure ordered UDP routing");
+            ordered_policy = std::make_shared<rules::RouteProgram const>(std::move(*program));
         }
-        if (ingress_) inbounds_->set_ingress(*ingress_, generation_);
-        if (!inbounds_->set_socket_binding(config.direct_tcp_options.binding))
-            return std::unexpected("cannot configure UDP socket binding");
-        dns_ = relay::udp_runtime::udp_dns_config(config);
-        for (std::size_t index = 0; index < protection.size(); ++index)
-            dns_->servers[index].protection = protection[index];
+
+        struct CompiledInbound {
+            rules::RouteProgram policy;
+            std::size_t key_size;
+            shadowsocks::CipherMethod method;
+            relay::Server* traffic_listener;
+            corosio::endpoint listen;
+            std::size_t index;
+        };
+        std::vector<CompiledInbound> compiled;
+        compiled.reserve(config.inbounds.size());
         for (std::size_t i = 0; i < config.inbounds.size(); ++i) {
             auto const& entry = config.inbounds[i];
             if (!entry.shadowsocks) continue;
@@ -81,72 +87,127 @@ namespace cli {
             auto size = entry.shadowsocks->method == "2022-blake3-aes-128-gcm" ? 16U : 32U;
             auto method = entry.shadowsocks->method == "2022-blake3-chacha20-poly1305" ?
                 shadowsocks::CipherMethod::chacha20 : shadowsocks::CipherMethod::aes;
-            auto const& keys = *keys_[i];
-            auto primary = std::span(keys.primary.bytes).first(size);
             auto* traffic_listener = traffic.empty() ? nullptr : traffic[i];
             auto listen = relay::udp_runtime::make_udp_listen_endpoint(entry.port, entry.listen_ipv6, entry.listen_address);
             if (!listen) return std::unexpected("shadowsocks UDP: " + listen.error());
-            if (keys.users.empty()) {
-                if (method == shadowsocks::CipherMethod::aes && dynamic_users_) {
-                    auto added = inbounds_->add_dynamic_base(primary, *listen, *policy, traffic_listener, dynamic_users_);
+            compiled.push_back({std::move(*policy), size, method, traffic_listener, *listen, i});
+        }
+
+        dns_ = relay::udp_runtime::udp_dns_config(config);
+        for (std::size_t index = 0; index < protection.size(); ++index)
+            dns_->servers[index].protection = protection[index];
+
+        auto const* ordered_cfg = config.ordered_tcp ? &*config.ordered_tcp : nullptr;
+        for (std::size_t w = 0; w < shard_count; ++w) {
+            auto& shard = shards_[w];
+            if (need_ingress) {
+                if (staged_ingresses_.size() == shard_count && staged_ingresses_[w]) shard.ingress = staged_ingresses_[w];
+                else shard.ingress = std::make_shared<shadowsocks::detail::UdpListenerIngress>();
+            }
+            if (shared_pool_) {
+                auto& worker_io = shared_pool_->context(w);
+                shared_context_ = true;
+                shared_io_ptrs_.push_back(&worker_io);
+                if (need_routing) {
+                    shard.routing = std::make_unique<relay::Server>(relay::RoutingOnly{}, worker_io);
+                    shard.routing->inherit_routing(*parent, w, shard_count);
+                }
+                shard.inbounds = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(worker_io);
+                shard.inbounds->set_reuse_port(true);
+            } else if (need_routing) {
+                shard.routing = std::make_unique<relay::Server>(relay::RoutingOnly{});
+                shard.routing->inherit_routing(*parent, 0, 1);
+                shard.inbounds = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(shard.routing->executor_context());
+            } else if (parent && parent->uses_shared_context()) {
+                shard.inbounds = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(parent->executor_context());
+                shared_context_ = true;
+                shared_io_ptrs_.push_back(&parent->executor_context());
+            } else {
+                shard.inbounds = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>();
+            }
+            if (ordered_policy) {
+                if (!shard.inbounds->set_ordered(relay::udp_runtime::make_ordered_udp_sender(*shard.routing, ordered_policy,
+                    config.default_outbound, ordered_cfg && ordered_cfg->skip_unknown,
+                    std::chrono::milliseconds(ordered_cfg ? ordered_cfg->sniff_timeout_ms : 200))))
+                    return std::unexpected("cannot configure ordered UDP routing");
+            }
+            if (shard.ingress) shard.inbounds->set_ingress(*shard.ingress, generation_);
+            if (!shard.inbounds->set_socket_binding(config.direct_tcp_options.binding))
+                return std::unexpected("cannot configure UDP socket binding");
+            for (auto const& item : compiled) {
+                auto const& keys = *keys_[item.index];
+                auto primary = std::span(keys.primary.bytes).first(item.key_size);
+                if (keys.users.empty()) {
+                    if (item.method == shadowsocks::CipherMethod::aes && dynamic_users_) {
+                        auto added = shard.inbounds->add_dynamic_base(primary, item.listen, item.policy, item.traffic_listener, dynamic_users_);
+                        if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
+                        continue;
+                    }
+                    auto added = shard.inbounds->add(primary, item.listen, item.policy, item.traffic_listener, item.method);
                     if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
                     continue;
                 }
-                auto added = inbounds_->add(primary, *listen, *policy, traffic_listener, method);
-                if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
-                continue;
-            }
-            if (method == shadowsocks::CipherMethod::aes && dynamic_users_) {
-                auto added = inbounds_->add_dynamic_base(primary, *listen, *policy, traffic_listener, dynamic_users_);
-                if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
-            }
-            auto identity = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
-            auto* principals = traffic_listener ? traffic_listener->principal_policy() : nullptr;
-            for (auto const& user : keys.users) {
-                auto key = std::span(user.secret.bytes).first(size);
-                auto added = inbounds_->add(key, *listen, *policy, traffic_listener, method,
-                    shadowsocks::detail::UdpIdentityRoute{identity, shadowsocks::identity_hash(key), user.name,
-                        principals ? principals->find(user.name) : nullptr});
-                if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
+                if (item.method == shadowsocks::CipherMethod::aes && dynamic_users_) {
+                    auto added = shard.inbounds->add_dynamic_base(primary, item.listen, item.policy, item.traffic_listener, dynamic_users_);
+                    if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
+                }
+                auto identity = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
+                auto* principals = item.traffic_listener ? item.traffic_listener->principal_policy() : nullptr;
+                for (auto const& user : keys.users) {
+                    auto key = std::span(user.secret.bytes).first(item.key_size);
+                    auto added = shard.inbounds->add(key, item.listen, item.policy, item.traffic_listener, item.method,
+                        shadowsocks::detail::UdpIdentityRoute{identity, shadowsocks::identity_hash(key), user.name,
+                            principals ? principals->find(user.name) : nullptr});
+                    if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
+                }
             }
         }
+        staged_ingresses_.clear();
         decltype(keys_){}.swap(keys_);
         return {};
     }
 
     auto ShadowsocksUdpRuntime::bind_shared_dns(relay::SharedDnsGeneration& generation, std::size_t group, std::size_t reader) -> bool {
-        if (!inbounds_) return true;
-        if (routing_ && !routing_->bind_shared_dns(generation, group, reader + 1)) return false;
-        auto& setup = inbounds_->setup();
+        if (shards_.empty()) return true;
+        std::size_t cursor = reader;
+        for (auto& shard : shards_) {
+            if (!shard.inbounds) continue;
+            auto const inb_reader = cursor++;
+            if (shard.routing) {
+                auto const rt_reader = cursor++;
+                if (!shard.routing->bind_shared_dns(generation, group, rt_reader)) return false;
+            }
+            auto& setup = shard.inbounds->setup();
 #ifdef NEXUS_DNS_RESPONSE
-        if (::policy::dns_has_response_program(dns_->rules)) {
-            auto* cache = generation.ensure_response_cache();
-            if (!cache || !setup.bind_response_cache(*cache)) return false;
-        }
+            if (::policy::dns_has_response_program(dns_->rules)) {
+                auto* cache = generation.ensure_response_cache();
+                if (!cache || !setup.bind_response_cache(*cache)) return false;
+            }
 #endif
-        return setup.bind(generation.cache(), group, reader) &&
-            setup.bind_coordinator(generation.coordinator(), generation.registry(), *dns_, dns_->optimistic_cache_seconds != 0, std::chrono::seconds(30)) &&
-            setup.bind_local(generation.local_registry());
+            if (!setup.bind(generation.cache(), group, inb_reader) ||
+                !setup.bind_coordinator(generation.coordinator(), generation.registry(), *dns_, dns_->optimistic_cache_seconds != 0, std::chrono::seconds(30)) ||
+                !setup.bind_local(generation.local_registry()))
+                return false;
+        }
+        return true;
     }
 
     ShadowsocksUdpRuntime::~ShadowsocksUdpRuntime() {
-        if (stop() || !inbounds_ || inbounds_->drained()) return;
-        // Zero-allocation intrusive retention using pre-allocated UndrainedNode with reserved server capacity.
+        if (stop() || !has_listeners() || drained()) return;
+        // Zero-allocation intrusive retention using pre-allocated UndrainedNode.
         if (auto* node = retention_slot_.release()) {
-            node->shared_io_ptr = shared_io_ptr_;
-            node->ingress = std::move(ingress_);
+            node->shared_io_ptrs = std::move(shared_io_ptrs_);
             node->dns = std::move(dns_);
             node->dynamic_users = std::move(dynamic_users_);
-            node->routing = std::move(routing_);
-            node->inbounds = std::move(inbounds_);
+            node->shards = std::move(shards_);
             auto* cur = undrained_head_.load(std::memory_order_relaxed);
             do {
                 node->next = cur;
             } while (!undrained_head_.compare_exchange_weak(cur, node, std::memory_order_release, std::memory_order_relaxed));
             return;
         }
-        (void)inbounds_.release(); (void)routing_.release();
-        if (shared_io_ptr_) undrained_fallback_shared_io_.store(true, std::memory_order_release);
+        for (auto& shard : shards_) { (void)shard.inbounds.release(); (void)shard.routing.release(); }
+        if (!shared_io_ptrs_.empty()) undrained_fallback_shared_io_.store(true, std::memory_order_release);
     }
 
     auto ShadowsocksUdpRuntime::prepare_retention_slot(std::size_t server_cap) -> bool {
@@ -162,53 +223,124 @@ namespace cli {
     auto ShadowsocksUdpRuntime::retain_dns_owner(std::unique_ptr<relay::SharedDnsGeneration> dns_gen) noexcept -> void {
         if (!dns_gen) return;
         if (retention_slot_ && !retention_slot_->dns_gen) retention_slot_->dns_gen = std::move(dns_gen);
-        else if (inbounds_ && !inbounds_->drained()) (void)dns_gen.release();
+        else if (has_listeners() && !drained()) (void)dns_gen.release();
     }
 
     auto ShadowsocksUdpRuntime::retain_server_owner(std::unique_ptr<relay::Server> server) noexcept -> void {
         if (!server) return;
         if (retention_slot_ && retention_slot_->servers.size() < retention_slot_->servers.capacity())
             retention_slot_->servers.push_back(std::move(server));
-        else if (inbounds_ && !inbounds_->drained())
+        else if (has_listeners() && !drained())
             (void)server.release();
     }
 
     auto ShadowsocksUdpRuntime::has_retained_shared_context(corosio::io_context const* ctx) noexcept -> bool {
         if (!ctx) return false;
         if (undrained_fallback_shared_io_.load(std::memory_order_acquire)) return true;
-        for (auto* n = undrained_head_.load(std::memory_order_acquire); n; n = n->next)
-            if (n->shared_io_ptr == ctx) return true;
+        for (auto* n = undrained_head_.load(std::memory_order_acquire); n; n = n->next) {
+            for (auto const* ptr : n->shared_io_ptrs)
+                if (ptr == ctx) return true;
+        }
         return false;
     }
 
+    auto ShadowsocksUdpRuntime::publish_admission() noexcept -> void {
+        for (std::size_t w = 0; w < shards_.size(); ++w) {
+            if (!shards_[w].ingress) continue;
+            try {
+                exec_shard(w, [&] { shards_[w].ingress->publish(generation_); });
+            } catch (...) {}
+        }
+    }
+
     auto ShadowsocksUdpRuntime::start() -> std::expected<void, std::string> {
-        if (inbounds_ && !prepare_retention_slot(borrowed_server_cap_))
+        if (has_listeners() && !prepare_retention_slot(borrowed_server_cap_))
             return std::unexpected("UDP runtime setup: out of memory");
-        if (routing_) {
-            auto prepared = routing_->prepare_routing(1);
-            if (!prepared) { routing_->stop(); return std::unexpected("UDP routing setup: " + prepared.error().message()); }
-            auto activated = routing_->activate_context();
-            if (!activated) { routing_->stop(); return std::unexpected("UDP routing setup: " + activated.error().message()); }
-            routing_active_ = true;
+        for (std::size_t w = 0; w < shards_.size(); ++w) {
+            auto& shard = shards_[w];
+            std::expected<void, std::string> res;
+            exec_shard(w, [&] {
+                if (shard.routing) {
+                    auto prepared = shard.routing->prepare_routing(1);
+                    if (!prepared) { shard.routing->stop(); res = std::unexpected("UDP routing setup: " + prepared.error().message()); return; }
+                    auto activated = shard.routing->activate_context();
+                    if (!activated) { shard.routing->stop(); res = std::unexpected("UDP routing setup: " + activated.error().message()); return; }
+                    shard.routing_active = true;
+                }
+                if (shard.inbounds) {
+                    if (auto error = shard.inbounds->start(*dns_)) {
+                        res = std::unexpected("cannot listen for SS-2022 UDP: " + error.message());
+                        return;
+                    }
+                }
+            });
+            if (!res) { (void)stop(); return res; }
         }
-        if (inbounds_) if (auto error = inbounds_->start(*dns_)) {
-            (void)stop(); return std::unexpected("cannot listen for SS-2022 UDP: " + error.message());
-        }
+        if (dynamic_users_) last_dynamic_rev_ = dynamic_users_->revision();
         return {};
     }
 
-    auto ShadowsocksUdpRuntime::healthy() const noexcept -> bool { return !inbounds_ || inbounds_->healthy(); }
+    auto ShadowsocksUdpRuntime::healthy() const noexcept -> bool {
+        return std::ranges::all_of(shards_, [](auto const& s) noexcept { return !s.inbounds || s.inbounds->healthy(); });
+    }
     auto ShadowsocksUdpRuntime::failed() const noexcept -> bool { return !healthy(); }
+
+    auto ShadowsocksUdpRuntime::idle() const noexcept -> bool {
+        for (std::size_t w = 0; w < shards_.size(); ++w) {
+            auto const& shard = shards_[w];
+            if (!shard.inbounds) continue;
+            bool ok = false;
+            try { exec_shard(w, [&] { ok = shard.inbounds->idle(); }); } catch (...) { return false; }
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    auto ShadowsocksUdpRuntime::drained() const noexcept -> bool {
+        for (std::size_t w = 0; w < shards_.size(); ++w) {
+            auto const& shard = shards_[w];
+            if (!shard.inbounds) continue;
+            bool ok = false;
+            try { exec_shard(w, [&] { ok = shard.inbounds->drained(); }); } catch (...) { return false; }
+            if (!ok) return false;
+        }
+        return true;
+    }
+
     auto ShadowsocksUdpRuntime::wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds {
-        if (!inbounds_ || shared_context_) return value;
+        if (!has_listeners() || shared_context_) return value;
         return std::min(value, std::chrono::milliseconds(2));
     }
+
     auto ShadowsocksUdpRuntime::poll(std::chrono::milliseconds wait) -> void {
-        if (inbounds_) inbounds_->poll(wait);
+        if (shards_.empty()) return;
+        if (shared_pool_) {
+            if (dynamic_users_) {
+                auto rev = dynamic_users_->revision();
+                if (rev != last_dynamic_rev_) {
+                    for (std::size_t w = 0; w < shards_.size(); ++w)
+                        shared_pool_->exec_on_worker(w, [&] { if (shards_[w].inbounds) shards_[w].inbounds->poll_dynamic_users(); });
+                    last_dynamic_rev_ = rev;
+                }
+            }
+            return;
+        }
+        if (shards_[0].inbounds) shards_[0].inbounds->poll(wait);
     }
+
     auto ShadowsocksUdpRuntime::stop() noexcept -> bool {
-        if (inbounds_ && !inbounds_->stop()) return false;
-        if (routing_active_) { routing_->stop(); routing_active_ = false; }
-        return true;
+        bool all_stopped = true;
+        for (std::size_t w = 0; w < shards_.size(); ++w) {
+            auto& shard = shards_[w];
+            bool ok = false;
+            try {
+                exec_shard(w, [&] {
+                    ok = !shard.inbounds || shard.inbounds->stop();
+                    if (ok && shard.routing_active) { shard.routing->stop(); shard.routing_active = false; }
+                });
+            } catch (...) { ok = false; }
+            all_stopped &= ok;
+        }
+        return all_stopped;
     }
 }

@@ -161,6 +161,10 @@ export namespace shadowsocks::detail {
             if (endpoint.address().is_v6()) {
                 if (auto error = socket.set_option(corosio::socket_option::v6_only(true))) return std::unexpected(error);
             }
+            if (owner.reuse_port_) {
+                if (!platform::supports_reuse_port()) return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+                if (auto error = socket.set_option(corosio::socket_option::reuse_port(true))) return std::unexpected(error);
+            }
             if (auto error = socket.bind(endpoint)) return std::unexpected(error);
             return true;
         }

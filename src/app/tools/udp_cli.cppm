@@ -24,7 +24,7 @@ export namespace cli {
         auto remember(std::size_t,std::span<std::uint8_t const>,std::span<relay::ShadowsocksUserKey const>) -> void {}
         [[nodiscard]] auto configure(config::Config const& configuration,
             std::span<rules::ProgramRule const> = {},relay::Server* = nullptr,std::span<relay::Server* const> = {},
-            std::span<DnsProtection const> = {}) -> std::expected<void,std::string> {
+            std::span<DnsProtection const> = {},relay::SharedWorkerPool* = nullptr) -> std::expected<void,std::string> {
             if (std::ranges::any_of(configuration.inbounds,[](auto const& inbound) {
                 return inbound.shadowsocks.has_value();
             })) {
