@@ -6,7 +6,7 @@
 
 - **项目自有模块与命名空间**：统一采用领域短名，不使用 `nexus.` / `nexus::` 前缀，例如 `containers.inplace_vector`（`containers::`）、`functional`（`functional::`）、`utility`（`utility::`）、`encoding.base64`（`encoding::`）、`logging`（`logging::`）、`state.*`（`state::`）与 `platform.*`（`platform::`）。
 - **第三方模块封装与测试模块**：`3rdparty/modules/` 统一导出裸库模块名与命名空间（`capy`、`corosio`、`glaze`、`boringssl`、`blake3`、`nghttp2`、`ngtcp2`、`nghttp3`）；`tests/` 下测试辅助模块统一使用 `test.*` 与 `test::`。
-- **内部工作区包标识**：根工作区包与终端分发名为 `nexus`，内部各源码与测试子包（`src/*`、`tests/*`、`3rdparty/mcpp-*`）直接以职责名作为 mcpp 包名，无 `namespace = "nexus"` 前缀；仅 `3rdparty/mcpp-index` 本地 xpkg 索引条目保留 `nexus.*` 索引命名空间以配合 `pkgs/n/` 索引布局与 `mcpp.lock`。
+- **内部工作区包与自有索引标识**：根工作区包与终端分发名为 `nexus`，内部各源码与测试子包（`src/*`、`tests/*`、`3rdparty/mcpp-corosio`）直接以职责名作为 mcpp 包名；自有 `3rdparty/mcpp-index` 通过 `[workspace.indices] default = { path = "3rdparty/mcpp-index" }` 重定向默认索引，全部 17 个第三方源码/SDK 配方均采用无前缀短名（`pkgs/<首字母>/<name>.lua`，无 `nexus.` 前缀，每个需补丁的包仅保留单份 `mcpp-exact.patch` 与单处依赖声明）。
 
 ## 核心模块与包层次
 

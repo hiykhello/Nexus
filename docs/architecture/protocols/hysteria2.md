@@ -7,7 +7,7 @@ Hysteria 2 入站与出站已接入双后端生产运行时，完整配置与支
 Nexus 采用**用户态、无网络 I/O 的通用 QUIC / HTTP/3 核心**（静态 `libngtcp2` + `libnghttp3`，见[QUIC 依赖](../../build/quic-dependencies.md)），由 Nexus 自身驱动异步 UDP I/O、定时唤醒（事件驱动，无忙轮询）、HTTP/3 认证与 Hysteria 2 编解码，并将自研 TLS 1.3 通过 QUIC TLS 加密级别接口接入。
 
 - **零第三方 `libssl`**：仅链接静态核心库与 BoringSSL `libcrypto` 原语，绝不链接任何第三方 `libssl` 或上游自带 TLS helper。
-- **独立模块层次**：第三方桥接模块为 `ngtcp2` / `nghttp3`，项目核心模块为 `quic` 与 `hysteria2`，分别处理 QUIC 加密级别密钥、头保护、AEAD、传输参数、PMTUD 重启（`3rdparty/patches/ngtcp2/pmtud-restart.patch`）与 Brutal 拥塞控制（`3rdparty/patches/ngtcp2/brutal.patch`）。
+- **独立模块层次**：第三方桥接模块为 `ngtcp2` / `nghttp3`，项目核心模块为 `quic` 与 `hysteria2`，分别处理 QUIC 加密级别密钥、头保护、AEAD、传输参数、PMTUD 重启与 Brutal 拥塞控制（单份精确补丁 `3rdparty/patches/ngtcp2/mcpp-exact.patch`）。
 
 ## 会话与线格式
 
@@ -20,7 +20,7 @@ Nexus 采用**用户态、无网络 I/O 的通用 QUIC / HTTP/3 核心**（静�
 ## Brutal 拥塞控制
 
 - **速率协商**：认证头 `Hysteria-CC-RX` 单位为**字节/秒**。客户端发送 `0` 表示自身接收速率未知，服务端发送侧自动采用常规拥塞控制；服务端回复 `auto` 时客户端发送侧同样采用常规拥塞控制；回复 `0` 表示不限制其接收速率。双方实际发送目标取本端配置与对端通告值的有效组合。
-- **ngtcp2 内部集成**：Nexus 通过精确维护的 [ngtcp2/brutal.patch](../../../3rdparty/patches/ngtcp2/brutal.patch) 将 Brutal 拥塞控制器（`nexus_ngtcp2_set_brutal`）直接接入 `ngtcp2_conn` 内部拥塞控制、丢包采样、cwnd 计算与 pacing 调度，避免仅靠 socket 外部限速与 QUIC 内部窗口冲突。
+- **ngtcp2 内部集成**：Nexus 通过精确维护的 [ngtcp2/mcpp-exact.patch](../../../3rdparty/patches/ngtcp2/mcpp-exact.patch) 将 Brutal 拥塞控制器（`nexus_ngtcp2_set_brutal`）直接接入 `ngtcp2_conn` 内部拥塞控制、丢包采样、cwnd 计算与 pacing 调度，避免仅靠 socket 外部限速与 QUIC 内部窗口冲突。
 - **采样与窗口模型**：按近期约 5 秒 ACK/loss 包数统计实际确认率（样本不足 50 时 `ack_rate = 1`，否则在启用丢包补偿时将 `acked / (acked + lost)` 下限钳至 `0.8`），结合目标速率与 `smoothed_rtt` 计算拥塞窗口与发送节拍，并支持关闭补偿或切回标准拥塞算法（Reno / Cubic / BBR）。
 
 ## 端口跳跃与 Salamander 混淆

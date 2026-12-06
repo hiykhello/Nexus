@@ -6,12 +6,12 @@
 
 ```text
 业务模块                                      第三方模块                 mcpp-index 包
-config / policy（配置与规则适配） ───────────> glaze     ──> nexus.glaze-kdl
-functional / relay-runtime       ───────────> proxy.v4  ──> nexus.ngcpp-proxy
+config / policy（配置与规则适配） ───────────> glaze     ──> glaze-kdl
+functional / relay-runtime       ───────────> proxy.v4  ──> proxy
 net / relay / dns                ───────────> capy / corosio
-crypto                           ───────────> boringssl ──> nexus.boringssl-crypto-source
-shadowsocks / state              ───────────> blake3    ──> nexus.blake3-source
-http2（可选）                    ───────────> nghttp2   ──> nexus.nghttp2-source
+crypto                           ───────────> boringssl ──> boringssl-crypto
+shadowsocks / state              ───────────> blake3    ──> blake3
+http2（可选）                    ───────────> nghttp2   ──> nghttp2
 quic（quic-native / http3-core） ───────────> ngtcp2 / nghttp3
 ```
 
