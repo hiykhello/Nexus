@@ -1,7 +1,6 @@
 import { LitElement, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
-import { Router, routerLink } from '@elelcode/lit-router';
-import { formatRate, type ThemePreference } from './api.ts';
+import { formatRate, paletteShortcutLabel, type ThemePreference } from './api.ts';
 import './auth-modal.ts';
 import './components/command-palette.ts';
 import { icons } from './icons.ts';
@@ -20,19 +19,19 @@ interface NavSpec {
   path: string;
   key: string;
   labelKey: I18nKey;
-  component: string;
   icon: () => ReturnType<typeof icons.overview>;
-  exact?: boolean;
 }
 
 const NAV_ITEMS: NavSpec[] = [
-  { path: '/', key: '1', labelKey: 'nav.overview', component: 'nexus-overview-page', icon: icons.overview, exact: true },
-  { path: '/outbounds', key: '2', labelKey: 'nav.outbounds', component: 'nexus-outbounds-page', icon: icons.outbounds },
-  { path: '/connections', key: '3', labelKey: 'nav.connections', component: 'nexus-connections-page', icon: icons.connections },
-  { path: '/services', key: '4', labelKey: 'nav.rules', component: 'nexus-rules-services-page', icon: icons.rules },
-  { path: '/logs', key: '5', labelKey: 'nav.logs', component: 'nexus-logs-page', icon: icons.logs },
-  { path: '/diagnostics', key: '6', labelKey: 'nav.diagnostics', component: 'nexus-diagnostics-page', icon: icons.diagnostics },
+  { path: '/', key: '1', labelKey: 'nav.overview', icon: icons.overview },
+  { path: '/outbounds', key: '2', labelKey: 'nav.outbounds', icon: icons.outbounds },
+  { path: '/connections', key: '3', labelKey: 'nav.connections', icon: icons.connections },
+  { path: '/services', key: '4', labelKey: 'nav.rules', icon: icons.rules },
+  { path: '/logs', key: '5', labelKey: 'nav.logs', icon: icons.logs },
+  { path: '/diagnostics', key: '6', labelKey: 'nav.diagnostics', icon: icons.diagnostics },
 ];
+
+const THEME_CYCLE: ThemePreference[] = ['system', 'obsidian', 'daylight', 'amber'];
 
 const SWATCHES: Array<{ pref: ThemePreference; bg: string; accent: string; signal: string }> = [
   { pref: 'obsidian', bg: '#181b22', accent: '#2563eb', signal: '#34d399' },
@@ -40,58 +39,90 @@ const SWATCHES: Array<{ pref: ThemePreference; bg: string; accent: string; signa
   { pref: 'amber', bg: '#1b1916', accent: '#e59a2e', signal: '#34d399' },
 ];
 
-const routes = NAV_ITEMS.map((item) => ({
-  path: item.path,
-  title: () => `${t(item.labelKey)} · Nexus`,
-  component: item.component,
-}));
+function normalizeRoutePath(pathname: string): string {
+  const clean = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  return NAV_ITEMS.some((item) => item.path === clean) ? clean : '/';
+}
 
 @customElement('nexus-app')
 export class NexusApp extends LitElement {
   static styles = [themeVarsCss, sharedStyles, shellStyles];
 
+  @state() private routePath = normalizeRoutePath(window.location.pathname);
   @state() private authModalOpen = false;
   @state() private paletteOpen = false;
   @state() private paletteQuery = '';
 
-  private readonly router = new Router({ routes, autoStart: true });
   private unsubs: (() => void)[] = [];
 
   connectedCallback(): void {
     super.connectedCallback();
     appStore.start();
     this.syncHostTheme();
+    this.syncTitle();
     this.unsubs.push(
       appStore.subscribe(() => {
         this.syncHostTheme();
         this.requestUpdate();
       }, 'change'),
       appStore.subscribe(() => this.requestUpdate(), 'auth-required'),
-      appStore.onNavigate((path) => this.router.push(path)),
+      appStore.onNavigate((path) => this.navigate(path)),
       appStore.onOpenPalette((q) => {
         this.paletteQuery = q;
         this.paletteOpen = true;
       }),
+      appStore.onOpenAuth(() => {
+        this.authModalOpen = true;
+      }),
       onLocaleChange(() => {
-        const cur = NAV_ITEMS.find((n) => n.path === window.location.pathname) ?? NAV_ITEMS[0];
-        document.title = `${t(cur.labelKey)} · Nexus`;
+        this.syncTitle();
         this.requestUpdate();
       }),
     );
     window.addEventListener('keydown', this.handleKeydown);
+    window.addEventListener('popstate', this.handlePopState);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.handleKeydown);
+    window.removeEventListener('popstate', this.handlePopState);
     for (const u of this.unsubs) u();
     this.unsubs = [];
     appStore.stop();
-    this.router.stop();
   }
 
   private syncHostTheme(): void {
     this.setAttribute('data-theme', appStore.resolvedTheme);
+  }
+
+  private syncTitle(): void {
+    const cur = NAV_ITEMS.find((n) => n.path === this.routePath) ?? NAV_ITEMS[0];
+    document.title = `${t(cur.labelKey)} · Nexus`;
+  }
+
+  private handlePopState = (): void => {
+    this.routePath = normalizeRoutePath(window.location.pathname);
+    this.syncTitle();
+  };
+
+  private navigate(path: string, ev?: MouseEvent): void {
+    if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0)) {
+      return;
+    }
+    ev?.preventDefault();
+    const target = normalizeRoutePath(path);
+    if (target !== this.routePath) {
+      window.history.pushState(null, '', target);
+      this.routePath = target;
+      this.syncTitle();
+    }
+  }
+
+  private cycleTheme(): void {
+    const idx = THEME_CYCLE.indexOf(appStore.themePref);
+    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    appStore.setTheme(next);
   }
 
   private isTypingTarget(ev: KeyboardEvent): boolean {
@@ -107,9 +138,7 @@ export class NexusApp extends LitElement {
   }
 
   private focusActiveSearch(): void {
-    const view = this.shadowRoot?.querySelector('router-view');
-    const page = (view?.shadowRoot?.querySelector('.viewport')?.firstElementChild ??
-      view?.firstElementChild) as HTMLElement | null;
+    const page = this.shadowRoot?.querySelector<HTMLElement>('[data-active-page]');
     const input = page?.shadowRoot?.querySelector<HTMLInputElement>('[data-search-input]');
     if (input) {
       input.focus();
@@ -134,7 +163,7 @@ export class NexusApp extends LitElement {
     const match = NAV_ITEMS.find((n) => n.key === ev.key);
     if (match) {
       ev.preventDefault();
-      this.router.push(match.path);
+      this.navigate(match.path);
       return;
     }
     if (ev.key === '/') {
@@ -148,12 +177,30 @@ export class NexusApp extends LitElement {
     }
   };
 
+  private renderPage() {
+    switch (this.routePath) {
+      case '/outbounds':
+        return html`<nexus-outbounds-page data-active-page></nexus-outbounds-page>`;
+      case '/connections':
+        return html`<nexus-connections-page data-active-page></nexus-connections-page>`;
+      case '/services':
+        return html`<nexus-rules-services-page data-active-page></nexus-rules-services-page>`;
+      case '/logs':
+        return html`<nexus-logs-page data-active-page></nexus-logs-page>`;
+      case '/diagnostics':
+        return html`<nexus-diagnostics-page data-active-page></nexus-diagnostics-page>`;
+      default:
+        return html`<nexus-overview-page data-active-page></nexus-overview-page>`;
+    }
+  }
+
   render() {
     const st = appStore.streamState;
-    const badgeCls = st === 'live' ? 'ok' : st === 'polling' || st === 'connecting' ? 'warn' : 'err';
-    const streamLabel =
-      st === 'live' && appStore.streamTransport === 'ws' ? t('stream.liveWs') : t(`stream.${st}`);
+    const connected = st === 'live' || st === 'polling';
+    const badgeCls = connected ? 'ok' : st === 'connecting' ? 'warn' : 'err';
+    const streamLabel = t(`stream.${st}`);
     const locale = getLocale();
+    const activeSwatch = SWATCHES.find((s) => s.pref === appStore.resolvedTheme) ?? SWATCHES[0];
 
     return html`
       <div class="shell">
@@ -161,24 +208,49 @@ export class NexusApp extends LitElement {
           <div class="brand-row">
             <div class="brand">
               <span class="brand-mark" aria-hidden="true">N</span>
-              <span class="brand-text">NEXUS</span>
+              <span class="brand-text" translate="no">NEXUS</span>
             </div>
             <div class="row" style="gap:6px">
-              <button
-                type="button"
-                class="sm palette-btn-mob"
-                aria-label=${t('palette.trigger')}
-                @click=${() => {
-                  this.paletteQuery = '';
-                  this.paletteOpen = true;
-                }}
-              >
-                ${icons.search()}
-              </button>
-              <span class="badge ${badgeCls}" title=${appStore.streamError || streamLabel}>
-                <span class="dot" style=${st === 'live' ? 'background:var(--nx-signal)' : ''}></span>
+              <span class="badge ${badgeCls}" title=${streamLabel}>
+                <span class="dot" style=${connected ? 'background:var(--nx-signal)' : ''}></span>
                 ${streamLabel}
               </span>
+              <div class="mob-controls">
+                <button
+                  type="button"
+                  class="sm mob-btn"
+                  aria-label=${t('palette.trigger')}
+                  @click=${() => {
+                    this.paletteQuery = '';
+                    this.paletteOpen = true;
+                  }}
+                >
+                  ${icons.search()}
+                </button>
+                <button
+                  type="button"
+                  class="sm mob-btn"
+                  aria-label="${t('theme.label')}: ${t(`theme.${appStore.themePref}` as I18nKey)}"
+                  title="${t('theme.label')}: ${t(`theme.${appStore.themePref}` as I18nKey)}"
+                  @click=${() => this.cycleTheme()}
+                >
+                  <span class="swatch-chip" style="background:${activeSwatch.bg}" aria-hidden="true">
+                    <span class="swatch-dot" style="background:${activeSwatch.accent}"></span>
+                    <span class="swatch-dot" style="background:${activeSwatch.signal}"></span>
+                  </span>
+                </button>
+                <button type="button" class="sm mob-btn" @click=${() => toggleLocale()}>
+                  ${locale === 'zh' ? '中' : 'EN'}
+                </button>
+                <button
+                  type="button"
+                  class="sm mob-btn ${appStore.authRequired ? 'danger' : ''}"
+                  aria-label=${t('auth.openConfig')}
+                  @click=${() => (this.authModalOpen = true)}
+                >
+                  ${icons.lock()}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -192,20 +264,24 @@ export class NexusApp extends LitElement {
             }}
           >
             <span class="row" style="gap:6px">${icons.search()} ${t('palette.trigger')}</span>
-            <span class="mono" style="font-size:11px">⌘K</span>
+            <span class="mono" style="font-size:11px">${paletteShortcutLabel()}</span>
           </button>
 
           <nav aria-label=${t('nav.mainLabel')}>
-            ${NAV_ITEMS.map(
-              (item) => html`
+            ${NAV_ITEMS.map((item) => {
+              const active = this.routePath === item.path;
+              return html`
                 <a
+                  href=${item.path}
+                  class=${active ? 'active' : ''}
+                  aria-current=${active ? 'page' : 'false'}
                   title="${t(item.labelKey)} (${item.key})"
-                  ${routerLink(this.router, item.path, { exact: item.exact, activeClass: 'active' })}
+                  @click=${(e: MouseEvent) => this.navigate(item.path, e)}
                 >
                   ${item.icon()}<span>${t(item.labelKey)}</span>
                 </a>
-              `,
-            )}
+              `;
+            })}
           </nav>
 
           <div class="sidebar-foot">
@@ -263,13 +339,13 @@ export class NexusApp extends LitElement {
             ? html`
                 <div class="auth-banner" role="alert">
                   <span>${t('auth.banner')}</span>
-                  <button class="primary sm" @click=${() => (this.authModalOpen = true)}>
+                  <button type="button" class="primary sm" @click=${() => (this.authModalOpen = true)}>
                     ${icons.lock()} ${t('auth.openConfig')}
                   </button>
                 </div>
               `
             : ''}
-          <router-view .router=${this.router}></router-view>
+          ${this.renderPage()}
         </main>
       </div>
 

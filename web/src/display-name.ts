@@ -1,3 +1,4 @@
+import { t } from './i18n.ts';
 import type {
   ConnectionItem,
   EndpointStatusItem,
@@ -8,22 +9,23 @@ import type {
 } from './types.ts';
 import { classifyMemberProtocol } from './protocols.ts';
 
+const INTERNAL_ID_RE = /^(ob|grp)_[0-9a-f]{6,}$/i;
+
 export function displayNameOrTag(
   displayName: string | undefined | null,
   tag: string | undefined | null,
 ): string {
   const dn = typeof displayName === 'string' ? displayName.trim() : '';
   if (dn) return dn;
-  return typeof tag === 'string' ? tag.trim() : '';
-}
-
-export function hasDistinctTag(
-  displayName: string | undefined | null,
-  tag: string | undefined | null,
-): boolean {
-  const dn = typeof displayName === 'string' ? displayName.trim() : '';
-  const t = typeof tag === 'string' ? tag.trim() : '';
-  return dn.length > 0 && t.length > 0 && dn !== t;
+  const raw = typeof tag === 'string' ? tag.trim() : '';
+  if (!raw) return '';
+  const match = INTERNAL_ID_RE.exec(raw);
+  if (match) {
+    return match[1].toLowerCase() === 'grp'
+      ? t('outbounds.groupFallback')
+      : t('outbounds.nodeFallback');
+  }
+  return raw;
 }
 
 export function groupLabel(group: Pick<OutboundGroup, 'name' | 'display_name'>): string {
@@ -47,7 +49,7 @@ export function groupSelectedLabel(
     const member = group.members.find((m) => m.name === group.selected);
     if (member) return memberLabel(member);
   }
-  return group.selected;
+  return displayNameOrTag('', group.selected);
 }
 
 export function modeOutboundLabel(
@@ -65,7 +67,7 @@ export function modeOutboundLabel(
     const member = g.members.find((m) => m.name === tag);
     if (member) return memberLabel(member);
   }
-  return tag;
+  return displayNameOrTag('', tag);
 }
 
 export function connectionOutboundLabel(
@@ -83,7 +85,7 @@ export function matchesMemberFilter(member: OutboundMember, effectiveState: stri
   if (!q) return true;
   const proto = classifyMemberProtocol(member);
   const protoText = proto
-    ? `${proto.kind} ${proto.badge} ${proto.label} ${proto.isL3Endpoint ? 'endpoint l3' : 'proxy'}`
+    ? `${proto.kind} ${proto.badge} ${proto.label} ${proto.isL3Endpoint ? 'endpoint' : 'proxy'}`
     : member.type ?? member.protocol ?? '';
   return (
     memberLabel(member).toLowerCase().includes(q) ||

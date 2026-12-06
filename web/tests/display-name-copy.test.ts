@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ApiError,
   connectionOutboundLabel,
   createConnectionsStream,
   displayNameOrTag,
+  formatCacheCleared,
+  formatControlEvent,
+  formatErrorMessage,
+  formatGroupMode,
+  formatLogDomain,
+  formatNodeState,
+  formatRuleAction,
+  formatRuleType,
+  formatTargetLabel,
   groupLabel,
   groupSelectedLabel,
-  hasDistinctTag,
   matchesConnectionFilter,
   matchesMemberFilter,
   matchesRuleFilter,
@@ -15,6 +24,7 @@ import {
   nexusApi,
   ruleTargetLabel,
 } from '../src/api.ts';
+import { setLocale } from '../src/i18n.ts';
 import {
   filterPaletteItems,
   previewRuleMatch,
@@ -26,14 +36,17 @@ import { ZH } from '../src/i18n-zh.ts';
 import type { ConnectionItem, ModeResponse, OutboundGroup, RuleItem } from '../src/types.ts';
 import { ControlWsClient, type WsLike } from '../src/ws.ts';
 
-test('display-name helpers prefer display_name and fall back seamlessly to tag', () => {
+test('display-name helpers prefer display_name, mask internal ob_/grp_ IDs, and preserve readable legacy tags', () => {
+  setLocale('en');
   assert.equal(displayNameOrTag('Tokyo Prime', 'ob_1a2b3c4d5e6f'), 'Tokyo Prime');
-  assert.equal(displayNameOrTag('   ', 'ob_1a2b3c4d5e6f'), 'ob_1a2b3c4d5e6f');
+  assert.equal(displayNameOrTag('   ', 'ob_1a2b3c4d5e6f'), 'Node');
+  assert.equal(displayNameOrTag(undefined, 'grp_001122334455'), 'Group');
   assert.equal(displayNameOrTag(undefined, 'direct'), 'direct');
 
-  assert.equal(hasDistinctTag('Tokyo Prime', 'ob_1a2b3c4d5e6f'), true);
-  assert.equal(hasDistinctTag('direct', 'direct'), false);
-  assert.equal(hasDistinctTag(undefined, 'direct'), false);
+  setLocale('zh');
+  assert.equal(displayNameOrTag('', 'ob_1a2b3c4d5e6f'), '节点');
+  assert.equal(displayNameOrTag('', 'grp_001122334455'), '策略组');
+  setLocale('en');
 
   const grpWithNames: OutboundGroup = {
     name: 'grp_001122334455',
@@ -101,7 +114,7 @@ test('display-name helpers prefer display_name and fall back seamlessly to tag',
     outbound_display_name: 'HK Edge 01',
   };
   assert.equal(connectionOutboundLabel(connNamed), 'HK Edge 01');
-  assert.equal(connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined }), 'ob_aabbccddeeff');
+  assert.equal(connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined }), 'Node');
   assert.equal(
     connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined, outbound: undefined }),
     'proxy',
@@ -116,7 +129,7 @@ test('display-name helpers prefer display_name and fall back seamlessly to tag',
     summary: 'example.com',
   };
   assert.equal(ruleTargetLabel(ruleNamed), 'Primary Proxy');
-  assert.equal(ruleTargetLabel({ ...ruleNamed, target_display_name: undefined }), 'grp_001122334455');
+  assert.equal(ruleTargetLabel({ ...ruleNamed, target_display_name: undefined }), 'Group');
 });
 
 test('search and palette filters match BOTH display_name and immutable tag while keeping immutable tags for API calls', () => {
@@ -403,7 +416,7 @@ test('EN and ZH dictionaries strictly enforce 2-4 word tool-style copy and KDL-u
   assert.deepEqual([...enKeys].sort(), [...zhKeys].sort());
 
   const forbidden =
-    /\.\.\.|\/v1\/|\b(?:kdl|sqlite|wal|beve|custom_kdl|full_template|routing_profiles?|policy_group)\b|\b(?:ob|grp)_[0-9a-f]{6,}\b|\b(?:select a|enable this|if you want|click .* to|please )\b|这里是用来|请点击|请配置|请先|请选择|[.。;；]/i;
+    /\.\.\.|\/v1\/|\b(?:kdl|sqlite|wal|beve|custom_kdl|full_template|routing_profiles?|policy_group|sse|ws|ewma|l3|bearer|401|degraded)\b|\b(?:ob|grp)_[0-9a-f]{6,}\b|\b(?:select a|enable this|if you want|click .* to|please )\b|这里是用来|请点击|请配置|请先|请选择|曜石仪表|暖纸日光|精密琥珀|代次|已淘汰|L3 端点|[.。;；]/i;
 
   for (const k of enKeys) {
     const en = EN[k];
@@ -422,4 +435,34 @@ test('EN and ZH dictionaries strictly enforce 2-4 word tool-style copy and KDL-u
       .filter((w) => /[A-Za-z0-9]/.test(w));
     assert.ok(words.length <= 4, `EN.${k} exceeds 4 words (${words.length}): "${en}"`);
   }
+});
+
+test('format-labels localizes raw backend enums and sanitizes API errors cleanly', () => {
+  setLocale('zh');
+  assert.equal(formatGroupMode('selector'), '手动选择');
+  assert.equal(formatGroupMode('url-test'), '自动测速');
+  assert.equal(formatGroupMode('fallback'), '故障转移');
+  assert.equal(formatGroupMode('load-balance'), '负载均衡');
+  assert.equal(formatNodeState('up'), '可用');
+  assert.equal(formatNodeState('timeout'), '超时');
+  assert.equal(formatNodeState('up', true), '暂不可用');
+  assert.equal(formatRuleType('domain_suffix'), '域名后缀');
+  assert.equal(formatRuleType('rule_set'), '规则集');
+  assert.equal(formatRuleAction('route'), '代理');
+  assert.equal(formatRuleAction('direct'), '直连');
+  assert.equal(formatRuleAction('reject'), '拦截');
+  assert.equal(formatTargetLabel('direct'), '直连');
+  assert.equal(formatControlEvent('selector-changed'), '切换节点');
+  assert.equal(formatCacheCleared('all'), '已清空全部缓存');
+  assert.equal(formatLogDomain('global'), '全部');
+  assert.equal(formatErrorMessage(new ApiError('unauthorized: bad', 401, 'unauthorized')), '需要认证');
+  assert.equal(formatErrorMessage(new ApiError('reload-busy: wait', 409, 'reload-busy')), '操作进行中');
+
+  setLocale('en');
+  assert.equal(formatGroupMode('selector'), 'Manual');
+  assert.equal(formatGroupMode('url-test'), 'Auto');
+  assert.equal(formatRuleType('domain_suffix'), 'Domain Suffix');
+  assert.equal(formatRuleAction('reject'), 'Reject');
+  assert.equal(formatControlEvent('mode-changed'), 'Mode Changed');
+  assert.equal(formatErrorMessage(new ApiError('http-503', 503)), 'Service unavailable');
 });

@@ -1,6 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { getBearerToken, nexusApi, setBearerToken } from './api.ts';
+import { ApiError, formatErrorMessage, getBearerToken, nexusApi, setBearerToken } from './api.ts';
 import { icons } from './icons.ts';
 import { onLocaleChange, t } from './i18n.ts';
 import { appStore } from './store.ts';
@@ -21,11 +21,6 @@ export class NexusAuthModal extends LitElement {
         padding: 16px;
         z-index: 100;
         transition: opacity 160ms ease-out;
-      }
-      @media (prefers-reduced-transparency: no-preference) {
-        .backdrop {
-          backdrop-filter: blur(4px);
-        }
       }
       .modal {
         width: min(460px, 100%);
@@ -98,9 +93,10 @@ export class NexusAuthModal extends LitElement {
         if (this.open) this.close();
       }, 450);
     } catch (err) {
-      this.feedback = t('auth.failed', {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      this.feedback =
+        err instanceof ApiError && err.status === 401
+          ? t('auth.failed')
+          : formatErrorMessage(err);
       this.feedbackKind = 'err';
     }
   }
@@ -124,6 +120,7 @@ export class NexusAuthModal extends LitElement {
           <p class="muted" style="margin:0">${t('auth.desc')}</p>
           <input
             type="password"
+            name="access-key"
             aria-label=${t('auth.tokenLabel')}
             autocomplete="off"
             spellcheck="false"

@@ -5,10 +5,11 @@ import {
   createConnectionsStream,
   formatBytes,
   formatDuration,
+  formatErrorMessage,
+  formatTargetLabel,
   matchesConnectionFilter,
   nexusApi,
   type ConnectionItem,
-  type StreamState,
 } from '../api.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
@@ -50,7 +51,6 @@ export class NexusConnectionsPage extends LitElement {
   @state() private protoFilter = 'all';
   @state() private sortBy: ConnSort = 'bytes';
   @state() private paused = false;
-  @state() private streamState: StreamState = 'connecting';
   @state() private confirmMode: 'none' | 'all' | 'filtered' = 'none';
   @state() private toast = '';
   @state() private toastKind: 'ok' | 'err' = 'ok';
@@ -88,13 +88,10 @@ export class NexusConnectionsPage extends LitElement {
     if (appStore.wsLive || appStore.authRequired) {
       this.stream?.stop();
       this.stream = null;
-      this.streamState = appStore.authRequired ? 'unauthorized' : 'live';
       return;
     }
-    if (appStore.shouldUseSseFallback) {
-      if (!this.stream) this.startStream();
-    } else {
-      this.streamState = 'connecting';
+    if (appStore.shouldUseSseFallback && !this.stream) {
+      this.startStream();
     }
   }
 
@@ -104,11 +101,8 @@ export class NexusConnectionsPage extends LitElement {
       (items) => {
         if (!this.paused) this.connections = items;
       },
-      (st) => (this.streamState = st),
-      (err) => {
-        this.toast = err;
-        this.toastKind = 'err';
-      },
+      () => {},
+      () => {},
       2000,
     );
     this.stream.start();
@@ -119,7 +113,7 @@ export class NexusConnectionsPage extends LitElement {
       const resp = await nexusApi.connections();
       this.connections = resp.connections ?? [];
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
   }
@@ -133,7 +127,7 @@ export class NexusConnectionsPage extends LitElement {
     try {
       this.detail = await nexusApi.connectionDetail(id);
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
   }
@@ -145,7 +139,7 @@ export class NexusConnectionsPage extends LitElement {
       if (this.detail?.id === id) this.detail = null;
       await this.refreshOnce();
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
   }
@@ -159,7 +153,7 @@ export class NexusConnectionsPage extends LitElement {
       this.toastKind = 'ok';
       await this.refreshOnce();
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
   }
@@ -219,15 +213,6 @@ export class NexusConnectionsPage extends LitElement {
       new Set(['tcp', 'udp', ...this.connections.map((c) => c.protocol.toLowerCase())]),
     );
     const hasFilter = this.search.trim().length > 0 || this.protoFilter !== 'all';
-    const activeState: StreamState = appStore.wsLive ? 'live' : this.streamState;
-    const streamBadgeClass =
-      activeState === 'live'
-        ? 'ok'
-        : activeState === 'polling' || activeState === 'connecting'
-          ? 'warn'
-          : 'err';
-    const streamLabel =
-      activeState === 'live' && appStore.wsLive ? t('stream.liveWs') : t(`stream.${activeState}`);
 
     return html`
       <div class="page">
@@ -235,9 +220,6 @@ export class NexusConnectionsPage extends LitElement {
           <div class="row">
             <h2>${t('connections.title')}</h2>
             <span class="muted tabular">${list.length} / ${this.connections.length}</span>
-            <span class="badge ${streamBadgeClass}">
-              <span class="dot"></span>${streamLabel}
-            </span>
           </div>
           <div class="row">
             <button class="sm" @click=${() => this.togglePause()}>
@@ -405,7 +387,7 @@ export class NexusConnectionsPage extends LitElement {
                         </td>
                         <td>
                           <span class="badge ${this.outboundBadgeClass(c.outbound || c.path)}">
-                            ${connectionOutboundLabel(c)}
+                            ${formatTargetLabel(connectionOutboundLabel(c))}
                           </span>
                         </td>
                         <td class="mono muted">${c.route_rule || '-'}</td>

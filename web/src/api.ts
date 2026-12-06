@@ -30,6 +30,7 @@ import type {
 
 export type * from './types.ts';
 export * from './display-name.ts';
+export * from './format-labels.ts';
 export * from './protocols.ts';
 
 const TOKEN_STORAGE_KEY = 'nexus_control_bearer_token';

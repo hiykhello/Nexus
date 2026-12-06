@@ -3,7 +3,8 @@ import {
   connectionOutboundLabel,
   formatBytes,
   formatDuration,
-  hasDistinctTag,
+  formatRouteMode,
+  formatTargetLabel,
   type ConnectionItem,
 } from '../api.ts';
 import { normalizeHostQuery } from '../components/palette-logic.ts';
@@ -17,17 +18,18 @@ export const connectionDrawerStyles = css`
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px 16px;
     margin-top: 10px;
+    font-size: 13px;
   }
   .kv {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-width: 0;
   }
   .kv-label {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--nx-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-weight: 500;
   }
 `;
 
@@ -37,8 +39,7 @@ export function renderConnectionDrawer(
 ) {
   if (!d) return html``;
   const host = normalizeHostQuery(d.target ?? '');
-  const outboundLabel = connectionOutboundLabel(d);
-  const showTagDetail = hasDistinctTag(d.outbound_display_name, d.outbound);
+  const outboundLabel = formatTargetLabel(connectionOutboundLabel(d));
 
   return html`
     <div class="card">
@@ -68,42 +69,42 @@ export function renderConnectionDrawer(
           </button>
         </div>
       </div>
-      <div class="drawer mono">
+      <div class="drawer">
         <div class="kv">
           <span class="kv-label">${t('connections.col.inbound')}</span>
-          <span>${d.inbound || '-'} (${d.protocol})</span>
+          <span>${d.inbound || '-'} (${d.protocol.toUpperCase()})</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.outbound')}</span>
-          <span>
-            ${outboundLabel}${showTagDetail
-              ? html` <span class="muted" style="font-size:11px">(${d.outbound})</span>`
-              : ''}
-          </span>
+          <span class="truncate">${outboundLabel || '-'}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.detail.source')}</span>
-          <span>${d.source || '-'}</span>
+          <span class="mono">${d.source || '-'}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.target')}</span>
-          <span>${d.target || `:${d.destination_port}`}</span>
+          <span class="mono truncate" title=${d.target || `:${d.destination_port}`}>
+            ${d.target || `:${d.destination_port}`}
+          </span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.rule')}</span>
-          <span>${d.route_mode || '-'} · ${d.route_rule || '-'}</span>
+          <span>
+            ${formatRouteMode(d.route_mode)} · <span class="mono">${d.route_rule || '-'}</span>
+          </span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.traffic')}</span>
-          <span>↑ ${formatBytes(d.upload_bytes)} / ↓ ${formatBytes(d.download_bytes)}</span>
+          <span class="mono">↑ ${formatBytes(d.upload_bytes)} / ↓ ${formatBytes(d.download_bytes)}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.detail.process')}</span>
-          <span class="truncate" title=${d.process_path || '-'}>${d.process_path || '-'}</span>
+          <span class="mono truncate" title=${d.process_path || '-'}>${d.process_path || '-'}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.detail.uidDuration')}</span>
-          <span>${d.source_uid ?? '-'} · ${formatDuration(d.duration_ms)}</span>
+          <span class="mono">${d.source_uid ?? '-'} · ${formatDuration(d.duration_ms)}</span>
         </div>
       </div>
     </div>

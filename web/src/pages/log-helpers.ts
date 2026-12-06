@@ -70,3 +70,13 @@ export function formatLogPlainLines(entries: LogEntry[]): string {
     )
     .join('\n');
 }
+
+export function downloadLogSnapshot(entries: LogEntry[]): void {
+  const blob = new Blob([formatLogPlainLines(entries) + '\n'], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `nexus-logs-${Date.now()}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -68,7 +68,7 @@ const ENDPOINT_META: Record<L3EndpointType, ProtocolBadgeInfo> = {
     kind: 'masque-client',
     category: 'endpoint',
     badge: 'MASQUE',
-    label: 'MASQUE IP',
+    label: 'MASQUE',
     isL3Endpoint: true,
     isServer: false,
   },
@@ -223,7 +223,7 @@ export function classifyMemberProtocol(
     return member.kind === 'endpoint' ? { ...byTag, category: 'endpoint', isL3Endpoint: true } : byTag;
   }
   if (member.kind === 'endpoint') {
-    return { kind: 'endpoint', category: 'endpoint', badge: 'L3', label: 'L3 Endpoint', isL3Endpoint: true, isServer: false };
+    return { kind: 'endpoint', category: 'endpoint', badge: 'EP', label: 'Endpoint', isL3Endpoint: true, isServer: false };
   }
   return null;
 }
@@ -244,8 +244,8 @@ export function classifyEndpoint(
   return {
     kind: ep.type || 'endpoint',
     category: 'endpoint',
-    badge: (ep.type || 'L3').toUpperCase().slice(0, 8),
-    label: ep.type || 'L3 Endpoint',
+    badge: (ep.type || 'EP').toUpperCase().slice(0, 8),
+    label: ep.type || 'Endpoint',
     isL3Endpoint: true,
     isServer: ep.role === 'server',
   };

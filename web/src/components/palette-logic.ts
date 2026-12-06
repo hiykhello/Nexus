@@ -16,17 +16,18 @@ export function findProbeableGroup(groups: OutboundGroup[]): OutboundGroup | nul
 export function buildPaletteCommands(
   tr: (key: I18nKey, params?: Record<string, string | number>) => string,
 ): PaletteCommand[] {
+  const modeHint = tr('palette.hint.mode');
   return [
-    { id: 'mode:rule', label: tr('palette.cmd.rule'), keywords: 'rule mode', hint: 'mode', pinned: true },
-    { id: 'mode:global', label: tr('palette.cmd.global'), keywords: 'global mode', hint: 'mode', pinned: true },
-    { id: 'mode:direct', label: tr('palette.cmd.direct'), keywords: 'direct mode', hint: 'mode', pinned: true },
-    { id: 'action:probe', label: tr('palette.cmd.probe'), keywords: 'probe latency test', hint: 'probe', pinned: true },
+    { id: 'mode:rule', label: tr('palette.cmd.rule'), keywords: 'rule mode', hint: modeHint, pinned: true },
+    { id: 'mode:global', label: tr('palette.cmd.global'), keywords: 'global mode', hint: modeHint, pinned: true },
+    { id: 'mode:direct', label: tr('palette.cmd.direct'), keywords: 'direct mode', hint: modeHint, pinned: true },
+    { id: 'action:probe', label: tr('palette.cmd.probe'), keywords: 'probe latency test', hint: tr('palette.hint.test'), pinned: true },
     { id: 'action:flush-fakeip', label: tr('palette.cmd.flushFakeip'), keywords: 'flush fakeip cache', pinned: true },
     { id: 'action:flush-dns', label: tr('palette.cmd.flushDns'), keywords: 'flush clear dns cache' },
     { id: 'action:reload', label: tr('palette.cmd.reload'), keywords: 'reload config', pinned: true },
-    { id: 'theme:obsidian', label: tr('palette.cmd.theme', { name: tr('theme.obsidian') }), keywords: 'theme dark obsidian' },
-    { id: 'theme:daylight', label: tr('palette.cmd.theme', { name: tr('theme.daylight') }), keywords: 'theme light paper daylight' },
-    { id: 'theme:amber', label: tr('palette.cmd.theme', { name: tr('theme.amber') }), keywords: 'theme amber studio' },
+    { id: 'theme:obsidian', label: tr('palette.cmd.theme', { name: tr('theme.obsidian') }), keywords: 'theme dark' },
+    { id: 'theme:daylight', label: tr('palette.cmd.theme', { name: tr('theme.daylight') }), keywords: 'theme light' },
+    { id: 'theme:amber', label: tr('palette.cmd.theme', { name: tr('theme.amber') }), keywords: 'theme amber' },
     { id: 'theme:system', label: tr('palette.cmd.theme', { name: tr('theme.system') }), keywords: 'theme auto system' },
     { id: 'nav:/', label: tr('palette.cmd.nav', { page: tr('nav.overview') }), keywords: 'nav overview 1' },
     { id: 'nav:/outbounds', label: tr('palette.cmd.nav', { page: tr('nav.outbounds') }), keywords: 'nav groups outbounds proxies 2' },

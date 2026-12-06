@@ -99,8 +99,8 @@ test('category filtering, counts, and member search work across proxies and L3 e
   assert.equal(matchesMemberFilter(members[1], 'up', 'snell v6'), true);
   assert.equal(matchesMemberFilter(members[2], 'up', 'stls'), true);
   assert.equal(matchesMemberFilter(members[3], 'up', 'tor'), true);
-  assert.equal(matchesMemberFilter(members[5], 'up', 'l3'), true);
-  assert.equal(matchesMemberFilter(members[0], 'up', 'l3'), false);
+  assert.equal(matchesMemberFilter(members[5], 'up', 'endpoint'), true);
+  assert.equal(matchesMemberFilter(members[0], 'up', 'endpoint'), false);
 });
 
 test('collectDetectedEndpoints merges explicit server/client endpoints with group L3 members', () => {

@@ -4,9 +4,11 @@ import {
   classifyEndpoint,
   classifyMemberProtocol,
   collectDetectedEndpoints,
+  displayNameOrTag,
   endpointLabel,
-  formatBytes,
-  formatRate,
+  formatErrorMessage,
+  formatGroupMode,
+  formatNodeState,
   getLatencyTier,
   groupLabel,
   memberLabel,
@@ -46,21 +48,11 @@ export class NexusOverviewPage extends LitElement {
       }
       .hero-title {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
-        font-size: 20px;
+        font-size: 18px;
         font-weight: 700;
-      }
-      .kpi-card {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-      .kpi-down {
-        color: var(--nx-down);
-      }
-      .kpi-up {
-        color: var(--nx-up);
       }
       .group-grid {
         display: grid;
@@ -166,7 +158,7 @@ export class NexusOverviewPage extends LitElement {
       this.showToast(t('overview.modeUpdated', { mode: t(`overview.mode.${mode}`) }), 'ok');
     } catch (err) {
       if (prev) appStore.setModeLocal(prev);
-      this.showToast(err instanceof Error ? err.message : String(err), 'err');
+      this.showToast(formatErrorMessage(err), 'err');
     } finally {
       this.busy = false;
     }
@@ -182,37 +174,13 @@ export class NexusOverviewPage extends LitElement {
       } else if (outcome.state === 'succeeded') {
         this.showToast(t('overview.reloadSucceeded'), 'ok');
       } else if (outcome.state === 'failed') {
-        this.showToast(t('overview.reloadFailed', { reason: outcome.reason || 'reload-failed' }), 'err');
+        this.showToast(t('overview.reloadFailed'), 'err');
       } else {
         this.showToast(t('overview.reloaded'), 'ok');
       }
       await appStore.refreshNow();
     } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      this.busy = false;
-    }
-  }
-
-  private async doFlushFakeip(): Promise<void> {
-    this.busy = true;
-    try {
-      const res = await nexusApi.flushFakeIp();
-      this.showToast(t('overview.flushedFakeip', { count: res.flushed }), 'ok');
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), 'err');
-    } finally {
-      this.busy = false;
-    }
-  }
-
-  private async doClearDns(): Promise<void> {
-    this.busy = true;
-    try {
-      await nexusApi.clearCache('dns');
-      this.showToast(t('overview.clearedDns'), 'ok');
-    } catch (err) {
-      this.showToast(err instanceof Error ? err.message : String(err), 'err');
+      this.showToast(formatErrorMessage(err), 'err');
     } finally {
       this.busy = false;
     }
@@ -234,11 +202,14 @@ export class NexusOverviewPage extends LitElement {
     this.busy = true;
     try {
       await nexusApi.selectGroup(group, member);
-      appStore.recordOnset(targetMember ? memberLabel(targetMember) : member, 'node');
+      appStore.recordOnset(
+        targetMember ? memberLabel(targetMember) : displayNameOrTag('', member),
+        'node',
+      );
       await this.refreshMeta();
     } catch (err) {
       this.groups = prev;
-      this.showToast(err instanceof Error ? err.message : String(err), 'err');
+      this.showToast(formatErrorMessage(err), 'err');
     } finally {
       this.busy = false;
     }
@@ -249,9 +220,8 @@ export class NexusOverviewPage extends LitElement {
     const components = appStore.components ?? st?.components ?? null;
     const degraded = hasDegradedComponent(components);
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
-    const globalTarget = modeOutboundLabel(appStore.mode, this.groups);
+    const globalTarget = mode === 'global' ? modeOutboundLabel(appStore.mode, this.groups) : '';
     const detectedEndpoints = collectDetectedEndpoints(this.groups, this.endpoints);
-    const maxVal = Math.max(1024, ...appStore.history.map((h) => Math.max(h.up, h.down)));
 
     return html`
       <div class="page">
@@ -280,32 +250,20 @@ export class NexusOverviewPage extends LitElement {
             `
           : ''}
 
-        ${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}
-
         <div class="card hero">
-          <div class="col" style="gap:6px">
-            <div class="hero-title">
-              <span class="badge ${st ? (degraded ? 'err' : 'ok') : 'err'}">
-                <span class="dot" style=${st && !degraded ? 'background:var(--nx-signal)' : ''}></span>
-                ${st
-                  ? degraded
-                    ? t('overview.heroDegraded')
-                    : t('overview.heroRunning')
-                  : t(`stream.${appStore.streamState}`)}
-              </span>
-              <span class="mono" style="font-size:15px">${st?.instance ?? 'nexus'}</span>
-            </div>
-            <div class="row muted mono">
-              <span>${t('overview.gen')} #${st?.control_generation ?? '0'}</span>
-              <span>·</span>
-              <span>${t('overview.listeners')}: ${st?.listeners ?? 0}</span>
-              <span>·</span>
-              <span>${t('overview.workers')}: ${st?.workers ?? 0}</span>
-              ${globalTarget
-                ? html`<span>·</span><span>${t('overview.mode.global')} → ${globalTarget}</span>`
-                : ''}
-            </div>
-            ${renderComponentHealthStrip(components)}
+          <div class="hero-title">
+            <span class="badge ${st ? (degraded ? 'err' : 'ok') : 'err'}">
+              <span class="dot" style=${st && !degraded ? 'background:var(--nx-signal)' : ''}></span>
+              ${st
+                ? degraded
+                  ? t('overview.heroDegraded')
+                  : t('overview.heroRunning')
+                : t(`stream.${appStore.streamState}`)}
+            </span>
+            <span class="mono" style="font-size:15px">${st?.instance ?? 'nexus'}</span>
+            ${globalTarget
+              ? html`<span class="badge accent">${t('overview.mode.global')} → ${globalTarget}</span>`
+              : ''}
           </div>
 
           <div class="row">
@@ -324,17 +282,14 @@ export class NexusOverviewPage extends LitElement {
                 `,
               )}
             </div>
-            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.doFlushFakeip()}>
-              ${t('overview.flushFakeip')}
-            </button>
-            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.doClearDns()}>
-              ${t('overview.clearDns')}
-            </button>
             <button type="button" class="primary sm" ?disabled=${this.busy} @click=${() => void this.doReload()}>
               ${icons.refresh()} ${t('overview.reload')}
             </button>
           </div>
         </div>
+
+        ${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}
+        ${degraded ? renderComponentHealthStrip(components) : ''}
 
         ${renderTransitStrip({
           status: st,
@@ -346,36 +301,13 @@ export class NexusOverviewPage extends LitElement {
           streamState: appStore.streamState,
         })}
 
-        <div class="bento-grid">
-          <div class="card kpi-card">
-            <h3>${t('overview.download')}</h3>
-            <div class="metric kpi-down">${formatRate(appStore.downRate)}</div>
-            <div class="muted tabular">${t('overview.total')} ${formatBytes(st?.download_bytes_total ?? 0)}</div>
-          </div>
-          <div class="card kpi-card">
-            <h3>${t('overview.upload')}</h3>
-            <div class="metric kpi-up">${formatRate(appStore.upRate)}</div>
-            <div class="muted tabular">${t('overview.total')} ${formatBytes(st?.upload_bytes_total ?? 0)}</div>
-          </div>
-          <div class="card kpi-card">
-            <h3>${t('overview.sessions')}</h3>
-            <div class="metric">${st?.active_sessions ?? 0}</div>
-            <div class="muted tabular">${t('overview.mode')}: ${t(`overview.mode.${mode}`)}</div>
-          </div>
-          <div class="card kpi-card">
-            <h3>${t('overview.peakCard')}</h3>
-            <div class="metric">${formatRate(maxVal)}</div>
-            <div class="muted truncate">
-              ${globalTarget ? `→ ${globalTarget}` : st?.instance ?? 'nexus'}
-            </div>
-          </div>
-        </div>
-
         ${renderThroughputChart({
           history: appStore.history,
           onsetMarkers: appStore.onsetMarkers,
           downRate: appStore.downRate,
           upRate: appStore.upRate,
+          totalDown: st?.download_bytes_total,
+          totalUp: st?.upload_bytes_total,
         })}
 
         <div class="card">
@@ -387,7 +319,7 @@ export class NexusOverviewPage extends LitElement {
             ? html`
                 <div class="empty-state">
                   <span>${t('overview.noGroups')}</span>
-                  <button class="sm" ?disabled=${this.busy} @click=${() => void this.handleRefresh()}>
+                  <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.handleRefresh()}>
                     ${icons.refresh()} ${t('common.refresh')}
                   </button>
                 </div>
@@ -409,7 +341,7 @@ export class NexusOverviewPage extends LitElement {
                           </span>
                         </div>
                         <div class="row between muted" style="font-size:11.5px">
-                          <span>${g.mode}</span>
+                          <span>${formatGroupMode(g.mode)}</span>
                           <div class="row" style="gap:4px">
                             ${activeProto
                               ? html`<span class="badge ${activeProto.isL3Endpoint ? 'accent' : ''}">${activeProto.badge}</span>`
@@ -449,8 +381,8 @@ export class NexusOverviewPage extends LitElement {
                 <div class="group-grid">
                   ${detectedEndpoints.map((ep) => {
                     const info = classifyEndpoint(ep);
-                    const st = (ep.state ?? 'unknown').toLowerCase();
-                    const ok = st === 'up' || st === 'running' || st === 'active';
+                    const stateRaw = (ep.state ?? 'unknown').toLowerCase();
+                    const ok = stateRaw === 'up' || stateRaw === 'running' || stateRaw === 'active';
                     return html`
                       <div class="group-tile">
                         <div class="row between">
@@ -458,8 +390,12 @@ export class NexusOverviewPage extends LitElement {
                           <span class="badge accent">${info.badge}</span>
                         </div>
                         <div class="row between muted" style="font-size:11.5px">
-                          <span class="mono">${ep.interface_name || info.label}</span>
-                          <span class="badge ${ok ? 'ok' : ''}">${ep.latency_ms !== undefined ? `${ep.latency_ms} ms` : st}</span>
+                          ${ep.interface_name
+                            ? html`<span class="mono">${ep.interface_name}</span>`
+                            : html`<span>${info.label}</span>`}
+                          <span class="badge ${ok ? 'ok' : ''}">
+                            ${ep.latency_ms !== undefined ? `${ep.latency_ms} ms` : formatNodeState(stateRaw)}
+                          </span>
                         </div>
                       </div>
                     `;

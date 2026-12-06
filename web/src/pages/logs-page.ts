@@ -2,10 +2,11 @@ import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
   createLogsStream,
+  formatErrorMessage,
+  formatLogDomain,
   formatTimestampNs,
   nexusApi,
   type LogEntry,
-  type StreamState,
 } from '../api.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
@@ -16,70 +17,41 @@ import {
   LOG_DOMAINS,
   LOG_LEVELS,
   countLogSeverities,
+  downloadLogSnapshot,
   formatLogPlainLines,
   levelBadgeClass,
   matchesLogFilters,
 } from './log-helpers.ts';
 
 const MAX_ENTRIES = 600;
+const CORE_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'] as const;
 
 @customElement('nexus-logs-page')
 export class NexusLogsPage extends LitElement {
   static styles = [
     sharedStyles,
     css`
-      .log-box {
-        max-height: 60dvh;
-        min-height: 280px;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        background: var(--nx-well);
-        border-radius: 8px;
-        padding: 8px;
-      }
-      .log-line {
-        display: grid;
-        grid-template-columns: 62px 68px 64px 72px 1fr;
-        gap: 8px;
-        align-items: baseline;
-        padding: 4px 8px;
-        border-radius: 6px;
-        line-height: 1.45;
-      }
-      .log-line.lvl-error,
-      .log-line.lvl-fatal { background: var(--nx-err-bg); }
-      .log-line.lvl-warn { background: var(--nx-warn-bg); }
-      .sev-bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 0 2px 8px;
-      }
-      @media (hover: hover) and (pointer: fine) {
-        .log-line:hover { background: var(--nx-row-hover); }
-      }
+      .log-box { max-height: 62dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; background: var(--nx-well); border-radius: 8px; padding: 8px; }
+      .log-line { display: grid; grid-template-columns: 62px 68px 64px 72px 1fr; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; border-left: 2px solid transparent; line-height: 1.45; }
+      .log-line.lvl-error, .log-line.lvl-fatal { border-left-color: var(--nx-err-fg); }
+      .log-line.lvl-warn { border-left-color: var(--nx-warn-fg); }
+      .log-line.lvl-info { border-left-color: var(--nx-accent-text); }
+      .log-line.lvl-debug { border-left-color: var(--nx-ok-fg); }
+      .jump-bar { display: flex; justify-content: flex-end; padding-bottom: 8px; }
+      @media (hover: hover) and (pointer: fine) { .log-line:hover { background: var(--nx-row-hover); } }
       .msg { word-break: break-word; }
-      @media (max-width: 720px) {
-        .log-line { grid-template-columns: 56px 56px 1fr; }
-        .hide-sm { display: none; }
-      }
+      @media (max-width: 720px) { .log-line { grid-template-columns: 56px 56px 1fr; } .hide-sm { display: none; } }
     `,
   ];
 
   @state() private entries: LogEntry[] = [];
   @state() private latestSeq = 0;
-  @state() private evicted = 0;
   @state() private level = 'all';
   @state() private domain = 'all';
   @state() private search = '';
+  @state() private coreLevels: Record<string, string> = {};
   @state() private paused = false;
   @state() private autoScroll = true;
-  @state() private streamState: StreamState = 'connecting';
   @state() private copied = false;
   @state() private toast = '';
   @state() private toastKind: 'ok' | 'err' = 'ok';
@@ -142,13 +114,10 @@ export class NexusLogsPage extends LitElement {
   private syncTransport(): void {
     if (appStore.wsLive || appStore.authRequired) {
       this.stopStream();
-      this.streamState = appStore.authRequired ? 'unauthorized' : 'live';
       return;
     }
-    if (appStore.shouldUseSseFallback) {
-      if (!this.stream && this.isConnected) this.startFallbackSse(this.reloadToken);
-    } else {
-      this.streamState = 'connecting';
+    if (appStore.shouldUseSseFallback && !this.stream && this.isConnected) {
+      this.startFallbackSse(this.reloadToken);
     }
   }
 
@@ -161,18 +130,11 @@ export class NexusLogsPage extends LitElement {
       },
       (resp) => {
         if (!this.paused && token === this.reloadToken) {
-          this.applySnapshot(resp.entries ?? [], resp.latest_seq ?? 0, resp.evicted ?? 0);
+          this.applySnapshot(resp.entries ?? [], resp.latest_seq ?? 0);
         }
       },
-      (st) => {
-        if (token === this.reloadToken) this.streamState = st;
-      },
-      (err) => {
-        if (token === this.reloadToken) {
-          this.toast = err;
-          this.toastKind = 'err';
-        }
-      },
+      () => {},
+      () => {},
     );
     this.stream.start();
   }
@@ -180,9 +142,6 @@ export class NexusLogsPage extends LitElement {
   private async reloadStream(): Promise<void> {
     const token = ++this.reloadToken;
     this.stopStream();
-    this.seenSeq.clear();
-    this.entries = [];
-    this.latestSeq = 0;
 
     try {
       const snap = await nexusApi.logs({
@@ -192,11 +151,11 @@ export class NexusLogsPage extends LitElement {
         limit: 250,
       });
       if (!this.isConnected || token !== this.reloadToken) return;
-      this.applySnapshot(snap.entries ?? [], snap.latest_seq ?? 0, snap.evicted ?? 0);
+      this.replaceSnapshot(snap.entries ?? [], snap.latest_seq ?? 0);
       appStore.setLogCursor(this.latestSeq);
     } catch (err) {
       if (!this.isConnected || token !== this.reloadToken) return;
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
 
@@ -212,9 +171,25 @@ export class NexusLogsPage extends LitElement {
     this.seenSeq = new Set(kept.map((e) => e.seq));
   }
 
-  private applySnapshot(items: LogEntry[], latest: number, evicted: number): void {
+  private replaceSnapshot(items: LogEntry[], latest: number): void {
+    const seen = new Set<number>();
+    const deduped: LogEntry[] = [];
+    let maxSeq = latest;
+    for (const item of items) {
+      if (seen.has(item.seq)) continue;
+      seen.add(item.seq);
+      if (item.seq > maxSeq) maxSeq = item.seq;
+      deduped.push(item);
+    }
+    const kept = deduped.slice(-MAX_ENTRIES);
+    this.seenSeq = new Set(kept.map((e) => e.seq));
+    this.latestSeq = maxSeq;
+    this.entries = kept;
+    this.scrollToBottom();
+  }
+
+  private applySnapshot(items: LogEntry[], latest: number): void {
     this.latestSeq = Math.max(this.latestSeq, latest);
-    this.evicted = evicted;
     let added = false;
     const next = [...this.entries];
     for (const item of items) {
@@ -261,12 +236,20 @@ export class NexusLogsPage extends LitElement {
   private async updateCoreLevel(newLevel: string): Promise<void> {
     if (!newLevel) return;
     const targetDomain = this.domain === 'all' ? 'global' : this.domain;
+    const prev = this.coreLevels[targetDomain] ?? '';
+    this.coreLevels = { ...this.coreLevels, [targetDomain]: newLevel };
     try {
-      await nexusApi.setLogLevel(newLevel, targetDomain);
-      this.toast = t('logs.levelApplied', { domain: targetDomain, level: newLevel });
+      const res = await nexusApi.setLogLevel(newLevel, targetDomain);
+      const applied = res.level || newLevel;
+      this.coreLevels = { ...this.coreLevels, [targetDomain]: applied };
+      this.toast = t('logs.levelApplied', {
+        domain: formatLogDomain(targetDomain),
+        level: applied.toUpperCase(),
+      });
       this.toastKind = 'ok';
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.coreLevels = { ...this.coreLevels, [targetDomain]: prev };
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     }
   }
@@ -281,55 +264,35 @@ export class NexusLogsPage extends LitElement {
     }
   }
 
-  private exportSnapshot(): void {
-    const blob = new Blob([formatLogPlainLines(this.entries) + '\n'], {
-      type: 'text/plain;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nexus-logs-${Date.now()}.txt`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  private toggleQuickLevel(lvl: string): void {
-    this.level = this.level === lvl ? 'all' : lvl;
-    void this.reloadStream();
-  }
-
   render() {
-    const activeState: StreamState = appStore.wsLive ? 'live' : this.streamState;
-    const streamBadgeClass =
-      activeState === 'live'
-        ? 'ok'
-        : activeState === 'polling' || activeState === 'connecting'
-          ? 'warn'
-          : 'err';
-    const streamLabel =
-      activeState === 'live' && appStore.wsLive ? t('stream.liveWs') : t(`stream.${activeState}`);
     const hasFilter = this.level !== 'all' || this.domain !== 'all' || this.search.trim().length > 0;
     const sev = countLogSeverities(this.entries);
+    const targetDomain = this.domain === 'all' ? 'global' : this.domain;
+    const activeCoreLevel = this.coreLevels[targetDomain] ?? '';
+
+    const chipCount = (lvl: string): number | null => {
+      if (lvl === 'info') return sev.info;
+      if (lvl === 'warn') return sev.warn;
+      if (lvl === 'error') return sev.error;
+      return null;
+    };
 
     return html`
       <div class="page">
         <div class="page-head">
           <div class="row">
             <h2>${t('logs.title')}</h2>
-            <span class="badge ${streamBadgeClass}">
-              <span class="dot"></span>${streamLabel}
-            </span>
-            <span class="muted mono tabular">
-              ${t('logs.latest')} #${this.latestSeq} · ${t('logs.evicted')} ${this.evicted}
-            </span>
+            <span class="muted tabular">${this.entries.length}</span>
           </div>
           <div class="row">
-            <button class="sm" @click=${() => (this.paused = !this.paused)}>
+            <button type="button" class="sm" @click=${() => (this.paused = !this.paused)}>
               ${this.paused ? icons.play() : icons.pause()}
               ${this.paused ? t('common.resume') : t('common.pause')}
             </button>
             <button
+              type="button"
               class="chip ${this.autoScroll ? 'active' : ''}"
+              aria-pressed=${this.autoScroll ? 'true' : 'false'}
               @click=${() => {
                 this.autoScroll = !this.autoScroll;
                 if (this.autoScroll) this.scrollToBottom();
@@ -337,13 +300,13 @@ export class NexusLogsPage extends LitElement {
             >
               ${t('logs.autoscroll')}
             </button>
-            <button class="sm" ?disabled=${this.entries.length === 0} @click=${() => void this.copyLogs()}>
+            <button type="button" class="sm" ?disabled=${this.entries.length === 0} @click=${() => void this.copyLogs()}>
               ${icons.copy()} ${this.copied ? t('common.copied') : t('common.copy')}
             </button>
-            <button class="sm" ?disabled=${this.entries.length === 0} @click=${() => this.exportSnapshot()}>
+            <button type="button" class="sm" ?disabled=${this.entries.length === 0} @click=${() => downloadLogSnapshot(this.entries)}>
               ${icons.download()} ${t('common.export')}
             </button>
-            <button class="primary sm" @click=${() => void this.reloadStream()}>
+            <button type="button" class="primary sm" @click=${() => void this.reloadStream()}>
               ${icons.refresh()} ${t('common.refresh')}
             </button>
           </div>
@@ -353,7 +316,12 @@ export class NexusLogsPage extends LitElement {
           ? html`
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
                 <span>${this.toast}</span>
-                <button class="ghost sm" aria-label=${t('common.dismiss')} @click=${() => (this.toast = '')}>
+                <button
+                  type="button"
+                  class="ghost sm"
+                  aria-label=${t('common.dismiss')}
+                  @click=${() => (this.toast = '')}
+                >
                   ${icons.close()}
                 </button>
               </div>
@@ -366,6 +334,7 @@ export class NexusLogsPage extends LitElement {
               data-search-input
               type="search"
               aria-label=${t('logs.search')}
+              autocomplete="off"
               spellcheck="false"
               autocapitalize="none"
               autocorrect="off"
@@ -389,58 +358,55 @@ export class NexusLogsPage extends LitElement {
               ${LOG_DOMAINS.map(
                 (d) =>
                   html`<option value=${d}>
-                    ${t('logs.domainPrefix', { domain: d === 'all' ? t('common.all') : d })}
+                    ${t('logs.domainPrefix', { domain: formatLogDomain(d) })}
                   </option>`,
               )}
             </select>
             <select
               aria-label=${t('logs.coreLevelLabel')}
+              .value=${activeCoreLevel}
               @change=${(e: Event) => {
-                const el = e.target as HTMLSelectElement;
-                void this.updateCoreLevel(el.value);
-                el.value = '';
+                void this.updateCoreLevel((e.target as HTMLSelectElement).value);
               }}
             >
-              <option value="" selected disabled>${t('logs.coreLevel')}…</option>
-              ${['error', 'warn', 'info', 'debug', 'trace'].map(
-                (lvl) => html`<option value=${lvl}>${lvl.toUpperCase()}</option>`,
+              <option value="" ?selected=${!activeCoreLevel} disabled>${t('logs.coreLevel')}</option>
+              ${CORE_LEVELS.map(
+                (lvl) => html`
+                  <option value=${lvl} ?selected=${activeCoreLevel === lvl}>
+                    ${t('logs.coreLevel')}: ${lvl.toUpperCase()}
+                  </option>
+                `,
               )}
             </select>
           </div>
 
           <div class="row">
-            ${LOG_LEVELS.map(
-              (lvl) => html`
+            ${LOG_LEVELS.map((lvl) => {
+              const cnt = chipCount(lvl);
+              return html`
                 <button
+                  type="button"
                   class="chip ${this.level === lvl ? 'active' : ''}"
+                  aria-pressed=${this.level === lvl ? 'true' : 'false'}
                   @click=${() => {
                     this.level = lvl;
                     void this.reloadStream();
                   }}
                 >
                   ${lvl === 'all' ? t('common.all') : lvl.toUpperCase()}
+                  ${cnt !== null && cnt > 0 ? html`<span class="muted tabular">${cnt}</span>` : ''}
                 </button>
-              `,
-            )}
+              `;
+            })}
           </div>
         </div>
 
         <div class="card" style="padding:10px">
-          <div class="sev-bar">
-            <div class="row" style="gap:6px">
-              <button class="chip ${this.level === 'info' ? 'active' : ''}" @click=${() => this.toggleQuickLevel('info')}>
-                INFO <span class="tabular">${sev.info}</span>
-              </button>
-              <button class="chip ${this.level === 'warn' ? 'active' : ''}" @click=${() => this.toggleQuickLevel('warn')}>
-                WARN <span class="tabular">${sev.warn}</span>
-              </button>
-              <button class="chip ${this.level === 'error' ? 'active' : ''}" @click=${() => this.toggleQuickLevel('error')}>
-                ERR <span class="tabular">${sev.error}</span>
-              </button>
-            </div>
-            ${!this.autoScroll
-              ? html`
+          ${!this.autoScroll
+            ? html`
+                <div class="jump-bar">
                   <button
+                    type="button"
                     class="primary sm"
                     @click=${() => {
                       this.autoScroll = true;
@@ -449,9 +415,9 @@ export class NexusLogsPage extends LitElement {
                   >
                     ${t('logs.jumpLatest')}
                   </button>
-                `
-              : ''}
-          </div>
+                </div>
+              `
+            : ''}
           <div
             class="log-box mono"
             @scroll=${(ev: Event) => {
@@ -465,8 +431,8 @@ export class NexusLogsPage extends LitElement {
                   <div class="empty-state">
                     <span>${t('logs.empty')}</span>
                     ${hasFilter
-                      ? html`<button class="sm" @click=${() => { this.level = 'all'; this.domain = 'all'; this.search = ''; void this.reloadStream(); }}>${t('common.clearFilters')}</button>`
-                      : html`<button class="sm" @click=${() => void this.reloadStream()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                      ? html`<button type="button" class="sm" @click=${() => { this.level = 'all'; this.domain = 'all'; this.search = ''; void this.reloadStream(); }}>${t('common.clearFilters')}</button>`
+                      : html`<button type="button" class="sm" @click=${() => void this.reloadStream()}>${icons.refresh()} ${t('common.refresh')}</button>`}
                   </div>
                 `
               : this.entries.map(
@@ -474,8 +440,8 @@ export class NexusLogsPage extends LitElement {
                     <div class="log-line lvl-${e.level}">
                       <span class="muted">#${e.seq}</span>
                       <span class="muted hide-sm">${formatTimestampNs(e.timestamp_ns)}</span>
-                      <span class="badge ${levelBadgeClass(e.level)}">${e.level}</span>
-                      <span class="muted hide-sm">${e.domain}</span>
+                      <span class="badge ${levelBadgeClass(e.level)}">${e.level.toUpperCase()}</span>
+                      <span class="muted hide-sm">${formatLogDomain(e.domain)}</span>
                       <span class="msg">${e.message}</span>
                     </div>
                   `,

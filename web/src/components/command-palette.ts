@@ -1,10 +1,14 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
+  formatErrorMessage,
+  formatRuleAction,
+  formatTargetLabel,
   getLatencyTier,
   memberLabel,
   modeOutboundLabel,
   nexusApi,
+  paletteShortcutLabel,
   type DnsQueryResponse,
   type OutboundGroup,
   type RouteMode,
@@ -29,118 +33,22 @@ export class NexusCommandPalette extends LitElement {
   static styles = [
     sharedStyles,
     css`
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        background: var(--nx-scrim);
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        padding: min(11dvh, 78px) 14px 16px;
-        z-index: 120;
-      }
-      @media (prefers-reduced-transparency: no-preference) {
-        .backdrop { backdrop-filter: blur(4px); }
-      }
-      .panel {
-        width: min(580px, 100%);
-        max-height: 78dvh;
-        background: var(--nx-overlay);
-        border: 1px solid var(--nx-border-strong);
-        border-radius: 12px;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-      .input-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 10px 12px;
-        border-bottom: 1px solid var(--nx-border);
-        transition: border-color 120ms ease-out;
-      }
-      .input-row:focus-within {
-        border-bottom: 2px solid var(--nx-accent);
-        padding-bottom: 9px;
-      }
-      .input-row input {
-        flex: 1;
-        min-width: 0;
-        border: none;
-        background: transparent;
-        padding: 4px 2px;
-        font-size: 14px;
-      }
+      .backdrop { position: fixed; inset: 0; background: var(--nx-scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; }
+      .panel { width: min(580px, 100%); max-height: 78dvh; background: var(--nx-overlay); border: 1px solid var(--nx-border-strong); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
+      .input-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--nx-border); transition: border-color 120ms ease-out; }
+      .input-row:focus-within { border-bottom: 2px solid var(--nx-accent); padding-bottom: 9px; }
+      .input-row input { flex: 1; min-width: 0; border: none; background: transparent; padding: 4px 2px; font-size: 14px; }
       .input-row input:focus-visible { outline: none; }
-      .diag-card {
-        margin: 10px 10px 4px;
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: var(--nx-well);
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-      }
-      .diag-line {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px;
-        font-size: 12.5px;
-      }
-      .list {
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        padding: 6px;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-      .item {
-        width: 100%;
-        border: 1px solid transparent;
-        background: transparent;
-        color: var(--nx-text);
-        border-radius: 8px;
-        padding: 8px 10px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        text-align: left;
-        font-size: 13px;
-        font-weight: 600;
-        transition: none;
-      }
-      .item.active {
-        background: var(--nx-accent-soft);
-        border-color: var(--nx-accent-border);
-      }
-      .item-main {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-        flex: 1;
-      }
-      .foot {
-        padding: 7px 12px;
-        border-top: 1px solid var(--nx-border);
-        font-size: 11px;
-        color: var(--nx-muted);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      @media (hover: hover) and (pointer: fine) {
-        .item:hover:not(.active) { background: var(--nx-row-hover); }
-      }
-      @media (pointer: coarse) {
-        .input-row input { font-size: 16px; min-height: 44px; }
-        .item { min-height: 44px; }
-      }
+      .diag-card { margin: 10px 10px 4px; padding: 10px 12px; border-radius: 8px; background: var(--nx-well); display: flex; flex-direction: column; gap: 6px; }
+      .diag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
+      .list { overflow-y: auto; overscroll-behavior: contain; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+      .item { width: 100%; border: 1px solid transparent; background: transparent; color: var(--nx-text); border-radius: 8px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 600; transition: none; }
+      .item:active:not(:disabled) { transform: none; }
+      .item.active { background: var(--nx-accent-soft); border-color: var(--nx-accent-border); }
+      .item-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+      .foot { padding: 7px 12px; border-top: 1px solid var(--nx-border); font-size: 11px; color: var(--nx-muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      @media (hover: hover) and (pointer: fine) { .item:hover:not(.active) { background: var(--nx-row-hover); } }
+      @media (pointer: coarse) { .input-row input { font-size: 16px; min-height: 44px; } .item { min-height: 44px; } }
     `,
   ];
 
@@ -282,7 +190,7 @@ export class NexusCommandPalette extends LitElement {
         void appStore.refreshNow();
         this.close();
       } catch (err) {
-        this.statusMsg = err instanceof Error ? err.message : String(err);
+        this.statusMsg = formatErrorMessage(err);
       }
       return;
     }
@@ -314,7 +222,7 @@ export class NexusCommandPalette extends LitElement {
       }
       this.close();
     } catch (err) {
-      this.statusMsg = err instanceof Error ? err.message : String(err);
+      this.statusMsg = formatErrorMessage(err);
     }
   }
 
@@ -411,25 +319,27 @@ export class NexusCommandPalette extends LitElement {
             ? html`
                 <div class="diag-card">
                   <div class="row between">
-                    <span class="muted" style="font-size:11px;font-weight:600;text-transform:uppercase">
+                    <span class="muted" style="font-size:11.5px;font-weight:600">
                       ${t('palette.section.diag')} · ${t('palette.rulePreview')}
                     </span>
                     <button type="button" class="sm" @click=${() => { appStore.requestDnsQuery(host); this.close(); }}>
                       ${t('palette.openDns')}
                     </button>
                   </div>
-                  <div class="diag-line mono">
-                    <strong>${host}</strong>
+                  <div class="diag-line">
+                    <strong class="mono">${host}</strong>
                     <span class="muted">→</span>
-                    <span class="badge accent">${preview.action} · ${preview.target}</span>
+                    <span class="badge accent">
+                      ${formatRuleAction(preview.action)} · ${formatTargetLabel(preview.target)}
+                    </span>
                     <span class="muted">→</span>
                     ${this.dnsLoading
                       ? html`<span class="muted">${t('palette.dnsPending')}</span>`
                       : this.dnsResult
                         ? html`
                             <span class="badge ${this.dnsResult.rcode === 0 ? 'ok' : 'warn'}">${this.dnsResult.rcode_name}</span>
-                            <span>${firstAns ? firstAns.data : t('dns.noAnswers')}</span>
-                            <span class="muted tabular">TTL ${this.dnsResult.ttl}s · ${this.dnsResult.elapsed_ms}ms</span>
+                            <span class="mono">${firstAns ? firstAns.data : t('dns.noAnswers')}</span>
+                            <span class="muted mono tabular">TTL ${this.dnsResult.ttl}s · ${this.dnsResult.elapsed_ms}ms</span>
                           `
                         : html`<span class="muted">${this.dnsError}</span>`}
                   </div>
@@ -457,7 +367,7 @@ export class NexusCommandPalette extends LitElement {
                         @click=${() => void this.executeItem(item)}
                       >
                         <span class="item-main truncate">${item.command.label}</span>
-                        ${item.command.hint ? html`<span class="muted mono" style="font-size:11px">${item.command.hint}</span>` : ''}
+                        ${item.command.hint ? html`<span class="muted" style="font-size:11px">${item.command.hint}</span>` : ''}
                       </button>
                     `;
                   }
@@ -486,7 +396,7 @@ export class NexusCommandPalette extends LitElement {
           </div>
           <div class="foot">
             <span>${t('palette.hint')}</span>
-            <span class="mono">Ctrl+K</span>
+            <span class="mono">${paletteShortcutLabel()}</span>
           </div>
         </div>
       </div>

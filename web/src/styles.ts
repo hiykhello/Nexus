@@ -74,11 +74,9 @@ export const sharedStyles = css`
   }
   h3 {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--nx-muted);
+    color: var(--nx-text-secondary);
   }
   .metric {
     font-size: 24px;
@@ -360,9 +358,7 @@ export const sharedStyles = css`
   th {
     color: var(--nx-muted);
     font-weight: 600;
-    font-size: 11.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-size: 12px;
     white-space: nowrap;
   }
   tbody tr:last-child td {
@@ -417,6 +413,11 @@ export const sharedStyles = css`
     input,
     select {
       font-size: 16px;
+      min-height: 44px;
+    }
+    button,
+    .chip,
+    .segmented button {
       min-height: 44px;
     }
   }

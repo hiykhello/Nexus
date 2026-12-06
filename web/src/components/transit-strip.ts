@@ -35,10 +35,8 @@ export const transitStripStyles = css`
     text-align: left;
   }
   .transit-k {
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--nx-muted);
     display: inline-flex;
     align-items: center;
@@ -108,7 +106,7 @@ export interface TransitStripProps {
 }
 
 export function renderTransitStrip(p: TransitStripProps) {
-  const live = p.streamState === 'live' && p.status !== null;
+  const live = (p.streamState === 'live' || p.streamState === 'polling') && p.status !== null;
   const activeMode = (p.mode?.mode ?? 'rule') as RouteMode;
   const exit = resolveTransitExit(p.mode, p.groups, {
     direct: t('overview.mode.direct'),
@@ -156,8 +154,8 @@ export function renderTransitStrip(p: TransitStripProps) {
         <span class="transit-v mono">
           <span class="rate-slot" style="color:var(--nx-down)">↓ ${formatRate(p.downRate)}</span>
         </span>
-        <span class="transit-sub mono tabular">
-          <span style="color:var(--nx-up)">↑ ${formatRate(p.upRate)}</span> ·
+        <span class="transit-sub tabular">
+          <span class="mono" style="color:var(--nx-up)">↑ ${formatRate(p.upRate)}</span> ·
           ${t('transit.sessions', { count: p.status?.active_sessions ?? 0 })}
         </span>
       </button>

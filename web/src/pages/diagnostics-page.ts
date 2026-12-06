@@ -1,9 +1,9 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
-  getBearerToken,
+  formatControlEvent,
+  formatErrorMessage,
   nexusApi,
-  setBearerToken,
   type ControlEventItem,
   type DiagnosticsResponse,
   type HealthResponse,
@@ -37,10 +37,16 @@ export class NexusDiagnosticsPage extends LitElement {
         font-size: 11.5px;
         line-height: 1.45;
       }
-      .kpi-card {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
+      .kv-table td {
+        padding: 7px 10px;
+      }
+      .kv-table td:first-child {
+        color: var(--nx-muted);
+        width: 48%;
+      }
+      .kv-table td:last-child {
+        text-align: right;
+        font-weight: 600;
       }
     `,
   ];
@@ -51,7 +57,6 @@ export class NexusDiagnosticsPage extends LitElement {
   @state() private metricsText = '';
   @state() private metricsEnabled = false;
   @state() private showRawMetrics = false;
-  @state() private tokenInput = getBearerToken();
   @state() private copied = false;
   @state() private busy = false;
   @state() private toast = '';
@@ -87,7 +92,7 @@ export class NexusDiagnosticsPage extends LitElement {
       appStore.ingestHealth(health);
       this.events = (evs?.events ?? []).slice(-30).reverse();
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
       this.busy = false;
@@ -102,28 +107,6 @@ export class NexusDiagnosticsPage extends LitElement {
     }
   }
 
-  private async saveToken(): Promise<void> {
-    setBearerToken(this.tokenInput);
-    try {
-      const h = await nexusApi.health();
-      this.health = h;
-      appStore.ingestHealth(h);
-      this.toast = t('auth.verified', { instance: h.instance });
-      this.toastKind = 'ok';
-      await this.refresh();
-    } catch (err) {
-      this.toast = t('auth.failed', { error: err instanceof Error ? err.message : String(err) });
-      this.toastKind = 'err';
-    }
-  }
-
-  private clearToken(): void {
-    this.tokenInput = '';
-    setBearerToken('');
-    this.toast = t('auth.cleared');
-    this.toastKind = 'ok';
-  }
-
   private async notifyNetworkChange(): Promise<void> {
     this.busy = true;
     try {
@@ -132,7 +115,7 @@ export class NexusDiagnosticsPage extends LitElement {
       this.toastKind = 'ok';
       await this.refresh();
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
       this.busy = false;
@@ -180,6 +163,7 @@ export class NexusDiagnosticsPage extends LitElement {
     const components = this.health?.components ?? appStore.components;
     const restartRequired = this.health?.restart_required ?? appStore.restartRequired;
     const restartReasons = this.health?.restart_reasons ?? appStore.restartReasons;
+    const healthOk = this.health?.status === 'ok';
 
     return html`
       <div class="page">
@@ -187,13 +171,17 @@ export class NexusDiagnosticsPage extends LitElement {
           <div class="row">
             <h2>${t('diag.title')}</h2>
             ${this.health
-              ? html`<span class="badge ${this.health.status === 'ok' ? 'ok' : 'err'}">
-                  ${this.health.status.toUpperCase()} · ${this.health.instance}
+              ? html`<span class="badge ${healthOk ? 'ok' : 'err'}">
+                  <span class="dot" aria-hidden="true"></span>
+                  ${healthOk ? t('overview.heroRunning') : t('overview.heroDegraded')}
+                  ${this.health.instance ? ` · ${this.health.instance}` : ''}
                 </span>`
               : ''}
-            ${restartRequired ? html`<span class="badge warn">${t('restart.badge')}</span>` : ''}
           </div>
           <div class="row">
+            <button type="button" class="sm" @click=${() => appStore.requestOpenAuth()}>
+              ${icons.lock()} ${t('auth.openConfig')}
+            </button>
             <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.notifyNetworkChange()}>
               ${icons.bolt()} ${t('diag.networkChange')}
             </button>
@@ -214,6 +202,7 @@ export class NexusDiagnosticsPage extends LitElement {
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
                 <span>${this.toast}</span>
                 <button
+                  type="button"
                   class="ghost sm"
                   aria-label=${t('common.dismiss')}
                   @click=${() => (this.toast = '')}
@@ -226,59 +215,47 @@ export class NexusDiagnosticsPage extends LitElement {
 
         ${this.diag
           ? html`
-              <div class="bento-grid">
-                <div class="card kpi-card">
-                  <h3>${t('diag.authorized')}</h3>
-                  <div class="metric" style="color:var(--nx-ok-fg)">${this.diag.authorized_requests}</div>
-                  <div class="muted mono">${t('overview.gen')} #${this.diag.control_generation}</div>
-                </div>
-                <div class="card kpi-card">
-                  <h3>${t('diag.unauthorized')}</h3>
-                  <div class="metric" style="color:${this.diag.unauthorized_requests > 0 ? 'var(--nx-err-fg)' : 'inherit'}">
-                    ${this.diag.unauthorized_requests}
-                  </div>
-                  <div class="muted">HTTP 401</div>
-                </div>
-                <div class="card kpi-card">
-                  <h3>${t('diag.expired')}</h3>
-                  <div class="metric">${this.diag.expired_requests} / ${this.diag.reply_failed}</div>
-                  <div class="muted">${t('diag.timeoutReply')}</div>
-                </div>
-                <div class="card kpi-card">
-                  <h3>${t('diag.listenersConn')}</h3>
-                  <div class="metric">${this.diag.listeners} / ${this.diag.active_connections}</div>
-                  <div class="muted mono">${this.diag.instance}</div>
+              <div class="card col">
+                <h3>${t('diag.summaryTitle')}</h3>
+                <div class="table-wrap">
+                  <table class="kv-table">
+                    <tbody>
+                      <tr>
+                        <td>${t('diag.instance')}</td>
+                        <td class="mono">${this.diag.instance}</td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.listeners')}</td>
+                        <td class="mono">${this.diag.listeners}</td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.activeConns')}</td>
+                        <td class="mono">${this.diag.active_connections}</td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.authorized')}</td>
+                        <td class="mono" style="color:var(--nx-ok-fg)">${this.diag.authorized_requests}</td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.unauthorized')}</td>
+                        <td class="mono" style="color:${this.diag.unauthorized_requests > 0 ? 'var(--nx-err-fg)' : 'inherit'}">
+                          ${this.diag.unauthorized_requests}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.timeouts')}</td>
+                        <td class="mono">${this.diag.expired_requests}</td>
+                      </tr>
+                      <tr>
+                        <td>${t('diag.replyFailed')}</td>
+                        <td class="mono">${this.diag.reply_failed}</td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
             `
           : ''}
-
-        <div class="card col">
-          <div class="row between">
-            <h3>${t('auth.title')}</h3>
-            <span class="muted mono" style="font-size:11.5px">${t('diag.sessionStorageOnly')}</span>
-          </div>
-          <div class="row">
-            <input
-              data-search-input
-              type="password"
-              aria-label=${t('auth.tokenLabel')}
-              autocomplete="off"
-              spellcheck="false"
-              autocapitalize="none"
-              autocorrect="off"
-              style="flex:1; min-width:240px"
-              placeholder=${t('auth.placeholder')}
-              .value=${this.tokenInput}
-              @input=${(e: Event) => (this.tokenInput = (e.target as HTMLInputElement).value)}
-              @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && void this.saveToken()}
-            />
-            <button class="primary" @click=${() => void this.saveToken()}>
-              ${icons.lock()} ${t('auth.save')}
-            </button>
-            <button @click=${() => this.clearToken()}>${t('auth.clear')}</button>
-          </div>
-        </div>
 
         <div class="bento-2">
           <div class="card col">
@@ -290,7 +267,7 @@ export class NexusDiagnosticsPage extends LitElement {
               ? html`
                   <div class="empty-state">
                     <span>${t('diag.noEvents')}</span>
-                    <button class="sm" ?disabled=${this.busy} @click=${() => void this.refresh()}>
+                    <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.refresh()}>
                       ${icons.refresh()} ${t('common.refresh')}
                     </button>
                   </div>
@@ -302,7 +279,6 @@ export class NexusDiagnosticsPage extends LitElement {
                         <tr>
                           <th>${t('diag.col.id')}</th>
                           <th>${t('diag.col.event')}</th>
-                          <th>${t('diag.col.gen')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -310,8 +286,7 @@ export class NexusDiagnosticsPage extends LitElement {
                           (ev) => html`
                             <tr>
                               <td class="mono muted">#${ev.id}</td>
-                              <td><span class="badge accent">${ev.event}</span></td>
-                              <td class="mono muted">#${ev.control_generation}</td>
+                              <td><span class="badge accent">${formatControlEvent(ev.event)}</span></td>
                             </tr>
                           `,
                         )}
@@ -326,7 +301,7 @@ export class NexusDiagnosticsPage extends LitElement {
               <h3>${t('diag.metrics')}</h3>
               ${this.metricsEnabled
                 ? html`
-                    <button class="sm" @click=${() => (this.showRawMetrics = !this.showRawMetrics)}>
+                    <button type="button" class="sm" @click=${() => (this.showRawMetrics = !this.showRawMetrics)}>
                       ${this.showRawMetrics ? t('diag.summary') : t('diag.raw')}
                     </button>
                   `

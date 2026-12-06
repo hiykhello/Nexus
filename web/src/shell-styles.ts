@@ -6,7 +6,7 @@ export const shellStyles = css`
     min-height: 100dvh;
     background: var(--nx-bg);
     color: var(--nx-text);
-    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
   .shell {
     display: grid;
@@ -35,6 +35,7 @@ export const shellStyles = css`
     display: flex;
     align-items: center;
     gap: 9px;
+    min-width: 0;
   }
   .brand-mark {
     width: 26px;
@@ -47,11 +48,12 @@ export const shellStyles = css`
     color: var(--nx-accent-fg);
     font-weight: 700;
     font-size: 13px;
+    flex-shrink: 0;
   }
   .brand-text {
     font-size: 15px;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.08em;
   }
   .palette-btn {
     width: 100%;
@@ -63,8 +65,14 @@ export const shellStyles = css`
     font-size: 12px;
     font-weight: 500;
   }
-  .palette-btn-mob {
+  .mob-controls {
     display: none;
+    align-items: center;
+    gap: 4px;
+  }
+  .mob-btn {
+    padding: 5px 7px;
+    font-size: 11.5px;
   }
   nav {
     display: flex;
@@ -122,13 +130,11 @@ export const shellStyles = css`
     font-size: 11px;
     font-weight: 600;
     min-height: 28px;
-    transition: none;
   }
   .swatch-btn.active {
     background: var(--nx-surface);
     color: var(--nx-text);
     border-color: var(--nx-accent);
-    outline: 1px solid var(--nx-accent);
   }
   .swatch-chip {
     width: 18px;
@@ -186,8 +192,9 @@ export const shellStyles = css`
     }
   }
   @media (pointer: coarse) {
+    nav a,
     .swatch-btn,
-    .palette-btn-mob {
+    .mob-btn {
       min-height: 44px;
     }
   }
@@ -202,33 +209,33 @@ export const shellStyles = css`
       z-index: 30;
       border-right: none;
       border-bottom: 1px solid var(--nx-border);
-      padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px
-        max(12px, env(safe-area-inset-left));
-      gap: 8px;
+      padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px
+        max(10px, env(safe-area-inset-left));
+      gap: 6px;
     }
-    .palette-btn {
+    .brand-row {
+      padding: 0 2px;
+    }
+    .palette-btn,
+    .sidebar-foot {
       display: none;
     }
-    .palette-btn-mob {
+    .mob-controls {
       display: inline-flex;
     }
     nav {
       flex-direction: row;
       overflow-x: auto;
       overscroll-behavior: contain;
-      padding-bottom: 2px;
+      scrollbar-width: none;
     }
-    nav a {
-      padding: 7px 10px;
-      white-space: nowrap;
-    }
-    .mini-rates {
+    nav::-webkit-scrollbar {
       display: none;
     }
-    .sidebar-foot {
-      margin-top: 0;
-      padding-top: 0;
-      border-top: none;
+    nav a {
+      padding: 6px 10px;
+      white-space: nowrap;
+      font-size: 13px;
     }
     main {
       padding: 14px max(14px, env(safe-area-inset-right))

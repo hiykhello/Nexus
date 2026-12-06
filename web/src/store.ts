@@ -1,4 +1,11 @@
-import { createStatusStream, getBearerToken, nexusApi, notifyUnauthorized, onAuthEvent } from './api.ts';
+import {
+  createStatusStream,
+  formatErrorMessage,
+  getBearerToken,
+  nexusApi,
+  notifyUnauthorized,
+  onAuthEvent,
+} from './api.ts';
 import { RuntimeHealthTracker, runReloadWithPoll, type ReloadOutcome } from './runtime-state.ts';
 import type { ManagedStream } from './sse.ts';
 import {
@@ -40,7 +47,8 @@ type StoreEvent =
   | 'auth-required'
   | 'transport-change'
   | 'navigate'
-  | 'open-palette';
+  | 'open-palette'
+  | 'open-auth';
 
 export class AppStore extends EventTarget {
   status: StatusResponse | null = null;
@@ -256,6 +264,10 @@ export class AppStore extends EventTarget {
     this.dispatchEvent(new CustomEvent('open-palette', { detail: prefill }));
   }
 
+  requestOpenAuth(): void {
+    this.dispatchEvent(new CustomEvent('open-auth'));
+  }
+
   requestDnsQuery(domain: string): void {
     this.pendingDnsDomain = domain.trim();
     this.emit('change');
@@ -288,7 +300,7 @@ export class AppStore extends EventTarget {
       this.authRequired = false;
       this.streamError = '';
     } catch (err) {
-      this.streamError = err instanceof Error ? err.message : String(err);
+      this.streamError = formatErrorMessage(err);
     }
     this.emit('change');
     this.emit('refresh');
@@ -356,6 +368,11 @@ export class AppStore extends EventTarget {
     const handler = (ev: Event) => cb((ev as CustomEvent<string>).detail);
     this.addEventListener('open-palette', handler);
     return () => this.removeEventListener('open-palette', handler);
+  }
+
+  onOpenAuth(cb: () => void): () => void {
+    this.addEventListener('open-auth', cb);
+    return () => this.removeEventListener('open-auth', cb);
   }
 
   private activeWsChannels(): WsChannel[] {

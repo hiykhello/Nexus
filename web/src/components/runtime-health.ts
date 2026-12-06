@@ -235,14 +235,14 @@ export function renderComponentHealthStrip(components?: RuntimeComponents | null
               ? `${detailText} · ${item.count}`
               : String(item.count);
         const title = detailText
-          ? `${label}: ${stateText} (${item.count}, ${item.detail})`
+          ? `${label}: ${stateText} (${item.count}, ${detailText})`
           : `${label}: ${stateText} (${item.count})`;
 
         return html`
           <span class="comp-pill ${cls}" role="listitem" title=${title}>
             <span class="dot" aria-hidden="true"></span>
             <span>${label}</span>
-            <span class="comp-meta mono">${meta}</span>
+            <span class="comp-meta tabular">${meta}</span>
           </span>
         `;
       })}
@@ -271,7 +271,7 @@ export function renderRestartBanner(
             <div class="reason-list">
               ${cleanReasons.map(
                 (code) => html`
-                  <span class="badge warn" title=${code}>${formatRestartReason(code)}</span>
+                  <span class="badge warn">${formatRestartReason(code)}</span>
                 `,
               )}
             </div>

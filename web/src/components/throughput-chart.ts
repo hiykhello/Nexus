@@ -1,5 +1,5 @@
 import { css, html } from 'lit';
-import { formatRate, type OnsetMarker, type RateSample } from '../api.ts';
+import { formatBytes, formatRate, type OnsetMarker, type RateSample } from '../api.ts';
 import { t } from '../i18n.ts';
 import { mapOnsetMarkersToX } from './telemetry-math.ts';
 
@@ -64,6 +64,8 @@ export function renderThroughputChart(p: {
   onsetMarkers: OnsetMarker[];
   downRate: number;
   upRate: number;
+  totalDown?: string | number;
+  totalUp?: string | number;
 }) {
   const maxVal = Math.max(1024, ...p.history.map((h) => Math.max(h.up, h.down)));
   const ptsOf = (key: 'up' | 'down') =>
@@ -90,12 +92,18 @@ export function renderThroughputChart(p: {
           <span class="legend-item">
             <span class="swatch-solid" aria-hidden="true"></span>
             ${t('overview.download')}
-            <span class="rate-slot">${formatRate(p.downRate)}</span>
+            <span class="rate-slot mono">${formatRate(p.downRate)}</span>
+            ${p.totalDown !== undefined
+              ? html`<span class="muted mono">(${formatBytes(p.totalDown)})</span>`
+              : ''}
           </span>
           <span class="legend-item">
             <span class="swatch-dash" aria-hidden="true"></span>
             ${t('overview.upload')}
-            <span class="rate-slot">${formatRate(p.upRate)}</span>
+            <span class="rate-slot mono">${formatRate(p.upRate)}</span>
+            ${p.totalUp !== undefined
+              ? html`<span class="muted mono">(${formatBytes(p.totalUp)})</span>`
+              : ''}
           </span>
         </div>
       </div>

@@ -55,7 +55,7 @@ export function resolveTransitExit(
           };
         }
       }
-      return { label: modeOutboundLabel(mode, groups) || target, subtitle: labels.global };
+      return { label: modeOutboundLabel(mode, groups) || labels.global, subtitle: labels.global };
     }
   }
 

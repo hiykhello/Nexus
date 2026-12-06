@@ -1,6 +1,8 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  formatCacheCleared,
+  formatErrorMessage,
   nexusApi,
   type CacheClearTarget,
   type DnsQueryResponse,
@@ -59,7 +61,7 @@ export class NexusDnsQueryCard extends LitElement {
     `,
   ];
 
-  @state() private domain = 'example.com';
+  @state() private domain = '';
   @state() private qtype: DnsRecordType = 'A';
   @state() private server = '';
   @state() private querying = false;
@@ -119,7 +121,7 @@ export class NexusDnsQueryCard extends LitElement {
         ...this.recent.filter((r) => `${r.name}|${r.type}` !== key),
       ].slice(0, 5);
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
       this.querying = false;
@@ -133,7 +135,7 @@ export class NexusDnsQueryCard extends LitElement {
       this.toast = t('overview.flushedFakeip', { count: res.flushed });
       this.toastKind = 'ok';
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
       this.cacheBusy = false;
@@ -144,11 +146,11 @@ export class NexusDnsQueryCard extends LitElement {
     this.confirmClearAll = false;
     this.cacheBusy = true;
     try {
-      const res = await nexusApi.clearCache(target);
-      this.toast = `${res.target}: ${res.detail || t('dns.cleared')}`;
+      await nexusApi.clearCache(target);
+      this.toast = formatCacheCleared(target);
       this.toastKind = 'ok';
     } catch (err) {
-      this.toast = err instanceof Error ? err.message : String(err);
+      this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
       this.cacheBusy = false;
@@ -187,6 +189,8 @@ export class NexusDnsQueryCard extends LitElement {
         >
           <input
             type="text"
+            name="dns-domain"
+            autocomplete="off"
             aria-label=${t('dns.domainLabel')}
             spellcheck="false"
             autocapitalize="none"
@@ -205,6 +209,8 @@ export class NexusDnsQueryCard extends LitElement {
           </select>
           <input
             type="text"
+            name="dns-server"
+            autocomplete="off"
             aria-label=${t('dns.serverLabel')}
             spellcheck="false"
             autocapitalize="none"
@@ -263,7 +269,7 @@ export class NexusDnsQueryCard extends LitElement {
                   <div class="row">
                     <strong class="mono">${r.name}</strong>
                     <span class="badge accent">${r.type}</span>
-                    <span class="badge ${rcodeClass}">${r.rcode_name} (${r.rcode})</span>
+                    <span class="badge ${rcodeClass}">${r.rcode_name}</span>
                   </div>
                   <div class="row mono">
                     <span class="muted tabular">${t('dns.col.ttl')} ${r.ttl}s</span>

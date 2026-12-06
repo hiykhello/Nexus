@@ -2,6 +2,10 @@ import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
   formatBytes,
+  formatErrorMessage,
+  formatRuleAction,
+  formatRuleType,
+  formatTargetLabel,
   matchesRuleFilter,
   nexusApi,
   ruleTargetLabel,
@@ -35,8 +39,11 @@ export class NexusRulesServicesPage extends LitElement {
         border-radius: 8px;
         background: var(--nx-well);
       }
-      tbody tr.rule-hit td {
-        background: var(--nx-accent-soft);
+      tbody tr td:first-child {
+        border-left: 2px solid transparent;
+      }
+      tbody tr.rule-hit td:first-child {
+        border-left-color: var(--nx-accent);
       }
     `,
   ];
@@ -86,7 +93,7 @@ export class NexusRulesServicesPage extends LitElement {
       appStore.setRulesCache(this.rules);
       this.error = '';
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = formatErrorMessage(err);
     } finally {
       this.loading = false;
     }
@@ -134,7 +141,9 @@ export class NexusRulesServicesPage extends LitElement {
     const list = this.filteredRules();
     const actions = Array.from(new Set(this.rules.map((r) => r.action.toLowerCase())));
     const hasFilter = this.search.trim().length > 0 || this.actionFilter !== 'all';
-    const routeCount = this.rules.filter((r) => r.action.toLowerCase() === 'route' && r.target.toLowerCase() !== 'direct').length;
+    const routeCount = this.rules.filter(
+      (r) => r.action.toLowerCase() === 'route' && r.target.toLowerCase() !== 'direct',
+    ).length;
     const directCount = this.rules.filter((r) => {
       const a = r.action.toLowerCase();
       return r.target.toLowerCase() === 'direct' || a === 'direct' || a === 'bypass';
@@ -145,7 +154,7 @@ export class NexusRulesServicesPage extends LitElement {
       <div class="page">
         <div class="page-head">
           <h2>${t('rules.title')}</h2>
-          <button class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>
+          <button type="button" class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>
             ${icons.refresh()} ${t('common.refresh')}
           </button>
         </div>
@@ -157,6 +166,7 @@ export class NexusRulesServicesPage extends LitElement {
               <div class="toast err" role="status" aria-live="polite">
                 <span>${this.error}</span>
                 <button
+                  type="button"
                   class="ghost sm"
                   aria-label=${t('common.dismiss')}
                   @click=${() => (this.error = '')}
@@ -185,6 +195,7 @@ export class NexusRulesServicesPage extends LitElement {
               data-search-input
               type="search"
               aria-label=${t('rules.search')}
+              autocomplete="off"
               spellcheck="false"
               autocapitalize="none"
               autocorrect="off"
@@ -214,7 +225,7 @@ export class NexusRulesServicesPage extends LitElement {
                         aria-pressed=${this.actionFilter === a ? 'true' : 'false'}
                         @click=${() => (this.actionFilter = a)}
                       >
-                        ${a}
+                        ${formatRuleAction(a)}
                       </button>
                     `,
                   )}
@@ -241,14 +252,15 @@ export class NexusRulesServicesPage extends LitElement {
                           <div class="empty-state">
                             <span>${t('rules.empty')}</span>
                             ${hasFilter
-                              ? html`<button class="sm" @click=${() => { this.search = ''; this.actionFilter = 'all'; }}>${t('common.clearFilters')}</button>`
-                              : html`<button class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                              ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.actionFilter = 'all'; }}>${t('common.clearFilters')}</button>`
+                              : html`<button type="button" class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>${icons.refresh()} ${t('common.refresh')}</button>`}
                           </div>
                         </td>
                       </tr>
                     `
                   : list.map((r) => {
                       const domain = extractDomainFromRule(r);
+                      const targetText = formatTargetLabel(ruleTargetLabel(r));
                       return html`
                         <tr
                           class="${domain ? 'clickable' : ''} ${this.selectedRuleIndex === r.index ? 'rule-hit' : ''}"
@@ -263,11 +275,11 @@ export class NexusRulesServicesPage extends LitElement {
                           }}
                         >
                           <td class="mono muted">#${r.index}</td>
-                          <td><span class="badge">${r.type || '-'}</span></td>
-                          <td><span class="badge ${this.actionBadge(r.action)}">${r.action}</span></td>
+                          <td><span class="badge">${formatRuleType(r.type)}</span></td>
+                          <td><span class="badge ${this.actionBadge(r.action)}">${formatRuleAction(r.action)}</span></td>
                           <td>
-                            ${ruleTargetLabel(r)
-                              ? html`<span class="badge accent">${ruleTargetLabel(r)}</span>`
+                            ${targetText
+                              ? html`<span class="badge accent">${targetText}</span>`
                               : html`<span class="muted">-</span>`}
                           </td>
                           <td class="mono summary-cell">${r.summary || '-'}</td>
@@ -279,18 +291,15 @@ export class NexusRulesServicesPage extends LitElement {
           </div>
         </div>
 
-        <div class="card col">
-          <div class="row between">
-            <h3>${t('rules.ssmapi')}</h3>
-            <span class="badge ${this.ssmAvailable ? 'ok' : ''}">
-              ${this.ssmAvailable
-                ? `${this.ssmStats?.userCount ?? this.ssmUsers.length} ${t('rules.users')}`
-                : t('common.off')}
-            </span>
-          </div>
-          ${!this.ssmAvailable
-            ? html`<div class="muted">${t('rules.ssmapiOff')}</div>`
-            : html`
+        ${this.ssmAvailable
+          ? html`
+              <div class="card col">
+                <div class="row between">
+                  <h3>${t('rules.ssmapi')}</h3>
+                  <span class="badge ok">
+                    ${this.ssmStats?.userCount ?? this.ssmUsers.length} ${t('rules.users')}
+                  </span>
+                </div>
                 <div class="row muted mono">
                   <span>↑ ${formatBytes(this.ssmStats?.uplinkBytes ?? 0)}</span>
                   <span>·</span>
@@ -315,8 +324,9 @@ export class NexusRulesServicesPage extends LitElement {
                     `,
                   )}
                 </div>
-              `}
-        </div>
+              </div>
+            `
+          : ''}
       </div>
     `;
   }
