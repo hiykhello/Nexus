@@ -6,6 +6,10 @@ namespace desktop_ui_helpers {
         bool const en = is_en_ui(ctx.ui);
         auto const& d = !detail.empty() ? std::string(detail) : ctx.db_open_error;
         if (d.empty()) return tr(en, "存储不可用，未保存", "Storage unavailable");
+        auto low = lower_ascii(d);
+        if (low.contains("sqlite") || low.contains("wal") || low.contains("host_kv") || low.contains("database") || low.contains("constraint")) {
+            return tr(en, "无法写入本地配置存储", "Failed to save to local storage");
+        }
         return tr(en, "保存失败: ", "Save failed: ") + d;
     }
 

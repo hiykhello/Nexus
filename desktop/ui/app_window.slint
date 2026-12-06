@@ -122,16 +122,11 @@ export component AppWindow inherits Window {
     in-out property <string> up-speed-unit: "KB/s";
     in-out property <bool> lan-share-enabled: false;
     in-out property <string> lan-share-subtitle: "";
-    in-out property <bool> conn-probe-busy: false;
-    in-out property <int> conn-google-ms: -1;
-    in-out property <int> conn-cf-ms: -1;
-    in-out property <int> conn-github-ms: -1;
-    in-out property <int> conn-youtube-ms: -1;
 
     callback toggle-core(); callback switch-outbound-mode(string); callback toggle-system-proxy(bool);
     callback toggle-tun(bool);
     callback toggle-mixed-port(bool); callback toggle-http-port(bool); callback toggle-socks-port(bool);
-    callback toggle-lan-share(bool); callback probe-connectivity();
+    callback toggle-lan-share(bool);
     callback grant-tun-privilege(); callback revoke-tun-privilege(); callback reload-config();
     callback clear-cache(); callback copy-text(string); callback copy-proxy-env();
     callback tray-prefs-changed(); callback ui-prefs-changed();
@@ -240,8 +235,8 @@ export component AppWindow inherits Window {
             if (Shortcuts.matches(Shortcuts.reload-config, event)) { root.reload-config(); return accept; }
             if (Shortcuts.matches(Shortcuts.quit-app, event)) { root.quit-requested(); return accept; }
             if (Shortcuts.matches(Shortcuts.tab-overview, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 0; return accept; }
-            if (Shortcuts.matches(Shortcuts.tab-profiles, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 1; root.refresh-profiles(); return accept; }
-            if (Shortcuts.matches(Shortcuts.tab-groups, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 2; root.refresh-groups(); return accept; }
+            if (Shortcuts.matches(Shortcuts.tab-profiles, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 1; root.refresh-groups(); root.refresh-profiles(); return accept; }
+            if (Shortcuts.matches(Shortcuts.tab-groups, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 2; root.refresh-profiles(); return accept; }
             if (Shortcuts.matches(Shortcuts.tab-routing, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 3; root.refresh-profiles(); return accept; }
             if (Shortcuts.matches(Shortcuts.tab-dns-host, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 4; root.refresh-profiles(); return accept; }
             if (Shortcuts.matches(Shortcuts.tab-connections, event)) { root.rule-modal-open = false; root.outbound-modal-open = false; root.active-tab = 5; root.refresh-connections(); return accept; }
@@ -342,8 +337,6 @@ export component AppWindow inherits Window {
                                 down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
                                 up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
                                 diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok; hero-state-override: root.hero-state-override;
-                                conn-probe-busy: root.conn-probe-busy;
-                                conn-google-ms: root.conn-google-ms; conn-cf-ms: root.conn-cf-ms; conn-github-ms: root.conn-github-ms; conn-youtube-ms: root.conn-youtube-ms;
                                 toggle-core => { root.toggle-core(); }
                                 switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                                 toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
@@ -354,7 +347,6 @@ export component AppWindow inherits Window {
                                 toggle-lan-share(on) => { root.toggle-lan-share(on); }
                                 copy-proxy-env => { root.copy-proxy-env(); }
                                 reload-config => { root.reload-config(); }
-                                probe-connectivity => { root.probe-connectivity(); }
                                 probe-group(g) => { root.probe-group(g); }
                                 select-member(g, m) => { root.select-member(g, m); }
                                 clear-cache => { root.clear-cache(); }

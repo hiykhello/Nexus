@@ -99,7 +99,7 @@ auto main(int argc, char** argv) -> int {
     desktop_ui_helpers::clear_telemetry_ui(*ui);
     if (!db_open_error.empty()) {
         bool const en = is_en_ui(*ui);
-        auto msg = tr(en, "存储打开失败: ", "Storage error: ") + db_open_error;
+        auto msg = tr(en, "无法打开本地配置存储", "Failed to open local storage");
         ui->set_diagnostic_ok(false);
         ui->set_diagnostic_message(slint::SharedString(msg));
         desktop_ui_helpers::push_toast(*ui, msg, "error");
@@ -229,15 +229,16 @@ auto main(int argc, char** argv) -> int {
 
     ui->on_reload_config([&] {
         bool en = is_en_ui(*ui);
-        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
+        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "未连接", "Disconnected"), "warn"); return; }
         worker.post([&, weak_ui, en] {
             auto hr = http_ctrl.reload();
             auto res = desktop::parse_reload_json(hr.body, hr.status_code);
             auto reasons = desktop_ui_helpers::format_restart_reasons(res.restart_reasons);
             std::string msg = res.restart_required
-                ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启: ", "Restart required: ") + reasons))
-                : res.ok ? tr(en, "热重载成功", "Reloaded")
-                : (tr(en, "重载失败: ", "Reload failed: ") + (res.error.empty() ? hr.body : res.error));
+                ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启生效: ", "Restart required: ") + reasons))
+                : res.ok ? tr(en, "已重载", "Reloaded")
+                : (tr(en, "重载失败: ", "Reload failed: ")
+                   + (res.error.empty() ? desktop_ui_helpers::sanitize_http_error(hr.status_code, hr.body, en) : res.error));
             on_ui_thread(weak_ui, [&rate_tracker, en, res = std::move(res), msg = std::move(msg)](auto& s) {
                 desktop_ui_helpers::apply_reload_status_to_ui(*s, res);
                 if (res.ok) rate_tracker.mark_onset(tr(en, "重载", "Reload"));
@@ -248,7 +249,7 @@ auto main(int argc, char** argv) -> int {
 
     ui->global<nexus_ui::ControlInspectState>().on_restart_core([&] {
         bool en = is_en_ui(*ui);
-        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
+        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "未连接", "Disconnected"), "warn"); return; }
         if (lifecycle_busy.exchange(true, std::memory_order_acq_rel)) return;
         inspect_ctrl.reset_ws_fallback();
         last_log_seq.store(0, std::memory_order_release);
@@ -283,7 +284,7 @@ auto main(int argc, char** argv) -> int {
             if (core_up) {
                 auto reply = http_ctrl.clear_cache();
                 ok = reply.ok;
-                if (!ok) err = reply.body;
+                if (!ok) err = desktop_ui_helpers::sanitize_http_error(reply.status_code, reply.body, en);
             }
             desktop::reclaim_process_memory(db);
             auto msg = ok ? tr(en, "缓存已清除", "Cache cleared") : (tr(en, "清除失败: ", "Clear failed: ") + err);
@@ -356,7 +357,7 @@ auto main(int argc, char** argv) -> int {
             ui->set_system_proxy_enabled(false);
             worker.post([&sys_proxy] { (void)sys_proxy.restore(); });
             auto err = supervisor.last_error();
-            auto msg = err.empty() ? tr(en, "核心已退出", "Core exited") : (tr(en, "核心退出: ", "Core exited: ") + err);
+            auto msg = err.empty() ? tr(en, "服务已退出", "Service exited") : (tr(en, "服务异常退出: ", "Service exited: ") + err);
             ui->set_diagnostic_ok(false); ui->set_diagnostic_message(slint::SharedString(msg));
             desktop_ui_helpers::push_toast(*ui, msg, "error");
             (void)tray.notify_if_hidden("Nexus", msg, desktop::TrayNotificationUrgency::error);

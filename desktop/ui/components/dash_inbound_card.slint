@@ -14,10 +14,10 @@ component InboundProtoTile inherits Rectangle {
     callback toggled(bool);
 
     forward-focus: p-fs;
-    height: 52px;
+    height: 54px;
     border-radius: Theme.radius-md;
-    border-width: p-fs.has-focus ? 2px : (root.active || (p-ta.has-hover && root.enabled)) ? 1px : 0px;
-    border-color: p-fs.has-focus ? Theme.accent : root.active ? (root.live ? Theme.live-emerald-border : Theme.selected-border) : p-ta.has-hover && root.enabled ? Theme.hairline-strong : transparent;
+    border-width: p-fs.has-focus ? 2px : root.active ? 1px : 0px;
+    border-color: p-fs.has-focus ? Theme.accent : root.active ? (root.live ? Theme.live-emerald-border : Theme.selected-border) : transparent;
     background: root.active ? (root.live ? Theme.live-emerald-soft : Theme.selected-bg) : p-ta.has-hover && root.enabled ? Theme.row-hover-bg : Theme.well-bg;
     opacity: root.enabled ? 1.0 : 0.45;
     transform-scale: (p-ta.pressed && root.enabled) ? 0.97 : 1.0;
@@ -45,10 +45,10 @@ component InboundProtoTile inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        padding-top: 7px;
-        padding-bottom: 7px;
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 8px;
+        padding-bottom: 8px;
         alignment: space-between;
 
         HorizontalLayout {
@@ -74,8 +74,7 @@ component InboundProtoTile inherits Rectangle {
         }
 
         Text {
-            text: !root.active ? I18n.t("未启用", "Off")
-                : (":" + root.port);
+            text: !root.active ? I18n.t("未启用", "Off") : (":" + root.port);
             font-size: 11.5px;
             font-weight: 700;
             font-family: Theme.mono-font;
@@ -85,14 +84,14 @@ component InboundProtoTile inherits Rectangle {
     }
 }
 
-component InboundGridTile inherits Rectangle {
+component InboundSummaryWell inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <color> value-color: Theme.text-primary;
     in property <bool> mono: true;
     callback clicked();
 
-    height: 50px;
+    height: 52px;
     border-radius: Theme.radius-md;
     background: tile-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
     transform-scale: tile-ta.pressed ? 0.98 : 1.0;
@@ -105,10 +104,10 @@ component InboundGridTile inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
-        padding-top: 6px;
-        padding-bottom: 6px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 7px;
+        padding-bottom: 7px;
         alignment: space-between;
 
         HorizontalLayout {
@@ -140,91 +139,40 @@ component InboundGridTile inherits Rectangle {
     }
 }
 
-component ProbeMatrixTile inherits Rectangle {
-    in property <string> name;
-    in property <string> host-hint;
-    in property <int> ms: -1;
-    callback clicked();
-
-    height: 48px;
-    border-radius: Theme.radius-md;
-    background: p-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
-    transform-scale: p-ta.pressed ? 0.98 : 1.0;
-    animate background { duration: Motion.fast; }
-    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
-
-    p-ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-
-    HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
-        spacing: 8px;
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            alignment: center;
-            spacing: 2px;
-            Text {
-                text: root.name;
-                font-size: 12px;
-                font-weight: 700;
-                color: Theme.text-primary;
-                overflow: elide;
-            }
-            Text {
-                text: root.host-hint;
-                font-size: 10px;
-                font-family: Theme.mono-font;
-                color: Theme.text-muted;
-                overflow: elide;
-            }
-        }
-
-        Text {
-            text: root.ms > 0 ? "\{root.ms} ms" : root.ms == 0 ? I18n.t("超时", "Err") : "--";
-            font-size: 12px;
-            font-weight: 800;
-            font-family: Theme.mono-font;
-            color: root.ms > 0 ? Theme.latency-fg(root.ms, "healthy") : root.ms == 0 ? Theme.error-fg : Theme.text-muted;
-            vertical-alignment: center;
-        }
-    }
-}
-
 export component DashboardInboundCard inherits Rectangle {
     in property <bool> core-running: false;
     in property <bool> tun-enabled: false;
+    in property <bool> lan-share-enabled: false;
+    in property <string> lan-share-subtitle: "";
     in property <bool> mixed-proxy-enabled: true;
     in property <string> mixed-proxy-port: "7890";
     in property <bool> socks-proxy-enabled: false;
     in property <string> socks-proxy-port: "10808";
     in property <bool> http-proxy-enabled: false;
     in property <string> http-proxy-port: "10809";
-    in property <string> active-routing-name: "";
-    in property <int> active-rule-count: 0;
-    in property <bool> conn-probe-busy: false;
-    in property <int> conn-google-ms: -1;
-    in property <int> conn-cf-ms: -1;
-    in property <int> conn-github-ms: -1;
-    in property <int> conn-youtube-ms: -1;
 
     callback toggle-mixed-port(bool);
     callback toggle-http-port(bool);
     callback toggle-socks-port(bool);
-    callback probe-connectivity();
     callback clear-cache();
-    callback open-routing();
     callback open-dns-host();
 
     property <bool> strict-lock: WorkspaceState.host-is-linux && WorkspaceState.host-enable-tun && WorkspaceState.host-tun-strict-route;
-    property <string> dns-tun-summary:
+    property <string> listen-summary:
+        root.lan-share-enabled
+            ? (root.lan-share-subtitle != "" ? root.lan-share-subtitle : "0.0.0.0")
+            : "127.0.0.1";
+    property <string> tun-summary:
+        root.tun-enabled
+            ? ((WorkspaceState.host-tun-name != "" ? WorkspaceState.host-tun-name : "tun") + " · MTU " + WorkspaceState.host-tun-mtu)
+            : I18n.t("未开启", "Off");
+    property <string> dns-summary:
         (WorkspaceState.dns-fakeip ? "FakeIP" : "DoH")
-        + (WorkspaceState.host-allow-lan ? " · LAN" : "")
-        + (root.tun-enabled || WorkspaceState.host-enable-tun ? " · TUN" : "");
+        + " · "
+        + (WorkspaceState.dns-strategy == "prefer_ipv6" ? I18n.t("优先 IPv6", "Prefer IPv6")
+           : WorkspaceState.dns-strategy == "ipv4_only" ? I18n.t("仅 IPv4", "IPv4 Only")
+           : WorkspaceState.dns-strategy == "ipv6_only" ? I18n.t("仅 IPv6", "IPv6 Only")
+           : I18n.t("优先 IPv4", "Prefer IPv4"));
 
     border-radius: Theme.radius-card;
     border-width: 1px;
@@ -233,7 +181,7 @@ export component DashboardInboundCard inherits Rectangle {
 
     VerticalLayout {
         padding: 16px;
-        spacing: 10px;
+        spacing: 12px;
 
         // Card Header
         HorizontalLayout {
@@ -242,7 +190,7 @@ export component DashboardInboundCard inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: I18n.t("入站与连通性", "Inbounds & Probe");
+                text: I18n.t("入站", "Inbounds");
                 font-size: 16px;
                 font-weight: 800;
                 color: Theme.text-primary;
@@ -252,15 +200,8 @@ export component DashboardInboundCard inherits Rectangle {
             NexusButton {
                 btn-height: 28px;
                 has-icon: true;
-                icon: @image-url("../icons/bolt.svg");
-                label: root.conn-probe-busy ? I18n.t("检测中", "Testing") : I18n.t("测速", "Probe");
-                active: root.conn-probe-busy;
-                clicked => { root.probe-connectivity(); }
-            }
-            IconActionButton {
-                size: 28px;
                 icon: @image-url("../icons/refresh.svg");
-                label: I18n.t("清除 DNS 与 FakeIP 缓存", "Clear DNS & FakeIP Cache");
+                label: I18n.t("清缓存", "Clear Cache");
                 clicked => { root.clear-cache(); }
             }
             IconActionButton {
@@ -271,7 +212,7 @@ export component DashboardInboundCard inherits Rectangle {
             }
         }
 
-        // 3-Column Arbitrary-Combination Local Inbound Toggles (Mixed / HTTP / SOCKS5)
+        // 3-Column Local Inbound Toggles (Mixed / HTTP / SOCKS5)
         HorizontalLayout {
             spacing: 8px;
             InboundProtoTile {
@@ -303,55 +244,33 @@ export component DashboardInboundCard inherits Rectangle {
             }
         }
 
-        // 2-Column Strategy & DNS/TUN Summary Row
+        // Concise Listen & TUN MTU Summary
         HorizontalLayout {
             spacing: 8px;
-            InboundGridTile {
+            InboundSummaryWell {
                 horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                label: I18n.t("路由规则", "Routing");
-                value: (root.active-routing-name != "" ? root.active-routing-name : I18n.t("默认", "Default"))
-                    + " · " + root.active-rule-count + I18n.t(" 条", "");
-                mono: false;
-                clicked => { root.open-routing(); }
+                label: I18n.t("监听地址", "Listen");
+                value: root.listen-summary;
+                value-color: root.lan-share-enabled ? Theme.nav-active-fg : Theme.text-primary;
+                clicked => { root.open-dns-host(); }
             }
-            InboundGridTile {
+            InboundSummaryWell {
                 horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                label: I18n.t("DNS / 网卡", "DNS / NIC");
-                value: root.dns-tun-summary;
-                value-color: (WorkspaceState.dns-fakeip || root.tun-enabled) ? Theme.live-emerald : Theme.text-primary;
+                label: "TUN";
+                value: root.tun-summary;
+                mono: root.tun-enabled;
+                value-color: root.tun-enabled ? (root.core-running ? Theme.live-emerald : Theme.nav-active-fg) : Theme.text-muted;
                 clicked => { root.open-dns-host(); }
             }
         }
 
-        // 2x2 Connectivity Probe Matrix
-        VerticalLayout {
-            spacing: 8px;
-            HorizontalLayout {
-                spacing: 8px;
-                ProbeMatrixTile {
-                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                    name: "Cloudflare"; host-hint: "cp.cloudflare.com"; ms: root.conn-cf-ms;
-                    clicked => { root.probe-connectivity(); }
-                }
-                ProbeMatrixTile {
-                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                    name: "Google"; host-hint: "gstatic.com/204"; ms: root.conn-google-ms;
-                    clicked => { root.probe-connectivity(); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                ProbeMatrixTile {
-                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                    name: "GitHub"; host-hint: "api.github.com"; ms: root.conn-github-ms;
-                    clicked => { root.probe-connectivity(); }
-                }
-                ProbeMatrixTile {
-                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                    name: "YouTube"; host-hint: "i.ytimg.com"; ms: root.conn-youtube-ms;
-                    clicked => { root.probe-connectivity(); }
-                }
-            }
+        // Concise DNS Summary
+        InboundSummaryWell {
+            label: "DNS";
+            value: root.dns-summary;
+            mono: false;
+            value-color: WorkspaceState.dns-fakeip ? Theme.live-emerald : Theme.text-primary;
+            clicked => { root.open-dns-host(); }
         }
     }
 }

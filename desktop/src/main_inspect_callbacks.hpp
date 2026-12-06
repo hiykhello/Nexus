@@ -265,7 +265,7 @@ namespace desktop_ui_helpers {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
                 if (!supervisor.running()) {
-                    cs.set_rules_error(slint::SharedString(tr(en, "核心未运行", "Core stopped")));
+                    cs.set_rules_error(slint::SharedString(tr(en, "未连接", "Disconnected")));
                     return;
                 }
                 cs.set_rules_loading(true);
@@ -273,7 +273,7 @@ namespace desktop_ui_helpers {
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.rules();
                     auto parsed = rep.ok ? desktop::parse_rules_json(rep.body) : std::vector<desktop::RuleEntrySnapshot>{};
-                    std::string err = rep.ok ? std::string{} : (tr(en, "读取失败: ", "Fetch failed: ") + rep.body);
+                    std::string err = rep.ok ? std::string{} : (tr(en, "读取失败: ", "Fetch failed: ") + sanitize_http_error(rep.status_code, rep.body, en));
                     on_ui_thread(weak_ui, [this, parsed = std::move(parsed), err = std::move(err)](auto& s) mutable {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_rules_loading(false);
@@ -295,7 +295,7 @@ namespace desktop_ui_helpers {
                 std::string server(trim_ascii_ws(std::string_view(cs.get_dns_query_server())));
                 if (name.empty()) return;
                 if (!supervisor.running()) {
-                    cs.set_dns_query_error(slint::SharedString(tr(en, "核心未运行", "Core stopped")));
+                    cs.set_dns_query_error(slint::SharedString(tr(en, "未连接", "Disconnected")));
                     return;
                 }
                 cs.set_dns_query_busy(true);
@@ -303,7 +303,7 @@ namespace desktop_ui_helpers {
                 bool posted = probe_worker.post([this, en, name = std::move(name), qtype = std::move(qtype), server = std::move(server)] {
                     auto rep = http_ctrl.dns_query(name, qtype.empty() ? "A" : qtype, server);
                     auto res = desktop::parse_dns_query_json(rep.body);
-                    if (!rep.ok && res.error.empty()) res.error = rep.body.empty() ? std::format("HTTP {}", rep.status_code) : rep.body;
+                    if (!rep.ok && res.error.empty()) res.error = sanitize_http_error(rep.status_code, rep.body, en);
                     on_ui_thread(weak_ui, [this, en, ok = rep.ok && res.ok, res = std::move(res)](auto& s) mutable {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_dns_query_busy(false);
@@ -332,15 +332,15 @@ namespace desktop_ui_helpers {
             g.on_flush_fakeip([this] {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
-                if (!supervisor.running()) { push_toast(ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
+                if (!supervisor.running()) { push_toast(ui, tr(en, "未连接", "Disconnected"), "warn"); return; }
                 cs.set_cache_action_busy(true);
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.flush_fakeip();
                     auto parsed = desktop::parse_fakeip_flush_json(rep.body);
                     bool const ok = rep.ok && parsed.ok;
                     std::string msg = ok
-                        ? (en ? std::format("Flushed {} FakeIP", parsed.flushed) : std::format("已清空 {} 条 FakeIP", parsed.flushed))
-                        : (tr(en, "清空失败: ", "Flush failed: ") + (parsed.error.empty() ? rep.body : parsed.error));
+                        ? (en ? std::format("Flushed {} FakeIP", parsed.flushed) : std::format("已刷新 {} 条 FakeIP", parsed.flushed))
+                        : (tr(en, "刷新失败: ", "Flush failed: ") + (parsed.error.empty() ? sanitize_http_error(rep.status_code, rep.body, en) : parsed.error));
                     on_ui_thread(weak_ui, [this, ok, msg = std::move(msg)](auto& s) {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_cache_action_busy(false); st.set_cache_action_ok(ok);
@@ -355,12 +355,12 @@ namespace desktop_ui_helpers {
             g.on_clear_dns_cache([this] {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
-                if (!supervisor.running()) { push_toast(ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
+                if (!supervisor.running()) { push_toast(ui, tr(en, "未连接", "Disconnected"), "warn"); return; }
                 cs.set_cache_action_busy(true);
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.clear_cache("dns");
-                    std::string msg = rep.ok ? tr(en, "DNS 缓存已清除", "DNS cache cleared")
-                                             : (tr(en, "清除失败: ", "Clear failed: ") + rep.body);
+                    std::string msg = rep.ok ? tr(en, "DNS 缓存已清空", "DNS cache cleared")
+                                             : (tr(en, "清空失败: ", "Clear failed: ") + sanitize_http_error(rep.status_code, rep.body, en));
                     on_ui_thread(weak_ui, [this, ok = rep.ok, msg = std::move(msg)](auto& s) {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_cache_action_busy(false); st.set_cache_action_ok(ok);

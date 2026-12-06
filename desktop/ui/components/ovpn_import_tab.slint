@@ -14,7 +14,7 @@ export component OvpnImportTab inherits VerticalLayout {
     spacing: Theme.space-md;
 
     Text {
-        text: I18n.t("通过 Core 导入 OpenVPN (.ovpn)", "Import OpenVPN (.ovpn) via Core");
+        text: I18n.t("导入 OpenVPN (.ovpn)", "Import OpenVPN (.ovpn)");
         font-size: 13px;
         font-weight: 700;
         color: Theme.text-primary;
@@ -27,7 +27,7 @@ export component OvpnImportTab inherits VerticalLayout {
             horizontal-stretch: 1;
             mono: true;
             text <=> WorkspaceState.ovpn-import-path;
-            placeholder-text: "/path/to/profile.ovpn";
+            placeholder-text: "/path/to/config.ovpn";
         }
         NexusButton {
             btn-height: 32px;
@@ -41,7 +41,7 @@ export component OvpnImportTab inherits VerticalLayout {
     Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
     Text {
-        text: I18n.t("或直接粘贴 .ovpn 配置文本", "Or paste .ovpn profile text");
+        text: I18n.t("或直接粘贴 .ovpn 配置文本", "Or paste .ovpn config text");
         font-size: 12px;
         color: Theme.text-secondary;
     }

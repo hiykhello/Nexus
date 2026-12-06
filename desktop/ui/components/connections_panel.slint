@@ -118,7 +118,7 @@ export component ConnectionsPanel inherits VerticalLayout {
         if root.is-wide : NexusButton {
             has-icon: true;
             icon: @image-url("../icons/close-all.svg");
-            label: I18n.t("全部断开", "Close All");
+            label: I18n.t("断开全部", "Close All");
             danger: true;
             clicked => {
                 root.clear-selection();
@@ -205,7 +205,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                             Text { width: 52px; text: I18n.t("协议", "PROTO"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                             Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("目标主机", "TARGET HOST"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
                             if root.show-rule-col : Text { width: 94px; text: I18n.t("规则", "RULE"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                            Text { width: 84px; text: I18n.t("出口", "OUTBOUND"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                            Text { width: 84px; text: I18n.t("出站", "OUTBOUND"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                             Text { width: 82px; text: I18n.t("流量", "TRAFFIC"); font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
                             Rectangle { width: 22px; }
                         }
@@ -430,6 +430,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                 up-ratio: root.disp-up-ratio; has-traffic: root.disp-has-traffic; raw-detail: root.selected-detail;
                 dismiss => { root.clear-selection(); }
                 copy-text(t) => { root.copy-text(t); }
+                diagnose-target(h) => { CommandPaletteState.open-with-query(h); }
                 close-connection(id) => { root.clear-selection(); root.close-connection(id); }
                 create-rule-from-connection(h, p, pr, ob, act) => { root.create-rule-from-connection(h, p, pr, ob, act); }
             }
@@ -450,6 +451,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                 up-ratio: root.disp-up-ratio; has-traffic: root.disp-has-traffic; raw-detail: root.selected-detail;
                 dismiss => { root.clear-selection(); }
                 copy-text(t) => { root.copy-text(t); }
+                diagnose-target(h) => { CommandPaletteState.open-with-query(h); }
                 close-connection(id) => { root.clear-selection(); root.close-connection(id); }
                 create-rule-from-connection(h, p, pr, ob, act) => { root.create-rule-from-connection(h, p, pr, ob, act); }
             }

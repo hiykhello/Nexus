@@ -233,8 +233,8 @@ export component ThemeStudioCard inherits Rectangle {
                 clicked => {
                     Theme.apply-preference(ThemePreference.system);
                     Theme.accent-preset = AccentPreset.ocean;
-                    Theme.blur-enabled = true;
-                    Theme.window-opacity = 0.88;
+                    Theme.blur-enabled = false;
+                    Theme.window-opacity = 1.0;
                     I18n.preference = LanguagePreference.system;
                     root.prefs-changed();
                 }
@@ -271,7 +271,7 @@ export component ThemeStudioCard inherits Rectangle {
                     chosen => { Theme.apply-preference(ThemePreference.obsidian); root.prefs-changed(); }
                 }
                 ThemeSwatchCard {
-                    label: I18n.t("暖金", "Amber");
+                    label: I18n.t("琥珀", "Amber");
                     rail-bg: #161411; canvas-bg: #12100e; mini-card-bg: #1b1815; mini-border: #2f2a23;
                     swatch-accent: #f59e0b; swatch-emerald: #10b981;
                     selected: Theme.preference == ThemePreference.amber;
@@ -306,11 +306,11 @@ export component ThemeStudioCard inherits Rectangle {
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
                 spacing: 6px;
-                AccentChip { label: I18n.t("默认", "Default"); swatch-color: Theme.is-amber ? #f59e0b : (Theme.dark ? #60a5fa : #2563eb); selected: Theme.accent-preset == AccentPreset.ocean; chosen => { Theme.accent-preset = AccentPreset.ocean; root.prefs-changed(); } }
-                AccentChip { label: I18n.t("翡翠", "Emerald"); swatch-color: Theme.dark ? #10b981 : #059669; selected: Theme.accent-preset == AccentPreset.emerald; chosen => { Theme.accent-preset = AccentPreset.emerald; root.prefs-changed(); } }
-                AccentChip { label: I18n.t("极光紫", "Violet"); swatch-color: Theme.dark ? #a78bfa : #6d28d9; selected: Theme.accent-preset == AccentPreset.violet; chosen => { Theme.accent-preset = AccentPreset.violet; root.prefs-changed(); } }
-                AccentChip { label: I18n.t("琥珀", "Amber"); swatch-color: Theme.dark ? #f59e0b : #d97706; selected: Theme.accent-preset == AccentPreset.amber; chosen => { Theme.accent-preset = AccentPreset.amber; root.prefs-changed(); } }
-                AccentChip { label: I18n.t("绯红", "Rose"); swatch-color: Theme.dark ? #f87171 : #e11d48; selected: Theme.accent-preset == AccentPreset.rose; chosen => { Theme.accent-preset = AccentPreset.rose; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("蓝", "Blue"); swatch-color: Theme.is-amber ? #f59e0b : (Theme.dark ? #60a5fa : #2563eb); selected: Theme.accent-preset == AccentPreset.ocean; chosen => { Theme.accent-preset = AccentPreset.ocean; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("绿", "Green"); swatch-color: Theme.dark ? #10b981 : #059669; selected: Theme.accent-preset == AccentPreset.emerald; chosen => { Theme.accent-preset = AccentPreset.emerald; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("紫", "Purple"); swatch-color: Theme.dark ? #a78bfa : #6d28d9; selected: Theme.accent-preset == AccentPreset.violet; chosen => { Theme.accent-preset = AccentPreset.violet; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("橙", "Orange"); swatch-color: Theme.dark ? #f59e0b : #d97706; selected: Theme.accent-preset == AccentPreset.amber; chosen => { Theme.accent-preset = AccentPreset.amber; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("红", "Red"); swatch-color: Theme.dark ? #f87171 : #e11d48; selected: Theme.accent-preset == AccentPreset.rose; chosen => { Theme.accent-preset = AccentPreset.rose; root.prefs-changed(); } }
             }
         }
 

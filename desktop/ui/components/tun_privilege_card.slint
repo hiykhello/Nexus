@@ -22,7 +22,7 @@ export component TunPrivilegeCard inherits Rectangle {
         root.tun-privilege-status == "ready_root" ? I18n.t("已具备权限", "Privileged")
         : root.tun-privilege-status == "ready_persistent" ? I18n.t("持久授权生效", "Persistent Active")
         : root.is-unavail ? I18n.t("不可用", "Unavailable")
-        : root.is-session-mode ? I18n.t("按次提权", "Session-Only")
+        : root.is-session-mode ? I18n.t("每次授权", "Ask Each Time")
         : I18n.t("需授权", "Needs Auth");
 
     property <color> badge-fg:
@@ -61,7 +61,7 @@ export component TunPrivilegeCard inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: I18n.t("TUN 提权方式", "TUN Elevation");
+                text: I18n.t("TUN 授权", "TUN Authorization");
                 font-size: 14px;
                 font-weight: 700;
                 color: Theme.text-primary;
@@ -144,8 +144,8 @@ export component TunPrivilegeCard inherits Rectangle {
 
                 Text {
                     text: root.tun-elevate-persistent
-                        ? I18n.t("免重复提权", "One-time auth")
-                        : I18n.t("按次临时提权", "Per-session auth");
+                        ? I18n.t("持久授权", "One-time auth")
+                        : I18n.t("每次授权", "Ask each time");
                     font-size: 11px;
                     color: Theme.text-muted;
                     overflow: elide;

@@ -232,6 +232,18 @@ namespace desktop_ui_helpers {
         return out;
     }
 
+    inline auto sanitize_http_error(int status_code, std::string_view body, bool en) -> std::string {
+        while (!body.empty() && (body.front() == ' ' || body.front() == '\t' || body.front() == '\r' || body.front() == '\n')) body.remove_prefix(1);
+        while (!body.empty() && (body.back() == ' ' || body.back() == '\t' || body.back() == '\r' || body.back() == '\n')) body.remove_suffix(1);
+        bool const raw_blob = body.empty() || body.front() == '{' || body.front() == '[' || body.front() == '<'
+            || body.contains('\n') || body.size() > 96;
+        if (raw_blob) {
+            if (status_code > 0) return std::format("{} (HTTP {})", tr(en, "请求失败", "Request failed"), status_code);
+            return tr(en, "服务无响应", "Service unavailable");
+        }
+        return std::string(body);
+    }
+
     inline auto prepare_config_before_start(
         std::filesystem::path const& cfg_dir,
         std::filesystem::path const& config_path,
@@ -243,7 +255,7 @@ namespace desktop_ui_helpers {
         if (composed_text.empty()) {
             if (std::filesystem::exists(config_path, ec)) composed_text = read_file_text(config_path);
             if (composed_text.empty()) {
-                res.error_message = tr(is_en, "请先在工作区添加至少一个配置项", "Add at least one profile in Workspace first");
+                res.error_message = tr(is_en, "请先添加至少一个节点", "Add at least one outbound first");
                 return res;
             }
         }
@@ -300,7 +312,7 @@ namespace desktop_ui_helpers {
         }
         if (out_probe.status == desktop::TunPrivilegeStatus::unavailable) {
             return {false, false, out_probe.detail.empty()
-                ? tr(en, "当前环境不支持 TUN 提权", "TUN elevation is unavailable on this host")
+                ? tr(en, "当前环境不支持 TUN 授权", "TUN authorization is unavailable on this host")
                 : out_probe.detail};
         }
         if (prefer_persistent && out_probe.supports_persistent) {
@@ -325,7 +337,7 @@ namespace desktop_ui_helpers {
             return {true, false, {}};
         }
         return {false, false, out_probe.detail.empty()
-            ? tr(en, "缺少按次提权所需系统工具", "Session-only elevation helper unavailable on host")
+            ? tr(en, "缺少 TUN 授权所需系统工具", "TUN authorization tool unavailable on this host")
             : out_probe.detail};
     }
 }

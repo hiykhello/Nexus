@@ -107,7 +107,7 @@ namespace desktop {
         if (opts.use_persistent_helper) {
             auto r = tun_helper_rpc(TunHelperCommand::start, 8000);
             if (!r.ok) {
-                set_error(r.detail.empty() ? "Persistent TUN helper start failed" : r.detail);
+                set_error(r.detail.empty() ? "TUN service start failed" : r.detail);
                 return false;
             }
             std::scoped_lock lk(self.state_mu_);
@@ -122,7 +122,7 @@ namespace desktop {
 
         std::error_code file_ec;
         if (!std::filesystem::is_regular_file(self.binary_, file_ec)) {
-            set_error("未找到 Nexus 核心组件");
+            set_error("未找到服务组件");
             return false;
         }
         if (!std::filesystem::is_regular_file(config_path, file_ec)) {
@@ -209,7 +209,7 @@ namespace desktop {
         std::filesystem::path const& config_path) -> ValidationResult {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(self.binary_, ec)) {
-            return {false, "未找到 Nexus 核心组件"};
+            return {false, "未找到服务组件"};
         }
         auto workdir = config_path.parent_path();
         bool has_dir = !workdir.empty() && std::filesystem::is_directory(workdir, ec);
@@ -233,7 +233,7 @@ namespace desktop {
         std::string_view extra_options) -> ValidationResult {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(self.binary_, ec)) {
-            return {false, "未找到 Nexus 核心组件"};
+            return {false, "未找到服务组件"};
         }
         if (inbound.empty() || network.empty() || target.empty()) {
             return {false, "入站名称、协议 (tcp/udp) 与目标 host:port 不能为空"};

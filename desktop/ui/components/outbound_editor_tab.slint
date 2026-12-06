@@ -54,7 +54,7 @@ component OutboundTransportCard inherits VerticalLayout {
         HorizontalLayout {
             padding: 10px;
             Text {
-                text: I18n.t("原生隧道协议", "Native tunnel");
+                text: I18n.t("无需附加传输", "No extra transport");
                 font-size: 12px; color: Theme.text-secondary; vertical-alignment: center;
             }
         }
@@ -77,8 +77,8 @@ component OutboundTransportCard inherits VerticalLayout {
     if root.has-tls : FlexboxLayout {
         spacing: Theme.space-md;
         if root.has-transport : NexusSwitch { text: "REALITY"; checked <=> root.use-reality; }
-        if root.can-tls-frag : NexusSwitch { text: "Hello Frag"; checked <=> root.client-hello-fragment; }
-        if root.can-tls-frag : NexusSwitch { text: "Record Frag"; checked <=> root.tls-fragment; }
+        if root.can-tls-frag : NexusSwitch { text: I18n.t("Hello 分片", "Hello Fragment"); checked <=> root.client-hello-fragment; }
+        if root.can-tls-frag : NexusSwitch { text: I18n.t("记录分片", "Record Fragment"); checked <=> root.tls-fragment; }
         NexusSwitch { text: "ECH"; checked <=> root.ech-dns; }
     }
 
@@ -113,18 +113,18 @@ component OutboundTransportCard inherits VerticalLayout {
 
     if root.has-transport && root.transport != "tcp" : HorizontalLayout {
         spacing: 6px;
-        Text { width: 64px; text: root.transport == "grpc" ? "Service" : "Path"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 64px; text: root.transport == "grpc" ? I18n.t("服务名", "Service") : I18n.t("路径", "Path"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { min-width: 68px; horizontal-stretch: 1; mono: true; text <=> root.transport-path; placeholder-text: "/ws"; }
-        Text { text: root.transport == "grpc" ? "Auth" : "Host"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { text: root.transport == "grpc" ? I18n.t("权威域", "Authority") : I18n.t("主机", "Host"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { min-width: 68px; horizontal-stretch: 1; mono: true; text <=> root.transport-host; placeholder-text: I18n.t("可选", "Optional"); }
         if root.transport == "xhttp" : NexusSelect { width: 96px; options: ["auto", "packet-up", "stream-up", "stream-one"]; current-value <=> root.xhttp-mode; }
     }
 
     if root.has-transport && root.transport == "websocket" : HorizontalLayout {
         spacing: 6px;
-        Text { width: 64px; text: "EarlyData"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 64px; text: I18n.t("早期数据", "Early Data"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { width: 68px; mono: true; text <=> root.ws-max-early-data; placeholder-text: "2048"; }
-        Text { text: "Header"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { text: I18n.t("请求头", "Header"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ws-early-data-header; placeholder-text: "Sec-WebSocket-Protocol"; }
     }
 
@@ -136,10 +136,10 @@ component OutboundTransportCard inherits VerticalLayout {
 
     if root.can-mux : FlexboxLayout {
         spacing: Theme.space-md;
-        NexusSwitch { text: "Multiplex"; checked <=> root.mux-enabled; }
+        NexusSwitch { text: I18n.t("多路复用", "Multiplex"); checked <=> root.mux-enabled; }
         if root.mux-enabled : NexusSelect { width: 94px; options: ["smux-v2", "h2mux"]; current-value <=> root.mux-proto; }
         if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-max-conns; placeholder-text: "4"; }
-        if root.mux-enabled : NexusSwitch { text: "Padding"; checked <=> root.mux-padding; }
+        if root.mux-enabled : NexusSwitch { text: I18n.t("填充", "Padding"); checked <=> root.mux-padding; }
     }
 
     if root.has-tls : CollapsibleSection {

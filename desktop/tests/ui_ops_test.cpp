@@ -51,8 +51,8 @@ namespace {
         expect(loc == "en-US" || loc == "zh-CN", "system locale normalized");
 
         desktop::UiPrefs def{};
-        expect(std::abs(def.window_opacity - 0.88f) < 0.005f,
-            "default window opacity matches Theme.slint");
+        expect(std::abs(def.window_opacity - 1.0f) < 0.005f && !def.blur_enabled,
+            "default window opacity and blur match Theme.slint");
 
         desktop::UiPrefs in{
             .theme_preference = "obsidian",

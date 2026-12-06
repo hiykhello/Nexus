@@ -7,6 +7,57 @@ import { ProportionBar, SlidingSegmentBar } from "nexus_primitives.slint";
 import { NexusChip } from "nexus_buttons.slint";
 import { IconActionButton } from "icon_button.slint";
 
+component QuickSwitchPill inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    in property <bool> live: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    forward-focus: fs;
+    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; height: 32px;
+    border-radius: Theme.radius-md;
+    border-width: fs.has-focus ? 2px : root.checked ? 1px : 0px;
+    border-color: fs.has-focus ? Theme.accent : root.checked ? (root.live ? Theme.live-emerald-border : Theme.selected-border) : transparent;
+    background: root.checked ? (root.live ? Theme.live-emerald-soft : Theme.selected-bg) : (ta.has-hover && root.enabled) ? Theme.row-hover-bg : Theme.well-bg;
+    opacity: root.enabled ? 1.0 : 0.45;
+    transform-scale: (ta.pressed && root.enabled) ? 0.98 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => { if (root.enabled) { root.toggled(!root.checked); } }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) { root.toggled(!root.checked); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.toggled(!root.checked); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: center;
+        Rectangle {
+            width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 3.5px;
+            background: !root.checked ? Theme.offline-fg : root.live ? Theme.live-emerald : Theme.accent;
+            animate background { duration: Motion.fast; }
+        }
+        Text {
+            text: root.label; font-size: 12px; font-weight: root.checked ? 700 : 600;
+            color: !root.checked ? Theme.text-secondary : root.live ? Theme.live-emerald : Theme.nav-active-fg;
+            vertical-alignment: center; overflow: elide;
+        }
+    }
+}
+
 component RuntimeHealthChip inherits Rectangle {
     in property <string> label;
     in property <string> value;
@@ -18,9 +69,9 @@ component RuntimeHealthChip inherits Rectangle {
 
     horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; height: 24px;
     border-radius: Theme.radius-sm;
-    border-width: (root.is-bad || root.is-live) ? 1px : 0px;
-    border-color: root.is-bad ? Theme.error-border : root.is-live ? Theme.live-emerald-border : transparent;
-    background: root.is-bad ? Theme.error-bg : root.is-live ? Theme.live-emerald-soft : Theme.well-bg;
+    border-width: root.is-bad ? 1px : 0px;
+    border-color: root.is-bad ? Theme.error-border : transparent;
+    background: root.is-bad ? Theme.error-bg : Theme.well-bg;
 
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 5px;
@@ -30,7 +81,7 @@ component RuntimeHealthChip inherits Rectangle {
         }
         Text {
             text: root.label; font-size: 10.5px; font-weight: 700; vertical-alignment: center;
-            color: root.is-bad ? Theme.error-fg : root.is-live ? Theme.text-primary : Theme.text-muted;
+            color: root.is-bad ? Theme.error-fg : Theme.text-secondary;
         }
         Text {
             horizontal-stretch: 1; min-width: 0px; text: root.value;
@@ -46,6 +97,10 @@ export component DashboardTunnelCard inherits Rectangle {
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
     in property <string> outbound-mode: "rule";
+    in property <bool> system-proxy-supported: true;
+    in property <bool> system-proxy-enabled: false;
+    in property <bool> tun-enabled: false;
+    in property <bool> lan-share-enabled: false;
     in property <string> active-profile: "";
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
@@ -57,19 +112,25 @@ export component DashboardTunnelCard inherits Rectangle {
 
     callback toggle-core();
     callback switch-outbound-mode(string);
+    callback toggle-system-proxy(bool);
+    callback toggle-tun(bool);
+    callback toggle-lan-share(bool);
     callback copy-proxy-env();
     callback reload-config();
     callback open-profiles();
+    callback open-routing();
 
     property <bool> is-error: root.hero-state-override == "error" || (!root.diagnostic-ok && root.diagnostic-message != "");
     property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
         && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy);
     property <bool> needs-restart: root.core-running && ControlInspectState.restart-required;
+    property <bool> strict-lock: WorkspaceState.host-is-linux && WorkspaceState.host-enable-tun && WorkspaceState.host-tun-strict-route;
+    property <bool> has-exit: root.active-node != "" || root.active-profile != "" || (root.core-running && root.outbound-mode == "direct");
     property <string> exit-title:
-        root.core-running && root.outbound-mode == "direct" ? I18n.t("全局直连", "Direct")
+        root.core-running && root.outbound-mode == "direct" ? I18n.t("直连", "Direct")
         : root.active-node != "" ? root.active-node
         : root.active-profile != "" ? root.active-profile
-        : I18n.t("默认配置", "Default");
+        : I18n.t("未选择", "None");
     property <int> mode-idx: root.outbound-mode == "global" ? 1 : root.outbound-mode == "direct" ? 2 : 0;
 
     border-radius: Theme.radius-card;
@@ -81,72 +142,38 @@ export component DashboardTunnelCard inherits Rectangle {
         padding: 16px;
         spacing: 12px;
 
-        // Card Header (with live breathing halo when Core is running or toggling; 0% idle CPU when Standby)
+        // Card Header (static matte status indicator + uptime + copy env + reload)
         HorizontalLayout {
-            height: 28px;
-            spacing: 8px;
+            height: 28px; spacing: 8px;
             Rectangle {
-                property <float> breath: (root.core-running || root.core-toggling)
-                    ? (0.5 - 0.5 * Math.cos(360deg * (Math.mod(animation-tick() / 1ms, 2200) / 2200.0)))
-                    : 0.0;
-                width: 18px;
-                height: 18px;
-                y: (parent.height - self.height) / 2;
-
-                if root.core-running || root.core-toggling : Rectangle {
-                    width: 9px + 9px * parent.breath;
-                    height: 9px + 9px * parent.breath;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: self.width / 2;
-                    background: ((root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg : Theme.live-emerald).with-alpha(0.36 * (1.0 - parent.breath));
-                }
-
-                Rectangle {
-                    width: 9px;
-                    height: 9px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 4.5px;
-                    background: root.is-error ? Theme.error-fg : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg : root.core-running ? Theme.live-emerald : Theme.offline-fg;
-                    animate background { duration: Motion.normal; }
-                }
+                width: 10px; height: 10px; y: (parent.height - self.height) / 2; border-radius: 5px;
+                background: root.is-error ? Theme.error-fg
+                    : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
+                    : root.core-running ? Theme.live-emerald : Theme.offline-fg;
+                animate background { duration: Motion.normal; }
             }
             Text {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                text: I18n.t("代理核心", "Core");
-                font-size: 16px;
-                font-weight: 800;
-                color: Theme.text-primary;
-                vertical-alignment: center;
-                overflow: elide;
+                horizontal-stretch: 1; min-width: 0px; text: I18n.t("状态", "Status");
+                font-size: 16px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
             }
             Text {
-                text: root.core-running
-                    ? (root.core-uptime != "" ? root.core-uptime : I18n.t("运行中", "Running"))
-                    : I18n.t("待命", "Standby");
-                font-size: 12px;
-                font-weight: 700;
-                font-family: Theme.mono-font;
-                color: root.core-running ? Theme.live-emerald : Theme.text-muted;
-                vertical-alignment: center;
+                text: root.core-running ? (root.core-uptime != "" ? root.core-uptime : I18n.t("已连接", "Connected")) : I18n.t("未连接", "Disconnected");
+                font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
+                color: root.core-running ? Theme.live-emerald : Theme.text-muted; vertical-alignment: center;
             }
             IconActionButton {
-                size: 28px;
-                icon: @image-url("../icons/copy.svg");
+                size: 28px; icon: @image-url("../icons/copy.svg");
                 label: I18n.t("复制终端代理命令", "Copy Shell Proxy Env");
                 clicked => { root.copy-proxy-env(); }
             }
             IconActionButton {
-                size: 28px;
-                icon: @image-url("../icons/reload.svg");
-                label: I18n.t("热重载配置", "Reload Config");
+                size: 28px; icon: @image-url("../icons/reload.svg");
+                label: I18n.t("重载配置", "Reload Config");
                 clicked => { root.reload-config(); }
             }
         }
 
-        // Primary 52px Tactile Tunnel CTA (Cobalt when Standby, Signal Emerald when Connected)
+        // Primary 52px Tactile Connect / Disconnect CTA
         Rectangle {
             forward-focus: cta-fs;
             height: 52px;
@@ -166,7 +193,7 @@ export component DashboardTunnelCard inherits Rectangle {
             animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
             accessible-role: button;
-            accessible-label: root.core-running ? I18n.t("停止代理核心", "Stop Core") : I18n.t("启动代理核心", "Start Core");
+            accessible-label: root.core-running ? I18n.t("断开", "Disconnect") : I18n.t("连接", "Connect");
             accessible-action-default => { if (!root.core-toggling) { root.toggle-core(); } }
 
             cta-fs := FocusScope {
@@ -206,7 +233,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     min-width: 0px;
                     text: root.core-toggling ? I18n.t("切换中…", "Switching…")
                         : root.core-running ? root.exit-title
-                        : (I18n.t("启动 · ", "Start · ") + root.exit-title);
+                        : (root.has-exit ? (I18n.t("连接 · ", "Connect · ") + root.exit-title) : I18n.t("连接", "Connect"));
                     font-size: 15px;
                     font-weight: 800;
                     color: #ffffff;
@@ -216,7 +243,7 @@ export component DashboardTunnelCard inherits Rectangle {
 
                 Text {
                     text: root.core-running && root.active-node-latency-ms > 0 ? "\{root.active-node-latency-ms} ms"
-                        : root.core-running ? I18n.t("停止", "Stop")
+                        : root.core-running ? I18n.t("断开", "Disconnect")
                         : "";
                     font-size: 12px;
                     font-weight: 700;
@@ -230,20 +257,64 @@ export component DashboardTunnelCard inherits Rectangle {
         // 3-Way Outbound Mode Segmented Bar
         SlidingSegmentBar {
             bar-height: 36px;
-            options: [I18n.t("规则分流", "Rule"), I18n.t("全局代理", "Global"), I18n.t("全局直连", "Direct")];
+            options: [I18n.t("规则", "Rule"), I18n.t("全局", "Global"), I18n.t("直连", "Direct")];
             current-index: root.mode-idx;
             selected(idx) => {
                 root.switch-outbound-mode(idx == 1 ? "global" : idx == 2 ? "direct" : "rule");
             }
         }
 
-        // Routing Scheme Quick Picker (resets Mode -> Rule and hot-reloads)
+        // Compact Quick Toggles: TUN | System Proxy | Allow LAN
+        HorizontalLayout {
+            spacing: 8px;
+
+            QuickSwitchPill {
+                label: "TUN";
+                checked: root.tun-enabled;
+                live: root.core-running;
+                toggled(v) => { root.toggle-tun(v); }
+            }
+
+            QuickSwitchPill {
+                label: I18n.t("系统代理", "System Proxy");
+                checked: root.system-proxy-enabled;
+                live: root.core-running;
+                enabled: root.system-proxy-supported;
+                toggled(v) => { root.toggle-system-proxy(v); }
+            }
+
+            QuickSwitchPill {
+                label: I18n.t("局域网", "Allow LAN");
+                checked: root.lan-share-enabled;
+                live: root.core-running;
+                enabled: !root.strict-lock;
+                toggled(v) => { root.toggle-lan-share(v); }
+            }
+        }
+
+        // Routing Scheme Quick Picker
         if WorkspaceState.routing-schemes.length > 0 : HorizontalLayout {
             spacing: 6px;
-            Text {
-                text: I18n.t("路由方案", "Scheme");
-                font-size: 11px; font-weight: 700; color: Theme.text-muted;
-                vertical-alignment: center;
+            Rectangle {
+                horizontal-stretch: 0;
+                height: 24px;
+                border-radius: Theme.radius-xs;
+                background: rs-ta.has-hover ? Theme.row-hover-bg : transparent;
+                rs-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-routing(); }
+                }
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 4px;
+                    Text {
+                        text: I18n.t("路由方案", "Scheme");
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: rs-ta.has-hover ? Theme.nav-active-fg : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
             }
             FlexboxLayout {
                 horizontal-stretch: 1; spacing: 5px;
@@ -256,7 +327,7 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
-        // Conditional Explicit Hot-Reload Restart-Required Notice (zero height when not required)
+        // Conditional Restart-Required Notice (zero height when not required)
         if root.needs-restart : Rectangle {
             height: 32px; border-radius: Theme.radius-md;
             border-width: 1px; border-color: Theme.warn-border; background: Theme.warn-bg;
@@ -268,7 +339,7 @@ export component DashboardTunnelCard inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1; min-width: 0px;
-                    text: I18n.t("需重启核心生效", "Restart required")
+                    text: I18n.t("需重启生效", "Restart required")
                         + (ControlInspectState.restart-reasons-text != "" ? (" · " + ControlInspectState.restart-reasons-text) : "");
                     font-size: 11.5px; font-weight: 700; color: Theme.warn-fg;
                     vertical-alignment: center; overflow: elide;
@@ -291,8 +362,8 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
-        // Compact Per-Component Runtime Health Strip (listeners / dns / tun)
-        if root.core-running && ControlInspectState.runtime-health-available : HorizontalLayout {
+        // Health Notice ONLY when a component is degraded
+        if root.is-degraded : HorizontalLayout {
             spacing: 6px;
             RuntimeHealthChip {
                 label: I18n.t("入站", "IN");
@@ -304,7 +375,7 @@ export component DashboardTunnelCard inherits Rectangle {
                 label: "DNS";
                 state: ControlInspectState.dns-state; healthy: ControlInspectState.dns-healthy;
                 value: !ControlInspectState.dns-healthy ? I18n.t("异常", "ERR")
-                    : ControlInspectState.dns-state == "running" ? (ControlInspectState.dns-detail != "" ? ControlInspectState.dns-detail : "ON") : "OFF";
+                    : ControlInspectState.dns-state == "running" ? "ON" : "OFF";
             }
             RuntimeHealthChip {
                 label: "TUN";
@@ -314,155 +385,55 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
-        // 2-Column Symmetrical Metric Wells (Profiles/Quota + Memory)
+        // 2-Column Symmetrical Metric Wells (Nodes/Quota + Memory)
         HorizontalLayout {
             spacing: 10px;
 
             Rectangle {
-                horizontal-stretch: 1.0;
-                preferred-width: 0px;
-                min-width: 0px;
-                height: 58px;
+                horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px; height: 58px;
                 border-radius: Theme.radius-md;
                 background: sub-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
-
-                sub-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-profiles(); }
-                }
-
+                sub-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-profiles(); } }
                 VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    alignment: space-between;
-
+                    padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; alignment: space-between;
                     HorizontalLayout {
                         spacing: 6px;
                         Text {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
+                            horizontal-stretch: 1; min-width: 0px;
                             text: WorkspaceState.subscriptions.length > 0
                                 ? (WorkspaceState.subscriptions[0].name != "" ? WorkspaceState.subscriptions[0].name : WorkspaceState.subscriptions[0].id)
                                 : I18n.t("代理", "Proxies");
-                            font-size: 11px;
-                            font-weight: 600;
-                            color: Theme.text-secondary;
-                            overflow: elide;
+                            font-size: 11px; font-weight: 600; color: Theme.text-secondary; overflow: elide;
                         }
                         Image {
-                            width: 12px;
-                            height: 12px;
-                            y: (parent.height - self.height) / 2;
-                            source: @image-url("../icons/chevron-right.svg");
-                            colorize: Theme.text-muted;
+                            width: 12px; height: 12px; y: (parent.height - self.height) / 2;
+                            source: @image-url("../icons/chevron-right.svg"); colorize: Theme.text-muted;
                         }
                     }
-
                     if WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-ratio > 0.0 : ProportionBar {
-                        bar-height: 4px;
-                        first-ratio: WorkspaceState.subscriptions[0].quota-ratio;
-                        first-color: Theme.accent;
-                        has-second: false;
+                        bar-height: 4px; first-ratio: WorkspaceState.subscriptions[0].quota-ratio; first-color: Theme.accent; has-second: false;
                     }
-
                     Text {
                         text: WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-text != ""
                             ? WorkspaceState.subscriptions[0].quota-text
                             : I18n.t("\{WorkspaceState.outbounds.length} 个节点", "\{WorkspaceState.outbounds.length} nodes");
-                        font-size: 13px;
-                        font-weight: 700;
-                        font-family: Theme.mono-font;
-                        color: Theme.text-primary;
-                        overflow: elide;
+                        font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
                     }
                 }
             }
 
             Rectangle {
-                horizontal-stretch: 1.0;
-                preferred-width: 0px;
-                min-width: 0px;
-                height: 58px;
-                border-radius: Theme.radius-md;
-                background: Theme.well-bg;
-
+                horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px; height: 58px;
+                border-radius: Theme.radius-md; background: Theme.well-bg;
                 VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    alignment: space-between;
-
-                    Text {
-                        text: I18n.t("内存", "Memory");
-                        font-size: 11px;
-                        font-weight: 600;
-                        color: Theme.text-secondary;
-                        overflow: elide;
-                    }
-
+                    padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; alignment: space-between;
+                    Text { text: I18n.t("内存", "Memory"); font-size: 11px; font-weight: 600; color: Theme.text-secondary; overflow: elide; }
                     Text {
                         text: root.core-running
-                            ? ("Core " + root.core-memory-text + " · UI " + root.app-memory-text)
-                            : ("UI " + root.app-memory-text);
-                        font-size: 13px;
-                        font-weight: 700;
-                        font-family: Theme.mono-font;
-                        color: Theme.text-primary;
-                        overflow: elide;
+                            ? (I18n.t("服务 ", "Svc ") + root.core-memory-text + " · " + I18n.t("界面 ", "UI ") + root.app-memory-text)
+                            : root.app-memory-text;
+                        font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
                     }
-                }
-            }
-        }
-
-        // Terminal Proxy Copy Strip
-        Rectangle {
-            vertical-stretch: 1;
-            min-height: 44px;
-            border-radius: Theme.radius-md;
-            background: env-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
-            env-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.copy-proxy-env(); }
-            }
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 8px;
-                Image {
-                    width: 14px;
-                    height: 14px;
-                    y: (parent.height - self.height) / 2;
-                    source: @image-url("../icons/logs.svg");
-                    colorize: Theme.nav-active-fg;
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        text: I18n.t("终端代理", "Shell Proxy");
-                        font-size: 12px;
-                        font-weight: 700;
-                        color: Theme.text-primary;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: I18n.t("复制终端导出命令", "Copy export command");
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        overflow: elide;
-                    }
-                }
-                Image {
-                    width: 13px;
-                    height: 13px;
-                    y: (parent.height - self.height) / 2;
-                    source: @image-url("../icons/copy.svg");
-                    colorize: Theme.text-muted;
                 }
             }
         }

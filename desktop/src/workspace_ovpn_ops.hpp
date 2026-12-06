@@ -51,7 +51,7 @@ namespace desktop_ui_helpers {
         std::uint64_t const import_token = ctx.ovpn_import_token.begin();
         ws.set_ovpn_importing(true);
         ctx.ui.set_diagnostic_ok(true);
-        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在转换 .ovpn 配置…", "Converting .ovpn profile…")));
+        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在转换 .ovpn 配置…", "Converting .ovpn config…")));
         auto const data_dir = ctx.paths.data_dir;
         auto const secrets_dir = ctx.secrets_dir;
         auto const bin_path = ctx.supervisor.binary_path();
@@ -108,7 +108,7 @@ namespace desktop_ui_helpers {
                 auto items = build_outbounds_from_ovpn_result(res, source_name, ids);
                 if (items.empty()) {
                     staged_secrets->cleanup();
-                    push_toast(*s, tr(en, "未解析到 OpenVPN 节点", "No OpenVPN endpoint found"), "error");
+                    push_toast(*s, tr(en, "未解析到 OpenVPN 节点", "No OpenVPN outbound found"), "error");
                     return;
                 }
                 std::string last_id = items.back().id;

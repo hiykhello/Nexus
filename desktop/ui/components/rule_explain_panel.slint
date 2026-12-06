@@ -5,10 +5,10 @@ import { IconActionButton } from "icon_button.slint";
 import { NexusSelect } from "nexus_select.slint";
 
 export component RuleExplainPanel inherits VerticalLayout {
-    in-out property <string> inbound-name: "mixed-in";
+    in-out property <string> inbound-name: "";
     in-out property <string> network-kind: "tcp";
     in-out property <string> target-authority: "example.com:443";
-    in-out property <string> extra-options: "dns-qtype=A resolved-ip=93.184.216.34";
+    in-out property <string> extra-options: "";
     in property <string> explain-result: "";
     in property <bool> explain-ok: true;
     in property <bool> embed-mode: false;
@@ -29,7 +29,7 @@ export component RuleExplainPanel inherits VerticalLayout {
             spacing: Theme.space-sm;
 
             if root.embed-mode : Text {
-                text: I18n.t("流水线规则解释器", "Pipeline Rule Explainer");
+                text: I18n.t("规则诊断", "Rule Test");
                 font-size: 13px;
                 font-weight: 700;
                 color: Theme.text-primary;
@@ -38,10 +38,10 @@ export component RuleExplainPanel inherits VerticalLayout {
             HorizontalLayout {
                 spacing: Theme.space-sm;
                 NexusInput {
-                    width: root.embed-mode ? 104px : 132px;
+                    width: root.embed-mode ? 124px : 148px;
                     mono: true;
                     text <=> root.inbound-name;
-                    placeholder-text: I18n.t("入站", "Inbound");
+                    placeholder-text: I18n.t("入站 (自动)", "Inbound (auto)");
                 }
                 NexusSelect {
                     width: 82px;
@@ -63,12 +63,12 @@ export component RuleExplainPanel inherits VerticalLayout {
                     horizontal-stretch: 1;
                     mono: true;
                     text <=> root.extra-options;
-                    placeholder-text: I18n.t("附加参数 (可选)", "Extra args (optional)");
+                    placeholder-text: I18n.t("附加参数 (可选)", "Extra options (optional)");
                     accepted => { root.run-explain(root.inbound-name, root.network-kind, root.target-authority, root.extra-options); }
                 }
                 IconActionButton {
                     icon: @image-url("../icons/play.svg");
-                    label: I18n.t("执行规则解释", "Run Explain");
+                    label: I18n.t("诊断", "Test");
                     primary: true;
                     clicked => { root.run-explain(root.inbound-name, root.network-kind, root.target-authority, root.extra-options); }
                 }
@@ -95,7 +95,7 @@ export component RuleExplainPanel inherits VerticalLayout {
                             height: 20px; border-radius: Theme.radius-xs; background: Theme.row-bg; border-width: 1px; border-color: Theme.hairline-subtle;
                             HorizontalLayout {
                                 padding-left: 7px; padding-right: 7px;
-                                Text { text: "1. " + root.inbound-name; font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
+                                Text { text: "1. " + (root.inbound-name != "" ? root.inbound-name : I18n.t("默认入站", "Auto")); font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
                             }
                         }
                         Text { text: "→"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; }

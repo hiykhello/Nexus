@@ -92,22 +92,13 @@ export global Theme {
     out property <brush> selected-bg: accent.with-alpha(dark ? 0.16 : 0.08);
     out property <brush> selected-border: accent.with-alpha(dark ? 0.72 : 0.56);
 
-    // Fluent 2 Control Fill & Top-Lit Elevation Borders (zero drop shadow, physical hairline bevel)
+    // Fluent 2 Control Fill & Crisp Solid Matte Borders (zero drop shadow, zero gradients)
     out property <color> control-fill: is-amber ? #26221c : dark ? #202938 : #ffffff;
     out property <color> control-fill-hover: is-amber ? #2e2922 : dark ? #273245 : #f8fafc;
     out property <color> control-fill-pressed: is-amber ? #1d1a16 : dark ? #19212e : #f1f5f9;
-    out property <brush> control-border-brush: is-amber
-        ? @linear-gradient(180deg, #433b31 0%, #302a23 15%, #2b261f 100%)
-        : dark
-            ? @linear-gradient(180deg, #3c4b63 0%, #2a3649 16%, #253042 100%)
-            : @linear-gradient(180deg, #e2e8f0 0%, #dbe2ea 82%, #cbd5e1 100%);
-    out property <brush> control-border-hover-brush: is-amber
-        ? @linear-gradient(180deg, #544a3d 0%, #3b342b 18%, #342e26 100%)
-        : dark
-            ? @linear-gradient(180deg, #4c5f7d 0%, #35445c 18%, #2e3b50 100%)
-            : @linear-gradient(180deg, #cbd5e1 0%, #cbd5e1 80%, #94a3b8 100%);
-    out property <brush> accent-control-border:
-        @linear-gradient(180deg, pill-active-top.brighter(0.14) 0%, pill-active-top 18%, pill-active-bot.darker(0.22) 100%);
+    out property <brush> control-border-brush: is-amber ? #3a342b : dark ? #303d52 : #cbd5e1;
+    out property <brush> control-border-hover-brush: is-amber ? #544a3d : dark ? #475569 : #94a3b8;
+    out property <brush> accent-control-border: pill-active-bot;
     out property <color> input-bottom-rest: is-amber ? #6b5f4f : dark ? #5b6d87 : #94a3b8;
 
     // Flagship Navigation Rail (Crisp Light / Elevated Slate Dark with Fluent 2 Subtle Wash)

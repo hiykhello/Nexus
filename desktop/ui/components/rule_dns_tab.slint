@@ -41,7 +41,7 @@ export component RuleDnsTab inherits VerticalLayout {
         spacing: Theme.space-sm;
 
         Text {
-            text: I18n.t("匹配条件", "Match Predicates");
+            text: I18n.t("匹配条件", "Conditions");
             font-size: 13px; font-weight: 700; color: Theme.text-primary;
         }
 
@@ -88,7 +88,7 @@ export component RuleDnsTab inherits VerticalLayout {
                 clicked => { root.action-kind = "proxy"; root.target-server = "proxy"; }
             }
             NexusChip {
-                label: I18n.t("拦截 (NXDOMAIN)", "Block (NXDOMAIN)");
+                label: I18n.t("拦截", "Block");
                 warn-accent: true;
                 active: root.action-kind == "block";
                 clicked => { root.action-kind = "block"; root.target-server = "block"; }

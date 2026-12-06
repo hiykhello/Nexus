@@ -91,7 +91,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 spacing: 10px;
 
                 Text {
-                    text: I18n.t("默认出口", "Default Target");
+                    text: I18n.t("默认出站", "Default Outbound");
                     font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                 }
                 NexusButton {
@@ -106,8 +106,15 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                 }
                 NexusSelect {
-                    width: 146px;
+                    width: 152px;
+                    mono: false;
                     options: ["as-is", "ip-if-non-match", "ip-on-demand"];
+                    labels: [I18n.t("按域名", "Domain Only"), I18n.t("未命中时解析 IP", "IP on Miss"), I18n.t("按需解析 IP", "IP on Demand")];
+                    display-text: WorkspaceState.routing-domain-strategy == "ip-if-non-match"
+                        ? I18n.t("未命中时解析 IP", "IP on Miss")
+                        : WorkspaceState.routing-domain-strategy == "ip-on-demand"
+                        ? I18n.t("按需解析 IP", "IP on Demand")
+                        : I18n.t("按域名", "Domain Only");
                     current-value <=> WorkspaceState.routing-domain-strategy;
                     selected(v) => { WorkspaceState.save-routing-scheme-meta(); }
                 }
@@ -126,7 +133,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     btn-height: 28px;
                     has-icon: true;
                     icon: @image-url("../icons/bolt.svg");
-                    label: I18n.t("模拟器", "Simulator");
+                    label: I18n.t("规则诊断", "Rule Test");
                     clicked => { root.open-rule-simulator(); }
                 }
             }
@@ -151,8 +158,15 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 spacing: 8px;
 
                 NexusSelect {
-                    width: 108px;
+                    width: 120px;
+                    mono: false;
                     options: ["both", "routing_only", "dns_only"];
+                    labels: [I18n.t("路由 + DNS", "Route + DNS"), I18n.t("仅路由", "Route Only"), I18n.t("仅 DNS", "DNS Only")];
+                    display-text: WorkspaceState.rule-scope == "routing_only"
+                        ? I18n.t("仅路由", "Route Only")
+                        : WorkspaceState.rule-scope == "dns_only"
+                        ? I18n.t("仅 DNS", "DNS Only")
+                        : I18n.t("路由 + DNS", "Route + DNS");
                     current-value <=> WorkspaceState.rule-scope;
                 }
 
@@ -273,8 +287,15 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
             HorizontalLayout {
                 padding: 10px; spacing: 8px;
                 NexusInput { width: 120px; mono: true; text <=> WorkspaceState.rs-tag; placeholder-text: "geosite-cn"; }
-                NexusSelect { width: 92px; options: ["remote", "local"]; current-value <=> WorkspaceState.rs-source; }
-                NexusSelect { width: 92px; options: ["nxmm", "srs", "domain-list", "ipcidr-list", "beve"]; current-value <=> WorkspaceState.rs-format; }
+                NexusSelect {
+                    width: 92px;
+                    mono: false;
+                    options: ["remote", "local"];
+                    labels: [I18n.t("远程", "Remote"), I18n.t("本地", "Local")];
+                    display-text: WorkspaceState.rs-source == "local" ? I18n.t("本地", "Local") : I18n.t("远程", "Remote");
+                    current-value <=> WorkspaceState.rs-source;
+                }
+                NexusSelect { width: 106px; options: ["nxmm", "srs", "domain-list", "ipcidr-list"]; current-value <=> WorkspaceState.rs-format; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.rs-locator; placeholder-text: I18n.t("URL 或本地路径", "URL or path"); }
                 NexusInput { width: 72px; mono: true; text <=> WorkspaceState.rs-update-min; placeholder-text: "1440"; }
                 NexusButton { btn-height: 30px; primary: true; label: I18n.t("添加", "Add"); clicked => { WorkspaceState.add-rule-set(); } }

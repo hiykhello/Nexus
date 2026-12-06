@@ -146,8 +146,13 @@ export component ProxiesPanel inherits HorizontalLayout {
                 HorizontalLayout {
                     padding-left: 7px; padding-right: 7px;
                     Text {
-                        text: root.selected-group-mode; font-size: 10.5px; font-weight: 700;
-                        font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center;
+                        text: root.selected-group-mode == "selector" ? I18n.t("手动选择", "Manual")
+                            : root.selected-group-mode == "url-test" ? I18n.t("自动测速", "Auto")
+                            : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
+                            : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
+                            : root.selected-group-mode;
+                        font-size: 10.5px; font-weight: 700;
+                        color: Theme.text-secondary; vertical-alignment: center;
                     }
                 }
             }
@@ -159,8 +164,8 @@ export component ProxiesPanel inherits HorizontalLayout {
             }
             NexusChip {
                 chip-height: 28px;
-                label: root.member-sort == "latency" ? I18n.t("延迟排序", "By RTT")
-                    : root.member-sort == "name" ? I18n.t("名称排序", "By Name") : I18n.t("默认排序", "Default");
+                label: root.member-sort == "latency" ? I18n.t("按延迟", "By RTT")
+                    : root.member-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
                 active: root.member-sort != "default";
                 clicked => {
                     let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
@@ -168,7 +173,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                 }
             }
             NexusChip {
-                chip-height: 28px; label: I18n.t("隐藏超时", "Hide Dead"); active: root.hide-timeout;
+                chip-height: 28px; label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
                 clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
             }
             NexusButton {
@@ -201,8 +206,8 @@ export component ProxiesPanel inherits HorizontalLayout {
             }
             NexusChip {
                 chip-height: 28px;
-                label: WorkspaceState.outbound-sort == "latency" ? I18n.t("延迟", "RTT")
-                    : WorkspaceState.outbound-sort == "name" ? I18n.t("名称", "Name") : I18n.t("默认", "Default");
+                label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "By RTT")
+                    : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
                 active: WorkspaceState.outbound-sort != "default";
                 clicked => { WorkspaceState.cycle-outbound-sort(); }
             }
@@ -213,7 +218,7 @@ export component ProxiesPanel inherits HorizontalLayout {
             }
             NexusButton {
                 btn-height: 28px; has-icon: true; icon: @image-url("../icons/plus.svg"); primary: true;
-                label: I18n.t("新建节点", "New");
+                label: I18n.t("新建节点", "New Outbound");
                 clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
             }
         }
@@ -226,7 +231,7 @@ export component ProxiesPanel inherits HorizontalLayout {
             if root.is-group-view : VerticalLayout {
                 if root.members.length == 0 : VerticalLayout {
                     vertical-stretch: 1; alignment: center; spacing: 8px;
-                    Text { text: I18n.t("暂无节点", "No members"); font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
+                    Text { text: I18n.t("暂无成员", "No members"); font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
                     HorizontalLayout {
                         alignment: center; spacing: 8px;
                         NexusButton { label: I18n.t("导入", "Import"); clicked => { WorkspaceState.import-clipboard-uris(); } }
@@ -259,7 +264,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                                 border-radius: Theme.radius-xs; background: Theme.accent-soft;
                                 HorizontalLayout {
                                     padding-left: 6px; padding-right: 6px;
-                                    Text { text: I18n.t("手动", "Pinned"); font-size: 10px; font-weight: 700; color: Theme.nav-active-fg; vertical-alignment: center; }
+                                    Text { text: I18n.t("手动", "Manual"); font-size: 10px; font-weight: 700; color: Theme.nav-active-fg; vertical-alignment: center; }
                                 }
                             }
                             Text {

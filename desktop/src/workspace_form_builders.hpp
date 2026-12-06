@@ -310,7 +310,8 @@ namespace desktop_ui_helpers {
         desktop::OutboundItem& existing,
         OutboundFormDraft const& form,
         std::unordered_set<std::string> const& existing_ids,
-        std::size_t current_count) -> std::expected<std::string, std::string> {
+        std::size_t current_count,
+        bool is_en = true) -> std::expected<std::string, std::string> {
         if (existing.kind == "custom_kdl" && !existing.custom_kdl.empty()) {
             auto norm_proto = [](std::string_view p) -> std::string {
                 auto sv = trim_ascii_ws(p);
@@ -345,7 +346,9 @@ namespace desktop_ui_helpers {
                 form.endpoint_on_demand != n.extra.endpoint_on_demand ||
                 trim_ascii_ws(form.endpoint_interface_name) != n.extra.endpoint_interface_name;
             if (structural_changed) {
-                return std::unexpected("Custom KDL / imported .ovpn node preserves raw KDL: edit name/group/detour only or use Raw Config");
+                return std::unexpected(is_en
+                    ? "Imported custom node: edit name, group, or detour only, or manage it in Settings → Advanced"
+                    : "已导入的自定义节点仅支持修改名称、分组或前置代理，如需修改请在「设置 → 高级」中编辑");
             }
             if (auto nm = trim_ascii_ws(form.tag); !nm.empty()) existing.name = std::string(nm);
             auto sub = trim_ascii_ws(form.sub_id);

@@ -71,14 +71,9 @@ export component SubscriptionsPanel inherits VerticalLayout {
                 NexusChip {
                     chip-height: 24px; label: I18n.t("完整配置", "Full");
                     active: WorkspaceState.sub-kind == "full_config";
-                    clicked => { WorkspaceState.sub-kind = "full_config"; }
-                }
-                if WorkspaceState.sub-kind == "full_config" : NexusChip {
-                    chip-height: 24px;
-                    label: WorkspaceState.sub-full-mode == "raw_kdl" ? I18n.t("托管原始", "Raw") : I18n.t("托管拓扑", "Managed");
-                    active: true;
                     clicked => {
-                        WorkspaceState.sub-full-mode = WorkspaceState.sub-full-mode == "raw_kdl" ? "imported_graph" : "raw_kdl";
+                        WorkspaceState.sub-kind = "full_config";
+                        WorkspaceState.sub-full-mode = "imported_graph";
                     }
                 }
             }
@@ -105,9 +100,9 @@ export component SubscriptionsPanel inherits VerticalLayout {
                     clicked => { WorkspaceState.open-picker("sub-detour"); }
                 }
                 NexusInput {
-                    width: 96px; mono: true;
+                    width: 112px; mono: true;
                     text <=> WorkspaceState.sub-auto-min;
-                    placeholder-text: I18n.t("周期(分)", "Interval m");
+                    placeholder-text: I18n.t("更新间隔 (分)", "Interval (m)");
                 }
                 NexusInput {
                     horizontal-stretch: 1; mono: true;

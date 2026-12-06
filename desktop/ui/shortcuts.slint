@@ -119,12 +119,12 @@ export global Shortcuts {
     public function start-recording(action: string) {
         if (recording-action == action) {
             recording-action = "";
-            status-hint = I18n.t("已取消快捷键录制", "Shortcut recording cancelled");
+            status-hint = I18n.t("已取消录制", "Recording cancelled");
         } else {
             recording-action = action;
             status-hint = I18n.t(
-                "请直接按下组合键（需含 Ctrl 或 Alt），Esc 取消，Backspace 清除",
-                "Press a Ctrl or Alt key combo (Esc cancels, Backspace clears)"
+                "按下组合键 · Esc 取消 · Backspace 清除",
+                "Press shortcut · Esc cancel · Backspace clear"
             );
         }
     }
@@ -150,7 +150,7 @@ export global Shortcuts {
         if (recording-action == action) {
             recording-action = "";
         }
-        status-hint = I18n.t("已清除该操作快捷键", "Shortcut cleared");
+        status-hint = I18n.t("已清除快捷键", "Shortcut cleared");
     }
 
     public function apply-recording(ev: KeyEvent) -> bool {
@@ -194,7 +194,7 @@ export global Shortcuts {
 
         set-action(recording-action, nb);
         recording-action = "";
-        status-hint = I18n.t("已绑定快捷键: ", "Shortcut bound: ") + format-full(nb);
+        status-hint = I18n.t("已绑定: ", "Bound: ") + format-full(nb);
         true
     }
 
@@ -213,6 +213,6 @@ export global Shortcuts {
         tab-logs = { ctrl: true, alt: false, shift: false, key: "7" };
         tab-settings = { ctrl: true, alt: false, shift: false, key: "8" };
         recording-action = "";
-        status-hint = I18n.t("已恢复全部默认快捷键", "Restored all default shortcuts");
+        status-hint = I18n.t("已恢复默认快捷键", "Defaults restored");
     }
 }

@@ -134,7 +134,7 @@ namespace desktop {
         if (!ok) {
             return {false, cancelled,
                 cancelled ? tr_msg(is_en, "已取消权限授权", "Authorization cancelled")
-                          : (!out_msg.empty() ? out_msg : tr_msg(is_en, "macOS 提权安装失败", "macOS helper install failed"))};
+                          : (!out_msg.empty() ? out_msg : tr_msg(is_en, "macOS 授权安装失败", "macOS helper install failed"))};
         }
         for (int i = 0; i < 15; ++i) {
             if (tun_helper_rpc(TunHelperCommand::ping, 1000).ok) {

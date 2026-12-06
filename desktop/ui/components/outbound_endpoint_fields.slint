@@ -52,7 +52,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
             spacing: 6px;
             Text { width: 62px; text: "PSK"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.wg-psk; placeholder-text: I18n.t("预共享密钥(可选)", "Optional PSK"); }
-            Text { text: "Reserved"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { text: I18n.t("保留位", "Reserved"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 84px; mono: true; text <=> root.wg-reserved; placeholder-text: "0,0,0"; }
         }
     }
@@ -61,31 +61,31 @@ export component OutboundEndpointFields inherits VerticalLayout {
         spacing: 6px;
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "AuthKey"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("授权密钥", "Auth Key"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.ts-auth-key; placeholder-text: "tskey-auth-..."; edited(v) => { root.ep.ts-auth-key = v; } }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Control"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("控制面", "Control"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.ts-control-url; placeholder-text: "https://controlplane.tailscale.com"; edited(v) => { root.ep.ts-control-url = v; } }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Hostname"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("主机名", "Hostname"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.ts-hostname; placeholder-text: "nexus-node"; edited(v) => { root.ep.ts-hostname = v; } }
-            Text { text: "Exit"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.ts-exit-node; placeholder-text: I18n.t("可选退出节点", "Exit node"); edited(v) => { root.ep.ts-exit-node = v; } }
+            Text { text: I18n.t("出口", "Exit"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.ts-exit-node; placeholder-text: I18n.t("出口节点", "Exit node"); edited(v) => { root.ep.ts-exit-node = v; } }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Routes"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("通告路由", "Routes"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.ts-advertise-routes; placeholder-text: "10.0.0.0/24"; edited(v) => { root.ep.ts-advertise-routes = v; } }
         }
         FlexboxLayout {
             spacing: Theme.space-md;
-            NexusSwitch { auto-toggle: false; text: "Accept Routes"; checked: root.ep.ts-accept-routes; toggled => { root.ep.ts-accept-routes = !root.ep.ts-accept-routes; } }
-            NexusSwitch { auto-toggle: false; text: "Allow LAN"; checked: root.ep.ts-exit-node-allow-lan; toggled => { root.ep.ts-exit-node-allow-lan = !root.ep.ts-exit-node-allow-lan; } }
-            NexusSwitch { auto-toggle: false; text: "Ephemeral"; checked: root.ep.ts-ephemeral; toggled => { root.ep.ts-ephemeral = !root.ep.ts-ephemeral; } }
+            NexusSwitch { auto-toggle: false; text: I18n.t("接受路由", "Accept Routes"); checked: root.ep.ts-accept-routes; toggled => { root.ep.ts-accept-routes = !root.ep.ts-accept-routes; } }
+            NexusSwitch { auto-toggle: false; text: I18n.t("允许局域网", "Allow LAN"); checked: root.ep.ts-exit-node-allow-lan; toggled => { root.ep.ts-exit-node-allow-lan = !root.ep.ts-exit-node-allow-lan; } }
+            NexusSwitch { auto-toggle: false; text: I18n.t("临时节点", "Ephemeral"); checked: root.ep.ts-ephemeral; toggled => { root.ep.ts-ephemeral = !root.ep.ts-ephemeral; } }
         }
     }
 
@@ -141,14 +141,14 @@ export component OutboundEndpointFields inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Group"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("认证组", "Group"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.oc-group; placeholder-text: I18n.t("可选认证组", "Auth group"); edited(v) => { root.ep.oc-group = v; } }
             Text { text: "MTU"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 64px; mono: true; text: root.ep.oc-mtu; placeholder-text: "1406"; edited(v) => { root.ep.oc-mtu = v; } }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Token"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("令牌", "Token"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusSelect {
                 width: 84px;
                 options: ["none", "totp", "hotp"];
@@ -166,26 +166,26 @@ export component OutboundEndpointFields inherits VerticalLayout {
             spacing: 6px;
             if root.proto == "masque" : Text { width: 62px; text: I18n.t("模式", "Mode"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             if root.proto == "masque" : NexusSelect { width: 120px; options: ["connect-udp", "connect-ip"]; current-value <=> root.masque-mode; }
-            if root.proto == "masque-client" : Text { width: 62px; text: "Authority"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            if root.proto == "masque-client" : Text { width: 62px; text: I18n.t("权威域", "Authority"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             if root.proto == "masque-client" : NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.masque-authority; placeholder-text: "masque.example.net"; edited(v) => { root.ep.masque-authority = v; } }
             Text { text: I18n.t("密钥", "Auth"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("私钥 / Bearer", "Key or Bearer"); }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "Path"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("路径", "Path"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text <=> root.masque-path; placeholder-text: root.proto == "masque-client" ? "/.well-known/masque/ip/*/*/" : "/.well-known/masque/udp/{host}/{port}/"; }
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: I18n.t("虚拟地址", "Local IP"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("内网地址", "Local IP"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text <=> root.masque-local-cidr; placeholder-text: "172.16.0.2/32"; }
             if root.proto == "masque-client" : Text { text: "MTU"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             if root.proto == "masque-client" : NexusInput { width: 62px; mono: true; text: root.ep.masque-mtu; placeholder-text: "1280"; edited(v) => { root.ep.masque-mtu = v; } }
         }
         if root.proto == "masque-client" : HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "PeerKey"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("对端公钥", "Peer Key"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.masque-remote-public-key; placeholder-text: I18n.t("可选服务端公钥", "Remote public key"); edited(v) => { root.ep.masque-remote-public-key = v; } }
         }
     }

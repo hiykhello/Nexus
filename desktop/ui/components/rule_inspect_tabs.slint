@@ -112,7 +112,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusInput {
             width: 126px; mono: true;
             text <=> ControlInspectState.dns-query-server;
-            placeholder-text: I18n.t("上游标签(可选)", "Server (opt)");
+            placeholder-text: I18n.t("上游 (可选)", "Upstream (opt)");
             accepted => { ControlInspectState.run-dns-query(); }
         }
         NexusButton {
@@ -130,14 +130,14 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusButton {
             has-icon: true;
             icon: @image-url("../icons/trash.svg");
-            label: I18n.t("清空 FakeIP 映射", "Flush FakeIP");
+            label: I18n.t("刷新 FakeIP", "Flush FakeIP");
             enabled: !ControlInspectState.cache-action-busy;
             clicked => { ControlInspectState.flush-fakeip(); }
         }
         NexusButton {
             has-icon: true;
             icon: @image-url("../icons/refresh.svg");
-            label: I18n.t("清除 DNS 缓存", "Clear DNS Cache");
+            label: I18n.t("清空 DNS 缓存", "Clear DNS Cache");
             enabled: !ControlInspectState.cache-action-busy;
             clicked => { ControlInspectState.clear-dns-cache(); }
         }
@@ -196,7 +196,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
                     Text { width: 150px; text: I18n.t("记录名", "NAME"); font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                     Text { width: 58px; text: I18n.t("类型", "TYPE"); font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                     Text { width: 58px; text: "TTL"; font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                    Text { horizontal-stretch: 1; text: I18n.t("解析结果 (RDATA)", "ANSWER DATA"); font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: I18n.t("解析结果", "ANSWERS"); font-size: 10px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                 }
                 Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.hairline-subtle; }
             }

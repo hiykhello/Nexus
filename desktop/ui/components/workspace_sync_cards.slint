@@ -126,7 +126,7 @@ export component WorkspaceUdpProbeCard inherits Rectangle {
     VerticalLayout {
         padding: Theme.space-md; spacing: Theme.space-sm;
         Text {
-            text: I18n.t("UDP 探测", "UDP Probe");
+            text: I18n.t("UDP / NAT 检测", "UDP / NAT Check");
             font-size: 13.5px; font-weight: 700; color: Theme.text-primary;
         }
         HorizontalLayout {
@@ -134,7 +134,7 @@ export component WorkspaceUdpProbeCard inherits Rectangle {
             NexusButton {
                 btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
-                label: WorkspaceState.udp-probe-busy ? I18n.t("探测中", "Probing") : "STUN";
+                label: WorkspaceState.udp-probe-busy ? I18n.t("检测中", "Checking") : "STUN";
                 primary: true; enabled: !WorkspaceState.udp-probe-busy;
                 clicked => { WorkspaceState.run-udp-probe("stun"); }
             }

@@ -73,7 +73,7 @@ namespace desktop_ui_helpers {
             if (!form.edit_id.empty()) {
                 for (auto& ob : next_doc.outbounds) {
                     if (ob.id == form.edit_id) {
-                        auto applied = apply_outbound_form_edit(ob, form, ids, next_doc.outbounds.size());
+                        auto applied = apply_outbound_form_edit(ob, form, ids, next_doc.outbounds.size(), en);
                         if (!applied) {
                             ctx.ui.set_diagnostic_ok(false);
                             ctx.ui.set_diagnostic_message(slint::SharedString(applied.error()));

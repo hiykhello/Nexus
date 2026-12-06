@@ -19,7 +19,7 @@ component BentoNodeTile inherits Rectangle {
     forward-focus: tile-fs;
     height: 58px;
     border-radius: Theme.radius-md;
-    border-width: tile-fs.has-focus ? 2px : root.active ? 1.5px : 1px;
+    border-width: tile-fs.has-focus ? 2px : root.active ? 1.5px : tile-ta.has-hover ? 1px : 0px;
     border-color: tile-fs.has-focus ? Theme.accent : root.active ? Theme.selected-border : tile-ta.has-hover ? Theme.hairline-strong : transparent;
     background: root.active ? Theme.selected-bg : tile-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
     transform-scale: tile-ta.pressed ? 0.98 : 1.0;
@@ -126,6 +126,17 @@ export component DashboardServersCard inherits Rectangle {
     property <length> grid-inner-w: max(220px, root.width - 36px);
     property <int> node-cols: root.grid-inner-w >= 860px ? 4 : root.grid-inner-w >= 580px ? 3 : root.grid-inner-w >= 340px ? 2 : 1;
     property <length> node-tile-w: 1px * Math.floor(((root.grid-inner-w - (root.node-cols - 1) * 8px) / root.node-cols) / 1px);
+
+    pure function member-status-text(m: OutboundMemberItem) -> string {
+        if (m.breaker-open) { return I18n.t("暂不可用", "Unavailable"); }
+        if (m.state == "timeout" || m.state == "unreachable" || m.state == "unhealthy" || m.state == "error" || m.state == "failed") {
+            return I18n.t("超时", "Timeout");
+        }
+        if (m.state == "degraded") { return I18n.t("波动", "Slow"); }
+        if (m.selected) { return I18n.t("当前节点", "Active"); }
+        if (m.latency-ms > 0) { return I18n.t("可用", "Healthy"); }
+        I18n.t("未测速", "Untested")
+    }
 
     border-radius: Theme.radius-card;
     border-width: 1px;
@@ -296,7 +307,7 @@ export component DashboardServersCard inherits Rectangle {
                             width: root.node-tile-w;
                             badge: "";
                             name: m.display-name != "" ? m.display-name : m.name;
-                            subtitle: m.ewma-ms > 0 ? ("EWMA \{m.ewma-ms} ms") : m.state;
+                            subtitle: root.member-status-text(m);
                             latency-ms: m.latency-ms;
                             state: m.state;
                             active: m.selected;

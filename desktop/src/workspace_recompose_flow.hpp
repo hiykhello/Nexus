@@ -141,7 +141,7 @@ namespace desktop_ui_helpers {
 
             if (was_running && prev_tun != next_tun) {
                 if (ctx.lifecycle_busy.exchange(true, std::memory_order_acq_rel)) {
-                    auto msg = tr(en, "核心繁忙", "Core busy");
+                    auto msg = tr(en, "操作进行中", "Busy");
                     on_ui_thread(ctx.weak_ui, [msg = std::move(msg)](auto& s) {
                         s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(msg));
                         push_toast(*s, msg, "warn");
@@ -224,7 +224,9 @@ namespace desktop_ui_helpers {
                     reload_res = desktop::parse_reload_json(hr.body, hr.status_code);
                     reload_ok = reload_res.ok;
                     if (!reload_res.ok && !reload_res.restart_required) {
-                        reload_err = reload_res.error.empty() ? hr.body : reload_res.error;
+                        reload_err = reload_res.error.empty()
+                            ? sanitize_http_error(hr.status_code, hr.body, en)
+                            : reload_res.error;
                     }
                 }
                 if (!was_running || reload_ok) {
@@ -236,8 +238,8 @@ namespace desktop_ui_helpers {
             bool const need_restart = saved && was_running && reload_res.restart_required;
             auto reasons = format_restart_reasons(reload_res.restart_reasons);
             auto msg = !saved ? tr(en, "保存配置失败", "Save failed")
-                : need_restart ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启: ", "Restart required: ") + reasons))
-                : (reload_ok ? (was_running ? tr(en, "已热重载", "Reloaded") : tr(en, "已保存", "Saved"))
+                : need_restart ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启生效: ", "Restart required: ") + reasons))
+                : (reload_ok ? (was_running ? tr(en, "已重载", "Reloaded") : tr(en, "已保存", "Saved"))
                              : (tr(en, "重载失败: ", "Reload failed: ") + reload_err));
             on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed), ok = saved && (reload_ok || need_restart),
                                        need_restart, was_running, reset_mode_rule, reload_res = std::move(reload_res),

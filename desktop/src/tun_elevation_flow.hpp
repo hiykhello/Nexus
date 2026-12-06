@@ -71,7 +71,7 @@ namespace desktop_ui_helpers {
                             elev_ok = false;
                             cancelled = elev.cancelled;
                             diag_err = elev.message;
-                            summary = elev.cancelled ? elev.message : (tr(en, "TUN 提权失败: ", "TUN auth failed: ") + elev.message);
+                            summary = elev.cancelled ? elev.message : (tr(en, "TUN 授权失败: ", "TUN auth failed: ") + elev.message);
                         }
                     }
                     if (elev_ok) {
@@ -94,10 +94,10 @@ namespace desktop_ui_helpers {
             } catch (std::exception const& e) {
                 running = supervisor.running();
                 diag_err = e.what();
-                summary = tr(en, "核心操作异常: ", "Core operation error: ") + diag_err;
+                summary = tr(en, "操作异常: ", "Operation error: ") + diag_err;
             } catch (...) {
                 running = supervisor.running();
-                diag_err = tr(en, "核心操作异常", "Core operation error");
+                diag_err = tr(en, "操作异常", "Operation error");
                 summary = diag_err;
             }
             slint::invoke_from_event_loop([&, weak_ui, busy_guard, running, cancelled, on_tray_sync = std::move(on_tray_sync),
@@ -247,7 +247,7 @@ namespace desktop_ui_helpers {
                     start_opts.log_dir = log_dir;
                     if (!elev.ok) { finish_err(elev.message, elev.cancelled ? "warn" : "error", probe); return; }
                     if (!ws_ctx.db || !desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, next_host)) {
-                        finish_err(tr(en, "保存宿主配置失败", "Failed to persist host config"), "error", probe);
+                        finish_err(tr(en, "保存网络配置失败", "Failed to save network config"), "error", probe);
                         return;
                     }
                     phase.host_persisted = true;
@@ -268,7 +268,7 @@ namespace desktop_ui_helpers {
                         ws_ctx.supervisor.stop();
                         if (!ws_ctx.supervisor.start(ws_ctx.config_path, start_opts)) {
                             bool const cancelled = ws_ctx.supervisor.last_start_cancelled();
-                            auto reason = cancelled ? tr(en, "已取消提权", "Auth cancelled")
+                            auto reason = cancelled ? tr(en, "已取消授权", "Auth cancelled")
                                 : (tr(en, "TUN 启动失败: ", "TUN start failed: ") + ws_ctx.supervisor.last_error());
                             auto rec = rollback_tun_on_exception(
                                 phase, ws_ctx.db, ws_ctx.secrets_dir, prev_host, ws_ctx.config_path, prev_cfg, write_cfg_sv, restart_prev);
@@ -319,7 +319,7 @@ namespace desktop_ui_helpers {
 
                 // Disabling TUN: persist host config to SQLite BEFORE writing runtime KDL & restarting/reloading Core.
                 if (!ws_ctx.db || !desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, next_host)) {
-                    finish_err(tr(en, "保存宿主配置失败", "Failed to persist host config"), "error");
+                    finish_err(tr(en, "保存网络配置失败", "Failed to save network config"), "error");
                     return;
                 }
                 phase.host_persisted = true;
@@ -353,9 +353,10 @@ namespace desktop_ui_helpers {
                         auto hr = ws_ctx.http_ctrl.reload();
                         auto rr = desktop::parse_reload_json(hr.body, hr.status_code);
                         op_ok = rr.ok || rr.restart_required;
-                        ok_msg = rr.restart_required ? tr(en, "需重启核心", "Restart required")
+                        ok_msg = rr.restart_required ? tr(en, "需重启生效", "Restart required")
                             : rr.ok ? tr(en, "TUN 已关闭", "TUN disabled")
-                            : (tr(en, "重载失败: ", "Reload failed: ") + (rr.error.empty() ? hr.body : rr.error));
+                            : (tr(en, "重载失败: ", "Reload failed: ")
+                               + (rr.error.empty() ? sanitize_http_error(hr.status_code, hr.body, en) : rr.error));
                         reload_res = std::move(rr);
                     }
                     if (!op_ok) {

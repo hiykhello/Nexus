@@ -426,7 +426,7 @@ namespace {
             "failed recovery restart reported accurately");
         std::string rec_msg = "Restart failed";
         desktop_ui_helpers::append_tun_recovery_notice(rec_msg, rec_fail, true);
-        expect(rec_msg.contains("failed to restart previous core"),
+        expect(rec_msg.contains("failed to restart previous service"),
             "failed recovery restart notice appended");
 
         // P4A-M7: save_sync_secrets checks remove(path, ec) error; clearing last credential fails closed and rolls back SQLite.

@@ -68,14 +68,14 @@ export component PolicyGroupEditorTab inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: 8px;
-        Text { width: 76px; text: I18n.t("策略", "Mode"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 76px; text: I18n.t("策略", "Strategy"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         FlexboxLayout {
             horizontal-stretch: 1;
             spacing: 6px;
-            NexusChip { chip-height: 26px; label: "Selector"; active: root.strategy == "selector"; clicked => { root.strategy = "selector"; } }
-            NexusChip { chip-height: 26px; label: "URL-Test"; active: root.strategy == "url-test"; clicked => { root.strategy = "url-test"; } }
-            NexusChip { chip-height: 26px; label: "Fallback"; active: root.strategy == "fallback"; clicked => { root.strategy = "fallback"; } }
-            NexusChip { chip-height: 26px; label: "Balance"; active: root.strategy == "load-balance"; clicked => { root.strategy = "load-balance"; } }
+            NexusChip { chip-height: 26px; label: I18n.t("手动选择", "Manual"); active: root.strategy == "selector"; clicked => { root.strategy = "selector"; } }
+            NexusChip { chip-height: 26px; label: I18n.t("自动测速", "Auto"); active: root.strategy == "url-test"; clicked => { root.strategy = "url-test"; } }
+            NexusChip { chip-height: 26px; label: I18n.t("故障转移", "Fallback"); active: root.strategy == "fallback"; clicked => { root.strategy = "fallback"; } }
+            NexusChip { chip-height: 26px; label: I18n.t("负载均衡", "Balance"); active: root.strategy == "load-balance"; clicked => { root.strategy = "load-balance"; } }
         }
     }
 
@@ -103,7 +103,7 @@ export component PolicyGroupEditorTab inherits VerticalLayout {
     // Dynamic Subscription Filter
     HorizontalLayout {
         spacing: 8px;
-        Text { width: 76px; text: I18n.t("动态来源", "Filter Scope"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 76px; text: I18n.t("订阅筛选", "Sub Filter"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         FlexboxLayout {
             horizontal-stretch: 1;
             spacing: 5px;
@@ -135,10 +135,10 @@ export component PolicyGroupEditorTab inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 8px;
-            Text { width: 76px; text: I18n.t("间隔 / 容差", "Interval"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { width: 110px; mono: true; text <=> root.probe-interval-ms; placeholder-text: "300000 ms"; }
-            NexusInput { width: 100px; mono: true; text <=> root.tolerance-ms; placeholder-text: "50 ms"; }
-            NexusSwitch { text: I18n.t("切换断流", "Interrupt"); checked <=> root.interrupt-exist; }
+            Text { width: 120px; text: I18n.t("间隔 / 容差", "Interval / Tolerance"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { width: 96px; mono: true; text <=> root.probe-interval-ms; placeholder-text: "300000 ms"; }
+            NexusInput { width: 84px; mono: true; text <=> root.tolerance-ms; placeholder-text: "50 ms"; }
+            NexusSwitch { text: I18n.t("切换断旧连接", "Reset on switch"); checked <=> root.interrupt-exist; }
             Rectangle { horizontal-stretch: 1; }
         }
     }

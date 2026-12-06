@@ -37,6 +37,10 @@ namespace desktop_ui_helpers {
             auto cur_theme = ui.global<nexus_ui::Theme>().get_preference();
             std::string cur_grp(ui.get_selected_group());
             if (cur_grp.empty() && !cached_groups.empty()) cur_grp = cached_groups.front().tag;
+            std::string cur_grp_lbl = cur_grp.empty() ? std::string{} : desktop::resolve_display_name(ws_ctx.doc, cur_grp, en);
+            for (auto const& g : cached_groups) {
+                if (g.tag == cur_grp) { cur_grp_lbl = std::string(g.label()); break; }
+            }
 
             auto consider_action = [&](std::string id, std::string kind, std::string grp, std::string title,
                                        std::string subtitle, std::string badge, std::string tone,
@@ -59,22 +63,22 @@ namespace desktop_ui_helpers {
             consider_action("mode:global", "action", cmd_tag, tr(en, "模式：全局", "Mode: Global"), "global", tr(en, "全局", "Global"), "accent", cur_mode == "global", "mode global 全局 代理", 38);
             consider_action("mode:direct", "action", cmd_tag, tr(en, "模式：直连", "Mode: Direct"), "direct", tr(en, "直连", "Direct"), "emerald", cur_mode == "direct", "mode direct 直连", 36);
             consider_action("toggle:tun", "action", cmd_tag, ui.get_tun_enabled() ? tr(en, "关闭 TUN", "Disable TUN") : tr(en, "开启 TUN", "Enable TUN"),
-                            "tun", ui.get_tun_enabled() ? "ON" : "OFF", ui.get_tun_enabled() ? "emerald" : "muted", ui.get_tun_enabled(), "tun vpn 虚拟网卡", 34);
+                            "tun", ui.get_tun_enabled() ? "ON" : "OFF", ui.get_tun_enabled() ? "emerald" : "muted", ui.get_tun_enabled(), "tun 接管", 34);
             consider_action("toggle:sysproxy", "action", cmd_tag, ui.get_system_proxy_enabled() ? tr(en, "关闭系统代理", "Disable Proxy") : tr(en, "开启系统代理", "Enable Proxy"),
                             "proxy", ui.get_system_proxy_enabled() ? "ON" : "OFF", ui.get_system_proxy_enabled() ? "emerald" : "muted", ui.get_system_proxy_enabled(), "system proxy 系统代理", 32);
-            consider_action("probe:group", "action", cmd_tag, tr(en, "测速当前组", "Probe Group"), cur_grp, tr(en, "测速", "Probe"), "accent", false, "probe latency 测速", 30);
-            consider_action("flush:fakeip", "action", cmd_tag, tr(en, "清空 FakeIP", "Flush FakeIP"), "dns", "FakeIP", "muted", false, "flush fakeip", 28);
-            consider_action("flush:dns", "action", cmd_tag, tr(en, "清除 DNS 缓存", "Clear DNS"), "dns", "DNS", "muted", false, "clear dns cache", 26);
-            consider_action("reload", "action", cmd_tag, tr(en, "热重载", "Reload"), "Ctrl+R", tr(en, "重载", "Reload"), "muted", false, "reload 重载", 24);
-            consider_action("restart", "action", cmd_tag, tr(en, "重启核心", "Restart Core"), "", tr(en, "重启", "Restart"),
+            consider_action("probe:group", "action", cmd_tag, tr(en, "测速当前组", "Probe Group"), cur_grp_lbl, tr(en, "测速", "Probe"), "accent", false, "probe latency 测速", 30);
+            consider_action("flush:fakeip", "action", cmd_tag, tr(en, "刷新 FakeIP", "Flush FakeIP"), "dns", "FakeIP", "muted", false, "flush fakeip", 28);
+            consider_action("flush:dns", "action", cmd_tag, tr(en, "清空 DNS 缓存", "Clear DNS Cache"), "dns", "DNS", "muted", false, "clear dns cache", 26);
+            consider_action("reload", "action", cmd_tag, tr(en, "重载配置", "Reload Config"), "Ctrl+R", tr(en, "重载", "Reload"), "muted", false, "reload 重载", 24);
+            consider_action("restart", "action", cmd_tag, tr(en, "重启服务", "Restart"), "", tr(en, "重启", "Restart"),
                             ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? "mid" : "muted", false, "restart 重启", 23);
-            consider_action("open:rules", "action", cmd_tag, tr(en, "规则模拟器", "Rule Simulator"), "Ctrl+Shift+R", "DNS", "muted", false, "rules explain 诊断", 22);
+            consider_action("open:rules", "action", cmd_tag, tr(en, "规则诊断", "Rule Test"), "Ctrl+Shift+R", "DNS", "muted", false, "rules explain 诊断", 22);
             consider_action("open:outbound", "action", cmd_tag, tr(en, "新建节点", "New Outbound"), "", "+ Node", "accent", false, "add outbound node 新建", 20);
 
-            consider_action("theme:obsidian", "theme", thm_tag, tr(en, "主题：深色", "Theme: Dark"), "obsidian", tr(en, "深色", "Dark"), "muted", cur_theme == nexus_ui::ThemePreference::Obsidian, "theme obsidian dark 深色", 10);
-            consider_action("theme:paper", "theme", thm_tag, tr(en, "主题：浅色", "Theme: Light"), "paper", tr(en, "浅色", "Light"), "muted", cur_theme == nexus_ui::ThemePreference::Paper, "theme paper light 浅色", 9);
-            consider_action("theme:amber", "theme", thm_tag, tr(en, "主题：暖金", "Theme: Amber"), "amber", tr(en, "暖金", "Amber"), "mid", cur_theme == nexus_ui::ThemePreference::Amber, "theme amber 暖金", 8);
-            consider_action("theme:system", "theme", thm_tag, tr(en, "主题：系统", "Theme: System"), "system", "Auto", "muted", cur_theme == nexus_ui::ThemePreference::System, "theme system 系统", 7);
+            consider_action("theme:obsidian", "theme", thm_tag, tr(en, "主题：深色", "Theme: Dark"), "", tr(en, "深色", "Dark"), "muted", cur_theme == nexus_ui::ThemePreference::Obsidian, "theme dark 深色", 10);
+            consider_action("theme:paper", "theme", thm_tag, tr(en, "主题：浅色", "Theme: Light"), "", tr(en, "浅色", "Light"), "muted", cur_theme == nexus_ui::ThemePreference::Paper, "theme light 浅色", 9);
+            consider_action("theme:amber", "theme", thm_tag, tr(en, "主题：琥珀", "Theme: Amber"), "", tr(en, "琥珀", "Amber"), "mid", cur_theme == nexus_ui::ThemePreference::Amber, "theme amber 琥珀", 8);
+            consider_action("theme:system", "theme", thm_tag, tr(en, "主题：跟随系统", "Theme: System"), "", tr(en, "跟随系统", "System"), "muted", cur_theme == nexus_ui::ThemePreference::System, "theme system 跟随系统", 7);
 
             consider_action("tab:0", "nav", nav_tag, tr(en, "仪表盘", "Dashboard"), "", "Ctrl+1", "muted", ui.get_active_tab() == 0, "dashboard 仪表盘", 5);
             consider_action("tab:1", "nav", nav_tag, tr(en, "代理", "Proxies"), "", "Ctrl+2", "muted", ui.get_active_tab() == 1, "proxies groups nodes 代理 节点 策略组", 5);
@@ -250,7 +254,8 @@ namespace desktop_ui_helpers {
                 if (kind == "nav" && id.starts_with("tab:") && id.size() == 5) {
                     int tab = id[4] - '0';
                     ui.set_active_tab(tab);
-                    if (tab == 1 || tab == 2 || tab == 3 || tab == 4) ui.invoke_refresh_profiles();
+                    if (tab == 1) { ui.invoke_refresh_groups(); ui.invoke_refresh_profiles(); }
+                    else if (tab == 2 || tab == 3 || tab == 4) ui.invoke_refresh_profiles();
                     else if (tab == 5) ui.invoke_refresh_connections();
                     else if (tab == 6) ui.invoke_refresh_logs();
                     return;

@@ -94,7 +94,8 @@ namespace desktop_ui_helpers {
             if (ws_ctx.supervisor.running()) {
                 bool posted = ws_ctx.worker.post([&ws_ctx, persist_prefs, en, m, grp, prev_mode] {
                     auto reply = ws_ctx.http_ctrl.set_mode(m, grp);
-                    on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, persist_prefs, ok = reply.ok, en, prev_mode, msg = std::move(reply.body)](auto& s) {
+                    std::string err_detail = reply.ok ? std::string{} : sanitize_http_error(reply.status_code, reply.body, en);
+                    on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, persist_prefs, ok = reply.ok, en, prev_mode, msg = std::move(err_detail)](auto& s) {
                         s->set_diagnostic_ok(ok);
                         if (!ok) {
                             s->set_outbound_mode(prev_mode);
@@ -155,7 +156,7 @@ namespace desktop_ui_helpers {
                         elev_ok = false;
                         cancelled = elev.cancelled;
                         diag_err = elev.message;
-                        summary = elev.cancelled ? elev.message : (tr(en, "TUN 提权失败: ", "TUN auth failed: ") + elev.message);
+                        summary = elev.cancelled ? elev.message : (tr(en, "TUN 授权失败: ", "TUN auth failed: ") + elev.message);
                     }
                 }
                 if (elev_ok) {
@@ -165,7 +166,7 @@ namespace desktop_ui_helpers {
                         running = true;
                         http_ctrl.set_endpoint(ctl.http_host, ctl.http_port);
                         http_ctrl.set_bearer_token(ctl.bearer_token);
-                        summary = tr(en, "核心已重启", "Core restarted");
+                        summary = tr(en, "已重启", "Restarted");
                     } else {
                         running = false;
                         cancelled = supervisor.last_start_cancelled();

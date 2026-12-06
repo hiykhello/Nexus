@@ -51,7 +51,7 @@ export component DashboardTrafficCard inherits Rectangle {
                     padding-right: 8px;
                     spacing: 4px;
                     Text {
-                        text: "\{root.active-sessions} " + I18n.t("连接", "Active");
+                        text: "\{root.active-sessions} " + I18n.t("连接", "Conns");
                         font-size: 12px;
                         font-weight: 700;
                         font-family: Theme.mono-font;
@@ -86,7 +86,7 @@ export component DashboardTrafficCard inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    text: I18n.t("总下载 ", "Total RX ") + root.download-total;
+                    text: I18n.t("总下载 ", "Total Down ") + root.download-total;
                     font-size: 12px;
                     font-family: Theme.mono-font;
                     color: Theme.text-muted;
@@ -107,7 +107,7 @@ export component DashboardTrafficCard inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    text: I18n.t("总上传 ", "Total TX ") + root.upload-total;
+                    text: I18n.t("总上传 ", "Total Up ") + root.upload-total;
                     font-size: 12px;
                     font-family: Theme.mono-font;
                     color: Theme.text-muted;
@@ -190,7 +190,7 @@ export component DashboardTrafficCard inherits Rectangle {
             if !root.core-running && TelemetryWaveState.rx-line == "" : Text {
                 width: 100%;
                 height: 100%;
-                text: I18n.t("核心待命", "Core standby");
+                text: I18n.t("未连接", "Disconnected");
                 font-size: 12px;
                 font-weight: 600;
                 color: Theme.text-muted;

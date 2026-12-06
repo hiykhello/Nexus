@@ -218,7 +218,7 @@ namespace desktop_ui_helpers {
                 if (reply.ok) {
                     if (auto c = desktop::parse_connection_detail_json(reply.body)) detail = format_connection_detail(*c, en);
                 } else {
-                    detail = tr(en, "详情错误: ", "Detail error: ") + reply.body;
+                    detail = tr(en, "详情获取失败: ", "Detail failed: ") + sanitize_http_error(reply.status_code, reply.body, en);
                 }
                 on_ui_thread(ctx.weak_ui, [inspect_seq, seq, detail = std::move(detail)](auto& s) {
                     if (inspect_seq->load(std::memory_order_acquire) != seq) return;
@@ -247,69 +247,15 @@ namespace desktop_ui_helpers {
             });
         });
 
-        ctx.ui.on_probe_connectivity([&ctx] {
-            if (!ctx.supervisor.running() || ctx.ui.get_conn_probe_busy()) return;
-            std::string tag(ctx.ui.get_selected_group());
-            if (tag.empty()) tag = "proxy";
-            std::string active_ob_id = active_proxy_selected_id(ctx.ws_ctx.doc);
-            ctx.ui.set_conn_probe_busy(true);
-            bool posted = ctx.probe_worker.post([&ctx, tag = std::move(tag), active_ob_id = std::move(active_ob_id)]() mutable {
-                auto run_one = [&](std::string_view url, bool& used_direct) -> desktop::OutboundProbeResult {
-                    auto rep = ctx.http_ctrl.probe_outbound(tag, url, 4000, "http");
-                    if (!rep.ok && rep.status_code == 404 && tag != "direct") {
-                        used_direct = true;
-                        rep = ctx.http_ctrl.probe_outbound("direct", url, 4000, "http");
-                    }
-                    return rep.ok ? desktop::parse_outbound_probe_json(rep.body) : desktop::OutboundProbeResult{};
-                };
-                bool g_direct = false, c_direct = false, h_direct = false, y_direct = false;
-                auto r_google = run_one("https://www.gstatic.com/generate_204", g_direct);
-                auto r_cf = run_one("https://cp.cloudflare.com/generate_204", c_direct);
-                auto r_gh = run_one("https://api.github.com", h_direct);
-                auto r_yt = run_one("https://www.youtube.com/generate_204", y_direct);
-                int g_ms = r_google.ok ? static_cast<int>(std::max<std::int64_t>(1, r_google.latency_ms)) : 0;
-                int c_ms = r_cf.ok ? static_cast<int>(std::max<std::int64_t>(1, r_cf.latency_ms)) : 0;
-                int h_ms = r_gh.ok ? static_cast<int>(std::max<std::int64_t>(1, r_gh.latency_ms)) : 0;
-                int y_ms = r_yt.ok ? static_cast<int>(std::max<std::int64_t>(1, r_yt.latency_ms)) : 0;
-                auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count();
-                bool const record_active = !g_direct && tag != "direct" && !active_ob_id.empty();
-                if (record_active && ctx.client_db) {
-                    std::int64_t prev_ewma = -1;
-                    if (auto rows = ctx.client_db->load_node_telemetry(); rows) {
-                        for (auto const& r : *rows) if (r.outbound_id == active_ob_id) { prev_ewma = r.ewma_ms; break; }
-                    }
-                    std::int64_t const next_ewma = g_ms > 0
-                        ? (prev_ewma > 0 ? (prev_ewma * 7 + static_cast<std::int64_t>(g_ms) * 3) / 10 : static_cast<std::int64_t>(g_ms))
-                        : prev_ewma;
-                    (void)ctx.client_db->upsert_node_telemetry({
-                        active_ob_id, static_cast<std::int64_t>(g_ms), next_ewma, r_google.status_code,
-                        r_google.ok ? "healthy" : (r_google.state.empty() ? "timeout" : r_google.state), now_ms,
-                    });
-                }
-                on_ui_thread(ctx.weak_ui, [&ctx, record_active, active_ob_id = std::move(active_ob_id), now_ms, g_ms, c_ms, h_ms, y_ms](auto& s) {
-                    if (record_active) {
-                        bool updated = false;
-                        for (auto& e : ctx.ws_ctx.telemetry.entries) {
-                            if (e.profile_id == active_ob_id) { e.delay_ms = g_ms; e.last_tested_ms = now_ms; updated = true; break; }
-                        }
-                        if (!updated) ctx.ws_ctx.telemetry.entries.push_back({.profile_id = active_ob_id, .delay_ms = g_ms, .last_tested_ms = now_ms});
-                    }
-                    s->set_conn_google_ms(g_ms); s->set_conn_cf_ms(c_ms);
-                    s->set_conn_github_ms(h_ms); s->set_conn_youtube_ms(y_ms);
-                    s->set_conn_probe_busy(false);
-                });
-            });
-            if (!posted) ctx.ui.set_conn_probe_busy(false);
-        });
-
         ctx.ui.on_apply_log_level([&ctx](slint::SharedString level) {
             bool en = is_en_ui(ctx.ui);
             std::string lvl(level), dom(ctx.ui.get_log_domain_filter());
             if (dom.empty() || dom == "all") dom = "global";
             ctx.worker.post([&ctx, en, lvl = std::move(lvl), dom = std::move(dom)] {
                 auto http_res = ctx.http_ctrl.set_log_level(lvl, dom);
-                auto msg = http_res.ok ? tr(en, "日志级别已更新", "Log level updated") : http_res.body;
+                auto msg = http_res.ok
+                    ? tr(en, "日志级别已更新", "Log level updated")
+                    : sanitize_http_error(http_res.status_code, http_res.body, en);
                 on_ui_thread(ctx.weak_ui, [ok = http_res.ok, msg = std::move(msg)](auto& s) {
                     push_toast(*s, msg, ok ? "success" : "error");
                     if (ok) s->invoke_refresh_logs();

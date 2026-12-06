@@ -28,7 +28,7 @@ namespace desktop {
     auto grant_persistent_tun_privilege(
         std::filesystem::path const&, bool is_en,
         std::filesystem::path const&, std::filesystem::path const&) -> ElevationResult {
-        return {false, false, tr_msg(is_en, "当前平台暂不支持持久授权", "Persistent elevation unsupported on this platform")};
+        return {false, false, tr_msg(is_en, "当前平台暂不支持持久授权", "Persistent authorization unsupported on this platform")};
     }
 
     auto revoke_persistent_tun_privilege(std::filesystem::path const&, bool is_en) -> ElevationResult {

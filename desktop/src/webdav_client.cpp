@@ -127,7 +127,7 @@ namespace desktop {
         if (!parsed) return std::unexpected(parsed.error());
         auto trimmed = webdav_detail::trim(url);
         if (is_legacy_v1_target_url(trimmed)) {
-            return std::unexpected("Legacy nexus-workspace-v1.enc WebDAV target is unsupported; use directory URL or nexus-workspace-v2.enc");
+            return std::unexpected("Legacy v1 sync target URL is unsupported; enter a WebDAV directory URL instead");
         }
         return std::string(trimmed);
     }
@@ -261,7 +261,7 @@ namespace desktop {
             return out;
         }
         auto meta = parse_sync_envelope_meta(get.body);
-        if (!meta.valid) { out.message = "Remote file is not a valid nexus-sync-v1 envelope"; return out; }
+        if (!meta.valid) { out.message = "Remote file is not a valid encrypted sync snapshot"; return out; }
 
         out.remote_etag = get.etag;
         out.remote_revision = meta.revision;
@@ -273,7 +273,7 @@ namespace desktop {
             (local_revision > 1 && meta.revision < local_revision);
         if (!force_pull && pull_conflict) {
             out.status = WebDavSyncStatus::conflict;
-            out.message = std::format("Local workspace has unsynced edits or newer revision (local rev {}, remote rev {})",
+            out.message = std::format("Local configuration has unsynced edits or newer revision (local rev {}, remote rev {})",
                                       local_revision, meta.revision);
             return out;
         }
@@ -281,7 +281,7 @@ namespace desktop {
             bool had_src = false;
             out.backup_path = write_backup_0600(local_workspace_path, backups_dir, 5, had_src);
             if (had_src && out.backup_path.empty()) {
-                out.message = "Failed to create pre-pull local workspace backup; pull aborted";
+                out.message = "Failed to create pre-pull local backup; pull aborted";
                 return out;
             }
         }

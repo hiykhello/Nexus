@@ -373,7 +373,7 @@ namespace desktop_ui_helpers {
             std::string socks5 = (ctx.supervisor.running() && ctx.host.enable_mixed && !ctx.host.mixed_listen.empty())
                 ? normalize_socks5_probe_endpoint(ctx.host.mixed_listen) : std::string{};
             g.set_udp_probe_busy(true);
-            g.set_udp_probe_result(slint::SharedString(tr(en, "探测中…", "Probing…")));
+            g.set_udp_probe_result(slint::SharedString(tr(en, "检测中…", "Checking…")));
             g.set_udp_probe_ok(true);
             bool posted = ctx.worker.post([&ctx, kind = std::move(kind), socks5 = std::move(socks5), en]() mutable {
                 auto res = desktop::run_udp_probe_via_core(ctx.supervisor.binary_path(), kind, "", socks5, 3000, 2);

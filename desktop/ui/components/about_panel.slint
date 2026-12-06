@@ -37,7 +37,6 @@ component SpecRow inherits VerticalLayout {
             text: root.value;
             font-size: 12px;
             font-weight: 600;
-            font-family: Theme.mono-font;
             color: root.value-color;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -114,36 +113,28 @@ component AboutRuntimeCard inherits Rectangle {
         Rectangle { height: 4px; }
 
         SpecRow {
-            label: I18n.t("界面引擎", "UI Engine");
-            value: "Slint 1.19";
-        }
-        SpecRow {
-            label: I18n.t("核心模式", "Core Engine");
+            label: I18n.t("运行状态", "Status");
             value: root.core-running
-                ? (WorkspaceState.host-is-linux
-                    ? (root.tun-enabled ? I18n.t("io_uring · TUN 运行中", "io_uring · TUN Active") : I18n.t("io_uring · 运行中", "io_uring · Active"))
-                    : (root.tun-enabled ? I18n.t("原生异步引擎 · TUN 运行中", "Native Async · TUN Active") : I18n.t("原生异步引擎 · 运行中", "Native Async · Active")))
-                : (WorkspaceState.host-is-linux
-                    ? I18n.t("io_uring / epoll · 待命", "io_uring / epoll · Standby")
-                    : I18n.t("原生异步引擎 · 待命", "Native Async · Standby"));
+                ? (root.tun-enabled ? I18n.t("运行中 · TUN", "Running · TUN") : I18n.t("运行中", "Running"))
+                : I18n.t("未连接", "Standby");
             value-color: root.core-running ? Theme.success-fg : Theme.text-secondary;
         }
         SpecRow {
-            label: I18n.t("组件健康", "Components");
-            value: !root.core-running ? I18n.t("待命", "Standby")
+            label: I18n.t("运行健康", "Health");
+            value: !root.core-running ? I18n.t("未连接", "Standby")
                 : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
-                : "In:" + (ControlInspectState.listeners-healthy ? "\{ControlInspectState.listeners-count}" : "ERR")
-                  + " · DNS:" + (ControlInspectState.dns-healthy ? ControlInspectState.dns-state : "ERR")
-                  + " · TUN:" + (ControlInspectState.tun-healthy ? ControlInspectState.tun-state : "ERR");
+                : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy)
+                    ? I18n.t("存在异常", "Issue")
+                    : I18n.t("正常", "Healthy");
             value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
                 : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
                 : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
         }
         SpecRow {
-            label: I18n.t("配置管理", "Configuration");
+            label: I18n.t("配置状态", "Configuration");
             value: (root.core-running && ControlInspectState.restart-required)
-                ? I18n.t("需重启核心生效", "Restart required")
-                : I18n.t("托管工作区 · 已就绪", "Managed Workspace · Ready");
+                ? I18n.t("需重启生效", "Restart required")
+                : I18n.t("已就绪", "Ready");
             value-color: (root.core-running && ControlInspectState.restart-required) ? Theme.warn-fg : Theme.text-secondary;
             show-divider: false;
         }

@@ -107,7 +107,7 @@ export namespace desktop {
         std::atomic<bool> quit_{false};
         std::atomic<bool> stopped_{false};
         TraySnapshot snap_{};
-        std::string tooltip_text_{"Nexus - 已停止"};
+        std::string tooltip_text_{"Nexus"};
         std::optional<TrayNotification> last_notif_;
         std::unique_ptr<detail::NativeTrayBackend> backend_;
 

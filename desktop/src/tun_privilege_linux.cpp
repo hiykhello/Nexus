@@ -68,7 +68,7 @@ namespace desktop {
             std::error_code ec;
             auto const canon = canonicalize_binary(core_binary);
             if (!std::filesystem::is_regular_file(canon, ec)) {
-                return {false, false, tr_msg(is_en, "未找到 nexus 核心二进制文件", "Core binary not found")};
+                return {false, false, tr_msg(is_en, "未找到服务组件", "Service binary not found")};
             }
             auto const pkexec = resolve_executable_path("pkexec");
             auto const setcap = resolve_executable_path("setcap");
@@ -78,7 +78,7 @@ namespace desktop {
             auto const argv = grant ? build_linux_setcap_grant_argv(canon, pkexec->string(), setcap->string())
                                     : build_linux_setcap_revoke_argv(canon, pkexec->string(), setcap->string());
             auto const exec = os::run_execv_capture_combined(argv);
-            if (!exec.launched) return {false, false, tr_msg(is_en, "无法启动提权程序 pkexec", "Failed to launch pkexec")};
+            if (!exec.launched) return {false, false, tr_msg(is_en, "无法启动授权程序 pkexec", "Failed to launch pkexec")};
             if (exec.exit_code == 126 || exec.exit_code == 127) {
                 return {false, true, grant ? tr_msg(is_en, "已取消权限授权", "Authorization cancelled")
                                            : tr_msg(is_en, "已取消撤销授权", "Revocation cancelled")};
@@ -91,10 +91,10 @@ namespace desktop {
             if (grant) {
                 if (fs_has_nosuid(canon) || !binary_has_net_admin_file_cap(canon)) {
                     return {false, false, tr_msg(is_en,
-                        "文件系统不支持持久能力 (nosuid/FUSE)，请关闭持久授权改用按次提权",
-                        "Filesystem ignores file capabilities (nosuid/FUSE); switch to Session-Only elevation")};
+                        "文件系统不支持持久授权，请关闭持久授权改用每次授权",
+                        "Filesystem ignores file capabilities; switch to Ask Each Time")};
                 }
-                return {true, false, tr_msg(is_en, "已授予 TUN 持久权限 (setcap)", "Persistent TUN capability granted")};
+                return {true, false, tr_msg(is_en, "已授予 TUN 持久授权", "Persistent TUN authorization granted")};
             }
             if (binary_has_net_admin_file_cap(canon)) {
                 return {false, false, tr_msg(is_en, "撤销后仍检测到文件能力", "File capability still present after revoke")};

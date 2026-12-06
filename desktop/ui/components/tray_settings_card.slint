@@ -56,7 +56,7 @@ component TrayWindowCard inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: I18n.t("窗口与驻留", "Window & Resident");
+                text: I18n.t("窗口与托盘", "Window & Tray");
                 font-size: 14px;
                 font-weight: 700;
                 color: Theme.text-primary;
@@ -153,7 +153,7 @@ component TrayMenuCard inherits Rectangle {
                 color: Theme.text-primary;
             }
             SlidingSegmentBar {
-                options: [I18n.t("显示 / 隐藏", "Toggle"), I18n.t("呼出窗口", "Show"), I18n.t("开关代理", "Proxy")];
+                options: [I18n.t("显示 / 隐藏", "Toggle"), I18n.t("显示窗口", "Show"), I18n.t("开关代理", "Proxy")];
                 current-index: root.tray-click-action == "show" ? 1 : root.tray-click-action == "toggle_proxy" ? 2 : 0;
                 selected(idx) => {
                     root.tray-click-action = idx == 1 ? "show" : idx == 2 ? "toggle_proxy" : "toggle";

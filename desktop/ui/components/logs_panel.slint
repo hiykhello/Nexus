@@ -2,6 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { ControlInspectState } from "../control_inspect_state.slint";
 import { ToastState } from "../feedback.slint";
 import { NexusInput } from "nexus_primitives.slint";
+import { NexusButton } from "nexus_buttons.slint";
 import { IconActionButton } from "icon_button.slint";
 import { NexusSelect } from "nexus_select.slint";
 import { LogLineItem } from "../types.slint";
@@ -105,9 +106,9 @@ export component LogsPanel inherits VerticalLayout {
         }
 
         NexusSelect {
-            width: 106px;
+            width: 112px;
             mono: false;
-            prefix: I18n.t("级别", "Lvl");
+            prefix: I18n.t("筛选", "Filter");
             all-label: I18n.t("全部", "All");
             options: ["all", "ERR", "WRN", "INF", "DBG"];
             current-value <=> root.sev-choice;
@@ -118,16 +119,16 @@ export component LogsPanel inherits VerticalLayout {
         }
 
         NexusSelect {
-            width: 114px;
-            prefix: I18n.t("采集", "Cap");
+            width: 138px;
+            prefix: I18n.t("核心级别", "Core Level");
             options: ["error", "warn", "info", "debug", "trace"];
             current-value <=> root.log-level;
             selected(lvl) => { root.apply-log-level(lvl); }
         }
 
         NexusSelect {
-            width: 110px;
-            prefix: I18n.t("模块", "Mod");
+            width: 124px;
+            prefix: I18n.t("模块", "Domain");
             all-label: I18n.t("全部", "All");
             options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
             current-value <=> root.domain-filter;
@@ -168,7 +169,7 @@ export component LogsPanel inherits VerticalLayout {
             NexusSelect {
                 horizontal-stretch: 1;
                 mono: false;
-                prefix: I18n.t("级别", "Lvl");
+                prefix: I18n.t("筛选", "Filter");
                 all-label: I18n.t("全部", "All");
                 options: ["all", "ERR", "WRN", "INF", "DBG"];
                 current-value <=> root.sev-choice;
@@ -179,14 +180,14 @@ export component LogsPanel inherits VerticalLayout {
             }
             NexusSelect {
                 horizontal-stretch: 1;
-                prefix: I18n.t("采集", "Cap");
+                prefix: I18n.t("核心级别", "Core Level");
                 options: ["error", "warn", "info", "debug", "trace"];
                 current-value <=> root.log-level;
                 selected(lvl) => { root.apply-log-level(lvl); }
             }
             NexusSelect {
                 horizontal-stretch: 1;
-                prefix: I18n.t("模块", "Mod");
+                prefix: I18n.t("模块", "Domain");
                 all-label: I18n.t("全部", "All");
                 options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
                 current-value <=> root.domain-filter;
@@ -232,7 +233,7 @@ export component LogsPanel inherits VerticalLayout {
                     padding-right: 14px;
                     spacing: Theme.space-sm;
                     Text { width: 46px; text: I18n.t("级别", "LVL"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                    Text { width: 70px; text: I18n.t("域", "DOMAIN"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
+                    Text { width: 70px; text: I18n.t("模块", "DOMAIN"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                     Text { horizontal-stretch: 1; text: I18n.t("消息", "MESSAGE"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                     Rectangle {
                         height: 20px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm; background: Theme.inset-bg;
@@ -262,83 +263,119 @@ export component LogsPanel inherits VerticalLayout {
                 Text { text: I18n.t("暂无日志", "No logs"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
             }
 
-            if root.logs.length > 0 : lv := ListView {
+            if root.logs.length > 0 : Rectangle {
                 vertical-stretch: 1;
-                for entry[idx] in root.logs : Rectangle {
-                    width: lv.visible-width;
-                    height: row-body.preferred-height;
-                    clip: true;
-                    background: Math.mod(idx, 2) == 0 ? transparent : Theme.row-alt-bg;
+                clip: true;
 
-                    ContextMenuArea {
-                        Menu {
-                            MenuItem {
-                                title: I18n.t("复制此日志", "Copy Log Line");
-                                activated => {
-                                    let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
-                                    root.copy-text(line);
-                                    ToastState.push(I18n.t("已复制日志行", "Copied log line"), "success");
-                                }
-                            }
+                lv := ListView {
+                    width: 100%;
+                    height: 100%;
+                    for entry[idx] in root.logs : Rectangle {
+                        width: lv.visible-width;
+                        height: row-body.preferred-height;
+                        clip: true;
+                        background: Math.mod(idx, 2) == 0 ? transparent : Theme.row-alt-bg;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: 2px;
+                            height: 100%;
+                            background:
+                                entry.level == "error" ? Theme.error-fg
+                                : entry.level == "warn" ? Theme.warn-fg
+                                : entry.level == "info" ? Theme.telemetry-down
+                                : entry.level == "trace" ? Theme.telemetry-up
+                                : Theme.text-muted.with-alpha(0.45);
                         }
 
-                        row-body := HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            padding-top: 7px;
-                            padding-bottom: 7px;
-                            spacing: Theme.space-sm;
-
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 46px;
-                                    height: 20px;
-                                    border-radius: Theme.radius-xs;
-                                    border-width: 1px;
-                                    border-color:
-                                        entry.level == "error" ? Theme.error-border
-                                        : entry.level == "warn" ? Theme.warn-border
-                                        : entry.level == "info" ? Theme.telemetry-down.with-alpha(0.40)
-                                        : entry.level == "trace" ? Theme.telemetry-up.with-alpha(0.35)
-                                        : Theme.well-border;
-                                    background:
-                                        entry.level == "error" ? Theme.error-bg
-                                        : entry.level == "warn" ? Theme.warn-bg
-                                        : entry.level == "info" ? Theme.proto-tls-bg
-                                        : entry.level == "trace" ? Theme.telemetry-up-soft
-                                        : Theme.inset-bg;
-                                    Text {
-                                        width: 100%; height: 100%;
-                                        text:
-                                            entry.level == "error" ? "ERR"
-                                            : entry.level == "warn" ? "WRN"
-                                            : entry.level == "info" ? "INF"
-                                            : entry.level == "debug" ? "DBG"
-                                            : entry.level == "trace" ? "TRC"
-                                            : entry.level;
-                                        font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                        horizontal-alignment: center; vertical-alignment: center;
-                                        color:
-                                            entry.level == "error" ? Theme.error-fg
-                                            : entry.level == "warn" ? Theme.warn-fg
-                                            : entry.level == "info" ? Theme.telemetry-down
-                                            : entry.level == "trace" ? Theme.telemetry-up
-                                            : Theme.text-secondary;
+                        ContextMenuArea {
+                            Menu {
+                                MenuItem {
+                                    title: I18n.t("复制此日志", "Copy Log Line");
+                                    activated => {
+                                        let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
+                                        root.copy-text(line);
+                                        ToastState.push(I18n.t("已复制日志行", "Copied log line"), "success");
                                     }
                                 }
                             }
 
-                            Text {
-                                text: entry.domain; font-size: 12px; font-weight: 600; font-family: Theme.mono-font;
-                                color: Theme.text-secondary; width: 70px; vertical-alignment: center; overflow: elide;
-                            }
+                            row-body := HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 7px;
+                                padding-bottom: 7px;
+                                spacing: Theme.space-sm;
 
-                            Text {
-                                text: entry.message; font-size: 12px; font-family: Theme.mono-font;
-                                color: Theme.text-primary; horizontal-stretch: 1; min-width: 0px;
-                                wrap: word-wrap; vertical-alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 46px;
+                                        height: 20px;
+                                        border-radius: Theme.radius-xs;
+                                        border-width: 1px;
+                                        border-color:
+                                            entry.level == "error" ? Theme.error-border
+                                            : entry.level == "warn" ? Theme.warn-border
+                                            : entry.level == "info" ? Theme.telemetry-down.with-alpha(0.40)
+                                            : entry.level == "trace" ? Theme.telemetry-up.with-alpha(0.35)
+                                            : Theme.well-border;
+                                        background:
+                                            entry.level == "error" ? Theme.error-bg
+                                            : entry.level == "warn" ? Theme.warn-bg
+                                            : entry.level == "info" ? Theme.proto-tls-bg
+                                            : entry.level == "trace" ? Theme.telemetry-up-soft
+                                            : Theme.inset-bg;
+                                        Text {
+                                            width: 100%; height: 100%;
+                                            text:
+                                                entry.level == "error" ? "ERR"
+                                                : entry.level == "warn" ? "WRN"
+                                                : entry.level == "info" ? "INF"
+                                                : entry.level == "debug" ? "DBG"
+                                                : entry.level == "trace" ? "TRC"
+                                                : entry.level;
+                                            font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                            color:
+                                                entry.level == "error" ? Theme.error-fg
+                                                : entry.level == "warn" ? Theme.warn-fg
+                                                : entry.level == "info" ? Theme.telemetry-down
+                                                : entry.level == "trace" ? Theme.telemetry-up
+                                                : Theme.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: entry.domain; font-size: 12px; font-weight: 600; font-family: Theme.mono-font;
+                                    color: Theme.text-secondary; width: 70px; vertical-alignment: center; overflow: elide;
+                                }
+
+                                Text {
+                                    text: entry.message; font-size: 12px; font-family: Theme.mono-font;
+                                    color: Theme.text-primary; horizontal-stretch: 1; min-width: 0px;
+                                    wrap: word-wrap; vertical-alignment: center;
+                                }
                             }
+                        }
+                    }
+                }
+
+                if !ControlInspectState.logs-stream-enabled
+                    || (lv.content-height > lv.visible-height && (-lv.content-y + lv.visible-height) < (lv.content-height - 24px)) : NexusButton {
+                    x: parent.width - self.preferred-width - 14px;
+                    y: parent.height - self.preferred-height - 14px;
+                    btn-height: 28px;
+                    primary: true;
+                    label: I18n.t("跳至最新", "Jump to Latest");
+                    clicked => {
+                        lv.content-y = min(0px, -(lv.content-height - lv.visible-height));
+                        if (!ControlInspectState.logs-stream-enabled) {
+                            ControlInspectState.logs-stream-enabled = true;
+                            ControlInspectState.toggle-logs-stream(true);
+                            root.refresh-logs();
                         }
                     }
                 }

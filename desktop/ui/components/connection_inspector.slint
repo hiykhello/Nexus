@@ -134,6 +134,7 @@ export component ConnectionInspectorCard inherits Rectangle {
 
     callback dismiss();
     callback copy-text(string);
+    callback diagnose-target(string);
     callback close-connection(string);
     callback create-rule-from-connection(string, int, string, string, string);
 
@@ -236,7 +237,7 @@ export component ConnectionInspectorCard inherits Rectangle {
         if root.has-selection : VerticalLayout {
             vertical-stretch: 0;
             MetaKeyValueRow { label: I18n.t("目标地址", "Target"); value: root.display-target; copyable: true; copy-clicked(v) => { root.copy-text(v); } }
-            MetaKeyValueRow { label: I18n.t("出口节点", "Outbound"); value: root.outbound; accent-value: true; }
+            MetaKeyValueRow { label: I18n.t("出站", "Outbound"); value: root.outbound; accent-value: true; }
             MetaKeyValueRow { label: I18n.t("规则命中", "Rule Match"); value: root.route-rule != "" ? root.route-rule : I18n.t("默认路由", "Default"); copyable: root.route-rule != ""; copy-clicked(v) => { root.copy-text(v); } }
             MetaKeyValueRow { label: I18n.t("本地来源", "Source"); value: root.source-addr; }
             MetaKeyValueRow { label: I18n.t("所属进程", "Process"); value: root.process-path; show-divider: false; }
@@ -281,8 +282,6 @@ export component ConnectionInspectorCard inherits Rectangle {
             Rectangle {
                 height: 32px;
                 border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color: Theme.well-border;
                 background: Theme.well-bg;
 
                 HorizontalLayout {
@@ -290,7 +289,7 @@ export component ConnectionInspectorCard inherits Rectangle {
                     spacing: 4px;
                     RuleToneSegment { label: I18n.t("直连", "Direct"); tone: "direct"; active: root.eff-rule-action == "direct"; clicked => { root.custom-rule-action = "direct"; } }
                     RuleToneSegment { label: I18n.t("代理", "Proxy"); active: root.eff-rule-action == "proxy"; clicked => { root.custom-rule-action = "proxy"; } }
-                    RuleToneSegment { label: I18n.t("拒绝", "Reject"); tone: "danger"; active: root.eff-rule-action == "reject"; clicked => { root.custom-rule-action = "reject"; } }
+                    RuleToneSegment { label: I18n.t("拦截", "Block"); tone: "danger"; active: root.eff-rule-action == "reject"; clicked => { root.custom-rule-action = "reject"; } }
                 }
             }
 
@@ -306,6 +305,11 @@ export component ConnectionInspectorCard inherits Rectangle {
                     clicked => {
                         root.create-rule-from-connection(root.display-target, root.dest-port, root.protocol, root.outbound, root.eff-rule-action);
                     }
+                }
+
+                if root.display-target != "" : NexusButton {
+                    label: I18n.t("诊断域名", "Diagnose");
+                    clicked => { root.diagnose-target(root.display-target); }
                 }
 
                 if root.conn-id != "" : NexusButton {

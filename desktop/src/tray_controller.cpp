@@ -8,7 +8,7 @@ namespace desktop {
             std::string_view status = snap.is_en ? "Disconnected" : "未连接";
             if (snap.state == TrayState::running) status = snap.is_en ? "Connected" : "已连接";
             else if (snap.state == TrayState::tun_active) status = snap.is_en ? "TUN Active" : "TUN 运行中";
-            else if (snap.state == TrayState::degraded) status = snap.is_en ? "Degraded" : "连接波动";
+            else if (snap.state == TrayState::degraded) status = snap.is_en ? "Issue" : "连接异常";
 
             auto line = std::format("Nexus · {}", status);
             if (snap.core_running && !snap.active_node.empty()) {
@@ -158,7 +158,7 @@ namespace desktop {
             snap.window_visible ? (en ? "Hide Window" : "隐藏主窗口") : (en ? "Show Window" : "显示主窗口"),
             true, false, {}});
         items.push_back({kMenuToggleCore, TrayMenuKind::action,
-            snap.core_running ? (en ? "Disconnect" : "停止连接") : (en ? "Connect" : "一键连接"),
+            snap.core_running ? (en ? "Disconnect" : "断开") : (en ? "Connect" : "连接"),
             true, false, {}});
         items.push_back({kMenuSep1, TrayMenuKind::separator, {}, false, false, {}});
 
@@ -171,7 +171,7 @@ namespace desktop {
         bool const is_global = snap.outbound_mode == "global";
         bool const is_direct = snap.outbound_mode == "direct";
         bool const is_rule = !is_global && !is_direct;
-        items.push_back({kMenuModeSubmenu, TrayMenuKind::submenu, en ? "Routing Mode" : "分流模式", true, false, {
+        items.push_back({kMenuModeSubmenu, TrayMenuKind::submenu, en ? "Mode" : "模式", true, false, {
             {kMenuModeRule, TrayMenuKind::radio, en ? "Rule" : "规则", true, is_rule, {}},
             {kMenuModeGlobal, TrayMenuKind::radio, en ? "Global" : "全局", true, is_global, {}},
             {kMenuModeDirect, TrayMenuKind::radio, en ? "Direct" : "直连", true, is_direct, {}},
@@ -192,7 +192,7 @@ namespace desktop {
         }
 
         if (snap.profiles.size() > 1) {
-            TrayMenuItem sub{kMenuProfilesSubmenu, TrayMenuKind::submenu, en ? "Profiles" : "配置档案", true, false, {}};
+            TrayMenuItem sub{kMenuProfilesSubmenu, TrayMenuKind::submenu, en ? "Outbounds" : "节点", true, false, {}};
             std::size_t const limit = std::min(snap.profiles.size(), kMaxProfiles);
             sub.children.reserve(limit);
             for (std::size_t i = 0; i < limit; ++i) {
@@ -206,7 +206,7 @@ namespace desktop {
         items.push_back({kMenuSep2, TrayMenuKind::separator, {}, false, false, {}});
         items.push_back({kMenuProbe, TrayMenuKind::action, en ? "Test Latency" : "立即测速", online, false, {}});
         items.push_back({kMenuFlushFakeIp, TrayMenuKind::action,
-            en ? "Flush FakeIP" : "清空 FakeIP 映射", online, false, {}});
+            en ? "Flush FakeIP" : "刷新 FakeIP", online, false, {}});
         items.push_back({kMenuClearDnsCache, TrayMenuKind::action,
             en ? "Clear DNS Cache" : "清空 DNS 缓存", online, false, {}});
         items.push_back({kMenuCopyProxy, TrayMenuKind::action,

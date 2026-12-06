@@ -27,6 +27,15 @@ namespace {
         return nullptr;
     }
 
+    auto find_exact_label(std::vector<desktop::TrayMenuItem> const& items, std::string_view exact)
+        -> desktop::TrayMenuItem const* {
+        for (auto const& it : items) {
+            if (it.label == exact) return &it;
+            if (auto const* child = find_exact_label(it.children, exact)) return child;
+        }
+        return nullptr;
+    }
+
     auto collect_ids_and_check_no_jargon(
         std::vector<desktop::TrayMenuItem> const& items,
         std::unordered_set<std::int32_t>& ids) -> void {
@@ -103,7 +112,7 @@ namespace {
         deg_en.active_latency.clear();
         deg_en.download_rate.clear();
         deg_en.upload_rate.clear();
-        expect(desktop::format_tray_tooltip(deg_en) == "Nexus · Degraded · hk-edge-01",
+        expect(desktop::format_tray_tooltip(deg_en) == "Nexus · Issue · hk-edge-01",
             "en degraded tooltip without empty latency/speed");
     }
 
@@ -120,14 +129,14 @@ namespace {
                menu[1].label == "↓ 12.4 MB/s · ↑ 1.2 MB/s", "disabled speed header");
 
         auto const* hide_it = find_by_label(menu, "隐藏主窗口");
-        auto const* stop_it = find_by_label(menu, "停止连接");
+        auto const* stop_it = find_exact_label(menu, "断开");
         auto const* proxy_it = find_by_label(menu, "系统代理");
         auto const* tun_it = find_by_label(menu, "TUN 模式");
-        auto const* mode_sub = find_by_label(menu, "分流模式");
+        auto const* mode_sub = find_exact_label(menu, "模式");
         auto const* node_sub = find_by_label(menu, "快捷切换节点");
-        auto const* prof_sub = find_by_label(menu, "配置档案");
+        auto const* prof_sub = find_exact_label(menu, "节点");
         auto const* probe_it = find_by_label(menu, "立即测速");
-        auto const* fakeip_it = find_by_label(menu, "清空 FakeIP 映射");
+        auto const* fakeip_it = find_by_label(menu, "刷新 FakeIP");
         auto const* dns_it = find_by_label(menu, "清空 DNS 缓存");
         auto const* copy_it = find_by_label(menu, "复制终端代理");
         auto const* reload_it = find_by_label(menu, "重载配置");
@@ -178,10 +187,10 @@ namespace {
                en_dns && !en_dns->enabled && en_reload && !en_reload->enabled,
             "core-dependent tray items disabled when core is offline");
         expect(find_by_label(en_menu, "↓") == nullptr, "speed header omitted when core offline");
-        expect(find_by_label(en_menu, "Profiles") == nullptr, "profiles submenu omitted when <= 1 profile");
+        expect(find_by_label(en_menu, "Outbounds") == nullptr, "outbounds submenu omitted when <= 1 outbound");
         auto const* en_copy = find_by_label(en_menu, "Copy Proxy Env");
         expect(en_copy && !en_copy->enabled, "copy proxy disabled when command empty");
-        auto const* en_modes = find_by_label(en_menu, "Routing Mode");
+        auto const* en_modes = find_exact_label(en_menu, "Mode");
         expect(en_modes && en_modes->children[1].checked, "global radio checked");
         auto const* en_nodes = find_by_label(en_menu, "Quick Nodes");
         expect(en_nodes && !en_nodes->enabled && en_nodes->children.size() == 8 && !en_nodes->children[0].enabled,
@@ -223,13 +232,13 @@ namespace {
 
         auto menu = tray.menu_items();
         expect(tray.dispatch_menu_id(find_by_label(menu, "隐藏主窗口")->id) && toggle_win_cnt == 1, "dispatch toggle window");
-        expect(tray.dispatch_menu_id(find_by_label(menu, "停止连接")->id) && toggle_core_cnt == 1, "dispatch toggle core");
+        expect(tray.dispatch_menu_id(find_exact_label(menu, "断开")->id) && toggle_core_cnt == 1, "dispatch toggle core");
         expect(tray.dispatch_menu_id(find_by_label(menu, "系统代理")->id) && proxy_toggles.size() == 1 && !proxy_toggles.back(),
             "dispatch system proxy sends inverted bool (true -> false)");
         expect(tray.dispatch_menu_id(find_by_label(menu, "TUN 模式")->id) && tun_toggles.size() == 1 && tun_toggles.back(),
             "dispatch TUN mode sends inverted bool (false -> true)");
 
-        auto const* mode_sub = find_by_label(menu, "分流模式");
+        auto const* mode_sub = find_exact_label(menu, "模式");
         expect(tray.dispatch_menu_id(mode_sub->children[1].id) && switched_mode == "global", "dispatch global mode");
         expect(tray.dispatch_menu_id(mode_sub->children[2].id) && switched_mode == "direct", "dispatch direct mode");
         expect(tray.dispatch_menu_id(mode_sub->children[0].id) && switched_mode == "rule", "dispatch rule mode");
@@ -240,12 +249,12 @@ namespace {
         expect(tray.dispatch_menu_id(node_sub->children[2].id) && selected_group == "Auto" && selected_node == "sg-core-03",
             "empty node group falls back to active_group");
 
-        auto const* prof_sub = find_by_label(menu, "配置档案");
+        auto const* prof_sub = find_exact_label(menu, "节点");
         expect(tray.dispatch_menu_id(prof_sub->children[1].id) && activated_profile == "work",
             "dispatch profile activation");
 
         expect(tray.dispatch_menu_id(find_by_label(menu, "立即测速")->id) && probe_cnt == 1, "dispatch probe");
-        expect(tray.dispatch_menu_id(find_by_label(menu, "清空 FakeIP 映射")->id) && fakeip_cnt == 1, "dispatch flush fakeip");
+        expect(tray.dispatch_menu_id(find_by_label(menu, "刷新 FakeIP")->id) && fakeip_cnt == 1, "dispatch flush fakeip");
         expect(tray.dispatch_menu_id(find_by_label(menu, "清空 DNS 缓存")->id) && dns_cnt == 1, "dispatch clear dns cache");
         expect(tray.dispatch_menu_id(find_by_label(menu, "复制终端代理")->id) && copy_cnt == 1, "dispatch copy proxy");
         expect(tray.dispatch_menu_id(find_by_label(menu, "重载配置")->id) && reload_cnt == 1, "dispatch reload");
@@ -300,7 +309,7 @@ namespace {
             "TUN dispatch rejected when core offline");
         expect(!tray.dispatch_menu_id(find_by_label(menu, "立即测速")->id) && probe_cnt == 1,
             "probe dispatch rejected when core offline");
-        expect(!tray.dispatch_menu_id(find_by_label(menu, "清空 FakeIP 映射")->id) && fakeip_cnt == 1,
+        expect(!tray.dispatch_menu_id(find_by_label(menu, "刷新 FakeIP")->id) && fakeip_cnt == 1,
             "flush fakeip dispatch rejected when core offline");
         expect(!tray.dispatch_menu_id(find_by_label(menu, "清空 DNS 缓存")->id) && dns_cnt == 1,
             "clear dns cache dispatch rejected when core offline");

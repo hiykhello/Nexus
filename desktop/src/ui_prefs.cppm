@@ -6,8 +6,8 @@ export namespace desktop {
     struct UiPrefs {
         std::string theme_preference = "system";
         std::string accent_preset = "ocean";
-        float window_opacity = 0.88f;
-        bool blur_enabled = true;
+        float window_opacity = 1.0f;
+        bool blur_enabled = false;
         std::string language = "system";
         std::string outbound_mode = "rule";
         float sidebar_width = 196.0f;

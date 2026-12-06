@@ -114,11 +114,11 @@ namespace desktop_ui_helpers {
 
     inline auto append_tun_rollback_notice(std::string& msg, TunRollbackResult const& rb, bool en) -> void {
         if (!rb.host_restored && !rb.config_restored) {
-            msg += en ? " (rollback failed: host config & runtime KDL)" : "（回滚失败：宿主配置与运行配置）";
+            msg += en ? " (rollback failed: network & runtime config)" : "（回滚失败：网络与运行配置）";
         } else if (!rb.host_restored) {
-            msg += en ? " (rollback failed: host config)" : "（回滚失败：宿主配置）";
+            msg += en ? " (rollback failed: network config)" : "（回滚失败：网络配置）";
         } else if (!rb.config_restored) {
-            msg += en ? " (rollback failed: runtime KDL)" : "（回滚失败：运行配置）";
+            msg += en ? " (rollback failed: runtime config)" : "（回滚失败：运行配置）";
         }
     }
 
@@ -235,7 +235,7 @@ namespace desktop_ui_helpers {
     inline auto append_tun_recovery_notice(std::string& msg, TunExceptionRecoveryResult const& rec, bool en) -> void {
         append_tun_rollback_notice(msg, rec.rollback, en);
         if (rec.recovery_attempted && !rec.core_recovered) {
-            msg += en ? " (failed to restart previous core)" : "（恢复启动失败）";
+            msg += en ? " (failed to restart previous service)" : "（恢复启动失败）";
         }
     }
 }

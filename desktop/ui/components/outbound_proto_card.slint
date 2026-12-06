@@ -76,8 +76,8 @@ export component OutboundProtoCard inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: 6px;
-        Text { width: 62px; text: I18n.t("别名", "Remarks"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusInput { min-width: 80px; horizontal-stretch: 1; text <=> root.tag; placeholder-text: "东京 IPLC-01"; }
+        Text { width: 62px; text: I18n.t("名称", "Name"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        NexusInput { min-width: 80px; horizontal-stretch: 1; text <=> root.tag; placeholder-text: "HK-01"; }
         Text { text: I18n.t("端口", "Port"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { width: 72px; mono: true; text <=> root.port; placeholder-text: "443"; }
     }
@@ -123,7 +123,7 @@ export component OutboundProtoCard inherits VerticalLayout {
 
     if root.proto == "vless" : HorizontalLayout {
         spacing: 6px;
-        Text { width: 62px; text: "Flow"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 62px; text: I18n.t("流控", "Flow"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusSelect { horizontal-stretch: 1; options: ["none", "xtls-rprx-vision"]; current-value <=> root.flow; }
         Text { text: "UDP"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusSelect { width: 96px; options: ["xudp", "packetaddr", "none"]; current-value <=> root.packet-encoding; }
@@ -149,14 +149,14 @@ export component OutboundProtoCard inherits VerticalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("密码", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { min-width: 72px; horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("认证密码", "Auth password"); }
-            Text { text: I18n.t("跳端口", "Ports"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { text: I18n.t("端口跳跃", "Port Hop"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 96px; mono: true; text <=> root.hy2-ports; placeholder-text: "20000-40000"; }
         }
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: "Salamander"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { min-width: 56px; horizontal-stretch: 1; mono: true; password: true; text <=> root.hy2-salamander; placeholder-text: I18n.t("混淆密码(可选)", "Optional obfs"); }
-            Text { text: I18n.t("跳间隔ms", "Hop ms"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { text: I18n.t("跳跃间隔", "Hop (ms)"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 64px; mono: true; text <=> root.hy2-hop-interval; placeholder-text: "30000"; }
         }
         HorizontalLayout {
@@ -178,9 +178,9 @@ export component OutboundProtoCard inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 8px;
-            Text { width: 62px; text: I18n.t("拥塞控制", "CC"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("拥塞控制", "Congestion"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusSelect { width: 96px; options: ["bbr", "cubic", "reno"]; current-value <=> root.tuic-cc; }
-            NexusSwitch { text: "UDP over Stream"; checked <=> root.tuic-udp-over-stream; }
+            NexusSwitch { text: I18n.t("流式 UDP", "UDP over Stream"); checked <=> root.tuic-udp-over-stream; }
             Rectangle { horizontal-stretch: 1; }
         }
     }
@@ -257,14 +257,14 @@ export component OutboundProtoCard inherits VerticalLayout {
         Text { width: 62px; text: "Tor"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         Text {
             horizontal-stretch: 1;
-            text: I18n.t("本地 Tor SOCKS5 出口 (默认 127.0.0.1:9050)", "Local Tor SOCKS5 exit (default 127.0.0.1:9050)");
+            text: I18n.t("本地 Tor 端口 (127.0.0.1:9050)", "Local Tor port (127.0.0.1:9050)");
             font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center;
         }
     }
 
     if root.proto == "naive" : HorizontalLayout {
         spacing: 6px;
-        Text { width: 62px; text: I18n.t("承载协议", "Quic/H2"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 62px; text: I18n.t("协议", "Protocol"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusChip { chip-height: 26px; label: "h2"; active: root.naive-proto == "h2"; clicked => { root.naive-proto = "h2"; } }
         NexusChip { chip-height: 26px; label: "h3"; active: root.naive-proto == "h3"; clicked => { root.naive-proto = "h3"; } }
         Rectangle { horizontal-stretch: 1; }
@@ -280,7 +280,7 @@ export component OutboundProtoCard inherits VerticalLayout {
 
     if root.proto == "ssh" : HorizontalLayout {
         spacing: 6px;
-        Text { width: 62px; text: "HostKey"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 62px; text: I18n.t("主机指纹", "Host Key"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ssh-host-sha; placeholder-text: I18n.t("必填 SHA-256 指纹", "Required SHA-256"); }
     }
 }

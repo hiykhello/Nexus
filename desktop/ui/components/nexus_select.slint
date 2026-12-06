@@ -3,6 +3,8 @@ import { Theme } from "../theme.slint";
 
 export component NexusSelect inherits Rectangle {
     in property <[string]> options: [];
+    in property <[string]> labels: [];
+    in property <string> display-text: "";
     in-out property <string> current-value: "";
     in property <string> prefix: "";
     in property <string> all-label: "";
@@ -21,6 +23,10 @@ export component NexusSelect inherits Rectangle {
 
     pure function display-opt(v: string) -> string {
         (root.all-label != "" && v == "all") ? root.all-label : v
+    }
+
+    pure function shown-current() -> string {
+        root.display-text != "" ? root.display-text : root.display-opt(root.current-value)
     }
 
     forward-focus: sel-focus;
@@ -43,7 +49,7 @@ export component NexusSelect inherits Rectangle {
     animate background { duration: Motion.fast; }
 
     accessible-role: combobox;
-    accessible-label: root.prefix != "" ? root.prefix + " " + root.display-opt(root.current-value) : root.display-opt(root.current-value);
+    accessible-label: root.prefix != "" ? root.prefix + " " + root.shown-current() : root.shown-current();
     accessible-action-default => {
         root.open-popup();
     }
@@ -84,7 +90,7 @@ export component NexusSelect inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             min-width: 0px;
-            text: root.display-opt(root.current-value);
+            text: root.shown-current();
             font-size: 12px;
             font-weight: 600;
             font-family: root.mono ? Theme.mono-font : "";
@@ -191,7 +197,7 @@ export component NexusSelect inherits Rectangle {
                                 Text {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    text: root.display-opt(opt);
+                                    text: (idx < root.labels.length && root.labels[idx] != "") ? root.labels[idx] : root.display-opt(opt);
                                     font-size: 12px;
                                     font-weight: is-current ? 700 : 500;
                                     font-family: root.mono ? Theme.mono-font : "";
