@@ -187,7 +187,7 @@ namespace relay::naive_out_detail {
         bool fast_open = false;
         std::optional<std::size_t> bootstrap;
         std::uint32_t timeout_ms = 10000;
-        std::size_t max_sessions = 8;
+        std::size_t max_sessions = 0;
         TcpSocketOptions options;
         tls::ShapedClientProfile tls;
         quic_ech::Profile ech;

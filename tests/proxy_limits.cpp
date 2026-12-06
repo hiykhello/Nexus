@@ -197,8 +197,9 @@ static auto handshake_deadline(std::uint16_t port) -> bool {
     return next.fd >= 0 && greet(next.fd);
 }
 
-static auto run_test(std::function<bool(std::uint16_t)> const& test, unsigned workers) -> bool {
+static auto run_test(std::function<bool(std::uint16_t)> const& test, unsigned workers, std::size_t limit = 0) -> bool {
     relay::Server server;
+    if (limit && !server.set_session_limit(limit)) return false;
     auto port = server.start(0,relay::Inbound::socks5,workers);
     if (!port) { std::cerr << "proxy start failed: " << port.error() << '\n'; return false; }
     std::atomic_bool stop{false};
@@ -230,6 +231,6 @@ static auto start_rollback() -> bool {
 int main(int argc, char** argv) {
     auto workers=argc==2 ? static_cast<unsigned>(std::stoul(argv[1])) : 1;
     if (workers>1 && !start_rollback()) return 1;
-    if (!run_test(concurrent_transfer,workers) || !run_test(capacity,workers) || !run_test(handshake_deadline,workers)) return 1;
+    if (!run_test(concurrent_transfer,workers) || !run_test(capacity,workers,64) || !run_test(handshake_deadline,workers)) return 1;
     std::cout << "SOCKS5 concurrent transfers, session limit, recovery and handshake deadline passed\n";
 }

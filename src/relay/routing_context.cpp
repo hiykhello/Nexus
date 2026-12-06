@@ -184,9 +184,9 @@ namespace relay {
 
 
     auto Server::set_session_limit(std::size_t maximum) -> bool {
-        if (!maximum || running || (listener && listener->is_open()) || !workers.empty() ||
+        if (running || (listener && listener->is_open()) || !workers.empty() ||
             traffic || quota.used()!=0) return false;
-        quota=SessionQuota(maximum);
+        quota=SessionQuota(maximum ? maximum : std::numeric_limits<std::size_t>::max());
         return true;
     }
 

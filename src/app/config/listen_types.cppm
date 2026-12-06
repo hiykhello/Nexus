@@ -60,7 +60,7 @@ export namespace config {
         std::string service_name, authority;
         ResponsePolicy response_policy = ResponsePolicy::standard;
         std::size_t input_window = 2 * 1024 * 1024, message_bytes = 1024 * 1024 + 64, hunk_bytes = 1024 * 1024;
-        std::size_t output_bytes = 2 * 1024 * 1024, output_messages = 64, library_bytes = 4 * 1024 * 1024, max_sessions = 64;
+        std::size_t output_bytes = 2 * 1024 * 1024, output_messages = 64, library_bytes = 4 * 1024 * 1024, max_sessions = 0;
         std::optional<std::uint32_t> max_concurrent_streams{}; // unset => client: 0 (unbounded), server: 250; explicit 0 = unbounded
         bool tcp_fast_open = false;
         std::uint32_t idle_timeout_ms = 0, ping_timeout_ms = 0;

@@ -181,7 +181,7 @@ export namespace relay {
         std::shared_ptr<FixedUdpInbound> fixed_udp_inbound;
         auto start_fixed_udp(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
         auto poll_fixed_udp(Clock::time_point) -> void; auto drain_fixed_udp() noexcept -> void; auto stop_fixed_udp() noexcept -> void;
-        SessionQuota quota{64};
+        SessionQuota quota{std::numeric_limits<std::size_t>::max()};
         std::shared_ptr<PrincipalPolicy const> principals;
         std::optional<SessionQuota> splice_pipes;
         std::optional<DnsRouting> dns_routing;
@@ -457,7 +457,7 @@ export namespace relay {
             std::optional<std::string_view> password_file, std::optional<std::string_view> private_key_file,
             std::span<std::array<std::uint8_t, 32> const> host_key_sha256, std::string_view cipher = {},
             std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, std::uint32_t keepalive_ms = 30000,
-            std::size_t max_sessions = 16, TcpSocketOptions options = {}, bool fast_open = false) -> std::expected<std::size_t, std::string>;
+            std::size_t max_sessions = 0, TcpSocketOptions options = {}, bool fast_open = false) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_naive(config::NaiveOutbound const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_openvpn(config::OpenVpnClientEndpoint const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_openconnect(config::OpenConnectEndpoint const&) -> std::expected<std::size_t, std::string>;

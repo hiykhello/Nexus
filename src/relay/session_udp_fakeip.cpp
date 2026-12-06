@@ -16,7 +16,7 @@ namespace relay::session_udp_detail {
         request.status = socks5::Status::accepted;
         request.address_type = packet.address_type;
         request.address_length = packet.address_length;
-        request.address = packet.address;
+        std::ranges::copy(packet.address, request.address.begin());
         request.port = packet.port;
         return dns::translate_fakeip_request(*session.fakeip, request, session.fakeip_view);
     }
@@ -24,7 +24,7 @@ namespace relay::session_udp_detail {
     auto udp_fakeip_domain(socks5::UdpDatagram packet, socks5::Request const& request) -> socks5::UdpDatagram {
         packet.address_type = request.address_type;
         packet.address_length = request.address_length;
-        packet.address = request.address;
+        std::ranges::copy(request.address, packet.address.begin());
         return packet;
     }
 

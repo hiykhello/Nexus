@@ -45,7 +45,6 @@ export namespace hysteria2 {
                 (!retry_burst || (*retry_burst>=1 && *retry_burst<=10000)) &&
                 (!retry_rate_per_second || *retry_rate_per_second<=100000) &&
                 (!retry_burst || !retry_rate_per_second || *retry_rate_per_second>0) &&
-                (!max_sessions || (*max_sessions>=1 && *max_sessions<=256)) &&
                 (!salamander_password || !salamander_password->empty()) &&
                 (!max_udp_payload_size || (*max_udp_payload_size>=1200+(salamander_password ? 8 : 0) && *max_udp_payload_size<=1500));
         }

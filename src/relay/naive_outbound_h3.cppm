@@ -230,7 +230,7 @@ namespace relay::naive_out_detail {
         bool padding = false;
         std::optional<std::size_t> bootstrap;
         std::uint32_t timeout_ms = 10000;
-        std::size_t max_sessions = 8;
+        std::size_t max_sessions = 0;
         TcpSocketOptions options;
         std::unique_ptr<masque::ClientProfile> client_profile;
         quic_ech::Profile ech;

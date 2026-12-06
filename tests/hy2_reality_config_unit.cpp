@@ -73,7 +73,11 @@ routing {{ final "hy"; }}
         check(!config_windows("stateless-retry \"off\""),"outbound rejects stateless-retry");
         check(!config_windows("max-sessions 128"),"outbound rejects max-sessions");
         check(!config_windows("congestion-control \"unknown\""),"reject unknown CC");
-        check(!config_windows("max-streams-per-connection 61"),"reject max-streams > 60");
+        auto ms_unbounded=config_windows("max-streams-per-connection 0");
+        check(ms_unbounded && ms_unbounded->hysteria2_outbounds.front().config.transport.max_streams_per_connection==0,"accept max-streams 0 (auto/unbounded)");
+        auto ms_high=config_windows("max-streams-per-connection 128");
+        check(ms_high && ms_high->hysteria2_outbounds.front().config.transport.max_streams_per_connection==128,"accept high max-streams without hard 60 clamp");
+        check(!config_windows("max-streams-per-connection -1"),"reject negative max-streams");
         using ProdProfile=hysteria2::TransportProfile<64,262144>;
         auto prod_settings=ProdProfile::settings(hysteria2::TransportOptions{});
         auto prod_params=ProdProfile::parameters(hysteria2::TransportOptions{});

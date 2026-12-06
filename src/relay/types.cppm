@@ -51,7 +51,7 @@ export namespace relay {
     };
     struct Hysteria2DialTuning {
         bool connection_reuse = true;
-        std::size_t max_streams_per_connection = 48;
+        std::size_t max_streams_per_connection = 0; // 0 = auto up to QUIC carrier limit
         std::uint32_t pool_idle_timeout_ms = 60000;
         std::string_view congestion_control = "cubic";
     };

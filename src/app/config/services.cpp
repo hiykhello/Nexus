@@ -211,7 +211,7 @@ namespace config {
                 if (!mode_s || !ch_s || !eh_s || !th_s || !ms_s || !hb_s || !cp_s || !ep_s || !tp_s)
                     return error("invalid reverse-tunnel properties");
                 std::size_t expected = 1u + *mode_s + *ch_s + *eh_s + *th_s + *ms_s + *hb_s + *cp_s + *ep_s + *tp_s;
-                if (child.properties.size() != expected || !ms || ms > 4096 || !hb ||
+                if (child.properties.size() != expected || !hb ||
                     (cfg.mode != "server" && cfg.mode != "client") || cp > 65535 || ep > 65535 || tp > 65535)
                     return error("invalid reverse-tunnel properties");
                 cfg.max_streams = static_cast<std::size_t>(ms);

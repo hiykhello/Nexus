@@ -138,7 +138,7 @@ export namespace config {
     using TrojanOutbound=PasswordTlsOutbound;
     struct NamedTrojanOutbound { std::string name; TrojanOutbound config; };
     struct AnyTlsPool {
-        std::size_t max_sessions=64,min_idle=0;
+        std::size_t max_sessions=0,min_idle=0; // 0 = unbounded (aligned with sing-box)
         std::uint32_t idle_timeout_ms=30000,check_interval_ms=30000;
     };
     struct AnyTlsOutbound { PasswordTlsOutbound connection; AnyTlsPool pool; };
@@ -203,7 +203,7 @@ export namespace config {
         TcpProxyProtocol protocol=TcpProxyProtocol::socks5;
         bool udp=false;
         HttpProxyVersion http_version=HttpProxyVersion::h1;
-        std::size_t max_sessions=16;
+        std::size_t max_sessions=0; // 0 = unbounded (aligned with Go http2.Transport)
         std::uint32_t handshake_timeout_ms=10000,idle_timeout_ms=60000;
         std::size_t native_bytes=8*1024*1024;
         std::optional<TcpProxyTls> tls;

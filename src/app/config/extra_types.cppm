@@ -66,7 +66,7 @@ export namespace config {
         TlsFingerprint fingerprint = TlsFingerprint::native;
         bool padding = true;
         std::vector<std::pair<std::string, std::string>> extra_headers;
-        std::size_t max_sessions = 8;
+        std::size_t max_sessions = 0; // 0 = unbounded
         std::uint32_t connect_timeout_ms = 10000, handshake_timeout_ms = 10000, idle_timeout_ms = 60000;
         std::size_t native_bytes = 8 * 1024 * 1024;
         std::optional<std::string> bootstrap_resolver, detour;
@@ -89,7 +89,7 @@ export namespace config {
         std::optional<std::string> bootstrap_resolver, detour;
         std::optional<std::size_t> bootstrap_index, detour_index;
         std::uint32_t connect_timeout_ms = 10000, keepalive_interval_ms = 30000;
-        std::size_t max_sessions = 16;
+        std::size_t max_sessions = 0; // 0 = unbounded (aligned with sing-box)
         platform::TcpSocketOptions tcp_options;
         std::optional<bool> tcp_fast_open;
     };

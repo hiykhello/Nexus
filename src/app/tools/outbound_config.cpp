@@ -199,7 +199,7 @@ namespace cli {
                 transport.idle_timeout_ms,transport.native_bytes,transport.udp,
                 transport.salamander_password_file ? std::optional<std::string_view>(*transport.salamander_password_file) : std::nullopt,
                 transport.max_udp_payload_size,transport.disable_path_mtu_discovery,transport.send_bps,transport.receive_bps,transport.disable_compensation,outbound.fingerprint,transport.lazy_tcp_response,outbound.ech,transport.receive_windows,outbound.certificate_sha256,transport.port_ranges,transport.hop_interval_ms,transport.hop_interval_max_ms,
-                relay::Hysteria2DialTuning{transport.connection_reuse,transport.max_streams_per_connection.value_or(48),transport.pool_idle_timeout_ms.value_or(60000),transport.congestion_control});
+                relay::Hysteria2DialTuning{transport.connection_reuse,transport.max_streams_per_connection.value_or(0),transport.pool_idle_timeout_ms.value_or(60000),transport.congestion_control});
             if (!prepared) { return std::unexpected("Hysteria2 configuration: "+prepared.error()); }
         }
         for (auto const& named:config.snell_outbounds) {

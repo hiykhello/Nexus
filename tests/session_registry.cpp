@@ -32,7 +32,16 @@ auto consistent(Owners const& owners,std::vector<p::Session*> const& registry) -
 }
 
 auto removals() -> bool {
+    {
+        p::Server unlimited;
+        Owners many;
+        if (!attach(unlimited,many,128)) return false;
+        many.clear();
+        if (!unlimited.set_session_limit(0)) return false;
+        if (!attach(unlimited,many,128)) return false;
+    }
     p::Server server;
+    if (!server.set_session_limit(64)) return false;
     Owners owners;
     if (!attach(server,owners,64) || server.acquire_session()) return false;
     auto* registry=owners.front()->registry;

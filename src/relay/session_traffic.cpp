@@ -443,9 +443,11 @@ namespace relay {
     }
 
     auto Server::enable_traffic_stats(std::size_t packet_slots) -> bool {
-        if (running || !workers.empty() || !sessions.empty() ||
-            packet_slots > std::numeric_limits<std::size_t>::max() - quota.limit()) return false;
-        traffic_slot_limit = quota.limit() + packet_slots;
+        if (running || !workers.empty() || !sessions.empty()) return false;
+        auto const lim = quota.limit();
+        traffic_slot_limit = packet_slots > std::numeric_limits<std::size_t>::max() - lim
+            ? std::numeric_limits<std::size_t>::max()
+            : lim + packet_slots;
         if (!traffic) traffic = std::make_shared<TrafficRegistry>(traffic_slot_limit);
         return true;
     }

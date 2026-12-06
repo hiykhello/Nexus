@@ -5,7 +5,7 @@ export namespace net {
     using PoolClock=std::chrono::steady_clock;
     enum class PoolError { closed,full,exhausted,invalid };
     struct PoolOptions {
-        std::size_t max_sessions=64,min_idle=0;
+        std::size_t max_sessions=0,min_idle=0; // 0 = unbounded (aligned with sing-box)
         std::chrono::milliseconds idle_timeout{30000},check_interval{30000};
         std::optional<std::size_t> max_leases{};
         auto valid() const noexcept -> bool {

@@ -57,7 +57,7 @@ export namespace config {
 
     struct ReverseTunnelServiceConfig {
         std::string token;
-        std::size_t max_streams = 256;
+        std::size_t max_streams = 0; // 0 = unbounded
         std::uint32_t heartbeat_timeout_ms = 30000;
         std::string mode = "server";
         std::string control_host = "127.0.0.1";

@@ -129,15 +129,15 @@ namespace config {
                     if(field.name=="max-sessions") {
                         if(!inbound)return kdl::error("Hysteria2 max-sessions is inbound only");
                         auto value=kdl::integer(field);
-                        if(result.max_sessions || !value || *value<1 || *value>256)
-                            return kdl::error("Hysteria2 max-sessions must be 1..256");
+                        if(result.max_sessions || !value)
+                            return kdl::error("Hysteria2 max-sessions must be a non-negative integer");
                         result.max_sessions=static_cast<std::size_t>(*value);continue;
                     }
                     if(field.name=="max-streams-per-connection") {
                         if(inbound)return kdl::error("Hysteria2 max-streams-per-connection is outbound only");
                         auto value=kdl::integer(field);
-                        if(result.max_streams_per_connection || !value || *value<1 || *value>60)
-                            return kdl::error("Hysteria2 max-streams-per-connection must be 1..60");
+                        if(result.max_streams_per_connection || !value)
+                            return kdl::error("Hysteria2 max-streams-per-connection must be a non-negative integer");
                         result.max_streams_per_connection=static_cast<std::size_t>(*value);continue;
                     }
                     if(field.name=="pool-idle-timeout-ms") {

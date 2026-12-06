@@ -30,7 +30,7 @@ namespace relay::transport_detail {
         grpc::RequestProfile request;
         grpc::ResponsePolicy response = grpc::ResponsePolicy::standard;
         grpc::Limits limits{};
-        std::size_t max_sessions = 64;
+        std::size_t max_sessions = 0;
         bool tcp_fast_open = false;
     };
 

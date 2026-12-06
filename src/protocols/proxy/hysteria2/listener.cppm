@@ -142,7 +142,7 @@ export namespace hysteria2 {
                     auto verified=std::exchange(permit,std::nullopt);
                     if(verified && !std::ranges::equal(verified->retry.bytes(),std::span(initial.dcid.data).first(initial.dcid.datalen)))return std::unexpected(n::err_callback_failure);
                     if(!verified && listener.options_.stateless_retry==StatelessRetry::always)return std::unexpected(n::err_callback_failure);
-                    if(listener.options_.max_sessions && listener.port_.size()>=*listener.options_.max_sessions)return static_cast<Session*>(nullptr);
+                    if(listener.options_.max_sessions && *listener.options_.max_sessions>0 && listener.port_.size()>=*listener.options_.max_sessions)return static_cast<Session*>(nullptr);
                     auto& entry=bundles[owner.slot];if(entry)return std::unexpected(n::err_callback_failure);
                     std::optional<ConnectionState> connection;
                     if constexpr(requires{listener.hooks_.admit(owner,peer);})connection=listener.hooks_.admit(owner,peer);

@@ -414,7 +414,7 @@ namespace relay {
         QuicEchOptions const& ech, bool dns_available,quic::ReceiveWindows windows,std::span<std::array<std::uint8_t,32> const> pins,
         std::span<config::PortRange const> port_ranges,std::uint32_t hop_interval_ms,std::uint32_t hop_interval_max_ms,Hysteria2DialTuning tuning) -> std::expected<TunnelFactory,std::string> {
         if (host.empty() || !port || !timeout || timeout>3600000 || !options.valid() || options.keepalive_configured() || options.bind_address_no_port.has_value() || options.multipath_tcp.has_value() ||
-            tuning.max_streams_per_connection<1 || tuning.max_streams_per_connection>60 || tuning.pool_idle_timeout_ms<1000 || tuning.pool_idle_timeout_ms>86400000)
+            tuning.pool_idle_timeout_ms<1000 || tuning.pool_idle_timeout_ms>86400000)
             return std::unexpected("invalid or unsupported Hysteria2 dial options");
         auto shape=tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
         if (!shape) return std::unexpected("invalid TLS fingerprint configuration");

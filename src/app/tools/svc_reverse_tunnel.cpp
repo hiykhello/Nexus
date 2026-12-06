@@ -248,7 +248,7 @@ namespace cli {
                     std::shared_ptr<MuxStream> st;
                     {
                         std::lock_guard lk(state_mu);
-                        if (is_server || streams.size() >= cfg.max_streams || streams.contains(f.stream_id)) {
+                        if (is_server || (cfg.max_streams > 0 && streams.size() >= cfg.max_streams) || streams.contains(f.stream_id)) {
                             (void)ch->send_frame({rt::FrameKind::reset_stream, f.stream_id, {}}); return true;
                         }
                         st = std::make_shared<MuxStream>(); st->id = f.stream_id; streams[f.stream_id] = st;

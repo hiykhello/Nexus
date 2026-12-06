@@ -30,7 +30,7 @@ namespace relay {
             ssh::ClientAuth auth;
             std::optional<std::size_t> bootstrap;
             std::uint32_t timeout_ms = 10000;
-            std::size_t max_sessions = 16;
+            std::size_t max_sessions = 0;
             TcpSocketOptions options;
             bool fast_open = false;
             WorkerEpoch workers_epoch{};

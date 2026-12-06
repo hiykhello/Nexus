@@ -75,7 +75,7 @@ namespace relay::reverse_tunnel {
     auto TunnelSession::open_stream(std::uint32_t stream_id) -> std::expected<Frame, std::string> {
         if (!registered_) return std::unexpected("session not registered");
         if (stream_id == 0 || streams_.contains(stream_id)) return std::unexpected("invalid or duplicate stream_id");
-        if (streams_.size() >= max_streams_) return std::unexpected("reverse-tunnel max_streams reached");
+        if (max_streams_ > 0 && streams_.size() >= max_streams_) return std::unexpected("reverse-tunnel max_streams reached");
         streams_.emplace(stream_id, StreamState{.id = stream_id});
         return Frame{.kind = FrameKind::open_stream, .stream_id = stream_id};
     }

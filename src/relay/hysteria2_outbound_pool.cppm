@@ -168,10 +168,12 @@ namespace relay::hy2_pool {
             collect();
             if (stopped) return nullptr;
             Node* best_ready = nullptr; Node* best_connecting = nullptr;
+            auto const carrier_cap = Node::Client::max_streams - 4;
+            auto const stream_cap = profile.max_mux_streams ? std::min<std::size_t>(profile.max_mux_streams, carrier_cap) : carrier_cap;
             for (auto& n : nodes) {
                 auto* node = n.get();
                 if (node == skip || !node->pooled || node->stopping || node->released || node->failed || node->done) continue;
-                if (node->active_streams >= profile.max_mux_streams || !node->matches(peer, ech)) continue;
+                if (node->active_streams >= stream_cap || !node->matches(peer, ech)) continue;
                 if (node->auth_ready && node->client.driver().running()) {
                     if (!best_ready || node->active_streams < best_ready->active_streams) best_ready = node;
                 } else if (node->connecting) {
@@ -181,7 +183,7 @@ namespace relay::hy2_pool {
             return best_ready ? best_ready : best_connecting;
         }
         auto create() -> Node* {
-            collect(); if (stopped || nodes.size() >= 256) return nullptr;
+            collect(); if (stopped) return nullptr;
             auto node = std::make_unique<Node>(env, profile, detour); auto* result = node.get();
             nodes.push_back(std::move(node)); return result;
         }

@@ -31,7 +31,7 @@ auto main() -> int {
         defaults->inbounds[0].type!=config::Inbound::anytls || !defaults->inbounds[0].anytls ||
         defaults->inbounds[0].trojan || !defaults->inbounds[0].listen_ipv6 || defaults->inbounds[0].anytls->users[0].name!="alice") return 1;
     auto const& pool=defaults->anytls_outbounds[0].config.pool;
-    if (pool.max_sessions!=64 || pool.min_idle || pool.idle_timeout_ms!=30000 || pool.check_interval_ms!=30000) return 2;
+    if (pool.max_sessions!=0 || pool.min_idle || pool.idle_timeout_ms!=30000 || pool.check_interval_ms!=30000) return 2;
     for (auto flag:{"#true","#false"}) {
         auto fast=document(std::string("tcp-fast-open ")+flag+";");
         if (!fast || fast->anytls_outbounds[0].config.connection.tcp_fast_open!=(std::string_view(flag)=="#true")) return 8;
@@ -60,7 +60,7 @@ tls { server-name "localhost"; ca-file "/tmp/ca"; verify #true; }
     auto large_pool=document("pool { max-sessions 512; min-idle 128; }");
     if (!large_pool || large_pool->anytls_outbounds[0].config.pool.max_sessions!=512 ||
         large_pool->anytls_outbounds[0].config.pool.min_idle!=128) return 4;
-    for (auto bad:{"pool { max-sessions -1; }","pool { min-idle 65; }",
+    for (auto bad:{"pool { max-sessions -1; }",
         "pool { idle-timeout-ms 0; }","pool { idle-timeout-ms 86400001; }","pool { check-interval-ms -1; }",
         "pool { max-sessions 1; min-idle 2; }","pool { min-idle 0; min-idle 1; }","pool { unknown 1; }",
         "pool value=1","pool {}\npool {}","pool { max-sessions #true; }","pool { min-idle 1 { unexpected 0; } }",
