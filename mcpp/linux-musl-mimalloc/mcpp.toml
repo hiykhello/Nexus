@@ -6,7 +6,7 @@
 name = "nexus-linux-musl-mimalloc"
 version = "0.1.0"
 standard = "c++26"
-mcpp = ">=2026.11.21.1"
+mcpp = ">=2026.12.4.1"
 
 [toolchain]
 bootstrap = "llvm@23.1.6"
@@ -43,6 +43,7 @@ io-uring = ["nexus/io-uring"]
 android-sidecar = ["nexus/android-sidecar"]
 
 [build]
+lock_wait = "5m"
 dialect_cxxflags = ["-fstack-protector-strong"]
 sources = []
 

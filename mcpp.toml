@@ -5,7 +5,7 @@ members = ["3rdparty/mcpp-corosio", "tests/dns-flight-copy", "tests/wireguard-en
 
 [workspace.package]
 standard = "c++26"
-mcpp = ">=2026.11.21.1"
+mcpp = ">=2026.12.4.1"
 
 [workspace.build]
 # Stack protector mode must match between the shared std BMI and every workspace member.
@@ -246,6 +246,7 @@ tun = { path = "src/net/tun", default-features = false, features = ["android-sid
 [build]
 target_budget = "24GiB"
 memory_threshold = "2GiB"
+lock_wait = "5m"
 # Match the static-link interface of the original Capy/Corosio recipes.
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
@@ -327,6 +328,7 @@ discover = ["!tests/tcp_socket_options.cpp"]
 
 [pack]
 include = ["docs/**", "packaging/**"]
+descriptions = ["pkg-config", "cps"]
 
 [workspace.profile.dev]
 opt = 0

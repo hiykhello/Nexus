@@ -10,14 +10,8 @@ package = {
       url = "https://github.com/P-H-C/phc-winner-argon2/archive/62358ba2123abd17fccf2a108a301d4b52c01a7c.tar.gz",
       sha256 = "d177732879114c07a5ab7e6533e61d2c9dff204044335537c89ed16e7d3e4e2f",
     } },
-    macosx = { ["20190702-nexus.2"] = {
-      url = "https://github.com/P-H-C/phc-winner-argon2/archive/62358ba2123abd17fccf2a108a301d4b52c01a7c.tar.gz",
-      sha256 = "d177732879114c07a5ab7e6533e61d2c9dff204044335537c89ed16e7d3e4e2f",
-    } },
-    windows = { ["20190702-nexus.2"] = {
-      url = "https://github.com/P-H-C/phc-winner-argon2/archive/62358ba2123abd17fccf2a108a301d4b52c01a7c.tar.gz",
-      sha256 = "d177732879114c07a5ab7e6533e61d2c9dff204044335537c89ed16e7d3e4e2f",
-    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
   },
   mcpp = { language = "c++26", c_standard = "gnu11", import_std = false,
     include_dirs = { "*/include", "*/src" }, private_include_dirs = { "*/src" },

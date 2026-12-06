@@ -1,6 +1,6 @@
 # mcpp 工作区与构建参考
 
-Nexus 使用 `mcpp`（`>= 2026.11.21.1`）多包工作区统一组织全部 C++26 Modules、跨平台构建视图、原生 `build.mcpp` 构建插件、两阶段 LLVM PGO 流水线、特性裁剪与离线锁定依赖。包边界与可选 API 约定见[模块与可选功能](../development/module-feature-policy.md)，源码目录结构见[源码目录规划](../architecture/source-tree.md)。
+Nexus 使用 `mcpp`（`>= 2026.12.4.1`）多包工作区统一组织全部 C++26 Modules、跨平台构建视图、原生 `build.mcpp` 构建插件、两阶段 LLVM PGO 流水线、特性裁剪与离线锁定依赖。包边界与可选 API 约定见[模块与可选功能](../development/module-feature-policy.md)，源码目录结构见[源码目录规划](../architecture/source-tree.md)。
 
 ## 1. 工具链、统一优化档位与两阶段 LLVM PGO
 
@@ -24,9 +24,9 @@ Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与�
 | PGO 构建插件 | `mcpp/pgo-plugin/` -> `nexus.mplugin.pgo`（`host-module = true`） | 由根 `build.mcpp` 与各核心子包 `build.mcpp` 共同导入；校验 `NEXUS_PGO_GENERATE` / `NEXUS_PGO_USE` 互斥性，自动注入 `-fprofile-generate=... -fprofile-update=atomic` 或 `-fprofile-use=...` 编译与链接参数 |
 | Slint UI 构建插件 | `desktop/slint-plugin/` -> `nexus.mplugin.slint`（`host-module = true`） | 由 `desktop/build.mcpp` 调用；解析 `nexus.slint-cpp-sdk`（`=1.19.1`）或本地 `NEXUS_SLINT_DIR`/`SLINT_DIR`，监听 `ui/**/*.slint` 与 `ui/icons/*.svg`，以 `--embed-resources=embed-files` 将界面编译为 16 个并行单元并自动配置动态库部署、rpath 与 Windows GUI subsystem |
 | Linux musl 工具链配置 | `mcpp/linux-musl-mimalloc/build.mcpp` | 通过 `[toolchain] default = { configure = "build.mcpp" }` 接入 `mcpp::phase() == "toolchain"` 阶段，探测 Alpine musl sysroot（或 `NEXUS_MUSL_TOOLCHAIN` / `NEXUS_MUSL_SYSROOT`）并合成指向 Alpine `libc++.a`、`libunwind.a` 与 `compiler-rt` 的 LLVM 23.1.6 overlay（含 `clang.cfg`/`clang++.cfg`）；普通配置阶段校验静态 `libz.a`（`>= 1.2.11`）、`liburing.a`（启用 `io-uring` 时 `>= 2.0`）与 `libclang_rt.profile.a` |
-| 原生 `mcpp pack` 与具名 runner | 根 `mcpp.toml`（`[pack]`）与根 `build.mcpp` | 声明 `[pack] include = ["docs/**", "packaging/**"]`；Linux 目标上通过 `mcpp::provides_pack_format` 注册 `deb`、`rpm`、`arch` 三种原生打包格式（`mcpp::pack_program("nexus")`），将 `${mcpp.stage_dir}/bin/nexus` 交由 `scripts/package-linux-{deb,rpm,arch}.sh` 生成 `.deb`、`.rpm` 与 `.pkg.tar.zst`。同时注册 `smoke`、`ldd`、`check-lines` 具名 runner、`NEXUS_CHECK_LINES=1` 可选行限检查及 `web/dist/index.html` 嵌入式面板新鲜度校验 |
+| 原生 `mcpp pack` 与具名 runner | 根 `mcpp.toml`（`[pack]`）与根 `build.mcpp` | 声明 `[pack] include = ["docs/**", "packaging/**"]` 与 `descriptions = ["pkg-config", "cps"]`（库打包自动输出 `.pc` 与 CPS 0.15.0 描述文件）；Linux 目标上通过 `mcpp::provides_pack_format` 注册 `deb`、`rpm`、`arch` 三种原生打包格式（`mcpp::pack_program("nexus")`），将 `${mcpp.stage_dir}/bin/nexus` 交由 `scripts/package-linux-{deb,rpm,arch}.sh` 生成 `.deb`、`.rpm` 与 `.pkg.tar.zst`。同时注册 `smoke`、`ldd`、`check-lines` 具名 runner、`NEXUS_CHECK_LINES=1` 可选行限检查及 `web/dist/index.html` 嵌入式面板新鲜度校验 |
 
-- **工作区资源预算与平台裁剪**：根 `mcpp.toml` 配置 `[build] target_budget = "24GiB"` 与 `memory_threshold = "2GiB"`，使用 `[target.'cfg(...)'.build] sources` 执行跨平台源码路由，以 `[target.'cfg(not(os = "linux"))'.test]` 裁剪 Linux 专属单测，并通过 `module :private;` 隔离高频模块实现细节。
+- **工作区资源预算、锁上限与并行构型**：根 `mcpp.toml` 及各独立入口清单配置 `[build] lock_wait = "5m"`（CI 同步设置 `MCPP_LOCK_WAIT=5m`）限定锁等待上限；根清单额外声明 `target_budget = "24GiB"` 与 `memory_threshold = "2GiB"`，工作区成员自动启用 `plan-locks: selection` 以支持跨成员并行构建与测试，使用 `[target.'cfg(...)'.build] sources` 执行跨平台源码路由，以 `[target.'cfg(not(os = "linux"))'.test]` 裁剪 Linux 专属单测，并通过 `module :private;` 隔离高频模块实现细节。
 
 ## 3. 发布 Profile 与跨平台构建入口
 
@@ -63,7 +63,12 @@ mcpp --offline --locked build --target x86_64-linux-gnu --features profile-linux
 mcpp --offline --locked build --target x86_64-linux-gnu -p nexus-fixtures --features profile-linux,test-bins
 
 # 原生 Linux 发行包打包（deb / rpm / arch）
-mcpp --offline --locked pack --profile release --features profile-linux --format deb
+mcpp --offline --locked pack --profile release --features profile-linux --pkg-format deb
+
+# 校验全部私有 xpkg 配方（含跨平台 xpm ref = "linux"）与构建诊断
+for f in 3rdparty/mcpp-index/pkgs/n/*.lua; do mcpp xpkg parse "$f" --all-os; done
+mcpp --offline --locked why flags src/app/tools/main.cpp
+mcpp clean --stale --dry-run
 
 # 运行核心单元与子包测试
 mcpp --offline --locked test --target x86_64-linux-gnu --strict
@@ -76,7 +81,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 
 ## 5. 依赖锁定与精确补丁
 
-第三方源码描述符、归档 SHA-256 与补丁均集中维护于 `3rdparty/mcpp-index/`、`3rdparty/patches/` 与 `mcpp.lock`，由 `mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 强制校验：
+第三方源码描述符、归档 SHA-256 与补丁均集中维护于 `3rdparty/mcpp-index/`、`3rdparty/patches/` 与 `mcpp.lock`，跨平台源码配方通过 `xpm` 继承（`macosx = { ref = "linux" }`、`windows = { ref = "linux" }`）消除重复 URL/SHA-256 声明，并由 `mcpp --locked`、`mcpp xpkg parse --all-os` 与 `tests/mcpp_sidecar_isolation.py` 强制校验：
 
 - **BoringSSL `libcrypto`**、**`nghttp2`**、**`ngtcp2`**、**`nghttp3`**、**`BLAKE3`**、**`argon2`**、**`mimalloc`**、**`glaze-kdl`**、**`ngcpp/proxy`**、**`capy`** 与 **`corosio`** 全部经固定源码归档与精确补丁离线构建；各上游保留补丁清单与复验要求见[上游问题与补丁边界](../development/upstream-issues.md)。
 - 第三方接口统一经 `3rdparty/modules/` 封装为无前缀命名模块导出，见[第三方模块封装](third-party-modules.md)。

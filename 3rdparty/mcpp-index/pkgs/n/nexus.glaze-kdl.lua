@@ -15,18 +15,8 @@ package = {
                 sha256 = "6052cb74b4223a7ab2a0a669f29ec63b69d4711fe83cc5132ca17be6dbfcb287",
             },
         },
-        macosx = {
-            ["0.1.2"] = {
-                url = "https://github.com/hiykhello/glaze-kdl/archive/0cc1e93fa7720debdb657df530177d6b9b78ee89.tar.gz",
-                sha256 = "6052cb74b4223a7ab2a0a669f29ec63b69d4711fe83cc5132ca17be6dbfcb287",
-            },
-        },
-        windows = {
-            ["0.1.2"] = {
-                url = "https://github.com/hiykhello/glaze-kdl/archive/0cc1e93fa7720debdb657df530177d6b9b78ee89.tar.gz",
-                sha256 = "6052cb74b4223a7ab2a0a669f29ec63b69d4711fe83cc5132ca17be6dbfcb287",
-            },
-        },
+        macosx = { ref = "linux" },
+        windows = { ref = "linux" },
     },
     mcpp = {
         language = "c++23",

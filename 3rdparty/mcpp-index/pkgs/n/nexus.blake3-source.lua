@@ -10,14 +10,8 @@ package = {
       url = "https://github.com/BLAKE3-team/BLAKE3/archive/3d2992d47ca48a023da9f20dd458d1dadc3ab895.tar.gz",
       sha256 = "969b47fbfc84810c94626107b503327f2cb7a8c287cc8155947f47185a18a1f6",
     } },
-    macosx = { ["1.8.9"] = {
-      url = "https://github.com/BLAKE3-team/BLAKE3/archive/3d2992d47ca48a023da9f20dd458d1dadc3ab895.tar.gz",
-      sha256 = "969b47fbfc84810c94626107b503327f2cb7a8c287cc8155947f47185a18a1f6",
-    } },
-    windows = { ["1.8.9"] = {
-      url = "https://github.com/BLAKE3-team/BLAKE3/archive/3d2992d47ca48a023da9f20dd458d1dadc3ab895.tar.gz",
-      sha256 = "969b47fbfc84810c94626107b503327f2cb7a8c287cc8155947f47185a18a1f6",
-    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
   },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/c" },

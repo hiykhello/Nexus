@@ -21,7 +21,7 @@ MANIFEST_HEADER = '''[package]
 name = "{name}"
 version = "0.1.0"
 standard = "c++26"
-mcpp = ">=2026.11.21.1"
+mcpp = ">=2026.12.4.1"
 
 [toolchain]
 default = "llvm@23.1.6"

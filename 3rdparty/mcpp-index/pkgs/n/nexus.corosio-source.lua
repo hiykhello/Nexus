@@ -4,8 +4,8 @@ package = {
   description = "Pinned upstream source for Nexus", repo = "https://github.com/cppalliance/corosio", type = "package",
   xpm = {
     linux = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
-    macosx = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
-    windows = { ["0.3.14"] = { url = "https://github.com/cppalliance/corosio/archive/6c1c983fa7ff1d6077878c04635ec5f74c363b63.tar.gz", sha256 = "8947367d724a4398b36781b310a4f287e68fb37b46204dbbfb6d23b9003c66f8" } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
   },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*/src/corosio" },

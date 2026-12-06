@@ -2,7 +2,7 @@
 name = "nexus-host-consumer"
 version = "0.1.0"
 standard = "c++26"
-mcpp = ">=2026.11.21.1"
+mcpp = ">=2026.12.4.1"
 
 [toolchain]
 default = "llvm@23.1.6"
@@ -17,6 +17,7 @@ nexus = { path = "../../3rdparty/mcpp-index" }
 nexus = { path = "../..", default-features = false, features = ["tun-inbound"] }
 
 [build]
+lock_wait = "5m"
 sources = []
 
 [profile.release]

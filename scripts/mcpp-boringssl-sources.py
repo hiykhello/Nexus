@@ -60,14 +60,8 @@ package = {{
       url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
       sha256 = "{SHA256}",
     }} }},
-    macosx = {{ ["{VERSION}"] = {{
-      url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
-      sha256 = "{SHA256}",
-    }} }},
-    windows = {{ ["{VERSION}"] = {{
-      url = "https://github.com/google/boringssl/archive/{REVISION}.tar.gz",
-      sha256 = "{SHA256}",
-    }} }},
+    macosx = {{ ref = "linux" }},
+    windows = {{ ref = "linux" }},
   }},
   mcpp = {{ language = "c++23", import_std = false,
     include_dirs = {{ "*/include", "*/crypto/x509" }},

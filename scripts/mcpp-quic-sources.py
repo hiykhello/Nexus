@@ -131,14 +131,8 @@ package = {{
       url = "https://github.com/ngtcp2/{name}/releases/download/v{version}/{name}-{version}.tar.xz",
       sha256 = "{digest}",
     }} }},
-    macosx = {{ ["{PACKAGE_VERSIONS[name]}"] = {{
-      url = "https://github.com/ngtcp2/{name}/releases/download/v{version}/{name}-{version}.tar.xz",
-      sha256 = "{digest}",
-    }} }},
-    windows = {{ ["{PACKAGE_VERSIONS[name]}"] = {{
-      url = "https://github.com/ngtcp2/{name}/releases/download/v{version}/{name}-{version}.tar.xz",
-      sha256 = "{digest}",
-    }} }},
+    macosx = {{ ref = "linux" }},
+    windows = {{ ref = "linux" }},
   }},
   mcpp = {{ language = "c++23", c_standard = "gnu11", import_std = false,
     generated_files = {{ ["mcpp_generated/config.h"] = [==[

@@ -10,14 +10,8 @@ package = {
       url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
       sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
     } },
-    macosx = { ["1.26.0-nexus.1"] = {
-      url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
-      sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
-    } },
-    windows = { ["1.26.0-nexus.1"] = {
-      url = "https://github.com/ngtcp2/ngtcp2/releases/download/v1.26.0/ngtcp2-1.26.0.tar.xz",
-      sha256 = "7804aa0fa1c39942ba322a90805824c37231f7675b08d0c3cc4332858a7b085e",
-    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
   },
   mcpp = { language = "c++23", c_standard = "gnu11", import_std = false,
     generated_files = { ["mcpp_generated/config.h"] = [==[

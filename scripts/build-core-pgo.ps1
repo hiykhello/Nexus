@@ -51,7 +51,7 @@ function Write-ClientOnlyWindowsManifest([string]$StagePkg) {
 name = "nexus-windows-x64"
 version = "0.1.0"
 standard = "c++26"
-mcpp = ">=2026.11.21.1"
+mcpp = ">=2026.12.4.1"
 
 [toolchain]
 default = "llvm@23.1.6"
@@ -75,6 +75,7 @@ nexus = { path = "$RepoRootFwd", default-features = false, features = [
 ] }
 
 [build]
+lock_wait = "5m"
 # Disable Clang's reduced BMI on MSVC ABI so diamond module imports do not lose
 # implicitly-synthesized field destructors (MicrosoftCXXABI::EmitDestructorCall crash).
 dialect_cxxflags = ["-fno-modules-reduced-bmi"]

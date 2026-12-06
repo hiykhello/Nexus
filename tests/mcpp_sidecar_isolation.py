@@ -97,10 +97,12 @@ def check_index_descriptors() -> None:
     if not descriptors:
         raise SystemExit("no mcpp-index descriptors found")
     for path in descriptors:
-        proc = subprocess.run(["mcpp", "xpkg", "parse", str(path), "--json"],
+        subprocess.run(["mcpp", "xpkg", "parse", str(path), "--all-os"],
+                       cwd=ROOT, check=True, capture_output=True, text=True)
+        proc = subprocess.run(["mcpp", "xpkg", "parse", str(path), "--format", "json"],
                               cwd=ROOT, check=True, capture_output=True, text=True)
         info = json.loads(proc.stdout)
-        versions = info.get("versions", {})
+        versions = info.get("data", {}).get("versions", {})
         # nexus.slint-cpp-sdk ships tarballs for Linux/macOS; Windows uses the official NSIS installer via NEXUS_SLINT_DIR.
         required_platforms = ("linux", "macosx") if path.name == "nexus.slint-cpp-sdk.lua" else ("linux", "macosx", "windows")
         for plat in required_platforms:

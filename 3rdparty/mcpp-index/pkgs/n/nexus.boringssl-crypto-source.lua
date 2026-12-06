@@ -10,14 +10,8 @@ package = {
       url = "https://github.com/google/boringssl/archive/28b35f3b3e55ea27a855a513bfe68bace2d56d66.tar.gz",
       sha256 = "de7ee70acb96e5fb2c6beacdfcf94ad0ee285614f6a3e1b03084c598216a56a8",
     } },
-    macosx = { ["0.1.5"] = {
-      url = "https://github.com/google/boringssl/archive/28b35f3b3e55ea27a855a513bfe68bace2d56d66.tar.gz",
-      sha256 = "de7ee70acb96e5fb2c6beacdfcf94ad0ee285614f6a3e1b03084c598216a56a8",
-    } },
-    windows = { ["0.1.5"] = {
-      url = "https://github.com/google/boringssl/archive/28b35f3b3e55ea27a855a513bfe68bace2d56d66.tar.gz",
-      sha256 = "de7ee70acb96e5fb2c6beacdfcf94ad0ee285614f6a3e1b03084c598216a56a8",
-    } },
+    macosx = { ref = "linux" },
+    windows = { ref = "linux" },
   },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/include", "*/crypto/x509" },

@@ -114,14 +114,8 @@ package = {{
       url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
       sha256 = "{SHA256}",
     }} }},
-    macosx = {{ ["{VERSION}"] = {{
-      url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
-      sha256 = "{SHA256}",
-    }} }},
-    windows = {{ ["{VERSION}"] = {{
-      url = "https://github.com/nghttp2/nghttp2/releases/download/v{VERSION}/nghttp2-{VERSION}.tar.xz",
-      sha256 = "{SHA256}",
-    }} }},
+    macosx = {{ ref = "linux" }},
+    windows = {{ ref = "linux" }},
   }},
   mcpp = {{ language = "c++23", c_standard = "gnu23", import_std = false,
     generated_files = {{ ["mcpp_generated/config.h"] = [==[

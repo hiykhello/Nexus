@@ -15,18 +15,8 @@ package = {
                 sha256 = "336fcdc77875fa75dc1e503b4dbbfc64f3483abce70d2e1669bb26f64e9ac2f3",
             },
         },
-        macosx = {
-            ["0.1.0"] = {
-                url = "https://github.com/bemanproject/inplace_vector/archive/c7fe76da307f0d6fda5023b2d2ebef7e3f7b18d1.tar.gz",
-                sha256 = "336fcdc77875fa75dc1e503b4dbbfc64f3483abce70d2e1669bb26f64e9ac2f3",
-            },
-        },
-        windows = {
-            ["0.1.0"] = {
-                url = "https://github.com/bemanproject/inplace_vector/archive/c7fe76da307f0d6fda5023b2d2ebef7e3f7b18d1.tar.gz",
-                sha256 = "336fcdc77875fa75dc1e503b4dbbfc64f3483abce70d2e1669bb26f64e9ac2f3",
-            },
-        },
+        macosx = { ref = "linux" },
+        windows = { ref = "linux" },
     },
     mcpp = {
         language = "c++23",
