@@ -16,32 +16,15 @@ import dns.local_config;
 import capy;
 import corosio;
 namespace cli::masque_enabled {
-    auto Runtime::Worker::post_wake() noexcept -> void {
-        std::lock_guard lock(wake->mu);
-        if(!wake->open || wake->pending.exchange(true,std::memory_order_acq_rel)) return;
-        try {
-            capy::run_async(routing.executor_context().get_executor(),[] {},[](std::exception_ptr) noexcept {})(
-                [](std::shared_ptr<WakeState> st) -> capy::task<> {
-                    st->pending.exchange(false,std::memory_order_acq_rel);st->ev.set();co_return;
-                }(wake));
-        } catch(...) {wake->pending.store(false,std::memory_order_release);}
-    }
+    auto Runtime::Worker::post_wake() noexcept -> void { (void)wake->notify(); }
     auto Runtime::Worker::try_queue_probe(std::shared_ptr<relay::OutboundProbe> const& probe) -> bool {
-        std::lock_guard lock(wake->mu);
-        if(!wake->open || exited.load(std::memory_order_acquire)) return false;
-        if(!routing.queue_outbound_probe(probe)) return false;
-        probe_pending.store(true,std::memory_order_release);
-        if(!wake->pending.exchange(true,std::memory_order_acq_rel)) {
-            try {
-                capy::run_async(routing.executor_context().get_executor(),[] {},[](std::exception_ptr) noexcept {})(
-                    [](std::shared_ptr<WakeState> st) -> capy::task<> {
-                        st->pending.exchange(false,std::memory_order_acq_rel);st->ev.set();co_return;
-                    }(wake));
-            } catch(...) {wake->pending.store(false,std::memory_order_release);}
-        }
-        return true;
+        return wake->with_lock_and_notify([&] {
+            if(exited.load(std::memory_order_acquire) || !routing.queue_outbound_probe(probe)) return false;
+            probe_pending.store(true,std::memory_order_release);
+            return true;
+        });
     }
-    auto Runtime::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;wake->ctx=nullptr;}
+    auto Runtime::Worker::close_wake() noexcept -> void { wake->close(); }
     Runtime::Worker::~Worker() {
         if(ip_port && *ip_port) (*ip_port)->set_wake(nullptr,nullptr);
         close_wake();listener.set_wake(nullptr);
@@ -157,7 +140,7 @@ namespace cli::masque_enabled {
             using Clock=std::chrono::steady_clock;
             auto next_housekeeping=Clock::now();
             while(!profile.stopped.load(std::memory_order_acquire) && !profile.failed.load(std::memory_order_acquire)) {
-                worker.wake->ev.clear();
+                worker.wake->event().clear();
                 if(profile.stopped.load(std::memory_order_acquire) || profile.failed.load(std::memory_order_acquire)) break;
                 if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) {
                     worker.accounting.transfer_pending_probes(worker.routing);
@@ -182,9 +165,9 @@ namespace cli::masque_enabled {
                     profile.failed.store(true,std::memory_order_release);
                     break;
                 }
-                if(worker.wake->ev.is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
+                if(worker.wake->event().is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
                 auto const next_tick = next_housekeeping;
-                (void)co_await corosio::timeout(worker.wake->ev.wait(),next_tick);
+                (void)co_await corosio::timeout(worker.wake->event().wait(),next_tick);
             }
             if(worker.ip_port && *worker.ip_port) (*worker.ip_port)->set_wake(nullptr,nullptr);
             worker.close_wake();
@@ -192,19 +175,19 @@ namespace cli::masque_enabled {
                 worker.listener.withdraw_ip();
                 auto const deadline=Clock::now()+std::chrono::milliseconds(250);
                 while(Clock::now()<deadline && worker.listener.sessions()>0 && !worker.listener.failed()) {
-                    worker.wake->ev.clear();
+                    worker.wake->event().clear();
                     worker.listener.poll_ip();
                     auto const now=Clock::now();
                     if(now>=deadline || worker.listener.sessions()==0 || worker.listener.failed()) break;
-                    (void)co_await corosio::timeout(worker.wake->ev.wait(),deadline);
+                    (void)co_await corosio::timeout(worker.wake->event().wait(),deadline);
                 }
             }
             worker.listener.stop();
             while(!worker.listener.drained()) {
-                worker.wake->ev.clear();
+                worker.wake->event().clear();
                 worker.listener.maintain();
                 if(worker.listener.drained()) break;
-                (void)co_await corosio::timeout(worker.wake->ev.wait(),Clock::now()+std::chrono::milliseconds(10));
+                (void)co_await corosio::timeout(worker.wake->event().wait(),Clock::now()+std::chrono::milliseconds(10));
             }
         };
         try {
@@ -219,13 +202,13 @@ namespace cli::masque_enabled {
             if(!maint_done) (void)context.run();
         } catch(...) {
             profile.failed.store(true,std::memory_order_release);
-            worker.wake->ev.set();
+            worker.wake->event().set();
         }
         worker.close_wake();
         worker.listener.set_wake(nullptr);
         if(!worker.listener.drained() || (maint_launched && !maint_done)) {
             worker.listener.stop();
-            worker.wake->ev.set();
+            worker.wake->event().set();
             try {
                 while(!worker.listener.drained() || (maint_launched && !maint_done)) {
                     context.restart();

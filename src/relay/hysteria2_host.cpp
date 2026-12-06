@@ -13,19 +13,10 @@ auto Hysteria2Host::Worker::inherit(Server& routing,Server& parent,std::size_t i
 }
 Hysteria2Host::Worker::Worker(Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,tls::ServerCredential const* credential,std::shared_ptr<tls::AtomicServerCredential> atomic_credential,hysteria2::TransportOptions options,config::Hysteria2Masquerade const& masquerade,std::shared_ptr<tls::EchServerKeys const> ech_keys)
     :hooks(inherit(routing,parent,index,count,passwords,names,masquerade)),listener(routing.executor_context(),hooks,credential,std::move(atomic_credential),options,std::move(ech_keys)) {
-    hooks.udp_enabled=options.udp;hooks.listener=&listener;listener.set_wake(&wake->ev);
+    hooks.udp_enabled=options.udp;hooks.listener=&listener;wake->attach(routing.executor_context());listener.set_wake(&wake->event());
 }
-auto Hysteria2Host::Worker::post_wake() noexcept -> void {
-    std::lock_guard lock(wake->mu);
-    if(!wake->open || wake->pending.exchange(true,std::memory_order_acq_rel)) return;
-    try {
-        capy::run_async(routing.executor_context().get_executor(),[] {},[](std::exception_ptr) noexcept {})(
-            [](std::shared_ptr<WakeState> st) -> capy::task<> {
-                st->pending.exchange(false,std::memory_order_acq_rel);st->ev.set();co_return;
-            }(wake));
-    } catch(...) {wake->pending.store(false,std::memory_order_release);}
-}
-auto Hysteria2Host::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;}
+auto Hysteria2Host::Worker::post_wake() noexcept -> void { (void)wake->notify(); }
+auto Hysteria2Host::Worker::close_wake() noexcept -> void { wake->close(); }
 Hysteria2Host::Worker::~Worker() {close_wake();listener.set_wake(nullptr);listener.stop();routing.stop();listener.maintain();}
 auto Hysteria2Host::record(Hysteria2RuntimeFailure value) noexcept -> void {
     std::lock_guard lock(failure_mutex_);if(!failure_)failure_=std::move(value);failed_.store(true,std::memory_order_release);
@@ -52,7 +43,7 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
         bool reclaim_pending=false;
         auto last_business=next_housekeeping;
         while(!stop_.load(std::memory_order_acquire)) {
-            worker.wake->ev.clear();
+            worker.wake->event().clear();
             if(stop_.load(std::memory_order_acquire)) break;
             if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) worker.routing.start_pending_probe();
             auto const now=Clock::now();
@@ -75,19 +66,19 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
             worker.listener.maintain();
             capture();
             if(!healthy()) break;
-            if(worker.wake->ev.is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
-            (void)co_await corosio::timeout(worker.wake->ev.wait(),next_housekeeping);
+            if(worker.wake->event().is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
+            (void)co_await corosio::timeout(worker.wake->event().wait(),next_housekeeping);
         }
         worker.listener.begin_shutdown();
         auto const deadline=Clock::now()+std::chrono::milliseconds(250);
         while(!worker.listener.shutdown_drained() && !worker.listener.failure()) {
             auto const now=Clock::now();
             if(now>=deadline) break;
-            worker.wake->ev.clear();
+            worker.wake->event().clear();
             worker.hooks.maintain_udp();
             worker.listener.maintain();
             if(worker.listener.shutdown_drained() || worker.listener.failure()) break;
-            (void)co_await corosio::timeout(worker.wake->ev.wait(),std::min(deadline,now+std::chrono::milliseconds(10)));
+            (void)co_await corosio::timeout(worker.wake->event().wait(),std::min(deadline,now+std::chrono::milliseconds(10)));
         }
         worker.hooks.maintain_udp();
         worker.listener.maintain();
@@ -95,11 +86,11 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
         if(!worker.listener.shutdown_drained() || worker.listener.shutdown_unsent()) record({Hysteria2RuntimeFailure::Kind::timeout});
         worker.listener.stop();
         while(!worker.listener.drained()) {
-            worker.wake->ev.clear();
+            worker.wake->event().clear();
             worker.hooks.maintain_udp();
             worker.listener.maintain();
             if(worker.listener.drained()) break;
-            (void)co_await corosio::timeout(worker.wake->ev.wait(),Clock::now()+std::chrono::milliseconds(10));
+            (void)co_await corosio::timeout(worker.wake->event().wait(),Clock::now()+std::chrono::milliseconds(10));
         }
         worker.hooks.maintain_udp();
         worker.listener.maintain();

@@ -19,7 +19,7 @@ export namespace relay {
             Server routing{RoutingOnly{}};
             tuic_detail::TuicHooks hooks;
             tuic_detail::TuicHooks::Listener listener;
-            std::shared_ptr<tuic_detail::WakeState> wake = std::make_shared<tuic_detail::WakeState>();
+            std::shared_ptr<capy::BoundWake<corosio::io_context>> wake = std::make_shared<capy::BoundWake<corosio::io_context>>();
             std::stop_source stop_tasks;
             std::atomic_bool probe_pending{false}, exited{false};
             std::unique_ptr<std::uint8_t[]> udp_rx_slab;

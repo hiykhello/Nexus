@@ -1,7 +1,4 @@
 module;
-#include <boost/capy/ex/await_context.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/tcp_acceptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
@@ -9,6 +6,7 @@ module;
 module relay;
 import std;
 import functional;
+import capy;
 import corosio;
 import platform.socket_options;
 import :tcp_listener_helpers;
@@ -177,22 +175,17 @@ namespace relay {
         }
 
         struct QuiesceState {
-            static auto post_worker(Server* dst, functional::move_only_function<void() noexcept> fn, bool defer = false) noexcept -> bool {
+            static auto post_worker(Server* dst, functional::move_only_function<void() noexcept> fn) noexcept -> bool {
                 if (!dst) return false;
                 std::unique_lock lk(dst->handoff_mutex);
                 if (dst->handoff_closed.load(std::memory_order_acquire)) return false;
                 HandoffPendingGuard guard(dst->pending_handoffs);
-                struct Task {
-                    static auto run(functional::move_only_function<void() noexcept> f, HandoffPendingGuard g, bool yield_first) -> capy::task<> {
-                        (void)g;
-                        if (yield_first) co_await capy::yield_to_executor();
-                        f();
-                        co_return;
-                    }
-                };
                 try {
-                    capy::run_async(dst->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
-                        Task::run(std::move(fn), std::move(guard), defer));
+                    capy::post_work(dst->context.get_executor(),
+                        [f = std::move(fn), g = std::move(guard)]() mutable noexcept {
+                            (void)g;
+                            f();
+                        });
                     return true;
                 } catch (...) { return false; }
             }
@@ -219,7 +212,7 @@ namespace relay {
                         auto shared_fd = std::make_shared<AdoptedNativeSocket>(std::move(owned));
                         (void)post_worker(srv, [srv, shared_fd]() noexcept {
                             srv->rearm_after_failed_publish(shared_fd->release());
-                        }, true);
+                        });
                     } catch (...) {}
                     { std::lock_guard flk(f.mu); f.late_finish_done = true; }
                     f.cv.notify_all();
@@ -440,16 +433,15 @@ namespace relay {
             target->drain_requested.load(std::memory_order_acquire))
             return;
         HandoffPendingGuard guard(target->pending_handoffs);
-        struct HandoffTask {
-            static auto run(Server* dst, AdoptedNativeSocket sock, SessionQuota::Lease l, HandoffPendingGuard g) -> capy::task<> {
-                (void)g;
-                if (dst) dst->accept_handed_off(sock.handle_ref(), std::move(l));
-                co_return;
-            }
-        };
         try {
-            capy::run_async(target->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
-                HandoffTask::run(target, std::move(owned), std::move(*lease), std::move(guard)));
+            capy::post_work(target->context.get_executor(),
+                [dst = target, sock = std::move(owned), l = std::move(*lease), g = std::move(guard)]() mutable noexcept {
+                    (void)g;
+                    try {
+                        if (dst) dst->accept_handed_off(sock.handle_ref(), std::move(l));
+                    } catch (...) {
+                    }
+                });
         } catch (...) {
         }
     }

@@ -26,8 +26,6 @@ export namespace relay::tuic_detail {
     using Clock = std::chrono::steady_clock;
     inline constexpr std::size_t kTuicMaxSessions = 256, kTuicMaxStreams = 64, kTuicDefaultWindow = 262144, kTuicUdpBatch = 16;
 
-    struct WakeState { capy::async_event ev; std::mutex mu; std::atomic_bool pending{false}; bool open = true; };
-
     inline auto udp_peer(corosio::endpoint const& ep) noexcept -> net::UdpEndpoint {
         auto a = ep.address();
         net::UdpEndpoint p{a.is_v4() ? std::uint8_t{4} : std::uint8_t{6}, {}, ep.port()};

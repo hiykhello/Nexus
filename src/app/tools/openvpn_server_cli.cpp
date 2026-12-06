@@ -50,10 +50,7 @@ namespace cli {
             if (drain_posted.exchange(true, std::memory_order_acq_rel)) return;
             if (!worker.joinable()) { host->stop(); return; }
             try {
-                capy::run_async(io->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                    [](std::shared_ptr<relay::endpoints::OpenVpnServerHost> h) -> capy::task<> {
-                        co_await capy::yield_to_executor(); if (h) h->stop(); co_return;
-                    }(host));
+                capy::post_work(io->get_executor(), [h = host]() noexcept { if (h) h->stop(); });
             } catch (...) { io->stop(); }
         }
 

@@ -174,12 +174,13 @@ export namespace cli::masque_tun {
         return bytes;
     }
 
-    struct TunWakeState : std::enable_shared_from_this<TunWakeState> {
+    struct TunWakeState {
         std::mutex mu;
         std::condition_variable pause_cv;
-        corosio::io_context* ctx = nullptr;
-        capy::async_event ev;
-        std::atomic_bool pending{false}, queued{false}, open{true}, paused{false};
+        std::shared_ptr<capy::BoundWake<corosio::io_context>> bound =
+            std::make_shared<capy::BoundWake<corosio::io_context>>();
+        std::atomic_bool pending{false}, open{true}, paused{false};
+        [[nodiscard]] auto event() noexcept -> capy::async_event& { return bound->event(); }
         auto set_paused(bool value) noexcept -> void {
             if (paused.exchange(value, std::memory_order_acq_rel) == value) return;
             std::lock_guard lk(mu);
@@ -187,22 +188,13 @@ export namespace cli::masque_tun {
         }
         auto notify() noexcept -> void {
             pending.store(true, std::memory_order_release);
-            corosio::io_context* target = nullptr;
-            {
-                std::lock_guard lk(mu);
-                if (!open || !ctx || queued.exchange(true, std::memory_order_acq_rel)) return;
-                target = ctx;
-            }
-            std::weak_ptr<TunWakeState> weak = weak_from_this();
-            try {
-                capy::run_async(target->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                    [](std::weak_ptr<TunWakeState> w) -> capy::task<> {
-                        if (auto s = w.lock()) { s->queued.store(false, std::memory_order_release); s->ev.set(); }
-                        co_return;
-                    }(std::move(weak)));
-            } catch (...) { queued.store(false, std::memory_order_release); }
+            (void)bound->notify();
         }
-        auto close() noexcept -> void { std::lock_guard lk(mu); open = false; ctx = nullptr; ev.set(); pause_cv.notify_all(); }
+        auto close() noexcept -> void {
+            { std::lock_guard lk(mu); open = false; pause_cv.notify_all(); }
+            bound->close();
+            bound->event().set();
+        }
     };
 
     struct TunWatcher {
@@ -211,7 +203,8 @@ export namespace cli::masque_tun {
         packet::EndpointTunPort* port = nullptr;
         auto start(corosio::io_context& c, packet::EndpointTunPort& tun) -> void {
             stop();
-            { std::lock_guard lk(wake->mu); wake->ctx = &c; wake->open = true; wake->paused = false; }
+            wake->bound->attach(c);
+            { std::lock_guard lk(wake->mu); wake->open = true; wake->paused = false; }
             port = &tun;
             thread = std::jthread([w = wake, p = &tun](std::stop_token st) noexcept {
                 while (!st.stop_requested()) {
@@ -282,7 +275,7 @@ export namespace cli::masque_tun {
         std::vector<WaitTask> waits;
         waits.reserve(3);
         waits.push_back(wait_ev(rx_ev));
-        if (watcher) waits.push_back(wait_ev(watcher->wake->ev));
+        if (watcher) waits.push_back(wait_ev(watcher->wake->event()));
         waits.push_back(wait_dl(dl));
         (void)co_await capy::when_any(std::move(waits));
     }

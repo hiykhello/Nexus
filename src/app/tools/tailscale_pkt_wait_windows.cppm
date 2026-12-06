@@ -7,12 +7,10 @@ import corosio;
 export namespace cli::tailscale_endpoint {
     class PktWaiter {
         struct State {
-            std::mutex mu;
-            corosio::io_context* ctx = nullptr;
-            capy::async_event ev;
+            std::shared_ptr<capy::BoundWake<corosio::io_context>> wake =
+                std::make_shared<capy::BoundWake<corosio::io_context>>();
             std::atomic_bool closed{false};
             std::atomic_bool pending{false};
-            std::atomic_bool queued{false};
         };
         std::shared_ptr<State> state_ = std::make_shared<State>();
     public:

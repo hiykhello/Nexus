@@ -175,15 +175,27 @@ namespace relay::endpoints {
     template<class Fn> auto OpenVpnServerHost::post_on_executor(Fn&& fn) -> bool {
         auto self = weak_from_this().lock();
         if (!self) return false;
+        struct ActiveGuard {
+            std::shared_ptr<OpenVpnServerHost> host;
+            ActiveGuard() noexcept = default;
+            explicit ActiveGuard(std::shared_ptr<OpenVpnServerHost> h) noexcept : host(std::move(h)) {}
+            ActiveGuard(ActiveGuard&&) noexcept = default;
+            auto operator=(ActiveGuard&&) noexcept -> ActiveGuard& = default;
+            ActiveGuard(ActiveGuard const&) = delete;
+            auto operator=(ActiveGuard const&) -> ActiveGuard& = delete;
+            ~ActiveGuard() noexcept {
+                if (host) host->active_tasks_.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        };
         active_tasks_.fetch_add(1, std::memory_order_acq_rel);
+        ActiveGuard guard(std::move(self));
         try {
-            capy::run_async(context_.get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                [](std::shared_ptr<OpenVpnServerHost> s, std::decay_t<Fn> f) -> capy::task<> {
-                    struct G { std::shared_ptr<OpenVpnServerHost> host; ~G() { host->active_tasks_.fetch_sub(1, std::memory_order_acq_rel); } } g{s};
-                    f(*s); co_return;
-                }(std::move(self), std::forward<Fn>(fn)));
+            capy::post_work(context_.get_executor(),
+                [g = std::move(guard), f = std::forward<Fn>(fn)]() mutable noexcept {
+                    try { f(*g.host); } catch (...) {}
+                });
             return true;
-        } catch (...) { active_tasks_.fetch_sub(1, std::memory_order_acq_rel); return false; }
+        } catch (...) { return false; }
     }
     auto OpenVpnServerHost::send_ip_to_peer_on_executor(std::uint32_t peer_id, std::span<std::uint8_t const> ip_packet) -> bool {
         if (stopped_flag_.load(std::memory_order_relaxed)) return false;

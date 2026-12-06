@@ -1,7 +1,8 @@
 module;
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
-#include <boost/capy/coro_chain.hpp>
+#include <boost/capy/ex/work.hpp>
+#include <boost/capy/ex/coro_chain.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/capy/when_all.hpp>
 #include <boost/capy/when_any.hpp>
@@ -13,6 +14,12 @@ module;
 #include <boost/capy/ex/this_coro.hpp>
 #include <boost/capy/ex/async_mutex.hpp>
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <type_traits>
+#include <utility>
+
 export module capy;
 export import coro.quitter;
 export using std::is_error_condition_enum;
@@ -23,8 +30,13 @@ export namespace capy {
     using ::boost::capy::execution_context;
     using ::boost::capy::const_buffer;
     using ::boost::capy::mutable_buffer;
+    using ::boost::capy::frame_cb;
+    using ::boost::capy::work_node;
+    using ::boost::capy::work_item;
+    using ::boost::capy::work_queue;
     using ::boost::capy::coro_chain;
-    using ::boost::capy::chain_queue;
+    using ::boost::capy::to_coroutine_handle;
+    using ::boost::capy::safe_resume;
     using ::boost::capy::task;
     using ::coro::quitter;
     using ::boost::capy::when_all;
@@ -59,4 +71,121 @@ export namespace capy {
     [[nodiscard]] inline constexpr auto yield_to_executor() noexcept -> YieldToExecutor {
         return {};
     }
+
+    // Post a move-only callable directly onto an Executor's ready queue through a
+    // single intrusive work_node (no coroutine frame, always deferred, RAII teardown
+    // on executor shutdown).
+    template<class Executor, class Fn>
+    auto post_work(Executor ex, Fn&& fn) -> void {
+        using F = std::decay_t<Fn>;
+        struct Node final : work_node {
+            F fn;
+            explicit Node(F&& f) noexcept(std::is_nothrow_move_constructible_v<F>)
+                : work_node{{&do_resume, &do_destroy}, nullptr}, fn(std::move(f)) {}
+            static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) {
+                std::unique_ptr<Node> owned(static_cast<Node*>(p));
+                owned->fn();
+            }
+            static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+                delete static_cast<Node*>(p);
+            }
+        };
+        auto* node = new Node(F(std::forward<Fn>(fn)));
+        ex.post(work_item{node});
+    }
+
+    // Zero-allocation coalesced cross-thread wakeup bound to an executor context.
+    // All cross-thread notify() / post_work() calls serialize against attach()/close()
+    // under one mutex; because Executor::post(work_item&&) never runs inline, holding
+    // the mutex across post() is deadlock-free and prevents context use-after-free.
+    template<class Context>
+    class BoundWake : public std::enable_shared_from_this<BoundWake<Context>> {
+        struct Node final : work_node {
+            std::shared_ptr<BoundWake> keepalive;
+            Node() noexcept : work_node{{&do_resume, &do_destroy}, nullptr} {}
+            static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) noexcept {
+                auto* n = static_cast<Node*>(p);
+                auto self = std::move(n->keepalive);
+                if (!self) return;
+                self->pending_.store(false, std::memory_order_release);
+                self->ev_.set();
+            }
+            static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+                auto* n = static_cast<Node*>(p);
+                auto self = std::move(n->keepalive);
+                if (self) self->pending_.store(false, std::memory_order_release);
+            }
+        };
+
+        async_event ev_{};
+        Node node_{};
+        std::mutex mu_{};
+        Context* ctx_{nullptr};
+        std::atomic_bool pending_{false};
+        bool open_{true};
+
+        auto notify_locked() noexcept -> bool {
+            if (!ctx_ || pending_.exchange(true, std::memory_order_acq_rel)) return false;
+            node_.keepalive = this->shared_from_this();
+            try {
+                ctx_->get_executor().post(work_item{&node_});
+                return true;
+            } catch (...) {
+                return false;
+            }
+        }
+
+    public:
+        [[nodiscard]] auto event() noexcept -> async_event& { return ev_; }
+
+        auto attach(Context& ctx) noexcept -> void {
+            std::lock_guard lk(mu_);
+            ctx_ = &ctx;
+            open_ = true;
+        }
+
+        auto attach_if_open(Context& ctx) noexcept -> void {
+            std::lock_guard lk(mu_);
+            if (open_) ctx_ = &ctx;
+        }
+
+        auto notify() noexcept -> bool {
+            std::lock_guard lk(mu_);
+            if (!open_) return false;
+            return notify_locked();
+        }
+
+        auto notify_and_close() noexcept -> void {
+            std::lock_guard lk(mu_);
+            (void)notify_locked();
+            open_ = false;
+        }
+
+        template<class Fn>
+        auto with_lock_and_notify(Fn&& fn) -> bool {
+            std::lock_guard lk(mu_);
+            if (!open_ || !ctx_) return false;
+            if (!std::forward<Fn>(fn)()) return false;
+            (void)notify_locked();
+            return true;
+        }
+
+        template<class Fn>
+        auto post_work(Fn&& fn) noexcept -> bool {
+            std::lock_guard lk(mu_);
+            if (!open_ || !ctx_) return false;
+            try {
+                ::capy::post_work(ctx_->get_executor(), std::forward<Fn>(fn));
+                return true;
+            } catch (...) {
+                return false;
+            }
+        }
+
+        auto close() noexcept -> void {
+            std::lock_guard lk(mu_);
+            open_ = false;
+            ctx_ = nullptr;
+        }
+    };
 }

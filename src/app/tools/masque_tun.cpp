@@ -176,7 +176,7 @@ namespace cli::tun_enabled {
                     co_await capy::yield_to_executor();
                     continue;
                 }
-                client.rx_event().clear(); watcher.wake->ev.clear();
+                client.rx_event().clear(); watcher.wake->event().clear();
                 if ((pending_tun_tx.empty() && watcher.wake->pending.exchange(false, std::memory_order_acq_rel)) ||
                     std::pair{client.address_epoch(), client.route_epoch()} != epoch) continue;
                 auto next_dl = !tun_port ? deadline : ((!pending_tun_rx.empty() || !pending_tun_tx.empty()) ? Clock::now() + std::chrono::milliseconds(5) : Clock::now() + std::chrono::milliseconds(250));

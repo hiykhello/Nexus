@@ -18,37 +18,14 @@ export namespace cli::masque_enabled {
     // A listener worker owns its io_context; immutable credentials and target
     // policy outlive every worker and are erased only after all joins.
     class Runtime {
-        struct WakeState : std::enable_shared_from_this<WakeState> {
-            capy::async_event ev;
-            std::mutex mu;
-            corosio::io_context* ctx = nullptr;
-            std::atomic_bool pending{false};
-            bool open=true;
-            auto notify() noexcept -> void {
-                corosio::io_context* target = nullptr;
-                {
-                    std::lock_guard lock(mu);
-                    if(!open || !ctx || pending.exchange(true,std::memory_order_acq_rel)) return;
-                    target = ctx;
-                }
-                std::weak_ptr<WakeState> weak = weak_from_this();
-                try {
-                    capy::run_async(target->get_executor(),[] {},[](std::exception_ptr) noexcept {})(
-                        [](std::weak_ptr<WakeState> w) -> capy::task<> {
-                            if(auto st = w.lock()) { st->pending.exchange(false,std::memory_order_acq_rel); st->ev.set(); }
-                            co_return;
-                        }(std::move(weak)));
-                } catch(...) {pending.store(false,std::memory_order_release);}
-            }
-        };
         struct Worker {
             relay::Server& accounting;
             relay::Server routing{relay::RoutingOnly{}};
             masque::IpServerPort* ip_port = nullptr;
             masque::Listener<> listener;
-            std::shared_ptr<WakeState> wake=std::make_shared<WakeState>();
+            std::shared_ptr<capy::BoundWake<corosio::io_context>> wake=std::make_shared<capy::BoundWake<corosio::io_context>>();
             std::atomic_bool probe_pending{false},exited{false};
-            static auto on_ip_wake(void* p) noexcept -> void { static_cast<WakeState*>(p)->notify(); }
+            static auto on_ip_wake(void* p) noexcept -> void { (void)static_cast<capy::BoundWake<corosio::io_context>*>(p)->notify(); }
             static auto inherit_context(relay::Server& routing,relay::Server& parent,std::size_t index,std::size_t count)
                 -> corosio::io_context& {
                 routing.inherit_routing(parent,index,count,std::nullopt,true);
@@ -60,8 +37,8 @@ export namespace cli::masque_enabled {
                 :accounting(parent),ip_port(ip),
                  listener(inherit_context(routing,parent,index,count),config,credential,std::move(atomic_credential),
                      dns::system_local_snapshots(),ip,&parent,std::move(ech_keys)) {
-                { std::lock_guard lk(wake->mu); wake->ctx = &routing.executor_context(); }
-                listener.set_wake(&wake->ev);
+                wake->attach(routing.executor_context());
+                listener.set_wake(&wake->event());
                 if(ip_port && *ip_port) (*ip_port)->set_wake(&Worker::on_ip_wake, wake.get());
             }
             auto post_wake() noexcept -> void;

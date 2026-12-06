@@ -1,7 +1,8 @@
 // Regression for Capy a1531310772ebc92b1274c5f39cb6f1f11998194.
 // Exercise the public launcher with an allocator that provides precisely
 // its value_type's alignment, including the allocator copies kept in frames.
-#include <boost/capy/coro_chain.hpp>
+#include <boost/capy/ex/work.hpp>
+#include <boost/capy/ex/coro_chain.hpp>
 #include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/ex/execution_context.hpp>
 #include <boost/capy/ex/frame_allocator.hpp>
@@ -118,7 +119,7 @@ struct Executor {
     auto on_work_started() const noexcept -> void {}
     auto on_work_finished() const noexcept -> void {}
     auto dispatch(capy::coro_chain&& value) const -> std::coroutine_handle<> { return value.release_handle(); }
-    auto post(capy::coro_chain&& value) const -> void { value.resume(); }
+    auto post(capy::work_item&& value) const -> void { value.resume(); }
     auto operator==(Executor const&) const -> bool = default;
 };
 static_assert(capy::Executor<Executor>);

@@ -3,6 +3,7 @@
 #include <boost/corosio/backend.hpp>
 #include <boost/corosio/io_context.hpp>
 import std;
+import capy;
 namespace io=boost::corosio;
 using namespace std::chrono_literals;
 
@@ -105,10 +106,126 @@ auto check(Backend backend) -> bool {
     return errors==1 && success==1 && wrong==0;
 }
 
+template<class Backend>
+auto check_work_helpers(Backend backend) -> bool {
+    // 1. post_work: deferred (never inline), cross-thread move-only, and RAII cleanup on shutdown.
+    {
+        io::io_context context{backend};
+        auto ex = context.get_executor();
+        bool inline_nested = false;
+        bool nested_ran = false;
+        bool outer_done = false;
+        auto token = std::make_unique<int>(42);
+        capy::post_work(ex, [&, p = std::move(token)]() mutable {
+            if (*p != 42 || !ex.running_in_this_thread()) return;
+            capy::post_work(ex, [&]() noexcept {
+                nested_ran = true;
+                if (!outer_done) inline_nested = true;
+            });
+            outer_done = true;
+        });
+        (void)context.run();
+        if (!outer_done || !nested_ran || inline_nested) return false;
+    }
+    // 2. Unexecuted post_work destroys captured RAII guard when io_context tears down.
+    {
+        std::atomic<bool> destroyed{false};
+        struct Guard {
+            std::atomic<bool>* flag = nullptr;
+            Guard() = default;
+            explicit Guard(std::atomic<bool>& f) noexcept : flag(&f) {}
+            Guard(Guard&& o) noexcept : flag(std::exchange(o.flag, nullptr)) {}
+            Guard& operator=(Guard&& o) noexcept { if (this != &o) flag = std::exchange(o.flag, nullptr); return *this; }
+            ~Guard() noexcept { if (flag) flag->store(true, std::memory_order_release); }
+        };
+        {
+            io::io_context context{backend};
+            capy::post_work(context.get_executor(), [g = Guard{destroyed}]() mutable noexcept { (void)g; });
+        }
+        if (!destroyed.load(std::memory_order_acquire)) return false;
+    }
+    // 3. BoundWake: coalesced cross-thread notify, with_lock_and_notify, post_work, notify_and_close, and shutdown cleanup.
+    {
+        io::io_context context{backend};
+        auto wake = std::make_shared<capy::BoundWake<io::io_context>>();
+        wake->attach(context);
+        std::atomic<unsigned> wakeups{0};
+        std::atomic<bool> done{false};
+        std::atomic<bool> stop_loop{false};
+        std::promise<void> entered;
+        auto entered_f = entered.get_future();
+        auto waiter = [&]() -> boost::capy::task<> {
+            bool signaled = false;
+            while (!stop_loop.load(std::memory_order_acquire)) {
+                wake->event().clear();
+                if (!signaled) { signaled = true; entered.set_value(); }
+                if (stop_loop.load(std::memory_order_acquire)) break;
+                auto [ec] = co_await wake->event().wait();
+                if (ec) break;
+                wakeups.fetch_add(1, std::memory_order_acq_rel);
+            }
+            done.store(true, std::memory_order_release);
+        };
+        boost::capy::run_async(context.get_executor())(waiter());
+        std::thread worker([&] { (void)context.run(); });
+        if (entered_f.wait_for(2s) != std::future_status::ready) {
+            stop_loop.store(true, std::memory_order_release);
+            wake->notify_and_close();
+            worker.join();
+            return false;
+        }
+        std::vector<std::thread> producers;
+        for (int t = 0; t < 4; ++t) {
+            producers.emplace_back([&] {
+                for (int i = 0; i < 200; ++i) (void)wake->notify();
+            });
+        }
+        for (auto& th : producers) th.join();
+        std::promise<void> post_done;
+        auto post_f = post_done.get_future();
+        if (!wake->post_work([&]() noexcept { post_done.set_value(); })) {
+            stop_loop.store(true, std::memory_order_release);
+            wake->notify_and_close();
+            worker.join();
+            return false;
+        }
+        bool const post_ran = post_f.wait_for(2s) == std::future_status::ready;
+        std::atomic<bool> locked_ran{false};
+        if (!wake->with_lock_and_notify([&] { locked_ran.store(true, std::memory_order_release); return true; })) {
+            stop_loop.store(true, std::memory_order_release);
+            wake->notify_and_close();
+            worker.join();
+            return false;
+        }
+        stop_loop.store(true, std::memory_order_release);
+        wake->notify_and_close();
+        worker.join();
+        if (!done.load(std::memory_order_acquire) || !post_ran ||
+            !locked_ran.load(std::memory_order_acquire) || wakeups.load(std::memory_order_acquire) == 0) return false;
+        if (wake->notify() || wake->post_work([] {})) return false;
+        wake->attach_if_open(context);
+        if (wake->notify()) return false;
+    }
+    // 4. BoundWake queued node cleanly releases keepalive on io_context destruction without running.
+    {
+        std::weak_ptr<capy::BoundWake<io::io_context>> weak;
+        {
+            io::io_context context{backend};
+            auto wake = std::make_shared<capy::BoundWake<io::io_context>>();
+            weak = wake;
+            wake->attach(context);
+            if (!wake->notify()) return false;
+            wake->close();
+        }
+        if (!weak.expired()) return false;
+    }
+    return true;
+}
+
 auto main() -> int {
-    if (!check(io::epoll)) return 1;
+    if (!check(io::epoll) || !check_work_helpers(io::epoll)) return 1;
 #if BOOST_COROSIO_HAVE_LIBURING
-    if (!check(io::uring)) return 2;
+    if (!check(io::uring) || !check_work_helpers(io::uring)) return 2;
 #endif
-    std::println("Corosio cross-thread post, drain, restart and task exception handling passed");
+    std::println("Corosio cross-thread post, drain, restart, work_item helpers and task exception handling passed");
 }

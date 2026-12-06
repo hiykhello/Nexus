@@ -144,9 +144,8 @@ export namespace relay::raw_l3_detail {
         mutable std::mutex mu_;
         std::shared_ptr<Host> active_host_;
         std::deque<std::vector<std::uint8_t>> tx_q_;
-        capy::async_event tx_wake_;
-        std::atomic_bool wake_posted_{false};
-        std::atomic_bool context_active_{false};
+        std::shared_ptr<capy::BoundWake<io::io_context>> tx_wake_ =
+            std::make_shared<capy::BoundWake<io::io_context>>();
         std::stop_source stop_src_;
         std::atomic_bool stopped_{false};
         std::atomic_bool drained_{true};
@@ -157,51 +156,31 @@ export namespace relay::raw_l3_detail {
             (void)co_await io::delay(backoff);
         }
 
-        auto post_executor_wake() noexcept -> void {
-            if (!ctx_ || !context_active_.load(std::memory_order_acquire)) return;
-            if (wake_posted_.exchange(true, std::memory_order_acq_rel)) return;
-            try {
-                capy::run_async(ctx_->get_executor(),
-                    []() noexcept {},
-                    [](std::exception_ptr) noexcept {})([](RawL3SessionImpl* self) -> capy::task<> {
-                    self->wake_posted_.store(false, std::memory_order_release);
-                    self->tx_wake_.set();
-                    co_return;
-                }(this));
-            } catch (...) {
-                wake_posted_.store(false, std::memory_order_release);
-            }
-        }
+        auto post_executor_wake() noexcept -> void { (void)tx_wake_->notify(); }
 
         auto post_executor_stop() noexcept -> void {
-            if (!ctx_ || !context_active_.load(std::memory_order_acquire)) return;
-            try {
-                capy::run_async(ctx_->get_executor(),
-                    []() noexcept {},
-                    [](std::exception_ptr) noexcept {})([](RawL3SessionImpl* self) -> capy::task<> {
-                    std::shared_ptr<Host> h;
-                    {
-                        std::lock_guard lk(self->mu_);
-                        h = self->active_host_;
-                    }
-                    if (h) h->stop();
-                    self->tx_wake_.set();
-                    co_return;
-                }(this));
-            } catch (...) {}
+            (void)tx_wake_->post_work([this]() noexcept {
+                std::shared_ptr<Host> h;
+                {
+                    std::lock_guard lk(mu_);
+                    h = active_host_;
+                }
+                if (h) h->stop();
+                tx_wake_->event().set();
+            });
         }
 
         auto tx_loop(Host* host, capy::async_event& done_ev) -> capy::task<capy::results<>> {
             (void)done_ev;
             while (!stopped_.load(std::memory_order_acquire) && !host->stopped) {
-                tx_wake_.clear();
+                tx_wake_->event().clear();
                 std::deque<std::vector<std::uint8_t>> batch;
                 {
                     std::lock_guard lk(mu_);
                     batch.swap(tx_q_);
                 }
                 if (batch.empty()) {
-                    auto [ec] = co_await tx_wake_.wait();
+                    auto [ec] = co_await tx_wake_->event().wait();
                     if (ec) break;
                     continue;
                 }
@@ -216,7 +195,7 @@ export namespace relay::raw_l3_detail {
                 RawL3SessionImpl& self;
                 bool& all_drained;
                 ~DrainGuard() {
-                    self.context_active_.store(false, std::memory_order_release);
+                    self.tx_wake_->close();
                     if (self.profile_ && self.ctx_) {
                         std::lock_guard plk(self.profile_->mutex);
                         if constexpr (requires { self.profile_->stopped_contexts; })
@@ -231,7 +210,7 @@ export namespace relay::raw_l3_detail {
                     self.drained_.store(all_drained, std::memory_order_release);
                 }
             } drain_guard{*this, all_hosts_drained};
-            context_active_.store(true, std::memory_order_release);
+            tx_wake_->attach(*ctx_);
 
             auto backoff = std::chrono::milliseconds(250);
             while (!stopped_.load(std::memory_order_acquire) && !stop_src_.stop_requested()) {
@@ -293,7 +272,7 @@ export namespace relay::raw_l3_detail {
                                 if (ec) break;
                             }
                             host->stop();
-                            tx_wake_.set();
+                            tx_wake_->event().set();
                             co_return capy::results<>{};
                         };
                         (void)co_await capy::when_all(tx_loop(host.get(), tx_done), monitor());

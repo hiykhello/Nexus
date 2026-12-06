@@ -265,7 +265,7 @@ namespace cli::tailscale_endpoint {
                 std::stop_callback on_stop(shutdown, [&]() noexcept {
                     if (stop_posted.exchange(true, std::memory_order_acq_rel)) return;
                     pkt_wait_.cancel();
-                    try { capy::run_async(context.get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})([](decltype(cancel_all)* fn) -> capy::task<> { (*fn)(); co_return; }(&cancel_all)); } catch (...) {}
+                    try { capy::post_work(context.get_executor(), [&cancel_all]() noexcept { cancel_all(); }); } catch (...) {}
                 });
                 bool const standalone = !userspace && !shutdown.stop_possible();
                 std::stop_source sig_stop; bool sig_waiting = false;

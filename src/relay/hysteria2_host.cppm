@@ -28,17 +28,11 @@ export namespace relay {
         int native=0;
     };
     class Hysteria2Host {
-        struct WakeState {
-            capy::async_event ev;
-            std::mutex mu;
-            std::atomic_bool pending{false};
-            bool open=true;
-        };
         struct Worker {
             Server routing{RoutingOnly{}};
             Hysteria2Business hooks;
             Hysteria2Business::Listener listener;
-            std::shared_ptr<WakeState> wake=std::make_shared<WakeState>();
+            std::shared_ptr<capy::BoundWake<corosio::io_context>> wake=std::make_shared<capy::BoundWake<corosio::io_context>>();
             std::atomic_bool probe_pending{false};
             static auto inherit(Server&,Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,config::Hysteria2Masquerade const&) -> Hysteria2Business;
             Worker(Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,tls::ServerCredential const*,std::shared_ptr<tls::AtomicServerCredential>,hysteria2::TransportOptions,config::Hysteria2Masquerade const&,std::shared_ptr<tls::EchServerKeys const>);

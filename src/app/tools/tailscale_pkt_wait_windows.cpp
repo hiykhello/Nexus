@@ -12,33 +12,13 @@ namespace cli::tailscale_endpoint {
 
     auto PktWaiter::init(io::io_context& c) noexcept -> void {
         if (!state_) return;
-        std::lock_guard lk(state_->mu);
-        if (!state_->closed.load(std::memory_order_acquire)) state_->ctx = &c;
+        if (!state_->closed.load(std::memory_order_acquire)) state_->wake->attach_if_open(c);
     }
 
     auto PktWaiter::notify() noexcept -> void {
         if (!state_) return;
         state_->pending.store(true, std::memory_order_release);
-        io::io_context* target = nullptr;
-        {
-            std::lock_guard lk(state_->mu);
-            if (state_->closed.load(std::memory_order_acquire) || !state_->ctx ||
-                state_->queued.exchange(true, std::memory_order_acq_rel)) return;
-            target = state_->ctx;
-        }
-        std::weak_ptr<State> weak = state_;
-        try {
-            capy::run_async(target->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                [](std::weak_ptr<State> w) -> capy::task<> {
-                    if (auto s = w.lock()) {
-                        s->queued.store(false, std::memory_order_release);
-                        s->ev.set();
-                    }
-                    co_return;
-                }(std::move(weak)));
-        } catch (...) {
-            state_->queued.store(false, std::memory_order_release);
-        }
+        (void)state_->wake->notify();
     }
 
     auto PktWaiter::wait(io::io_context& ctx, std::array<int, 2>,
@@ -48,11 +28,11 @@ namespace cli::tailscale_endpoint {
         if (state_->pending.exchange(false, std::memory_order_acq_rel)) {
             co_return !state_->closed.load(std::memory_order_acquire);
         }
-        state_->ev.clear();
+        state_->wake->event().clear();
         if (state_->pending.exchange(false, std::memory_order_acq_rel)) {
             co_return !state_->closed.load(std::memory_order_acquire);
         }
-        (void)co_await io::timeout(state_->ev.wait(), until);
+        (void)co_await io::timeout(state_->wake->event().wait(), until);
         state_->pending.store(false, std::memory_order_release);
         co_return state_ && !state_->closed.load(std::memory_order_acquire);
     }
@@ -61,34 +41,13 @@ namespace cli::tailscale_endpoint {
         if (!state_) return;
         state_->closed.store(true, std::memory_order_release);
         state_->pending.store(true, std::memory_order_release);
-        io::io_context* target = nullptr;
-        {
-            std::lock_guard lk(state_->mu);
-            if (!state_->ctx || state_->queued.exchange(true, std::memory_order_acq_rel)) return;
-            target = state_->ctx;
-        }
-        std::weak_ptr<State> weak = state_;
-        try {
-            capy::run_async(target->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                [](std::weak_ptr<State> w) -> capy::task<> {
-                    if (auto s = w.lock()) {
-                        s->queued.store(false, std::memory_order_release);
-                        s->ev.set();
-                    }
-                    co_return;
-                }(std::move(weak)));
-        } catch (...) {
-            state_->queued.store(false, std::memory_order_release);
-        }
+        state_->wake->notify_and_close();
     }
 
     auto PktWaiter::close() noexcept -> void {
         if (!state_) return;
-        {
-            std::lock_guard lk(state_->mu);
-            state_->closed.store(true, std::memory_order_release);
-            state_->ctx = nullptr;
-        }
-        state_->ev.set();
+        state_->closed.store(true, std::memory_order_release);
+        state_->wake->close();
+        state_->wake->event().set();
     }
 }

@@ -1,4 +1,5 @@
-#include <boost/capy/coro_chain.hpp>
+#include <boost/capy/ex/work.hpp>
+#include <boost/capy/ex/coro_chain.hpp>
 #include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/capy/ex/execution_context.hpp>
@@ -23,13 +24,13 @@ struct Executor {
     auto context() const noexcept -> Context&;
     auto on_work_started() const noexcept -> void {}
     auto on_work_finished() const noexcept -> void {}
-    auto post(capy::coro_chain&& c) const -> void;
+    auto post(capy::work_item&& w) const -> void;
     auto dispatch(capy::coro_chain&& c) const -> std::coroutine_handle<> {post(std::move(c));return std::noop_coroutine();}
     auto operator==(Executor const&) const -> bool = default;
 };
 struct Park;
 struct Context : capy::execution_context {
-    capy::chain_queue queued;
+    capy::work_queue queued;
     std::vector<Park*> parked;
     Context():execution_context(this){}
     auto executor() -> Executor {return {this};}
@@ -43,7 +44,7 @@ struct Context : capy::execution_context {
     ~Context();
 };
 auto Executor::context() const noexcept -> Context& {return *owner;}
-auto Executor::post(capy::coro_chain&& c) const -> void {owner->queued.push(std::move(c));}
+auto Executor::post(capy::work_item&& w) const -> void {owner->queued.push(std::move(w));}
 static_assert(capy::Executor<Executor>);
 struct Park {
     Context& context;
