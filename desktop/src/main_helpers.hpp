@@ -6,17 +6,7 @@
 
 namespace desktop_ui_helpers {
     inline auto default_config_dir() -> std::filesystem::path {
-        std::error_code ec;
-#ifdef _WIN32
-        char const* appdata = std::getenv("LOCALAPPDATA");
-        auto base = (appdata && *appdata) ? std::filesystem::path(appdata) : std::filesystem::temp_directory_path(ec);
-        return (ec || base.empty() ? std::filesystem::path(".") : base) / "Nexus";
-#else
-        if (char const* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "nexus";
-        char const* home = std::getenv("HOME");
-        auto base = (home && *home) ? std::filesystem::path(home) : std::filesystem::temp_directory_path(ec);
-        return (ec || base.empty() ? std::filesystem::path("/tmp") : base) / ".config" / "nexus";
-#endif
+        return desktop::os::default_legacy_config_dir();
     }
 
     inline auto read_file_text(std::filesystem::path const& path) -> std::string {

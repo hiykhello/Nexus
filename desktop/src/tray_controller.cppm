@@ -2,6 +2,11 @@ export module desktop.tray_controller;
 
 import std;
 
+namespace desktop::detail {
+    class NativeTrayBackend;
+    struct NativeTrayHost;
+}
+
 export namespace desktop {
     enum class TrayState : std::uint8_t {
         offline,
@@ -96,8 +101,25 @@ export namespace desktop {
 
     // Cross-platform system tray, dynamic menu, and shutdown coordinator for Nexus Desktop.
     class TrayController {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        TrayCallbacks callbacks_;
+        mutable std::mutex mutex_;
+        std::atomic<TrayState> state_{TrayState::offline};
+        std::atomic<bool> quit_{false};
+        std::atomic<bool> stopped_{false};
+        TraySnapshot snap_{};
+        std::string tooltip_text_{"Nexus - 已停止"};
+        std::optional<TrayNotification> last_notif_;
+        std::unique_ptr<detail::NativeTrayBackend> backend_;
+
+        auto dispatch_id_impl(std::int32_t id) -> bool;
+        auto primary_click_impl() -> void;
+        auto secondary_click_impl() -> void;
+        auto notify_impl(TrayNotification notif, bool only_if_hidden) -> bool;
+        auto make_host() -> detail::NativeTrayHost;
+        auto start_native_backend() -> void;
+        auto stop_impl() noexcept -> void;
+        auto transfer_from(TrayController&& other) noexcept -> void;
+
     public:
         explicit TrayController(TrayCallbacks callbacks = {});
         ~TrayController();
@@ -185,12 +207,11 @@ namespace desktop::detail {
     [[nodiscard]] auto escape_dbusmenu_label(std::string_view raw) -> std::string;
     [[nodiscard]] auto find_menu_item(std::vector<TrayMenuItem> const& items, std::int32_t id) -> TrayMenuItem const*;
     auto flatten_menu_items(std::vector<TrayMenuItem> const& items, std::vector<TrayMenuItem const*>& out) -> void;
-    [[nodiscard]] auto create_linux_sni_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend>;
-    [[nodiscard]] auto create_win32_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend>;
+    [[nodiscard]] auto create_platform_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend>;
+    [[nodiscard]] auto send_platform_fallback_notification(
+        TrayNotification const& notif, TrayState icon_state) -> bool;
     [[nodiscard]] auto send_linux_dbus_notification_on_conn(
         void* dbus_dl_handle, void* dbus_conn,
-        TrayNotification const& notif, TrayState icon_state) -> bool;
-    [[nodiscard]] auto send_linux_desktop_notification(
         TrayNotification const& notif, TrayState icon_state) -> bool;
 
     inline constexpr char const* kSniIntrospectXml =

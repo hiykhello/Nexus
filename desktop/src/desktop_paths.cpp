@@ -1,28 +1,8 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <limits.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
-#endif
-
 module desktop.paths;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 
 namespace desktop {
     namespace {
@@ -57,14 +37,7 @@ namespace desktop {
         }
 
         auto default_is_executable(std::filesystem::path const& p) -> bool {
-            if (p.empty()) return false;
-            std::error_code ec;
-            if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
-#ifdef _WIN32
-            return true;
-#else
-            return ::access(p.c_str(), X_OK) == 0;
-#endif
+            return os::is_executable_file(p);
         }
 
         auto find_in_path_env(std::string_view path_env, std::string_view exe_name, DesktopPlatform plat,
@@ -106,90 +79,22 @@ namespace desktop {
         }
 
         auto write_atomic_0600(std::filesystem::path const& path, std::string_view content) -> bool {
-            std::error_code ec;
-            if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
-#ifdef _WIN32
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path;
-            tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
-            {
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                if (!out) return false;
-                out.write(content.data(), static_cast<std::streamsize>(content.size()));
-                if (!out.good()) { out.close(); std::filesystem::remove(tmp, ec); return false; }
-            }
-            if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                std::filesystem::remove(tmp, ec);
-                return false;
-            }
-            return true;
-#else
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path.parent_path() / std::format(".{}.tmp.{}.{}", path.filename().string(), ::getpid(),
-                                                        seq.fetch_add(1, std::memory_order_relaxed));
-            int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return false;
-            if (::fchmod(fd, 0600) != 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-            std::size_t off = 0;
-            while (off < content.size()) {
-                auto n = ::write(fd, content.data() + off, content.size() - off);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-                off += static_cast<std::size_t>(n);
-            }
-            if (::close(fd) != 0 || std::rename(tmp.c_str(), path.c_str()) != 0) {
-                ::unlink(tmp.c_str());
-                return false;
-            }
-            return true;
-#endif
+            return os::write_file_atomic_0600(path, content);
         }
     }
 
     auto current_desktop_platform() noexcept -> DesktopPlatform {
-#ifdef _WIN32
-        return DesktopPlatform::windows;
-#elif defined(__APPLE__)
-        return DesktopPlatform::macos;
-#else
+        switch (os::current_host_os()) {
+        case os::HostOs::windows: return DesktopPlatform::windows;
+        case os::HostOs::macos: return DesktopPlatform::macos;
+        case os::HostOs::linux_os:
+        case os::HostOs::other: return DesktopPlatform::linux_os;
+        }
         return DesktopPlatform::linux_os;
-#endif
     }
 
     auto current_executable_dir() -> std::filesystem::path {
-#ifdef _WIN32
-        std::wstring buf(MAX_PATH, L'\0');
-        DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
-        while (n == buf.size() && buf.size() < 32768) {
-            buf.resize(buf.size() * 2);
-            n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
-        }
-        if (n > 0) {
-            buf.resize(n);
-            return std::filesystem::path(buf).parent_path();
-        }
-        return std::filesystem::current_path();
-#elif defined(__APPLE__)
-        std::uint32_t sz = 0;
-        (void)::_NSGetExecutablePath(nullptr, &sz);
-        if (sz > 0) {
-            std::string buf(sz, '\0');
-            if (::_NSGetExecutablePath(buf.data(), &sz) == 0) {
-                std::error_code ec;
-                auto p = std::filesystem::weakly_canonical(std::filesystem::path(buf.c_str()), ec);
-                if (!ec && !p.empty()) return p.parent_path();
-            }
-        }
-        return std::filesystem::current_path();
-#else
-        char buf[PATH_MAX]{};
-        auto n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-        if (n > 0) {
-            buf[n] = '\0';
-            return std::filesystem::path(buf).parent_path();
-        }
-        return std::filesystem::current_path();
-#endif
+        return os::current_executable_dir();
     }
 
     auto detect_path_resolve_env(std::filesystem::path const& exe_dir_override) -> PathResolveEnv {
@@ -207,9 +112,7 @@ namespace desktop {
         env.path_env = env_str("PATH");
         env.nexus_data_dir_env = env_str("NEXUS_DATA_DIR");
         env.nexus_core_bin_env = env_str("NEXUS_CORE_BIN");
-#ifndef _WIN32
-        env.uid = static_cast<std::uint32_t>(::geteuid());
-#endif
+        env.uid = os::current_uid();
         std::error_code ec;
         if (!env.exe_dir.empty()) {
             if (env.platform == DesktopPlatform::windows) {
@@ -400,13 +303,7 @@ namespace desktop {
         std::error_code ec;
         if (!std::filesystem::exists(path, ec) || ec) return std::unexpected("core binary does not exist");
         if (!std::filesystem::is_regular_file(path, ec) || ec) return std::unexpected("core binary must be a regular file");
-#ifndef _WIN32
-        if (::access(path.c_str(), X_OK) != 0) return std::unexpected("core binary is not executable");
-        struct stat st{};
-        if (::stat(path.c_str(), &st) != 0) return std::unexpected("cannot stat core binary");
-        if ((st.st_mode & 0002) != 0) return std::unexpected("core binary must not be world-writable");
-#endif
-        return {};
+        return os::validate_executable_file_perms(path);
     }
 
     auto validate_desktop_paths(DesktopPaths const& paths, bool check_core_exec) -> std::expected<void, std::string> {

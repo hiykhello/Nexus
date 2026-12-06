@@ -27,23 +27,47 @@ export namespace desktop {
     /// Coordinates platform compositor backdrop blur (Wayland ext_background_effect_v1 / KWin, Win32 DWM).
     class WindowBlurController {
     public:
-        WindowBlurController();
+        WindowBlurController() noexcept = default;
         ~WindowBlurController();
 
         WindowBlurController(WindowBlurController const&) = delete;
         auto operator=(WindowBlurController const&) -> WindowBlurController& = delete;
-        WindowBlurController(WindowBlurController&&) noexcept;
-        auto operator=(WindowBlurController&&) noexcept -> WindowBlurController&;
+        WindowBlurController(WindowBlurController&& other) noexcept;
+        auto operator=(WindowBlurController&& other) noexcept -> WindowBlurController&;
 
         auto attach_wayland(void* wl_display_ptr, void* wl_surface_ptr) -> bool;
         auto attach_win32(void* hwnd_ptr) -> bool;
         auto sync(bool enabled, int logical_width, int logical_height, bool dark_mode) -> void;
         auto detach() -> void;
 
-        [[nodiscard]] auto active() const noexcept -> bool;
+        [[nodiscard]] auto active() const noexcept -> bool { return is_active_; }
 
     private:
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        auto release_lib() noexcept -> void;
+        auto move_from(WindowBlurController&& other) noexcept -> void;
+
+        bool is_active_ = false;
+        std::string backend_;
+        bool has_synced_ = false;
+        bool last_enabled_ = false;
+        bool last_dark_ = false;
+        int last_w_ = 0;
+        int last_h_ = 0;
+
+        // Opaque platform handles (Wayland client/proxies on Linux/BSD, HWND/dwmapi on Win32).
+        void* lib_ = nullptr;
+        void* primary_handle_ = nullptr;
+        void* secondary_handle_ = nullptr;
+        void* aux_handle_ = nullptr;
+        void* display_wrapper_ = nullptr;
+        void* registry_ = nullptr;
+        void* compositor_ = nullptr;
+        void* ext_mgr_ = nullptr;
+        void* ext_surf_ = nullptr;
+        void* kwin_mgr_ = nullptr;
+        void* kwin_blur_ = nullptr;
+        std::uint32_t ext_caps_ = 0;
+        bool lib_loaded_ = false;
+        std::array<void*, 13> sym_table_{};
     };
 }

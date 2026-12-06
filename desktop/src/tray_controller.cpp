@@ -217,277 +217,252 @@ namespace desktop {
         return items;
     }
 
-    struct TrayController::Impl {
-        TrayCallbacks callbacks;
-        mutable std::mutex mutex;
-        std::atomic<TrayState> state{TrayState::offline};
-        std::atomic<bool> quit{false};
-        std::atomic<bool> stopped{false};
-        TraySnapshot snap{};
-        std::string tooltip_text{"Nexus - 已停止"};
-        std::optional<TrayNotification> last_notif;
-        std::unique_ptr<detail::NativeTrayBackend> backend;
+    auto TrayController::dispatch_id_impl(std::int32_t id) -> bool {
+        using namespace detail;
+        if (stopped_.load(std::memory_order_acquire)) return false;
 
-        auto dispatch_id_impl(std::int32_t id) -> bool {
-            using namespace detail;
-            if (stopped.load(std::memory_order_acquire)) return false;
-
-            TraySnapshot cur;
-            {
-                std::lock_guard lock(mutex);
-                cur = snap;
-            }
-
-            switch (id) {
-            case kMenuToggleWindow:
-                if (callbacks.on_toggle_window) callbacks.on_toggle_window();
-                else if (callbacks.on_show) callbacks.on_show();
-                return true;
-            case kMenuToggleCore:
-                if (callbacks.on_toggle_core) callbacks.on_toggle_core();
-                return true;
-            case kMenuSystemProxy:
-                if (!cur.core_running) return false;
-                if (callbacks.on_toggle_system_proxy) callbacks.on_toggle_system_proxy(!cur.system_proxy_enabled);
-                return true;
-            case kMenuTun:
-                if (!cur.core_running) return false;
-                if (callbacks.on_toggle_tun) callbacks.on_toggle_tun(!cur.tun_enabled);
-                return true;
-            case kMenuModeRule:
-                if (callbacks.on_switch_mode) callbacks.on_switch_mode("rule");
-                return true;
-            case kMenuModeGlobal:
-                if (callbacks.on_switch_mode) callbacks.on_switch_mode("global");
-                return true;
-            case kMenuModeDirect:
-                if (callbacks.on_switch_mode) callbacks.on_switch_mode("direct");
-                return true;
-            case kMenuProbe:
-                if (!cur.core_running) return false;
-                if (callbacks.on_probe_active_group) callbacks.on_probe_active_group();
-                return true;
-            case kMenuFlushFakeIp:
-                if (!cur.core_running) return false;
-                if (callbacks.on_flush_fakeip) callbacks.on_flush_fakeip();
-                return true;
-            case kMenuClearDnsCache:
-                if (!cur.core_running) return false;
-                if (callbacks.on_clear_dns_cache) callbacks.on_clear_dns_cache();
-                return true;
-            case kMenuCopyProxy:
-                if (cur.proxy_export_cmd.empty()) return false;
-                if (callbacks.on_copy_proxy_env) callbacks.on_copy_proxy_env();
-                return true;
-            case kMenuReload:
-                if (!cur.core_running) return false;
-                if (callbacks.on_reload) callbacks.on_reload();
-                return true;
-            case kMenuQuit:
-                if (!quit.exchange(true, std::memory_order_acq_rel) && callbacks.on_quit) callbacks.on_quit();
-                return true;
-            default:
-                break;
-            }
-
-            if (id >= kMenuNodeBase && id < kMenuNodeBase + static_cast<std::int32_t>(kMaxQuickNodes)) {
-                auto const idx = static_cast<std::size_t>(id - kMenuNodeBase);
-                if (!cur.core_running || !cur.show_nodes || idx >= cur.quick_nodes.size()) return false;
-                auto const& node = cur.quick_nodes[idx];
-                std::string grp = node.group.empty() ? cur.active_group : node.group;
-                if (callbacks.on_select_node) callbacks.on_select_node(std::move(grp), node.name);
-                return true;
-            }
-
-            if (id >= kMenuProfileBase && id < kMenuProfileBase + static_cast<std::int32_t>(kMaxProfiles)) {
-                auto const idx = static_cast<std::size_t>(id - kMenuProfileBase);
-                if (cur.profiles.size() <= 1 || idx >= cur.profiles.size()) return false;
-                if (callbacks.on_activate_profile) callbacks.on_activate_profile(cur.profiles[idx].id);
-                return true;
-            }
-            return false;
+        TraySnapshot cur;
+        {
+            std::lock_guard lock(mutex_);
+            cur = snap_;
         }
 
-        auto primary_click_impl() -> void {
-            if (stopped.load(std::memory_order_acquire)) return;
-            std::string action;
-            bool proxy_enabled = false, core_running = false;
-            {
-                std::lock_guard lock(mutex);
-                action = snap.click_action;
-                proxy_enabled = snap.system_proxy_enabled;
-                core_running = snap.core_running;
-            }
-            if (action == "show") {
-                if (callbacks.on_show) callbacks.on_show();
-                else if (callbacks.on_toggle_window) callbacks.on_toggle_window();
-            } else if (action == "toggle_proxy") {
-                if (core_running && callbacks.on_toggle_system_proxy) callbacks.on_toggle_system_proxy(!proxy_enabled);
-            } else {
-                if (callbacks.on_toggle_window) callbacks.on_toggle_window();
-                else if (callbacks.on_show) callbacks.on_show();
-            }
+        switch (id) {
+        case kMenuToggleWindow:
+            if (callbacks_.on_toggle_window) callbacks_.on_toggle_window();
+            else if (callbacks_.on_show) callbacks_.on_show();
+            return true;
+        case kMenuToggleCore:
+            if (callbacks_.on_toggle_core) callbacks_.on_toggle_core();
+            return true;
+        case kMenuSystemProxy:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_toggle_system_proxy) callbacks_.on_toggle_system_proxy(!cur.system_proxy_enabled);
+            return true;
+        case kMenuTun:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_toggle_tun) callbacks_.on_toggle_tun(!cur.tun_enabled);
+            return true;
+        case kMenuModeRule:
+            if (callbacks_.on_switch_mode) callbacks_.on_switch_mode("rule");
+            return true;
+        case kMenuModeGlobal:
+            if (callbacks_.on_switch_mode) callbacks_.on_switch_mode("global");
+            return true;
+        case kMenuModeDirect:
+            if (callbacks_.on_switch_mode) callbacks_.on_switch_mode("direct");
+            return true;
+        case kMenuProbe:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_probe_active_group) callbacks_.on_probe_active_group();
+            return true;
+        case kMenuFlushFakeIp:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_flush_fakeip) callbacks_.on_flush_fakeip();
+            return true;
+        case kMenuClearDnsCache:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_clear_dns_cache) callbacks_.on_clear_dns_cache();
+            return true;
+        case kMenuCopyProxy:
+            if (cur.proxy_export_cmd.empty()) return false;
+            if (callbacks_.on_copy_proxy_env) callbacks_.on_copy_proxy_env();
+            return true;
+        case kMenuReload:
+            if (!cur.core_running) return false;
+            if (callbacks_.on_reload) callbacks_.on_reload();
+            return true;
+        case kMenuQuit:
+            if (!quit_.exchange(true, std::memory_order_acq_rel) && callbacks_.on_quit) callbacks_.on_quit();
+            return true;
+        default:
+            break;
         }
 
-        auto secondary_click_impl() -> void {
-            if (stopped.load(std::memory_order_acquire)) return;
-            bool proxy_enabled = false, core_running = false;
-            {
-                std::lock_guard lock(mutex);
-                proxy_enabled = snap.system_proxy_enabled;
-                core_running = snap.core_running;
-            }
-            if (core_running && callbacks.on_toggle_system_proxy) callbacks.on_toggle_system_proxy(!proxy_enabled);
+        if (id >= kMenuNodeBase && id < kMenuNodeBase + static_cast<std::int32_t>(kMaxQuickNodes)) {
+            auto const idx = static_cast<std::size_t>(id - kMenuNodeBase);
+            if (!cur.core_running || !cur.show_nodes || idx >= cur.quick_nodes.size()) return false;
+            auto const& node = cur.quick_nodes[idx];
+            std::string grp = node.group.empty() ? cur.active_group : node.group;
+            if (callbacks_.on_select_node) callbacks_.on_select_node(std::move(grp), node.name);
+            return true;
         }
 
-        auto notify_impl(TrayNotification notif, bool only_if_hidden) -> bool {
-            if (stopped.load(std::memory_order_acquire)) return false;
-            if (notif.title.empty() && notif.body.empty()) return false;
-            TrayState icon_state = TrayState::offline;
-            {
-                std::lock_guard lock(mutex);
-                if (only_if_hidden && snap.window_visible) return false;
-                icon_state = snap.state;
-                last_notif = notif;
-            }
-            if (backend) return backend->show_notification(notif, icon_state);
-#if defined(__linux__)
-            if (!detail::native_tray_disabled_by_env()) return detail::send_linux_desktop_notification(notif, icon_state);
-#endif
-            return false;
+        if (id >= kMenuProfileBase && id < kMenuProfileBase + static_cast<std::int32_t>(kMaxProfiles)) {
+            auto const idx = static_cast<std::size_t>(id - kMenuProfileBase);
+            if (cur.profiles.size() <= 1 || idx >= cur.profiles.size()) return false;
+            if (callbacks_.on_activate_profile) callbacks_.on_activate_profile(cur.profiles[idx].id);
+            return true;
         }
-
-        auto make_host() -> detail::NativeTrayHost {
-            return {
-                .get_snapshot = [this] { std::lock_guard lock(mutex); return snap; },
-                .get_menu = [this] {
-                    TraySnapshot copy;
-                    { std::lock_guard lock(mutex); copy = snap; }
-                    return build_tray_menu(copy);
-                },
-                .get_tooltip = [this] { std::lock_guard lock(mutex); return tooltip_text; },
-                .dispatch_menu_id = [this](std::int32_t id) { return dispatch_id_impl(id); },
-                .primary_click = [this] { primary_click_impl(); },
-                .secondary_click = [this] { secondary_click_impl(); },
-                .is_stopped = [this] { return stopped.load(std::memory_order_acquire); },
-            };
-        }
-
-        auto start_native_backend() -> void {
-            if (detail::native_tray_disabled_by_env()) return;
-#ifdef _WIN32
-            backend = detail::create_win32_tray(make_host());
-#elif defined(__linux__)
-            backend = detail::create_linux_sni_tray(make_host());
-#endif
-        }
-
-        auto stop_impl() noexcept -> void {
-            if (stopped.exchange(true, std::memory_order_seq_cst)) return;
-            if (backend) backend->stop();
-        }
-
-        ~Impl() { stop_impl(); }
-    };
-
-    TrayController::TrayController(TrayCallbacks callbacks) : impl_(std::make_unique<Impl>()) {
-        impl_->callbacks = std::move(callbacks);
-        impl_->start_native_backend();
+        return false;
     }
 
-    TrayController::~TrayController() = default;
-    TrayController::TrayController(TrayController&&) noexcept = default;
-    auto TrayController::operator=(TrayController&&) noexcept -> TrayController& = default;
-
-    auto TrayController::state(this TrayController const& self) noexcept -> TrayState {
-        return self.impl_ ? self.impl_->state.load(std::memory_order_acquire) : TrayState::offline;
+    auto TrayController::primary_click_impl() -> void {
+        if (stopped_.load(std::memory_order_acquire)) return;
+        std::string action;
+        bool proxy_enabled = false, core_running = false;
+        {
+            std::lock_guard lock(mutex_);
+            action = snap_.click_action;
+            proxy_enabled = snap_.system_proxy_enabled;
+            core_running = snap_.core_running;
+        }
+        if (action == "show") {
+            if (callbacks_.on_show) callbacks_.on_show();
+            else if (callbacks_.on_toggle_window) callbacks_.on_toggle_window();
+        } else if (action == "toggle_proxy") {
+            if (core_running && callbacks_.on_toggle_system_proxy) callbacks_.on_toggle_system_proxy(!proxy_enabled);
+        } else {
+            if (callbacks_.on_toggle_window) callbacks_.on_toggle_window();
+            else if (callbacks_.on_show) callbacks_.on_show();
+        }
     }
 
-    auto TrayController::tooltip(this TrayController const& self) -> std::string {
-        if (!self.impl_) return {};
-        std::lock_guard lock(self.impl_->mutex);
-        return self.impl_->tooltip_text;
+    auto TrayController::secondary_click_impl() -> void {
+        if (stopped_.load(std::memory_order_acquire)) return;
+        bool proxy_enabled = false, core_running = false;
+        {
+            std::lock_guard lock(mutex_);
+            proxy_enabled = snap_.system_proxy_enabled;
+            core_running = snap_.core_running;
+        }
+        if (core_running && callbacks_.on_toggle_system_proxy) callbacks_.on_toggle_system_proxy(!proxy_enabled);
     }
 
-    auto TrayController::quit_requested(this TrayController const& self) noexcept -> bool {
-        return self.impl_ && self.impl_->quit.load(std::memory_order_acquire);
+    auto TrayController::notify_impl(TrayNotification notif, bool only_if_hidden) -> bool {
+        if (stopped_.load(std::memory_order_acquire)) return false;
+        if (notif.title.empty() && notif.body.empty()) return false;
+        TrayState icon_state = TrayState::offline;
+        {
+            std::lock_guard lock(mutex_);
+            if (only_if_hidden && snap_.window_visible) return false;
+            icon_state = snap_.state;
+            last_notif_ = notif;
+        }
+        if (backend_) return backend_->show_notification(notif, icon_state);
+        if (!detail::native_tray_disabled_by_env()) {
+            return detail::send_platform_fallback_notification(notif, icon_state);
+        }
+        return false;
     }
+
+    auto TrayController::make_host() -> detail::NativeTrayHost {
+        return {
+            .get_snapshot = [this] { std::lock_guard lock(mutex_); return snap_; },
+            .get_menu = [this] {
+                TraySnapshot copy;
+                { std::lock_guard lock(mutex_); copy = snap_; }
+                return build_tray_menu(copy);
+            },
+            .get_tooltip = [this] { std::lock_guard lock(mutex_); return tooltip_text_; },
+            .dispatch_menu_id = [this](std::int32_t id) { return dispatch_id_impl(id); },
+            .primary_click = [this] { primary_click_impl(); },
+            .secondary_click = [this] { secondary_click_impl(); },
+            .is_stopped = [this] { return stopped_.load(std::memory_order_acquire); },
+        };
+    }
+
+    auto TrayController::start_native_backend() -> void {
+        if (detail::native_tray_disabled_by_env()) return;
+        backend_ = detail::create_platform_tray(make_host());
+    }
+
+    auto TrayController::stop_impl() noexcept -> void {
+        if (stopped_.exchange(true, std::memory_order_seq_cst)) return;
+        if (backend_) backend_->stop();
+    }
+
+    auto TrayController::transfer_from(TrayController&& other) noexcept -> void {
+        auto old_other_backend = std::move(other.backend_);
+        bool const had_backend = old_other_backend != nullptr;
+        if (old_other_backend) {
+            old_other_backend->stop();
+            old_other_backend.reset();
+        }
+        bool was_stopped = true;
+        {
+            std::scoped_lock lk(mutex_, other.mutex_);
+            callbacks_ = std::move(other.callbacks_);
+            other.callbacks_ = {};
+            state_.store(other.state_.exchange(TrayState::offline, std::memory_order_acq_rel), std::memory_order_release);
+            quit_.store(other.quit_.exchange(false, std::memory_order_acq_rel), std::memory_order_release);
+            was_stopped = other.stopped_.exchange(true, std::memory_order_acq_rel);
+            stopped_.store(was_stopped, std::memory_order_release);
+            snap_ = std::move(other.snap_);
+            other.snap_ = {};
+            tooltip_text_ = std::move(other.tooltip_text_);
+            other.tooltip_text_.clear();
+            last_notif_ = std::move(other.last_notif_);
+            other.last_notif_.reset();
+        }
+        if (had_backend && !was_stopped) {
+            try { start_native_backend(); } catch (...) {}
+        }
+    }
+
+    TrayController::TrayController(TrayCallbacks callbacks) : callbacks_(std::move(callbacks)) {
+        start_native_backend();
+    }
+
+    TrayController::~TrayController() { stop_impl(); }
+
+    TrayController::TrayController(TrayController&& other) noexcept {
+        transfer_from(std::move(other));
+    }
+
+    auto TrayController::operator=(TrayController&& other) noexcept -> TrayController& {
+        if (this != &other) {
+            if (backend_) { backend_->stop(); backend_.reset(); }
+            transfer_from(std::move(other));
+        }
+        return *this;
+    }
+
+    auto TrayController::state(this TrayController const& self) noexcept -> TrayState { return self.state_.load(std::memory_order_acquire); }
+    auto TrayController::tooltip(this TrayController const& self) -> std::string { std::lock_guard lk(self.mutex_); return self.tooltip_text_; }
+    auto TrayController::quit_requested(this TrayController const& self) noexcept -> bool { return self.quit_.load(std::memory_order_acquire); }
 
     auto TrayController::update_snapshot(this TrayController& self, TraySnapshot snapshot) -> void {
-        if (!self.impl_ || self.impl_->stopped.load(std::memory_order_acquire)) return;
+        if (self.stopped_.load(std::memory_order_acquire)) return;
         auto tip = format_tray_tooltip(snapshot);
-        auto const st = snapshot.state;
-        self.impl_->state.store(st, std::memory_order_release);
+        self.state_.store(snapshot.state, std::memory_order_release);
         {
-            std::lock_guard lock(self.impl_->mutex);
-            self.impl_->snap = std::move(snapshot);
-            self.impl_->tooltip_text = std::move(tip);
+            std::lock_guard lk(self.mutex_);
+            self.snap_ = std::move(snapshot);
+            self.tooltip_text_ = std::move(tip);
         }
-        if (self.impl_->backend) self.impl_->backend->notify_snapshot_changed();
+        if (self.backend_) self.backend_->notify_snapshot_changed();
     }
 
-    auto TrayController::snapshot(this TrayController const& self) -> TraySnapshot {
-        if (!self.impl_) return {};
-        std::lock_guard lock(self.impl_->mutex);
-        return self.impl_->snap;
-    }
-
+    auto TrayController::snapshot(this TrayController const& self) -> TraySnapshot { std::lock_guard lk(self.mutex_); return self.snap_; }
     auto TrayController::menu_items(this TrayController const& self) -> std::vector<TrayMenuItem> {
-        if (!self.impl_) return {};
         TraySnapshot cur;
-        { std::lock_guard lock(self.impl_->mutex); cur = self.impl_->snap; }
+        { std::lock_guard lk(self.mutex_); cur = self.snap_; }
         return build_tray_menu(cur);
     }
-
-    auto TrayController::dispatch_menu_id(this TrayController& self, std::int32_t id) -> bool {
-        return self.impl_ && self.impl_->dispatch_id_impl(id);
+    auto TrayController::dispatch_menu_id(this TrayController& self, std::int32_t id) -> bool { return self.dispatch_id_impl(id); }
+    auto TrayController::trigger_primary_click(this TrayController& self) -> void { self.primary_click_impl(); }
+    auto TrayController::trigger_secondary_click(this TrayController& self) -> void { self.secondary_click_impl(); }
+    auto TrayController::native_backend_active(this TrayController const& self) noexcept -> bool { return self.backend_ && self.backend_->active(); }
+    auto TrayController::notify(this TrayController& self, std::string title, std::string body, TrayNotificationUrgency urgency) -> bool {
+        return self.notify_impl({std::move(title), std::move(body), urgency}, false);
     }
-
-    auto TrayController::trigger_primary_click(this TrayController& self) -> void {
-        if (self.impl_) self.impl_->primary_click_impl();
+    auto TrayController::notify_if_hidden(this TrayController& self, std::string title, std::string body, TrayNotificationUrgency urgency) -> bool {
+        return self.notify_impl({std::move(title), std::move(body), urgency}, true);
     }
-
-    auto TrayController::trigger_secondary_click(this TrayController& self) -> void {
-        if (self.impl_) self.impl_->secondary_click_impl();
-    }
-
-    auto TrayController::native_backend_active(this TrayController const& self) noexcept -> bool {
-        return self.impl_ && self.impl_->backend && self.impl_->backend->active();
-    }
-
-    auto TrayController::notify(this TrayController& self, std::string title, std::string body,
-        TrayNotificationUrgency urgency) -> bool {
-        return self.impl_ && self.impl_->notify_impl({std::move(title), std::move(body), urgency}, false);
-    }
-
-    auto TrayController::notify_if_hidden(this TrayController& self, std::string title, std::string body,
-        TrayNotificationUrgency urgency) -> bool {
-        return self.impl_ && self.impl_->notify_impl({std::move(title), std::move(body), urgency}, true);
-    }
-
     auto TrayController::last_notification(this TrayController const& self) -> std::optional<TrayNotification> {
-        if (!self.impl_) return {};
-        std::lock_guard lock(self.impl_->mutex);
-        return self.impl_->last_notif;
+        std::lock_guard lk(self.mutex_);
+        return self.last_notif_;
     }
-
     auto TrayController::trigger_show(this TrayController& self) -> void {
-        if (self.impl_ && !self.impl_->stopped.load(std::memory_order_acquire) && self.impl_->callbacks.on_show)
-            self.impl_->callbacks.on_show();
+        if (!self.stopped_.load(std::memory_order_acquire) && self.callbacks_.on_show) self.callbacks_.on_show();
     }
-
     auto TrayController::trigger_reload(this TrayController& self) -> void {
-        if (self.impl_ && !self.impl_->stopped.load(std::memory_order_acquire) && self.impl_->callbacks.on_reload)
-            self.impl_->callbacks.on_reload();
+        if (!self.stopped_.load(std::memory_order_acquire) && self.callbacks_.on_reload) self.callbacks_.on_reload();
     }
-
     auto TrayController::trigger_quit(this TrayController& self) -> void {
-        if (!self.impl_ || self.impl_->stopped.load(std::memory_order_acquire)) return;
-        if (!self.impl_->quit.exchange(true, std::memory_order_acq_rel) && self.impl_->callbacks.on_quit)
-            self.impl_->callbacks.on_quit();
+        if (self.stopped_.load(std::memory_order_acquire)) return;
+        if (!self.quit_.exchange(true, std::memory_order_acq_rel) && self.callbacks_.on_quit) self.callbacks_.on_quit();
     }
-
-    auto TrayController::stop(this TrayController& self) noexcept -> void {
-        if (self.impl_) self.impl_->stop_impl();
-    }
+    auto TrayController::stop(this TrayController& self) noexcept -> void { self.stop_impl(); }
 }

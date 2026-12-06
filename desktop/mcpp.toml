@@ -17,7 +17,7 @@ sysroot = "glibc@system"
 sysroot = "msvc@system"
 
 [indices]
-nexus = { path = "../3rdparty/mcpp-index" }
+default = { path = "../3rdparty/mcpp-index" }
 
 [dependencies]
 nexus-sqlite3 = { path = "sqlite3" }
@@ -28,15 +28,14 @@ nexus-slint-plugin = { path = "slint-plugin", host-module = true }
 [features]
 default = []
 # `gui-local` builds the Slint 1.19.1 GUI using NEXUS_SLINT_DIR / SLINT_DIR / ~/.local/opt/slint-cpp-1.19.1.
-# `gui` additionally auto-fetches & SHA-256-verifies nexus.slint-cpp-sdk =1.19.1 on Linux & macOS.
+# `gui` additionally auto-fetches & SHA-256-verifies slint-cpp-sdk =1.19.1 on Linux & macOS.
 gui-local = []
 gui = ["gui-local"]
 tun-helper = []
 tun-helper-win = ["tun-helper"]
-tun-helper-macos = ["tun-helper"]
 
 [target.'cfg(not(os = "windows"))'.feature-deps.gui]
-nexus.slint-cpp-sdk = "=1.19.1"
+slint-cpp-sdk = "=1.19.1"
 
 [profile.release]
 opt = "z"
@@ -54,6 +53,7 @@ sources = [
     "src/desktop_paths.cppm",
     "src/http_control.cppm",
     "src/mini_json.cppm",
+    "src/os_platform.cppm",
     "src/service_installer.cppm",
     "src/share_link.cppm",
     "src/single_instance.cppm",
@@ -85,31 +85,80 @@ sources = [
     "src/regex_filter.cpp",
     "src/service_installer.cpp",
     "src/share_link.cpp",
-    "src/single_instance.cpp",
-    "src/system_proxy.cpp",
     "src/telemetry_store.cpp",
     "src/tray_controller.cpp",
-    "src/tray_linux_sni.cpp",
-    "src/tray_notify_linux.cpp",
-    "src/tray_win32.cpp",
     "src/tun_helper_protocol.cpp",
     "src/tun_privilege.cpp",
     "src/ui_actions.cpp",
     "src/ui_prefs.cpp",
     "src/webdav_client.cpp",
-    "src/window_blur.cpp",
     "src/workspace_composer.cpp",
     "src/workspace_store.cpp",
     "src/workspace_sync.cpp",
 ]
 
+[target.'cfg(not(os = "windows"))'.build]
+sources = [
+    "src/os_platform_posix.cpp",
+    "src/os_platform_posix_net.cpp",
+    "src/single_instance_posix.cpp",
+    "src/webdav_http_posix.cpp",
+]
+
 [target.'cfg(os = "linux")'.build]
+sources = [
+    "src/os_platform_linux.cpp",
+    "src/core_supervisor_linux.cpp",
+    "src/tray_linux_sni.cpp",
+    "src/tray_notify_linux.cpp",
+    "src/tun_privilege_linux.cpp",
+]
 cxxflags = ["-fmerge-all-constants"]
 ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
 [target.'cfg(os = "windows")'.build]
+sources = [
+    "src/os_platform_windows.cpp",
+    "src/core_supervisor_win.cpp",
+    "src/single_instance_win.cpp",
+    "src/system_proxy_win.cpp",
+    "src/tray_win32.cpp",
+    "src/tun_helper_platform_win.cpp",
+    "src/tun_privilege_win.cpp",
+    "src/webdav_http_win.cpp",
+    "src/window_blur_win.cpp",
+]
 defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]
 cxxflags = ["-fno-modules-reduced-bmi"]
+
+[target.'cfg(os = "macos")'.build]
+sources = [
+    "src/os_platform_macos.cpp",
+    "src/core_supervisor_macos.cpp",
+    "src/system_proxy_macos.cpp",
+    "src/tun_helper_platform_macos.cpp",
+    "src/tun_privilege_macos.cpp",
+    "src/window_blur_macos.cpp",
+]
+
+[target.'cfg(all(not(os = "linux"), not(os = "windows"), not(os = "macos")))'.build]
+sources = [
+    "src/os_platform_other.cpp",
+    "src/core_supervisor_other.cpp",
+    "src/tun_privilege_other.cpp",
+]
+
+[target.'cfg(all(not(os = "windows"), not(os = "macos")))'.build]
+sources = [
+    "src/system_proxy_unix.cpp",
+    "src/tun_helper_platform_stub.cpp",
+    "src/window_blur_wayland.cpp",
+]
+
+[target.'cfg(all(not(os = "linux"), not(os = "windows")))'.build]
+sources = [
+    "src/tray_stub.cpp",
+]
 
 [test]
 discover = [

@@ -1,32 +1,7 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <wininet.h>
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <csignal>
-#include <cstring>
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/time.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
 module desktop.workspace_sync;
 
 import std;
+import desktop.os;
 
 #include "webdav_http_detail.hpp"
 
@@ -128,39 +103,12 @@ namespace desktop {
             if (data.empty()) return {};
             had_source = true;
             std::filesystem::create_directories(backups_dir, ec);
-#ifndef _WIN32
-            (void)::chmod(backups_dir.c_str(), 0700);
-#endif
+            os::chmod_private_dir(backups_dir);
             static std::atomic<std::uint64_t> bseq{0};
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             auto dst = backups_dir / std::format("workspace-backup-{:016d}-{:06d}.json", ms, bseq.fetch_add(1, std::memory_order_relaxed));
-#ifdef _WIN32
-            HANDLE hf = ::CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (hf == INVALID_HANDLE_VALUE) return {};
-            std::size_t off = 0;
-            bool ok = true;
-            while (off < data.size()) {
-                DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - off, 1u << 20));
-                DWORD w = 0;
-                if (!::WriteFile(hf, data.data() + off, chunk, &w, nullptr) || w == 0) { ok = false; break; }
-                off += w;
-            }
-            ::CloseHandle(hf);
-            if (!ok) { std::filesystem::remove(dst, ec); return {}; }
-#else
-            int fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return {};
-            if (::fchmod(fd, 0600) != 0) { ::close(fd); ::unlink(dst.c_str()); return {}; }
-            std::size_t off = 0;
-            while (off < data.size()) {
-                auto w = ::write(fd, data.data() + off, data.size() - off);
-                if (w < 0 && errno == EINTR) continue;
-                if (w <= 0) { ::close(fd); ::unlink(dst.c_str()); return {}; }
-                off += static_cast<std::size_t>(w);
-            }
-            if (::close(fd) != 0) return {};
-#endif
+            if (!os::write_file_exclusive_0600(dst, data, false)) return {};
             prune_old_backups(backups_dir, max_keep);
             auto u8 = dst.u8string();
             return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());

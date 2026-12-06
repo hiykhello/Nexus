@@ -1,14 +1,8 @@
-module;
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 module desktop.ui_prefs;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 
 namespace desktop {
     namespace {
@@ -39,25 +33,8 @@ namespace desktop {
     }
 
     auto detect_system_locale() -> std::string {
-#ifdef _WIN32
-        wchar_t buf[LOCALE_NAME_MAX_LENGTH]{};
-        if (::GetUserDefaultLocaleName(buf, LOCALE_NAME_MAX_LENGTH) > 0) {
-            int len = ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
-            if (len > 1) {
-                std::string utf8(static_cast<std::size_t>(len - 1), '\0');
-                ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, utf8.data(), len - 1, nullptr, nullptr);
-                return normalize_locale_tag(utf8);
-            }
-        }
+        if (auto raw = os::detect_system_locale_raw(); !raw.empty()) return normalize_locale_tag(raw);
         return "en-US";
-#else
-        for (char const* var : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
-            if (char const* v = std::getenv(var); v && *v && std::string_view(v) != "C" && std::string_view(v) != "POSIX") {
-                return normalize_locale_tag(v);
-            }
-        }
-        return "en-US";
-#endif
     }
 
     auto ui_prefs_to_json(UiPrefs const& prefs) -> std::string {

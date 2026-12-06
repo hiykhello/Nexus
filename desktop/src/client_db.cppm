@@ -42,10 +42,11 @@ export namespace desktop {
     // Unified cross-platform SQLite 3 (WAL) Client Database (Schema v2, nexus-client.db).
     // Directly initializes fresh v2 schema (`user_version = 2`) and fails closed on unsupported versions.
     class ClientDatabase {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
+        std::filesystem::path db_path_;
+        void* db_ = nullptr;
+        std::unique_ptr<std::mutex> mu_;
 
-        explicit ClientDatabase(std::unique_ptr<Impl> impl) noexcept;
+        ClientDatabase(std::filesystem::path db_path, void* db, std::unique_ptr<std::mutex> mu) noexcept;
 
     public:
         ~ClientDatabase();

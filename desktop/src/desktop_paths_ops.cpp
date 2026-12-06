@@ -1,26 +1,7 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <sddl.h>
-#include <shellapi.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
 module desktop.paths;
 
 import std;
+import desktop.os;
 
 namespace desktop {
     namespace {
@@ -43,25 +24,10 @@ namespace desktop {
             std::filesystem::create_directories(sub, ec);
             if (ec) return std::unexpected("cannot create directory " + path_to_utf8_ops(sub) + ": " + ec.message());
         }
-#ifndef _WIN32
-        auto secure_dir = [](std::filesystem::path const& d, std::string_view label) -> std::expected<void, std::string> {
-            struct stat st{};
-            if (::lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-                return std::unexpected(std::string(label) + " must be a real directory (not a symlink)");
-            }
-            if (st.st_uid != ::geteuid()) {
-                return std::unexpected(std::string(label) + " is not owned by current user");
-            }
-            if (::chmod(d.c_str(), 0700) != 0) {
-                return std::unexpected("failed to set 0700 on " + std::string(label));
-            }
-            return {};
-        };
-        if (auto r = secure_dir(paths.secrets_dir(), "secrets_dir"); !r) return r;
-        if (auto r = secure_dir(paths.state_dir(), "state_dir"); !r) return r;
-        if (auto r = secure_dir(paths.cache_dir, "cache_dir"); !r) return r;
-        if (auto r = secure_dir(paths.runtime_dir, "runtime_dir"); !r) return r;
-#endif
+        if (auto r = os::secure_verify_private_dir(paths.secrets_dir(), "secrets_dir"); !r) return r;
+        if (auto r = os::secure_verify_private_dir(paths.state_dir(), "state_dir"); !r) return r;
+        if (auto r = os::secure_verify_private_dir(paths.cache_dir, "cache_dir"); !r) return r;
+        if (auto r = os::secure_verify_private_dir(paths.runtime_dir, "runtime_dir"); !r) return r;
         return {};
     }
 
@@ -69,51 +35,7 @@ namespace desktop {
         if (dir.empty()) return std::unexpected("directory path is empty");
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-#ifdef _WIN32
-        auto w = dir.wstring();
-        auto rc = reinterpret_cast<std::intptr_t>(::ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-        if (rc <= 32) return std::unexpected("ShellExecuteW failed");
-        return {};
-#elif defined(__APPLE__)
-        pid_t pid = ::fork();
-        if (pid < 0) return std::unexpected("fork failed");
-        if (pid == 0) {
-            pid_t grand = ::fork();
-            if (grand == 0) {
-                auto s = dir.string();
-                char* argv[] = {const_cast<char*>("open"), const_cast<char*>(s.c_str()), nullptr};
-                ::execvp("open", argv);
-                ::_exit(127);
-            }
-            ::_exit(0);
-        }
-        int st = 0;
-        while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-        return {};
-#else
-        pid_t pid = ::fork();
-        if (pid < 0) return std::unexpected("fork failed");
-        if (pid == 0) {
-            pid_t grand = ::fork();
-            if (grand == 0) {
-                int devnull = ::open("/dev/null", O_RDWR);
-                if (devnull >= 0) {
-                    (void)::dup2(devnull, STDIN_FILENO);
-                    (void)::dup2(devnull, STDOUT_FILENO);
-                    (void)::dup2(devnull, STDERR_FILENO);
-                    if (devnull > 2) ::close(devnull);
-                }
-                auto s = dir.string();
-                char* argv[] = {const_cast<char*>("xdg-open"), const_cast<char*>(s.c_str()), nullptr};
-                ::execvp("xdg-open", argv);
-                ::_exit(127);
-            }
-            ::_exit(0);
-        }
-        int st = 0;
-        while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-        return {};
-#endif
+        return os::open_folder_in_os(dir);
     }
 
     auto core_binary_source_label(CoreBinarySource src, bool is_en) noexcept -> std::string_view {
@@ -134,64 +56,9 @@ namespace desktop {
         if (!path.parent_path().empty()) {
             bool const created = std::filesystem::create_directories(path.parent_path(), ec);
             if (ec) return false;
-#ifndef _WIN32
-            if (created) (void)::chmod(path.parent_path().c_str(), 0700);
-#else
-            (void)created;
-#endif
+            if (created) os::chmod_private_dir(path.parent_path());
         }
-#ifdef _WIN32
-        PSECURITY_DESCRIPTOR sd = nullptr;
-        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
-            return false;
-        }
-        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
-        HANDLE h = ::CreateFileW(
-            path.c_str(), GENERIC_WRITE, 0, &sa, CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        ::LocalFree(sd);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        std::size_t off = 0;
-        while (off < content.size()) {
-            DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(content.size() - off, 1u << 20));
-            DWORD written = 0;
-            if (!::WriteFile(h, content.data() + off, chunk, &written, nullptr) || written == 0) {
-                ::CloseHandle(h);
-                ::DeleteFileW(path.c_str());
-                return false;
-            }
-            off += static_cast<std::size_t>(written);
-        }
-        if (!::CloseHandle(h)) {
-            ::DeleteFileW(path.c_str());
-            return false;
-        }
-        return true;
-#else
-        int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) return false;
-        if (::fchmod(fd, 0600) != 0) {
-            ::close(fd);
-            ::unlink(path.c_str());
-            return false;
-        }
-        std::size_t off = 0;
-        while (off < content.size()) {
-            auto n = ::write(fd, content.data() + off, content.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) {
-                ::close(fd);
-                ::unlink(path.c_str());
-                return false;
-            }
-            off += static_cast<std::size_t>(n);
-        }
-        if (::close(fd) != 0) {
-            ::unlink(path.c_str());
-            return false;
-        }
-        return true;
-#endif
+        return os::write_file_exclusive_0600(path, content, true);
     }
 
     auto create_unique_private_subdir(
@@ -201,9 +68,7 @@ namespace desktop {
         std::error_code ec;
         std::filesystem::create_directories(parent_dir, ec);
         if (ec) return std::unexpected("cannot create secrets directory: " + ec.message());
-#ifndef _WIN32
-        (void)::chmod(parent_dir.c_str(), 0700);
-#endif
+        os::chmod_private_dir(parent_dir);
         std::string clean_prefix;
         for (unsigned char c : prefix) {
             if (std::isalnum(c) || c == '-' || c == '_') clean_prefix.push_back(static_cast<char>(c));
@@ -215,26 +80,9 @@ namespace desktop {
             std::uint64_t const rnd = (static_cast<std::uint64_t>(rd()) << 32) ^ static_cast<std::uint64_t>(rd());
             auto const n = seq.fetch_add(1, std::memory_order_relaxed);
             auto sub = parent_dir / std::format("{}-{:016x}-{}", clean_prefix, rnd, n);
-#ifdef _WIN32
-            PSECURITY_DESCRIPTOR sd = nullptr;
-            if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
-                return std::unexpected("failed to build owner-only DACL");
-            }
-            SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
-            BOOL ok = ::CreateDirectoryW(sub.c_str(), &sa);
-            DWORD err = ok ? ERROR_SUCCESS : ::GetLastError();
-            ::LocalFree(sd);
-            if (ok) return sub;
-            if (err == ERROR_ALREADY_EXISTS) continue;
-            return std::unexpected("CreateDirectoryW failed");
-#else
-            if (::mkdir(sub.c_str(), 0700) == 0) {
-                (void)::chmod(sub.c_str(), 0700);
-                return sub;
-            }
-            if (errno == EEXIST) continue;
-            return std::unexpected("mkdir failed");
-#endif
+            auto created = os::create_private_dir_exclusive(sub);
+            if (!created) return std::unexpected(created.error());
+            if (*created) return sub;
         }
         return std::unexpected("exhausted unique subdirectory attempts");
     }

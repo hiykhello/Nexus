@@ -1,4 +1,4 @@
-// Windows Service persistent TUN helper implementation included by tun_helper_main.cpp under #ifdef _WIN32.
+// Windows Service persistent TUN helper implementation included by tun_helper_platform_win.cpp.
 #pragma once
 
 namespace {
@@ -420,21 +420,23 @@ namespace {
     }
 }
 
-auto main() -> int {
-    int argc = 0;
-    LPWSTR* wargv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
-    if (!wargv || argc < 2) { if (wargv) ::LocalFree(wargv); return 1; }
-    std::vector<std::wstring> args;
-    args.reserve(static_cast<std::size_t>(argc));
-    for (int i = 0; i < argc; ++i) args.emplace_back(wargv[i]);
-    ::LocalFree(wargv);
+namespace desktop {
+    auto run_tun_helper_main(int, char**) -> int {
+        int argc = 0;
+        LPWSTR* wargv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+        if (!wargv || argc < 2) { if (wargv) ::LocalFree(wargv); return 1; }
+        std::vector<std::wstring> args;
+        args.reserve(static_cast<std::size_t>(argc));
+        for (int i = 0; i < argc; ++i) args.emplace_back(wargv[i]);
+        ::LocalFree(wargv);
 
-    if (args[1] == L"--install") return cmd_install(args);
-    if (args[1] == L"--uninstall") return cmd_uninstall();
-    if (args[1] == L"--service") {
-        auto svc_name = utf8_to_wide(desktop::kWinTunHelperServiceName);
-        SERVICE_TABLE_ENTRYW table[] = {{svc_name.data(), service_main}, {nullptr, nullptr}};
-        return ::StartServiceCtrlDispatcherW(table) ? 0 : 1;
+        if (args[1] == L"--install") return cmd_install(args);
+        if (args[1] == L"--uninstall") return cmd_uninstall();
+        if (args[1] == L"--service") {
+            auto svc_name = utf8_to_wide(desktop::kWinTunHelperServiceName);
+            SERVICE_TABLE_ENTRYW table[] = {{svc_name.data(), service_main}, {nullptr, nullptr}};
+            return ::StartServiceCtrlDispatcherW(table) ? 0 : 1;
+        }
+        return 1;
     }
-    return 1;
 }

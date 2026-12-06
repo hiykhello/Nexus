@@ -11,7 +11,6 @@ include_dirs = ["../../3rdparty/vendor/sqlite3"]
 defines = [
     "SQLITE_THREADSAFE=1",
     "SQLITE_ENABLE_FTS5",
-    "SQLITE_ENABLE_JSON1",
     "SQLITE_DEFAULT_WAL_SYNCHRONOUS=1",
 ]
 cflags = ["-w"]

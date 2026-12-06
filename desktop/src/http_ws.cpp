@@ -1,28 +1,9 @@
 // Cross-platform loopback RFC 6455 multiplexed WebSocket client (/v1/ws) for Nexus Control API.
-module;
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-#endif
-
 module desktop.http_control;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 
 #include "http_ws_codec.hpp"
 
@@ -56,83 +37,12 @@ namespace desktop {
         }
         if (channels.empty()) return std::unexpected("WS subscribe requires non-empty channels");
 
-#ifdef _WIN32
-        static bool const wsa_ready = [] { WSADATA wsa{}; return ::WSAStartup(MAKEWORD(2, 2), &wsa) == 0; }();
-        if (!wsa_ready) return std::unexpected("WSAStartup failed");
-#endif
         std::string connect_host = (host.size() >= 2 && host.front() == '[' && host.back() == ']')
             ? host.substr(1, host.size() - 2) : host;
-        addrinfo hints{};
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_STREAM;
-        addrinfo* res = nullptr;
-        auto port_str = std::to_string(port);
-        if (::getaddrinfo(connect_host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
-            return std::unexpected("failed to resolve WS loopback host");
-        }
-
-#ifdef _WIN32
-        SOCKET fd = INVALID_SOCKET;
-        for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
-            SOCKET s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-            if (s == INVALID_SOCKET) continue;
-            DWORD ms = static_cast<DWORD>(connect_timeout.count());
-            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
-            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
-            if (::connect(s, ai->ai_addr, static_cast<int>(ai->ai_addrlen)) == 0) { fd = s; break; }
-            ::closesocket(s);
-        }
-        ::freeaddrinfo(res);
-        if (fd == INVALID_SOCKET) return std::unexpected("WS connect failed");
-        auto close_sock = [&] { ::closesocket(fd); };
-#else
-        int fd = -1;
-        for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
-#ifdef SOCK_CLOEXEC
-            int s = ::socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
-#else
-            int s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-            if (s >= 0) (void)::fcntl(s, F_SETFD, FD_CLOEXEC);
-#endif
-            if (s < 0) continue;
-#ifdef SO_NOSIGPIPE
-            int one = 1;
-            (void)::setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-            timeval tv{};
-            tv.tv_sec = static_cast<time_t>(connect_timeout.count() / 1000);
-            tv.tv_usec = static_cast<suseconds_t>((connect_timeout.count() % 1000) * 1000);
-            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-            int rc = 0;
-            do { rc = ::connect(s, ai->ai_addr, ai->ai_addrlen); } while (rc != 0 && errno == EINTR);
-            if (rc == 0) { fd = s; break; }
-            ::close(s);
-        }
-        ::freeaddrinfo(res);
-        if (fd < 0) return std::unexpected("WS connect failed");
-        auto close_sock = [&] { ::close(fd); };
-#endif
-
-        auto send_all = [&](std::string_view data) -> bool {
-            std::size_t off = 0;
-            while (off < data.size()) {
-#ifdef _WIN32
-                auto n = ::send(fd, data.data() + off, static_cast<int>(data.size() - off), 0);
-#else
-#ifdef MSG_NOSIGNAL
-                constexpr int kFlags = MSG_NOSIGNAL;
-#else
-                constexpr int kFlags = 0;
-#endif
-                auto n = ::send(fd, data.data() + off, data.size() - off, kFlags);
-                if (n < 0 && errno == EINTR) continue;
-#endif
-                if (n <= 0) return false;
-                off += static_cast<std::size_t>(n);
-            }
-            return true;
-        };
+        auto stream = os::TcpStream::connect(connect_host, port, connect_timeout, "failed to resolve WS loopback host", "WS connect failed");
+        if (!stream) return std::unexpected(stream.error());
+        auto close_sock = [&] { stream->close(); };
+        auto send_all = [&](std::string_view data) -> bool { return stream->send_all(data); };
 
         auto ws_key = generate_ws_key();
         auto expected_accept = compute_ws_accept_key(ws_key);
@@ -149,20 +59,7 @@ namespace desktop {
         if (!send_all(req)) { close_sock(); return std::unexpected("WS upgrade send failed"); }
 
         int const wait_ms = static_cast<int>(std::clamp<long long>(poll_interval.count(), 25, 1000));
-        auto poll_read = [&](int timeout_ms) -> int {
-#ifdef _WIN32
-            WSAPOLLFD pfd{};
-            pfd.fd = fd;
-            pfd.events = POLLRDNORM;
-            return ::WSAPoll(&pfd, 1, timeout_ms);
-#else
-            pollfd pfd{};
-            pfd.fd = fd;
-            pfd.events = POLLIN;
-            int prc = ::poll(&pfd, 1, timeout_ms);
-            return (prc < 0 && errno == EINTR) ? 0 : prc;
-#endif
-        };
+        auto poll_read = [&](int timeout_ms) -> int { return stream->poll_readable(timeout_ms); };
 
         std::string rx, frag_buf;
         bool upgraded = false, frag_active = false;
@@ -183,12 +80,7 @@ namespace desktop {
                 continue;
             }
             if (prc < 0) { close_sock(); return std::unexpected("WS poll failed"); }
-#ifdef _WIN32
-            auto n = ::recv(fd, buf, static_cast<int>(sizeof(buf)), 0);
-#else
-            auto n = ::recv(fd, buf, sizeof(buf), 0);
-            if (n < 0 && errno == EINTR) continue;
-#endif
+            auto n = stream->recv_some(buf);
             if (n == 0) {
                 close_sock();
                 return (!upgraded && !stop.stop_requested()) ? std::unexpected("WS closed before upgrade") : std::expected<void, std::string>{};

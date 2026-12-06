@@ -1,4 +1,4 @@
-// macOS LaunchDaemon persistent TUN helper implementation included by tun_helper_main.cpp under #ifdef __APPLE__.
+// macOS LaunchDaemon persistent TUN helper implementation included by tun_helper_platform_macos.cpp.
 #pragma once
 
 namespace {
@@ -374,11 +374,13 @@ namespace {
     }
 }
 
-auto main(int argc, char** argv) -> int {
-    if (argc < 2) return 1;
-    std::string_view mode(argv[1]);
-    if (mode == "--install") return cmd_install(argc, argv);
-    if (mode == "--uninstall") return cmd_uninstall();
-    if (mode == "--daemon") return cmd_daemon();
-    return 1;
+namespace desktop {
+    auto run_tun_helper_main(int argc, char** argv) -> int {
+        if (argc < 2) return 1;
+        std::string_view mode(argv[1]);
+        if (mode == "--install") return cmd_install(argc, argv);
+        if (mode == "--uninstall") return cmd_uninstall();
+        if (mode == "--daemon") return cmd_daemon();
+        return 1;
+    }
 }

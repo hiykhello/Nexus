@@ -2,31 +2,11 @@ module;
 
 #include "sqlite3.h"
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <malloc.h>
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#if defined(__linux__) && defined(__GLIBC__)
-#include <malloc.h>
-#elif defined(__APPLE__)
-#include <malloc/malloc.h>
-#endif
-#endif
-
 module desktop.client_db;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 import desktop.telemetry_store;
 
 #include "client_db_schema.hpp"
@@ -134,22 +114,24 @@ namespace desktop {
     }
 
     auto ClientDatabase::has_telemetry_data(this ClientDatabase& self) -> std::expected<bool, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "SELECT (SELECT COUNT(*) FROM node_telemetry) + (SELECT COUNT(*) FROM traffic_ledger);");
         if (!st) return std::unexpected(st.error());
-        if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(self.impl_->db, "has_telemetry_data"));
+        if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "has_telemetry_data"));
         return ::sqlite3_column_int64(st->get(), 0) > 0;
     }
 
     auto ClientDatabase::upsert_node_telemetry(this ClientDatabase& self, NodeTelemetryRow const& row)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at) "
             "VALUES(?1, ?2, ?3, ?4, ?5, ?6) "
             "ON CONFLICT(outbound_id) DO UPDATE SET latency_ms = excluded.latency_ms, ewma_ms = excluded.ewma_ms, "
@@ -161,15 +143,16 @@ namespace desktop {
         ::sqlite3_bind_int64(st->get(), 4, row.status_code);
         bind_text(st->get(), 5, row.state);
         ::sqlite3_bind_int64(st->get(), 6, row.tested_at);
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "upsert_node_telemetry"));
+        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "upsert_node_telemetry"));
         return {};
     }
 
     auto ClientDatabase::load_node_telemetry(this ClientDatabase& self) -> std::expected<std::vector<NodeTelemetryRow>, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "SELECT outbound_id, latency_ms, ewma_ms, status_code, state, tested_at FROM node_telemetry ORDER BY outbound_id ASC;");
         if (!st) return std::unexpected(st.error());
         std::vector<NodeTelemetryRow> out;
@@ -180,32 +163,33 @@ namespace desktop {
                 ::sqlite3_column_int64(st->get(), 3), col_text(st->get(), 4), ::sqlite3_column_int64(st->get(), 5),
             });
         }
-        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "load_node_telemetry"));
+        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "load_node_telemetry"));
         return out;
     }
 
     auto ClientDatabase::load_telemetry(this ClientDatabase& self) -> std::expected<TelemetryStoreData, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin_deferred(); !b) return std::unexpected(b.error());
 
         TelemetryStoreData out{};
-        if (auto kv = prepare_stmt(self.impl_->db, "SELECT value_json FROM host_kv WHERE key = 'active_profile_id';"); kv) {
+        if (auto kv = prepare_stmt(db, "SELECT value_json FROM host_kv WHERE key = 'active_profile_id';"); kv) {
             int rc = ::sqlite3_step(kv->get());
             if (rc == SQLITE_ROW) {
                 if (auto p = json_parse(col_text(kv->get(), 0)); p && std::holds_alternative<std::string>(p->data)) {
                     out.active_profile_id = std::get<std::string>(p->data);
                 }
             } else if (rc != SQLITE_DONE) {
-                return std::unexpected(sqlite_err_msg(self.impl_->db, "load active_profile_id"));
+                return std::unexpected(sqlite_err_msg(db, "load active_profile_id"));
             }
         } else {
             return std::unexpected(kv.error());
         }
 
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "SELECT outbound_id, latency_ms, tested_at FROM node_telemetry ORDER BY outbound_id ASC;");
         if (!st) return std::unexpected(st.error());
         int rc = SQLITE_OK;
@@ -216,18 +200,19 @@ namespace desktop {
                 .last_tested_ms = ::sqlite3_column_int64(st->get(), 2),
             });
         }
-        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "load_telemetry"));
+        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "load_telemetry"));
         if (auto c = tx.commit(); !c) return std::unexpected(c.error());
         return out;
     }
 
     auto ClientDatabase::save_telemetry(this ClientDatabase& self, TelemetryStoreData const& data)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-        if (auto w = write_telemetry_rows(self.impl_->db, data); !w) return std::unexpected(w.error());
+        if (auto w = write_telemetry_rows(db, data); !w) return std::unexpected(w.error());
         return tx.commit();
     }
 
@@ -237,11 +222,12 @@ namespace desktop {
         std::string_view outbound_id,
         std::int64_t upload_delta,
         std::int64_t download_delta) -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
         if (upload_delta <= 0 && download_delta <= 0) return {};
-        std::scoped_lock lk(self.impl_->mu);
+        std::scoped_lock lk(*self.mu_);
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "INSERT INTO traffic_ledger(bucket_hour, outbound_id, upload_bytes, download_bytes) VALUES(?1, ?2, ?3, ?4) "
             "ON CONFLICT(bucket_hour, outbound_id) DO UPDATE SET "
             "upload_bytes = upload_bytes + excluded.upload_bytes, download_bytes = download_bytes + excluded.download_bytes;");
@@ -250,7 +236,7 @@ namespace desktop {
         bind_text(st->get(), 2, outbound_id);
         ::sqlite3_bind_int64(st->get(), 3, std::max<std::int64_t>(0, upload_delta));
         ::sqlite3_bind_int64(st->get(), 4, std::max<std::int64_t>(0, download_delta));
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "record_traffic_delta"));
+        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "record_traffic_delta"));
         return {};
     }
 
@@ -259,14 +245,15 @@ namespace desktop {
         std::int64_t from_hour,
         std::int64_t to_hour,
         std::string_view outbound_id) -> std::expected<std::vector<TrafficLedgerRow>, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         char const* sql = outbound_id.empty()
             ? "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger "
               "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 ORDER BY bucket_hour ASC, outbound_id ASC;"
             : "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger "
               "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 AND outbound_id = ?3 ORDER BY bucket_hour ASC;";
-        auto st = prepare_stmt(self.impl_->db, sql);
+        auto st = prepare_stmt(db, sql);
         if (!st) return std::unexpected(st.error());
         ::sqlite3_bind_int64(st->get(), 1, from_hour);
         ::sqlite3_bind_int64(st->get(), 2, to_hour);
@@ -279,34 +266,36 @@ namespace desktop {
                 ::sqlite3_column_int64(st->get(), 2), ::sqlite3_column_int64(st->get(), 3),
             });
         }
-        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "query_traffic_ledger"));
+        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "query_traffic_ledger"));
         return out;
     }
 
     auto ClientDatabase::get_host_kv(this ClientDatabase& self, std::string_view key)
         -> std::expected<std::optional<std::string>, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "SELECT value_json FROM host_kv WHERE key = ?1;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "SELECT value_json FROM host_kv WHERE key = ?1;");
         if (!st) return std::unexpected(st.error());
         bind_text(st->get(), 1, key);
         int rc = ::sqlite3_step(st->get());
         if (rc == SQLITE_DONE) return std::nullopt;
-        if (rc != SQLITE_ROW) return std::unexpected(sqlite_err_msg(self.impl_->db, "get_host_kv"));
+        if (rc != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "get_host_kv"));
         return col_text(st->get(), 0);
     }
 
     auto ClientDatabase::set_host_kv(this ClientDatabase& self, std::string_view key, std::string_view value_json)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
         if (is_forbidden_secret_key(key)) {
             return std::unexpected("refusing to store secret credential key in SQLite host_kv");
         }
         if (auto parsed = json_parse(value_json); parsed && json_value_has_secret(*parsed)) {
             return std::unexpected("refusing to store secret credentials in SQLite host_kv");
         }
-        std::scoped_lock lk(self.impl_->mu);
-        return write_host_kv_row(self.impl_->db, key, value_json);
+        std::scoped_lock lk(*self.mu_);
+        return write_host_kv_row(db, key, value_json);
     }
 
     auto ClientDatabase::commit_pull_state_atomic(
@@ -315,55 +304,51 @@ namespace desktop {
         std::string_view host_kv_key,
         std::string_view host_kv_json,
         TelemetryStoreData const& telemetry) -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
         if (is_forbidden_secret_key(host_kv_key)) {
             return std::unexpected("refusing to store secret credential key in SQLite host_kv");
         }
         if (auto parsed = json_parse(host_kv_json); parsed && json_value_has_secret(*parsed)) {
             return std::unexpected("refusing to store secret credentials in SQLite host_kv");
         }
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-        if (auto w = write_workspace_v2_rows(self.impl_->db, doc, true); !w) return std::unexpected(w.error());
-        if (auto h = write_host_kv_row(self.impl_->db, host_kv_key, host_kv_json); !h) return std::unexpected(h.error());
-        if (auto t = write_telemetry_rows(self.impl_->db, telemetry); !t) return std::unexpected(t.error());
+        if (auto w = write_workspace_v2_rows(db, doc, true); !w) return std::unexpected(w.error());
+        if (auto h = write_host_kv_row(db, host_kv_key, host_kv_json); !h) return std::unexpected(h.error());
+        if (auto t = write_telemetry_rows(db, telemetry); !t) return std::unexpected(t.error());
         auto cr = tx.commit();
-        if (cr) ensure_private_db_perms(self.impl_->db_path);
+        if (cr) ensure_private_db_perms(self.db_path_);
         return cr;
     }
 
     auto ClientDatabase::delete_host_kv(this ClientDatabase& self, std::string_view key)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "DELETE FROM host_kv WHERE key = ?1;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "DELETE FROM host_kv WHERE key = ?1;");
         if (!st) return std::unexpected(st.error());
         bind_text(st->get(), 1, key);
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "delete_host_kv"));
+        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "delete_host_kv"));
         return {};
     }
 
     auto ClientDatabase::shrink_memory(this ClientDatabase& self) -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        if (auto r = exec_sql(self.impl_->db, "PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);"); !r) {
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        if (auto r = exec_sql(db, "PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);"); !r) {
             return r;
         }
-        ::sqlite3_db_release_memory(self.impl_->db);
+        ::sqlite3_db_release_memory(db);
         return {};
     }
 
     auto reclaim_process_memory(ClientDatabase* db) noexcept -> void {
         if (db) (void)db->shrink_memory();
         ::sqlite3_release_memory(1024 * 1024);
-#if defined(_WIN32)
-        ::_heapmin();
-        (void)::SetProcessWorkingSetSizeEx(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
-#elif defined(__linux__) && defined(__GLIBC__)
-        (void)::malloc_trim(0);
-#elif defined(__APPLE__)
-        (void)::malloc_zone_pressure_relief(nullptr, 0);
-#endif
+        os::reclaim_os_heap();
     }
 }

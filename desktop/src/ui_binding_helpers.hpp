@@ -95,23 +95,23 @@ namespace desktop_ui_helpers {
         slint::ComponentWeakHandle<nexus_ui::AppWindow> weak_ui,
         std::shared_ptr<desktop::WindowBlurController> blur) -> void {
         auto attempted = std::make_shared<bool>(false);
-        auto try_attach = [blur, attempted](nexus_ui::AppWindow& win_ui) mutable {
+        auto try_attach = [blur, attempted](auto& win_ui) mutable {
             if (blur->active() || *attempted) return;
-#ifdef _WIN32
-            void* hwnd = win_ui.window().win32_hwnd();
-            if (!hwnd) return;
-            *attempted = true;
-            (void)blur->attach_win32(hwnd);
-#elif !defined(__APPLE__)
-            void* dpy = win_ui.window().wayland_display();
-            void* surf = win_ui.window().wayland_surface();
-            if (!dpy || !surf) return;
-            *attempted = true;
-            (void)blur->attach_wayland(dpy, surf);
-#else
-            (void)win_ui;
-            *attempted = true;
-#endif
+            auto const& win = win_ui.window();
+            if constexpr (requires { win.win32_hwnd(); }) {
+                void* hwnd = win.win32_hwnd();
+                if (!hwnd) return;
+                *attempted = true;
+                (void)blur->attach_win32(hwnd);
+            } else if constexpr (requires { win.wayland_display(); win.wayland_surface(); }) {
+                void* dpy = win.wayland_display();
+                void* surf = win.wayland_surface();
+                if (!dpy || !surf) return;
+                *attempted = true;
+                (void)blur->attach_wayland(dpy, surf);
+            } else {
+                *attempted = true;
+            }
         };
         (void)ui.window().set_rendering_notifier([weak_ui, try_attach = std::move(try_attach), blur, attempted](
             slint::RenderingState state, slint::GraphicsAPI) mutable {

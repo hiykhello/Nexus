@@ -1,30 +1,13 @@
 #include "app_window.h"
 #include "regex_filter.hpp"
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <shellapi.h>
-#else
-#include <cerrno>
-#include <csignal>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
 import std;
 import desktop.async_worker;
 import desktop.client_db;
 import desktop.core_supervisor;
 import desktop.desktop_host_config;
 import desktop.http_control;
+import desktop.os;
 import desktop.paths;
 import desktop.share_link;
 import desktop.single_instance;
@@ -56,9 +39,7 @@ using desktop_ui_helpers::tr;
 
 auto main(int argc, char** argv) -> int {
     (void)argc;
-#ifndef _WIN32
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
+    desktop::os::ignore_sigpipe();
     auto exe_dir = desktop::current_executable_dir();
     if (exe_dir.empty() && argv && argv[0]) exe_dir = std::filesystem::path(argv[0]).parent_path();
     auto paths = desktop::resolve_runtime_desktop_paths(exe_dir);

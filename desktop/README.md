@@ -8,7 +8,7 @@
   - 桥接库 `nexus-desktop-bridge` 采用 22 个 C++26 标准模块与 32 个实现单元，链接独立子包 `nexus-sqlite3`（`desktop/sqlite3/`，直接编译 `3rdparty/vendor/sqlite3/sqlite3.c`）；
   - 仓内可复用 Slint 构建插件 `desktop/slint-plugin/`（`host-module` `nexus.mplugin.slint`）在 `desktop/build.mcpp` 中声明 `mcpp::action`（`role = source` + `--depfile` + `16` 个并行 `.cpp` 编译单元 + `mcpp::deploy` 自动部署 `libslint_cpp` + `$ORIGIN` / `@executable_path` RPATH + Windows `windows` 子系统）；
   - 官方预编译 `libslint_cpp` 仅导出纯 `extern "C"` Rust FFI 符号（零 C++ mangled 符号），因此 `llvm@23.1.6` + `libc++` 可直接链接零 ABI 冲突；
-  - Linux (`x86_64`/`aarch64`) 与 macOS (`arm64`) 通过 `3rdparty/mcpp-index/pkgs/n/nexus.slint-cpp-sdk.lua` 原生 SHA-256 校验自动拉取并缓存官方 Slint 1.19.1 C++ SDK；Windows 或离线环境支持通过 `NEXUS_SLINT_DIR` / `SLINT_DIR` 或 `~/.local/opt/slint-cpp-1.19.1` 覆盖。
+  - Linux (`x86_64`/`aarch64`) 与 macOS (`arm64`) 通过 `3rdparty/mcpp-index/pkgs/s/slint-cpp-sdk.lua` 原生 SHA-256 校验自动拉取并缓存官方 Slint 1.19.1 C++ SDK；Windows 或离线环境支持通过 `NEXUS_SLINT_DIR` / `SLINT_DIR` 或 `~/.local/opt/slint-cpp-1.19.1` 覆盖。
 - **统一 SQLite 3 (WAL) 存储与零凭据落库**：工作区节点（`profiles` + `profile_payloads` 垂直分表）、订阅、路由预设、节点遥测、小时流量账本与本机选项统一持久化在私有 SQLite 数据库中，经由 `nexus workspace compose` 单一真源编译下发；WebDAV 密码与 E2EE 同步口令仅隔离存于 `0600` 凭据文件，绝不写入数据库或便携备份；
 - **零 C#/.NET、零 Electron 常驻，精确私有内存指标与低内存回收**：窗口收进托盘、启动稳定或清理缓存时执行 `PRAGMA shrink_memory` / `wal_checkpoint(PASSIVE)` 与平台堆内存回收，实时采样与系统监视器对齐的私有内存；
 - **并行编译与克制哑光界面**：Slint 界面使用 `compilation_units = 16` 分片并行编译并保持完整 Release `-O3` 优化与自动剥离，配合精简零滚动 4 行哑光 Bento 控制台；

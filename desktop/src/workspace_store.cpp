@@ -1,24 +1,8 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module desktop.workspace_store;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 import desktop.workspace_models;
 
 #include "sha256_util.hpp"
@@ -27,42 +11,7 @@ import desktop.workspace_models;
 namespace desktop {
     namespace {
         auto write_file_atomic_ws(std::filesystem::path const& path, std::string_view content) -> bool {
-            std::error_code ec;
-            if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
-#ifdef _WIN32
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path;
-            tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
-            {
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                if (!out) return false;
-                out.write(content.data(), static_cast<std::streamsize>(content.size()));
-                if (!out.good()) { out.close(); std::filesystem::remove(tmp, ec); return false; }
-            }
-            if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                std::filesystem::remove(tmp, ec);
-                return false;
-            }
-            return true;
-#else
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path.parent_path() /
-                std::format(".{}.tmp.{}.{}", path.filename().string(), ::getpid(),
-                            seq.fetch_add(1, std::memory_order_relaxed));
-            int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return false;
-            if (::fchmod(fd, 0600) != 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-            std::size_t off = 0;
-            while (off < content.size()) {
-                auto n = ::write(fd, content.data() + off, content.size() - off);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-                off += static_cast<std::size_t>(n);
-            }
-            bool closed = (::close(fd) == 0);
-            if (!closed || std::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
-            return true;
-#endif
+            return os::write_file_atomic_0600(path, content);
         }
     }
 

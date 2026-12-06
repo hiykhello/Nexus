@@ -2,25 +2,11 @@ module;
 
 #include "sqlite3.h"
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module desktop.client_db;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 import desktop.workspace_models;
 import desktop.workspace_store;
 
@@ -168,21 +154,34 @@ namespace desktop::db_detail {
 namespace desktop {
     using namespace db_detail;
 
-    ClientDatabase::Impl::~Impl() {
-        if (db) {
-            ::sqlite3_close_v2(db);
-            db = nullptr;
+    ClientDatabase::ClientDatabase(
+        std::filesystem::path db_path, void* db, std::unique_ptr<std::mutex> mu) noexcept
+        : db_path_(std::move(db_path)), db_(db), mu_(std::move(mu)) {}
+
+    ClientDatabase::~ClientDatabase() {
+        if (db_) {
+            ::sqlite3_close_v2(static_cast<sqlite3*>(db_));
+            db_ = nullptr;
         }
     }
 
-    ClientDatabase::ClientDatabase(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
-    ClientDatabase::~ClientDatabase() = default;
-    ClientDatabase::ClientDatabase(ClientDatabase&&) noexcept = default;
-    auto ClientDatabase::operator=(ClientDatabase&&) noexcept -> ClientDatabase& = default;
+    ClientDatabase::ClientDatabase(ClientDatabase&& other) noexcept
+        : db_path_(std::move(other.db_path_)),
+          db_(std::exchange(other.db_, nullptr)),
+          mu_(std::move(other.mu_)) {}
+
+    auto ClientDatabase::operator=(ClientDatabase&& other) noexcept -> ClientDatabase& {
+        if (this != &other) {
+            if (db_) ::sqlite3_close_v2(static_cast<sqlite3*>(db_));
+            db_path_ = std::move(other.db_path_);
+            db_ = std::exchange(other.db_, nullptr);
+            mu_ = std::move(other.mu_);
+        }
+        return *this;
+    }
 
     auto ClientDatabase::path(this ClientDatabase const& self) noexcept -> std::filesystem::path const& {
-        static std::filesystem::path const kEmpty{};
-        return self.impl_ ? self.impl_->db_path : kEmpty;
+        return self.db_path_;
     }
 
     auto ClientDatabase::open(std::filesystem::path const& db_path) -> std::expected<ClientDatabase, std::string> {
@@ -191,55 +190,57 @@ namespace desktop {
         if (!db_path.parent_path().empty()) std::filesystem::create_directories(db_path.parent_path(), ec);
         precreate_private_file(db_path);
 
-        auto impl = std::make_unique<Impl>();
-        impl->db_path = db_path;
+        sqlite3* raw_db = nullptr;
         auto const utf8 = path_to_utf8(db_path);
         int rc = ::sqlite3_open_v2(
-            utf8.c_str(), &impl->db,
+            utf8.c_str(), &raw_db,
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
-        if (rc != SQLITE_OK || !impl->db) {
-            return std::unexpected(sqlite_err_msg(impl->db, "sqlite3_open_v2"));
+        ClientDatabase handle(db_path, raw_db, std::make_unique<std::mutex>());
+        if (rc != SQLITE_OK || !raw_db) {
+            return std::unexpected(sqlite_err_msg(raw_db, "sqlite3_open_v2"));
         }
-        if (auto pr = exec_sql(impl->db, kPragmasSql); !pr) return std::unexpected(pr.error());
+        if (auto pr = exec_sql(raw_db, kPragmasSql); !pr) return std::unexpected(pr.error());
 
         int cur_ver = 0;
-        if (auto st = prepare_stmt(impl->db, "PRAGMA user_version;"); st) {
+        if (auto st = prepare_stmt(raw_db, "PRAGMA user_version;"); st) {
             if (::sqlite3_step(st->get()) == SQLITE_ROW) cur_ver = ::sqlite3_column_int(st->get(), 0);
         } else {
             return std::unexpected(st.error());
         }
         if (cur_ver == 0) {
-            auto obj_count = count_user_schema_objects(impl->db);
+            auto obj_count = count_user_schema_objects(raw_db);
             if (!obj_count) return std::unexpected(obj_count.error());
             if (*obj_count != 0) {
                 return std::unexpected("corrupt or unversioned client db: user_version=0 with existing schema objects");
             }
-            TxGuard tx(impl->db);
+            TxGuard tx(raw_db);
             if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-            if (auto s = exec_sql(impl->db, kSchemaV2Sql); !s) return std::unexpected(s.error());
+            if (auto s = exec_sql(raw_db, kSchemaV2Sql); !s) return std::unexpected(s.error());
             if (auto c = tx.commit(); !c) return std::unexpected(c.error());
         } else if (cur_ver != kClientDbSchemaVersion) {
             return std::unexpected(std::format("unsupported client db user_version {}", cur_ver));
         }
-        if (auto v = verify_v2_schema_tables(impl->db); !v) return std::unexpected(v.error());
+        if (auto v = verify_v2_schema_tables(raw_db); !v) return std::unexpected(v.error());
         ensure_private_db_perms(db_path);
-        return ClientDatabase(std::move(impl));
+        return handle;
     }
 
     auto ClientDatabase::user_version(this ClientDatabase& self) -> std::expected<int, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "PRAGMA user_version;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "PRAGMA user_version;");
         if (!st) return std::unexpected(st.error());
         if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected("failed to read user_version");
         return ::sqlite3_column_int(st->get(), 0);
     }
 
     auto ClientDatabase::has_workspace_data(this ClientDatabase& self) -> std::expected<bool, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         auto st = prepare_stmt(
-            self.impl_->db,
+            db,
             "SELECT (SELECT COUNT(*) FROM outbounds) + (SELECT COUNT(*) FROM groups) "
             "+ (SELECT COUNT(*) FROM subscriptions) + (SELECT COUNT(*) FROM routing_schemes) "
             "+ (SELECT COUNT(*) FROM raw_configs) + (SELECT COUNT(*) FROM workspace_meta);");
@@ -250,27 +251,29 @@ namespace desktop {
 
     auto ClientDatabase::save_workspace(this ClientDatabase& self, WorkspaceDocument const& doc)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-        if (auto w = write_workspace_v2_rows(self.impl_->db, doc, true); !w) return std::unexpected(w.error());
+        if (auto w = write_workspace_v2_rows(db, doc, true); !w) return std::unexpected(w.error());
         auto cr = tx.commit();
-        if (cr) ensure_private_db_perms(self.impl_->db_path);
+        if (cr) ensure_private_db_perms(self.db_path_);
         return cr;
     }
 
     auto ClientDatabase::load_workspace(this ClientDatabase& self) -> std::expected<WorkspaceDocument, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin_deferred(); !b) return std::unexpected(b.error());
 
         WorkspaceDocument doc{};
         doc.schema_version = 2;
-        if (auto mr = read_workspace_meta_rows(self.impl_->db, doc); !mr) return std::unexpected(mr.error());
+        if (auto mr = read_workspace_meta_rows(db, doc); !mr) return std::unexpected(mr.error());
 
-        if (auto st = prepare_stmt(self.impl_->db, "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;"); st) {
+        if (auto st = prepare_stmt(db, "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;"); st) {
             while (::sqlite3_step(st->get()) == SQLITE_ROW) {
                 if (auto p = json_parse(col_text(st->get(), 0)); p && p->is_object())
                     doc.subscriptions.push_back(ws_codec::sub_from_json(std::get<JsonObject>(p->data)));
@@ -278,7 +281,7 @@ namespace desktop {
         } else { return std::unexpected(st.error()); }
 
         if (auto st = prepare_stmt(
-                self.impl_->db,
+                db,
                 "SELECT o.pinned, op.payload_json FROM outbounds o "
                 "JOIN outbound_payloads op ON op.outbound_id = o.id ORDER BY o.sort_order ASC, o.id ASC;");
             st) {
@@ -292,7 +295,7 @@ namespace desktop {
             }
         } else { return std::unexpected(st.error()); }
 
-        if (auto st = prepare_stmt(self.impl_->db, "SELECT selected_target, payload_json FROM groups ORDER BY sort_order ASC, id ASC;"); st) {
+        if (auto st = prepare_stmt(db, "SELECT selected_target, payload_json FROM groups ORDER BY sort_order ASC, id ASC;"); st) {
             while (::sqlite3_step(st->get()) == SQLITE_ROW) {
                 auto sel = col_text(st->get(), 0);
                 if (auto p = json_parse(col_text(st->get(), 1)); p && p->is_object()) {
@@ -303,14 +306,14 @@ namespace desktop {
             }
         } else { return std::unexpected(st.error()); }
 
-        if (auto st = prepare_stmt(self.impl_->db, "SELECT payload_json FROM routing_schemes ORDER BY sort_order ASC, id ASC;"); st) {
+        if (auto st = prepare_stmt(db, "SELECT payload_json FROM routing_schemes ORDER BY sort_order ASC, id ASC;"); st) {
             while (::sqlite3_step(st->get()) == SQLITE_ROW) {
                 if (auto p = json_parse(col_text(st->get(), 0)); p && p->is_object())
                     doc.routing_schemes.push_back(ws_codec::routing_scheme_from_json(std::get<JsonObject>(p->data)));
             }
         } else { return std::unexpected(st.error()); }
 
-        if (auto st = prepare_stmt(self.impl_->db, "SELECT payload_json FROM raw_configs ORDER BY sort_order ASC, id ASC;"); st) {
+        if (auto st = prepare_stmt(db, "SELECT payload_json FROM raw_configs ORDER BY sort_order ASC, id ASC;"); st) {
             while (::sqlite3_step(st->get()) == SQLITE_ROW) {
                 if (auto p = json_parse(col_text(st->get(), 0)); p && p->is_object())
                     doc.raw_configs.push_back(ws_codec::raw_config_from_json(std::get<JsonObject>(p->data)));
@@ -325,8 +328,9 @@ namespace desktop {
     auto ClientDatabase::list_outbound_summaries(
         this ClientDatabase& self, std::string_view subscription_id, std::string_view kind)
         -> std::expected<std::vector<OutboundSummary>, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
         std::string sql =
             "SELECT id, tag, name, kind, subscription_id, protocol, server, port, "
             "detour_target, detour_broken, pinned, sort_order, updated_at FROM outbounds";
@@ -342,7 +346,7 @@ namespace desktop {
             binds = {kind};
         }
         sql += " ORDER BY pinned DESC, sort_order ASC, id ASC;";
-        auto st = prepare_stmt(self.impl_->db, sql.c_str());
+        auto st = prepare_stmt(db, sql.c_str());
         if (!st) return std::unexpected(st.error());
         for (std::size_t i = 0; i < binds.size(); ++i) bind_text(st->get(), static_cast<int>(i + 1), binds[i]);
         std::vector<OutboundSummary> out;
@@ -356,20 +360,21 @@ namespace desktop {
                 ::sqlite3_column_int64(st->get(), 11), ::sqlite3_column_int64(st->get(), 12),
             });
         }
-        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "list_outbound_summaries"));
+        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "list_outbound_summaries"));
         return out;
     }
 
     auto ClientDatabase::load_outbound_payload(this ClientDatabase& self, std::string_view outbound_id)
         -> std::expected<std::optional<OutboundItem>, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "SELECT payload_json FROM outbound_payloads WHERE outbound_id = ?1;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "SELECT payload_json FROM outbound_payloads WHERE outbound_id = ?1;");
         if (!st) return std::unexpected(st.error());
         bind_text(st->get(), 1, outbound_id);
         int rc = ::sqlite3_step(st->get());
         if (rc == SQLITE_DONE) return std::nullopt;
-        if (rc != SQLITE_ROW) return std::unexpected(sqlite_err_msg(self.impl_->db, "load_outbound_payload"));
+        if (rc != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "load_outbound_payload"));
         auto parsed = json_parse(col_text(st->get(), 0));
         if (!parsed || !parsed->is_object()) return std::unexpected("corrupt outbound payload JSON");
         return ws_codec::outbound_from_json(std::get<JsonObject>(parsed->data));
@@ -377,44 +382,48 @@ namespace desktop {
 
     auto ClientDatabase::delete_outbound(this ClientDatabase& self, std::string_view outbound_id)
         -> std::expected<bool, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "DELETE FROM outbounds WHERE id = ?1;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "DELETE FROM outbounds WHERE id = ?1;");
         if (!st) return std::unexpected(st.error());
         bind_text(st->get(), 1, outbound_id);
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "delete_outbound"));
-        return ::sqlite3_changes(self.impl_->db) > 0;
+        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "delete_outbound"));
+        return ::sqlite3_changes(db) > 0;
     }
 
     auto ClientDatabase::set_outbound_pinned(this ClientDatabase& self, std::string_view outbound_id, bool pinned)
         -> std::expected<void, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "UPDATE outbounds SET pinned = ?1 WHERE id = ?2;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "UPDATE outbounds SET pinned = ?1 WHERE id = ?2;");
         if (!st) return std::unexpected(st.error());
         ::sqlite3_bind_int(st->get(), 1, pinned ? 1 : 0);
         bind_text(st->get(), 2, outbound_id);
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "set_outbound_pinned"));
+        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "set_outbound_pinned"));
         return {};
     }
 
     auto ClientDatabase::count_outbound_payloads(this ClientDatabase& self) -> std::expected<std::int64_t, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(self.impl_->db, "SELECT COUNT(*) FROM outbound_payloads;");
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        auto st = prepare_stmt(db, "SELECT COUNT(*) FROM outbound_payloads;");
         if (!st) return std::unexpected(st.error());
-        if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(self.impl_->db, "count_outbound_payloads"));
+        if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "count_outbound_payloads"));
         return ::sqlite3_column_int64(st->get(), 0);
     }
 
     auto ClientDatabase::update_group_selected_target(
         this ClientDatabase& self, std::string_view group_id_or_tag, std::string_view selected_target)
         -> std::expected<bool, std::string> {
-        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
-        std::scoped_lock lk(self.impl_->mu);
-        TxGuard tx(self.impl_->db);
+        auto* db = static_cast<sqlite3*>(self.db_);
+        if (!db || !self.mu_) return std::unexpected("sqlite database is closed");
+        std::scoped_lock lk(*self.mu_);
+        TxGuard tx(db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-        auto rd = prepare_stmt(self.impl_->db, "SELECT id, payload_json FROM groups WHERE id = ?1 OR tag = ?1 LIMIT 1;");
+        auto rd = prepare_stmt(db, "SELECT id, payload_json FROM groups WHERE id = ?1 OR tag = ?1 LIMIT 1;");
         if (!rd) return std::unexpected(rd.error());
         bind_text(rd->get(), 1, group_id_or_tag);
         if (::sqlite3_step(rd->get()) != SQLITE_ROW) {
@@ -429,12 +438,12 @@ namespace desktop {
             g.selected_target = std::string(selected_target);
             updated_payload = json_stringify(ws_codec::group_to_json(g), false);
         }
-        auto up = prepare_stmt(self.impl_->db, "UPDATE groups SET selected_target = ?1, payload_json = ?2 WHERE id = ?3;");
+        auto up = prepare_stmt(db, "UPDATE groups SET selected_target = ?1, payload_json = ?2 WHERE id = ?3;");
         if (!up) return std::unexpected(up.error());
         bind_text(up->get(), 1, selected_target);
         bind_text(up->get(), 2, updated_payload);
         bind_text(up->get(), 3, gid);
-        if (::sqlite3_step(up->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "update_group_selected_target"));
+        if (::sqlite3_step(up->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "update_group_selected_target"));
         if (auto c = tx.commit(); !c) return std::unexpected(c.error());
         return true;
     }

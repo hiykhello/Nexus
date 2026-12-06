@@ -1,15 +1,12 @@
 module;
-#if defined(__linux__)
 #include <cstdint>
 #include <cstdlib>
 #include <dlfcn.h>
-#endif
 module desktop.tray_controller;
 
 import std;
 
 namespace desktop::detail {
-#if defined(__linux__)
     namespace notify_abi {
         using Bool = std::uint32_t;
         struct Conn;
@@ -171,7 +168,7 @@ namespace desktop::detail {
         return notify_abi::emit_notify(syms, static_cast<notify_abi::Conn*>(dbus_conn), notif, icon_state);
     }
 
-    auto send_linux_desktop_notification(TrayNotification const& notif, TrayState icon_state) -> bool {
+    auto send_platform_fallback_notification(TrayNotification const& notif, TrayState icon_state) -> bool {
         if (native_tray_disabled_by_env()) return false;
         char const* bus_addr = std::getenv("DBUS_SESSION_BUS_ADDRESS");
         if (!bus_addr || !*bus_addr) return false;
@@ -208,12 +205,4 @@ namespace desktop::detail {
         dbus.syms.unref_conn(conn);
         return sent;
     }
-#else
-    auto send_linux_dbus_notification_on_conn(void*, void*, TrayNotification const&, TrayState) -> bool {
-        return false;
-    }
-    auto send_linux_desktop_notification(TrayNotification const&, TrayState) -> bool {
-        return false;
-    }
-#endif
 }

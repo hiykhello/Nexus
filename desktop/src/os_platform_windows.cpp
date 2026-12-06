@@ -1,0 +1,409 @@
+module;
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <malloc.h>
+#include <sddl.h>
+#include <shellapi.h>
+
+module desktop.os;
+
+import std;
+
+namespace desktop::os {
+    namespace {
+        auto utf8_to_wide(std::string_view s) -> std::wstring {
+            if (s.empty()) return {};
+            int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            if (n <= 0) return {};
+            std::wstring out(static_cast<std::size_t>(n), L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
+            return out;
+        }
+
+        auto quote_win_arg(std::wstring_view arg) -> std::wstring {
+            std::wstring out{L'"'};
+            std::size_t bs = 0;
+            for (wchar_t ch : arg) {
+                if (ch == L'\\') { ++bs; }
+                else if (ch == L'"') { out.append(bs * 2 + 1, L'\\'); out.push_back(L'"'); bs = 0; }
+                else { if (bs > 0) { out.append(bs, L'\\'); bs = 0; } out.push_back(ch); }
+            }
+            if (bs > 0) out.append(bs * 2, L'\\');
+            out.push_back(L'"');
+            return out;
+        }
+
+        auto ensure_wsa() noexcept -> bool {
+            static bool const ready = [] {
+                WSADATA wsa{};
+                return ::WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+            }();
+            return ready;
+        }
+
+        auto to_socket(std::uintptr_t handle) noexcept -> SOCKET {
+            return handle == TcpStream::kInvalidHandle ? INVALID_SOCKET : static_cast<SOCKET>(handle);
+        }
+
+        auto from_socket(SOCKET s) noexcept -> std::uintptr_t {
+            return s == INVALID_SOCKET ? TcpStream::kInvalidHandle : static_cast<std::uintptr_t>(s);
+        }
+    }
+
+    auto current_host_os() noexcept -> HostOs { return HostOs::windows; }
+    auto current_platform_name() noexcept -> std::string_view { return "desktop-windows"; }
+
+    auto current_executable_dir() -> std::filesystem::path {
+        std::wstring buf(MAX_PATH, L'\0');
+        DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        while (n == buf.size() && buf.size() < 32768) {
+            buf.resize(buf.size() * 2);
+            n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        }
+        if (n > 0) {
+            buf.resize(n);
+            return std::filesystem::path(buf).parent_path();
+        }
+        return std::filesystem::current_path();
+    }
+
+    auto ignore_sigpipe() noexcept -> void {}
+    auto current_pid() noexcept -> std::uint64_t { return static_cast<std::uint64_t>(::GetCurrentProcessId()); }
+    auto current_uid() noexcept -> std::uint32_t { return 0; }
+
+    auto reclaim_os_heap() noexcept -> void {
+        ::_heapmin();
+        (void)::SetProcessWorkingSetSizeEx(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+    }
+
+    auto path_env_separator() noexcept -> char { return ';'; }
+    auto system_exec_fallback_dirs() noexcept -> std::span<std::string_view const> { return {}; }
+    auto default_temp_fallback_dir() -> std::filesystem::path { return "."; }
+
+    auto default_legacy_config_dir() -> std::filesystem::path {
+        std::error_code ec;
+        char const* appdata = std::getenv("LOCALAPPDATA");
+        auto base = (appdata && *appdata) ? std::filesystem::path(appdata) : std::filesystem::temp_directory_path(ec);
+        return (ec || base.empty() ? std::filesystem::path(".") : base) / "Nexus";
+    }
+
+    auto detect_system_locale_raw() -> std::string {
+        wchar_t buf[LOCALE_NAME_MAX_LENGTH]{};
+        if (::GetUserDefaultLocaleName(buf, LOCALE_NAME_MAX_LENGTH) > 0) {
+            int len = ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
+            if (len > 1) {
+                std::string utf8(static_cast<std::size_t>(len - 1), '\0');
+                ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, utf8.data(), len - 1, nullptr, nullptr);
+                return utf8;
+            }
+        }
+        return {};
+    }
+
+    auto is_executable_file(std::filesystem::path const& path) -> bool {
+        if (path.empty()) return false;
+        std::error_code ec;
+        return std::filesystem::is_regular_file(path, ec) && !ec;
+    }
+
+    auto validate_executable_file_perms(std::filesystem::path const&) -> std::expected<void, std::string> { return {}; }
+    auto chmod_private_dir(std::filesystem::path const&) noexcept -> void {}
+    auto chmod_private_dir_if_needed(std::filesystem::path const&, bool) noexcept -> void {}
+    auto secure_verify_private_dir(std::filesystem::path const&, std::string_view) -> std::expected<void, std::string> { return {}; }
+    auto ensure_private_db_perms(std::filesystem::path const&) noexcept -> void {}
+    auto precreate_private_file(std::filesystem::path const&) noexcept -> void {}
+
+    auto write_file_atomic_0600(std::filesystem::path const& path, std::string_view content) -> bool {
+        std::error_code ec;
+        if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
+        static std::atomic<std::uint64_t> seq{0};
+        auto tmp = path;
+        tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out) return false;
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+            if (!out.good()) {
+                out.close();
+                std::filesystem::remove(tmp, ec);
+                return false;
+            }
+        }
+        if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+        return true;
+    }
+
+    auto write_file_exclusive_0600(
+        std::filesystem::path const& path,
+        std::string_view content,
+        bool owner_only_dacl) -> bool {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
+        SECURITY_ATTRIBUTES* sa_ptr = nullptr;
+        DWORD flags = FILE_ATTRIBUTE_NORMAL;
+        if (owner_only_dacl) {
+            if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
+                return false;
+            }
+            sa.lpSecurityDescriptor = sd;
+            sa_ptr = &sa;
+            flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+        }
+        HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, sa_ptr, CREATE_NEW, flags, nullptr);
+        if (sd) ::LocalFree(sd);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        std::size_t off = 0;
+        while (off < content.size()) {
+            DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(content.size() - off, 1u << 20));
+            DWORD written = 0;
+            if (!::WriteFile(h, content.data() + off, chunk, &written, nullptr) || written == 0) {
+                ::CloseHandle(h);
+                ::DeleteFileW(path.c_str());
+                return false;
+            }
+            off += static_cast<std::size_t>(written);
+        }
+        if (!::CloseHandle(h)) {
+            ::DeleteFileW(path.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    auto create_private_dir_exclusive(std::filesystem::path const& dir) -> std::expected<bool, std::string> {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
+            return std::unexpected("failed to build owner-only DACL");
+        }
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
+        BOOL ok = ::CreateDirectoryW(dir.c_str(), &sa);
+        DWORD err = ok ? ERROR_SUCCESS : ::GetLastError();
+        ::LocalFree(sd);
+        if (ok) return true;
+        if (err == ERROR_ALREADY_EXISTS) return false;
+        return std::unexpected("CreateDirectoryW failed");
+    }
+
+    auto overwrite_file_zeros(std::filesystem::path const& path, std::size_t len) noexcept -> void {
+        if (path.empty() || len == 0) return;
+        HANDLE hf = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) return;
+        std::array<char, 512> zeros{};
+        std::size_t rem = len;
+        while (rem > 0) {
+            DWORD chunk = static_cast<DWORD>(std::min(rem, zeros.size()));
+            DWORD w = 0;
+            if (!::WriteFile(hf, zeros.data(), chunk, &w, nullptr) || w == 0) break;
+            rem -= static_cast<std::size_t>(w);
+        }
+        ::CloseHandle(hf);
+    }
+
+    auto fill_random_bytes(std::span<unsigned char>) noexcept -> bool { return false; }
+
+    auto open_folder_in_os(std::filesystem::path const& dir) -> std::expected<void, std::string> {
+        auto w = dir.wstring();
+        auto rc = reinterpret_cast<std::intptr_t>(::ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        if (rc <= 32) return std::unexpected("ShellExecuteW failed");
+        return {};
+    }
+
+    auto copy_text_to_clipboard(std::string const& text) -> bool {
+        if (text.empty()) return false;
+        int wlen = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+        if (wlen <= 0) return false;
+        if (!::OpenClipboard(nullptr)) return false;
+        ::EmptyClipboard();
+        HGLOBAL hmem = ::GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(wlen + 1) * sizeof(wchar_t));
+        if (!hmem) { ::CloseClipboard(); return false; }
+        auto* dst = static_cast<wchar_t*>(::GlobalLock(hmem));
+        if (!dst) { ::GlobalFree(hmem); ::CloseClipboard(); return false; }
+        ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), dst, wlen);
+        dst[wlen] = L'\0';
+        ::GlobalUnlock(hmem);
+        if (!::SetClipboardData(CF_UNICODETEXT, hmem)) { ::GlobalFree(hmem); ::CloseClipboard(); return false; }
+        ::CloseClipboard();
+        return true;
+    }
+
+    auto read_text_from_clipboard() -> std::string {
+        if (!::OpenClipboard(nullptr)) return {};
+        HANDLE h = ::GetClipboardData(CF_UNICODETEXT);
+        if (!h) { ::CloseClipboard(); return {}; }
+        auto const* wptr = static_cast<wchar_t const*>(::GlobalLock(h));
+        if (!wptr) { ::CloseClipboard(); return {}; }
+        int len = ::WideCharToMultiByte(CP_UTF8, 0, wptr, -1, nullptr, 0, nullptr, nullptr);
+        std::string out;
+        if (len > 1) {
+            out.resize(static_cast<std::size_t>(len - 1));
+            ::WideCharToMultiByte(CP_UTF8, 0, wptr, -1, out.data(), len - 1, nullptr, nullptr);
+        }
+        ::GlobalUnlock(h);
+        ::CloseClipboard();
+        return out;
+    }
+
+    auto run_capture_stdout_bounded(
+        std::vector<std::string> const& args,
+        std::size_t max_bytes,
+        std::chrono::milliseconds timeout,
+        std::string_view timeout_msg) -> CapturedProcResult {
+        if (args.empty() || args[0].empty()) return {false, -1, "empty command"};
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE r_pipe = nullptr, w_pipe = nullptr;
+        if (!::CreatePipe(&r_pipe, &w_pipe, &sa, 0)) return {false, -1, "CreatePipe failed"};
+        (void)::SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
+
+        std::wstring cmdline;
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (i > 0) cmdline.push_back(L' ');
+            cmdline += quote_win_arg(utf8_to_wide(args[i]));
+        }
+        auto bin_w = utf8_to_wide(args[0]);
+        HANDLE nul_h = ::CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                     &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = (nul_h != INVALID_HANDLE_VALUE) ? nul_h : INVALID_HANDLE_VALUE;
+        si.hStdOutput = w_pipe;
+        si.hStdError = (nul_h != INVALID_HANDLE_VALUE) ? nul_h : INVALID_HANDLE_VALUE;
+
+        PROCESS_INFORMATION pi{};
+        BOOL created = ::CreateProcessW(bin_w.c_str(), cmdline.data(), nullptr, nullptr, TRUE,
+                                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        ::CloseHandle(w_pipe);
+        if (nul_h != INVALID_HANDLE_VALUE) ::CloseHandle(nul_h);
+        if (!created) {
+            ::CloseHandle(r_pipe);
+            return {false, -1, std::format("CreateProcessW failed ({})", ::GetLastError())};
+        }
+        ::CloseHandle(pi.hThread);
+
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        std::string out;
+        char buf[4096];
+        bool timed_out = false;
+        auto drain = [&] {
+            for (;;) {
+                DWORD avail = 0;
+                if (!::PeekNamedPipe(r_pipe, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
+                DWORD want = static_cast<DWORD>(std::min<std::size_t>(sizeof(buf), avail));
+                DWORD n = 0;
+                if (!::ReadFile(r_pipe, buf, want, &n, nullptr) || n == 0) break;
+                if (out.size() < max_bytes) {
+                    out.append(buf, std::min<std::size_t>(n, max_bytes - out.size()));
+                }
+            }
+        };
+        for (;;) {
+            drain();
+            if (::WaitForSingleObject(pi.hProcess, 25) == WAIT_OBJECT_0) { drain(); break; }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                timed_out = true;
+                ::TerminateProcess(pi.hProcess, 1);
+                (void)::WaitForSingleObject(pi.hProcess, 2000);
+                break;
+            }
+        }
+        ::CloseHandle(r_pipe);
+        DWORD code = 1;
+        if (!timed_out) ::GetExitCodeProcess(pi.hProcess, &code);
+        ::CloseHandle(pi.hProcess);
+        if (timed_out) return {false, -1, std::string(timeout_msg)};
+        return {true, static_cast<int>(code), std::move(out)};
+    }
+
+    auto run_execv_capture_combined(std::vector<std::string> const&) -> CapturedProcResult { return {}; }
+    auto accept_unix_same_uid(int, std::uint32_t) -> UnixAcceptResult { return {-1, false}; }
+
+    TcpStream::~TcpStream() { close(); }
+
+    auto TcpStream::operator=(TcpStream&& other) noexcept -> TcpStream& {
+        if (this != &other) {
+            close();
+            handle_ = std::exchange(other.handle_, kInvalidHandle);
+        }
+        return *this;
+    }
+
+    auto TcpStream::close() noexcept -> void {
+        SOCKET s = to_socket(handle_);
+        if (s != INVALID_SOCKET) {
+            ::closesocket(s);
+            handle_ = kInvalidHandle;
+        }
+    }
+
+    auto TcpStream::connect(
+        std::string const& host,
+        std::uint16_t port,
+        std::chrono::milliseconds timeout,
+        std::string_view resolve_err,
+        std::string_view connect_err) -> std::expected<TcpStream, std::string> {
+        if (!ensure_wsa()) return std::unexpected("WSAStartup failed");
+        addrinfo hints{};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        auto port_str = std::to_string(port);
+        if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+            return std::unexpected(std::string(resolve_err));
+        }
+        SOCKET fd = INVALID_SOCKET;
+        for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
+            SOCKET s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+            if (s == INVALID_SOCKET) continue;
+            DWORD ms = static_cast<DWORD>(timeout.count());
+            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
+            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
+            if (::connect(s, ai->ai_addr, static_cast<int>(ai->ai_addrlen)) == 0) {
+                fd = s;
+                break;
+            }
+            ::closesocket(s);
+        }
+        ::freeaddrinfo(res);
+        if (fd == INVALID_SOCKET) return std::unexpected(std::string(connect_err));
+        return TcpStream{from_socket(fd)};
+    }
+
+    auto TcpStream::send_all(std::string_view data, std::stop_token stop) -> bool {
+        SOCKET fd = to_socket(handle_);
+        if (fd == INVALID_SOCKET) return false;
+        std::size_t off = 0;
+        while (off < data.size()) {
+            if (stop.stop_requested()) return false;
+            auto n = ::send(fd, data.data() + off, static_cast<int>(data.size() - off), 0);
+            if (n <= 0) return false;
+            off += static_cast<std::size_t>(n);
+        }
+        return true;
+    }
+
+    auto TcpStream::poll_readable(int timeout_ms) -> int {
+        SOCKET fd = to_socket(handle_);
+        if (fd == INVALID_SOCKET) return -1;
+        WSAPOLLFD pfd{};
+        pfd.fd = fd;
+        pfd.events = POLLRDNORM;
+        return ::WSAPoll(&pfd, 1, timeout_ms);
+    }
+
+    auto TcpStream::recv_some(std::span<char> buf) -> std::ptrdiff_t {
+        SOCKET fd = to_socket(handle_);
+        if (fd == INVALID_SOCKET) return -1;
+        return static_cast<std::ptrdiff_t>(::recv(fd, buf.data(), static_cast<int>(buf.size()), 0));
+    }
+}

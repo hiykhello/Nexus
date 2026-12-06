@@ -1,25 +1,7 @@
-module;
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <netdb.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-#endif
-
 module desktop.http_control;
 
 import std;
+import desktop.os;
 
 namespace desktop {
     namespace {
@@ -311,110 +293,22 @@ namespace desktop {
         req += "\r\n";
         req += body;
 
-#ifdef _WIN32
-        static bool const wsa_ready = [] {
-            WSADATA wsa{};
-            return ::WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
-        }();
-        if (!wsa_ready) return {false, 0, "WSAStartup failed"};
-#endif
-        addrinfo hints{};
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_STREAM;
-        addrinfo* res = nullptr;
-        auto port_str = std::to_string(port);
-        if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
-            return {false, 0, "failed to resolve control host"};
-        }
-
-#ifdef _WIN32
-        SOCKET fd = INVALID_SOCKET;
-        for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
-            SOCKET s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-            if (s == INVALID_SOCKET) continue;
-            DWORD ms = static_cast<DWORD>(eff_timeout.count());
-            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
-            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char const*>(&ms), sizeof(ms));
-            if (::connect(s, ai->ai_addr, static_cast<int>(ai->ai_addrlen)) == 0) {
-                fd = s;
-                break;
-            }
-            ::closesocket(s);
-        }
-        ::freeaddrinfo(res);
-        if (fd == INVALID_SOCKET) return {false, 0, "connect failed"};
-        auto close_sock = [&] { ::closesocket(fd); };
-#else
-        int fd = -1;
-        for (addrinfo* ai = res; ai != nullptr; ai = ai->ai_next) {
-#ifdef SOCK_CLOEXEC
-            int s = ::socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
-#else
-            int s = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-            if (s >= 0) (void)::fcntl(s, F_SETFD, FD_CLOEXEC);
-#endif
-            if (s < 0) continue;
-#ifdef SO_NOSIGPIPE
-            int one = 1;
-            (void)::setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-            timeval tv{};
-            tv.tv_sec = static_cast<time_t>(eff_timeout.count() / 1000);
-            tv.tv_usec = static_cast<suseconds_t>((eff_timeout.count() % 1000) * 1000);
-            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-            int rc = 0;
-            do {
-                rc = ::connect(s, ai->ai_addr, ai->ai_addrlen);
-            } while (rc != 0 && errno == EINTR);
-            if (rc == 0) {
-                fd = s;
-                break;
-            }
-            ::close(s);
-        }
-        ::freeaddrinfo(res);
-        if (fd < 0) return {false, 0, "connect failed"};
-        auto close_sock = [&] { ::close(fd); };
-#endif
-
-        std::size_t sent = 0;
-        while (sent < req.size()) {
-#ifdef _WIN32
-            auto n = ::send(fd, req.data() + sent, static_cast<int>(req.size() - sent), 0);
-#else
-#ifdef MSG_NOSIGNAL
-            constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-            constexpr int kSendFlags = 0;
-#endif
-            auto n = ::send(fd, req.data() + sent, req.size() - sent, kSendFlags);
-            if (n < 0 && errno == EINTR) continue;
-#endif
-            if (n <= 0) { close_sock(); return {false, 0, "send failed"}; }
-            sent += static_cast<std::size_t>(n);
-        }
+        auto stream = os::TcpStream::connect(host, port, eff_timeout, "failed to resolve control host", "connect failed");
+        if (!stream) return {false, 0, stream.error()};
+        if (!stream->send_all(req)) return {false, 0, "send failed"};
 
         std::string raw;
         char buf[4096];
         for (;;) {
-#ifdef _WIN32
-            auto n = ::recv(fd, buf, static_cast<int>(sizeof(buf)), 0);
-#else
-            auto n = ::recv(fd, buf, sizeof(buf), 0);
-#endif
-#ifndef _WIN32
-            if (n < 0 && errno == EINTR) continue;
-#endif
+            auto n = stream->recv_some(buf);
             if (n == 0) break;
-            if (n < 0) { close_sock(); return {false, 0, "recv failed"}; }
+            if (n < 0) return {false, 0, "recv failed"};
             if (raw.size() + static_cast<std::size_t>(n) > 256u * 1024u) {
-                close_sock();
                 return {false, 0, "HTTP reply exceeds 256 KiB limit"};
             }
             raw.append(buf, static_cast<std::size_t>(n));
         }
-        close_sock();
+        stream->close();
 
         auto sep = raw.find("\r\n\r\n");
         if (sep == std::string::npos) return {false, 0, "malformed HTTP response"};

@@ -5,9 +5,9 @@
 # file must not change depending on which command ran last.
 version = 2
 
-[package."nexus.slint-cpp-sdk"]
-namespace = "nexus"
+[package."slint-cpp-sdk"]
+namespace = "mcpplibs"
 version = "1.19.1"
-source  = "index+nexus@1.19.1"
-hash    = "fnv1a:c2137acd912c4652"
+source  = "index+mcpplibs@1.19.1"
+hash    = "fnv1a:f647eb1471d9af1e"
 

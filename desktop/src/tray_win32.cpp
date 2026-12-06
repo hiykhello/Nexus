@@ -1,5 +1,4 @@
 module;
-#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -8,13 +7,11 @@ module;
 #endif
 #include <windows.h>
 #include <shellapi.h>
-#endif
 module desktop.tray_controller;
 
 import std;
 
 namespace desktop::detail {
-#ifdef _WIN32
     namespace win32_tray {
         constexpr UINT kTrayCallbackMsg = WM_APP + 101;
         constexpr UINT kTrayQuitMsg = WM_APP + 102;
@@ -334,14 +331,13 @@ namespace desktop::detail {
         };
     }
 
-    auto create_win32_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend> {
+    auto create_platform_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend> {
         auto backend = std::make_unique<win32_tray::Win32TrayBackend>(std::move(host));
         if (!backend->start()) return nullptr;
         return backend;
     }
-#else
-    auto create_win32_tray(NativeTrayHost) -> std::unique_ptr<NativeTrayBackend> {
-        return nullptr;
+
+    auto send_platform_fallback_notification(TrayNotification const&, TrayState) -> bool {
+        return false;
     }
-#endif
 }

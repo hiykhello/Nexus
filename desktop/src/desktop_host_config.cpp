@@ -1,24 +1,8 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module desktop.desktop_host_config;
 
 import std;
 import desktop.mini_json;
+import desktop.os;
 
 #include "desktop_host_inbounds.hpp"
 
@@ -34,72 +18,16 @@ namespace desktop {
         }
 
         auto current_desktop_platform_id() noexcept -> std::string_view {
-#ifdef _WIN32
-            return "desktop-windows";
-#elif defined(__APPLE__)
-            return "desktop-macos";
-#else
-            return "desktop-linux";
-#endif
+            return os::current_platform_name();
         }
 
         auto write_file_atomic_host(std::filesystem::path const& path, std::string_view content) -> bool {
-            std::error_code ec;
-            if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
-#ifdef _WIN32
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path;
-            tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
-            {
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                if (!out) return false;
-                out.write(content.data(), static_cast<std::streamsize>(content.size()));
-                if (!out.good()) { out.close(); std::filesystem::remove(tmp, ec); return false; }
-            }
-            if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-                std::filesystem::remove(tmp, ec);
-                return false;
-            }
-            return true;
-#else
-            static std::atomic<std::uint64_t> seq{0};
-            auto tmp = path.parent_path() /
-                std::format(".{}.tmp.{}.{}", path.filename().string(), ::getpid(),
-                            seq.fetch_add(1, std::memory_order_relaxed));
-            int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return false;
-            if (::fchmod(fd, 0600) != 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-            std::size_t off = 0;
-            while (off < content.size()) {
-                auto n = ::write(fd, content.data() + off, content.size() - off);
-                if (n < 0 && errno == EINTR) continue;
-                if (n <= 0) { ::close(fd); ::unlink(tmp.c_str()); return false; }
-                off += static_cast<std::size_t>(n);
-            }
-            bool closed = (::close(fd) == 0);
-            if (!closed || std::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
-            return true;
-#endif
+            return os::write_file_atomic_0600(path, content);
         }
 
         auto generate_random_hex_token() -> std::string {
             std::array<unsigned char, 32> bytes{};
-            bool filled = false;
-#ifndef _WIN32
-            int rfd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-            if (rfd >= 0) {
-                std::size_t off = 0;
-                while (off < bytes.size()) {
-                    auto n = ::read(rfd, bytes.data() + off, bytes.size() - off);
-                    if (n < 0 && errno == EINTR) continue;
-                    if (n <= 0) break;
-                    off += static_cast<std::size_t>(n);
-                }
-                ::close(rfd);
-                filled = (off == bytes.size());
-            }
-#endif
-            if (!filled) {
+            if (!os::fill_random_bytes(bytes)) {
                 std::random_device rd;
                 for (auto& b : bytes) b = static_cast<unsigned char>(rd() & 0xFFu);
             }
@@ -196,32 +124,12 @@ namespace desktop {
         }
         if (!token_path.parent_path().empty()) {
             std::filesystem::create_directories(token_path.parent_path(), ec);
-#ifndef _WIN32
-            (void)::chmod(token_path.parent_path().c_str(), 0700);
-#endif
+            os::chmod_private_dir(token_path.parent_path());
         }
         auto const token = generate_random_hex_token();
-#ifdef _WIN32
-        return write_file_atomic_host(token_path, token);
-#else
-        int fd = ::open(token_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) {
-            if (errno == EEXIST) {
-                return std::filesystem::is_regular_file(token_path, ec) && !ec &&
-                       std::filesystem::file_size(token_path, ec) > 0 && !ec;
-            }
-            return false;
-        }
-        if (::fchmod(fd, 0600) != 0) { ::close(fd); ::unlink(token_path.c_str()); return false; }
-        std::size_t off = 0;
-        while (off < token.size()) {
-            auto n = ::write(fd, token.data() + off, token.size() - off);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) { ::close(fd); ::unlink(token_path.c_str()); return false; }
-            off += static_cast<std::size_t>(n);
-        }
-        return ::close(fd) == 0;
-#endif
+        if (os::write_file_exclusive_0600(token_path, token, false)) return true;
+        return std::filesystem::is_regular_file(token_path, ec) && !ec &&
+               std::filesystem::file_size(token_path, ec) > 0 && !ec;
     }
 
     auto is_valid_workers_spec(std::string_view spec) noexcept -> bool {
@@ -386,14 +294,7 @@ namespace desktop {
         }
         bool const created = std::filesystem::create_directories(secrets_dir, ec);
         if (ec) return false;
-#ifndef _WIN32
-        struct stat st{};
-        if (created || (::stat(secrets_dir.c_str(), &st) == 0 && (st.st_mode & 0077) != 0)) {
-            (void)::chmod(secrets_dir.c_str(), 0700);
-        }
-#else
-        (void)created;
-#endif
+        os::chmod_private_dir_if_needed(secrets_dir, created);
         return write_file_atomic_host(path, *payload_json);
     }
 

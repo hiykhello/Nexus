@@ -1,28 +1,9 @@
-module;
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <cerrno>
-#include <csignal>
-#include <fcntl.h>
-#include <poll.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#endif
-
 module desktop.workspace_composer;
 
 import std;
 import desktop.desktop_host_config;
 import desktop.mini_json;
+import desktop.os;
 import desktop.workspace_models;
 import desktop.workspace_store;
 

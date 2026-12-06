@@ -20,8 +20,8 @@ struct Options {
     std::string scale_factor{};
     std::string bundle_translations{};
     bool windows_gui_subsystem = true;
-    std::string dep_name = "nexus.slint-cpp-sdk";
-    std::string xpkg_namespace = "nexus";
+    std::string dep_name = "slint-cpp-sdk";
+    std::string xpkg_namespace = "mcpplibs";
     std::string xpkg_name = "slint-cpp-sdk";
     std::string sdk_version = "1.19.1";
     std::vector<std::string> watch_globs{"ui/**/*.slint", "ui/icons/*.svg"};
@@ -222,7 +222,7 @@ inline auto compile(Options const& opts) -> int {
     if (!sdk) {
         std::println(
             "build.mcpp: Slint v{} C++ SDK not found. Pass `--features gui` on Linux/macOS to auto-fetch "
-            "nexus.slint-cpp-sdk, set NEXUS_SLINT_DIR or SLINT_DIR, install into ~/.local/opt/slint-cpp-{} "
+            "slint-cpp-sdk, set NEXUS_SLINT_DIR or SLINT_DIR, install into ~/.local/opt/slint-cpp-{} "
             "(or C:\\slint-cpp-{} on Windows), or build headless bridge/tests with `mcpp build` / `mcpp test`.",
             opts.sdk_version, opts.sdk_version, opts.sdk_version);
         return 1;

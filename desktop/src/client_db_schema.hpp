@@ -144,29 +144,11 @@ PRAGMA user_version = 2;
     }
 
     inline auto ensure_private_db_perms(std::filesystem::path const& db_path) noexcept -> void {
-#ifndef _WIN32
-        (void)::chmod(db_path.c_str(), 0600);
-        auto wal = db_path; wal += "-wal";
-        (void)::chmod(wal.c_str(), 0600);
-        auto shm = db_path; shm += "-shm";
-        (void)::chmod(shm.c_str(), 0600);
-#else
-        (void)db_path;
-#endif
+        os::ensure_private_db_perms(db_path);
     }
 
     inline auto precreate_private_file(std::filesystem::path const& db_path) noexcept -> void {
-#ifndef _WIN32
-        int fd = ::open(db_path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd >= 0) {
-            (void)::fchmod(fd, 0600);
-            ::close(fd);
-        } else if (errno == EEXIST) {
-            (void)::chmod(db_path.c_str(), 0600);
-        }
-#else
-        (void)db_path;
-#endif
+        os::precreate_private_file(db_path);
     }
 
     inline auto sqlite_err_msg(sqlite3* db, std::string_view ctx) -> std::string {
@@ -316,13 +298,4 @@ PRAGMA user_version = 2;
 
     auto write_workspace_v2_rows(sqlite3* db, WorkspaceDocument const& doc, bool preserve_existing_pins)
         -> std::expected<void, std::string>;
-}
-
-namespace desktop {
-    struct ClientDatabase::Impl {
-        std::filesystem::path db_path;
-        sqlite3* db = nullptr;
-        std::mutex mu;
-        ~Impl();
-    };
 }

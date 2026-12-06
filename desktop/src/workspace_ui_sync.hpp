@@ -71,12 +71,8 @@ namespace desktop_ui_helpers {
         auto const dir = data_dir / "runtime";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-#ifndef _WIN32
-        (void)::chmod(dir.c_str(), 0700);
-        auto const pid = static_cast<std::uint64_t>(::getpid());
-#else
-        auto const pid = static_cast<std::uint64_t>(::GetCurrentProcessId());
-#endif
+        desktop::os::chmod_private_dir(dir);
+        auto const pid = desktop::os::current_pid();
         std::random_device rd;
         std::uint64_t const rnd = (static_cast<std::uint64_t>(rd()) << 32) ^ static_cast<std::uint64_t>(rd());
         return dir / std::format("{}-{}-{:016x}-{}{}", prefix, pid, rnd, seq.fetch_add(1, std::memory_order_relaxed), ext);

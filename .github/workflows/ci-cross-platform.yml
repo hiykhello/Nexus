@@ -14,6 +14,7 @@ env:
   MCPP_VER: "2026.12.4.1"
   MCPP_LINUX_X64_SHA256: "f811cf378b876a6839bfe5765504804c2943c33d2706be1beb6637a492781552"
   MCPP_WINDOWS_X64_SHA256: "86ed522714dcd6e95d9fe66aabd0afdff3b52570220eb298de4e0da8bcfce881"
+  MCPP_MACOS_ARM64_SHA256: "fbd39aa2496c3b1e4a0c781f6dbc57bb3d7ea0a0d0ee8e629a159a34fdb2dfa5"
   MCPP_LOCK_WAIT: "5m"
 
 jobs:
@@ -73,6 +74,10 @@ jobs:
           forbid_rg -n '/home/yk' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md
           forbid_rg -n 'file:///' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md --glob '!desktop/tests/workspace_sync_test.cpp'
           forbid_rg -n '/(home|work)/' mcpp.lock mcpp/*/mcpp.lock desktop/mcpp.lock
+          forbid_rg -n '^\s*#\s*(if|ifdef|ifndef|elif).*\b(__linux__|_WIN32|WIN32|_WIN64|__APPLE__|__FreeBSD__|__ANDROID__|__unix__|__MACH__|TARGET_OS_)\b' src/ desktop/src/
+          forbid_rg -n '^\s*(struct|class)\s+Impl\b' src/ desktop/src/
+          forbid_rg -n 'namespace\s*=\s*"nexus"' 3rdparty/mcpp-index/
+          forbid_rg -n '\bcompat\.(zlib|brotli|zstd)\b' mcpp.toml src/ mcpp/ 3rdparty/ desktop/
 
   web-dashboard:
     name: Web Dashboard (Lit + Vite 8)
@@ -212,9 +217,9 @@ jobs:
           mcpp clean --stale || exit /b 1
 
   apple-swift6:
-    name: Apple Swift 6 Package & Tests (macOS arm64)
+    name: Apple Swift 6 & macOS C++26 Core (arm64)
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: Detect Swift & Xcode toolchain version
@@ -236,16 +241,54 @@ jobs:
           swift --version
           swift test --parallel
           swift build -c release
-      - name: Validate Apple XCFramework packaging plan & optional C++26 kernel build
+      - name: Install pinned mcpp on macOS arm64
+        run: |
+          TMP_TGZ="/tmp/mcpp-${MCPP_VER}-macos.tar.gz"
+          curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-macosx-arm64.tar.gz"
+          echo "${MCPP_MACOS_ARM64_SHA256}  ${TMP_TGZ}" | shasum -a 256 -c -
+          rm -rf "$HOME/.local/opt/mcpp" && mkdir -p "$HOME/.local/opt/mcpp"
+          tar -xzf "$TMP_TGZ" --strip-components=1 -C "$HOME/.local/opt/mcpp"
+          rm -f "$TMP_TGZ"
+          echo "$HOME/.local/opt/mcpp/bin" >> "$GITHUB_PATH"
+          if [ -x "$HOME/.local/opt/mcpp/registry/bin/xlings" ]; then
+            echo "MCPP_VENDORED_XLINGS=$HOME/.local/opt/mcpp/registry/bin/xlings" >> "$GITHUB_ENV"
+          fi
+          "$HOME/.local/opt/mcpp/bin/mcpp" --version
+      - name: Cache macOS mcpp toolchain & upstream sources
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/registry
+            ~/.mcpp/cache
+            ~/.mcpp/indices
+          key: apple-macos-mcpp-v${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/darwin-arm64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
+          restore-keys: |
+            apple-macos-mcpp-v${{ env.MCPP_VER }}-
+      - name: Cache macOS incremental mcpp build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/build-cache
+            mcpp/darwin-arm64/target
+          key: apple-macos-build-v${{ env.MCPP_VER }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/darwin-arm64/mcpp.toml', 'src/**', '3rdparty/**') }}
+          restore-keys: |
+            apple-macos-build-v${{ env.MCPP_VER }}-
+      - name: Build & verify macOS arm64 C++26 Core (profile-sidecar) & Apple packaging plans
         run: |
           bash scripts/build-apple-xcframework.sh --dry-run
           bash scripts/package-macos-release.sh --dry-run
-          if command -v mcpp >/dev/null 2>&1; then
-            (cd mcpp/darwin-arm64 && mcpp --offline build --strict)
-            (cd mcpp/ios-arm64 && mcpp --offline build --strict)
-          else
-            echo "mcpp not preinstalled on runner; skipping native Apple C++26 core compile"
-          fi
+          mkdir -p target
+          (
+            set -o pipefail
+            cd mcpp/darwin-arm64
+            mcpp build --profile pgo-gen --strict --print-fingerprint nexus 2>&1 | tee ../../target/darwin-ci-mcpp.log
+            mcpp clean --stale
+          )
+          LINEAGE="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' target/darwin-ci-mcpp.log)"
+          DARWIN_BIN="$(find mcpp/darwin-arm64/target -path "*/$LINEAGE/bin/nexus" -type f -perm +111 | head -n 1)"
+          test -x "$DARWIN_BIN"
+          "$DARWIN_BIN" --version --json | tee /dev/stderr | grep -q '"backend":"kqueue"'
+          "$DARWIN_BIN" --help | grep -q 'usage: nexus'
 
   linux-musl-static:
     name: Linux Static Core (x86_64 musl + mimalloc + io_uring/epoll)
@@ -273,7 +316,7 @@ jobs:
           EOF
           sudo chmod 0755 /usr/local/bin/mcpp
           mcpp --version
-          for f in 3rdparty/mcpp-index/pkgs/n/*.lua; do
+          for f in 3rdparty/mcpp-index/pkgs/*/*.lua; do
             mcpp xpkg parse "$f" --all-os
           done
       - name: Cache mcpp toolchain & upstream archives
@@ -380,7 +423,7 @@ jobs:
             ~/.mcpp/registry
             ~/.mcpp/cache
             ~/.mcpp/indices
-          key: desktop-linux-mcpp-v${{ env.MCPP_VER }}-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', '3rdparty/mcpp-index/pkgs/n/nexus.slint-cpp-sdk.lua') }}
+          key: desktop-linux-mcpp-v${{ env.MCPP_VER }}-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', '3rdparty/mcpp-index/pkgs/s/slint-cpp-sdk.lua') }}
           restore-keys: |
             desktop-linux-mcpp-v${{ env.MCPP_VER }}-
             musl-mcpp-v${{ env.MCPP_VER }}-

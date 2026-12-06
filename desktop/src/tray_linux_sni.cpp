@@ -1,5 +1,4 @@
 module;
-#if defined(__linux__)
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -7,13 +6,11 @@ module;
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
-#endif
 module desktop.tray_controller;
 
 import std;
 
 namespace desktop::detail {
-#if defined(__linux__)
     namespace sni_abi {
         using Bool = std::uint32_t;
         struct Conn;
@@ -487,11 +484,8 @@ namespace desktop::detail {
         };
     }
 
-    auto create_linux_sni_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend> {
+    auto create_platform_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend> {
         auto backend = std::make_unique<sni_abi::LinuxSniBackend>(std::move(host));
         return backend->start() ? std::move(backend) : nullptr;
     }
-#else
-    auto create_linux_sni_tray(NativeTrayHost) -> std::unique_ptr<NativeTrayBackend> { return nullptr; }
-#endif
 }

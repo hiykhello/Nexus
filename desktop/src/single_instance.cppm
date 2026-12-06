@@ -4,15 +4,23 @@ import std;
 
 export namespace desktop {
     // Ensures only one desktop shell instance runs per user session and wakes the
-    // existing window when launched a second time (Windows Mutex / Linux XDG UDS).
+    // existing window when launched a second time (Windows Mutex / POSIX XDG UDS).
     class SingleInstanceGuard {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
-        explicit SingleInstanceGuard(std::unique_ptr<Impl> impl);
+        std::uintptr_t handle_ = 0;
+        int listen_fd_ = -1;
+        int wake_pipe_read_ = -1;
+        int wake_pipe_write_ = -1;
+        std::string sock_path_;
+        std::shared_ptr<std::atomic<bool>> stop_;
+        std::thread listener_;
+
+        SingleInstanceGuard() = default;
+        auto reset() noexcept -> void;
+
     public:
         ~SingleInstanceGuard();
-        SingleInstanceGuard(SingleInstanceGuard&&) noexcept;
-        auto operator=(SingleInstanceGuard&&) noexcept -> SingleInstanceGuard&;
+        SingleInstanceGuard(SingleInstanceGuard&& other) noexcept;
+        auto operator=(SingleInstanceGuard&& other) noexcept -> SingleInstanceGuard&;
         SingleInstanceGuard(SingleInstanceGuard const&) = delete;
         auto operator=(SingleInstanceGuard const&) -> SingleInstanceGuard& = delete;
 

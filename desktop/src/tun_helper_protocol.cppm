@@ -67,4 +67,7 @@ export namespace desktop {
 
     [[nodiscard]] auto serialize_tun_helper_config(TunHelperPinnedConfig const& cfg) -> std::expected<std::string, std::string>;
     [[nodiscard]] auto parse_tun_helper_config(std::string_view text) -> std::expected<TunHelperPinnedConfig, std::string>;
+
+    [[nodiscard]] auto tun_helper_rpc(TunHelperCommand cmd, int timeout_ms = 5000) -> TunHelperReply;
+    [[nodiscard]] auto run_tun_helper_main(int argc, char** argv) -> int;
 }

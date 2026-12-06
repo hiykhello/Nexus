@@ -2,6 +2,26 @@ export module desktop.core_supervisor;
 
 import std;
 
+namespace desktop::sup_os {
+    struct ChildHandle {
+        std::uintptr_t process_handle = 0;
+        std::uintptr_t job_handle = 0;
+        std::int64_t pid = -1;
+        std::int64_t signal_pid = -1;
+        std::uint32_t elevated_uid = 0;
+        bool elevated_session = false;
+        std::filesystem::path elevated_canon_bin;
+        std::string elevated_config_path;
+    };
+
+    struct ChildLaunchResult {
+        bool ok = false;
+        bool cancelled = false;
+        ChildHandle handle{};
+        std::string error;
+    };
+}
+
 export namespace desktop {
     struct ValidationResult {
         bool ok = false;
@@ -21,9 +41,20 @@ export namespace desktop {
     // Supervises a local Nexus core child process (unprivileged or session-elevated)
     // and executes offline `nexus check --config` validation before hot reload.
     class CoreSupervisor {
-        struct Impl;
-        std::unique_ptr<Impl> impl_;
         std::filesystem::path binary_;
+        std::mutex lifecycle_mu_;
+        mutable std::mutex state_mu_;
+        bool stopping_ = false;
+        mutable bool persistent_helper_active_ = false;
+        mutable bool helper_cached_running_ = false;
+        mutable std::chrono::steady_clock::time_point helper_last_checked_{};
+        bool last_start_cancelled_ = false;
+        mutable std::string last_error_;
+        std::filesystem::path startup_log_;
+        std::filesystem::path data_dir_;
+        std::filesystem::path log_dir_;
+        mutable sup_os::ChildHandle child_{};
+
     public:
         explicit CoreSupervisor(std::filesystem::path binary);
         ~CoreSupervisor();
@@ -58,4 +89,25 @@ export namespace desktop {
             std::string_view target,
             std::string_view extra_options = {}) -> ValidationResult;
     };
+}
+
+namespace desktop::sup_os {
+    [[nodiscard]] auto query_self_pid() noexcept -> std::uint64_t;
+    [[nodiscard]] auto query_self_memory_bytes() noexcept -> std::uint64_t;
+    [[nodiscard]] auto has_live_child(ChildHandle const& h) noexcept -> bool;
+    [[nodiscard]] auto poll_child_running(ChildHandle& h, std::filesystem::path const& startup_log, std::string& out_error) noexcept -> bool;
+    [[nodiscard]] auto child_process_id(ChildHandle const& h) noexcept -> std::uint64_t;
+    [[nodiscard]] auto child_memory_bytes(ChildHandle const& h) noexcept -> std::uint64_t;
+    [[nodiscard]] auto launch_child(
+        std::filesystem::path const& binary,
+        std::filesystem::path const& config_path,
+        std::filesystem::path const& workdir,
+        bool has_dir,
+        std::filesystem::path const& log_path,
+        bool elevate_session) -> ChildLaunchResult;
+    [[nodiscard]] auto stop_child(ChildHandle const& h) -> std::string;
+    [[nodiscard]] auto run_core_capture(
+        std::vector<std::string> const& args,
+        std::string_view ok_fallback,
+        std::string_view fail_fallback) -> ValidationResult;
 }
