@@ -212,6 +212,11 @@ public struct WorkspaceRawConfig: Codable, Sendable, Equatable, Identifiable {
         case overrideDns = "override_dns"
     }
 
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "原始配置" : trimmed
+    }
+
     public init(
         id: String,
         name: String,

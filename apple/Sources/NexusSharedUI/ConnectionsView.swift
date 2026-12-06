@@ -374,7 +374,7 @@ public struct ConnectionsView: View {
                 if let onDiagnoseDomain,
                    let match = connections.first(where: { $0.id == first }),
                    !match.target.isEmpty {
-                    Button("诊断此域名") { onDiagnoseDomain(match.target) }
+                    Button("诊断域名") { onDiagnoseDomain(match.target) }
                 }
                 Button("断开连接", role: .destructive) {
                     for id in ids { onClose(id) }
@@ -402,7 +402,7 @@ public struct ConnectionsView: View {
             .contextMenu {
                 Button("查看详情") { triggerInspect(conn.id) }
                 if let onDiagnoseDomain, !conn.target.isEmpty {
-                    Button("诊断此域名") { onDiagnoseDomain(conn.target) }
+                    Button("诊断域名") { onDiagnoseDomain(conn.target) }
                 }
                 Button("断开连接", role: .destructive) { onClose(conn.id) }
             }

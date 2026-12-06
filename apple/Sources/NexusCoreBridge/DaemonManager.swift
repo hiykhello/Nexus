@@ -11,7 +11,7 @@ public enum AppleTunnelBackend: String, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .launchDaemonUtun: return "系统隧道"
+        case .launchDaemonUtun: return "TUN"
         case .networkExtension: return "网络扩展"
         }
     }

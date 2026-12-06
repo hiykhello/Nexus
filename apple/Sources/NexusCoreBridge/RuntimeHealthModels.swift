@@ -59,15 +59,10 @@ public struct RuntimeComponentsSnapshot: Sendable, Equatable, Codable {
 
     public var degradedSummaries: [String] {
         var out: [String] = []
-        if !listeners.healthy { out.append(Self.format("listeners", listeners)) }
-        if !dns.healthy { out.append(Self.format("dns", dns)) }
-        if !tun.healthy { out.append(Self.format("tun", tun)) }
+        if !listeners.healthy { out.append("入站异常") }
+        if !dns.healthy { out.append("DNS 异常") }
+        if !tun.healthy { out.append("TUN 异常") }
         return out
-    }
-
-    private static func format(_ name: String, _ item: ComponentHealthSnapshot) -> String {
-        let st = item.state.isEmpty ? "degraded" : item.state
-        return item.detail.isEmpty ? "\(name):\(st)" : "\(name):\(st) (\(item.detail))"
     }
 }
 

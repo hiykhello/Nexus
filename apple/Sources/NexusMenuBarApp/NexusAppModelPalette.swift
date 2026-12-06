@@ -10,7 +10,7 @@ extension NexusAppModel {
             CommandPaletteAction(id: "mode.rule", title: "规则模式", subtitle: "按路由方案", systemImage: "arrow.triangle.branch"),
             CommandPaletteAction(id: "mode.global", title: "全局模式", subtitle: "主出口转发", systemImage: "globe"),
             CommandPaletteAction(id: "mode.direct", title: "直连模式", subtitle: "全部直连", systemImage: "arrow.right.circle"),
-            CommandPaletteAction(id: "core.reload", title: "热重载", subtitle: "重载配置", systemImage: "arrow.triangle.2.circlepath", shortcutHint: "⌘R"),
+            CommandPaletteAction(id: "core.reload", title: "重载配置", subtitle: "应用当前配置", systemImage: "arrow.triangle.2.circlepath", shortcutHint: "⌘R"),
             CommandPaletteAction(id: "cache.fakeip", title: "刷新 FakeIP", subtitle: "清理映射", systemImage: "sparkles"),
             CommandPaletteAction(id: "cache.dns", title: "清 DNS 缓存", subtitle: "清理缓存", systemImage: "trash"),
         ]
@@ -42,7 +42,7 @@ extension NexusAppModel {
             actions.append(CommandPaletteAction(
                 id: "theme.\(preset.rawValue)",
                 title: "主题：\(preset.displayTitle)",
-                subtitle: preset.subtitle,
+                subtitle: "切换外观",
                 systemImage: "paintpalette"
             ))
         }

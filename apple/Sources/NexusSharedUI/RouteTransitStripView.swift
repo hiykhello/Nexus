@@ -363,7 +363,7 @@ public struct MiniTransitStrip: View {
         .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .nexusTooltip(fullSummary)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("当前链路：\(fullSummary)")
+        .accessibilityLabel("当前路径：\(fullSummary)")
     }
 }
 #endif

@@ -160,7 +160,7 @@ public struct CommandPaletteView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvasBackground)
-            .navigationTitle("命令与域名诊断")
+            .navigationTitle("快捷命令")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", action: onDismiss)
@@ -264,7 +264,7 @@ public struct CommandPaletteView: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 DeferredSpinnerView(isActive: isQueryingDns)
-                Button("实时 DNS 探测") {
+                Button("DNS 查询") {
                     triggerManualDnsProbe()
                 }
                 .buttonStyle(.bordered)
@@ -283,9 +283,10 @@ public struct CommandPaletteView: View {
                     .font(.caption2)
                     .foregroundStyle(theme.signalEmerald)
                     .accessibilityHidden(true)
-                let targetSummary = exp.targetTag.caseInsensitiveCompare(exp.resolvedOutbound) == .orderedSame
+                let targetLabel = resolvedTargetDisplayTitle(for: exp.targetTag)
+                let targetSummary = targetLabel.caseInsensitiveCompare(exp.resolvedOutbound) == .orderedSame
                     ? exp.resolvedOutbound
-                    : "\(exp.targetTag) → \(exp.resolvedOutbound)"
+                    : "\(targetLabel) → \(exp.resolvedOutbound)"
                 Text(targetSummary)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.signalEmerald)
@@ -303,7 +304,7 @@ public struct CommandPaletteView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if let err = liveDnsError, !err.isEmpty {
-                Text("DNS 探测失败：\(err)")
+                Text("查询失败：\(err)")
                     .font(.caption2)
                     .foregroundStyle(theme.danger)
             } else if let resp = liveDnsResult {
@@ -421,6 +422,24 @@ public struct CommandPaletteView: View {
             }
             .padding(.vertical, 2)
         }
+    }
+
+    private func resolvedTargetDisplayTitle(for tag: String) -> String {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower == "direct" { return "直连" }
+        if lower == "block" || lower == "reject" { return "拦截" }
+        if let grp = groups.first(where: { $0.tag.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            return grp.displayTitle
+        }
+        for grp in groups {
+            if let member = grp.members.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                return member.displayTitle
+            }
+        }
+        if lower.hasPrefix("grp_") { return "策略组" }
+        if lower.hasPrefix("ob_") { return "节点" }
+        return trimmed
     }
 
     private func moveHighlight(by delta: Int) {

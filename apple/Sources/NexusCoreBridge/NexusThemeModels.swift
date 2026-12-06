@@ -13,18 +13,9 @@ public enum NexusThemePreset: String, Codable, Sendable, Equatable, Hashable, Ca
     public var displayTitle: String {
         switch self {
         case .system: return "跟随系统"
-        case .obsidian: return "曜石仪表"
-        case .paper: return "暖纸日光"
-        case .studioAmber: return "精密琥珀"
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .system: return "跟随外观"
-        case .obsidian: return "深炭 · 钴蓝"
-        case .paper: return "暖纸 · 浅色"
-        case .studioAmber: return "暖墨 · 琥珀"
+        case .obsidian: return "深色"
+        case .paper: return "浅色"
+        case .studioAmber: return "琥珀"
         }
     }
 

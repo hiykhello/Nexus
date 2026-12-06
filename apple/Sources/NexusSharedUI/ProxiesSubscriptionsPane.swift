@@ -146,7 +146,7 @@ public struct ProxiesSubscriptionsPane: View {
             }
             if !sub.url.isEmpty {
                 let displayURL = WorkspaceSecretVault.hasAnyKeychainScheme(sub.url)
-                    ? "已加密保存至钥匙串（含凭据链接）"
+                    ? "钥匙串凭据"
                     : sub.url
                 Text(displayURL)
                     .font(.caption.monospaced())
@@ -190,7 +190,7 @@ internal struct GroupEditorSheet: View {
             Form {
                 TextField("策略组名称", text: $name)
                 Picker("模式", selection: $mode) {
-                    ForEach(modes, id: \.self) { m in Text(m).tag(m) }
+                    ForEach(modes, id: \.self) { m in Text(NexusDisplayCopy.groupModeTitle(m)).tag(m) }
                 }
                 Picker("订阅筛选", selection: $subscriptionFilter) {
                     Text("全部订阅").tag("*")
@@ -199,8 +199,8 @@ internal struct GroupEditorSheet: View {
                         Text(sub.displayName).tag(sub.id)
                     }
                 }
-                TextField("包含正则（可选）", text: $includeRegex)
-                TextField("排除正则（可选）", text: $excludeRegex)
+                TextField("包含正则", text: $includeRegex)
+                TextField("排除正则", text: $excludeRegex)
                 HStack {
                     Text("静态成员")
                     Spacer()
@@ -217,7 +217,10 @@ internal struct GroupEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("创建") {
                         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let id = WorkspaceTagGenerator.makeFreshV2ID(prefix: "grp")
+                        let id = WorkspaceTagGenerator.makeFreshV2ID(
+                            prefix: "grp_",
+                            existing: Set(workspace.groups.map(\.id))
+                        )
                         var filters: [WorkspaceGroupFilter] = []
                         if !subscriptionFilter.isEmpty {
                             filters.append(WorkspaceGroupFilter(

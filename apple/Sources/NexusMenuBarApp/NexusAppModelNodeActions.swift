@@ -138,7 +138,7 @@ extension NexusAppModel {
                 secretVault: nil
             )
             let next = try workspace.upsertingManualOutbound(result.outbound)
-            let status = "已导入 OpenVPN 端点 \(result.outbound.displayName)"
+            let status = "已导入 OpenVPN \(result.outbound.displayName)"
             if await saveWorkspaceDocument(next, successStatus: status) {
                 await applyWorkspaceAfterMutation(successStatus: status)
             }

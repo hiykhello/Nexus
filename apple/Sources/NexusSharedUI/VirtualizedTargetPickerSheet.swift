@@ -37,12 +37,13 @@ public struct TargetPickerOption: Identifiable, Hashable, Sendable {
         }
         if includeGroups {
             for grp in workspace.groups where !excludingIds.contains(grp.id) {
+                let modeTitle = NexusDisplayCopy.groupModeTitle(grp.mode)
                 list.append(TargetPickerOption(
                     id: grp.id,
                     title: grp.displayName,
-                    subtitle: grp.mode,
+                    subtitle: modeTitle,
                     badge: "策略组",
-                    searchTokens: "\(grp.id) \(grp.tag) \(grp.mode)"
+                    searchTokens: "\(grp.id) \(grp.tag) \(grp.mode) \(modeTitle)"
                 ))
             }
         }

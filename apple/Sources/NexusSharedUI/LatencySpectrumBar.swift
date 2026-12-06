@@ -16,14 +16,13 @@ public struct LatencySpectrumBar: View {
     }
 
     public var body: some View {
-        let slowColor = Color(red: 0.94, green: 0.44, blue: 0.24)
         Canvas { context, size in
             let total = max(1, summary.totalCount)
             let segments: [(Int, Color)] = [
                 (summary.fastCount, theme.signalEmeraldFill),
                 (summary.goodCount, theme.rxLine),
                 (summary.midCount, theme.warning),
-                (summary.slowCount, slowColor),
+                (summary.slowCount, theme.slowLatency),
                 (summary.timeoutCount, theme.danger),
                 (summary.unprobedCount, theme.hairlineBorder),
             ]
@@ -47,9 +46,9 @@ public struct LatencySpectrumBar: View {
 
     private var accessibilitySummaryText: String {
         if let p50 = summary.p50Ms {
-            return "延迟光谱：可用 \(summary.healthyCount) / \(summary.totalCount)，中位数 \(p50) 毫秒"
+            return "延迟分布：可用 \(summary.healthyCount) / \(summary.totalCount)，中位数 \(p50) 毫秒"
         }
-        return "延迟光谱：可用 \(summary.healthyCount) / \(summary.totalCount)，暂无测速数据"
+        return "延迟分布：可用 \(summary.healthyCount) / \(summary.totalCount)，暂无测速数据"
     }
 }
 
@@ -114,7 +113,7 @@ public struct TrafficShareMicroBar: View {
             if upWidth > 0.5 {
                 context.fill(
                     Path(CGRect(x: downWidth, y: 0, width: upWidth, height: size.height)),
-                    with: .color(theme.signalEmeraldFill)
+                    with: .color(theme.txLine)
                 )
             }
         }

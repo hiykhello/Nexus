@@ -91,7 +91,7 @@ internal struct ProxyNodeCard: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         if member.breakerOpen {
-                            Label("熔断", systemImage: "exclamationmark.octagon.fill")
+                            Label("暂不可用", systemImage: "exclamationmark.octagon.fill")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(theme.danger)
                         }
@@ -141,15 +141,23 @@ internal struct ProxyNodeCard: View {
         .padding(12)
         .background(
             ZStack {
-                shape.fill(isActive ? theme.accentFill.opacity(0.08) : theme.cardSurface)
+                shape.fill(isActive ? theme.signalEmeraldFill.opacity(0.08) : theme.cardSurface)
                 RelativeLatencyMeterBackground(ratio: relativeLatencyRatio, tint: rttTint)
-                    .clipShape(shape)
             }
         )
+        .overlay(alignment: .leading) {
+            if isActive {
+                Rectangle()
+                    .fill(theme.signalEmeraldFill)
+                    .frame(width: 3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .clipShape(shape)
         .overlay(
             shape.strokeBorder(
-                isActive ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
-                lineWidth: (isActive || increased) ? 1.5 : 1
+                isActive ? theme.signalEmeraldFill.opacity(0.6) : (increased ? theme.strongBorder : theme.hairlineBorder),
+                lineWidth: (isActive || increased) ? 1.25 : 1
             )
         )
     }

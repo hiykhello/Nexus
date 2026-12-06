@@ -38,9 +38,9 @@ struct NexusMenuBarApp: App {
                 Button("设置") { model.selectedSection = .settings }
                     .keyboardShortcut("5", modifiers: .command)
                 Divider()
-                Button("热重载") { Task { await model.reloadConfig() } }
+                Button("重载配置") { Task { await model.reloadConfig() } }
                     .keyboardShortcut("r", modifiers: .command)
-                Button("命令与诊断") { model.openCommandPalette() }
+                Button("快捷命令") { model.openCommandPalette() }
                     .keyboardShortcut("k", modifiers: .command)
                 Button("查找") { model.triggerSearchFocus() }
                     .keyboardShortcut("f", modifiers: .command)
@@ -138,7 +138,7 @@ private struct AdaptiveMobileRootView: View {
             Button {
                 model.openCommandPalette()
             } label: {
-                Label("命令", systemImage: "magnifyingglass")
+                Label("快捷命令", systemImage: "magnifyingglass")
             }
             .keyboardShortcut("k", modifiers: .command)
         }
@@ -158,7 +158,7 @@ private struct AdaptiveMobileRootView: View {
             }
             if let rawConfig = model.workspace.activeRawConfig {
                 RawConfigActiveBanner(
-                    configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
+                    configName: rawConfig.displayName,
                     onExit: { Task { await model.exitRawConfigMode() } }
                 )
                 .padding([.horizontal, .top])
@@ -194,7 +194,6 @@ private struct AdaptiveMobileRootView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     OverviewHeaderControls(
                         activeProfileName: model.activeExitDisplayName,
-                        activeProfileKind: model.activeHeroBadge,
                         isRunning: model.isRunning,
                         statusSummary: model.statusSummary,
                         workspaceSummary: model.workspaceSummaryText,
@@ -209,8 +208,6 @@ private struct AdaptiveMobileRootView: View {
                         showPrimaryRefreshActions: false,
                         onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
                         onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
-                        onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
-                        onClearAllCache: { Task { await model.clearCache(scope: "all") } },
                         onDismissError: { model.clearActionError() },
                         onRetryError: {
                             Task {
@@ -237,7 +234,7 @@ private struct AdaptiveMobileRootView: View {
                     Button {
                         Task { await model.reloadConfig() }
                     } label: {
-                        Label("热重载", systemImage: "arrow.triangle.2.circlepath")
+                        Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(!model.isRunning)
                 }

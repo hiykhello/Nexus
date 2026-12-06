@@ -95,7 +95,7 @@ public struct WorkspaceGroup: Codable, Sendable, Equatable, Identifiable {
 
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? tag : trimmed
+        return trimmed.isEmpty ? "未命名策略组" : trimmed
     }
 
     public static func canonicalProxy(selectedTarget: String = "") -> WorkspaceGroup {
@@ -268,7 +268,7 @@ public struct WorkspaceSubscriptionItem: Codable, Sendable, Equatable, Identifia
 
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? id : trimmed
+        return trimmed.isEmpty ? "未命名订阅" : trimmed
     }
 
     public init(

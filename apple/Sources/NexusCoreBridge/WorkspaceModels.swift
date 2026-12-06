@@ -59,7 +59,7 @@ public struct WorkspaceOutbound: Codable, Sendable, Equatable, Identifiable {
 
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? id : trimmed
+        return trimmed.isEmpty ? "未命名节点" : trimmed
     }
 
     public init(
@@ -270,7 +270,12 @@ public struct WorkspaceDocument: Codable, Sendable, Equatable {
         if norm == "block" { return "拦截" }
         if let grp = groups.first(where: { $0.id == norm || $0.tag == norm }) { return grp.displayName }
         if let ob = outbounds.first(where: { $0.id == norm || $0.tag == norm }) { return ob.displayName }
-        return norm.isEmpty ? "代理" : norm
+        if norm.isEmpty { return "代理" }
+        if norm.hasPrefix("grp_") { return "未命名策略组" }
+        if norm.hasPrefix("ob_") { return "未命名节点" }
+        if norm.hasPrefix("raw_") { return "原始配置" }
+        if norm.hasPrefix("sub_") { return "未命名订阅" }
+        return norm
     }
 
     /// Returns `true` if setting `outboundId.detourTarget = targetId` violates leaf-only DAG acyclicity.

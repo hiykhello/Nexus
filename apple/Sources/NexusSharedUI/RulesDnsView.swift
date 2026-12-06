@@ -39,7 +39,7 @@ public struct RulesDnsView: View {
     public let onClearAllCache: () -> Void
 
     @State private var ruleSearch: String = ""
-    @State private var domainInput: String = "example.com"
+    @State private var domainInput: String = ""
     @State private var recordType: String = "A"
     @State private var serverInput: String = ""
     @State private var showClearAllConfirm: Bool = false
@@ -237,15 +237,24 @@ public struct RulesDnsView: View {
                 .buttonStyle(.bordered)
                 Spacer()
                 Picker("解析策略", selection: $draftDns.strategy) {
-                    ForEach(dnsStrategies, id: \.self) { s in Text(s).tag(s) }
+                    ForEach(dnsStrategies, id: \.self) { s in Text(NexusDisplayCopy.dnsStrategyTitle(s)).tag(s) }
                 }
                 .labelsHidden()
             }
-            HStack(spacing: 14) {
-                Toggle("FakeIP", isOn: $draftDns.fakeIpEnabled)
-                Toggle("屏蔽 AAAA", isOn: $draftDns.blockAaaa)
-                Toggle("屏蔽 HTTPS", isOn: $draftDns.blockSvcbHttps)
-                Toggle("系统 Hosts", isOn: $draftDns.useSystemHosts)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    dnsOptionToggles
+                }
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), alignment: .leading),
+                        GridItem(.flexible(), alignment: .leading),
+                    ],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    dnsOptionToggles
+                }
             }
             .font(.caption)
             if draftDns.fakeIpEnabled {
@@ -263,10 +272,18 @@ public struct RulesDnsView: View {
         .bentoCard(padding: 12)
     }
 
+    @ViewBuilder
+    private var dnsOptionToggles: some View {
+        Toggle("FakeIP", isOn: $draftDns.fakeIpEnabled)
+        Toggle("屏蔽 AAAA", isOn: $draftDns.blockAaaa)
+        Toggle("屏蔽 HTTPS", isOn: $draftDns.blockSvcbHttps)
+        Toggle("系统 Hosts", isOn: $draftDns.useSystemHosts)
+    }
+
     private var dnsInspectorCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("实时 DNS 探测", systemImage: "magnifyingglass.circle")
+                Label("DNS 查询", systemImage: "magnifyingglass.circle")
                     .font(.headline)
                 Spacer()
                 DeferredSpinnerView(isActive: isQueryingDns)
@@ -300,10 +317,10 @@ public struct RulesDnsView: View {
     }
 
     private var domainField: some View {
-        TextField("域名…", text: $domainInput)
+        TextField("域名", text: $domainInput)
             .textFieldStyle(.roundedBorder)
             .onSubmit { triggerDnsQuery() }
-            .accessibilityLabel("查询域名")
+            .accessibilityLabel("域名")
     }
 
     private var recordTypePicker: some View {
@@ -314,7 +331,7 @@ public struct RulesDnsView: View {
     }
 
     private var serverField: some View {
-        TextField("上游（可选）", text: $serverInput)
+        TextField("上游服务器", text: $serverInput)
             .textFieldStyle(.roundedBorder)
             .onSubmit { triggerDnsQuery() }
     }
@@ -381,7 +398,7 @@ public struct RulesDnsView: View {
                         }
                         .contextMenu {
                             if let queryable {
-                                Button("探测域名") {
+                                Button("查询域名") {
                                     domainInput = queryable
                                     subtab = .dns
                                     triggerDnsQuery()

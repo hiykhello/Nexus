@@ -3,8 +3,7 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Shared Overview hero status + mode switcher + cache actions for both macOS and iOS.
-/// Deduplicates macOS window toolbar actions (`刷新`/`热重载`) while giving iOS full primary controls.
+/// Shared Overview hero status + mode & routing scheme switcher for both macOS and iOS.
 public struct OverviewHeaderControls: View {
     public let activeProfileName: String
     public let activeProfileKind: String
@@ -24,16 +23,12 @@ public struct OverviewHeaderControls: View {
     public let onSelectRoutingScheme: (String) -> Void
     public let onRefresh: (() -> Void)?
     public let onReload: (() -> Void)?
-    public let onFlushFakeIp: () -> Void
-    public let onClearAllCache: () -> Void
     public let onDismissError: () -> Void
     public let onRetryError: (() -> Void)?
 
-    @State private var showClearAllConfirm = false
-
     public init(
         activeProfileName: String,
-        activeProfileKind: String,
+        activeProfileKind: String = "",
         isRunning: Bool,
         statusSummary: String,
         workspaceSummary: String,
@@ -50,8 +45,6 @@ public struct OverviewHeaderControls: View {
         onSelectRoutingScheme: @escaping (String) -> Void = { _ in },
         onRefresh: (() -> Void)? = nil,
         onReload: (() -> Void)? = nil,
-        onFlushFakeIp: @escaping () -> Void,
-        onClearAllCache: @escaping () -> Void,
         onDismissError: @escaping () -> Void = {},
         onRetryError: (() -> Void)? = nil
     ) {
@@ -73,10 +66,13 @@ public struct OverviewHeaderControls: View {
         self.onSelectRoutingScheme = onSelectRoutingScheme
         self.onRefresh = onRefresh
         self.onReload = onReload
-        self.onFlushFakeIp = onFlushFakeIp
-        self.onClearAllCache = onClearAllCache
         self.onDismissError = onDismissError
         self.onRetryError = onRetryError
+    }
+
+    private var hasFooterRow: Bool {
+        (showPrimaryRefreshActions && (onRefresh != nil || onReload != nil))
+            || (cacheActionMessage?.isEmpty == false)
     }
 
     public var body: some View {
@@ -117,17 +113,11 @@ public struct OverviewHeaderControls: View {
                 )
             }
 
-            actionStrip
+            if hasFooterRow {
+                actionStrip
+            }
         }
         .bentoCard(padding: 14)
-        .confirmationDialog(
-            "清空全部缓存？",
-            isPresented: $showClearAllConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("清空缓存", role: .destructive, action: onClearAllCache)
-            Button("取消", role: .cancel) {}
-        }
     }
 
     @ViewBuilder
@@ -165,13 +155,9 @@ public struct OverviewHeaderControls: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .nexusTooltip(activeProfileName)
-                Text(activeProfileKind)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 StatusBadgeView(
                     isOnline: isRunning && components.allHealthy,
-                    label: !isRunning ? "离线" : (components.allHealthy ? "在线" : "降级")
+                    label: !isRunning ? "离线" : (components.allHealthy ? "在线" : "异常")
                 )
             }
             Text("\(statusSummary) · \(workspaceSummary)")
@@ -198,75 +184,38 @@ public struct OverviewHeaderControls: View {
     }
 
     private var actionStrip: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                actionButtons
-                Spacer(minLength: 4)
-                cacheBannerText
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    actionButtons
+        HStack(spacing: 8) {
+            if showPrimaryRefreshActions, let onRefresh {
+                Button(action: onRefresh) {
+                    Label("刷新状态", systemImage: "arrow.clockwise")
                 }
-                cacheBannerText
+                .buttonStyle(NexusProminentButtonStyle())
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
-        }
-    }
-
-    @ViewBuilder
-    private var actionButtons: some View {
-        if showPrimaryRefreshActions, let onRefresh {
-            Button(action: onRefresh) {
-                Label("刷新状态", systemImage: "arrow.clockwise")
+            if showPrimaryRefreshActions, let onReload {
+                Button(action: onReload) {
+                    Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!isRunning)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
-            .buttonStyle(NexusProminentButtonStyle())
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-        }
-        if showPrimaryRefreshActions, let onReload {
-            Button(action: onReload) {
-                Label("热重载", systemImage: "arrow.triangle.2.circlepath")
+            Spacer(minLength: 4)
+            if let msg = cacheActionMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .disabled(!isRunning)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-        }
-        Button(action: onFlushFakeIp) {
-            Label("刷新 FakeIP", systemImage: "sparkles")
-        }
-        .buttonStyle(.bordered)
-        .disabled(!isRunning)
-        #if os(iOS)
-        .frame(minHeight: 44)
-        #endif
-
-        Button {
-            showClearAllConfirm = true
-        } label: {
-            Label("清缓存", systemImage: "trash")
-        }
-        .buttonStyle(.bordered)
-        .disabled(!isRunning)
-        #if os(iOS)
-        .frame(minHeight: 44)
-        #endif
-    }
-
-    @ViewBuilder
-    private var cacheBannerText: some View {
-        if let msg = cacheActionMessage, !msg.isEmpty {
-            Text(msg)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
         }
     }
 }
 
-/// Concise runtime-health and restart-required notice leaf embedded inside `OverviewHeaderControls`.
+/// Concise flat runtime-health and restart-required notice leaf embedded inside `OverviewHeaderControls`.
 private struct RuntimeHealthNoticeBanner: View {
     let restartRequired: Bool
     let restartReasons: [String]
@@ -278,8 +227,8 @@ private struct RuntimeHealthNoticeBanner: View {
     private var accent: Color { isDegraded ? theme.danger : theme.warning }
 
     private var titleText: String {
-        if isDegraded && restartRequired { return "组件降级 · 需重启" }
-        if isDegraded { return "组件降级" }
+        if isDegraded && restartRequired { return "部分异常 · 需重启" }
+        if isDegraded { return "部分异常" }
         return "需重启生效"
     }
 
@@ -325,11 +274,7 @@ private struct RuntimeHealthNoticeBanner: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(accent.opacity(0.35), lineWidth: 0.75)
-        )
+        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

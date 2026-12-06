@@ -227,12 +227,12 @@ final class NexusAppModel {
     }
 
     var transitInboundLabel: String {
-        hostConfig.desktop.enableMixed ? "混合代理 \(mixedPortSuffix)" : "系统隧道"
+        hostConfig.desktop.enableMixed ? "混合代理 \(mixedPortSuffix)" : "TUN"
     }
 
     var transitInboundDetail: String {
         guard isRunning else { return "待机" }
-        return hostConfig.desktop.tunHttpProxyEnabled ? "隧道 + 代理" : "\(statusSnapshot.listeners) 监听"
+        return hostConfig.desktop.tunHttpProxyEnabled ? "TUN + 代理" : "\(statusSnapshot.listeners) 监听"
     }
 
     var miniTransitInboundLabel: String {
@@ -245,7 +245,7 @@ final class NexusAppModel {
 
     var activeExitDisplayName: String {
         if let active = primaryGroup?.activeDisplayTitle, !active.isEmpty { return active }
-        if let raw = workspace.activeRawConfig { return raw.name }
+        if let raw = workspace.activeRawConfig { return raw.displayName }
         if let selected = workspace.canonicalProxyGroup?.selectedTarget, !selected.isEmpty {
             return workspace.targetDisplayName(for: selected)
         }
@@ -341,7 +341,7 @@ final class NexusAppModel {
         case .selectorChanged(let groupTag, let memberTag):
             mirrorExternalSelectorChange(groupTag: groupTag, memberTag: memberTag)
         case .serverError(_, let message):
-            if !message.isEmpty { actionErrorMessage = "控制流异常：\(message)" }
+            if !message.isEmpty { actionErrorMessage = "连接中断" }
         }
     }
 
@@ -432,7 +432,7 @@ final class NexusAppModel {
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
         }
-        let stateTitle = snap.hasDegradedComponents ? "降级运行" : NexusDisplayCopy.coreStateTitle(snap.state)
+        let stateTitle = snap.hasDegradedComponents ? "部分异常" : NexusDisplayCopy.coreStateTitle(snap.state)
         statusSummary = "\(stateTitle) · \(snap.workers) 线程 · \(snap.listeners) 监听"
         metrics = MetricsSnapshot(
             controlGeneration: snap.controlGeneration,

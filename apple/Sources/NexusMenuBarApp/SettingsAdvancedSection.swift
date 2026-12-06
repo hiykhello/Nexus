@@ -22,10 +22,6 @@ struct SettingsAdvancedSection: View {
                 Divider()
                 TextField("并发策略 (auto / max)", text: $model.hostConfig.workersSpec)
                     .font(.body.monospaced())
-                LabeledContent("控制端点", value: model.controlEndpoint)
-                    .font(.caption.monospaced())
-                LabeledContent("重载序号", value: "#\(model.metrics.controlGeneration)")
-                    .font(.caption.monospacedDigit())
                 LabeledContent(
                     "请求统计",
                     value: "\(model.diagnostics.authorizedRequests) / \(model.diagnostics.unauthorizedRequests)"
@@ -72,7 +68,7 @@ struct SettingsAdvancedSection: View {
                 let isActive = model.workspace.activeConfigMode == "raw_config:\(cfg.id)"
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(cfg.name.isEmpty ? cfg.id : cfg.name)
+                        Text(cfg.displayName)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         Text(isActive ? "当前生效" : (cfg.untrusted ? "外部来源" : "本地配置"))
@@ -109,7 +105,7 @@ struct SettingsAdvancedSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("名称", text: $draftName)
                     .textFieldStyle(.roundedBorder)
-                Toggle("使用工作区 DNS 覆盖", isOn: $draftOverrideDns)
+                Toggle("覆盖 DNS 配置", isOn: $draftOverrideDns)
                 TextEditor(text: $draftContent)
                     .font(.caption.monospaced())
                     .frame(minHeight: 220)

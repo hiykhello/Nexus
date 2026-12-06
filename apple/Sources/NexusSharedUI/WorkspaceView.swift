@@ -97,14 +97,7 @@ public struct ProxiesNodesPane: View {
                     Button {
                         showOvpnImportSheet = true
                     } label: {
-                        Label("导入 .ovpn 端点…", systemImage: "doc.badge.plus")
-                    }
-                    Divider()
-                    Button {
-                        newNodeInitialCategory = .l3Endpoint
-                        showNewNodeSheet = true
-                    } label: {
-                        Label("手动新建 L3 端点…", systemImage: "network.badge.shield.half.filled")
+                        Label("导入 .ovpn…", systemImage: "doc.badge.plus")
                     }
                 } label: {
                     Label("导入", systemImage: "square.and.arrow.down")
@@ -116,19 +109,29 @@ public struct ProxiesNodesPane: View {
 
             if workspace.outbounds.isEmpty {
                 ContentUnavailableView {
-                    Label("暂无节点与端点", systemImage: "tray")
+                    Label("暂无节点", systemImage: "tray")
                 } actions: {
-                    HStack(spacing: 8) {
-                        Button("手动新建") {
+                    Menu {
+                        Button {
                             newNodeInitialCategory = .proxy
                             showNewNodeSheet = true
+                        } label: {
+                            Label("新建节点", systemImage: "plus")
                         }
-                        .buttonStyle(NexusProminentButtonStyle())
-                        Button("导入链接") { showImportSheet = true }
-                            .buttonStyle(.bordered)
-                        Button("导入 .ovpn") { showOvpnImportSheet = true }
-                            .buttonStyle(.bordered)
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("导入链接", systemImage: "link.badge.plus")
+                        }
+                        Button {
+                            showOvpnImportSheet = true
+                        } label: {
+                            Label("导入 .ovpn", systemImage: "doc.badge.plus")
+                        }
+                    } label: {
+                        Label("添加节点", systemImage: "plus")
                     }
+                    .buttonStyle(.borderedProminent)
                 }
             } else if filteredOutbounds.isEmpty {
                 ContentUnavailableView {
@@ -216,7 +219,7 @@ public struct ProxiesNodesPane: View {
                 options: options,
                 selectedIds: ob.detourTarget.isEmpty ? [] : [ob.detourTarget],
                 allowsMultiple: false,
-                clearTitle: "无前置（直出）",
+                clearTitle: "无",
                 onConfirm: { selected in
                     onSetOutboundDetour(ob.id, selected.first ?? "")
                     detourPickerOutbound = nil
@@ -254,7 +257,7 @@ public struct ProxiesNodesPane: View {
             HStack(spacing: 6) {
                 scopeChip(id: "__all__", title: "全部 (\(workspace.outbounds.count))")
                 scopeChip(id: "__manual__", title: "手动")
-                scopeChip(id: "__endpoints__", title: "L3 端点 (\(workspace.l3EndpointsCount))")
+                scopeChip(id: "__endpoints__", title: "网络协议 (\(workspace.l3EndpointsCount))")
                 ForEach(workspace.subscriptions) { sub in
                     scopeChip(id: sub.id, title: sub.displayName)
                 }
@@ -295,7 +298,7 @@ private struct OutboundNodeRow: View {
         let proto = resolvedProtocol?.displayTitle ?? outbound.node.protocolName.uppercased()
         if resolvedProtocol == .tailscale {
             let host = outbound.node.extra.tsHostname.isEmpty ? outbound.node.extra.tsControlUrl : outbound.node.extra.tsHostname
-            return host.isEmpty ? "\(proto) · 自动引导" : "\(proto) · \(host)"
+            return host.isEmpty ? "\(proto) · 自动登录" : "\(proto) · \(host)"
         }
         guard !outbound.node.server.isEmpty else { return outbound.kind.badgeTitle }
         let sec = !outbound.node.tls.realityPublicKey.isEmpty ? " · REALITY" : (outbound.node.tls.enabled ? " · TLS" : "")
@@ -315,14 +318,6 @@ private struct OutboundNodeRow: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if resolvedProtocol?.isL3Endpoint == true {
-                        Text("L3 端点")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(theme.accentText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(theme.accentFill.opacity(0.14), in: Capsule())
-                    }
                     if outbound.detourBroken {
                         Text("前置缺失")
                             .font(.caption2.weight(.semibold))

@@ -8,14 +8,45 @@ final class DisplayAndStateTests: XCTestCase {
     func testDisplayCopyMapsRawStatesModesInboundsAndErrors() {
         Self.assertSendable(OptimisticTransition<String>.self)
 
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("up"), "正常")
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("down"), "异常")
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("unknown"), "未测")
         XCTAssertEqual(NexusDisplayCopy.coreStateTitle("running"), "运行中")
-        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("stopped"), "未连接")
-        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("degraded"), "降级运行")
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("stopped"), "已停止")
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("idle"), "未连接")
+        XCTAssertEqual(NexusDisplayCopy.coreStateTitle("degraded"), "异常")
         XCTAssertEqual(NexusDisplayCopy.coreStateTitle("error"), "异常")
 
         XCTAssertEqual(NexusDisplayCopy.outboundModeTitle("rule"), "规则")
         XCTAssertEqual(NexusDisplayCopy.outboundModeTitle("global"), "全局")
         XCTAssertEqual(NexusDisplayCopy.outboundModeTitle("direct"), "直连")
+
+        XCTAssertEqual(NexusDisplayCopy.groupModeTitle("selector"), "手动选择")
+        XCTAssertEqual(NexusDisplayCopy.groupModeTitle("url-test"), "自动测速")
+        XCTAssertEqual(NexusDisplayCopy.groupModeTitle("fallback"), "故障转移")
+        XCTAssertEqual(NexusDisplayCopy.groupModeTitle("load-balance"), "负载均衡")
+
+        XCTAssertEqual(NexusDisplayCopy.domainStrategyTitle("as-is"), "保持域名")
+        XCTAssertEqual(NexusDisplayCopy.domainStrategyTitle("ip-if-non-match"), "未命中时解析 IP")
+        XCTAssertEqual(NexusDisplayCopy.domainStrategyTitle("ip-on-demand"), "按需解析 IP")
+
+        XCTAssertEqual(NexusDisplayCopy.dnsStrategyTitle("prefer_ipv4"), "优先 IPv4")
+        XCTAssertEqual(NexusDisplayCopy.dnsStrategyTitle("prefer_ipv6"), "优先 IPv6")
+        XCTAssertEqual(NexusDisplayCopy.dnsStrategyTitle("ipv4_only"), "仅 IPv4")
+        XCTAssertEqual(NexusDisplayCopy.dnsStrategyTitle("ipv6_only"), "仅 IPv6")
+
+        XCTAssertEqual(NexusDisplayCopy.redactedFieldTitle("custom_kdl"), "原始配置")
+        XCTAssertEqual(NexusDisplayCopy.redactedFieldTitle("tls.client_key_pem"), "客户端私钥")
+        XCTAssertEqual(NexusDisplayCopy.redactedFieldTitle("extra.ovpn_static_key_pem"), "静态密钥")
+        XCTAssertEqual(NexusDisplayCopy.redactedFieldTitle("password"), "密码")
+
+        let wifiNet = AppleNetworkSnapshot(interfaceName: "en0", interfaceIndex: 1, isExpensive: false, isConstrained: false, hasConnectivity: true)
+        let tunNet = AppleNetworkSnapshot(interfaceName: "utun4", interfaceIndex: 2, isExpensive: false, isConstrained: false, hasConnectivity: true)
+        let cellNet = AppleNetworkSnapshot(interfaceName: "pdp_ip0", interfaceIndex: 3, isExpensive: true, isConstrained: false, hasConnectivity: true)
+        XCTAssertEqual(NexusDisplayCopy.networkTypeTitle(for: wifiNet), "Wi-Fi")
+        XCTAssertEqual(NexusDisplayCopy.networkTypeTitle(for: tunNet), "可用网络")
+        XCTAssertFalse(NexusDisplayCopy.networkTypeTitle(for: tunNet).contains("utun"))
+        XCTAssertEqual(NexusDisplayCopy.networkTypeTitle(for: cellNet), "蜂窝")
 
         XCTAssertEqual(NexusDisplayCopy.connectionInboundLabel(inbound: "mixed-in", listener: 1), "mixed-in")
         XCTAssertEqual(NexusDisplayCopy.connectionInboundLabel(inbound: "", listener: 2), "入站 #2")
@@ -27,6 +58,40 @@ final class DisplayAndStateTests: XCTestCase {
 
         let connErr = NexusDisplayCopy.friendlyErrorMessage(URLError(.cannotConnectToHost))
         XCTAssertTrue(connErr.contains("无法连接"))
+
+        let sockConnectErr = NexusDisplayCopy.friendlyErrorMessage(ControlSocketError.connectFailed(2))
+        XCTAssertEqual(sockConnectErr, "未连接服务")
+        XCTAssertFalse(sockConnectErr.lowercased().contains("errno"))
+
+        let sockIoErr = NexusDisplayCopy.friendlyErrorMessage(ControlSocketError.ioFailed(5))
+        XCTAssertEqual(sockIoErr, "服务通信失败")
+
+        let hookErr = NexusDisplayCopy.friendlyErrorMessage(WorkspaceBridgeError.hookUnavailable("composeWorkspace"))
+        XCTAssertEqual(hookErr, "核心未就绪")
+        XCTAssertFalse(hookErr.contains("composeWorkspace"))
+
+        let dbErr = NexusDisplayCopy.friendlyErrorMessage(NexusDatabaseError.sqlite(code: 1, message: "SQLite error"))
+        XCTAssertFalse(dbErr.lowercased().contains("sqlite"))
+
+        let storeErr = NexusDisplayCopy.friendlyErrorMessage(WorkspaceStoreError.ioFailed("open errno=13"))
+        XCTAssertFalse(storeErr.lowercased().contains("errno"))
+
+        let schemaErr = NexusDisplayCopy.friendlyErrorMessage(WorkspaceSchemaError.invalidJSON)
+        XCTAssertEqual(schemaErr, "配置格式无效")
+
+        let shareErr = NexusDisplayCopy.friendlyErrorMessage(ShareLinkError.missingScheme)
+        XCTAssertEqual(shareErr, "缺少协议头")
+
+        let binErr = NexusDisplayCopy.friendlyErrorMessage(ApplePathValidationError.coreBinaryNotFound("/usr/local/bin/nexus"))
+        XCTAssertFalse(binErr.contains("/usr/local/bin"))
+
+        // Verify fallback display names never leak internal ID prefixes (ob_ / grp_ / sub_ / raw_).
+        XCTAssertEqual(WorkspaceOutbound(id: "ob_123").displayName, "未命名节点")
+        XCTAssertEqual(WorkspaceGroup(id: "grp_123").displayName, "未命名策略组")
+        XCTAssertEqual(WorkspaceSubscriptionItem(id: "sub_123").displayName, "未命名订阅")
+        XCTAssertEqual(WorkspaceRawConfig(id: "raw_123").displayName, "原始配置")
+        XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "grp_unknown"), "未命名策略组")
+        XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "ob_unknown"), "未命名节点")
     }
 
     func testOptimisticTransitionCommitsAndRollsBackDeterministically() {
@@ -78,10 +143,14 @@ final class DisplayAndStateTests: XCTestCase {
     }
 
     func testPlatformStatusLabelsContainZeroRawSdkJargon() {
+        XCTAssertEqual(AppleTunnelBackend.launchDaemonUtun.displayName, "TUN")
         for backend in AppleTunnelBackend.allCases {
             XCTAssertFalse(backend.displayName.isEmpty)
             XCTAssertFalse(backend.displayName.contains("LaunchDaemon"))
             XCTAssertFalse(backend.displayName.contains("utun"))
+            XCTAssertFalse(backend.displayName.contains("隧道"))
+            XCTAssertFalse(backend.displayName.contains("VPN"))
+            XCTAssertFalse(backend.displayName.contains("虚拟网卡"))
         }
         for mode in TunElevationMode.allCases {
             XCTAssertFalse(mode.displayName.contains("LaunchDaemon"))
@@ -105,7 +174,7 @@ final class DisplayAndStateTests: XCTestCase {
         Self.assertSendable(ReloadOperationResult.self)
 
         XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("listeners"), "监听入站")
-        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("tun"), "TUN 隧道")
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("tun"), "TUN")
         XCTAssertTrue(NexusDisplayCopy.restartRequiredSummary(reasons: ["listeners", "dns"]).contains("监听入站"))
         XCTAssertEqual(
             NexusDisplayCopy.componentStatusLabel(name: "入站", health: ComponentHealthSnapshot(state: "running", healthy: true, count: 2)),
@@ -113,7 +182,7 @@ final class DisplayAndStateTests: XCTestCase {
         )
         XCTAssertEqual(
             NexusDisplayCopy.componentStatusLabel(name: "DNS", health: ComponentHealthSnapshot(state: "degraded", healthy: false)),
-            "DNS · degraded"
+            "DNS · 异常"
         )
 
         // Verify EmbeddedCoreBridge decodes nexus_core_runtime_info_json (dns/tun omit count & detail)

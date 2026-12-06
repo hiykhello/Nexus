@@ -21,6 +21,7 @@ public struct NexusThemeTokens: Sendable, Equatable {
     public let signalEmerald: Color
     public let signalEmeraldFill: Color
     public let warning: Color
+    public let slowLatency: Color
     public let danger: Color
     public let rxLine: Color
     public let txLine: Color
@@ -71,9 +72,10 @@ public struct NexusThemeTokens: Sendable, Equatable {
             signalEmerald: Color(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0),
             signalEmeraldFill: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0),
             warning: Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0),
+            slowLatency: Color(red: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0),
             danger: Color(red: 0xF8 / 255.0, green: 0x71 / 255.0, blue: 0x71 / 255.0),
             rxLine: Color(red: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0),
-            txLine: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0)
+            txLine: Color(red: 0xC0 / 255.0, green: 0x84 / 255.0, blue: 0xFC / 255.0)
         )
     }
 
@@ -81,7 +83,7 @@ public struct NexusThemeTokens: Sendable, Equatable {
         NexusThemeTokens(
             isDark: false,
             chassisBackground: Color.white,
-            canvasBackground: Color(red: 0xF4 / 255.0, green: 0xF6 / 255.0, blue: 0xF9 / 255.0),
+            canvasBackground: Color(red: 0xF6 / 255.0, green: 0xF5 / 255.0, blue: 0xF2 / 255.0),
             cardSurface: Color.white,
             wellSurface: Color(red: 0xF8 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0),
             hoverSurface: Color(red: 0xF1 / 255.0, green: 0xF5 / 255.0, blue: 0xF9 / 255.0),
@@ -96,9 +98,10 @@ public struct NexusThemeTokens: Sendable, Equatable {
             signalEmerald: Color(red: 0x05 / 255.0, green: 0x96 / 255.0, blue: 0x69 / 255.0),
             signalEmeraldFill: Color(red: 0x05 / 255.0, green: 0x96 / 255.0, blue: 0x69 / 255.0),
             warning: Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0),
+            slowLatency: Color(red: 0xC2 / 255.0, green: 0x41 / 255.0, blue: 0x0C / 255.0),
             danger: Color(red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0),
             rxLine: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
-            txLine: Color(red: 0x05 / 255.0, green: 0x96 / 255.0, blue: 0x69 / 255.0)
+            txLine: Color(red: 0x6D / 255.0, green: 0x28 / 255.0, blue: 0xD9 / 255.0)
         )
     }
 
@@ -121,9 +124,10 @@ public struct NexusThemeTokens: Sendable, Equatable {
             signalEmerald: Color(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0),
             signalEmeraldFill: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0),
             warning: Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0),
+            slowLatency: Color(red: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0),
             danger: Color(red: 0xF8 / 255.0, green: 0x71 / 255.0, blue: 0x71 / 255.0),
             rxLine: Color(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0),
-            txLine: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0)
+            txLine: Color(red: 0xC0 / 255.0, green: 0x84 / 255.0, blue: 0xFC / 255.0)
         )
     }
 
@@ -370,7 +374,7 @@ private struct ThemeSwatchCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 12))
-        .accessibilityLabel("\(preset.displayTitle)：\(preset.subtitle)")
+        .accessibilityLabel(preset.displayTitle)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

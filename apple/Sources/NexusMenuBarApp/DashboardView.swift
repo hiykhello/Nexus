@@ -40,7 +40,7 @@ struct DashboardView: View {
                 }
                 if let rawConfig = model.workspace.activeRawConfig {
                     RawConfigActiveBanner(
-                        configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
+                        configName: rawConfig.displayName,
                         onExit: { Task { await model.exitRawConfigMode() } }
                     )
                     .padding([.horizontal, .top])
@@ -73,9 +73,9 @@ struct DashboardView: View {
                 Button {
                     model.openCommandPalette()
                 } label: {
-                    Label("命令", systemImage: "magnifyingglass")
+                    Label("快捷命令", systemImage: "magnifyingglass")
                 }
-                .help("命令 (⌘K)")
+                .help("快捷命令 (⌘K)")
 
                 Button {
                     Task {
@@ -90,10 +90,10 @@ struct DashboardView: View {
                 Button {
                     Task { await model.reloadConfig() }
                 } label: {
-                    Label("热重载", systemImage: "arrow.triangle.2.circlepath")
+                    Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .disabled(!model.isRunning)
-                .help("热重载 (⌘R)")
+                .help("重载配置 (⌘R)")
             }
         }
         .sheet(isPresented: $model.showCommandPalette) {
@@ -216,7 +216,7 @@ private struct SidebarStatusFooter: View {
             HStack {
                 StatusBadgeView(
                     isOnline: model.isRunning && model.runtimeComponents.allHealthy,
-                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "降级")
+                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "异常")
                 )
                 Spacer()
                 Text(NexusDisplayCopy.outboundModeTitle(model.outboundMode))
@@ -241,7 +241,6 @@ struct OverviewPane: View {
             VStack(alignment: .leading, spacing: 14) {
                 OverviewHeaderControls(
                     activeProfileName: model.activeExitDisplayName,
-                    activeProfileKind: model.activeHeroBadge,
                     isRunning: model.isRunning,
                     statusSummary: model.statusSummary,
                     workspaceSummary: model.workspaceSummaryText,
@@ -256,8 +255,6 @@ struct OverviewPane: View {
                     showPrimaryRefreshActions: false,
                     onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
                     onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
-                    onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
-                    onClearAllCache: { Task { await model.clearCache(scope: "all") } },
                     onDismissError: { model.clearActionError() },
                     onRetryError: {
                         Task {

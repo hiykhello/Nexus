@@ -37,20 +37,17 @@ struct SettingsView: View {
             ThemeSwatchPickerView(selected: model.themePreset) { preset in
                 model.setThemePreset(preset)
             }
-            Text(model.themePreset.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
     #if os(macOS)
     private var keyboardShortcutsSection: some View {
         Section("快捷键") {
-            LabeledContent("命令与诊断", value: "⌘K")
+            LabeledContent("快捷命令", value: "⌘K")
                 .font(.caption.monospaced())
             LabeledContent("页内查找", value: "⌘F")
                 .font(.caption.monospaced())
-            LabeledContent("热重载", value: "⌘R")
+            LabeledContent("重载配置", value: "⌘R")
                 .font(.caption.monospaced())
             LabeledContent("切换视图", value: "⌘1 – ⌘5")
                 .font(.caption.monospaced())
@@ -113,19 +110,19 @@ struct SettingsView: View {
     }
 
     private var tunAndElevationSection: some View {
-        Section("虚拟网卡与核心") {
+        Section("TUN 与运行") {
             Picker("接管方式", selection: $model.backend) {
                 ForEach(AppleTunnelBackend.allCases, id: \.self) { item in
                     Text(item.displayName).tag(item)
                 }
             }
-            Toggle("隧道系统代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
+            Toggle("TUN 附加 HTTP 代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
             if model.hostConfig.desktop.tunHttpProxyEnabled {
                 let effective = AppleTunnelHttpProxyConfig.fromHostConfig(model.hostConfig)
                 LabeledContent("代理目标", value: effective.map { "\($0.host):\($0.port)" } ?? "地址无效")
                     .font(.caption.monospacedDigit())
             }
-            Toggle("自动探测出口网卡", isOn: $model.hostConfig.autoDetectInterface)
+            Toggle("自动检测网络接口", isOn: $model.hostConfig.autoDetectInterface)
             Toggle("进程识别", isOn: $model.hostConfig.findProcess)
 
             Stepper(value: $model.hostConfig.workers, in: 1...64) {

@@ -344,7 +344,7 @@ public struct ProxiesGroupsView: View {
                             HStack(spacing: 6) {
                                 Text(group.displayTitle)
                                     .font(.subheadline.weight(.semibold))
-                                Text(group.mode)
+                                Text(NexusDisplayCopy.groupModeTitle(group.mode))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -393,7 +393,7 @@ public struct ProxiesGroupsView: View {
         let p50Part = summary.p50Ms.map { "P50 \($0) ms · " } ?? ""
         let activeLabel = group.activeDisplayTitle.isEmpty ? "未选择" : group.activeDisplayTitle
         return VStack(alignment: .leading, spacing: 2) {
-            Text("\(group.displayTitle) · \(group.mode)")
+            Text("\(group.displayTitle) · \(NexusDisplayCopy.groupModeTitle(group.mode))")
                 .font(.headline)
                 .lineLimit(1)
             Text("当前：\(activeLabel) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount) 可用")

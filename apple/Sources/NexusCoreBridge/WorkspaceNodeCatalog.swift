@@ -9,8 +9,8 @@ public enum WorkspaceNodeCategory: String, Codable, Sendable, Equatable, Hashabl
 
     public var displayTitle: String {
         switch self {
-        case .proxy: return "代理节点"
-        case .l3Endpoint: return "L3 端点"
+        case .proxy: return "代理协议"
+        case .l3Endpoint: return "网络协议"
         }
     }
 }

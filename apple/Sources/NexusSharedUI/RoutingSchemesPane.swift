@@ -193,7 +193,7 @@ public struct RoutingSchemesPane: View {
                     }
                 )) {
                     ForEach(domainStrategies, id: \.self) { strat in
-                        Text(strat).tag(strat)
+                        Text(NexusDisplayCopy.domainStrategyTitle(strat)).tag(strat)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -294,7 +294,7 @@ public struct RoutingSchemesPane: View {
         if !rule.ruleSets.isEmpty { parts.append(rule.ruleSets.prefix(2).joined(separator: ", ")) }
         if !rule.ports.isEmpty { parts.append(":\(rule.ports.prefix(2).joined(separator: ","))") }
         if !rule.desktopProcess.isEmpty { parts.append(rule.desktopProcess.prefix(2).joined(separator: ", ")) }
-        return parts.isEmpty ? rule.id : parts.joined(separator: " · ")
+        return parts.isEmpty ? "规则" : parts.joined(separator: " · ")
     }
 
     private func targetTint(_ target: String) -> Color {
@@ -378,7 +378,7 @@ private struct AddSchemeRuleSheet: View {
                         let domains = domainInput.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                         let ips = ipInput.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                         let rule = WorkspaceRoutingRule(
-                            id: WorkspaceTagGenerator.makeFreshV2ID(prefix: "rule"),
+                            id: WorkspaceTagGenerator.makeFreshV2ID(prefix: "rule_"),
                             enabled: true,
                             target: selectedTarget,
                             domains: domains,

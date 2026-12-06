@@ -227,21 +227,30 @@ public struct LogsPane: View {
     private var domainPicker: some View {
         Picker("模块", selection: $logDomainFilter) {
             ForEach(domains, id: \.self) { dom in
-                Text(dom).tag(dom)
+                Text(domainDisplayLabel(dom)).tag(dom)
             }
         }
     }
 
     private var coreLevelPicker: some View {
-        Picker("级别", selection: Binding(
+        Picker("采集级别", selection: Binding(
             get: { logLevel },
             set: { level in onApplyLevel(level) }
         )) {
             ForEach(["error", "warn", "info", "debug", "trace"], id: \.self) { level in
-                Text(level).tag(level)
+                Text(levelDisplayLabel(level)).tag(level)
             }
         }
-        .accessibilityLabel("动态设置内核日志级别")
+        .nexusTooltip("内核日志采集级别")
+        .accessibilityLabel("内核日志采集级别")
+    }
+
+    private func levelDisplayLabel(_ level: String) -> String {
+        level == "all" ? "全部" : level.uppercased()
+    }
+
+    private func domainDisplayLabel(_ domain: String) -> String {
+        domain == "all" ? "全部" : domain
     }
 
     @ViewBuilder
@@ -251,7 +260,7 @@ public struct LogsPane: View {
                 Label(isPaused ? "继续" : "暂停", systemImage: isPaused ? "play.fill" : "pause.fill")
             }
             .buttonStyle(.bordered)
-            .accessibilityHint(isPaused ? "恢复实时日志流" : "暂停实时日志滚动")
+            .accessibilityHint(isPaused ? "恢复日志滚动" : "暂停日志滚动")
             #if os(iOS)
             .frame(minHeight: 44)
             #endif
@@ -318,7 +327,10 @@ public struct LogsPane: View {
 
     private var levelPillsRow: some View {
         HStack(spacing: 8) {
-            StatusBadgeView(isOnline: isStreaming && !isPaused, label: isPaused ? "已暂停" : (isStreaming ? "实时流" : "轮询"))
+            StatusBadgeView(isOnline: isStreaming && !isPaused, label: isPaused ? "已暂停" : "已连接")
+            Text("显示")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(levelFilters, id: \.self) { level in
@@ -327,7 +339,7 @@ public struct LogsPane: View {
                         Button {
                             selectedLevelFilter = level
                         } label: {
-                            Text(level.uppercased())
+                            Text(levelDisplayLabel(level))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
@@ -356,11 +368,11 @@ public struct LogsPane: View {
                     }
                     .buttonStyle(NexusPillButtonStyle())
                     .accessibilityAddTraits(autoFollow ? .isSelected : [])
-                    if !visibleLogs.isEmpty {
+                    if !visibleLogs.isEmpty && !autoFollow {
                         Button {
                             jumpToBottomTrigger &+= 1
                         } label: {
-                            Label("到底部", systemImage: "arrow.down.to.line")
+                            Label("跳至最新", systemImage: "arrow.down.to.line")
                                 .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)

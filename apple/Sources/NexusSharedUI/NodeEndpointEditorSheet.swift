@@ -320,21 +320,21 @@ public struct NodeEndpointEditorSheet: View {
                         Button {
                             showOvpnImporter = true
                         } label: {
-                            Label("从 .ovpn 文本或文件填充…", systemImage: "doc.badge.plus")
+                            Label("导入 .ovpn 文件…", systemImage: "doc.badge.plus")
                         }
                         .buttonStyle(.bordered)
                     }
                 }
 
                 Section("基础信息") {
-                    TextField("显示名称", text: $draft.name)
+                    TextField("名称", text: $draft.name)
                     if draft.proto != .tailscale {
-                        TextField(draft.proto == .tor ? "本地 SOCKS5 主机" : "服务器地址", text: $draft.server)
+                        TextField(draft.proto == .tor ? "本地地址" : "服务器地址", text: $draft.server)
                         TextField("端口", text: $draft.portText)
                     }
                     if !availableDetours.isEmpty {
-                        Picker("前置代理（可选）", selection: $draft.detourTarget) {
-                            Text("直出（无前置）").tag("")
+                        Picker("前置代理", selection: $draft.detourTarget) {
+                            Text("无").tag("")
                             ForEach(availableDetours) { ob in
                                 Text(ob.displayName).tag(ob.id)
                             }
@@ -342,7 +342,9 @@ public struct NodeEndpointEditorSheet: View {
                     }
                 }
 
-                NodeEndpointProtocolFieldsSection(draft: $draft)
+                if draft.proto != .tor {
+                    NodeEndpointProtocolFieldsSection(draft: $draft)
+                }
 
                 if draft.proto.supportsTls {
                     NodeEndpointTlsSection(draft: $draft)
@@ -358,7 +360,7 @@ public struct NodeEndpointEditorSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(editingOutbound == nil ? "新建节点 / 端点" : "编辑节点 / 端点")
+            .navigationTitle(editingOutbound == nil ? "新建节点" : "编辑节点")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", action: onCancel)

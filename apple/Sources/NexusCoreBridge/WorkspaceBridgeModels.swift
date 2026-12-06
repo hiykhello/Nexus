@@ -12,14 +12,14 @@ public enum WorkspaceBridgeError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .hookUnavailable(let name): return "核心接口未就绪：\(name)"
+        case .hookUnavailable: return "核心未就绪"
         case .emptyPassphrase: return "同步口令为空"
         case .emptySelection: return "未选择导出项"
-        case .rawConfigNotShareable(let id): return "原始配置禁止分享：\(id)"
-        case .invalidShareURI(let reason): return "分享链接无效：\(reason)"
-        case .invalidEnvelopeFormat(let fmt): return "同步格式不支持：\(fmt)"
-        case .invalidJSON(let detail): return "数据解析失败：\(detail)"
-        case .coreRejected(let code, let message): return "核心拒绝（\(code)）：\(message)"
+        case .rawConfigNotShareable: return "原始配置不支持分享"
+        case .invalidShareURI(let reason): return reason.isEmpty ? "分享链接无效" : "分享链接无效：\(reason)"
+        case .invalidEnvelopeFormat: return "格式不支持"
+        case .invalidJSON: return "配置解析失败"
+        case .coreRejected: return "配置应用失败"
         }
     }
 }

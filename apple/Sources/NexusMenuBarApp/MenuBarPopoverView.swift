@@ -25,17 +25,10 @@ struct MenuBarPopoverView: View {
             }
             if let rawConfig = model.workspace.activeRawConfig {
                 RawConfigActiveBanner(
-                    configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
+                    configName: rawConfig.displayName,
                     onExit: { Task { await model.exitRawConfigMode() } }
                 )
             }
-            MiniTransitStrip(
-                isRunning: model.isRunning,
-                inboundLabel: model.miniTransitInboundLabel,
-                outboundMode: model.outboundMode,
-                activeExit: model.activeExitDisplayName,
-                activeRttMs: model.activeGroupRttMs
-            )
             if let err = model.actionErrorMessage, !err.isEmpty, err != model.storageErrorMessage {
                 ActionErrorBanner(
                     message: err,
@@ -71,20 +64,22 @@ struct MenuBarPopoverView: View {
     }
 
     private var headerSection: some View {
-        let subtitle = "\(model.activeExitDisplayName) · \(model.activeHeroBadge)"
+        let subtitle = model.transitInboundLabel
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text("Nexus")
                         .font(.headline)
-                    StatusBadgeView(isOnline: model.isRunning, label: model.isRunning ? "运行中" : "未连接")
+                    StatusBadgeView(
+                        isOnline: model.isRunning && model.runtimeComponents.allHealthy,
+                        label: !model.isRunning ? "未连接" : (model.runtimeComponents.allHealthy ? "运行中" : "异常")
+                    )
                 }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(subtitle)
             }
             Spacer(minLength: 6)
             Button {
@@ -101,8 +96,8 @@ struct MenuBarPopoverView: View {
                     .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.bordered)
-            .help(model.isRunning ? "热重载" : "刷新状态")
-            .accessibilityLabel(model.isRunning ? "热重载" : "刷新状态")
+            .help(model.isRunning ? "重载配置" : "刷新状态")
+            .accessibilityLabel(model.isRunning ? "重载配置" : "刷新状态")
         }
     }
 
@@ -217,7 +212,7 @@ struct MenuBarPopoverView: View {
                     openWindow(id: "dashboard")
                     NSApp.activate()
                 } label: {
-                    Label("命令 / ⌘K", systemImage: "magnifyingglass")
+                    Label("快捷命令", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(.borderless)
                 Spacer()

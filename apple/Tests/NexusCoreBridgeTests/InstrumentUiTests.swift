@@ -14,6 +14,11 @@ final class InstrumentUiTests: XCTestCase {
     }
 
     func testThemePresetSqlitePersistence() async throws {
+        XCTAssertEqual(NexusThemePreset.system.displayTitle, "跟随系统")
+        XCTAssertEqual(NexusThemePreset.obsidian.displayTitle, "深色")
+        XCTAssertEqual(NexusThemePreset.paper.displayTitle, "浅色")
+        XCTAssertEqual(NexusThemePreset.studioAmber.displayTitle, "琥珀")
+
         XCTAssertEqual(NexusThemePreset.fromStored("obsidian"), .obsidian)
         XCTAssertEqual(NexusThemePreset.fromStored("paper"), .paper)
         XCTAssertEqual(NexusThemePreset.fromStored("studio_amber"), .studioAmber)

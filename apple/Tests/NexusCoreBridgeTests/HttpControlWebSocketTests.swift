@@ -132,7 +132,7 @@ final class HttpControlWebSocketTests: XCTestCase {
         XCTAssertTrue(degradedSnap.hasDegradedComponents)
         XCTAssertFalse(degradedSnap.components.dns.healthy)
         XCTAssertEqual(degradedSnap.components.dns.detail, "upstream-timeout")
-        XCTAssertEqual(degradedSnap.components.degradedSummaries, ["dns:degraded (upstream-timeout)"])
+        XCTAssertEqual(degradedSnap.components.degradedSummaries, ["DNS 异常"])
 
         // selector-changed event (nested and flat forms)
         let nestedSel = try HttpControlClient.decodeControlWsEvent(

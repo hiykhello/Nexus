@@ -31,7 +31,7 @@ extension NexusAppModel {
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
             recordSparklineOnset("重载")
-            statusSummary = "已触发热重载"
+            statusSummary = "已重载"
         }
     }
 

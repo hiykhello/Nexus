@@ -7,12 +7,12 @@ public enum WorkspaceSecretError: Error, LocalizedError, Sendable, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .keychainStoreFailed(let account):
-            return "无法将敏感凭据写入钥匙串（\(account)），已中止明文落盘"
+        case .keychainStoreFailed:
+            return "保存凭据失败"
         case .keychainSecretMissing(_, let field):
-            return "钥匙串中缺少所需凭据（\(field)），请重新填写凭据后再应用配置"
-        case .untrustedKeychainReference(let field):
-            return "检测到不受信任或归属不匹配的钥匙串引用（\(field)），已拒绝"
+            return "缺少凭据（\(NexusDisplayCopy.redactedFieldTitle(field))），请重新填写"
+        case .untrustedKeychainReference:
+            return "凭据校验失败，已拒绝"
         }
     }
 }

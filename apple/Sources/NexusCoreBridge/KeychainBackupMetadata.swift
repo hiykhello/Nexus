@@ -165,13 +165,10 @@ public extension WorkspaceSecretVault {
         copy.rawConfigs = copy.rawConfigs.map { rawCfg in
             var redacted = rawCfg
             if !redacted.kdl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let label = rawCfg.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? rawCfg.id
-                    : rawCfg.name
                 records.append(WorkspaceRedactedFieldRecord(
                     ownerKind: "raw_config",
                     ownerID: rawCfg.id,
-                    displayName: label,
+                    displayName: rawCfg.displayName,
                     field: "kdl"
                 ))
             }
@@ -269,13 +266,10 @@ public extension WorkspaceSecretVault {
 
         for rawCfg in document.rawConfigs {
             if rawCfg.kdl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let label = rawCfg.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? rawCfg.id
-                    : rawCfg.name
                 let rec = WorkspaceRedactedFieldRecord(
                     ownerKind: "raw_config",
                     ownerID: rawCfg.id,
-                    displayName: label,
+                    displayName: rawCfg.displayName,
                     field: "kdl"
                 )
                 if seenIDs.insert(rec.id).inserted { unresolvedRecords.append(rec) }

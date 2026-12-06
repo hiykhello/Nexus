@@ -55,6 +55,12 @@ struct SettingsStorageSection: View {
         }
         .onAppear { syncOverrideDrafts() }
         .onChange(of: model.pathOverrides) { _, _ in syncOverrideDrafts() }
+        .task(id: showBackupCopied) {
+            guard showBackupCopied else { return }
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            showBackupCopied = false
+        }
         .sheet(isPresented: $showImportBackupSheet) {
             NavigationStack {
                 VStack(alignment: .leading, spacing: 10) {
@@ -90,10 +96,10 @@ struct SettingsStorageSection: View {
         let pendingFields = model.pendingBackupRestore?.unresolvedRedactedFields ?? []
         return NavigationStack {
             Form {
-                Section("补全脱敏凭据后才会替换当前工作区") {
+                Section("补全凭据") {
                     ForEach(pendingFields) { rec in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(rec.displayName) · \(rec.field)")
+                            Text("\(rec.displayName) · \(NexusDisplayCopy.redactedFieldTitle(rec.field))")
                                 .font(.caption.weight(.semibold))
                             let binding = Binding<String>(
                                 get: { reentryDraftValues[rec.id] ?? "" },
@@ -188,13 +194,13 @@ struct SettingsStorageSection: View {
 
     @ViewBuilder
     private var macOSPathOverrideControls: some View {
-        TextField("自定义数据目录（可选）", text: $draftDataDir)
+        TextField("自定义数据目录", text: $draftDataDir)
             .font(.caption.monospaced())
-        TextField("自定义缓存目录（可选）", text: $draftCacheDir)
+        TextField("自定义缓存目录", text: $draftCacheDir)
             .font(.caption.monospaced())
-        TextField("自定义日志目录（可选）", text: $draftLogsDir)
+        TextField("自定义日志目录", text: $draftLogsDir)
             .font(.caption.monospaced())
-        TextField("自定义核心路径（可选）", text: $draftCoreBinary)
+        TextField("自定义核心路径", text: $draftCoreBinary)
             .font(.caption.monospaced())
         HStack(spacing: 8) {
             Button("应用路径") {
@@ -227,7 +233,7 @@ struct SettingsStorageSection: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.isStorageBlocked)
-            Button(showBackupCopied ? "已复制脱敏备份" : "导出脱敏备份") {
+            Button(showBackupCopied ? "已复制备份" : "导出备份") {
                 if let json = model.exportWorkspaceBackupJSON() {
                     NexusByteFormat.copyToClipboard(json)
                     showBackupCopied = true
@@ -235,7 +241,6 @@ struct SettingsStorageSection: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.isStorageBlocked)
-            .help("剪贴板备份会自动剥离私钥、OpenVPN 静态密钥与密码；完整凭据请使用加密 WebDAV 同步")
             Button("导入备份") {
                 backupJSONInput = ""
                 showImportBackupSheet = true

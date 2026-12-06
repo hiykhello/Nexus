@@ -70,7 +70,7 @@ extension NexusAppModel {
                 )
                 guard isCurrent(), workspace.activeRawConfig?.id == rawConfigID else { return false }
                 guard updated else {
-                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到原始配置 \(rawConfigID)" }
+                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到原始配置" }
                     return false
                 }
                 return true
@@ -89,7 +89,7 @@ extension NexusAppModel {
             workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag })
         }
         guard let idx = targetIdx else {
-            if reportMissingGroupError, isCurrent() { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+            if reportMissingGroupError, isCurrent() { actionErrorMessage = "保存失败：未找到策略组" }
             return false
         }
         let resolvedTargetId: String
@@ -109,7 +109,7 @@ extension NexusAppModel {
             )
             guard isCurrent() else { return false }
             guard updated, let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) else {
-                if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+                if reportMissingGroupError { actionErrorMessage = "保存失败：未找到策略组" }
                 return false
             }
             workspace.groups[currentIdx].selectedTarget = resolvedTargetId
@@ -437,7 +437,7 @@ extension NexusAppModel {
                 pendingBackupRestore = restored
                 let names = restored.profilesRequiringCredentialReentry.map(\.displayName)
                 pendingCredentialReentryProfiles = names
-                actionErrorMessage = "备份包含未还原的脱敏凭据，尚未替换工作区，请先补全：\(names.joined(separator: "、"))"
+                actionErrorMessage = "备份包含待补全凭据，请先补全：\(names.joined(separator: "、"))"
                 return
             }
             let status = restored.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
@@ -446,7 +446,7 @@ extension NexusAppModel {
             pendingCredentialReentryProfiles = []
             await applyWorkspaceAfterMutation(successStatus: status)
         } catch let secretError as WorkspaceSecretError {
-            actionErrorMessage = "导入备份失败：\(secretError.localizedDescription)"
+            actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(secretError))"
         } catch {
             actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
@@ -460,7 +460,7 @@ extension NexusAppModel {
                 pendingBackupRestore = updated
                 let names = updated.profilesRequiringCredentialReentry.map(\.displayName)
                 pendingCredentialReentryProfiles = names
-                actionErrorMessage = "仍有未补全的脱敏凭据，尚未替换当前工作区：\(names.joined(separator: "、"))"
+                actionErrorMessage = "仍有待补全凭据：\(names.joined(separator: "、"))"
                 return
             }
             let status = updated.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
@@ -469,7 +469,7 @@ extension NexusAppModel {
             pendingCredentialReentryProfiles = []
             await applyWorkspaceAfterMutation(successStatus: status)
         } catch let secretError as WorkspaceSecretError {
-            actionErrorMessage = "导入备份失败：\(secretError.localizedDescription)"
+            actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(secretError))"
         } catch {
             actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
