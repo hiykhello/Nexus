@@ -5,11 +5,6 @@ namespace desktop::ws_sync_detail {
     constexpr std::size_t kMaxSyncStdoutBytes = 16u * 1024u * 1024u;
     constexpr auto kSyncProcTimeout = std::chrono::seconds(15);
 
-    inline auto path_to_utf8(std::filesystem::path const& p) -> std::string {
-        auto u8 = p.u8string();
-        return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-    }
-
     // RAII transient 0600 file that zeroes its content on disk and unlinks immediately on scope exit.
     class ScopedSecretTempFile {
         std::filesystem::path path_;

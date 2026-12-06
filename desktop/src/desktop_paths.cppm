@@ -1,6 +1,7 @@
 export module desktop.paths;
 
 import std;
+import desktop.os;
 
 export namespace desktop {
     enum class DesktopPlatform : std::uint8_t {
@@ -77,11 +78,7 @@ export namespace desktop {
         }
         [[nodiscard]] auto control_socket_path() const -> std::string {
             if (platform == DesktopPlatform::windows) return R"(\\.\pipe\nexus-desktop-control)";
-            auto u8 = (runtime_dir / "control.sock").u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-        }
-        [[nodiscard]] auto ui_prefs_path() const -> std::filesystem::path {
-            return config_dir / "desktop-ui-prefs.json";
+            return os::path_to_utf8(runtime_dir / "control.sock");
         }
         [[nodiscard]] auto paths_override_file() const -> std::filesystem::path {
             return bootstrap_config_dir / "paths.json";

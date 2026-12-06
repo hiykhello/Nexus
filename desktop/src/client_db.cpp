@@ -191,7 +191,7 @@ namespace desktop {
         precreate_private_file(db_path);
 
         sqlite3* raw_db = nullptr;
-        auto const utf8 = path_to_utf8(db_path);
+        auto const utf8 = os::path_to_utf8(db_path);
         int rc = ::sqlite3_open_v2(
             utf8.c_str(), &raw_db,
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);

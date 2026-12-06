@@ -20,6 +20,7 @@ module desktop.tun_helper_protocol;
 
 import std;
 
+#include "win_utf_detail.hpp"
 #include "tun_helper_win_impl.hpp"
 
 namespace desktop {
@@ -43,7 +44,7 @@ namespace desktop {
     auto tun_helper_rpc(TunHelperCommand cmd, int timeout_ms) -> TunHelperReply {
         TunHelperReply err{};
         DWORD const io_timeout = static_cast<DWORD>(std::max(250, timeout_ms));
-        auto const pipe_w = utf8_to_wide(kWinTunHelperPipeName);
+        auto const pipe_w = win_detail::utf8_to_wide(kWinTunHelperPipeName);
         HANDLE pipe = INVALID_HANDLE_VALUE;
         for (int attempt = 0; attempt < 5; ++attempt) {
             pipe = ::CreateFileW(

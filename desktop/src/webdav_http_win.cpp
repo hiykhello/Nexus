@@ -14,28 +14,9 @@ module desktop.workspace_sync;
 import std;
 
 #include "webdav_http_detail.hpp"
+#include "win_utf_detail.hpp"
 
 namespace desktop::webdav_detail {
-    namespace {
-        auto utf8_to_wide(std::string_view s) -> std::wstring {
-            if (s.empty()) return {};
-            int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-            if (n <= 0) return {};
-            std::wstring out(static_cast<std::size_t>(n), L'\0');
-            ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-            return out;
-        }
-
-        auto wide_to_utf8(std::wstring_view w) -> std::string {
-            if (w.empty()) return {};
-            int n = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-            if (n <= 0) return {};
-            std::string out(static_cast<std::size_t>(n), '\0');
-            ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
-            return out;
-        }
-    }
-
     auto execute_http(
         ParsedDavUrl const& u, std::string_view method, std::string_view,
         std::string_view username, std::string_view password,
@@ -49,18 +30,18 @@ namespace desktop::webdav_detail {
         (void)::InternetSetOptionW(hInet, INTERNET_OPTION_CONNECT_TIMEOUT, &to_ms, sizeof(to_ms));
         (void)::InternetSetOptionW(hInet, INTERNET_OPTION_RECEIVE_TIMEOUT, &to_ms, sizeof(to_ms));
         (void)::InternetSetOptionW(hInet, INTERNET_OPTION_SEND_TIMEOUT, &to_ms, sizeof(to_ms));
-        auto host_w = utf8_to_wide(u.host);
+        auto host_w = win_detail::utf8_to_wide(u.host);
         HINTERNET hConn = ::InternetConnectW(hInet, host_w.c_str(), u.port, nullptr, nullptr, INTERNET_SERVICE_HTTP, 0, 0);
         if (!hConn) { ::InternetCloseHandle(hInet); res.error = "InternetConnectW failed"; return res; }
         DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_AUTO_REDIRECT;
         if (u.is_https) flags |= INTERNET_FLAG_SECURE;
-        auto verb_w = utf8_to_wide(method);
-        auto path_w = utf8_to_wide(u.path);
+        auto verb_w = win_detail::utf8_to_wide(method);
+        auto path_w = win_detail::utf8_to_wide(u.path);
         HINTERNET hReq = ::HttpOpenRequestW(hConn, verb_w.c_str(), path_w.c_str(), nullptr, nullptr, nullptr, flags, 0);
         if (!hReq) { ::InternetCloseHandle(hConn); ::InternetCloseHandle(hInet); res.error = "HttpOpenRequestW failed"; return res; }
 
         auto add_one_header = [&](std::string const& line) -> bool {
-            auto hw = utf8_to_wide(line + "\r\n");
+            auto hw = win_detail::utf8_to_wide(line + "\r\n");
             return ::HttpAddRequestHeadersW(hReq, hw.c_str(), static_cast<DWORD>(hw.size()),
                                             HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE) != FALSE;
         };
@@ -104,7 +85,7 @@ namespace desktop::webdav_detail {
         wchar_t etag_buf[512]{};
         DWORD etag_sz = sizeof(etag_buf);
         if (::HttpQueryInfoW(hReq, HTTP_QUERY_ETAG, etag_buf, &etag_sz, nullptr)) {
-            res.etag = wide_to_utf8(std::wstring_view(etag_buf, etag_sz / sizeof(wchar_t)));
+            res.etag = win_detail::wide_to_utf8(std::wstring_view(etag_buf, etag_sz / sizeof(wchar_t)));
         }
         if (method != "HEAD" && res.transport_ok) {
             char buf[4096];

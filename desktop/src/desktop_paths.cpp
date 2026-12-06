@@ -11,11 +11,6 @@ namespace desktop {
                 reinterpret_cast<char8_t const*>(s.data()), s.size()));
         }
 
-        auto path_to_utf8(std::filesystem::path const& p) -> std::string {
-            auto u8 = p.u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-        }
-
         auto env_str(char const* name) -> std::string {
             char const* v = std::getenv(name);
             return (v && *v) ? std::string(v) : std::string{};
@@ -298,7 +293,7 @@ namespace desktop {
 
     auto validate_core_binary_path(std::filesystem::path const& path) -> std::expected<void, std::string> {
         if (path.empty()) return std::unexpected("core binary path is empty");
-        auto s = path_to_utf8(path);
+        auto s = os::path_to_utf8(path);
         if (has_nul_or_ctrl(s)) return std::unexpected("core binary path contains invalid characters");
         std::error_code ec;
         if (!std::filesystem::exists(path, ec) || ec) return std::unexpected("core binary does not exist");
@@ -309,7 +304,7 @@ namespace desktop {
     auto validate_desktop_paths(DesktopPaths const& paths, bool check_core_exec) -> std::expected<void, std::string> {
         auto check_dir_field = [](std::filesystem::path const& dir, std::string_view label) -> std::expected<void, std::string> {
             if (dir.empty()) return std::unexpected(std::string(label) + " is empty");
-            auto u8 = path_to_utf8(dir);
+            auto u8 = os::path_to_utf8(dir);
             if (has_nul_or_ctrl(u8)) return std::unexpected(std::string(label) + " contains invalid characters");
             if (!dir.is_absolute()) return std::unexpected(std::string(label) + " must be an absolute path");
             return {};

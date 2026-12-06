@@ -5,13 +5,6 @@ import desktop.os;
 import desktop.tun_helper_protocol;
 
 namespace desktop {
-    namespace {
-        auto path_to_utf8_sup(std::filesystem::path const& p) -> std::string {
-            auto u8 = p.u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-        }
-    }
-
     CoreSupervisor::CoreSupervisor(std::filesystem::path binary)
         : binary_(std::move(binary)) {}
 
@@ -87,12 +80,6 @@ namespace desktop {
 
     auto current_process_id() noexcept -> std::uint64_t { return sup_os::query_self_pid(); }
     auto current_process_memory_bytes() noexcept -> std::uint64_t { return sup_os::query_self_memory_bytes(); }
-
-    auto CoreSupervisor::process_id(this CoreSupervisor const& self) noexcept -> std::uint64_t {
-        std::scoped_lock lk(self.state_mu_);
-        if (self.stopping_) return 0;
-        return sup_os::child_process_id(self.child_);
-    }
 
     auto CoreSupervisor::memory_bytes(this CoreSupervisor const& self) noexcept -> std::uint64_t {
         try {
@@ -226,14 +213,14 @@ namespace desktop {
         }
         auto workdir = config_path.parent_path();
         bool has_dir = !workdir.empty() && std::filesystem::is_directory(workdir, ec);
-        std::vector<std::string> args{path_to_utf8_sup(self.binary_)};
+        std::vector<std::string> args{os::path_to_utf8(self.binary_)};
         if (has_dir) {
             args.push_back("-D");
-            args.push_back(path_to_utf8_sup(workdir));
+            args.push_back(os::path_to_utf8(workdir));
         }
         args.push_back("check");
         args.push_back("--config");
-        args.push_back(path_to_utf8_sup(config_path));
+        args.push_back(os::path_to_utf8(config_path));
         return sup_os::run_core_capture(args, "配置校验通过", "配置校验失败");
     }
 
@@ -252,8 +239,8 @@ namespace desktop {
             return {false, "入站名称、协议 (tcp/udp) 与目标 host:port 不能为空"};
         }
         std::vector<std::string> args{
-            path_to_utf8_sup(self.binary_), "rule", "explain",
-            path_to_utf8_sup(config_path), std::string(inbound), std::string(network), std::string(target), "--oneline",
+            os::path_to_utf8(self.binary_), "rule", "explain",
+            os::path_to_utf8(config_path), std::string(inbound), std::string(network), std::string(target), "--oneline",
         };
         std::string cur;
         for (char ch : extra_options) {

@@ -11,22 +11,7 @@ import desktop.workspace_store;
 #include "workspace_json_node.hpp"
 
 namespace desktop {
-    using compose_detail::path_to_utf8_cmp;
     using compose_detail::run_core_compose_proc;
-
-    auto sanitize_core_tag(std::string_view raw, std::string_view fallback) -> std::string {
-        std::string out;
-        for (unsigned char c : raw) {
-            if (std::isalnum(c) || c == '-' || c == '_') out.push_back(static_cast<char>(c));
-            else if (c == ' ' || c == '.' || c == '+' || c == '/') out.push_back('-');
-        }
-        while (!out.empty() && out.front() == '-') out.erase(out.begin());
-        while (!out.empty() && out.back() == '-') out.pop_back();
-        if (out.empty()) out = std::string(fallback);
-        if (out.size() > 56) out.resize(56);
-        if (out == "direct" || out == "block" || out == "proxy") out += "-node";
-        return out;
-    }
 
     auto resolve_live_switch_tag(WorkspaceDocument const& doc, std::string_view target_id_or_tag) -> std::string {
         if (target_id_or_tag.empty() || is_raw_config_mode(doc)) return {};
@@ -126,13 +111,13 @@ namespace desktop {
         std::span<std::string const> previous_secrets) -> std::vector<std::string> {
         if (core_binary.empty() || workspace_file.empty() || host_file.empty() || secrets_dir.empty()) return {};
         std::vector<std::string> argv{
-            path_to_utf8_cmp(core_binary), "workspace", "compose",
-            "--workspace", path_to_utf8_cmp(workspace_file),
-            "--host", path_to_utf8_cmp(host_file),
-            "--secrets-dir", path_to_utf8_cmp(secrets_dir),
+            os::path_to_utf8(core_binary), "workspace", "compose",
+            "--workspace", os::path_to_utf8(workspace_file),
+            "--host", os::path_to_utf8(host_file),
+            "--secrets-dir", os::path_to_utf8(secrets_dir),
         };
         if (!active_target_id.empty()) { argv.push_back("--active"); argv.emplace_back(active_target_id); }
-        if (!emit_kdl_file.empty()) { argv.push_back("--emit-kdl"); argv.push_back(path_to_utf8_cmp(emit_kdl_file)); }
+        if (!emit_kdl_file.empty()) { argv.push_back("--emit-kdl"); argv.push_back(os::path_to_utf8(emit_kdl_file)); }
         if (gc_secrets) argv.push_back("--gc-secrets");
         for (auto const& p : previous_secrets) {
             if (!p.empty()) { argv.push_back("--previous-secret"); argv.push_back(p); }
@@ -184,16 +169,16 @@ namespace desktop {
         if (!std::filesystem::is_regular_file(core_binary, ec)) { err.errors.push_back("Core binary missing"); return err; }
         if (raw_kdl_file.empty() || host_file.empty()) { err.errors.push_back("missing raw-kdl override arguments"); return err; }
         std::vector<std::string> argv{
-            path_to_utf8_cmp(core_binary), "workspace", "compose",
+            os::path_to_utf8(core_binary), "workspace", "compose",
             "--host-override",
-            "--raw-kdl", path_to_utf8_cmp(raw_kdl_file),
-            "--host", path_to_utf8_cmp(host_file),
+            "--raw-kdl", os::path_to_utf8(raw_kdl_file),
+            "--host", os::path_to_utf8(host_file),
         };
-        if (!secrets_dir.empty()) { argv.push_back("--secrets-dir"); argv.push_back(path_to_utf8_cmp(secrets_dir)); }
-        if (!workspace_file.empty()) { argv.push_back("--workspace"); argv.push_back(path_to_utf8_cmp(workspace_file)); }
+        if (!secrets_dir.empty()) { argv.push_back("--secrets-dir"); argv.push_back(os::path_to_utf8(secrets_dir)); }
+        if (!workspace_file.empty()) { argv.push_back("--workspace"); argv.push_back(os::path_to_utf8(workspace_file)); }
         if (untrusted) argv.push_back("--untrusted");
         if (override_dns) argv.push_back("--override-dns");
-        if (!emit_kdl_file.empty()) { argv.push_back("--emit-kdl"); argv.push_back(path_to_utf8_cmp(emit_kdl_file)); }
+        if (!emit_kdl_file.empty()) { argv.push_back("--emit-kdl"); argv.push_back(os::path_to_utf8(emit_kdl_file)); }
         argv.push_back("--json-result");
         auto [launched, code, output] = run_core_compose_proc(argv);
         if (!launched) { err.errors.push_back(output); return err; }
@@ -216,16 +201,16 @@ namespace desktop {
         std::filesystem::path const& out_workspace_file) -> std::vector<std::string> {
         if (core_binary.empty() || workspace_file.empty() || subscription_id.empty() || payload_file.empty()) return {};
         std::vector<std::string> argv{
-            path_to_utf8_cmp(core_binary), "workspace", "refresh-subscription",
-            "--workspace", path_to_utf8_cmp(workspace_file),
+            os::path_to_utf8(core_binary), "workspace", "refresh-subscription",
+            "--workspace", os::path_to_utf8(workspace_file),
             "--subscription-id", std::string(subscription_id),
-            "--payload", path_to_utf8_cmp(payload_file),
+            "--payload", os::path_to_utf8(payload_file),
         };
         if (!format.empty()) { argv.push_back("--format"); argv.emplace_back(format); }
         if (now_ms > 0) { argv.push_back("--now-ms"); argv.push_back(std::to_string(now_ms)); }
         if (!out_workspace_file.empty()) {
             argv.push_back("--out-workspace");
-            argv.push_back(path_to_utf8_cmp(out_workspace_file));
+            argv.push_back(os::path_to_utf8(out_workspace_file));
         }
         argv.push_back("--json-result");
         return argv;
@@ -263,15 +248,15 @@ namespace desktop {
         bool emit_nodes_json) -> std::vector<std::string> {
         if (core_binary.empty() || ovpn_file.empty()) return {};
         std::vector<std::string> argv{
-            path_to_utf8_cmp(core_binary), "convert-config",
+            os::path_to_utf8(core_binary), "convert-config",
             "--from", "ovpn",
         };
         if (emit_nodes_json) argv.push_back("--emit-nodes-json");
         if (!secrets_dir.empty()) {
             argv.push_back("--secrets-dir");
-            argv.push_back(path_to_utf8_cmp(secrets_dir));
+            argv.push_back(os::path_to_utf8(secrets_dir));
         }
-        argv.push_back(path_to_utf8_cmp(ovpn_file));
+        argv.push_back(os::path_to_utf8(ovpn_file));
         return argv;
     }
 

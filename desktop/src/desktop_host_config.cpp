@@ -8,11 +8,6 @@ import desktop.os;
 
 namespace desktop {
     namespace {
-        auto path_to_utf8_host(std::filesystem::path const& p) -> std::string {
-            auto u8 = p.u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-        }
-
         auto is_loopback_listen(std::string_view spec) noexcept -> bool {
             return host_detail::is_loopback_listen_endpoint(spec);
         }
@@ -155,13 +150,13 @@ namespace desktop {
         DesktopHostConfig cfg{};
         cfg.schema_version = 2;
         cfg.platform = std::string(current_desktop_platform_id());
-        cfg.state_dir = path_to_utf8_host(data_dir / "state");
-        cfg.cache_dir = path_to_utf8_host(cache_dir.empty() ? (data_dir / "cache") : cache_dir);
-        if (!log_file.empty()) cfg.log_file = path_to_utf8_host(log_file);
+        cfg.state_dir = os::path_to_utf8(data_dir / "state");
+        cfg.cache_dir = os::path_to_utf8(cache_dir.empty() ? (data_dir / "cache") : cache_dir);
+        if (!log_file.empty()) cfg.log_file = os::path_to_utf8(log_file);
         cfg.control_socket = std::string(control_socket);
         auto bearer_path = data_dir / "secrets" / "control-http.token";
         if (ensure_control_bearer_token(bearer_path)) {
-            cfg.control_bearer_file = path_to_utf8_host(bearer_path);
+            cfg.control_bearer_file = os::path_to_utf8(bearer_path);
         } else if (is_loopback_listen(cfg.control_http_listen)) {
             cfg.control_bearer_file.clear();
         }

@@ -49,11 +49,6 @@ namespace desktop_ui_helpers {
         return desktop::select_canonical_inbound_tag(h, preferred);
     }
 
-    inline auto path_to_utf8_str(std::filesystem::path const& p) -> std::string {
-        auto u8 = p.u8string();
-        return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-    }
-
     inline auto persist_workspace_db(WorkspaceUiContext& ctx) -> bool {
         return ctx.db && ctx.db->save_workspace(ctx.doc).has_value();
     }
@@ -197,12 +192,12 @@ namespace desktop_ui_helpers {
     inline auto sync_storage_paths_to_ui(WorkspaceUiContext& ctx) -> void {
         bool const en = is_en_ui(ctx.ui);
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
-        ws.set_path_config_dir(slint::SharedString(path_to_utf8_str(ctx.paths.config_dir)));
-        ws.set_path_data_dir(slint::SharedString(path_to_utf8_str(ctx.paths.data_dir)));
-        ws.set_path_cache_dir(slint::SharedString(path_to_utf8_str(ctx.paths.cache_dir)));
-        ws.set_path_log_dir(slint::SharedString(path_to_utf8_str(ctx.paths.log_dir)));
-        ws.set_path_runtime_dir(slint::SharedString(path_to_utf8_str(ctx.paths.runtime_dir)));
-        ws.set_path_core_binary(slint::SharedString(path_to_utf8_str(ctx.paths.core_binary_path)));
+        ws.set_path_config_dir(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.config_dir)));
+        ws.set_path_data_dir(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.data_dir)));
+        ws.set_path_cache_dir(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.cache_dir)));
+        ws.set_path_log_dir(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.log_dir)));
+        ws.set_path_runtime_dir(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.runtime_dir)));
+        ws.set_path_core_binary(slint::SharedString(desktop::os::path_to_utf8(ctx.paths.core_binary_path)));
         ws.set_path_core_source(slint::SharedString(desktop::core_binary_source_label(ctx.paths.core_source, en)));
         ws.set_path_portable(ctx.paths.portable);
         ws.set_override_core_binary(slint::SharedString(ctx.paths.overrides.core_binary_path));

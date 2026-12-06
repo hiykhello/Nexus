@@ -138,11 +138,6 @@ PRAGMA user_version = 2;
         [[nodiscard]] auto get() const noexcept -> sqlite3_stmt* { return stmt; }
     };
 
-    inline auto path_to_utf8(std::filesystem::path const& p) -> std::string {
-        auto u8 = p.u8string();
-        return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-    }
-
     inline auto ensure_private_db_perms(std::filesystem::path const& db_path) noexcept -> void {
         os::ensure_private_db_perms(db_path);
     }

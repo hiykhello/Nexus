@@ -17,30 +17,10 @@ module desktop.os;
 
 import std;
 
+#include "win_utf_detail.hpp"
+
 namespace desktop::os {
     namespace {
-        auto utf8_to_wide(std::string_view s) -> std::wstring {
-            if (s.empty()) return {};
-            int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-            if (n <= 0) return {};
-            std::wstring out(static_cast<std::size_t>(n), L'\0');
-            ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-            return out;
-        }
-
-        auto quote_win_arg(std::wstring_view arg) -> std::wstring {
-            std::wstring out{L'"'};
-            std::size_t bs = 0;
-            for (wchar_t ch : arg) {
-                if (ch == L'\\') { ++bs; }
-                else if (ch == L'"') { out.append(bs * 2 + 1, L'\\'); out.push_back(L'"'); bs = 0; }
-                else { if (bs > 0) { out.append(bs, L'\\'); bs = 0; } out.push_back(ch); }
-            }
-            if (bs > 0) out.append(bs * 2, L'\\');
-            out.push_back(L'"');
-            return out;
-        }
-
         auto ensure_wsa() noexcept -> bool {
             static bool const ready = [] {
                 WSADATA wsa{};
@@ -88,22 +68,10 @@ namespace desktop::os {
     auto system_exec_fallback_dirs() noexcept -> std::span<std::string_view const> { return {}; }
     auto default_temp_fallback_dir() -> std::filesystem::path { return "."; }
 
-    auto default_legacy_config_dir() -> std::filesystem::path {
-        std::error_code ec;
-        char const* appdata = std::getenv("LOCALAPPDATA");
-        auto base = (appdata && *appdata) ? std::filesystem::path(appdata) : std::filesystem::temp_directory_path(ec);
-        return (ec || base.empty() ? std::filesystem::path(".") : base) / "Nexus";
-    }
-
     auto detect_system_locale_raw() -> std::string {
         wchar_t buf[LOCALE_NAME_MAX_LENGTH]{};
         if (::GetUserDefaultLocaleName(buf, LOCALE_NAME_MAX_LENGTH) > 0) {
-            int len = ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
-            if (len > 1) {
-                std::string utf8(static_cast<std::size_t>(len - 1), '\0');
-                ::WideCharToMultiByte(CP_UTF8, 0, buf, -1, utf8.data(), len - 1, nullptr, nullptr);
-                return utf8;
-            }
+            return win_detail::wide_to_utf8(buf);
         }
         return {};
     }
@@ -243,12 +211,7 @@ namespace desktop::os {
         if (!h) { ::CloseClipboard(); return {}; }
         auto const* wptr = static_cast<wchar_t const*>(::GlobalLock(h));
         if (!wptr) { ::CloseClipboard(); return {}; }
-        int len = ::WideCharToMultiByte(CP_UTF8, 0, wptr, -1, nullptr, 0, nullptr, nullptr);
-        std::string out;
-        if (len > 1) {
-            out.resize(static_cast<std::size_t>(len - 1));
-            ::WideCharToMultiByte(CP_UTF8, 0, wptr, -1, out.data(), len - 1, nullptr, nullptr);
-        }
+        auto out = win_detail::wide_to_utf8(wptr);
         ::GlobalUnlock(h);
         ::CloseClipboard();
         return out;
@@ -268,9 +231,9 @@ namespace desktop::os {
         std::wstring cmdline;
         for (std::size_t i = 0; i < args.size(); ++i) {
             if (i > 0) cmdline.push_back(L' ');
-            cmdline += quote_win_arg(utf8_to_wide(args[i]));
+            cmdline += win_detail::quote_win_arg(win_detail::utf8_to_wide(args[i]));
         }
-        auto bin_w = utf8_to_wide(args[0]);
+        auto bin_w = win_detail::utf8_to_wide(args[0]);
         HANDLE nul_h = ::CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                      &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         STARTUPINFOW si{};

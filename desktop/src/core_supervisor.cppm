@@ -62,7 +62,6 @@ export namespace desktop {
         auto operator=(CoreSupervisor const&) -> CoreSupervisor& = delete;
 
         [[nodiscard]] auto running(this CoreSupervisor const& self) noexcept -> bool;
-        [[nodiscard]] auto process_id(this CoreSupervisor const& self) noexcept -> std::uint64_t;
         [[nodiscard]] auto memory_bytes(this CoreSupervisor const& self) noexcept -> std::uint64_t;
         [[nodiscard]] auto elevated_session(this CoreSupervisor const& self) noexcept -> bool;
         [[nodiscard]] auto using_persistent_helper(this CoreSupervisor const& self) noexcept -> bool;

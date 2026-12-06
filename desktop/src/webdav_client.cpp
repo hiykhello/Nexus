@@ -110,8 +110,7 @@ namespace desktop {
             auto dst = backups_dir / std::format("workspace-backup-{:016d}-{:06d}.json", ms, bseq.fetch_add(1, std::memory_order_relaxed));
             if (!os::write_file_exclusive_0600(dst, data, false)) return {};
             prune_old_backups(backups_dir, max_keep);
-            auto u8 = dst.u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
+            return os::path_to_utf8(dst);
         }
     }
 

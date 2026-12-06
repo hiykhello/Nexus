@@ -33,8 +33,12 @@ export namespace desktop::os {
     [[nodiscard]] auto path_env_separator() noexcept -> char;
     [[nodiscard]] auto system_exec_fallback_dirs() noexcept -> std::span<std::string_view const>;
     [[nodiscard]] auto default_temp_fallback_dir() -> std::filesystem::path;
-    [[nodiscard]] auto default_legacy_config_dir() -> std::filesystem::path;
     [[nodiscard]] auto detect_system_locale_raw() -> std::string;
+
+    [[nodiscard]] inline auto path_to_utf8(std::filesystem::path const& p) -> std::string {
+        auto u8 = p.u8string();
+        return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
+    }
 
     [[nodiscard]] auto is_executable_file(std::filesystem::path const& path) -> bool;
     [[nodiscard]] auto validate_executable_file_perms(std::filesystem::path const& path)

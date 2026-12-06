@@ -120,8 +120,8 @@ namespace desktop {
         std::span<std::string const> profile_ids) -> std::vector<std::string> {
         if (core_binary.empty() || workspace_file.empty() || profile_ids.empty()) return {};
         std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "export-share",
-            "--workspace", ws_sync_detail::path_to_utf8(workspace_file),
+            os::path_to_utf8(core_binary), "workspace", "export-share",
+            "--workspace", os::path_to_utf8(workspace_file),
         };
         for (auto const& id : profile_ids) {
             if (!id.empty()) { argv.push_back("--id"); argv.push_back(id); }
@@ -138,12 +138,12 @@ namespace desktop {
         std::filesystem::path const& out_workspace) -> std::vector<std::string> {
         if (core_binary.empty() || workspace_file.empty() || uri_file.empty()) return {};
         std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "import-share",
-            "--workspace", ws_sync_detail::path_to_utf8(workspace_file),
-            "--uri-file", ws_sync_detail::path_to_utf8(uri_file),
+            os::path_to_utf8(core_binary), "workspace", "import-share",
+            "--workspace", os::path_to_utf8(workspace_file),
+            "--uri-file", os::path_to_utf8(uri_file),
         };
         if (!subscription_id.empty()) { argv.push_back("--subscription-id"); argv.emplace_back(subscription_id); }
-        if (!out_workspace.empty()) { argv.push_back("--out-workspace"); argv.push_back(ws_sync_detail::path_to_utf8(out_workspace)); }
+        if (!out_workspace.empty()) { argv.push_back("--out-workspace"); argv.push_back(os::path_to_utf8(out_workspace)); }
         argv.push_back("--json-result");
         return argv;
     }
@@ -156,14 +156,14 @@ namespace desktop {
         std::filesystem::path const& secrets_dir) -> std::vector<std::string> {
         if (core_binary.empty() || workspace_file.empty() || passphrase_file.empty()) return {};
         std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "seal-sync",
-            "--workspace", ws_sync_detail::path_to_utf8(workspace_file),
-            "--passphrase-file", ws_sync_detail::path_to_utf8(passphrase_file),
+            os::path_to_utf8(core_binary), "workspace", "seal-sync",
+            "--workspace", os::path_to_utf8(workspace_file),
+            "--passphrase-file", os::path_to_utf8(passphrase_file),
         };
         if (!device_label.empty()) { argv.push_back("--device-label"); argv.emplace_back(device_label); }
         if (!secrets_dir.empty()) {
             argv.push_back("--secrets-dir");
-            argv.push_back(ws_sync_detail::path_to_utf8(secrets_dir));
+            argv.push_back(os::path_to_utf8(secrets_dir));
         }
         argv.push_back("--json-result");
         return argv;
@@ -176,13 +176,13 @@ namespace desktop {
         std::filesystem::path const& secrets_dir) -> std::vector<std::string> {
         if (core_binary.empty() || envelope_file.empty() || passphrase_file.empty()) return {};
         std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "open-sync",
-            "--envelope", ws_sync_detail::path_to_utf8(envelope_file),
-            "--passphrase-file", ws_sync_detail::path_to_utf8(passphrase_file),
+            os::path_to_utf8(core_binary), "workspace", "open-sync",
+            "--envelope", os::path_to_utf8(envelope_file),
+            "--passphrase-file", os::path_to_utf8(passphrase_file),
         };
         if (!secrets_dir.empty()) {
             argv.push_back("--secrets-dir");
-            argv.push_back(ws_sync_detail::path_to_utf8(secrets_dir));
+            argv.push_back(os::path_to_utf8(secrets_dir));
         }
         argv.push_back("--json-result");
         return argv;
@@ -197,7 +197,7 @@ namespace desktop {
         int attempts) -> std::vector<std::string> {
         if (core_binary.empty() || kind.empty()) return {};
         std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "tools", "udp-probe",
+            os::path_to_utf8(core_binary), "tools", "udp-probe",
             "--kind", std::string(kind),
         };
         if (!target.empty()) { argv.push_back("--target"); argv.emplace_back(target); }

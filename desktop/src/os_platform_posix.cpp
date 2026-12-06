@@ -26,14 +26,6 @@ namespace desktop::os {
 
     auto default_temp_fallback_dir() -> std::filesystem::path { return "/tmp"; }
 
-    auto default_legacy_config_dir() -> std::filesystem::path {
-        std::error_code ec;
-        if (char const* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg) return std::filesystem::path(xdg) / "nexus";
-        char const* home = std::getenv("HOME");
-        auto base = (home && *home) ? std::filesystem::path(home) : std::filesystem::temp_directory_path(ec);
-        return (ec || base.empty() ? std::filesystem::path("/tmp") : base) / ".config" / "nexus";
-    }
-
     auto detect_system_locale_raw() -> std::string {
         for (char const* var : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
             if (char const* v = std::getenv(var); v && *v && std::string_view(v) != "C" && std::string_view(v) != "POSIX") {

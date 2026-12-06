@@ -4,13 +4,6 @@ import std;
 import desktop.os;
 
 namespace desktop {
-    namespace {
-        auto path_to_utf8_ops(std::filesystem::path const& p) -> std::string {
-            auto u8 = p.u8string();
-            return std::string(reinterpret_cast<char const*>(u8.data()), u8.size());
-        }
-    }
-
     auto ensure_desktop_directories(DesktopPaths const& paths) -> std::expected<void, std::string> {
         if (auto v = validate_desktop_paths(paths, false); !v) return v;
         std::error_code ec;
@@ -18,11 +11,11 @@ namespace desktop {
                               &paths.cache_dir, &paths.log_dir, &paths.runtime_dir}) {
             if (d->empty()) continue;
             std::filesystem::create_directories(*d, ec);
-            if (ec) return std::unexpected("cannot create directory " + path_to_utf8_ops(*d) + ": " + ec.message());
+            if (ec) return std::unexpected("cannot create directory " + os::path_to_utf8(*d) + ": " + ec.message());
         }
         for (auto sub : {paths.secrets_dir(), paths.state_dir(), paths.data_dir / "runtime"}) {
             std::filesystem::create_directories(sub, ec);
-            if (ec) return std::unexpected("cannot create directory " + path_to_utf8_ops(sub) + ": " + ec.message());
+            if (ec) return std::unexpected("cannot create directory " + os::path_to_utf8(sub) + ": " + ec.message());
         }
         if (auto r = os::secure_verify_private_dir(paths.secrets_dir(), "secrets_dir"); !r) return r;
         if (auto r = os::secure_verify_private_dir(paths.state_dir(), "state_dir"); !r) return r;

@@ -5,10 +5,6 @@
 #include "clipboard_helpers.hpp"
 
 namespace desktop_ui_helpers {
-    inline auto default_config_dir() -> std::filesystem::path {
-        return desktop::os::default_legacy_config_dir();
-    }
-
     inline auto read_file_text(std::filesystem::path const& path) -> std::string {
         std::ifstream in(path, std::ios::binary);
         if (!in) return {};

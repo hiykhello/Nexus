@@ -42,8 +42,6 @@ export namespace desktop {
         std::string target_tag;
     };
 
-    [[nodiscard]] auto sanitize_core_tag(std::string_view raw, std::string_view fallback = "node") -> std::string;
-
     // Resolves collision-free Core tag for live 1ms PUT /v1/groups/{tag} hot-switch (outbound or group).
     [[nodiscard]] auto resolve_live_switch_tag(WorkspaceDocument const& doc, std::string_view target_id_or_tag) -> std::string;
 

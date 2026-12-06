@@ -5,37 +5,9 @@ namespace {
     using desktop::TunHelperCommand;
     using desktop::TunHelperPinnedConfig;
     using desktop::TunHelperReply;
-
-    auto utf8_to_wide(std::string_view s) -> std::wstring {
-        if (s.empty()) return {};
-        int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-        if (n <= 0) return {};
-        std::wstring out(static_cast<std::size_t>(n), L'\0');
-        ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-        return out;
-    }
-
-    auto wide_to_utf8(std::wstring_view ws) -> std::string {
-        if (ws.empty()) return {};
-        int n = ::WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
-        if (n <= 0) return {};
-        std::string out(static_cast<std::size_t>(n), '\0');
-        ::WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), out.data(), n, nullptr, nullptr);
-        return out;
-    }
-
-    auto quote_win_arg(std::wstring_view arg) -> std::wstring {
-        std::wstring out{L'"'};
-        std::size_t bs = 0;
-        for (wchar_t ch : arg) {
-            if (ch == L'\\') { ++bs; }
-            else if (ch == L'"') { out.append(bs * 2 + 1, L'\\'); out.push_back(L'"'); bs = 0; }
-            else { if (bs > 0) { out.append(bs, L'\\'); bs = 0; } out.push_back(ch); }
-        }
-        if (bs > 0) out.append(bs * 2, L'\\');
-        out.push_back(L'"');
-        return out;
-    }
+    using desktop::win_detail::quote_win_arg;
+    using desktop::win_detail::utf8_to_wide;
+    using desktop::win_detail::wide_to_utf8;
 
     auto canonical_path(std::filesystem::path const& p) -> std::filesystem::path {
         std::error_code ec;

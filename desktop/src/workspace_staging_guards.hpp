@@ -323,10 +323,6 @@ namespace desktop_ui_helpers {
         }
     }
 
-    inline auto paths_refer_to_same_file(std::filesystem::path const& staged_file, std::filesystem::path const& candidate) noexcept -> bool {
-        return compare_staged_file_path(staged_file, candidate) == PathCompareResult::same;
-    }
-
     // Post-commit best-effort pruning for an already-transferred staging directory.
     // Strictly non-throwing and fail-safe: NEVER treats a scan/stat/parse/compare error as zero references,
     // and deletes/prunes ONLY after a complete, error-free scan confirms zero references (or proven unreferenced siblings).

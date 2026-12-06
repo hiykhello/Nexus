@@ -14,6 +14,8 @@ module desktop.core_supervisor;
 
 import std;
 
+#include "win_utf_detail.hpp"
+
 namespace desktop::sup_os {
     namespace {
         auto read_error_excerpt(std::filesystem::path const& path) -> std::string {
@@ -38,35 +40,11 @@ namespace desktop::sup_os {
             return out;
         }
 
-        auto utf8_to_wide(std::string_view text) -> std::wstring {
-            if (text.empty()) return {};
-            int len = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-            if (len <= 0) return {};
-            std::wstring out(static_cast<std::size_t>(len), L'\0');
-            ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), len);
-            return out;
-        }
-
-        auto quote_win_arg(std::wstring_view arg) -> std::wstring {
-            std::wstring out;
-            out.reserve(arg.size() + 4);
-            out.push_back(L'"');
-            std::size_t bs = 0;
-            for (wchar_t ch : arg) {
-                if (ch == L'\\') { ++bs; }
-                else if (ch == L'"') { out.append(bs * 2 + 1, L'\\'); out.push_back(L'"'); bs = 0; }
-                else { if (bs > 0) { out.append(bs, L'\\'); bs = 0; } out.push_back(ch); }
-            }
-            if (bs > 0) out.append(bs * 2, L'\\');
-            out.push_back(L'"');
-            return out;
-        }
-
         auto build_win_cmdline(std::vector<std::wstring> const& args) -> std::wstring {
             std::wstring cmd;
             for (std::size_t i = 0; i < args.size(); ++i) {
                 if (i > 0) cmd.push_back(L' ');
-                cmd += quote_win_arg(args[i]);
+                cmd += win_detail::quote_win_arg(args[i]);
             }
             return cmd;
         }
@@ -94,11 +72,11 @@ namespace desktop::sup_os {
             std::wstring params;
             if (has_dir) {
                 params += L"-D ";
-                params += quote_win_arg(workdir.wstring());
+                params += win_detail::quote_win_arg(workdir.wstring());
                 params += L" ";
             }
             params += L"run --config ";
-            params += quote_win_arg(config_path.wstring());
+            params += win_detail::quote_win_arg(config_path.wstring());
 
             std::wstring const bin_w = binary.wstring();
             std::wstring const dir_w = has_dir ? workdir.wstring() : std::wstring{};
@@ -278,7 +256,7 @@ namespace desktop::sup_os {
         std::string_view fail_fallback) -> ValidationResult {
         std::vector<std::wstring> wargs;
         wargs.reserve(args.size());
-        for (auto const& a : args) wargs.push_back(utf8_to_wide(a));
+        for (auto const& a : args) wargs.push_back(win_detail::utf8_to_wide(a));
 
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE read_pipe = nullptr, write_pipe = nullptr;

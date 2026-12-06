@@ -18,6 +18,8 @@ import std;
 import desktop.service_installer;
 import desktop.tun_helper_protocol;
 
+#include "win_utf_detail.hpp"
+
 namespace desktop {
     namespace {
         auto tr_msg(bool is_en, std::string_view zh, std::string_view en) -> std::string {
@@ -29,37 +31,6 @@ namespace desktop {
             std::error_code ec;
             auto canon = std::filesystem::weakly_canonical(p, ec);
             return (!ec && !canon.empty()) ? canon : p;
-        }
-
-        auto utf8_to_wide_helper(std::string_view s) -> std::wstring {
-            if (s.empty()) return {};
-            int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-            if (n <= 0) return {};
-            std::wstring out(static_cast<std::size_t>(n), L'\0');
-            ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), n);
-            return out;
-        }
-
-        auto wide_to_utf8_helper(std::wstring_view ws) -> std::string {
-            if (ws.empty()) return {};
-            int n = ::WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
-            if (n <= 0) return {};
-            std::string out(static_cast<std::size_t>(n), '\0');
-            ::WideCharToMultiByte(CP_UTF8, 0, ws.data(), static_cast<int>(ws.size()), out.data(), n, nullptr, nullptr);
-            return out;
-        }
-
-        auto quote_win_param_helper(std::wstring_view arg) -> std::wstring {
-            std::wstring out{L'"'};
-            std::size_t bs = 0;
-            for (wchar_t ch : arg) {
-                if (ch == L'\\') { ++bs; }
-                else if (ch == L'"') { out.append(bs * 2 + 1, L'\\'); out.push_back(L'"'); bs = 0; }
-                else { if (bs > 0) { out.append(bs, L'\\'); bs = 0; } out.push_back(ch); }
-            }
-            if (bs > 0) out.append(bs * 2, L'\\');
-            out.push_back(L'"');
-            return out;
         }
 
         auto resolve_tun_helper_binary(std::filesystem::path const& core_binary) -> std::optional<std::filesystem::path> {
@@ -94,7 +65,7 @@ namespace desktop {
             auto const* user = reinterpret_cast<TOKEN_USER const*>(buf.data());
             LPWSTR sid_w = nullptr;
             if (!::ConvertSidToStringSidW(user->User.Sid, &sid_w) || !sid_w) return std::nullopt;
-            auto out = wide_to_utf8_helper(sid_w);
+            auto out = win_detail::wide_to_utf8(sid_w);
             ::LocalFree(sid_w);
             return validate_windows_sid(out) ? std::optional<std::string>(std::move(out)) : std::nullopt;
         }
@@ -110,12 +81,12 @@ namespace desktop {
                 return std::nullopt;
             }
             while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
-            return wide_to_utf8_helper(buf);
+            return win_detail::wide_to_utf8(buf);
         }
 
         auto win_read_pinned_helper_config() -> std::optional<TunHelperPinnedConfig> {
             HKEY key = nullptr;
-            auto subkey = utf8_to_wide_helper(kWinTunHelperRegSubkey);
+            auto subkey = win_detail::utf8_to_wide(kWinTunHelperRegSubkey);
             if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.c_str(), 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) {
                 return std::nullopt;
             }
@@ -169,7 +140,7 @@ namespace desktop {
         auto win_tun_helper_service_exists() noexcept -> bool {
             SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
             if (!scm) return false;
-            auto name_w = utf8_to_wide_helper(kWinTunHelperServiceName);
+            auto name_w = win_detail::utf8_to_wide(kWinTunHelperServiceName);
             SC_HANDLE svc = ::OpenServiceW(scm, name_w.c_str(), SERVICE_QUERY_STATUS);
             bool exists = svc != nullptr;
             if (svc) ::CloseServiceHandle(svc);
@@ -197,7 +168,7 @@ namespace desktop {
         auto const canon = canonicalize_binary(core_binary);
         auto const cur_sha = sha256_file(canon);
         if (auto pinned = win_read_pinned_helper_config(); pinned && cur_sha && *cur_sha == pinned->sha256 &&
-            canonicalize_binary(std::filesystem::path(utf8_to_wide_helper(pinned->binary))) == canon &&
+            canonicalize_binary(std::filesystem::path(win_detail::utf8_to_wide(pinned->binary))) == canon &&
             tun_helper_rpc(TunHelperCommand::ping, 1500).ok) {
             out.status = TunPrivilegeStatus::ready_persistent_cap;
             out.has_persistent_grant = true;
@@ -222,10 +193,10 @@ namespace desktop {
         if (!sid) return {false, false, tr_msg(is_en, "无法获取当前用户 SID", "Failed to resolve current Windows user SID")};
         auto const canon_bin = canonicalize_binary(core_binary);
         auto const wd = workdir.empty() ? config_path.parent_path() : workdir;
-        std::wstring params = L"--install --binary " + quote_win_param_helper(canon_bin.wstring())
-            + L" --config " + quote_win_param_helper(config_path.wstring())
-            + L" --workdir " + quote_win_param_helper(wd.wstring())
-            + L" --owner-sid " + quote_win_param_helper(utf8_to_wide_helper(*sid));
+        std::wstring params = L"--install --binary " + win_detail::quote_win_arg(canon_bin.wstring())
+            + L" --config " + win_detail::quote_win_arg(config_path.wstring())
+            + L" --workdir " + win_detail::quote_win_arg(wd.wstring())
+            + L" --owner-sid " + win_detail::quote_win_arg(win_detail::utf8_to_wide(*sid));
         auto [launched, code] = run_win_uac_process(helper->wstring(), params, 30000);
         if (!launched) {
             return {false, code == ERROR_CANCELLED,
