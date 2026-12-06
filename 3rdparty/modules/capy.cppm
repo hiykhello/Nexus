@@ -23,7 +23,6 @@ export namespace capy {
     using ::boost::capy::execution_context;
     using ::boost::capy::const_buffer;
     using ::boost::capy::mutable_buffer;
-    using ::boost::capy::chain_state;
     using ::boost::capy::coro_chain;
     using ::boost::capy::chain_queue;
     using ::boost::capy::task;

@@ -3,7 +3,7 @@ package = {
   spec = "1", name = "corosio", licenses = { "BSL-1.0" },
   description = "Pinned upstream Corosio async I/O library", repo = "https://github.com/cppalliance/corosio", type = "package",
   xpm = {
-    linux = { ["0.3.16"] = { url = "https://github.com/cppalliance/corosio/archive/4457540834124a8f6a2fb37ba20676985b010274.tar.gz", sha256 = "2534c5d8a7fcc2ae6230bb9d7fcf8f7760edc4fa8b47c951ac015584a445ddc8" } },
+    linux = { ["0.3.17"] = { url = "https://github.com/cppalliance/corosio/archive/fc4570b9cca2c5973dc7ff14f68c3a109d52c2d0.tar.gz", sha256 = "663776045d078dc17aa4455e3c94d815aea5155aedff7025f34cf441b55b6aa7" } },
     macosx = { ref = "linux" },
     windows = { ref = "linux" },
   },

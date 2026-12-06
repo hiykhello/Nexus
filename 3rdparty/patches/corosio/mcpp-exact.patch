@@ -1,6 +1,6 @@
 diff -ruN corosio_a/include/boost/corosio/detail/thread_local_ptr.hpp corosio_b/include/boost/corosio/detail/thread_local_ptr.hpp
---- a/corosio-4457540834124a8f6a2fb37ba20676985b010274/include/boost/corosio/detail/thread_local_ptr.hpp
-+++ b/corosio-4457540834124a8f6a2fb37ba20676985b010274/include/boost/corosio/detail/thread_local_ptr.hpp
+--- a/corosio-fc4570b9cca2c5973dc7ff14f68c3a109d52c2d0/include/boost/corosio/detail/thread_local_ptr.hpp
++++ b/corosio-fc4570b9cca2c5973dc7ff14f68c3a109d52c2d0/include/boost/corosio/detail/thread_local_ptr.hpp
 @@ -79,7 +79,7 @@
  template<class T>
  class thread_local_ptr
@@ -40,8 +40,8 @@ diff -ruN corosio_a/include/boost/corosio/detail/thread_local_ptr.hpp corosio_b/
  #endif
  
 diff -ruN corosio_a/include/boost/corosio/native/detail/uring/uring_types.hpp corosio_b/include/boost/corosio/native/detail/uring/uring_types.hpp
---- a/corosio-4457540834124a8f6a2fb37ba20676985b010274/include/boost/corosio/native/detail/uring/uring_types.hpp
-+++ b/corosio-4457540834124a8f6a2fb37ba20676985b010274/include/boost/corosio/native/detail/uring/uring_types.hpp
+--- a/corosio-fc4570b9cca2c5973dc7ff14f68c3a109d52c2d0/include/boost/corosio/native/detail/uring/uring_types.hpp
++++ b/corosio-fc4570b9cca2c5973dc7ff14f68c3a109d52c2d0/include/boost/corosio/native/detail/uring/uring_types.hpp
 @@ -109,7 +109,9 @@
      uring_read_op rd_;
      uring_write_op wr_;

@@ -1,5 +1,5 @@
---- a/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers/buffer_copy.hpp
-+++ b/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers/buffer_copy.hpp
+--- a/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers/buffer_copy.hpp
++++ b/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers/buffer_copy.hpp
 @@ -22,7 +22,8 @@
  
      @functionobject
@@ -21,8 +21,8 @@
  
  } // capy
  } // boost
---- a/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers/buffers_front.hpp
-+++ b/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers/buffers_front.hpp
+--- a/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers/buffers_front.hpp
++++ b/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers/buffers_front.hpp
 @@ -29,7 +29,8 @@
  
      @functionobject
@@ -44,8 +44,8 @@
  
  } // capy
  } // boost
---- a/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers.hpp
-+++ b/capy-85293d27d98b5d0506979675077cb2d8caf33298/include/boost/capy/buffers.hpp
+--- a/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers.hpp
++++ b/capy-3aecbb571b91f87e0cee8aca5807d75be89063ff/include/boost/capy/buffers.hpp
 @@ -352,7 +352,8 @@
  
      @functionobject
@@ -111,7 +111,7 @@
 +namespace detail {
 +struct buffers_empty_fn
  {
-     // See note on buffer_size above — same union-storage false positive.
+     // See note on buffer_size above - same union-storage false positive.
  #if defined(__GNUC__) && !defined(__clang__)
 @@ -515,7 +525,9 @@
  #if defined(__GNUC__) && !defined(__clang__)
@@ -122,5 +122,5 @@
 +} // detail
 +inline constexpr detail::buffers_empty_fn buffers_empty{};
  
- namespace detail {
+ /** Return the number of buffer elements in a sequence.
  

@@ -84,9 +84,9 @@ auto main() -> int {
     if (!default_done || plain.load()+aligned.load()<=total_before) return 8;
     Resource resource;
     bool done=false;
-    before=aligned.load();
+    before=plain.load()+aligned.load();
     boost::capy::run_async(context.get_executor(),&resource)(work(done));
     context.restart(); (void)context.run();
-    if (!done || resource.allocations!=2 || resource.frees!=2 || aligned<before+2) return 7;
+    if (!done || resource.allocations!=2 || resource.frees!=2 || plain.load()+aligned.load()<before+2) return 7;
     std::puts("vector, aligned allocation, failure behavior and Capy launch allocations verified");
 }

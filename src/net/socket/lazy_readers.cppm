@@ -59,7 +59,6 @@ export namespace net {
             std::stop_source child_stop;
             capy::async_event done_ev;
             capy::async_event* owner_changed = nullptr;
-            capy::chain_state* parent_chain = nullptr;
             std::size_t active = 0;
             std::error_code first_error{};
             std::exception_ptr first_exception{};
@@ -79,10 +78,9 @@ export namespace net {
                 if (active > 0) --active;
                 if (active == 0) {
                     if (abandoned) {
-                        if (auto* chain = std::exchange(parent_chain, nullptr)) chain->abandon();
-                    } else {
-                        done_ev.set();
+                        if (auto* changed = std::exchange(owner_changed, nullptr)) changed->set();
                     }
+                    done_ev.set();
                 }
             }
 
@@ -96,8 +94,8 @@ export namespace net {
                 keep.request_stop();
                 if (active > 0) --active;
                 if (active == 0) {
-                    if (auto* chain = std::exchange(parent_chain, nullptr)) chain->abandon();
-                    else done_ev.set();
+                    if (auto* changed = std::exchange(owner_changed, nullptr)) changed->set();
+                    done_ev.set();
                 }
             }
         };
@@ -263,13 +261,11 @@ export namespace net {
 
             auto st = std::make_shared<detail::LazyRunState>();
             st->owner_changed = &self.changed_;
-            st->parent_chain = env->chain;
 
             struct RunGuard {
                 std::shared_ptr<detail::LazyRunState> st;
                 ~RunGuard() noexcept {
                     st->owner_changed = nullptr;
-                    st->parent_chain = nullptr;
                     if (st->active > 0) {
                         auto keep = st->child_stop;
                         keep.request_stop();
@@ -284,9 +280,9 @@ export namespace net {
 
             std::error_code wait_error{};
             for (;;) {
-                if (self.stopped_ || st->failed || token.stop_requested()) break;
+                if (self.stopped_ || st->failed || st->abandoned || token.stop_requested()) break;
                 while (!self.queue_.empty()) {
-                    if (self.stopped_ || st->failed || token.stop_requested()) break;
+                    if (self.stopped_ || st->failed || st->abandoned || token.stop_requested()) break;
                     auto index = self.queue_.front();
                     self.queue_.pop_front();
                     if (index >= self.states_.size() || self.states_[index] != kRequested) continue;
@@ -309,9 +305,9 @@ export namespace net {
                         break;
                     }
                 }
-                if (self.stopped_ || st->failed || token.stop_requested()) break;
+                if (self.stopped_ || st->failed || st->abandoned || token.stop_requested()) break;
                 self.changed_.clear();
-                if (!self.queue_.empty() || self.stopped_ || st->failed || token.stop_requested()) continue;
+                if (!self.queue_.empty() || self.stopped_ || st->failed || st->abandoned || token.stop_requested()) continue;
                 auto [error] = co_await self.changed_.wait();
                 if (error) {
                     wait_error = error;
