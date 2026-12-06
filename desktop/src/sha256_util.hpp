@@ -3,6 +3,7 @@
 #pragma once
 
 namespace desktop::ws_hash {
+  namespace {
     class Sha256State {
         static constexpr std::array<std::uint32_t, 64> kK = {
             0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
@@ -26,7 +27,7 @@ namespace desktop::ws_hash {
             return (x >> n) | (x << (32u - n));
         }
 
-        auto compress(std::uint8_t const* p) noexcept -> void {
+        inline auto compress(std::uint8_t const* p) noexcept -> void {
             std::array<std::uint32_t, 64> w{};
             for (std::size_t i = 0; i < 16; ++i) {
                 w[i] = (static_cast<std::uint32_t>(p[i * 4]) << 24)
@@ -55,7 +56,7 @@ namespace desktop::ws_hash {
         }
 
     public:
-        auto update(std::uint8_t const* data, std::size_t len) noexcept -> void {
+        inline auto update(std::uint8_t const* data, std::size_t len) noexcept -> void {
             total_bits_ += static_cast<std::uint64_t>(len) * 8ULL;
             std::size_t pos = 0;
             if (block_len_ > 0) {
@@ -73,7 +74,7 @@ namespace desktop::ws_hash {
             }
         }
 
-        auto finalize_bytes() noexcept -> std::array<std::uint8_t, 32> {
+        inline auto finalize_bytes() noexcept -> std::array<std::uint8_t, 32> {
             block_[block_len_++] = 0x80u;
             if (block_len_ > 56) {
                 std::fill(block_.begin() + static_cast<std::ptrdiff_t>(block_len_), block_.end(), std::uint8_t{0});
@@ -95,7 +96,7 @@ namespace desktop::ws_hash {
             return out;
         }
 
-        auto finalize_hex() -> std::string {
+        inline auto finalize_hex() -> std::string {
             static constexpr char kHex[] = "0123456789abcdef";
             auto bytes = finalize_bytes();
             std::string out;
@@ -166,4 +167,5 @@ namespace desktop::ws_hash {
         if (l == "proxy") return "grp_proxy";
         return std::string(t);
     }
+  }
 }
