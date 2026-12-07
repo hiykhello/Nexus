@@ -3,8 +3,8 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Signature Move #1: Interactive 4-stage Live Route Transit Strip (`入口 → 路由引擎 → 当前出口 → 实时速率`)
-/// rendered inside a single flat matte `bentoCard` (macOS/iPad 4-column bar, iPhone compact 2×2 grid).
+/// Compact 1-line clickable breadcrumb strip (`TUN › 规则 › ● HK-01 42 ms › 18 连接`)
+/// rendered inside a single flat matte `bentoCard`.
 public struct RouteTransitStripView: View {
     public let isRunning: Bool
     public let inboundLabel: String
@@ -28,8 +28,6 @@ public struct RouteTransitStripView: View {
     @Environment(\.nexusTheme) private var theme
     #if os(macOS)
     @State private var isExitHovered = false
-    #elseif os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
     public init(
@@ -72,82 +70,93 @@ public struct RouteTransitStripView: View {
         self.onTapTraffic = onTapTraffic
     }
 
-    private var isCompactLayout: Bool {
-        #if os(iOS)
-        return sizeClass == .compact
-        #else
-        return false
-        #endif
+    public var body: some View {
+        ViewThatFits(in: .horizontal) {
+            breadcrumbRow
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ScrollView(.horizontal) {
+                breadcrumbRow
+            }
+            .scrollIndicators(.hidden)
+        }
+        .bentoCard(padding: 6, cornerRadius: 10)
     }
 
-    public var body: some View {
-        Group {
-            if isCompactLayout {
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                    spacing: 8
-                ) {
-                    inboundStage
-                    routingStage
-                    exitStage
-                    trafficStage
-                }
-            } else {
-                HStack(spacing: 8) {
-                    inboundStage
-                    stageConnector
-                    routingStage
-                    stageConnector
-                    exitStage
-                    stageConnector
-                    trafficStage
-                }
-            }
+    private var breadcrumbRow: some View {
+        HStack(spacing: 6) {
+            inboundChip
+            stageConnector
+            routingChip
+            stageConnector
+            exitChip
+            stageConnector
+            sessionsChip
         }
-        .bentoCard(padding: 6, cornerRadius: 12)
     }
 
     private var stageConnector: some View {
         Image(systemName: "chevron.right")
             .font(.caption2.weight(.bold))
+            .imageScale(.small)
             .foregroundStyle(isRunning ? theme.signalEmerald : theme.hairlineBorder)
             .accessibilityHidden(true)
     }
 
-    private var inboundStage: some View {
+    private var inboundChip: some View {
         Button(action: onTapInbound) {
-            stageCell(
-                icon: "shield.lefthalf.filled",
-                iconTint: isRunning ? theme.accentText : .secondary,
-                title: "入口",
-                primary: inboundLabel,
-                secondary: inboundDetail
-            )
+            HStack(spacing: 4) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.caption2.weight(.semibold))
+                    .imageScale(.small)
+                    .foregroundStyle(isRunning ? theme.accentText : .secondary)
+                    .accessibilityHidden(true)
+                Text(inboundLabel)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+            .contentShape(Rectangle())
         }
         .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .nexusTooltip(inboundDetail.isEmpty ? inboundLabel : "\(inboundLabel) · \(inboundDetail)")
     }
 
-    private var routingStage: some View {
+    private var routingChip: some View {
         let modeText = NexusDisplayCopy.outboundModeTitle(outboundMode)
-        let primaryText = (outboundMode == "rule" && !activeSchemeName.isEmpty) ? "\(modeText) · \(activeSchemeName)" : "\(modeText)模式"
-        let detail = fakeIpEnabled ? "\(rulesCount) 规则 · FakeIP" : "\(rulesCount) 规则"
+        let rawTips: [String?] = [
+            (outboundMode == "rule" && !activeSchemeName.isEmpty) ? "\(modeText) · \(activeSchemeName)" : modeText,
+            "\(rulesCount) 规则",
+            fakeIpEnabled ? "FakeIP" : nil,
+        ]
+        let tipParts = rawTips.compactMap { $0 }
         return Button(action: onTapRouting) {
-            stageCell(
-                icon: "arrow.triangle.branch",
-                iconTint: theme.accentText,
-                title: "路由",
-                primary: primaryText,
-                secondary: detail
-            )
+            Text(modeText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accentText)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
         }
         .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .nexusTooltip(tipParts.joined(separator: " · "))
     }
 
     @ViewBuilder
-    private var exitStage: some View {
+    private var exitChip: some View {
         if let group = primaryGroup {
-            let activeName = group.activeDisplayTitle.isEmpty ? "未选择" : group.activeDisplayTitle
-            let rttText = activeRttMs.map { "\($0) ms" } ?? (isRunning ? "未测速" : "离线")
+            let activeName = group.activeDisplayTitle.isEmpty ? "—" : group.activeDisplayTitle
+            let rttText = activeRttMs.map { "\($0) ms" }
             Menu {
                 if group.supportsManualSelection {
                     ForEach(group.members) { member in
@@ -164,17 +173,36 @@ public struct RouteTransitStripView: View {
                     }
                     Divider()
                 }
-                Button("整组测速") { onProbeGroup(group.tag) }
-                Button("打开策略组", action: onTapProxies)
+                Button("测速") { onProbeGroup(group.tag) }
+                Button("策略组", action: onTapProxies)
             } label: {
-                stageCell(
-                    icon: "circle.fill",
-                    iconTint: isRunning ? theme.signalEmerald : .secondary,
-                    title: "出口 · \(group.displayTitle)",
-                    primary: activeName,
-                    secondary: rttText,
-                    highlighted: isExitMenuHighlighted
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(isRunning ? theme.signalEmerald : Color.secondary)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(activeName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let rttText {
+                        Text(rttText)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    isExitMenuHighlighted ? theme.hoverSurface : theme.wellSurface,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             #if os(macOS)
@@ -184,16 +212,26 @@ public struct RouteTransitStripView: View {
             #elseif os(iOS)
             .sensoryFeedback(.selection, trigger: group.active)
             #endif
-            .nexusTooltip("\(group.displayTitle) → \(activeName) (\(rttText))")
+            .nexusTooltip(rttText.map { "\(group.displayTitle) → \(activeName) (\($0))" } ?? "\(group.displayTitle) → \(activeName)")
         } else {
             Button(action: onTapProxies) {
-                stageCell(
-                    icon: "circle.fill",
-                    iconTint: .secondary,
-                    title: "出口",
-                    primary: isRunning ? "默认出站" : "未连接",
-                    secondary: "策略组"
-                )
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.secondary)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(isRunning ? "默认" : "—")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
             }
             .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
         }
@@ -207,99 +245,26 @@ public struct RouteTransitStripView: View {
         #endif
     }
 
-    private var trafficStage: some View {
+    private var sessionsChip: some View {
         Button(action: onTapTraffic) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.rxLine)
-                        .accessibilityHidden(true)
-                    Text("实时速率")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text("\(activeSessions) 连接")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.down")
-                        .font(.caption2.weight(.bold))
-                        .imageScale(.small)
-                        .foregroundStyle(theme.rxLine)
-                        .accessibilityHidden(true)
-                    Text(NexusByteFormat.rate(rxRateBytesPerSec))
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.rxLine)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up")
-                        .font(.caption2.weight(.bold))
-                        .imageScale(.small)
-                        .foregroundStyle(theme.txLine)
-                        .accessibilityHidden(true)
-                    Text(NexusByteFormat.rate(txRateBytesPerSec))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(theme.txLine)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: isCompactLayout ? 52 : 44, alignment: .leading)
-            .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
-        .accessibilityHint("打开活跃连接列表")
-    }
-
-    private func stageCell(
-        icon: String,
-        iconTint: Color,
-        title: String,
-        primary: String,
-        secondary: String,
-        highlighted: Bool = false
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.caption2.weight(.semibold))
-                    .imageScale(.small)
-                    .foregroundStyle(iconTint)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Text(primary)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .nexusTooltip(primary)
-            Text(secondary)
-                .font(.caption2.monospacedDigit())
+            Text("\(activeSessions) 连接")
+                .font(.caption.weight(.medium).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: isCompactLayout ? 52 : 44, alignment: .leading)
-        .background(highlighted ? theme.hoverSurface : theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .contentShape(Rectangle())
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .accessibilityLabel("\(activeSessions) 连接")
     }
 }
 
-/// Compact 1-line transit summary for `MenuBarPopoverView` (`:7890 › 规则 › HK-01 · 38 ms`).
+/// Compact 1-line transit summary for `MenuBarPopoverView` (`:7890 › 规则 › HK-01 38 ms`).
 public struct MiniTransitStrip: View {
     public let isRunning: Bool
     public let inboundLabel: String
@@ -324,8 +289,9 @@ public struct MiniTransitStrip: View {
 
     public var body: some View {
         let modeTitle = NexusDisplayCopy.outboundModeTitle(outboundMode)
-        let rttLabel = activeRttMs.map { "\($0) ms" } ?? (isRunning ? "—" : "离线")
-        let fullSummary = "\(inboundLabel) › \(modeTitle) › \(activeExit) (\(rttLabel))"
+        let rttLabel = activeRttMs.map { "\($0) ms" }
+        let fullSummary = rttLabel.map { "\(inboundLabel) › \(modeTitle) › \(activeExit) (\($0))" }
+            ?? "\(inboundLabel) › \(modeTitle) › \(activeExit)"
         HStack(spacing: 5) {
             Circle()
                 .fill(isRunning ? theme.signalEmerald : Color.secondary)
@@ -353,18 +319,22 @@ public struct MiniTransitStrip: View {
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 4)
-            Text(rttLabel)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if let rttLabel {
+                Spacer(minLength: 4)
+                Text(rttLabel)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .nexusTooltip(fullSummary)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("当前路径：\(fullSummary)")
+        .accessibilityLabel(fullSummary)
     }
 }
 #endif

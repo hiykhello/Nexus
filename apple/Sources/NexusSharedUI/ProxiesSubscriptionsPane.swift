@@ -41,7 +41,7 @@ public struct ProxiesSubscriptionsPane: View {
                     draftKind = .nodeList
                     showAddSheet = true
                 } label: {
-                    Label("添加订阅", systemImage: "plus")
+                    Label("添加", systemImage: "plus")
                 }
                 .buttonStyle(NexusProminentButtonStyle())
             }
@@ -50,7 +50,7 @@ public struct ProxiesSubscriptionsPane: View {
                 ContentUnavailableView {
                     Label("暂无订阅", systemImage: "antenna.radiowaves.left.and.right")
                 } actions: {
-                    Button("添加订阅") { showAddSheet = true }
+                    Button("添加") { showAddSheet = true }
                         .buttonStyle(NexusProminentButtonStyle())
                 }
             } else {
@@ -67,7 +67,7 @@ public struct ProxiesSubscriptionsPane: View {
             NavigationStack {
                 Form {
                     TextField("名称", text: $draftName)
-                    TextField("订阅链接 (https://...)", text: $draftURL)
+                    TextField("订阅链接", text: $draftURL)
                     Picker("类型", selection: $draftKind) {
                         ForEach(WorkspaceSubscriptionKind.allCases, id: \.self) { kind in
                             Text(kind.badgeTitle).tag(kind)
@@ -197,13 +197,13 @@ internal struct GroupEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("策略组名称", text: $name)
+                TextField("名称", text: $name)
                 Picker("模式", selection: $mode) {
                     ForEach(modes, id: \.self) { m in Text(NexusDisplayCopy.groupModeTitle(m)).tag(m) }
                 }
-                Picker("订阅筛选", selection: $subscriptionFilter) {
+                Picker("订阅", selection: $subscriptionFilter) {
                     Text("全部订阅").tag("*")
-                    Text("不按订阅筛选").tag("")
+                    Text("无").tag("")
                     ForEach(workspace.subscriptions) { sub in
                         Text(sub.displayName).tag(sub.id)
                     }

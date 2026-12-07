@@ -186,8 +186,8 @@ public struct RulesDnsView: View {
                 onCancel: { showRemoteDetourPicker = false }
             )
         }
-        .confirmationDialog("确认清空全部缓存？", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
-            Button("清空全部缓存", role: .destructive, action: onClearAllCache)
+        .confirmationDialog("清空缓存？", isPresented: $showClearAllConfirm, titleVisibility: .visible) {
+            Button("清空缓存", role: .destructive, action: onClearAllCache)
             Button("取消", role: .cancel) {}
         }
     }
@@ -216,10 +216,10 @@ public struct RulesDnsView: View {
     private var simpleDnsConfigCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("DNS 配置")
+                Text("DNS")
                     .font(.headline)
                 Spacer()
-                Button("保存 DNS") {
+                Button("保存") {
                     var updated = draftDns
                     updated.directDns = directDnsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     updated.remoteDns = remoteDnsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -339,7 +339,7 @@ public struct RulesDnsView: View {
     }
 
     private var serverField: some View {
-        TextField("上游服务器", text: $serverInput)
+        TextField("服务器", text: $serverInput)
             .textFieldStyle(.roundedBorder)
             .onSubmit { triggerDnsQuery() }
     }
@@ -377,12 +377,12 @@ public struct RulesDnsView: View {
             #if os(iOS)
             .frame(minHeight: 44)
             #endif
-        Button(action: onClearDnsCache) { Label("清 DNS 缓存", systemImage: "trash") }
+        Button(action: onClearDnsCache) { Label("清 DNS", systemImage: "trash") }
             .buttonStyle(.bordered)
             #if os(iOS)
             .frame(minHeight: 44)
             #endif
-        Button { showClearAllConfirm = true } label: { Label("清全部缓存", systemImage: "xmark.bin") }
+        Button { showClearAllConfirm = true } label: { Label("清空缓存", systemImage: "xmark.bin") }
             .buttonStyle(.bordered)
             #if os(iOS)
             .frame(minHeight: 44)
@@ -393,10 +393,10 @@ public struct RulesDnsView: View {
         let filtered = filteredRules
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("生效规则 (\(filtered.count)/\(rules.count))")
+                Text("规则 (\(filtered.count)/\(rules.count))")
                     .font(.headline)
                 Spacer(minLength: 8)
-                TextField("搜索规则…", text: $ruleSearch)
+                TextField("搜索…", text: $ruleSearch)
                     .textFieldStyle(.roundedBorder)
                     .focused($isRuleSearchFocused)
                     .frame(maxWidth: 260)
@@ -412,7 +412,7 @@ public struct RulesDnsView: View {
 
             if rules.isEmpty {
                 ContentUnavailableView {
-                    Label("暂无生效规则", systemImage: "list.bullet.rectangle")
+                    Label("暂无规则", systemImage: "list.bullet.rectangle")
                 } actions: {
                     Button("刷新") {
                         Task { await onRefreshRules() }
@@ -423,7 +423,7 @@ public struct RulesDnsView: View {
                 ContentUnavailableView {
                     Label("未找到“\(ruleSearch)”", systemImage: "magnifyingglass")
                 } actions: {
-                    Button("重置筛选") { ruleSearch = "" }.buttonStyle(.bordered)
+                    Button("重置") { ruleSearch = "" }.buttonStyle(.bordered)
                 }
             } else {
                 let activeIndex = matchedRuleIndex

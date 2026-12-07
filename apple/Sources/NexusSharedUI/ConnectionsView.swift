@@ -176,7 +176,7 @@ public struct ConnectionsView: View {
         }
         #endif
         .confirmationDialog(
-            "确认断开全部 \(connections.count) 个活跃连接？",
+            "断开全部 \(connections.count) 个连接？",
             isPresented: $showCloseAllConfirm,
             titleVisibility: .visible
         ) {
@@ -244,7 +244,7 @@ public struct ConnectionsView: View {
     }
 
     private var searchField: some View {
-        TextField("搜索连接…", text: $filterText)
+        TextField("搜索…", text: $filterText)
             .textFieldStyle(.roundedBorder)
             .focused($isFilterFocused)
             .accessibilityLabel("搜索连接")
@@ -281,7 +281,7 @@ public struct ConnectionsView: View {
 
     private func summaryHeader(aggregates: ConnectionAggregates) -> some View {
         HStack(spacing: 12) {
-            Text("连接数 \(aggregates.filtered.count) / \(connections.count)")
+            Text("连接 \(aggregates.filtered.count) / \(connections.count)")
                 .font(.caption.weight(.medium).monospacedDigit())
             Spacer(minLength: 6)
             LiveRateLabel(text: NexusByteFormat.bytes(aggregates.totalUpload), systemImage: "arrow.up", tint: .secondary)
@@ -294,7 +294,7 @@ public struct ConnectionsView: View {
     private func mainContent(aggregates: ConnectionAggregates) -> some View {
         if connections.isEmpty {
             ContentUnavailableView {
-                Label("暂无活跃连接", systemImage: "network")
+                Label("暂无连接", systemImage: "network")
             } actions: {
                 Button("刷新", action: onRefresh)
                     .buttonStyle(NexusProminentButtonStyle())
@@ -303,11 +303,11 @@ public struct ConnectionsView: View {
             let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
-                    trimmed.isEmpty ? "无匹配连接" : "未找到“\(trimmed)”",
+                    trimmed.isEmpty ? "无匹配" : "未找到“\(trimmed)”",
                     systemImage: trimmed.isEmpty ? "line.3.horizontal.decrease.circle" : "magnifyingglass"
                 )
             } actions: {
-                Button("重置筛选") {
+                Button("重置") {
                     filterText = ""
                     pathFilter = .all
                 }
@@ -379,13 +379,13 @@ public struct ConnectionsView: View {
         }
         .contextMenu(forSelectionType: ActiveConnectionSnapshot.ID.self) { ids in
             if let first = ids.first {
-                Button("查看详情") { triggerInspect(first) }
+                Button("详情") { triggerInspect(first) }
                 if let onDiagnoseDomain,
                    let match = connections.first(where: { $0.id == first }),
                    !match.target.isEmpty {
-                    Button("诊断域名") { onDiagnoseDomain(match.target) }
+                    Button("诊断") { onDiagnoseDomain(match.target) }
                 }
-                Button("断开连接", role: .destructive) {
+                Button("断开", role: .destructive) {
                     for id in ids { onClose(id) }
                 }
             }
@@ -408,11 +408,11 @@ public struct ConnectionsView: View {
                 Button("断开", role: .destructive) { onClose(conn.id) }
             }
             .contextMenu {
-                Button("查看详情") { triggerInspect(conn.id) }
+                Button("详情") { triggerInspect(conn.id) }
                 if let onDiagnoseDomain, !conn.target.isEmpty {
-                    Button("诊断域名") { onDiagnoseDomain(conn.target) }
+                    Button("诊断") { onDiagnoseDomain(conn.target) }
                 }
-                Button("断开连接", role: .destructive) { onClose(conn.id) }
+                Button("断开", role: .destructive) { onClose(conn.id) }
             }
         }
         .scrollContentBackground(.hidden)

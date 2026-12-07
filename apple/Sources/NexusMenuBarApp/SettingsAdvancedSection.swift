@@ -20,7 +20,7 @@ struct SettingsAdvancedSection: View {
             DisclosureGroup("高级", isExpanded: $isExpanded) {
                 rawConfigsSubsection
                 Divider()
-                TextField("并发策略 (auto / max)", text: $model.hostConfig.workersSpec)
+                TextField("并发策略", text: $model.hostConfig.workersSpec)
                     .font(.body.monospaced())
                 LabeledContent(
                     "请求统计",
@@ -41,7 +41,7 @@ struct SettingsAdvancedSection: View {
                 .font(.subheadline.weight(.semibold))
             Spacer()
             if model.workspace.activeRawConfig != nil {
-                Button("退出原始配置") {
+                Button("退出") {
                     Task { await model.exitRawConfigMode() }
                 }
                 .buttonStyle(.bordered)
@@ -68,7 +68,7 @@ struct SettingsAdvancedSection: View {
         }
 
         if model.workspace.rawConfigs.isEmpty {
-            Text("暂无原始配置")
+            Text("暂无")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } else {
@@ -79,7 +79,7 @@ struct SettingsAdvancedSection: View {
                         Text(cfg.displayName)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
-                        Text(isActive ? "当前生效" : (cfg.untrusted ? "外部来源" : "本地配置"))
+                        Text(isActive ? "生效" : (cfg.untrusted ? "外部" : "本地"))
                             .font(.caption2)
                             .foregroundStyle(isActive ? theme.warning : .secondary)
                     }
@@ -126,7 +126,7 @@ struct SettingsAdvancedSection: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("名称", text: $draftName)
                     .textFieldStyle(.roundedBorder)
-                Toggle("覆盖 DNS 配置", isOn: $draftOverrideDns)
+                Toggle("覆盖 DNS", isOn: $draftOverrideDns)
                 TextEditor(text: $draftContent)
                     .font(.caption.monospaced())
                     .frame(minHeight: 220)

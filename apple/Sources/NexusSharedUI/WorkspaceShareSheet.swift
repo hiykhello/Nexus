@@ -16,7 +16,7 @@ internal struct ShareLinkImportSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                TextField("粘贴节点链接…", text: $shareLinkInput)
+                TextField("粘贴链接…", text: $shareLinkInput)
                     .textFieldStyle(.roundedBorder)
                     .focused($isLinkFieldFocused)
                     .onSubmit {

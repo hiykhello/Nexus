@@ -39,7 +39,7 @@ internal struct CommandPaletteDiagnosticCard: View {
             routeSummaryRow
 
             if !isRunning {
-                Text("未运行 · 本地预估")
+                Text("待机")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if let err = liveDnsError, !err.isEmpty {
@@ -96,7 +96,7 @@ internal struct CommandPaletteDiagnosticCard: View {
 
     private var routeSummaryRow: some View {
         let ruleLabel = explanation.matchedRuleIndex.map {
-            "规则 #\($0) · \(explanation.matchedRuleSummary)"
+            "#\($0) · \(explanation.matchedRuleSummary)"
         } ?? explanation.matchedRuleSummary
         let targetLabel = resolvedTargetDisplayTitle(for: explanation.targetTag)
         let targetSummary = targetLabel.caseInsensitiveCompare(explanation.resolvedOutbound) == .orderedSame
@@ -146,7 +146,7 @@ internal struct CommandPaletteDiagnosticCard: View {
                     .padding(.vertical, 2)
                     .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
             }
-            Text(ansText.isEmpty ? "无应答记录" : ansText)
+            Text(ansText.isEmpty ? "无记录" : ansText)
                 .font(.caption.monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)

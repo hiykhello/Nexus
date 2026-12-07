@@ -79,7 +79,7 @@ public struct ProxiesNodesPane: View {
         let filtered = filteredOutbounds
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                TextField("搜索节点 / 协议 / 地址…", text: $searchText)
+                TextField("搜索…", text: $searchText)
                     .textFieldStyle(.roundedBorder)
                     .focused($isSearchFocused)
                 Button {
@@ -93,7 +93,7 @@ public struct ProxiesNodesPane: View {
                     Button {
                         showImportSheet = true
                     } label: {
-                        Label("粘贴节点链接…", systemImage: "link.badge.plus")
+                        Label("粘贴链接…", systemImage: "link.badge.plus")
                     }
                     Button {
                         showOvpnImportSheet = true
@@ -120,7 +120,7 @@ public struct ProxiesNodesPane: View {
                             newNodeInitialCategory = .proxy
                             showNewNodeSheet = true
                         } label: {
-                            Label("新建节点", systemImage: "plus")
+                            Label("新建", systemImage: "plus")
                         }
                         Button {
                             showImportSheet = true
@@ -134,7 +134,7 @@ public struct ProxiesNodesPane: View {
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Label("添加节点", systemImage: "plus")
+                            Label("添加", systemImage: "plus")
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .accessibilityHidden(true)
@@ -159,9 +159,9 @@ public struct ProxiesNodesPane: View {
                 }
             } else if filtered.isEmpty {
                 ContentUnavailableView {
-                    Label("无匹配节点", systemImage: "magnifyingglass")
+                    Label("无匹配", systemImage: "magnifyingglass")
                 } actions: {
-                    Button("重置筛选") {
+                    Button("重置") {
                         searchText = ""
                         scopeFilter = "__all__"
                     }
@@ -239,7 +239,7 @@ public struct ProxiesNodesPane: View {
                 excludingIds: disallowed
             )
             VirtualizedTargetPickerSheet(
-                title: "前置代理 · \(ob.displayName)",
+                title: "→ \(ob.displayName)",
                 options: options,
                 selectedIds: ob.detourTarget.isEmpty ? [] : [ob.detourTarget],
                 allowsMultiple: false,
@@ -368,7 +368,7 @@ private struct OutboundNodeRow: View {
                         .padding(.vertical, 1)
                         .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
                 } else if let detourLabel {
-                    Text("前置 · \(detourLabel)")
+                    Text("→ \(detourLabel)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)

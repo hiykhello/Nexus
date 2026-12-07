@@ -240,7 +240,10 @@ final class NexusAppModel {
 
     var transitInboundLabel: String {
         if hostConfig.platform == .iOS { return "TUN" }
-        return hostConfig.desktop.enableMixed ? "混合代理 \(mixedPortSuffix)" : "TUN"
+        if hostConfig.desktop.enableMixed {
+            return hostConfig.desktop.tunHttpProxyEnabled ? "TUN \(mixedPortSuffix)" : mixedPortSuffix
+        }
+        return "TUN"
     }
 
     var transitInboundDetail: String {

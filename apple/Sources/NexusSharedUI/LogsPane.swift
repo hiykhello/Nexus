@@ -150,12 +150,12 @@ public struct LogsPane: View {
             let trimmed = logSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
-                    trimmed.isEmpty ? "无匹配日志" : "未找到“\(trimmed)”",
+                    trimmed.isEmpty ? "无匹配" : "未找到“\(trimmed)”",
                     systemImage: trimmed.isEmpty ? "line.3.horizontal.decrease.circle" : "magnifyingglass"
                 )
             } actions: {
                 if hasActiveFilters {
-                    Button("重置筛选") {
+                    Button("重置") {
                         logSearch = ""
                         selectedLevelFilter = "all"
                         logDomainFilter = "all"
@@ -169,7 +169,7 @@ public struct LogsPane: View {
                     ForEach(visible) { entry in
                         LogRowView(entry: entry)
                             .contextMenu {
-                                Button("复制此条日志") {
+                                Button("复制") {
                                     NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
                                 }
                             }
@@ -252,7 +252,7 @@ public struct LogsPane: View {
     }
 
     private var searchField: some View {
-        TextField("搜索日志关键字…", text: $logSearch)
+        TextField("搜索…", text: $logSearch)
             .textFieldStyle(.roundedBorder)
             .focused($isSearchFocused)
             .accessibilityLabel("搜索日志")
@@ -267,7 +267,7 @@ public struct LogsPane: View {
     }
 
     private var coreLevelPicker: some View {
-        Picker("采集级别", selection: Binding(
+        Picker("日志级别", selection: Binding(
             get: { logLevel },
             set: { level in onApplyLevel(level) }
         )) {
@@ -275,8 +275,8 @@ public struct LogsPane: View {
                 Text(levelDisplayLabel(level)).tag(level)
             }
         }
-        .nexusTooltip("内核日志采集级别")
-        .accessibilityLabel("内核日志采集级别")
+        .nexusTooltip("日志级别")
+        .accessibilityLabel("日志级别")
     }
 
     private func levelDisplayLabel(_ level: String) -> String {
@@ -343,15 +343,15 @@ public struct LogsPane: View {
                 NexusByteFormat.copyToClipboard(formatLogsSnapshot(visible))
                 copiedFeedback = true
             } label: {
-                Label(copiedFeedback ? "已复制" : "复制日志", systemImage: "doc.on.doc")
+                Label(copiedFeedback ? "已复制" : "复制", systemImage: "doc.on.doc")
             }
             .disabled(visible.isEmpty)
             if let onExport {
-                Button("导出日志") { onExport(formatLogsSnapshot(visible)) }
+                Button("导出") { onExport(formatLogsSnapshot(visible)) }
                     .disabled(visible.isEmpty)
             }
             Divider()
-            Button("清空日志", role: .destructive, action: onClear)
+            Button("清空", role: .destructive, action: onClear)
                 .disabled(logs.isEmpty)
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -367,9 +367,6 @@ public struct LogsPane: View {
     private func levelPillsRow(visible: [LogRingEntry]) -> some View {
         HStack(spacing: 8) {
             StatusBadgeView(isOnline: isStreaming && !isPaused, label: isPaused ? "已暂停" : "已连接")
-            Text("显示")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(levelFilters, id: \.self) { level in
@@ -395,7 +392,7 @@ public struct LogsPane: View {
                         autoFollow.toggle()
                         if autoFollow { jumpToBottomTrigger &+= 1 }
                     } label: {
-                        Label("自动跟随", systemImage: autoFollow ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        Label("跟随", systemImage: autoFollow ? "arrow.down.circle.fill" : "arrow.down.circle")
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -412,7 +409,7 @@ public struct LogsPane: View {
                             autoFollow = true
                             jumpToBottomTrigger &+= 1
                         } label: {
-                            Label("跳至最新", systemImage: "arrow.down.to.line")
+                            Label("最新", systemImage: "arrow.down.to.line")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
@@ -425,7 +422,7 @@ public struct LogsPane: View {
                 }
             }
             .scrollIndicators(.hidden)
-            Text("\(visible.count) 条")
+            Text("\(visible.count)")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

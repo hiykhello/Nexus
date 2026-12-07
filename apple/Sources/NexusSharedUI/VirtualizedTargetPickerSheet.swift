@@ -111,7 +111,7 @@ public struct VirtualizedTargetPickerSheet: View {
     public var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("搜索目标…", text: $searchText)
+                TextField("搜索…", text: $searchText)
                     .textFieldStyle(.roundedBorder)
                     .focused($isSearchFocused)
                 if let clearTitle, !allowsMultiple {

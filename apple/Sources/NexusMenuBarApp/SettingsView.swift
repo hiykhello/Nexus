@@ -35,7 +35,7 @@ struct SettingsView: View {
     }
 
     private var appearanceThemeSection: some View {
-        Section("外观主题") {
+        Section("外观") {
             ThemeSwatchPickerView(selected: model.themePreset) { preset in
                 model.setThemePreset(preset)
             }
@@ -73,14 +73,14 @@ struct SettingsView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button("测试连接") {
+                Button("测试") {
                     Task { await model.refreshStatus() }
                 }
                 .buttonStyle(.bordered)
                 #if os(iOS)
                 .frame(minHeight: 44)
                 #endif
-                Button("保存设置") {
+                Button("保存") {
                     Task { await model.saveHostConfig() }
                 }
                 .buttonStyle(NexusProminentButtonStyle())
@@ -94,8 +94,8 @@ struct SettingsView: View {
 
     #if os(macOS)
     private var localProxyAndLoginSection: some View {
-        Section("本地代理与启动") {
-            Toggle("本地混合代理", isOn: $model.hostConfig.desktop.enableMixed)
+        Section("代理") {
+            Toggle("混合代理", isOn: $model.hostConfig.desktop.enableMixed)
             TextField("监听地址", text: $model.hostConfig.desktop.mixedListen)
                 .font(.body.monospaced())
             LabeledContent("开机自启", value: model.loginItemStatus.summaryText)
@@ -112,21 +112,21 @@ struct SettingsView: View {
     #endif
 
     private var tunAndElevationSection: some View {
-        Section("TUN 与运行") {
+        Section("TUN") {
             #if os(macOS)
             Picker("接管方式", selection: $model.backend) {
                 ForEach(AppleTunnelBackend.allCases, id: \.self) { item in
                     Text(item.displayName).tag(item)
                 }
             }
-            Toggle("TUN 附加 HTTP 代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
+            Toggle("附加 HTTP 代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
             if model.hostConfig.desktop.tunHttpProxyEnabled {
                 let effective = AppleTunnelHttpProxyConfig.fromHostConfig(model.hostConfig)
                 LabeledContent("代理目标", value: effective.map { "\($0.host):\($0.port)" } ?? "地址无效")
                     .font(.caption.monospacedDigit())
             }
             #endif
-            Toggle("自动检测网络接口", isOn: $model.hostConfig.autoDetectInterface)
+            Toggle("自动网卡", isOn: $model.hostConfig.autoDetectInterface)
             #if os(macOS)
             Toggle("进程识别", isOn: $model.hostConfig.findProcess)
             #endif
@@ -171,12 +171,12 @@ struct SettingsView: View {
     }
 
     private var controlApiAndKeychainSection: some View {
-        Section("控制访问") {
+        Section("控制") {
             TextField("控制地址", text: $model.hostConfig.controlHttpListen)
                 .font(.body.monospaced())
-            LabeledContent("钥匙串密钥", value: model.hasStoredBearerToken ? "已保存" : "未配置")
+            LabeledContent("密钥", value: model.hasStoredBearerToken ? "已保存" : "未配置")
             HStack(spacing: 8) {
-                SecureField("访问密钥…", text: $bearerTokenDraft)
+                SecureField("密钥…", text: $bearerTokenDraft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
                         let trimmed = bearerTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)

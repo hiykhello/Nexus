@@ -73,9 +73,9 @@ struct DashboardView: View {
                 Button {
                     model.openCommandPalette()
                 } label: {
-                    Label("快捷命令", systemImage: "magnifyingglass")
+                    Label("命令", systemImage: "magnifyingglass")
                 }
-                .help("快捷命令 (⌘K)")
+                .help("命令 (⌘K)")
 
                 Button {
                     Task {
@@ -85,15 +85,15 @@ struct DashboardView: View {
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .help("刷新状态")
+                .help("刷新")
 
                 Button {
                     Task { await model.reloadConfig() }
                 } label: {
-                    Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
+                    Label("重载", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .disabled(!model.isRunning)
-                .help("重载配置 (⌘R)")
+                .help("重载 (⌘R)")
             }
         }
         .sheet(isPresented: $model.showCommandPalette) {
@@ -205,7 +205,7 @@ private struct SidebarStatusFooter: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            Text(String(format: "应用内存 %.1f MiB", model.residentMemoryMiB))
+            Text(String(format: "内存 %.1f MiB", model.residentMemoryMiB))
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

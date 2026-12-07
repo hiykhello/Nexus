@@ -71,22 +71,14 @@ struct MenuBarPopoverView: View {
     }
 
     private var headerSection: some View {
-        let subtitle = model.transitInboundLabel
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Nexus")
-                        .font(.headline)
-                    StatusBadgeView(
-                        isOnline: model.isRunning && model.runtimeComponents.allHealthy,
-                        label: !model.isRunning ? "未连接" : (model.runtimeComponents.allHealthy ? "运行中" : "异常")
-                    )
-                }
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Nexus")
+                    .font(.headline)
+                StatusBadgeView(
+                    isOnline: model.isRunning && model.runtimeComponents.allHealthy,
+                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "异常")
+                )
             }
             Spacer(minLength: 6)
             Button {
@@ -110,12 +102,8 @@ struct MenuBarPopoverView: View {
 
     private var modeAndSchemeSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("出站模式")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if !model.workspace.routingSchemes.isEmpty {
+            if !model.workspace.routingSchemes.isEmpty {
+                HStack {
                     Menu {
                         ForEach(model.workspace.routingSchemes) { scheme in
                             Button {
@@ -134,6 +122,7 @@ struct MenuBarPopoverView: View {
                             .lineLimit(1)
                     }
                     .menuStyle(.borderlessButton)
+                    Spacer()
                 }
             }
             Picker("出站模式", selection: Binding(
@@ -220,7 +209,7 @@ struct MenuBarPopoverView: View {
                     openWindow(id: "dashboard")
                     NSApp.activate()
                 } label: {
-                    Label("命令 · ⌘K", systemImage: "magnifyingglass")
+                    Label("命令", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(.borderless)
                 .keyboardShortcut("k", modifiers: .command)

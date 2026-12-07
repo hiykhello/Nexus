@@ -206,7 +206,7 @@ public struct RttPillView: View {
         if let ms = latencyMs, ms >= 0 { return "\(ms) ms" }
         switch state.lowercased() {
         case "down", "failed", "error", "timeout": return "超时"
-        case "idle", "": return "—"
+        case "idle", "unknown", "up", "": return "—"
         default: return state
         }
     }

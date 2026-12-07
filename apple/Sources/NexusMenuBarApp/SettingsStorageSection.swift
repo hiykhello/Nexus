@@ -22,7 +22,7 @@ struct SettingsStorageSection: View {
     @State private var reentryDraftValues: [String: String] = [:]
 
     var body: some View {
-        Section("存储与数据") {
+        Section("存储") {
             storageUsageRows
             #if os(macOS)
             macOSResolvedPathsRows
@@ -45,7 +45,7 @@ struct SettingsStorageSection: View {
                     credentialReentrySheet
                 }
             HStack {
-                LabeledContent("应用内存", value: String(format: "%.1f MiB", model.residentMemoryMiB))
+                LabeledContent("内存", value: String(format: "%.1f MiB", model.residentMemoryMiB))
                     .font(.caption.monospacedDigit())
                 Spacer()
                 Text("Nexus \(NexusAppModel.appVersionLabel)")
@@ -110,10 +110,10 @@ struct SettingsStorageSection: View {
                                     .font(.caption.monospaced())
                                     .frame(minHeight: 80)
                             } else if rec.field == "url" || rec.field.hasPrefix("more_urls.") {
-                                TextField("输入完整订阅链接", text: binding)
+                                TextField("订阅链接", text: binding)
                                     .font(.caption.monospaced())
                             } else {
-                                SecureField("输入凭据值", text: binding)
+                                SecureField("凭据", text: binding)
                                     .font(.caption.monospaced())
                             }
                         }
@@ -150,11 +150,11 @@ struct SettingsStorageSection: View {
 
     @ViewBuilder
     private var storageUsageRows: some View {
-        LabeledContent("数据占用", value: NexusByteFormat.bytes(model.storageBreakdown.dataBytes))
+        LabeledContent("数据", value: NexusByteFormat.bytes(model.storageBreakdown.dataBytes))
             .font(.caption.monospacedDigit())
-        LabeledContent("缓存占用", value: NexusByteFormat.bytes(model.storageBreakdown.cacheBytes))
+        LabeledContent("缓存", value: NexusByteFormat.bytes(model.storageBreakdown.cacheBytes))
             .font(.caption.monospacedDigit())
-        LabeledContent("日志占用", value: NexusByteFormat.bytes(model.storageBreakdown.logsBytes))
+        LabeledContent("日志", value: NexusByteFormat.bytes(model.storageBreakdown.logsBytes))
             .font(.caption.monospacedDigit())
         LabeledContent("总计", value: NexusByteFormat.bytes(model.storageBreakdown.totalBytes))
             .font(.caption.weight(.semibold).monospacedDigit())
@@ -184,7 +184,7 @@ struct SettingsStorageSection: View {
                     .textSelection(.enabled)
             }
             Spacer(minLength: 4)
-            Button("在访达中显示") {
+            Button("访达显示") {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
             .buttonStyle(.bordered)
@@ -194,13 +194,13 @@ struct SettingsStorageSection: View {
 
     @ViewBuilder
     private var macOSPathOverrideControls: some View {
-        TextField("自定义数据目录", text: $draftDataDir)
+        TextField("数据目录", text: $draftDataDir)
             .font(.caption.monospaced())
-        TextField("自定义缓存目录", text: $draftCacheDir)
+        TextField("缓存目录", text: $draftCacheDir)
             .font(.caption.monospaced())
-        TextField("自定义日志目录", text: $draftLogsDir)
+        TextField("日志目录", text: $draftLogsDir)
             .font(.caption.monospaced())
-        TextField("自定义核心路径", text: $draftCoreBinary)
+        TextField("核心路径", text: $draftCoreBinary)
             .font(.caption.monospaced())
         HStack(spacing: 8) {
             Button("应用路径") {

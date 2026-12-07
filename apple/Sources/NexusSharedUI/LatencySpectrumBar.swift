@@ -142,12 +142,13 @@ public struct ThroughputSparklineView: View {
         self.onsetMarkers = onsetMarkers
     }
 
-    private var peakValue: Double {
-        max(1024.0, (rxSamples + txSamples).max() ?? 1024.0)
+    private var maxSample: Double {
+        (rxSamples + txSamples).max() ?? 0
     }
 
     public var body: some View {
-        let maxVal = peakValue
+        let peakSample = maxSample
+        let maxVal = max(1024.0, peakSample)
         let count = max(rxSamples.count, txSamples.count)
         let latestOnset = onsetMarkers.last?.label
         ZStack(alignment: .topTrailing) {
@@ -168,19 +169,23 @@ public struct ThroughputSparklineView: View {
             }
             .frame(height: 54)
 
-            HStack(spacing: 6) {
-                if let latestOnset, !latestOnset.isEmpty {
-                    Text("◆ \(latestOnset)")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(theme.accentText)
+            if (latestOnset?.isEmpty == false) || peakSample > 0 {
+                HStack(spacing: 6) {
+                    if let latestOnset, !latestOnset.isEmpty {
+                        Text("◆ \(latestOnset)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(theme.accentText)
+                    }
+                    if peakSample > 0 {
+                        Text(NexusByteFormat.rate(maxVal))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Text("峰值 \(NexusByteFormat.rate(maxVal))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .allowsHitTesting(false)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("实时上下行速率折线图")

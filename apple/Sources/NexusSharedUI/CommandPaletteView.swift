@@ -182,7 +182,7 @@ public struct CommandPaletteView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvasBackground)
-            .navigationTitle("快捷命令")
+            .navigationTitle("命令")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭", action: onDismiss)
@@ -247,7 +247,7 @@ public struct CommandPaletteView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索节点、域名或 > 命令…", text: $query)
+            TextField("搜索…", text: $query)
                 .textFieldStyle(.plain)
                 .focused($isQueryFocused)
                 .onSubmit { executePrimaryAction() }
@@ -287,9 +287,9 @@ public struct CommandPaletteView: View {
         let entries = filteredEntries
         if entries.isEmpty && domainExplanation == nil {
             ContentUnavailableView {
-                Label("无匹配结果", systemImage: "magnifyingglass")
+                Label("无匹配", systemImage: "magnifyingglass")
             } actions: {
-                Button("重置筛选") { query = "" }
+                Button("重置") { query = "" }
                     .buttonStyle(.bordered)
             }
         } else {
@@ -337,7 +337,7 @@ public struct CommandPaletteView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(canSelect ? "\(groupTitle) · 切换" : "\(groupTitle) · 自动")
+                    Text(canSelect ? groupTitle : "\(groupTitle) · 自动")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -354,9 +354,11 @@ public struct CommandPaletteView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(action.title)
                         .font(.subheadline.weight(.medium))
-                    Text(action.subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if !action.subtitle.isEmpty {
+                        Text(action.subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 4)
                 if !action.shortcutHint.isEmpty {

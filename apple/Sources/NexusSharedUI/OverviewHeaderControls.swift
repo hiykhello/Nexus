@@ -147,6 +147,17 @@ public struct OverviewHeaderControls: View {
         }
     }
 
+    private static let redundantStates: Set<String> = ["未连接", "运行中", "已连接", "离线", "在线"]
+
+    private var detailSubtitle: String {
+        let trimmedStatus = statusSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedWorkspace = workspaceSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedStatus.isEmpty || Self.redundantStates.contains(trimmedStatus) {
+            return trimmedWorkspace.isEmpty ? trimmedStatus : trimmedWorkspace
+        }
+        return trimmedWorkspace.isEmpty ? trimmedStatus : "\(trimmedStatus) · \(trimmedWorkspace)"
+    }
+
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
@@ -160,7 +171,7 @@ public struct OverviewHeaderControls: View {
                     label: !isRunning ? "离线" : (components.allHealthy ? "在线" : "异常")
                 )
             }
-            Text("\(statusSummary) · \(workspaceSummary)")
+            Text(detailSubtitle)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -187,7 +198,7 @@ public struct OverviewHeaderControls: View {
         HStack(spacing: 8) {
             if showPrimaryRefreshActions, let onRefresh {
                 Button(action: onRefresh) {
-                    Label("刷新状态", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(NexusProminentButtonStyle())
                 #if os(iOS)
@@ -196,7 +207,7 @@ public struct OverviewHeaderControls: View {
             }
             if showPrimaryRefreshActions, let onReload {
                 Button(action: onReload) {
-                    Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
+                    Label("重载", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .buttonStyle(.bordered)
                 .disabled(!isRunning)
@@ -236,7 +247,7 @@ private struct RuntimeHealthNoticeBanner: View {
         var parts: [String] = []
         if restartRequired && !restartReasons.isEmpty {
             let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle)
-            parts.append("涉及：\(names.joined(separator: "、"))")
+            parts.append(names.joined(separator: "、"))
         }
         let degraded = components.degradedSummaries
         if !degraded.isEmpty {

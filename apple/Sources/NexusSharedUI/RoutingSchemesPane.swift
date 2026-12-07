@@ -247,14 +247,14 @@ public struct RoutingSchemesPane: View {
     private var schemeRulesCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("方案规则 (\(activeScheme.rules.count))")
+                Text("规则 (\(activeScheme.rules.count))")
                     .font(.headline)
                 Spacer()
                 Button {
                     initialRuleDomain = ""
                     showAddRuleSheet = true
                 } label: {
-                    Label("添加规则", systemImage: "plus")
+                    Label("添加", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
                 #if os(iOS)
@@ -358,12 +358,12 @@ public struct RoutingSchemesPane: View {
     private var newSchemeSheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                TextField("方案名称", text: $newSchemeName)
+                TextField("名称", text: $newSchemeName)
                     .textFieldStyle(.roundedBorder)
                 Spacer(minLength: 0)
             }
             .padding()
-            .navigationTitle("新建路由方案")
+            .navigationTitle("新建方案")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { showNewSchemeSheet = false }
@@ -418,10 +418,10 @@ private struct AddSchemeRuleSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("域名（逗号分隔）", text: $domainInput)
-                TextField("IP / CIDR（逗号分隔）", text: $ipInput)
+                TextField("域名", text: $domainInput)
+                TextField("IP / CIDR", text: $ipInput)
                 HStack {
-                    Text("出站目标")
+                    Text("目标")
                     Spacer()
                     Button(workspace.targetDisplayName(for: selectedTarget)) {
                         showTargetPicker = true

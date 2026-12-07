@@ -205,7 +205,7 @@ public struct ProxiesGroupsView: View {
             ContentUnavailableView {
                 Label("暂无策略组", systemImage: "arrow.triangle.branch")
             } actions: {
-                Button("新建策略组") { showNewGroupSheet = true }
+                Button("新建") { showNewGroupSheet = true }
                     .buttonStyle(NexusProminentButtonStyle())
             }
         } else {
@@ -219,7 +219,7 @@ public struct ProxiesGroupsView: View {
                         ContentUnavailableView {
                             Label("未找到“\(searchText)”", systemImage: "magnifyingglass")
                         } actions: {
-                            Button("重置筛选") { searchText = "" }
+                            Button("重置") { searchText = "" }
                                 .buttonStyle(.bordered)
                         }
                     } else {
@@ -291,7 +291,7 @@ public struct ProxiesGroupsView: View {
     }
 
     private var searchField: some View {
-        TextField("搜索节点…", text: $searchText)
+        TextField("搜索…", text: $searchText)
             .textFieldStyle(.roundedBorder)
             .focused($isSearchFocused)
             .accessibilityLabel("搜索节点")
@@ -390,12 +390,12 @@ public struct ProxiesGroupsView: View {
 
     private func groupTitleBlock(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {
         let p50Part = summary.p50Ms.map { "P50 \($0) ms · " } ?? ""
-        let activeLabel = group.activeDisplayTitle.isEmpty ? "未选择" : group.activeDisplayTitle
+        let activeLabel = group.activeDisplayTitle.isEmpty ? "—" : group.activeDisplayTitle
         return VStack(alignment: .leading, spacing: 2) {
             Text("\(group.displayTitle) · \(NexusDisplayCopy.groupModeTitle(group.mode))")
                 .font(.headline)
                 .lineLimit(1)
-            Text("当前：\(activeLabel) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount) 可用")
+            Text("\(activeLabel) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -407,7 +407,7 @@ public struct ProxiesGroupsView: View {
     @ViewBuilder
     private func groupActionButtons(_ group: OutboundGroupSnapshot) -> some View {
         if group.manualOverride {
-            Button("恢复自动") { onResetGroupAuto(group.tag) }
+            Button("自动") { onResetGroupAuto(group.tag) }
                 .buttonStyle(.bordered)
                 #if os(iOS)
                 .frame(minHeight: 44)
@@ -416,7 +416,7 @@ public struct ProxiesGroupsView: View {
         Button {
             onProbeGroup(group.tag)
         } label: {
-            Label("整组测速", systemImage: "bolt.horizontal")
+            Label("测速", systemImage: "bolt.horizontal")
         }
         .buttonStyle(NexusProminentButtonStyle())
         #if os(iOS)

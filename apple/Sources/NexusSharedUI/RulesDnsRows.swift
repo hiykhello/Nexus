@@ -28,7 +28,7 @@ internal struct DnsResponseSummarySection: View {
                     .foregroundStyle(.secondary)
             }
             if response.answers.isEmpty {
-                Text(response.state == "pending" ? "查询中…" : "无应答")
+                Text(response.state == "pending" ? "查询中…" : "无记录")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

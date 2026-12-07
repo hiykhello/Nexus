@@ -28,10 +28,31 @@ public struct ConnectionDetailCard: View {
         return title.isEmpty ? detail.path : title
     }
 
+    private var routeSummary: String {
+        let mode = detail.routeMode.isEmpty ? "" : NexusDisplayCopy.outboundModeTitle(detail.routeMode)
+        let rule = detail.routeRule.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (mode.isEmpty, rule.isEmpty) {
+        case (false, false): return "\(mode) · \(rule)"
+        case (false, true): return mode
+        case (true, false): return rule
+        case (true, true): return "—"
+        }
+    }
+
+    private var processSummary: String? {
+        let path = detail.processPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (path.isEmpty, detail.sourceUid) {
+        case (false, let uid?): return "\(path) (\(uid))"
+        case (false, nil): return path
+        case (true, let uid?): return "UID \(uid)"
+        case (true, nil): return nil
+        }
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("连接 #\(detail.id)")
+                Text("#\(detail.id)")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                 Spacer()
                 Text("\(detail.durationMs) ms")
@@ -53,10 +74,12 @@ public struct ConnectionDetailCard: View {
             )
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("入站：\(NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener))  ·  出站：\(outboundLabel)")
-                Text("来源：\(detail.source.isEmpty ? "—" : detail.source)  →  目标：\(detail.target.isEmpty ? ":\(detail.destinationPort)" : detail.target)")
-                Text("路由：\(detail.routeMode.isEmpty ? "—" : NexusDisplayCopy.outboundModeTitle(detail.routeMode)) \(detail.routeRule)  ·  流量：↑ \(NexusByteFormat.bytes(detail.uploadBytes)) / ↓ \(NexusByteFormat.bytes(detail.downloadBytes))")
-                Text("进程：\(detail.processPath.isEmpty ? "—" : detail.processPath)  ·  UID：\(detail.sourceUid.map(String.init) ?? "—")")
+                Text("\(NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener)) → \(outboundLabel)")
+                Text("\(detail.source.isEmpty ? "—" : detail.source) → \(detail.target.isEmpty ? ":\(detail.destinationPort)" : detail.target)")
+                Text("\(routeSummary) · ↓ \(NexusByteFormat.bytes(detail.downloadBytes)) · ↑ \(NexusByteFormat.bytes(detail.uploadBytes))")
+                if let processSummary {
+                    Text(processSummary)
+                }
             }
             .font(.caption.monospaced())
             .textSelection(.enabled)
@@ -65,7 +88,7 @@ public struct ConnectionDetailCard: View {
                 Button {
                     onDiagnoseDomain(detail.target)
                 } label: {
-                    Label("诊断域名", systemImage: "magnifyingglass")
+                    Label("诊断", systemImage: "magnifyingglass")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)

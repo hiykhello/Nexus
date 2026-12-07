@@ -8,7 +8,7 @@ internal struct NodeEndpointProtocolFieldsSection: View {
     @Binding var draft: NodeEndpointDraft
 
     var body: some View {
-        Section("\(draft.proto.displayTitle) 参数") {
+        Section(draft.proto.displayTitle) {
             switch draft.proto {
             case .vless:
                 SecureField("UUID", text: $draft.password)
@@ -124,8 +124,8 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                 TextField("出口节点", text: $draft.extra.tsExitNode)
                 TextField("通告子网 (CIDR)", text: $draft.tsAdvertiseRoutesText)
                 Toggle("临时节点", isOn: $draft.extra.tsEphemeral)
-                Toggle("接受子网路由", isOn: $draft.extra.tsAcceptRoutes)
-                Toggle("允许局域网访问", isOn: $draft.extra.tsExitNodeAllowLan)
+                Toggle("子网路由", isOn: $draft.extra.tsAcceptRoutes)
+                Toggle("允许局域网", isOn: $draft.extra.tsExitNodeAllowLan)
             case .openvpnClient:
                 Picker("传输协议", selection: $draft.extra.ovpnTransport) {
                     Text("UDP").tag("udp")
@@ -149,7 +149,7 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                     TextField("静态密钥", text: $draft.extra.ovpnStaticKeyPem, axis: .vertical)
                         .lineLimit(2...4)
                 }
-                Toggle("忽略服务端推送路由", isOn: $draft.extra.ovpnRouteNoPull)
+                Toggle("忽略推送路由", isOn: $draft.extra.ovpnRouteNoPull)
             case .openconnect:
                 TextField("用户名", text: $draft.username)
                 SecureField("密码", text: $draft.password)
@@ -163,7 +163,7 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                 if draft.extra.ocTokenMode == "totp" || draft.extra.ocTokenMode == "hotp" {
                     SecureField("动态口令密钥", text: $draft.extra.ocTokenSecret)
                 }
-                Toggle("启用 DTLS", isOn: $draft.extra.ocDtls)
+                Toggle("DTLS", isOn: $draft.extra.ocDtls)
                 TextField("User-Agent", text: $draft.extra.ocUserAgent)
             case .masqueClient:
                 TextField("Authority", text: $draft.extra.masqueAuthority)
@@ -189,9 +189,9 @@ internal struct NodeEndpointTlsSection: View {
     @Binding var draft: NodeEndpointDraft
 
     var body: some View {
-        Section("TLS / 证书") {
+        Section("TLS") {
             if draft.proto == .http || draft.proto == .vless {
-                Toggle("启用 TLS", isOn: $draft.tls.enabled)
+                Toggle("TLS", isOn: $draft.tls.enabled)
             }
             if draft.tls.enabled || (draft.proto != .http && draft.proto != .vless) {
                 TextField("SNI", text: $draft.tls.sni)
@@ -250,7 +250,7 @@ internal struct NodeEndpointMultiplexSection: View {
 
     var body: some View {
         Section("多路复用") {
-            Toggle("启用多路复用", isOn: $draft.multiplex.enabled)
+            Toggle("多路复用", isOn: $draft.multiplex.enabled)
             if draft.multiplex.enabled {
                 Picker("协议", selection: $draft.multiplex.protocolName) {
                     Text("smux-v2").tag("smux-v2")
@@ -267,7 +267,7 @@ internal struct NodeEndpointL3OptionsSection: View {
     @Binding var draft: NodeEndpointDraft
 
     var body: some View {
-        Section("协议选项") {
+        Section("选项") {
             if draft.proto != .tailscale {
                 TextField("MTU", text: $draft.mtuText)
             }
@@ -277,9 +277,9 @@ internal struct NodeEndpointL3OptionsSection: View {
                 Text("地址相关").tag("address-dependent")
                 Text("地址和端口相关").tag("address-port-dependent")
             }
-            Toggle("系统 TUN 接口", isOn: $draft.extra.endpointSystem)
+            Toggle("系统 TUN", isOn: $draft.extra.endpointSystem)
             if draft.extra.endpointSystem {
-                TextField("接口名称", text: $draft.extra.endpointInterfaceName)
+                TextField("接口", text: $draft.extra.endpointInterfaceName)
             }
             Toggle("按需连接", isOn: $draft.extra.endpointOnDemand)
         }

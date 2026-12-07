@@ -20,7 +20,7 @@ struct NexusMenuBarApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("Nexus 控制台", id: "dashboard") {
+        Window("Nexus", id: "dashboard") {
             DashboardView(model: model)
                 .frame(minWidth: 920, minHeight: 620)
                 .nexusTheme(preset: model.themePreset)
@@ -147,7 +147,7 @@ private struct AdaptiveMobileRootView: View {
             Button {
                 model.openCommandPalette()
             } label: {
-                Label("快捷命令", systemImage: "magnifyingglass")
+                Label("命令", systemImage: "magnifyingglass")
             }
             .keyboardShortcut("k", modifiers: .command)
         }
@@ -243,7 +243,7 @@ private struct AdaptiveMobileRootView: View {
                     Button {
                         Task { await model.reloadConfig() }
                     } label: {
-                        Label("重载配置", systemImage: "arrow.triangle.2.circlepath")
+                        Label("重载", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .disabled(!model.isRunning)
                 }

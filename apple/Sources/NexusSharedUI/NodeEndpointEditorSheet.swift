@@ -286,7 +286,7 @@ public struct NodeEndpointEditorSheet: View {
                     }
                 }
 
-                Section("类型与协议") {
+                Section("协议") {
                     Picker("类别", selection: Binding(
                         get: { draft.category },
                         set: { nextCat in
@@ -317,16 +317,16 @@ public struct NodeEndpointEditorSheet: View {
                         Button {
                             showOvpnImporter = true
                         } label: {
-                            Label("导入 .ovpn 文件…", systemImage: "doc.badge.plus")
+                            Label("导入 .ovpn…", systemImage: "doc.badge.plus")
                         }
                         .buttonStyle(.bordered)
                     }
                 }
 
-                Section("基础信息") {
+                Section("基础") {
                     TextField("名称", text: $draft.name)
                     if draft.proto != .tailscale {
-                        TextField(draft.proto == .tor ? "本地地址" : "服务器地址", text: $draft.server)
+                        TextField(draft.proto == .tor ? "本地地址" : "地址", text: $draft.server)
                         TextField("端口", text: $draft.portText)
                     }
                     if !detours.isEmpty {

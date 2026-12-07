@@ -152,8 +152,7 @@ extension NexusAppModel {
             if pendingReloadRestartRequired { pendingReloadRestartRequired = false }
             if !pendingReloadRestartReasons.isEmpty { pendingReloadRestartReasons = [] }
         }
-        let stateTitle = snap.hasDegradedComponents ? "部分异常" : NexusDisplayCopy.coreStateTitle(snap.state)
-        let nextSummary = "\(stateTitle) · \(snap.workers) 线程 · \(snap.listeners) 监听"
+        let nextSummary = snap.hasDegradedComponents ? "部分异常" : NexusDisplayCopy.coreStateTitle(snap.state)
         if statusSummary != nextSummary { statusSummary = nextSummary }
         metrics = MetricsSnapshot(
             controlGeneration: snap.controlGeneration,

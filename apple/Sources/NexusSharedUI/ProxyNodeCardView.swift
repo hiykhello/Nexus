@@ -79,23 +79,22 @@ internal struct ProxyNodeCard: View {
         let increased = contrast == .increased
         let rttTint = theme.rttColor(latencyMs: displayLatency, state: member.state)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(member.displayTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .nexusTooltip(member.displayTitle)
-                    HStack(spacing: 6) {
-                        Text(NexusDisplayCopy.coreStateTitle(member.state))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        if member.breakerOpen {
-                            Label("暂不可用", systemImage: "exclamationmark.octagon.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(theme.danger)
-                        }
-                    }
+            HStack(alignment: .center, spacing: 6) {
+                Circle()
+                    .fill(isActive ? theme.signalEmerald : rttTint.opacity(0.75))
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(member.displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .nexusTooltip(member.displayTitle)
+                if member.breakerOpen {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.danger)
+                        .nexusTooltip("熔断")
+                        .accessibilityLabel("熔断")
                 }
                 Spacer(minLength: 4)
                 RttPillView(latencyMs: displayLatency, state: member.state)
@@ -118,20 +117,16 @@ internal struct ProxyNodeCard: View {
                 Spacer()
 
                 Button(action: onProbe) {
-                    HStack(spacing: 4) {
-                        if isProbing {
-                            DeferredSpinnerView(isActive: isProbing)
-                            Text("测速中")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Label("测速", systemImage: "speedometer")
-                                .font(.caption)
-                        }
+                    if isProbing {
+                        DeferredSpinnerView(isActive: isProbing)
+                    } else {
+                        Label("测速", systemImage: "speedometer")
+                            .font(.caption)
                     }
                 }
                 .buttonStyle(.borderless)
                 .disabled(isProbing)
+                .accessibilityLabel(isProbing ? "测速中" : "测速")
                 #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())

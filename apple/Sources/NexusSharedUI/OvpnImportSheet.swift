@@ -58,13 +58,13 @@ public struct OvpnImportSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TextField("节点名称", text: $nameInput)
+                    TextField("名称", text: $nameInput)
                         .textFieldStyle(.roundedBorder)
                     #if canImport(UniformTypeIdentifiers)
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label(isReadingFile ? "读取中…" : "选择 .ovpn 文件", systemImage: "folder")
+                        Label(isReadingFile ? "读取中…" : "选择文件", systemImage: "folder")
                     }
                     .buttonStyle(.bordered)
                     #if os(iOS)
@@ -73,10 +73,6 @@ public struct OvpnImportSheet: View {
                     .disabled(isReadingFile)
                     #endif
                 }
-
-                Text("OpenVPN (.ovpn) 配置")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 TextEditor(text: $rawText)
                     .font(.caption.monospaced())

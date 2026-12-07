@@ -52,19 +52,7 @@ public struct OverviewMetricsSection: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    Text("实时速率")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 8)
-                    rateSlots
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("实时速率")
-                        .font(.subheadline.weight(.semibold))
-                    rateSlots
-                }
-            }
+            rateSlots
             ThroughputSparklineView(rxSamples: rxHistory, txSamples: txHistory, onsetMarkers: onsetMarkers)
             Divider()
             networkAndTotalsFooter
@@ -109,11 +97,8 @@ public struct OverviewMetricsSection: View {
             Label(netTitle, systemImage: connectivitySymbol)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(network.hasConnectivity ? .primary : .secondary)
-            Text(network.hasConnectivity ? "正常" : "等待网络")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
             if network.isExpensive {
-                Label("计费网络", systemImage: "cellularbars")
+                Label("计费", systemImage: "cellularbars")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.warning)
                     .padding(.horizontal, 7)
@@ -121,7 +106,7 @@ public struct OverviewMetricsSection: View {
                     .background(theme.warning.opacity(theme.pillFillOpacity), in: Capsule())
             }
             if network.isConstrained {
-                Label("低数据模式", systemImage: "tortoise.fill")
+                Label("低数据", systemImage: "tortoise.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.warning)
                     .padding(.horizontal, 7)
@@ -132,7 +117,7 @@ public struct OverviewMetricsSection: View {
     }
 
     private var cumulativeTrafficLabel: some View {
-        Text("累计 ↓ \(NexusByteFormat.bytes(metrics.downloadBytes)) · ↑ \(NexusByteFormat.bytes(metrics.uploadBytes))")
+        Text("↓ \(NexusByteFormat.bytes(metrics.downloadBytes)) · ↑ \(NexusByteFormat.bytes(metrics.uploadBytes))")
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
             .lineLimit(1)
