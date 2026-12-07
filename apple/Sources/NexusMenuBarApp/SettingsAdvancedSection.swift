@@ -45,7 +45,11 @@ struct SettingsAdvancedSection: View {
                     Task { await model.exitRawConfigMode() }
                 }
                 .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #else
                 .controlSize(.small)
+                #endif
             }
             Button {
                 draftName = ""
@@ -56,7 +60,11 @@ struct SettingsAdvancedSection: View {
                 Label("新建", systemImage: "plus")
             }
             .buttonStyle(.bordered)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #else
             .controlSize(.small)
+            #endif
         }
 
         if model.workspace.rawConfigs.isEmpty {
@@ -81,20 +89,33 @@ struct SettingsAdvancedSection: View {
                             Task { await model.exitRawConfigMode() }
                         }
                         .buttonStyle(.bordered)
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #else
                         .controlSize(.small)
+                        #endif
                     } else {
                         Button("启用") {
                             Task { await model.activateRawConfig(cfg.id) }
                         }
                         .buttonStyle(.bordered)
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #else
                         .controlSize(.small)
+                        #endif
                     }
                     Button(role: .destructive) {
                         Task { await model.deleteRawConfig(cfg.id) }
                     } label: {
                         Image(systemName: "trash")
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                            #endif
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("删除原始配置")
                 }
             }
         }

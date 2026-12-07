@@ -8,6 +8,8 @@ import NexusCoreBridge
 /// editing `domain_strategy`, and inspecting/toggling scheme rules.
 public struct RoutingSchemesPane: View {
     public let workspace: WorkspaceDocument
+    public let pendingRuleDraftDomain: String?
+    public let onConsumePendingRuleDraftDomain: () -> Void
     public let onSelectScheme: (String) -> Void
     public let onCreateScheme: (String) -> Void
     public let onDuplicateScheme: (String) -> Void
@@ -19,12 +21,16 @@ public struct RoutingSchemesPane: View {
     @State private var showDefaultTargetPicker: Bool = false
     @State private var pendingDeleteScheme: WorkspaceRoutingScheme?
     @State private var showAddRuleSheet: Bool = false
+    @State private var initialRuleDomain: String = ""
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     private let domainStrategies = ["as-is", "ip-if-non-match", "ip-on-demand"]
 
     public init(
         workspace: WorkspaceDocument,
+        pendingRuleDraftDomain: String? = nil,
+        onConsumePendingRuleDraftDomain: @escaping () -> Void = {},
         onSelectScheme: @escaping (String) -> Void,
         onCreateScheme: @escaping (String) -> Void,
         onDuplicateScheme: @escaping (String) -> Void,
@@ -32,6 +38,8 @@ public struct RoutingSchemesPane: View {
         onUpdateScheme: @escaping (WorkspaceRoutingScheme) -> Void
     ) {
         self.workspace = workspace
+        self.pendingRuleDraftDomain = pendingRuleDraftDomain
+        self.onConsumePendingRuleDraftDomain = onConsumePendingRuleDraftDomain
         self.onSelectScheme = onSelectScheme
         self.onCreateScheme = onCreateScheme
         self.onDuplicateScheme = onDuplicateScheme
@@ -73,14 +81,24 @@ public struct RoutingSchemesPane: View {
         .sheet(isPresented: $showAddRuleSheet) {
             AddSchemeRuleSheet(
                 workspace: workspace,
+                initialDomain: initialRuleDomain,
                 onAdd: { rule in
                     var updated = activeScheme
                     updated.rules.append(rule)
                     onUpdateScheme(updated)
+                    initialRuleDomain = ""
                     showAddRuleSheet = false
                 },
-                onCancel: { showAddRuleSheet = false }
+                onCancel: {
+                    initialRuleDomain = ""
+                    showAddRuleSheet = false
+                }
             )
+        }
+        .onAppear { consumePendingRuleDraftIfNeeded() }
+        .onChange(of: pendingRuleDraftDomain) { _, _ in consumePendingRuleDraftIfNeeded() }
+        .onChange(of: showAddRuleSheet) { _, isPresented in
+            if !isPresented { initialRuleDomain = "" }
         }
         .confirmationDialog(
             "删除方案“\(pendingDeleteScheme?.name ?? "")”？",
@@ -100,9 +118,17 @@ public struct RoutingSchemesPane: View {
         }
     }
 
+    private func consumePendingRuleDraftIfNeeded() {
+        guard let domain = pendingRuleDraftDomain, !domain.isEmpty else { return }
+        initialRuleDomain = domain
+        showAddRuleSheet = true
+        onConsumePendingRuleDraftDomain()
+    }
+
     private var schemeRailBar: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
+        let increased = contrast == .increased
+        return HStack(spacing: 8) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(workspace.routingSchemes) { scheme in
                         let selected = scheme.id == activeScheme.id
@@ -124,13 +150,18 @@ public struct RoutingSchemesPane: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(selected ? theme.accentFill : theme.hairlineBorder, lineWidth: selected ? 1.25 : 1)
+                                    .strokeBorder(
+                                        selected ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
+                                        lineWidth: (selected || increased) ? 1.5 : 1
+                                    )
                             )
                         }
                         .buttonStyle(NexusPillButtonStyle())
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
+            .scrollIndicators(.hidden)
             Button {
                 newSchemeName = ""
                 showNewSchemeSheet = true
@@ -152,11 +183,17 @@ public struct RoutingSchemesPane: View {
                     onDuplicateScheme(activeScheme.id)
                 }
                 .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
                 if workspace.routingSchemes.count > 1 {
                     Button("删除", role: .destructive) {
                         pendingDeleteScheme = activeScheme
                     }
                     .buttonStyle(.bordered)
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #endif
                 }
             }
 
@@ -177,6 +214,9 @@ public struct RoutingSchemesPane: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
 
             HStack(spacing: 10) {
@@ -211,11 +251,15 @@ public struct RoutingSchemesPane: View {
                     .font(.headline)
                 Spacer()
                 Button {
+                    initialRuleDomain = ""
                     showAddRuleSheet = true
                 } label: {
                     Label("添加规则", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
 
             if activeScheme.rules.isEmpty {
@@ -245,6 +289,7 @@ public struct RoutingSchemesPane: View {
                 }
             ))
             .labelsHidden()
+            .accessibilityLabel("启用规则")
             .disabled(rule.locked)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -264,7 +309,7 @@ public struct RoutingSchemesPane: View {
                             .foregroundStyle(theme.danger)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(theme.danger.opacity(0.14), in: Capsule())
+                            .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
                     }
                 }
             }
@@ -281,8 +326,13 @@ public struct RoutingSchemesPane: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.caption)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("删除规则")
             }
         }
     }
@@ -343,10 +393,22 @@ private struct AddSchemeRuleSheet: View {
     let onAdd: (WorkspaceRoutingRule) -> Void
     let onCancel: () -> Void
 
-    @State private var domainInput: String = ""
+    @State private var domainInput: String
     @State private var ipInput: String = ""
     @State private var selectedTarget: String = WorkspaceDocument.canonicalProxyGroupId
     @State private var showTargetPicker: Bool = false
+
+    init(
+        workspace: WorkspaceDocument,
+        initialDomain: String = "",
+        onAdd: @escaping (WorkspaceRoutingRule) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.workspace = workspace
+        self.onAdd = onAdd
+        self.onCancel = onCancel
+        self._domainInput = State(initialValue: initialDomain)
+    }
 
     private var isValid: Bool {
         !domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

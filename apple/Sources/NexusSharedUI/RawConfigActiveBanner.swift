@@ -27,14 +27,16 @@ public struct RawConfigActiveBanner: View {
             Spacer(minLength: 4)
             Button("退出", action: onExit)
                 .buttonStyle(.bordered)
-                .controlSize(.small)
                 #if os(iOS)
-                .frame(minHeight: 36)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #else
+                .controlSize(.small)
                 #endif
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(theme.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(theme.warning.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(theme.warning.opacity(0.35), lineWidth: 0.75)

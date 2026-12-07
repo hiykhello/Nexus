@@ -5,6 +5,7 @@ import NexusCoreBridge
 
 /// Editable form state backing `NodeEndpointEditorSheet` for both manual proxy nodes and L3 endpoints.
 internal struct NodeEndpointDraft: Sendable, Equatable {
+    var stableId: String
     var existingId: String?
     var existingTag: String
     var existingSubscriptionId: String
@@ -40,6 +41,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
     init(editing outbound: WorkspaceOutbound? = nil, initialCategory: WorkspaceNodeCategory = .proxy) {
         if let ob = outbound {
             let resolvedProto = WorkspaceNodeProtocol.fromWire(ob.node.protocolName) ?? .vless
+            self.stableId = ob.id
             self.existingId = ob.id
             self.existingTag = ob.tag
             self.existingSubscriptionId = ob.subscriptionId
@@ -77,6 +79,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
         } else {
             let defaultProto: WorkspaceNodeProtocol = initialCategory == .l3Endpoint ? .wireguard : .vless
             let defaults = defaultProto.makeDefaultNodeConfig()
+            self.stableId = WorkspaceStore.newOutboundID()
             self.existingId = nil
             self.existingTag = ""
             self.existingSubscriptionId = ""
@@ -191,9 +194,8 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             multiplex: multiplex,
             extra: nextExtra
         )
-        let id = existingId ?? WorkspaceStore.newOutboundID()
         return WorkspaceOutbound(
-            id: id,
+            id: existingId ?? stableId,
             tag: existingTag,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             subscriptionId: existingSubscriptionId,
@@ -249,14 +251,6 @@ public struct NodeEndpointEditorSheet: View {
         self._draft = State(initialValue: NodeEndpointDraft(editing: editingOutbound, initialCategory: initialCategory))
     }
 
-    private var candidateOutbound: WorkspaceOutbound {
-        draft.buildOutbound()
-    }
-
-    private var validationErrors: [WorkspaceNodeValidationError] {
-        WorkspaceNodeValidator.validate(candidateOutbound, in: workspace)
-    }
-
     private var availableProtocols: [WorkspaceNodeProtocol] {
         draft.category == .l3Endpoint
             ? WorkspaceNodeProtocol.l3EndpointProtocols
@@ -275,12 +269,15 @@ public struct NodeEndpointEditorSheet: View {
     }
 
     public var body: some View {
+        let candidate = draft.buildOutbound()
+        let errors = WorkspaceNodeValidator.validate(candidate, in: workspace)
+        let detours = availableDetours
         NavigationStack {
             Form {
-                if !validationErrors.isEmpty {
+                if !errors.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(validationErrors.prefix(3).enumerated()), id: \.offset) { _, err in
+                            ForEach(Array(errors.prefix(3)), id: \.self) { err in
                                 Label(err.localizedDescription, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
                                     .foregroundStyle(theme.danger)
@@ -332,10 +329,10 @@ public struct NodeEndpointEditorSheet: View {
                         TextField(draft.proto == .tor ? "本地地址" : "服务器地址", text: $draft.server)
                         TextField("端口", text: $draft.portText)
                     }
-                    if !availableDetours.isEmpty {
+                    if !detours.isEmpty {
                         Picker("前置代理", selection: $draft.detourTarget) {
                             Text("无").tag("")
-                            ForEach(availableDetours) { ob in
+                            ForEach(detours) { ob in
                                 Text(ob.displayName).tag(ob.id)
                             }
                         }
@@ -368,10 +365,10 @@ public struct NodeEndpointEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editingOutbound == nil ? "创建" : "保存") {
-                        onSave(candidateOutbound)
+                        onSave(candidate)
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!validationErrors.isEmpty)
+                    .disabled(!errors.isEmpty)
                 }
             }
             .sheet(isPresented: $showOvpnImporter) {
@@ -379,6 +376,7 @@ public struct NodeEndpointEditorSheet: View {
                     onImport: { rawText, suggestedName in
                         if let parsed = try? OvpnImportParser.parse(rawText, suggestedName: suggestedName) {
                             var loaded = NodeEndpointDraft(editing: parsed.outbound)
+                            loaded.stableId = draft.stableId
                             loaded.existingId = draft.existingId
                             loaded.existingTag = draft.existingTag
                             loaded.existingSubscriptionId = draft.existingSubscriptionId

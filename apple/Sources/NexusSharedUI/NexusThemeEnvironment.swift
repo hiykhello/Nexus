@@ -25,8 +25,36 @@ public struct NexusThemeTokens: Sendable, Equatable {
     public let danger: Color
     public let rxLine: Color
     public let txLine: Color
+    public let pillFillOpacity: Double
 
     public var meterOpacity: Double { isDark ? 0.075 : 0.055 }
+
+    private static func color(_ rgb: NexusThemeRGB) -> Color {
+        Color(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+    }
+
+    public init(spec: NexusThemePaletteSpec) {
+        self.isDark = spec.isDark
+        self.chassisBackground = Self.color(spec.chassisBackground)
+        self.canvasBackground = Self.color(spec.canvasBackground)
+        self.cardSurface = Self.color(spec.cardSurface)
+        self.wellSurface = Self.color(spec.wellSurface)
+        self.hoverSurface = Self.color(spec.hoverSurface)
+        self.hairlineBorder = Self.color(spec.hairlineBorder)
+        self.strongBorder = Self.color(spec.strongBorder)
+        self.secondaryInk = Self.color(spec.secondaryInk)
+        self.accentFill = Self.color(spec.accentFill)
+        self.accentFillInk = Self.color(spec.accentFillInk)
+        self.accentText = Self.color(spec.accentText)
+        self.signalEmerald = Self.color(spec.signalEmerald)
+        self.signalEmeraldFill = Self.color(spec.signalEmeraldFill)
+        self.warning = Self.color(spec.warning)
+        self.slowLatency = Self.color(spec.slowLatency)
+        self.danger = Self.color(spec.danger)
+        self.rxLine = Self.color(spec.rxLine)
+        self.txLine = Self.color(spec.txLine)
+        self.pillFillOpacity = spec.pillFillOpacity
+    }
 
     /// WCAG AA verified 5-tier RTT semantic tint aligned with `GroupLatencySummary`
     /// (`< 80 ms` fast, `< 180 ms` good, `< 350 ms` mid, `>= 350 ms` slow/timeout).
@@ -54,81 +82,15 @@ public struct NexusThemeTokens: Sendable, Equatable {
     }
 
     public static func obsidian(increasedContrast: Bool) -> NexusThemeTokens {
-        NexusThemeTokens(
-            isDark: true,
-            chassisBackground: Color(red: 0x13 / 255.0, green: 0x19 / 255.0, blue: 0x23 / 255.0),
-            canvasBackground: Color(red: 0x0F / 255.0, green: 0x14 / 255.0, blue: 0x1C / 255.0),
-            cardSurface: Color(red: 0x17 / 255.0, green: 0x1E / 255.0, blue: 0x29 / 255.0),
-            wellSurface: Color(red: 0x1E / 255.0, green: 0x27 / 255.0, blue: 0x36 / 255.0),
-            hoverSurface: Color(red: 0x21 / 255.0, green: 0x2C / 255.0, blue: 0x3D / 255.0),
-            hairlineBorder: increasedContrast
-                ? Color(red: 0x5B / 255.0, green: 0x6D / 255.0, blue: 0x87 / 255.0)
-                : Color(red: 0x26 / 255.0, green: 0x31 / 255.0, blue: 0x42 / 255.0),
-            strongBorder: Color(red: 0x47 / 255.0, green: 0x55 / 255.0, blue: 0x69 / 255.0),
-            secondaryInk: Color(red: 0xA3 / 255.0, green: 0xB3 / 255.0, blue: 0xC9 / 255.0),
-            accentFill: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
-            accentFillInk: Color.white,
-            accentText: Color(red: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0),
-            signalEmerald: Color(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0),
-            signalEmeraldFill: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0),
-            warning: Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0),
-            slowLatency: Color(red: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0),
-            danger: Color(red: 0xF8 / 255.0, green: 0x71 / 255.0, blue: 0x71 / 255.0),
-            rxLine: Color(red: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0),
-            txLine: Color(red: 0xC0 / 255.0, green: 0x84 / 255.0, blue: 0xFC / 255.0)
-        )
+        NexusThemeTokens(spec: .obsidian(increasedContrast: increasedContrast))
     }
 
     public static func paper(increasedContrast: Bool) -> NexusThemeTokens {
-        NexusThemeTokens(
-            isDark: false,
-            chassisBackground: Color.white,
-            canvasBackground: Color(red: 0xF6 / 255.0, green: 0xF5 / 255.0, blue: 0xF2 / 255.0),
-            cardSurface: Color.white,
-            wellSurface: Color(red: 0xF8 / 255.0, green: 0xFA / 255.0, blue: 0xFC / 255.0),
-            hoverSurface: Color(red: 0xF1 / 255.0, green: 0xF5 / 255.0, blue: 0xF9 / 255.0),
-            hairlineBorder: increasedContrast
-                ? Color(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0)
-                : Color(red: 0xE2 / 255.0, green: 0xE8 / 255.0, blue: 0xF0 / 255.0),
-            strongBorder: Color(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0),
-            secondaryInk: Color(red: 0x47 / 255.0, green: 0x55 / 255.0, blue: 0x69 / 255.0),
-            accentFill: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
-            accentFillInk: Color.white,
-            accentText: Color(red: 0x1D / 255.0, green: 0x4E / 255.0, blue: 0xD8 / 255.0),
-            signalEmerald: Color(red: 0x05 / 255.0, green: 0x96 / 255.0, blue: 0x69 / 255.0),
-            signalEmeraldFill: Color(red: 0x05 / 255.0, green: 0x96 / 255.0, blue: 0x69 / 255.0),
-            warning: Color(red: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x06 / 255.0),
-            slowLatency: Color(red: 0xC2 / 255.0, green: 0x41 / 255.0, blue: 0x0C / 255.0),
-            danger: Color(red: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0),
-            rxLine: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
-            txLine: Color(red: 0x6D / 255.0, green: 0x28 / 255.0, blue: 0xD9 / 255.0)
-        )
+        NexusThemeTokens(spec: .paper(increasedContrast: increasedContrast))
     }
 
     public static func studioAmber(increasedContrast: Bool) -> NexusThemeTokens {
-        NexusThemeTokens(
-            isDark: true,
-            chassisBackground: Color(red: 0x16 / 255.0, green: 0x14 / 255.0, blue: 0x11 / 255.0),
-            canvasBackground: Color(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x0E / 255.0),
-            cardSurface: Color(red: 0x1B / 255.0, green: 0x18 / 255.0, blue: 0x15 / 255.0),
-            wellSurface: Color(red: 0x24 / 255.0, green: 0x20 / 255.0, blue: 0x1B / 255.0),
-            hoverSurface: Color(red: 0x29 / 255.0, green: 0x24 / 255.0, blue: 0x1E / 255.0),
-            hairlineBorder: increasedContrast
-                ? Color(red: 0x6B / 255.0, green: 0x5F / 255.0, blue: 0x4F / 255.0)
-                : Color(red: 0x2F / 255.0, green: 0x2A / 255.0, blue: 0x23 / 255.0),
-            strongBorder: Color(red: 0x57 / 255.0, green: 0x4E / 255.0, blue: 0x42 / 255.0),
-            secondaryInk: Color(red: 0xC2 / 255.0, green: 0xB8 / 255.0, blue: 0xAA / 255.0),
-            accentFill: Color(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0),
-            accentFillInk: Color(red: 0x14 / 255.0, green: 0x12 / 255.0, blue: 0x0F / 255.0),
-            accentText: Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0),
-            signalEmerald: Color(red: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0),
-            signalEmeraldFill: Color(red: 0x10 / 255.0, green: 0xB9 / 255.0, blue: 0x81 / 255.0),
-            warning: Color(red: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0),
-            slowLatency: Color(red: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0),
-            danger: Color(red: 0xF8 / 255.0, green: 0x71 / 255.0, blue: 0x71 / 255.0),
-            rxLine: Color(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0),
-            txLine: Color(red: 0xC0 / 255.0, green: 0x84 / 255.0, blue: 0xFC / 255.0)
-        )
+        NexusThemeTokens(spec: .studioAmber(increasedContrast: increasedContrast))
     }
 
     public static func resolve(
@@ -318,11 +280,13 @@ private struct ThemeSwatchCard: View {
     let previewTokens: NexusThemeTokens
     let isSelected: Bool
     let onTap: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var activeTheme
 
     var body: some View {
         let outerShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let innerShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let increased = contrast == .increased
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
@@ -339,14 +303,22 @@ private struct ThemeSwatchCard: View {
                             .fill(previewTokens.cardSurface)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .strokeBorder(previewTokens.hairlineBorder, lineWidth: 0.75)
+                                    .strokeBorder(
+                                        increased ? previewTokens.strongBorder : previewTokens.hairlineBorder,
+                                        lineWidth: increased ? 1.5 : 0.75
+                                    )
                             )
                     }
                     .padding(4)
                 }
                 .frame(height: 40)
                 .background(previewTokens.canvasBackground, in: innerShape)
-                .overlay(innerShape.strokeBorder(previewTokens.hairlineBorder, lineWidth: 0.75))
+                .overlay(
+                    innerShape.strokeBorder(
+                        increased ? previewTokens.strongBorder : previewTokens.hairlineBorder,
+                        lineWidth: increased ? 1.5 : 0.75
+                    )
+                )
 
                 HStack(spacing: 4) {
                     Text(preset.displayTitle)
@@ -367,8 +339,8 @@ private struct ThemeSwatchCard: View {
             .background(activeTheme.cardSurface, in: outerShape)
             .overlay(
                 outerShape.strokeBorder(
-                    isSelected ? activeTheme.accentFill : activeTheme.hairlineBorder,
-                    lineWidth: isSelected ? 1.75 : 1
+                    isSelected ? activeTheme.accentFill : (increased ? activeTheme.strongBorder : activeTheme.hairlineBorder),
+                    lineWidth: isSelected ? 1.75 : (increased ? 1.5 : 1)
                 )
             )
             .contentShape(Rectangle())

@@ -7,10 +7,120 @@ final class InstrumentUiTests: XCTestCase {
 
     func testInstrumentTypesAreSendable() {
         Self.assertSendable(NexusThemePreset.self)
+        Self.assertSendable(NexusThemeRGB.self)
+        Self.assertSendable(NexusThemePaletteSpec.self)
         Self.assertSendable(GroupLatencySummary.self)
         Self.assertSendable(SparklineOnsetMarker.self)
         Self.assertSendable(SparklineOnsetTracker.self)
         Self.assertSendable(DomainRouteExplanation.self)
+    }
+
+    func testInstrumentThemeTokensPassWcagAAContrastAndIncreasedContrastBorders() {
+        let paper = NexusThemePaletteSpec.paper(increasedContrast: false)
+        XCTAssertEqual(paper.signalEmerald, NexusThemeRGB(0x047857))
+        XCTAssertEqual(paper.warning, NexusThemeRGB(0x92400E))
+        XCTAssertEqual(paper.danger, NexusThemeRGB(0xB91C1C))
+        XCTAssertEqual(paper.rxLine, NexusThemeRGB(0x0369A1))
+        XCTAssertEqual(paper.strongBorder, NexusThemeRGB(0x64748B))
+
+        let obsidianHC = NexusThemePaletteSpec.obsidian(increasedContrast: true)
+        let paperHC = NexusThemePaletteSpec.paper(increasedContrast: true)
+        let amberHC = NexusThemePaletteSpec.studioAmber(increasedContrast: true)
+        XCTAssertEqual(obsidianHC.hairlineBorder, NexusThemeRGB(0x64748B))
+        XCTAssertEqual(paperHC.hairlineBorder, NexusThemeRGB(0x64748B))
+        XCTAssertEqual(amberHC.hairlineBorder, NexusThemeRGB(0x786B59))
+
+        for (label, spec) in [("obsidian", obsidianHC), ("paper", paperHC), ("studioAmber", amberHC)] {
+            // Prominent button ink over accent fill must pass WCAG AA (>= 4.5:1)
+            XCTAssertGreaterThanOrEqual(
+                spec.accentFillInk.contrastRatio(against: spec.accentFill),
+                4.5,
+                "\(label) accentFillInk vs accentFill failed WCAG AA"
+            )
+            // Increased-contrast borders must pass WCAG non-text UI contrast (>= 3.0:1)
+            XCTAssertGreaterThanOrEqual(
+                spec.hairlineBorder.contrastRatio(against: spec.cardSurface),
+                3.0,
+                "\(label) increased-contrast hairlineBorder vs cardSurface < 3.0:1"
+            )
+            XCTAssertGreaterThanOrEqual(
+                spec.strongBorder.contrastRatio(against: spec.wellSurface),
+                3.0,
+                "\(label) strongBorder vs wellSurface < 3.0:1"
+            )
+            // All semantic foregrounds must pass WCAG AA (>= 4.5:1) on card, well, and tinted pills
+            let foregrounds: [(String, NexusThemeRGB)] = [
+                ("secondaryInk", spec.secondaryInk),
+                ("accentText", spec.accentText),
+                ("signalEmerald", spec.signalEmerald),
+                ("warning", spec.warning),
+                ("danger", spec.danger),
+                ("rxLine", spec.rxLine),
+                ("txLine", spec.txLine),
+            ]
+            for (name, fg) in foregrounds {
+                XCTAssertGreaterThanOrEqual(
+                    fg.contrastRatio(against: spec.cardSurface),
+                    4.5,
+                    "\(label).\(name) vs cardSurface < 4.5:1"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    fg.contrastRatio(against: spec.wellSurface),
+                    4.5,
+                    "\(label).\(name) vs wellSurface < 4.5:1"
+                )
+                let cardPillBg = fg.blended(over: spec.cardSurface, alpha: spec.pillFillOpacity)
+                XCTAssertGreaterThanOrEqual(
+                    fg.contrastRatio(against: cardPillBg),
+                    4.5,
+                    "\(label).\(name) inside card pill < 4.5:1"
+                )
+                let wellPillBg = fg.blended(over: spec.wellSurface, alpha: spec.pillFillOpacity)
+                XCTAssertGreaterThanOrEqual(
+                    fg.contrastRatio(against: wellPillBg),
+                    4.5,
+                    "\(label).\(name) inside well pill < 4.5:1"
+                )
+            }
+        }
+        // Studio Amber dark ink over amber fill must stay high contrast (> 8:1)
+        XCTAssertGreaterThanOrEqual(amberHC.accentFillInk.contrastRatio(against: amberHC.accentFill), 8.0)
+    }
+
+    func testFakeIpHitDetectionCoversV4V6AndConfiguredPools() {
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("198.18.0.1"))
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("198.19.255.254"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("198.17.255.254"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("198.20.0.1"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("1.1.1.1"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("10.0.0.1"))
+
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("fc00::1"))
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("fd12:3456::1"))
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("100::1"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("2606:4700:4700::1111"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("fe80::1"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("::1"))
+
+        XCTAssertTrue(DomainRouteExplainer.isFakeIpAddress("100.64.1.2", v4Pool: "100.64.0.0/10"))
+        XCTAssertFalse(DomainRouteExplainer.isFakeIpAddress("100.128.0.1", v4Pool: "100.64.0.0/10"))
+
+        let fakeAnswers = [
+            DnsQueryAnswer(name: "example.com", type: "CNAME", ttl: 60, data: "cdn.example.com"),
+            DnsQueryAnswer(name: "cdn.example.com", type: "A", ttl: 5, data: "198.18.0.42"),
+        ]
+        XCTAssertTrue(DomainRouteExplainer.containsFakeIpAnswer(in: fakeAnswers))
+
+        let fakeV6Answers = [
+            DnsQueryAnswer(name: "example.com", type: "AAAA", ttl: 5, data: "fc00::dead:beef"),
+        ]
+        XCTAssertTrue(DomainRouteExplainer.containsFakeIpAnswer(in: fakeV6Answers))
+
+        let realAnswers = [
+            DnsQueryAnswer(name: "example.com", type: "A", ttl: 300, data: "93.184.216.34"),
+            DnsQueryAnswer(name: "example.com", type: "AAAA", ttl: 300, data: "2606:2800:220:1:248:1893:25c8:1946"),
+        ]
+        XCTAssertFalse(DomainRouteExplainer.containsFakeIpAnswer(in: realAnswers))
     }
 
     func testThemePresetSqlitePersistence() async throws {

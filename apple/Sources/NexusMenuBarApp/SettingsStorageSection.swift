@@ -223,31 +223,74 @@ struct SettingsStorageSection: View {
     #endif
 
     private var storageActionButtons: some View {
-        HStack(spacing: 8) {
-            Button("清理缓存") {
-                Task { await model.clearLocalCache() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                storageActionButtonList(fullWidth: false)
             }
-            .buttonStyle(.bordered)
-            Button("回收内存") {
-                Task { await model.compactDatabase() }
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8),
+                ],
+                spacing: 8
+            ) {
+                storageActionButtonList(fullWidth: true)
             }
-            .buttonStyle(.bordered)
-            .disabled(model.isStorageBlocked)
-            Button(showBackupCopied ? "已复制备份" : "导出备份") {
-                if let json = model.exportWorkspaceBackupJSON() {
-                    NexusByteFormat.copyToClipboard(json)
-                    showBackupCopied = true
-                }
-            }
-            .buttonStyle(.bordered)
-            .disabled(model.isStorageBlocked)
-            Button("导入备份") {
-                backupJSONInput = ""
-                showImportBackupSheet = true
-            }
-            .buttonStyle(.bordered)
-            .disabled(model.isStorageBlocked)
         }
+    }
+
+    @ViewBuilder
+    private func storageActionButtonList(fullWidth: Bool) -> some View {
+        Button {
+            Task { await model.clearLocalCache() }
+        } label: {
+            Text("清理缓存")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+
+        Button {
+            Task { await model.compactDatabase() }
+        } label: {
+            Text("回收内存")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isStorageBlocked)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+
+        Button {
+            if let json = model.exportWorkspaceBackupJSON() {
+                NexusByteFormat.copyToClipboard(json)
+                showBackupCopied = true
+            }
+        } label: {
+            Text(showBackupCopied ? "已复制备份" : "导出备份")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isStorageBlocked)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+
+        Button {
+            backupJSONInput = ""
+            showImportBackupSheet = true
+        } label: {
+            Text("导入备份")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .disabled(model.isStorageBlocked)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
     }
 
     private func syncOverrideDrafts() {

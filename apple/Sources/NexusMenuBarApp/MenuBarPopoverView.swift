@@ -15,6 +15,13 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerSection
+            MiniTransitStrip(
+                isRunning: model.isRunning,
+                inboundLabel: model.miniTransitInboundLabel,
+                outboundMode: model.outboundMode,
+                activeExit: model.activeExitDisplayName,
+                activeRttMs: model.activeGroupRttMs
+            )
             if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
                 ActionErrorBanner(
                     message: storageErr,
@@ -159,7 +166,8 @@ struct MenuBarPopoverView: View {
                 set: { member in Task { await model.selectMember(group: group.tag, member: member) } }
             )) {
                 ForEach(group.members) { member in
-                    Text(member.latencyMs >= 0 ? "\(member.displayTitle) (\(member.latencyMs) ms)" : member.displayTitle)
+                    let rtt = GroupLatencySummary.effectiveLatency(member)
+                    Text(rtt.map { "\(member.displayTitle) (\($0) ms)" } ?? member.displayTitle)
                         .tag(member.name)
                 }
             }
@@ -212,9 +220,10 @@ struct MenuBarPopoverView: View {
                     openWindow(id: "dashboard")
                     NSApp.activate()
                 } label: {
-                    Label("快捷命令", systemImage: "magnifyingglass")
+                    Label("命令 · ⌘K", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(.borderless)
+                .keyboardShortcut("k", modifiers: .command)
                 Spacer()
                 Button("退出", role: .destructive) {
                     NSApp.terminate(nil)

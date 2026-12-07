@@ -54,9 +54,23 @@ extension NexusAppModel {
             outboundMode = outboundModeTransition.current
         }
         if tel.unreadUnexpectedCrash && !tel.lastCrashReason.isEmpty {
+            hasUnreadCrashBanner = true
             actionErrorMessage = "上次异常退出：\(tel.lastCrashReason)"
         }
         refreshStorageBreakdown()
+    }
+
+    func clearActionError() {
+        actionErrorMessage = nil
+        if hasUnreadCrashBanner {
+            hasUnreadCrashBanner = false
+            let dataDir = resolvedPaths.dataDir
+            let db = clientDatabase
+            Task {
+                let store = TelemetryStore(rootDirectory: dataDir, database: db)
+                _ = try? await store.clearUnexpectedCrash()
+            }
+        }
     }
 
     func setThemePreset(_ preset: NexusThemePreset) {
@@ -254,18 +268,47 @@ extension NexusAppModel {
     }
 
     func refreshLogs() async {
-        if let snap = try? await httpControl.logs(level: "trace", domain: logDomainFilter, search: logSearch, limit: 200) {
-            logs = snap.entries
-        }
+        let gen = logsGeneration
+        let client = httpControl
+        guard let snap = try? await client.logs(level: "trace", domain: "", search: "", limit: 200) else { return }
+        guard !Task.isCancelled, gen == logsGeneration else { return }
+        logs = snap.entries
     }
 
-    func clearLogs() { logs = [] }
+    func clearLogs() {
+        logsGeneration &+= 1
+        logs = []
+    }
+
+    func dismissConnectionDetail() {
+        inspectConnectionGeneration &+= 1
+        inspectConnectionTask?.cancel()
+        inspectConnectionTask = nil
+        selectedConnectionDetail = nil
+    }
 
     func inspectConnection(id: String) async {
-        if let detail = try? await httpControl.connectionDetail(id: id) {
-            selectedConnectionDetail = detail
-        } else if let cached = connections.first(where: { $0.id == id }) {
-            selectedConnectionDetail = cached
+        inspectConnectionTask?.cancel()
+        inspectConnectionGeneration &+= 1
+        let gen = inspectConnectionGeneration
+        let client = httpControl
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            let detail = try? await client.connectionDetail(id: id)
+            guard let self, gen == self.inspectConnectionGeneration, !Task.isCancelled else { return }
+            if let detail {
+                self.selectedConnectionDetail = detail
+            } else if let cached = self.connections.first(where: { $0.id == id }) {
+                self.selectedConnectionDetail = cached
+            }
+        }
+        inspectConnectionTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if inspectConnectionGeneration == gen {
+            inspectConnectionTask = nil
         }
     }
 
@@ -317,13 +360,34 @@ extension NexusAppModel {
     }
 
     func runDnsQuery(name: String, type: String, server: String?) async {
+        dnsQueryTask?.cancel()
+        dnsQueryGeneration &+= 1
+        let gen = dnsQueryGeneration
         isQueryingDns = true
         dnsError = nil
-        defer { isQueryingDns = false }
-        do {
-            dnsResponse = try await httpControl.queryDns(name: name, type: type, server: server)
-        } catch {
-            dnsError = NexusDisplayCopy.friendlyErrorMessage(error)
+        let client = httpControl
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            do {
+                let response = try await client.queryDns(name: name, type: type, server: server)
+                guard let self, gen == self.dnsQueryGeneration, !Task.isCancelled else { return }
+                self.dnsResponse = response
+                self.dnsError = nil
+                self.isQueryingDns = false
+            } catch {
+                guard let self, gen == self.dnsQueryGeneration, !Task.isCancelled else { return }
+                self.dnsError = NexusDisplayCopy.friendlyErrorMessage(error)
+                self.isQueryingDns = false
+            }
+        }
+        dnsQueryTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if dnsQueryGeneration == gen {
+            dnsQueryTask = nil
+            if isQueryingDns { isQueryingDns = false }
         }
     }
 
@@ -355,7 +419,7 @@ extension NexusAppModel {
     func closeConnection(id: String) async {
         do {
             try await httpControl.closeConnection(id: id)
-            if selectedConnectionDetail?.id == id { selectedConnectionDetail = nil }
+            if selectedConnectionDetail?.id == id { dismissConnectionDetail() }
             actionErrorMessage = nil
         } catch {
             actionErrorMessage = "断开失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
@@ -366,7 +430,7 @@ extension NexusAppModel {
     func closeAllConnections() async {
         do {
             try await httpControl.closeAllConnections()
-            selectedConnectionDetail = nil
+            dismissConnectionDetail()
             actionErrorMessage = nil
         } catch {
             actionErrorMessage = "断开全部失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"

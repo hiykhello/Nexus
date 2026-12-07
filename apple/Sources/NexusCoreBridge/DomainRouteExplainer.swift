@@ -263,4 +263,85 @@ public enum DomainRouteExplainer {
         }
         return (current, nil)
     }
+
+    // MARK: - FakeIP Pool Detection
+
+    /// Returns `true` when `rawIP` falls inside the standard FakeIP ranges (`198.18.0.0/15`, `fc00::/7`,
+    /// RFC 6666 `100::/64`) or the user's configured IPv4 / IPv6 FakeIP pool CIDRs.
+    public static func isFakeIpAddress(
+        _ rawIP: String,
+        v4Pool: String = "198.18.0.0/15",
+        v6Pool: String = "fc00::/7"
+    ) -> Bool {
+        let trimmed = rawIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        if let v4 = parseIPv4(trimmed) {
+            if matchesIPv4CIDR(v4, cidr: "198.18.0.0/15") { return true }
+            let configured = v4Pool.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !configured.isEmpty && matchesIPv4CIDR(v4, cidr: configured) { return true }
+            return false
+        }
+
+        if let v6 = WorkspaceSimpleDnsConfig.parseIpv6Bytes(trimmed) {
+            if matchesIPv6CIDR(v6, cidr: "fc00::/7") { return true }
+            if matchesIPv6CIDR(v6, cidr: "100::/64") { return true }
+            let configured = v6Pool.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !configured.isEmpty && matchesIPv6CIDR(v6, cidr: configured) { return true }
+            return false
+        }
+        return false
+    }
+
+    /// Returns `true` when any DNS answer record resolves to a FakeIP address.
+    public static func containsFakeIpAnswer(
+        in answers: [DnsQueryAnswer],
+        v4Pool: String = "198.18.0.0/15",
+        v6Pool: String = "fc00::/7"
+    ) -> Bool {
+        answers.contains { isFakeIpAddress($0.data, v4Pool: v4Pool, v6Pool: v6Pool) }
+    }
+
+    private static func parseIPv4(_ raw: String) -> UInt32? {
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var value: UInt32 = 0
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3, let octet = UInt8(part) else { return nil }
+            value = (value << 8) | UInt32(octet)
+        }
+        return value
+    }
+
+    private static func matchesIPv4CIDR(_ ip: UInt32, cidr: String) -> Bool {
+        let parts = cidr.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let network = parseIPv4(String(parts[0])),
+              let prefix = Int(parts[1]),
+              (0...32).contains(prefix)
+        else { return false }
+        let mask: UInt32 = prefix == 0 ? 0 : (UInt32.max << (32 - prefix))
+        return (ip & mask) == (network & mask)
+    }
+
+    private static func matchesIPv6CIDR(_ ip: [UInt8], cidr: String) -> Bool {
+        guard ip.count == 16 else { return false }
+        let parts = cidr.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let network = WorkspaceSimpleDnsConfig.parseIpv6Bytes(String(parts[0])),
+              network.count == 16,
+              let prefix = Int(parts[1]),
+              (0...128).contains(prefix)
+        else { return false }
+        let fullBytes = prefix / 8
+        let remBits = prefix % 8
+        for i in 0..<fullBytes {
+            if ip[i] != network[i] { return false }
+        }
+        if remBits > 0 {
+            let mask = UInt8(0xFF) << (8 - remBits)
+            if (ip[fullBytes] & mask) != (network[fullBytes] & mask) { return false }
+        }
+        return true
+    }
 }

@@ -118,7 +118,7 @@ public struct OverviewMetricsSection: View {
                     .foregroundStyle(theme.warning)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(theme.warning.opacity(0.14), in: Capsule())
+                    .background(theme.warning.opacity(theme.pillFillOpacity), in: Capsule())
             }
             if network.isConstrained {
                 Label("低数据模式", systemImage: "tortoise.fill")
@@ -126,7 +126,7 @@ public struct OverviewMetricsSection: View {
                     .foregroundStyle(theme.warning)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(theme.warning.opacity(0.14), in: Capsule())
+                    .background(theme.warning.opacity(theme.pillFillOpacity), in: Capsule())
             }
         }
     }

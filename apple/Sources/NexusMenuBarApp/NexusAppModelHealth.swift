@@ -5,21 +5,17 @@ import NexusCoreBridge
 /// Runtime component health and reload-restart state helpers for `NexusAppModel`.
 extension NexusAppModel {
     var effectiveRestartRequired: Bool {
-        isRunning && (statusSnapshot.restartRequired || pendingReloadRestartRequired)
+        isRunning && (statusRestartRequired || pendingReloadRestartRequired)
     }
 
     var effectiveRestartReasons: [String] {
         guard isRunning else { return [] }
         var seen: Set<String> = []
         var merged: [String] = []
-        for reason in statusSnapshot.restartReasons + pendingReloadRestartReasons where !reason.isEmpty {
+        for reason in statusRestartReasons + pendingReloadRestartReasons where !reason.isEmpty {
             if seen.insert(reason).inserted { merged.append(reason) }
         }
         return merged
-    }
-
-    var runtimeComponents: RuntimeComponentsSnapshot {
-        statusSnapshot.components
     }
 
     func applyReloadResult(_ result: ReloadOperationResult) {
@@ -216,8 +212,9 @@ extension NexusAppModel {
                 members: current.members
             )
         }
-        Task { @MainActor in
-            await persistGroupSelectedTarget(
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.persistGroupSelectedTarget(
                 groupTag: groupTag,
                 memberTag: memberTag,
                 expectedConfigMode: configMode,
@@ -226,7 +223,11 @@ extension NexusAppModel {
                 expectedGeneration: gen,
                 reportMissingGroupError: false
             )
+            if self.groupSelectionGenerations[key] == gen {
+                self.groupSelectionTasks[key] = nil
+            }
         }
+        groupSelectionTasks[key] = task
     }
 
     private func isRawReplayStillCurrent(generation: UInt64, expectedMode: String) -> Bool {

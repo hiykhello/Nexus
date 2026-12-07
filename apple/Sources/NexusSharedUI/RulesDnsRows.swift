@@ -97,4 +97,30 @@ internal struct RuleRowView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+internal struct RuleListRow: View {
+    let rule: RuleMetric
+    let isMatched: Bool
+    let queryableDomain: String?
+    let onQueryDomain: (String) -> Void
+
+    var body: some View {
+        if let domain = queryableDomain {
+            Button {
+                onQueryDomain(domain)
+            } label: {
+                RuleRowView(rule: rule, isMatched: isMatched)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("点击查询域名 \(domain)")
+        } else {
+            RuleRowView(rule: rule, isMatched: isMatched)
+        }
+    }
+}
 #endif

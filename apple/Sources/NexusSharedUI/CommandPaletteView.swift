@@ -30,10 +30,13 @@ public struct CommandPaletteView: View {
     public let groups: [OutboundGroupSnapshot]
     public let rules: [RuleMetric]
     public let quickActions: [CommandPaletteAction]
+    public let fakeIpV4Pool: String
+    public let fakeIpV6Pool: String
     public let onSelectNode: (String, String) -> Void
     public let onRunAction: (String) -> Void
     public let onQueryDns: @MainActor (String) async -> Result<DnsQueryResponse, Error>
     public let onFlushFakeIp: () -> Void
+    public let onCreateRule: ((String) -> Void)?
     public let onDismiss: () -> Void
 
     @State private var query: String
@@ -44,6 +47,7 @@ public struct CommandPaletteView: View {
     @State private var manualDnsTrigger: Int = 0
     @State private var lastManualDnsDomain: String?
     @FocusState private var isQueryFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     private enum PaletteEntry: Identifiable, Equatable {
@@ -65,10 +69,13 @@ public struct CommandPaletteView: View {
         groups: [OutboundGroupSnapshot],
         rules: [RuleMetric],
         quickActions: [CommandPaletteAction],
+        fakeIpV4Pool: String = "198.18.0.0/15",
+        fakeIpV6Pool: String = "fc00::/7",
         onSelectNode: @escaping (String, String) -> Void,
         onRunAction: @escaping (String) -> Void,
         onQueryDns: @escaping @MainActor (String) async -> Result<DnsQueryResponse, Error>,
         onFlushFakeIp: @escaping () -> Void,
+        onCreateRule: ((String) -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.initialQuery = initialQuery
@@ -77,10 +84,13 @@ public struct CommandPaletteView: View {
         self.groups = groups
         self.rules = rules
         self.quickActions = quickActions
+        self.fakeIpV4Pool = fakeIpV4Pool
+        self.fakeIpV6Pool = fakeIpV6Pool
         self.onSelectNode = onSelectNode
         self.onRunAction = onRunAction
         self.onQueryDns = onQueryDns
         self.onFlushFakeIp = onFlushFakeIp
+        self.onCreateRule = onCreateRule
         self.onDismiss = onDismiss
         self._query = State(initialValue: initialQuery)
     }
@@ -153,7 +163,19 @@ public struct CommandPaletteView: View {
             VStack(alignment: .leading, spacing: 10) {
                 searchHeader
                 if let explanation = domainExplanation {
-                    domainDiagnosticCard(explanation)
+                    CommandPaletteDiagnosticCard(
+                        explanation: explanation,
+                        groups: groups,
+                        isRunning: isRunning,
+                        isQueryingDns: isQueryingDns,
+                        liveDnsResult: liveDnsResult,
+                        liveDnsError: liveDnsError,
+                        fakeIpV4Pool: fakeIpV4Pool,
+                        fakeIpV6Pool: fakeIpV6Pool,
+                        onProbeDns: { triggerManualDnsProbe() },
+                        onFlushFakeIp: onFlushFakeIp,
+                        onCreateRule: onCreateRule
+                    )
                 }
                 resultsList
             }
@@ -220,7 +242,8 @@ public struct CommandPaletteView: View {
     }
 
     private var searchHeader: some View {
-        HStack(spacing: 8) {
+        let increased = contrast == .increased
+        return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -235,6 +258,10 @@ public struct CommandPaletteView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("清空输入")
@@ -245,93 +272,8 @@ public struct CommandPaletteView: View {
         .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(theme.hairlineBorder, lineWidth: 1)
+                .strokeBorder(increased ? theme.strongBorder : theme.hairlineBorder, lineWidth: increased ? 1.5 : 1)
         )
-    }
-
-    private func domainDiagnosticCard(_ exp: DomainRouteExplanation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                    .foregroundStyle(theme.accentText)
-                    .accessibilityHidden(true)
-                Text(exp.domain)
-                    .font(.subheadline.weight(.semibold).monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(exp.estimateNote)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                DeferredSpinnerView(isActive: isQueryingDns)
-                Button("DNS 查询") {
-                    triggerManualDnsProbe()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!isRunning || isQueryingDns)
-            }
-
-            HStack(spacing: 6) {
-                let ruleLabel = exp.matchedRuleIndex.map { "规则 #\($0) · \(exp.matchedRuleSummary)" } ?? exp.matchedRuleSummary
-                Text(ruleLabel)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "arrow.right")
-                    .font(.caption2)
-                    .foregroundStyle(theme.signalEmerald)
-                    .accessibilityHidden(true)
-                let targetLabel = resolvedTargetDisplayTitle(for: exp.targetTag)
-                let targetSummary = targetLabel.caseInsensitiveCompare(exp.resolvedOutbound) == .orderedSame
-                    ? exp.resolvedOutbound
-                    : "\(targetLabel) → \(exp.resolvedOutbound)"
-                Text(targetSummary)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.signalEmerald)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let rtt = exp.activeLatencyMs {
-                    Text("\(rtt) ms")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if !isRunning {
-                Text("未运行 · 本地预估")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else if let err = liveDnsError, !err.isEmpty {
-                Text("查询失败：\(err)")
-                    .font(.caption2)
-                    .foregroundStyle(theme.danger)
-            } else if let resp = liveDnsResult {
-                Divider()
-                HStack(spacing: 8) {
-                    Text(resp.rcodeName.isEmpty ? "RCODE \(resp.rcode)" : resp.rcodeName)
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(resp.rcode == 0 ? theme.signalEmerald : theme.warning)
-                    let ansText = resp.answers.prefix(2).map(\.data).joined(separator: ", ")
-                    Text(ansText.isEmpty ? "无应答记录" : ansText)
-                        .font(.caption.monospaced())
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 4)
-                    Text("TTL \(resp.ttl)s · \(resp.elapsedMs) ms")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Button("刷新 FakeIP") {
-                        onFlushFakeIp()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption2.weight(.medium))
-                }
-            }
-        }
-        .bentoCard(padding: 10, cornerRadius: 12)
     }
 
     private struct IndexedPaletteEntry: Identifiable {
@@ -360,6 +302,9 @@ public struct CommandPaletteView: View {
                     } label: {
                         entryRow(row.entry, isHighlighted: isHighlighted)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            #if os(iOS)
+                            .frame(minHeight: 44)
+                            #endif
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -422,24 +367,6 @@ public struct CommandPaletteView: View {
             }
             .padding(.vertical, 2)
         }
-    }
-
-    private func resolvedTargetDisplayTitle(for tag: String) -> String {
-        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        if lower == "direct" { return "直连" }
-        if lower == "block" || lower == "reject" { return "拦截" }
-        if let grp = groups.first(where: { $0.tag.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return grp.displayTitle
-        }
-        for grp in groups {
-            if let member = grp.members.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                return member.displayTitle
-            }
-        }
-        if lower.hasPrefix("grp_") { return "策略组" }
-        if lower.hasPrefix("ob_") { return "节点" }
-        return trimmed
     }
 
     private func moveHighlight(by delta: Int) {

@@ -104,7 +104,7 @@ public struct RouteTransitStripView: View {
                 }
             }
         }
-        .bentoCard(padding: 10)
+        .bentoCard(padding: 6, cornerRadius: 12)
     }
 
     private var stageConnector: some View {
@@ -124,7 +124,7 @@ public struct RouteTransitStripView: View {
                 secondary: inboundDetail
             )
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
     }
 
     private var routingStage: some View {
@@ -140,7 +140,7 @@ public struct RouteTransitStripView: View {
                 secondary: detail
             )
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
     }
 
     @ViewBuilder
@@ -157,7 +157,8 @@ public struct RouteTransitStripView: View {
                             if member.name == group.active {
                                 Label(member.displayTitle, systemImage: "checkmark")
                             } else {
-                                Text(member.latencyMs >= 0 ? "\(member.displayTitle) (\(member.latencyMs) ms)" : member.displayTitle)
+                                let rtt = GroupLatencySummary.effectiveLatency(member)
+                                Text(rtt.map { "\(member.displayTitle) (\($0) ms)" } ?? member.displayTitle)
                             }
                         }
                     }
@@ -194,7 +195,7 @@ public struct RouteTransitStripView: View {
                     secondary: "策略组"
                 )
             }
-            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
+            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
         }
     }
 
@@ -252,10 +253,10 @@ public struct RouteTransitStripView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: isCompactLayout ? 52 : 44, alignment: .leading)
-            .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
         .accessibilityHint("打开活跃连接列表")
     }
 
@@ -293,7 +294,7 @@ public struct RouteTransitStripView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: isCompactLayout ? 52 : 44, alignment: .leading)
-        .background(highlighted ? theme.hoverSurface : theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(highlighted ? theme.hoverSurface : theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
     }
 }

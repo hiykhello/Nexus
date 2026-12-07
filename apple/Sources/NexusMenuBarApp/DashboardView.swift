@@ -101,13 +101,16 @@ struct DashboardView: View {
                 initialQuery: model.commandPaletteInitialQuery,
                 isRunning: model.isRunning,
                 outboundMode: model.outboundMode,
-                groups: model.groups,
+                groups: model.effectiveGroups,
                 rules: model.rules,
                 quickActions: model.commandPaletteQuickActions(),
+                fakeIpV4Pool: model.workspace.dns.simple.fakeIpV4Pool,
+                fakeIpV6Pool: model.workspace.dns.simple.fakeIpV6Pool,
                 onSelectNode: { g, m in Task { await model.selectMember(group: g, member: m) } },
                 onRunAction: { id in model.runCommandPaletteAction(id) },
                 onQueryDns: { domain in await model.queryDnsForPalette(domain: domain) },
                 onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
+                onCreateRule: { domain in model.openCreateRuleForDomain(domain) },
                 onDismiss: { model.closeCommandPalette() }
             )
             .nexusTheme(preset: model.themePreset)
@@ -156,13 +159,15 @@ struct DashboardView: View {
                 workspace: model.workspace,
                 rules: model.rules,
                 outboundMode: model.outboundMode,
-                groups: model.groups,
+                groups: model.effectiveGroups,
                 dnsResponse: model.dnsResponse,
                 dnsError: model.dnsError,
                 isQueryingDns: model.isQueryingDns,
                 cacheActionMessage: model.cacheActionMessage,
                 focusSearchTrigger: model.searchFocusTrigger,
                 shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
+                pendingRuleDraftDomain: model.pendingRuleDraftDomain,
+                onConsumePendingRuleDraftDomain: { model.consumePendingRuleDraftDomain() },
                 onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
                 onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
                 onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
@@ -170,37 +175,14 @@ struct DashboardView: View {
                 onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
                 onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
                 onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
-                onRefreshRules: { Task { await model.refreshRules() } },
+                onRefreshRules: { await model.refreshRules() },
                 onQueryDns: { name, type, srv in Task { await model.runDnsQuery(name: name, type: type, server: srv) } },
                 onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
                 onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
                 onClearAllCache: { Task { await model.clearCache(scope: "all") } }
             )
         case .traffic:
-            TrafficContainerView(
-                subtab: $model.trafficSubtab,
-                connections: model.connections,
-                selectedDetail: model.selectedConnectionDetail,
-                logs: model.logs,
-                logLevel: $model.logLevel,
-                logDomainFilter: $model.logDomainFilter,
-                logSearch: $model.logSearch,
-                isStreamingLogs: model.isLogStreaming,
-                isLogsPaused: model.isLogPaused,
-                focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .traffic,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .traffic) },
-                onRefreshConnections: { Task { await model.refreshGroupsAndMetrics() } },
-                onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
-                onDismissConnectionDetail: { model.selectedConnectionDetail = nil },
-                onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
-                onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
-                onCloseAllConnections: { Task { await model.closeAllConnections() } },
-                onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
-                onRefreshLogs: { Task { await model.refreshLogs() } },
-                onClearLogs: { model.clearLogs() },
-                onToggleLogPause: { model.toggleLogPause() }
-            )
+            DashboardTrafficLeaf(model: model)
         case .settings:
             SettingsView(model: model)
         }
@@ -298,6 +280,37 @@ private struct OverviewTransitLeaf: View {
     }
 }
 
+private struct DashboardTrafficLeaf: View {
+    @Bindable var model: NexusAppModel
+
+    var body: some View {
+        TrafficContainerView(
+            subtab: $model.trafficSubtab,
+            connections: model.connections,
+            selectedDetail: model.selectedConnectionDetail,
+            logs: model.logs,
+            logLevel: $model.logLevel,
+            logDomainFilter: $model.logDomainFilter,
+            logSearch: $model.logSearch,
+            isStreamingLogs: model.isLogStreaming,
+            isLogsPaused: model.isLogPaused,
+            focusSearchTrigger: model.searchFocusTrigger,
+            shouldAutoFocusSearch: model.pendingSearchFocusSection == .traffic,
+            onConsumeSearchFocus: { model.consumeSearchFocus(for: .traffic) },
+            onRefreshConnections: { Task { await model.refreshGroupsAndMetrics() } },
+            onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
+            onDismissConnectionDetail: { model.dismissConnectionDetail() },
+            onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
+            onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
+            onCloseAllConnections: { Task { await model.closeAllConnections() } },
+            onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
+            onRefreshLogs: { await model.refreshLogs() },
+            onClearLogs: { model.clearLogs() },
+            onToggleLogPause: { model.toggleLogPause() }
+        )
+    }
+}
+
 private struct OverviewLiveMetricsLeaf: View {
     var model: NexusAppModel
 
@@ -309,7 +322,7 @@ private struct OverviewLiveMetricsLeaf: View {
             isRunning: model.isRunning,
             residentMemoryMiB: model.residentMemoryMiB,
             coreMemoryMiB: model.coreMemoryMiB,
-            workers: max(model.statusSnapshot.workers, model.hostConfig.workers),
+            workers: max(model.statusWorkers, model.hostConfig.workers),
             rxHistory: model.rxHistory,
             txHistory: model.txHistory,
             onsetMarkers: model.sparklineOnsets,

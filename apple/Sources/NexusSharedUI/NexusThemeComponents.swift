@@ -78,7 +78,7 @@ public struct BentoCardModifier: ViewModifier {
             .overlay(
                 shape.strokeBorder(
                     increased ? theme.strongBorder : theme.hairlineBorder,
-                    lineWidth: increased ? 1.25 : 1
+                    lineWidth: increased ? 1.5 : 1
                 )
             )
     }
@@ -224,7 +224,7 @@ public struct RttPillView: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(tint.opacity(0.12), in: Capsule())
+        .background(tint.opacity(theme.pillFillOpacity), in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("延迟 \(labelText)")
     }
@@ -264,12 +264,20 @@ public struct ActionErrorBanner: View {
             if let onRetry {
                 Button("重试", action: onRetry)
                     .buttonStyle(.bordered)
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #else
                     .controlSize(.small)
+                    #endif
             }
             if let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.caption2.weight(.semibold))
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("关闭错误提示")
@@ -284,7 +292,7 @@ public struct ActionErrorBanner: View {
             row
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(theme.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(theme.warning.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 }
@@ -313,7 +321,7 @@ public struct StatusBadgeView: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(tint.opacity(0.14), in: Capsule())
+        .background(tint.opacity(theme.pillFillOpacity), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }

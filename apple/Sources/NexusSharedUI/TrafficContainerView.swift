@@ -31,7 +31,7 @@ public struct TrafficContainerView: View {
     public let onCloseConnection: (String) -> Void
     public let onCloseAllConnections: () -> Void
     public let onApplyLogLevel: (String) -> Void
-    public let onRefreshLogs: () -> Void
+    public let onRefreshLogs: @MainActor () async -> Void
     public let onClearLogs: () -> Void
     public let onToggleLogPause: (() -> Void)?
     public let onExportLogs: ((String) -> Void)?
@@ -56,7 +56,7 @@ public struct TrafficContainerView: View {
         onCloseConnection: @escaping (String) -> Void,
         onCloseAllConnections: @escaping () -> Void,
         onApplyLogLevel: @escaping (String) -> Void,
-        onRefreshLogs: @escaping () -> Void,
+        onRefreshLogs: @escaping @MainActor () async -> Void,
         onClearLogs: @escaping () -> Void,
         onToggleLogPause: (() -> Void)? = nil,
         onExportLogs: ((String) -> Void)? = nil

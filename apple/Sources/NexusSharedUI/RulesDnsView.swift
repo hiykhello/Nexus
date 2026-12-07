@@ -25,6 +25,8 @@ public struct RulesDnsView: View {
     public let cacheActionMessage: String?
     public let focusSearchTrigger: Int
     public let shouldAutoFocusSearch: Bool
+    public let pendingRuleDraftDomain: String?
+    public let onConsumePendingRuleDraftDomain: () -> Void
     public let onConsumeSearchFocus: () -> Void
     public let onSelectScheme: (String) -> Void
     public let onCreateScheme: (String) -> Void
@@ -32,7 +34,7 @@ public struct RulesDnsView: View {
     public let onDeleteScheme: (String) -> Void
     public let onUpdateScheme: (WorkspaceRoutingScheme) -> Void
     public let onUpdateSimpleDns: (WorkspaceSimpleDnsConfig) -> Void
-    public let onRefreshRules: () -> Void
+    public let onRefreshRules: @MainActor () async -> Void
     public let onQueryDns: (String, String, String?) -> Void
     public let onFlushFakeIp: () -> Void
     public let onClearDnsCache: () -> Void
@@ -70,6 +72,8 @@ public struct RulesDnsView: View {
         cacheActionMessage: String?,
         focusSearchTrigger: Int = 0,
         shouldAutoFocusSearch: Bool = false,
+        pendingRuleDraftDomain: String? = nil,
+        onConsumePendingRuleDraftDomain: @escaping () -> Void = {},
         onConsumeSearchFocus: @escaping () -> Void = {},
         onSelectScheme: @escaping (String) -> Void = { _ in },
         onCreateScheme: @escaping (String) -> Void = { _ in },
@@ -77,7 +81,7 @@ public struct RulesDnsView: View {
         onDeleteScheme: @escaping (String) -> Void = { _ in },
         onUpdateScheme: @escaping (WorkspaceRoutingScheme) -> Void = { _ in },
         onUpdateSimpleDns: @escaping (WorkspaceSimpleDnsConfig) -> Void = { _ in },
-        onRefreshRules: @escaping () -> Void,
+        onRefreshRules: @escaping @MainActor () async -> Void,
         onQueryDns: @escaping (String, String, String?) -> Void,
         onFlushFakeIp: @escaping () -> Void,
         onClearDnsCache: @escaping () -> Void,
@@ -94,6 +98,8 @@ public struct RulesDnsView: View {
         self.cacheActionMessage = cacheActionMessage
         self.focusSearchTrigger = focusSearchTrigger
         self.shouldAutoFocusSearch = shouldAutoFocusSearch
+        self.pendingRuleDraftDomain = pendingRuleDraftDomain
+        self.onConsumePendingRuleDraftDomain = onConsumePendingRuleDraftDomain
         self.onConsumeSearchFocus = onConsumeSearchFocus
         self.onSelectScheme = onSelectScheme
         self.onCreateScheme = onCreateScheme
@@ -138,6 +144,8 @@ public struct RulesDnsView: View {
             case .schemes:
                 RoutingSchemesPane(
                     workspace: workspace,
+                    pendingRuleDraftDomain: pendingRuleDraftDomain,
+                    onConsumePendingRuleDraftDomain: onConsumePendingRuleDraftDomain,
                     onSelectScheme: onSelectScheme,
                     onCreateScheme: onCreateScheme,
                     onDuplicateScheme: onDuplicateScheme,
@@ -157,7 +165,7 @@ public struct RulesDnsView: View {
             }
         }
         .padding()
-        .task { if rules.isEmpty { onRefreshRules() } }
+        .task { if rules.isEmpty { await onRefreshRules() } }
         .onAppear { consumePendingSearchFocusIfNeeded() }
         .onChange(of: focusSearchTrigger) { _, _ in consumePendingSearchFocusIfNeeded() }
         .onChange(of: workspace.dns.simple) { _, next in
@@ -343,41 +351,75 @@ public struct RulesDnsView: View {
     }
 
     private var cacheControlsBar: some View {
-        HStack(spacing: 8) {
-            Button(action: onFlushFakeIp) { Label("刷新 FakeIP", systemImage: "sparkles") }
-                .buttonStyle(.bordered)
-            Button(action: onClearDnsCache) { Label("清 DNS 缓存", systemImage: "trash") }
-                .buttonStyle(.bordered)
-            Button { showClearAllConfirm = true } label: { Label("清全部缓存", systemImage: "xmark.bin") }
-                .buttonStyle(.bordered)
-            Spacer(minLength: 4)
-            if let msg = cacheActionMessage, !msg.isEmpty {
-                Text(msg).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    cacheActionButtons
+                    Spacer(minLength: 4)
+                    if let msg = cacheActionMessage, !msg.isEmpty {
+                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) { cacheActionButtons }
+                    if let msg = cacheActionMessage, !msg.isEmpty {
+                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }
 
+    @ViewBuilder
+    private var cacheActionButtons: some View {
+        Button(action: onFlushFakeIp) { Label("刷新 FakeIP", systemImage: "sparkles") }
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+        Button(action: onClearDnsCache) { Label("清 DNS 缓存", systemImage: "trash") }
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+        Button { showClearAllConfirm = true } label: { Label("清全部缓存", systemImage: "xmark.bin") }
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+    }
+
     private var rulesSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let filtered = filteredRules
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("生效规则 (\(filteredRules.count)/\(rules.count))")
+                Text("生效规则 (\(filtered.count)/\(rules.count))")
                     .font(.headline)
                 Spacer(minLength: 8)
                 TextField("搜索规则…", text: $ruleSearch)
                     .textFieldStyle(.roundedBorder)
                     .focused($isRuleSearchFocused)
                     .frame(maxWidth: 260)
-                Button(action: onRefreshRules) { Label("刷新", systemImage: "arrow.clockwise") }
+                Button {
+                    Task { await onRefreshRules() }
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
 
             if rules.isEmpty {
                 ContentUnavailableView {
                     Label("暂无生效规则", systemImage: "list.bullet.rectangle")
                 } actions: {
-                    Button("刷新", action: onRefreshRules)
-                        .buttonStyle(NexusProminentButtonStyle())
+                    Button("刷新") {
+                        Task { await onRefreshRules() }
+                    }
+                    .buttonStyle(NexusProminentButtonStyle())
                 }
-            } else if filteredRules.isEmpty {
+            } else if filtered.isEmpty {
                 ContentUnavailableView {
                     Label("未找到“\(ruleSearch)”", systemImage: "magnifyingglass")
                 } actions: {
@@ -385,27 +427,28 @@ public struct RulesDnsView: View {
                 }
             } else {
                 let activeIndex = matchedRuleIndex
-                List(filteredRules) { rule in
+                List(filtered) { rule in
                     let queryable = DomainRouteExplainer.firstQueryableDomain(in: rule.summary)
-                    RuleRowView(rule: rule, isMatched: activeIndex == rule.index)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if let queryable {
+                    RuleListRow(
+                        rule: rule,
+                        isMatched: activeIndex == rule.index,
+                        queryableDomain: queryable,
+                        onQueryDomain: { host in
+                            domainInput = host
+                            subtab = .dns
+                            triggerDnsQuery()
+                        }
+                    )
+                    .contextMenu {
+                        if let queryable {
+                            Button("查询域名") {
                                 domainInput = queryable
                                 subtab = .dns
                                 triggerDnsQuery()
                             }
                         }
-                        .contextMenu {
-                            if let queryable {
-                                Button("查询域名") {
-                                    domainInput = queryable
-                                    subtab = .dns
-                                    triggerDnsQuery()
-                                }
-                            }
-                            Button("复制条件") { NexusByteFormat.copyToClipboard(rule.summary) }
-                        }
+                        Button("复制条件") { NexusByteFormat.copyToClipboard(rule.summary) }
+                    }
                 }
                 .scrollContentBackground(.hidden)
             }

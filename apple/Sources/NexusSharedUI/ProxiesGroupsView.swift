@@ -100,16 +100,9 @@ public struct ProxiesGroupsView: View {
         self.onDeleteSubscription = onDeleteSubscription
     }
 
-    private var effectiveGroups: [OutboundGroupSnapshot] {
+    private func computeEffectiveGroups() -> [OutboundGroupSnapshot] {
         if !groups.isEmpty { return groups }
         return StandbyGroupsProjection.build(from: workspace)
-    }
-
-    private var activeGroup: OutboundGroupSnapshot? {
-        if let match = effectiveGroups.first(where: { $0.tag == selectedGroupTag }) {
-            return match
-        }
-        return effectiveGroups.first
     }
 
     private func preparedMembers(for group: OutboundGroupSnapshot) -> [OutboundMemberSnapshot] {
@@ -135,6 +128,8 @@ public struct ProxiesGroupsView: View {
     ]
 
     public var body: some View {
+        let resolvedGroups = computeEffectiveGroups()
+        let currentActive = resolvedGroups.first(where: { $0.tag == selectedGroupTag }) ?? resolvedGroups.first
         VStack(alignment: .leading, spacing: 12) {
             Picker("代理视图", selection: $subtab) {
                 ForEach(ProxiesSubtab.allCases) { tab in
@@ -146,7 +141,7 @@ public struct ProxiesGroupsView: View {
 
             switch subtab {
             case .groups:
-                groupsPane
+                groupsPane(resolvedGroups: resolvedGroups, currentActive: currentActive)
             case .nodes:
                 ProxiesNodesPane(
                     workspace: workspace,
@@ -181,19 +176,22 @@ public struct ProxiesGroupsView: View {
             )
         }
         .onAppear { consumePendingSearchFocusIfNeeded() }
-        .onChange(of: effectiveGroups.map(\.tag)) { _, tags in
+        .onChange(of: resolvedGroups.map(\.tag)) { _, tags in
             if !tags.contains(selectedGroupTag), let first = tags.first {
                 selectedGroupTag = first
             }
         }
         .onChange(of: focusSearchTrigger) { _, _ in consumePendingSearchFocusIfNeeded() }
         #if os(iOS)
-        .sensoryFeedback(.selection, trigger: activeGroup?.active ?? "")
+        .sensoryFeedback(.selection, trigger: currentActive?.active ?? "")
         #endif
     }
 
     @ViewBuilder
-    private var groupsPane: some View {
+    private func groupsPane(
+        resolvedGroups: [OutboundGroupSnapshot],
+        currentActive: OutboundGroupSnapshot?
+    ) -> some View {
         headerControls
         if let banner = lastProbeBanner, !banner.isEmpty {
             Text(banner)
@@ -203,7 +201,7 @@ public struct ProxiesGroupsView: View {
                 .padding(.vertical, 6)
                 .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        if effectiveGroups.isEmpty {
+        if resolvedGroups.isEmpty {
             ContentUnavailableView {
                 Label("暂无策略组", systemImage: "arrow.triangle.branch")
             } actions: {
@@ -211,8 +209,8 @@ public struct ProxiesGroupsView: View {
                     .buttonStyle(NexusProminentButtonStyle())
             }
         } else {
-            groupRail
-            if let group = activeGroup {
+            groupRail(resolvedGroups: resolvedGroups, activeTag: currentActive?.tag)
+            if let group = currentActive {
                 let groupSummary = GroupLatencySummary.compute(members: group.members)
                 activeGroupToolbar(group, summary: groupSummary)
                 let members = preparedMembers(for: group)
@@ -330,12 +328,12 @@ public struct ProxiesGroupsView: View {
         #endif
     }
 
-    private var groupRail: some View {
+    private func groupRail(resolvedGroups: [OutboundGroupSnapshot], activeTag: String?) -> some View {
         let increased = contrast == .increased
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(effectiveGroups) { group in
-                    let isSelected = activeGroup?.tag == group.tag
+                ForEach(resolvedGroups) { group in
+                    let isSelected = activeTag == group.tag
                     let miniSummary = GroupLatencySummary.compute(members: group.members)
                     Button {
                         selectedGroupTag = group.tag
@@ -360,7 +358,7 @@ public struct ProxiesGroupsView: View {
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
                                 isSelected ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
-                                lineWidth: (isSelected || increased) ? 1.25 : 1
+                                lineWidth: (isSelected || increased) ? 1.5 : 1
                             )
                         )
                     }
@@ -369,6 +367,7 @@ public struct ProxiesGroupsView: View {
                 }
             }
         }
+        .scrollIndicators(.hidden)
     }
 
     private func activeGroupToolbar(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {

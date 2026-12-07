@@ -76,6 +76,7 @@ public struct ProxiesNodesPane: View {
     }
 
     public var body: some View {
+        let filtered = filteredOutbounds
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TextField("搜索节点 / 协议 / 地址…", text: $searchText)
@@ -103,6 +104,9 @@ public struct ProxiesNodesPane: View {
                     Label("导入", systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
             }
 
             scopeChips
@@ -129,11 +133,31 @@ public struct ProxiesNodesPane: View {
                             Label("导入 .ovpn", systemImage: "doc.badge.plus")
                         }
                     } label: {
-                        Label("添加节点", systemImage: "plus")
+                        HStack(spacing: 6) {
+                            Label("添加节点", systemImage: "plus")
+                            Image(systemName: "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.accentFillInk)
+                        .padding(.horizontal, 14)
+                        #if os(iOS)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 44)
+                        #else
+                        .padding(.vertical, 6)
+                        #endif
+                        .background(theme.accentFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
+                    #if os(macOS)
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    #endif
                 }
-            } else if filteredOutbounds.isEmpty {
+            } else if filtered.isEmpty {
                 ContentUnavailableView {
                     Label("无匹配节点", systemImage: "magnifyingglass")
                 } actions: {
@@ -144,7 +168,7 @@ public struct ProxiesNodesPane: View {
                     .buttonStyle(.bordered)
                 }
             } else {
-                List(filteredOutbounds) { ob in
+                List(filtered) { ob in
                     OutboundNodeRow(
                         outbound: ob,
                         detourLabel: ob.detourTarget.isEmpty ? nil : workspace.targetDisplayName(for: ob.detourTarget),
@@ -253,7 +277,7 @@ public struct ProxiesNodesPane: View {
     }
 
     private var scopeChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 scopeChip(id: "__all__", title: "全部 (\(workspace.outbounds.count))")
                 scopeChip(id: "__manual__", title: "手动")
@@ -263,6 +287,7 @@ public struct ProxiesNodesPane: View {
                 }
             }
         }
+        .scrollIndicators(.hidden)
     }
 
     private func scopeChip(id: String, title: String) -> some View {
@@ -306,61 +331,95 @@ private struct OutboundNodeRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if outbound.pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(theme.accentText)
-                    }
-                    Text(outbound.displayName)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if outbound.detourBroken {
-                        Text("前置缺失")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(theme.danger)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(theme.danger.opacity(0.14), in: Capsule())
-                    } else if let detourLabel {
-                        Text("前置 · \(detourLabel)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(theme.wellSurface, in: Capsule())
-                    }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                nodeMetadata
+                Spacer(minLength: 4)
+                nodeActions
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                nodeMetadata
+                HStack(spacing: 8) {
+                    nodeActions
+                    Spacer(minLength: 0)
                 }
-                Text(endpointText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
             }
-            Spacer(minLength: 4)
-            if outbound.kind == .protocol {
-                Button("编辑", action: onEdit)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
-            Button("前置", action: onPickDetour)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            Button(action: onTogglePin) {
-                Image(systemName: outbound.pinned ? "pin.slash" : "pin")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(outbound.pinned ? "取消置顶" : "置顶")
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("删除节点")
         }
         .padding(.vertical, 2)
+    }
+
+    private var nodeMetadata: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                if outbound.pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.accentText)
+                }
+                Text(outbound.displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if outbound.detourBroken {
+                    Text("前置缺失")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.danger)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
+                } else if let detourLabel {
+                    Text("前置 · \(detourLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(theme.wellSurface, in: Capsule())
+                }
+            }
+            Text(endpointText)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder
+    private var nodeActions: some View {
+        if outbound.kind == .protocol {
+            Button("编辑", action: onEdit)
+                .buttonStyle(.bordered)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #else
+                .controlSize(.small)
+                #endif
+        }
+        Button("前置", action: onPickDetour)
+            .buttonStyle(.bordered)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #else
+            .controlSize(.small)
+            #endif
+        Button(action: onTogglePin) {
+            Image(systemName: outbound.pinned ? "pin.slash" : "pin")
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(outbound.pinned ? "取消置顶" : "置顶")
+        Button(role: .destructive, action: onDelete) {
+            Image(systemName: "trash")
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("删除节点")
     }
 }
 #endif

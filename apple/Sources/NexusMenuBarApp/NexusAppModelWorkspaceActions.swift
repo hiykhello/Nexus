@@ -437,7 +437,7 @@ extension NexusAppModel {
                 pendingBackupRestore = restored
                 let names = restored.profilesRequiringCredentialReentry.map(\.displayName)
                 pendingCredentialReentryProfiles = names
-                actionErrorMessage = "备份包含待补全凭据，请先补全：\(names.joined(separator: "、"))"
+                actionErrorMessage = "待补全凭据：\(names.joined(separator: "、"))"
                 return
             }
             let status = restored.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"

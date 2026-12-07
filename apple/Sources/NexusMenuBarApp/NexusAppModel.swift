@@ -22,12 +22,17 @@ final class NexusAppModel {
     var trafficSubtab: TrafficSubtab = .connections
     var pendingSearchFocusSection: AppSection?
     var searchFocusTrigger: Int = 0
+    var pendingRuleDraftDomain: String?
     var themePreset: NexusThemePreset = .system
     var showCommandPalette = false
     var commandPaletteInitialQuery = ""
     var isRunning = false
     var outboundMode = "rule"
+    #if os(iOS)
+    var backend: AppleTunnelBackend = .networkExtension
+    #else
     var backend: AppleTunnelBackend = .launchDaemonUtun
+    #endif
     @ObservationIgnored var _storedTunElevationMode: TunElevationMode = .persistentDaemon
     var tunElevationMode: TunElevationMode {
         get {
@@ -58,6 +63,11 @@ final class NexusAppModel {
     var isStorageBlocked: Bool { storageErrorMessage != nil }
     var actionErrorMessage: String?
     var statusSnapshot = StatusSnapshot()
+    var runtimeComponents = RuntimeComponentsSnapshot()
+    var statusRestartRequired = false
+    var statusRestartReasons: [String] = []
+    var statusWorkers: Int = 1
+    var statusListeners: Int = 0
     var pendingReloadRestartRequired = false
     var pendingReloadRestartReasons: [String] = []
     var residentMemoryMiB: Double = TunnelMemoryMonitor.currentResidentMemoryMiB()
@@ -143,6 +153,12 @@ final class NexusAppModel {
     var groupSelectionTasks: [String: Task<Void, Never>] = [:]
     var rawSelectionReplayTask: Task<Void, Never>?
     var rawSelectionReplayGeneration: UInt64 = 0
+    @ObservationIgnored var dnsQueryTask: Task<Void, Never>?
+    @ObservationIgnored var dnsQueryGeneration: UInt64 = 0
+    @ObservationIgnored var inspectConnectionTask: Task<Void, Never>?
+    @ObservationIgnored var inspectConnectionGeneration: UInt64 = 0
+    @ObservationIgnored var logsGeneration: UInt64 = 0
+    @ObservationIgnored var hasUnreadCrashBanner: Bool = false
     var lastRestoredRawConfigId: String?
     var pendingBackupRestore: WorkspaceBackupRestoreResult?
     var pendingCredentialReentryProfiles: [String] = []
@@ -198,10 +214,6 @@ final class NexusAppModel {
         )
     }
 
-    func clearActionError() {
-        actionErrorMessage = nil
-    }
-
     func openCommandPalette(initialQuery: String = "") {
         commandPaletteInitialQuery = initialQuery
         showCommandPalette = true
@@ -227,20 +239,30 @@ final class NexusAppModel {
     }
 
     var transitInboundLabel: String {
-        hostConfig.desktop.enableMixed ? "混合代理 \(mixedPortSuffix)" : "TUN"
+        if hostConfig.platform == .iOS { return "TUN" }
+        return hostConfig.desktop.enableMixed ? "混合代理 \(mixedPortSuffix)" : "TUN"
     }
 
     var transitInboundDetail: String {
         guard isRunning else { return "待机" }
-        return hostConfig.desktop.tunHttpProxyEnabled ? "TUN + 代理" : "\(statusSnapshot.listeners) 监听"
+        if hostConfig.platform == .iOS { return "\(statusListeners) 监听" }
+        return hostConfig.desktop.tunHttpProxyEnabled ? "TUN + 代理" : "\(statusListeners) 监听"
     }
 
     var miniTransitInboundLabel: String {
-        hostConfig.desktop.enableMixed ? mixedPortSuffix : "TUN"
+        if hostConfig.platform == .iOS { return "TUN" }
+        return hostConfig.desktop.enableMixed ? mixedPortSuffix : "TUN"
+    }
+
+    var effectiveGroups: [OutboundGroupSnapshot] {
+        if !groups.isEmpty { return groups }
+        guard workspace.activeRawConfig == nil else { return [] }
+        return StandbyGroupsProjection.build(from: workspace)
     }
 
     var primaryGroup: OutboundGroupSnapshot? {
-        groups.first(where: { $0.tag == WorkspaceDocument.canonicalProxyGroupTag }) ?? groups.first
+        let source = effectiveGroups
+        return source.first(where: { $0.tag == WorkspaceDocument.canonicalProxyGroupTag }) ?? source.first
     }
 
     var activeExitDisplayName: String {
@@ -290,183 +312,6 @@ final class NexusAppModel {
                 }
             }
         }
-    }
-
-    func startLiveStreams() {
-        if wsStreamTask != nil { return }
-        if statusStreamTask != nil || connectionsStreamTask != nil || logStreamTask != nil {
-            if !isLogPaused && logStreamTask == nil { startSseLogStream() }
-            return
-        }
-        let client = httpControl
-        let sinceSeq = logs.last?.seq ?? 0
-        let generation = liveStreamGeneration
-        wsStreamTask = Task { [weak self] in
-            var shouldFallbackToSse = false
-            do {
-                for try await event in client.streamControlWebSocket(
-                    channels: ControlWsChannel.allCases,
-                    since: sinceSeq,
-                    intervalMs: 1000
-                ) {
-                    guard let self, !Task.isCancelled, self.liveStreamGeneration == generation else { break }
-                    self.handleControlWsEvent(event)
-                }
-            } catch {
-                if !Task.isCancelled { shouldFallbackToSse = true }
-            }
-            guard let self, self.liveStreamGeneration == generation else { return }
-            self.wsStreamTask = nil
-            self.isWebSocketActive = false
-            if self.logStreamTask == nil { self.isLogStreaming = false }
-            if shouldFallbackToSse && !Task.isCancelled && self.isRunning {
-                self.startSseFallbackStreams()
-            }
-        }
-    }
-
-    func handleControlWsEvent(_ event: ControlWsEvent) {
-        switch event {
-        case .connected:
-            isWebSocketActive = true
-            isLogStreaming = !isLogPaused
-        case .authOk, .subscribed, .pong:
-            break
-        case .log(let entry):
-            if !isLogPaused { appendLogEntry(entry) }
-        case .connections(let snap):
-            connections = snap.connections
-        case .metrics(let snap):
-            applyStatusSnapshot(snap)
-        case .selectorChanged(let groupTag, let memberTag):
-            mirrorExternalSelectorChange(groupTag: groupTag, memberTag: memberTag)
-        case .serverError(_, let message):
-            if !message.isEmpty { actionErrorMessage = "连接中断" }
-        }
-    }
-
-    func startSseFallbackStreams() {
-        let client = httpControl
-        let generation = liveStreamGeneration
-        if statusStreamTask == nil {
-            statusStreamTask = Task { [weak self] in
-                do {
-                    for try await snap in client.streamStatus(intervalMs: 1000) {
-                        guard let self, !Task.isCancelled, self.liveStreamGeneration == generation else { break }
-                        self.applyStatusSnapshot(snap)
-                    }
-                } catch {}
-                guard let self, self.liveStreamGeneration == generation else { return }
-                self.statusStreamTask = nil
-            }
-        }
-        if connectionsStreamTask == nil {
-            connectionsStreamTask = Task { [weak self] in
-                do {
-                    for try await conns in client.streamConnections(intervalMs: 1000) {
-                        guard let self, !Task.isCancelled, self.liveStreamGeneration == generation else { break }
-                        self.connections = conns
-                    }
-                } catch {}
-                guard let self, self.liveStreamGeneration == generation else { return }
-                self.connectionsStreamTask = nil
-            }
-        }
-        if !isLogPaused && logStreamTask == nil {
-            startSseLogStream()
-        }
-    }
-
-    private func startSseLogStream() {
-        let client = httpControl
-        let sinceSeq = logs.last?.seq ?? 0
-        let generation = liveStreamGeneration
-        isLogStreaming = true
-        logStreamTask = Task { [weak self] in
-            do {
-                for try await entry in client.streamLogs(level: "trace", since: sinceSeq) {
-                    guard let self, !Task.isCancelled, self.liveStreamGeneration == generation else { break }
-                    if !self.isLogPaused { self.appendLogEntry(entry) }
-                }
-            } catch {}
-            guard let self, self.liveStreamGeneration == generation else { return }
-            self.isLogStreaming = false
-            self.logStreamTask = nil
-        }
-    }
-
-    func stopLiveStreams() {
-        liveStreamGeneration &+= 1
-        wsStreamTask?.cancel()
-        wsStreamTask = nil
-        statusStreamTask?.cancel()
-        statusStreamTask = nil
-        connectionsStreamTask?.cancel()
-        connectionsStreamTask = nil
-        logStreamTask?.cancel()
-        logStreamTask = nil
-        isWebSocketActive = false
-        isLogStreaming = false
-    }
-
-    func toggleLogPause() {
-        isLogPaused.toggle()
-        if isWebSocketActive {
-            isLogStreaming = !isLogPaused
-            return
-        }
-        if isLogPaused {
-            logStreamTask?.cancel()
-            logStreamTask = nil
-            isLogStreaming = false
-        } else if isRunning {
-            startLiveStreams()
-        }
-    }
-
-    func applyStatusSnapshot(_ snap: StatusSnapshot) {
-        statusSnapshot = snap
-        isRunning = snap.state.lowercased() == "running"
-        if !isRunning {
-            cancelPendingSelectionAndReplayTasks()
-            pendingReloadRestartRequired = false
-            pendingReloadRestartReasons = []
-        }
-        let stateTitle = snap.hasDegradedComponents ? "部分异常" : NexusDisplayCopy.coreStateTitle(snap.state)
-        statusSummary = "\(stateTitle) · \(snap.workers) 线程 · \(snap.listeners) 监听"
-        metrics = MetricsSnapshot(
-            controlGeneration: snap.controlGeneration,
-            activeSessions: snap.activeSessions,
-            uploadBytes: snap.uploadBytesTotal,
-            downloadBytes: snap.downloadBytesTotal
-        )
-        recordThroughputSample(up: snap.uploadBytesTotal, down: snap.downloadBytesTotal)
-        residentMemoryMiB = TunnelMemoryMonitor.currentResidentMemoryMiB()
-    }
-
-    func recordThroughputSample(up: UInt64, down: UInt64) {
-        let now = Date()
-        if let prev = lastSampleAt {
-            let dt = max(0.2, now.timeIntervalSince(prev))
-            let dUp = up >= lastSampleUp ? Double(up - lastSampleUp) / dt : 0
-            let dDown = down >= lastSampleDown ? Double(down - lastSampleDown) / dt : 0
-            txRateBytesPerSec = dUp
-            rxRateBytesPerSec = dDown
-            txHistory.append(dUp)
-            rxHistory.append(dDown)
-            if txHistory.count > 24 { txHistory.removeFirst(txHistory.count - 24) }
-            if rxHistory.count > 24 { rxHistory.removeFirst(rxHistory.count - 24) }
-            sparklineOnsetTracker.shiftLeft()
-        }
-        lastSampleUp = up
-        lastSampleDown = down
-        lastSampleAt = now
-    }
-
-    func appendLogEntry(_ entry: LogRingEntry) {
-        if logs.last?.seq == entry.seq { return }
-        logs.append(entry)
-        if logs.count > 500 { logs.removeFirst(logs.count - 500) }
     }
 }
 #endif

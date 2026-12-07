@@ -14,7 +14,9 @@ struct SettingsView: View {
     var body: some View {
         Form {
             appearanceThemeSection
+            #if os(macOS)
             localProxyAndLoginSection
+            #endif
             tunAndElevationSection
             controlApiAndKeychainSection
             #if os(macOS)
@@ -90,12 +92,12 @@ struct SettingsView: View {
         .background(theme.chassisBackground)
     }
 
+    #if os(macOS)
     private var localProxyAndLoginSection: some View {
         Section("本地代理与启动") {
             Toggle("本地混合代理", isOn: $model.hostConfig.desktop.enableMixed)
             TextField("监听地址", text: $model.hostConfig.desktop.mixedListen)
                 .font(.body.monospaced())
-            #if os(macOS)
             LabeledContent("开机自启", value: model.loginItemStatus.summaryText)
             HStack {
                 Button("启用自启") { model.registerLoginItem() }
@@ -105,12 +107,13 @@ struct SettingsView: View {
                 }
                 .disabled(model.loginItemStatus != .enabled && model.loginItemStatus != .requiresApproval)
             }
-            #endif
         }
     }
+    #endif
 
     private var tunAndElevationSection: some View {
         Section("TUN 与运行") {
+            #if os(macOS)
             Picker("接管方式", selection: $model.backend) {
                 ForEach(AppleTunnelBackend.allCases, id: \.self) { item in
                     Text(item.displayName).tag(item)
@@ -122,8 +125,11 @@ struct SettingsView: View {
                 LabeledContent("代理目标", value: effective.map { "\($0.host):\($0.port)" } ?? "地址无效")
                     .font(.caption.monospacedDigit())
             }
+            #endif
             Toggle("自动检测网络接口", isOn: $model.hostConfig.autoDetectInterface)
+            #if os(macOS)
             Toggle("进程识别", isOn: $model.hostConfig.findProcess)
+            #endif
 
             Stepper(value: $model.hostConfig.workers, in: 1...64) {
                 LabeledContent("并发线程", value: "\(model.hostConfig.workers)")
@@ -183,10 +189,16 @@ struct SettingsView: View {
                     bearerTokenDraft = ""
                 }
                 .disabled(bearerTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
                 if model.hasStoredBearerToken {
                     Button("清除", role: .destructive) {
                         model.clearBearerToken()
                     }
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #endif
                 }
             }
         }

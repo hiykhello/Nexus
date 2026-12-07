@@ -1,6 +1,6 @@
 import Foundation
 
-public enum WorkspaceNodeValidationError: Error, LocalizedError, Sendable, Equatable {
+public enum WorkspaceNodeValidationError: Error, LocalizedError, Sendable, Equatable, Hashable {
     case emptyName
     case unsupportedProtocol(String)
     case missingServer

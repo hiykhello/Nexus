@@ -21,7 +21,7 @@ public struct LogsPane: View {
     public let shouldAutoFocusSearch: Bool
     public let onConsumeSearchFocus: () -> Void
     public let onApplyLevel: (String) -> Void
-    public let onRefresh: () -> Void
+    public let onRefresh: @MainActor () async -> Void
     public let onClear: () -> Void
     public let onTogglePause: (() -> Void)?
     public let onExport: ((String) -> Void)?
@@ -29,7 +29,9 @@ public struct LogsPane: View {
     @State private var selectedLevelFilter: String = "all"
     @State private var copiedFeedback: Bool = false
     @State private var autoFollow: Bool = true
+    @State private var isTailVisible: Bool = true
     @State private var jumpToBottomTrigger: Int = 0
+    @State private var tailDisappearCheckTask: Task<Void, Never>?
     @FocusState private var isSearchFocused: Bool
     @Environment(\.nexusTheme) private var theme
     @ScaledMetric(relativeTo: .body) private var pickerWidth: CGFloat = 104
@@ -37,6 +39,7 @@ public struct LogsPane: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
+    private static let tailSentinelID = "__nexus_logs_tail_sentinel__"
     private let levelFilters = ["all", "error", "warn", "info", "debug", "trace"]
     private let domains = ["all", "core", "proxy", "route", "dns", "tun", "net", "tls", "quic", "state", "control"]
 
@@ -51,7 +54,7 @@ public struct LogsPane: View {
         shouldAutoFocusSearch: Bool = false,
         onConsumeSearchFocus: @escaping () -> Void = {},
         onApplyLevel: @escaping (String) -> Void,
-        onRefresh: @escaping () -> Void,
+        onRefresh: @escaping @MainActor () async -> Void,
         onClear: @escaping () -> Void,
         onTogglePause: (() -> Void)? = nil,
         onExport: ((String) -> Void)? = nil
@@ -72,7 +75,7 @@ public struct LogsPane: View {
         self.onExport = onExport
     }
 
-    private var visibleLogs: [LogRingEntry] {
+    private func computeVisibleLogs() -> [LogRingEntry] {
         let q = logSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return logs.filter { entry in
             if selectedLevelFilter != "all" && entry.level.lowercased() != selectedLevelFilter {
@@ -101,13 +104,14 @@ public struct LogsPane: View {
     }
 
     public var body: some View {
+        let visible = computeVisibleLogs()
         VStack(alignment: .leading, spacing: 10) {
-            toolbarRow
-            levelPillsRow
-            logListContent
+            toolbarRow(visible: visible)
+            levelPillsRow(visible: visible)
+            logListContent(visible: visible)
         }
         .padding()
-        .task { onRefresh() }
+        .task { await onRefresh() }
         .task(id: copiedFeedback) {
             guard copiedFeedback else { return }
             try? await Task.sleep(for: .milliseconds(1500))
@@ -116,6 +120,10 @@ public struct LogsPane: View {
         }
         .onAppear {
             consumePendingSearchFocusIfNeeded()
+        }
+        .onDisappear {
+            tailDisappearCheckTask?.cancel()
+            tailDisappearCheckTask = nil
         }
         .onChange(of: focusSearchTrigger) { _, _ in
             consumePendingSearchFocusIfNeeded()
@@ -130,15 +138,15 @@ public struct LogsPane: View {
     }
 
     @ViewBuilder
-    private var logListContent: some View {
+    private func logListContent(visible: [LogRingEntry]) -> some View {
         if logs.isEmpty {
             ContentUnavailableView {
                 Label("暂无日志", systemImage: "text.alignleft")
             } actions: {
-                Button("刷新", action: onRefresh)
+                Button("刷新") { Task { await onRefresh() } }
                     .buttonStyle(NexusProminentButtonStyle())
             }
-        } else if visibleLogs.isEmpty {
+        } else if visible.isEmpty {
             let trimmed = logSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
@@ -157,41 +165,68 @@ public struct LogsPane: View {
             }
         } else {
             ScrollViewReader { proxy in
-                List(visibleLogs) { entry in
-                    LogRowView(entry: entry)
-                        .contextMenu {
-                            Button("复制此条日志") {
-                                NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
+                List {
+                    ForEach(visible) { entry in
+                        LogRowView(entry: entry)
+                            .contextMenu {
+                                Button("复制此条日志") {
+                                    NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
+                                }
+                            }
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .id(Self.tailSentinelID)
+                        .onAppear {
+                            tailDisappearCheckTask?.cancel()
+                            tailDisappearCheckTask = nil
+                            isTailVisible = true
+                        }
+                        .onDisappear {
+                            isTailVisible = false
+                            guard autoFollow else { return }
+                            tailDisappearCheckTask?.cancel()
+                            tailDisappearCheckTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(120))
+                                guard !Task.isCancelled else { return }
+                                if !isTailVisible {
+                                    autoFollow = false
+                                }
                             }
                         }
                 }
                 .scrollContentBackground(.hidden)
                 .onAppear {
-                    if autoFollow, let lastID = visibleLogs.last?.id {
-                        proxy.scrollTo(lastID, anchor: .bottom)
+                    if autoFollow {
+                        proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
                     }
                 }
-                .onChange(of: visibleLogs.last?.id) { _, lastID in
-                    if autoFollow && !isPaused, let lastID {
-                        proxy.scrollTo(lastID, anchor: .bottom)
+                .onDisappear {
+                    tailDisappearCheckTask?.cancel()
+                    tailDisappearCheckTask = nil
+                }
+                .onChange(of: visible.last?.id) { _, lastID in
+                    if autoFollow && !isPaused && lastID != nil {
+                        proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
                     }
                 }
                 .onChange(of: jumpToBottomTrigger) { _, _ in
-                    if let lastID = visibleLogs.last?.id {
-                        proxy.scrollTo(lastID, anchor: .bottom)
-                    }
+                    proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private var toolbarRow: some View {
+    private func toolbarRow(visible: [LogRingEntry]) -> some View {
         if isCompactLayout {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     searchField
-                    overflowMenu
+                    overflowMenu(visible: visible)
                 }
                 HStack(spacing: 8) {
                     domainPicker
@@ -209,8 +244,8 @@ public struct LogsPane: View {
                     .frame(minWidth: pickerWidth, maxWidth: pickerWidth + 24)
                 pauseButton
                 refreshButton
-                copyButton
-                exportButton
+                copyButton(visible: visible)
+                exportButton(visible: visible)
                 clearButton
             }
         }
@@ -220,7 +255,6 @@ public struct LogsPane: View {
         TextField("搜索日志关键字…", text: $logSearch)
             .textFieldStyle(.roundedBorder)
             .focused($isSearchFocused)
-            .onSubmit(onRefresh)
             .accessibilityLabel("搜索日志")
     }
 
@@ -268,26 +302,28 @@ public struct LogsPane: View {
     }
 
     private var refreshButton: some View {
-        Button(action: onRefresh) {
+        Button {
+            Task { await onRefresh() }
+        } label: {
             Label("刷新", systemImage: "arrow.clockwise")
         }
     }
 
-    private var copyButton: some View {
+    private func copyButton(visible: [LogRingEntry]) -> some View {
         Button {
-            NexusByteFormat.copyToClipboard(formatLogsSnapshot(visibleLogs))
+            NexusByteFormat.copyToClipboard(formatLogsSnapshot(visible))
             copiedFeedback = true
         } label: {
             Label(copiedFeedback ? "已复制" : "复制", systemImage: "doc.on.doc")
         }
-        .disabled(visibleLogs.isEmpty)
+        .disabled(visible.isEmpty)
     }
 
     @ViewBuilder
-    private var exportButton: some View {
+    private func exportButton(visible: [LogRingEntry]) -> some View {
         if let onExport {
-            Button("导出") { onExport(formatLogsSnapshot(visibleLogs)) }
-                .disabled(visibleLogs.isEmpty)
+            Button("导出") { onExport(formatLogsSnapshot(visible)) }
+                .disabled(visible.isEmpty)
         }
     }
 
@@ -296,21 +332,23 @@ public struct LogsPane: View {
             .disabled(logs.isEmpty)
     }
 
-    private var overflowMenu: some View {
+    private func overflowMenu(visible: [LogRingEntry]) -> some View {
         Menu {
-            Button(action: onRefresh) {
+            Button {
+                Task { await onRefresh() }
+            } label: {
                 Label("刷新", systemImage: "arrow.clockwise")
             }
             Button {
-                NexusByteFormat.copyToClipboard(formatLogsSnapshot(visibleLogs))
+                NexusByteFormat.copyToClipboard(formatLogsSnapshot(visible))
                 copiedFeedback = true
             } label: {
                 Label(copiedFeedback ? "已复制" : "复制日志", systemImage: "doc.on.doc")
             }
-            .disabled(visibleLogs.isEmpty)
+            .disabled(visible.isEmpty)
             if let onExport {
-                Button("导出日志") { onExport(formatLogsSnapshot(visibleLogs)) }
-                    .disabled(visibleLogs.isEmpty)
+                Button("导出日志") { onExport(formatLogsSnapshot(visible)) }
+                    .disabled(visible.isEmpty)
             }
             Divider()
             Button("清空日志", role: .destructive, action: onClear)
@@ -318,20 +356,21 @@ public struct LogsPane: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.title3)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
         }
         .accessibilityLabel("更多日志操作")
-        #if os(iOS)
-        .frame(minWidth: 44, minHeight: 44)
-        #endif
     }
 
-    private var levelPillsRow: some View {
+    private func levelPillsRow(visible: [LogRingEntry]) -> some View {
         HStack(spacing: 8) {
             StatusBadgeView(isOnline: isStreaming && !isPaused, label: isPaused ? "已暂停" : "已连接")
             Text("显示")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(levelFilters, id: \.self) { level in
                         let active = selectedLevelFilter == level
@@ -344,7 +383,7 @@ public struct LogsPane: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(
-                                    active ? pillTint.opacity(0.18) : theme.wellSurface,
+                                    active ? pillTint.opacity(theme.pillFillOpacity) : theme.wellSurface,
                                     in: Capsule()
                                 )
                                 .foregroundStyle(active ? pillTint : .secondary)
@@ -361,30 +400,32 @@ public struct LogsPane: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
-                                autoFollow ? theme.accentFill.opacity(0.16) : theme.wellSurface,
+                                autoFollow ? theme.accentFill.opacity(theme.pillFillOpacity) : theme.wellSurface,
                                 in: Capsule()
                             )
                             .foregroundStyle(autoFollow ? theme.accentText : .secondary)
                     }
                     .buttonStyle(NexusPillButtonStyle())
                     .accessibilityAddTraits(autoFollow ? .isSelected : [])
-                    if !visibleLogs.isEmpty && !autoFollow {
+                    if !visible.isEmpty && (!autoFollow || !isTailVisible) {
                         Button {
+                            autoFollow = true
                             jumpToBottomTrigger &+= 1
                         } label: {
                             Label("跳至最新", systemImage: "arrow.down.to.line")
-                                .font(.caption2.weight(.medium))
+                                .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
-                                .background(theme.wellSurface, in: Capsule())
-                                .foregroundStyle(.secondary)
+                                .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
+                                .foregroundStyle(theme.accentText)
                         }
                         .buttonStyle(NexusPillButtonStyle())
                         .accessibilityLabel("滚动到最新日志")
                     }
                 }
             }
-            Text("\(visibleLogs.count) 条")
+            .scrollIndicators(.hidden)
+            Text("\(visible.count) 条")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
         }

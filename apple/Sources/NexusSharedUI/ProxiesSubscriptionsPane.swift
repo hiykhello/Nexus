@@ -138,11 +138,20 @@ public struct ProxiesSubscriptionsPane: View {
                 Spacer()
                 Button("更新") { onRefreshSubscription(sub.id) }
                     .buttonStyle(.bordered)
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #else
                     .controlSize(.small)
+                    #endif
                 Button(role: .destructive) { pendingDeleteSub = sub } label: {
                     Image(systemName: "trash")
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                        #endif
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("删除订阅")
             }
             if !sub.url.isEmpty {
                 let displayURL = WorkspaceSecretVault.hasAnyKeychainScheme(sub.url)
@@ -206,6 +215,9 @@ internal struct GroupEditorSheet: View {
                     Spacer()
                     Button("已选 \(staticMembers.count) 项") { showMemberPicker = true }
                         .buttonStyle(.bordered)
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #endif
                 }
             }
             .formStyle(.grouped)

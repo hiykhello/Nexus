@@ -459,4 +459,23 @@ final class NodeEndpointEditorTests: XCTestCase {
         XCTAssertTrue(violations.contains(legacyIndCache))
         XCTAssertTrue(violations.contains("outbound " + "type=" + "\"wireguard\""))
     }
+
+    func testWorkspaceNodeValidationErrorConformsToHashable() {
+        let errors: [WorkspaceNodeValidationError] = [
+            .emptyName,
+            .emptyName,
+            .unsupportedProtocol("vmess"),
+            .missingServer,
+            .invalidPort(0),
+            .missingCredential("UUID"),
+            .invalidField(field: "MTU", detail: "范围无效"),
+            .detourCycle,
+        ]
+        let unique = Set(errors)
+        XCTAssertEqual(unique.count, 7)
+        XCTAssertTrue(unique.contains(.emptyName))
+        XCTAssertTrue(unique.contains(.invalidPort(0)))
+        XCTAssertTrue(unique.contains(.invalidField(field: "MTU", detail: "范围无效")))
+        XCTAssertFalse(unique.contains(.invalidPort(443)))
+    }
 }

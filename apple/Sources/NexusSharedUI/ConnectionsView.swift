@@ -66,7 +66,7 @@ public struct ConnectionsView: View {
         self.onCloseAll = onCloseAll
     }
 
-    private var filtered: [ActiveConnectionSnapshot] {
+    private func computeFilteredConnections() -> [ActiveConnectionSnapshot] {
         let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return connections.filter { conn in
             switch pathFilter {
@@ -88,22 +88,27 @@ public struct ConnectionsView: View {
         }
     }
 
-    #if os(macOS)
-    private var sortedConnections: [ActiveConnectionSnapshot] {
-        filtered.sorted(using: sortOrder)
-    }
-    #endif
+    private struct ConnectionAggregates {
+        let filtered: [ActiveConnectionSnapshot]
+        let totalUpload: UInt64
+        let totalDownload: UInt64
+        let maxTotalBytes: UInt64
 
-    private var totalUpload: UInt64 {
-        filtered.reduce(0) { $0 &+ $1.uploadBytes }
-    }
-
-    private var totalDownload: UInt64 {
-        filtered.reduce(0) { $0 &+ $1.downloadBytes }
-    }
-
-    private var maxConnectionTrafficBytes: UInt64 {
-        filtered.map { $0.uploadBytes &+ $0.downloadBytes }.max() ?? 1
+        init(filtered: [ActiveConnectionSnapshot]) {
+            self.filtered = filtered
+            var up: UInt64 = 0
+            var down: UInt64 = 0
+            var peak: UInt64 = 1
+            for conn in filtered {
+                up &+= conn.uploadBytes
+                down &+= conn.downloadBytes
+                let total = conn.uploadBytes &+ conn.downloadBytes
+                if total > peak { peak = total }
+            }
+            self.totalUpload = up
+            self.totalDownload = down
+            self.maxTotalBytes = peak
+        }
     }
 
     private var detailPresentedBinding: Binding<Bool> {
@@ -119,10 +124,11 @@ public struct ConnectionsView: View {
     }
 
     public var body: some View {
+        let aggregates = ConnectionAggregates(filtered: computeFilteredConnections())
         VStack(alignment: .leading, spacing: 10) {
             filterToolbar
-            summaryHeader
-            mainContent
+            summaryHeader(aggregates: aggregates)
+            mainContent(aggregates: aggregates)
         }
         .padding()
         #if os(macOS)
@@ -131,7 +137,7 @@ public struct ConnectionsView: View {
                 ScrollView {
                     ConnectionDetailCard(
                         detail: detail,
-                        maxTotalBytes: maxConnectionTrafficBytes,
+                        maxTotalBytes: aggregates.maxTotalBytes,
                         onDiagnoseDomain: onDiagnoseDomain,
                         onDismiss: {
                             selectedRowID = nil
@@ -150,7 +156,7 @@ public struct ConnectionsView: View {
                     ScrollView {
                         ConnectionDetailCard(
                             detail: detail,
-                            maxTotalBytes: maxConnectionTrafficBytes,
+                            maxTotalBytes: aggregates.maxTotalBytes,
                             onDiagnoseDomain: onDiagnoseDomain,
                             onDismiss: nil
                         )
@@ -273,19 +279,19 @@ public struct ConnectionsView: View {
         #endif
     }
 
-    private var summaryHeader: some View {
+    private func summaryHeader(aggregates: ConnectionAggregates) -> some View {
         HStack(spacing: 12) {
-            Text("连接数 \(filtered.count) / \(connections.count)")
+            Text("连接数 \(aggregates.filtered.count) / \(connections.count)")
                 .font(.caption.weight(.medium).monospacedDigit())
             Spacer(minLength: 6)
-            LiveRateLabel(text: NexusByteFormat.bytes(totalUpload), systemImage: "arrow.up", tint: .secondary)
-            LiveRateLabel(text: NexusByteFormat.bytes(totalDownload), systemImage: "arrow.down", tint: .secondary)
+            LiveRateLabel(text: NexusByteFormat.bytes(aggregates.totalUpload), systemImage: "arrow.up", tint: .secondary)
+            LiveRateLabel(text: NexusByteFormat.bytes(aggregates.totalDownload), systemImage: "arrow.down", tint: .secondary)
         }
         .padding(.horizontal, 4)
     }
 
     @ViewBuilder
-    private var mainContent: some View {
+    private func mainContent(aggregates: ConnectionAggregates) -> some View {
         if connections.isEmpty {
             ContentUnavailableView {
                 Label("暂无活跃连接", systemImage: "network")
@@ -293,7 +299,7 @@ public struct ConnectionsView: View {
                 Button("刷新", action: onRefresh)
                     .buttonStyle(NexusProminentButtonStyle())
             }
-        } else if filtered.isEmpty {
+        } else if aggregates.filtered.isEmpty {
             let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
@@ -309,16 +315,17 @@ public struct ConnectionsView: View {
             }
         } else {
             #if os(macOS)
-            macConnectionsTable
+            macConnectionsTable(filtered: aggregates.filtered, maxBytes: aggregates.maxTotalBytes)
             #else
-            mobileConnectionsList
+            mobileConnectionsList(filtered: aggregates.filtered, maxBytes: aggregates.maxTotalBytes)
             #endif
         }
     }
 
     #if os(macOS)
-    private var macConnectionsTable: some View {
-        Table(sortedConnections, selection: $selectedRowID, sortOrder: $sortOrder) {
+    private func macConnectionsTable(filtered: [ActiveConnectionSnapshot], maxBytes: UInt64) -> some View {
+        let sorted = filtered.sorted(using: sortOrder)
+        return Table(sorted, selection: $selectedRowID, sortOrder: $sortOrder) {
             TableColumn("目标", value: \.target) { conn in
                 let label = conn.target.isEmpty ? ":\(conn.destinationPort)" : conn.target
                 Text(label)
@@ -330,14 +337,9 @@ public struct ConnectionsView: View {
             .width(min: 150, ideal: 240)
 
             TableColumn("出站", value: \.outboundDisplayTitle) { conn in
-                let out = conn.outboundDisplayTitle.isEmpty ? conn.path : conn.outboundDisplayTitle
-                Text(out)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(out)
+                ConnectionOutboundCapsule(conn: conn)
             }
-            .width(min: 80, ideal: 115)
+            .width(min: 84, ideal: 118)
 
             TableColumn("协议", value: \.protocolName) { conn in
                 Text(conn.protocolName)
@@ -354,11 +356,18 @@ public struct ConnectionsView: View {
             .width(min: 72, ideal: 86)
 
             TableColumn("下载", value: \.downloadBytes) { conn in
-                Text(NexusByteFormat.bytes(conn.downloadBytes))
-                    .font(.caption.monospacedDigit())
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(NexusByteFormat.bytes(conn.downloadBytes))
+                        .font(.caption.monospacedDigit())
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    TrafficShareMicroBar(
+                        uploadBytes: conn.uploadBytes,
+                        downloadBytes: conn.downloadBytes,
+                        maxTotalBytes: maxBytes
+                    )
+                }
             }
-            .width(min: 72, ideal: 86)
+            .width(min: 84, ideal: 102)
 
             TableColumn("时长", value: \.durationMs) { conn in
                 Text("\(conn.durationMs) ms")
@@ -385,9 +394,8 @@ public struct ConnectionsView: View {
     #endif
 
     #if !os(macOS)
-    private var mobileConnectionsList: some View {
-        let maxBytes = maxConnectionTrafficBytes
-        return List(filtered) { conn in
+    private func mobileConnectionsList(filtered: [ActiveConnectionSnapshot], maxBytes: UInt64) -> some View {
+        List(filtered) { conn in
             Button {
                 triggerInspect(conn.id)
             } label: {
@@ -411,51 +419,4 @@ public struct ConnectionsView: View {
     }
     #endif
 }
-
-#if !os(macOS)
-private struct ConnectionRowView: View {
-    let conn: ActiveConnectionSnapshot
-    let maxTotalBytes: UInt64
-
-    private var targetText: String {
-        conn.target.isEmpty ? ":\(conn.destinationPort)" : conn.target
-    }
-
-    private var inboundText: String {
-        NexusDisplayCopy.connectionInboundLabel(inbound: conn.inbound, listener: conn.listener)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(conn.outboundDisplayTitle.isEmpty ? conn.path : conn.outboundDisplayTitle) → \(targetText)")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("\(conn.protocolName.uppercased()) · \(inboundText) · \(conn.durationMs) ms\(conn.routeRule.isEmpty ? "" : " · \(conn.routeRule)")")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("↓ \(NexusByteFormat.bytes(conn.downloadBytes))")
-                        .font(.caption.monospacedDigit())
-                    Text("↑ \(NexusByteFormat.bytes(conn.uploadBytes))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            TrafficShareMicroBar(
-                uploadBytes: conn.uploadBytes,
-                downloadBytes: conn.downloadBytes,
-                maxTotalBytes: maxTotalBytes
-            )
-        }
-        .padding(.vertical, 2)
-    }
-}
-#endif
 #endif

@@ -82,5 +82,18 @@ extension NexusAppModel {
             }
         }
     }
+
+    func openCreateRuleForDomain(_ domain: String) {
+        let clean = DomainRouteExplainer.normalizeHost(domain)
+        guard !clean.isEmpty else { return }
+        pendingRuleDraftDomain = clean
+        selectedSection = .routing
+        routingSubtab = .schemes
+        closeCommandPalette()
+    }
+
+    func consumePendingRuleDraftDomain() {
+        pendingRuleDraftDomain = nil
+    }
 }
 #endif

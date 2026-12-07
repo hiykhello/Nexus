@@ -4,8 +4,8 @@ import SwiftUI
 import NexusCoreBridge
 
 /// Standby offline projection from Workspace v2 SQLite `groups` + `outbounds` into `OutboundGroupSnapshot`s.
-internal enum StandbyGroupsProjection {
-    static func build(from workspace: WorkspaceDocument) -> [OutboundGroupSnapshot] {
+public enum StandbyGroupsProjection {
+    public static func build(from workspace: WorkspaceDocument) -> [OutboundGroupSnapshot] {
         let outboundsById = Dictionary(uniqueKeysWithValues: workspace.outbounds.map { ($0.id, $0) })
         let groupsById = Dictionary(uniqueKeysWithValues: workspace.groups.map { ($0.id, $0) })
         return workspace.groups.map { grp in
@@ -157,7 +157,7 @@ internal struct ProxyNodeCard: View {
         .overlay(
             shape.strokeBorder(
                 isActive ? theme.signalEmeraldFill.opacity(0.6) : (increased ? theme.strongBorder : theme.hairlineBorder),
-                lineWidth: (isActive || increased) ? 1.25 : 1
+                lineWidth: (isActive || increased) ? 1.5 : 1
             )
         )
     }
