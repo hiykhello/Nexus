@@ -12,7 +12,7 @@ export namespace desktop {
 
     struct UiPrefs {
         std::string theme_preference = "system";
-        std::string accent_preset = "ocean";
+        std::string accent_preset = "sage";
         float window_opacity = 1.0f;
         bool blur_enabled = false;
         std::string language = "system";

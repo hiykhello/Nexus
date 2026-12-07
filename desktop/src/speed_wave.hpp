@@ -193,9 +193,7 @@ namespace desktop_ui_helpers {
         std::string rx_line = wave_detail::emit_solid_bezier(rx, capacity, width, height, y_scale);
         std::string rx_area = std::format("{} L {:.1f} {:.1f} L 0.0 {:.1f} Z", rx_line, width, height + 4.0, height + 4.0);
         std::string tx_dashed = wave_detail::emit_dashed_polyline(tx, capacity, width, height, y_scale, 7.5, 4.5);
-        double const tx_top = std::max(min_scale_kib, tx.max_h * 1.12);
-        double const tx_y_scale = (height - 2.0) / tx_top;
-        std::string tx_line = wave_detail::emit_solid_bezier(tx, capacity, width, height, tx_y_scale);
+        std::string tx_line = wave_detail::emit_solid_bezier(tx, capacity, width, height, y_scale);
         std::string tx_area = std::format("{} L {:.1f} {:.1f} L 0.0 {:.1f} Z", tx_line, width, height + 4.0, height + 4.0);
         return {std::move(rx_area), std::move(rx_line), std::move(tx_dashed), top, std::move(tx_area), std::move(tx_line)};
     }

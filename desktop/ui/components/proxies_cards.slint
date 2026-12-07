@@ -88,16 +88,17 @@ export component ProxyGridCard inherits Rectangle {
         || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
 
     forward-focus: fs;
-    height: 82px;
-    border-radius: 16px;
-    border-width: fs.has-focus ? 2px : root.selected ? 1.5px : 0px;
-    border-color: fs.has-focus ? Theme.accent : root.selected ? Theme.accent : transparent;
+    height: 80px;
+    border-radius: 12px;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : root.selected ? Theme.accent : Theme.card-border;
     background: root.selected
         ? Theme.accent-soft
         : ta.pressed ? Theme.control-fill-pressed
-        : ta.has-hover ? Theme.inset-bg
-        : Theme.well-bg;
-    transform-scale: ta.pressed ? 0.98 : 1.0;
+        : ta.has-hover ? Theme.well-bg
+        : Theme.card-surface;
+    clip: true;
+    transform-scale: ta.pressed ? 0.985 : 1.0;
     animate background { duration: Motion.fast; }
     animate border-color { duration: Motion.fast; }
     animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
@@ -113,6 +114,15 @@ export component ProxyGridCard inherits Rectangle {
         }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    if root.selected : Rectangle {
+        x: 0px;
+        y: 12px;
+        width: 3px;
+        height: max(0px, parent.height - 24px);
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
 
     VerticalLayout {
         padding-left: 14px;
@@ -200,13 +210,24 @@ export component OutboundGridCard inherits Rectangle {
     callback delete-clicked();
 
     height: 92px;
-    border-radius: 16px;
-    border-width: root.active ? 1.5px : 0px;
-    border-color: root.active ? Theme.accent : transparent;
-    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.inset-bg : Theme.well-bg;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.card-border;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.well-bg : Theme.card-surface;
+    clip: true;
     animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
 
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    if root.active : Rectangle {
+        x: 0px;
+        y: 12px;
+        width: 3px;
+        height: max(0px, parent.height - 24px);
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
 
     VerticalLayout {
         padding-left: 14px;

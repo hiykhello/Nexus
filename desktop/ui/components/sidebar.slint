@@ -18,7 +18,7 @@ component NavRailItem inherits Rectangle {
 
     forward-focus: fs;
     height: 40px;
-    border-radius: 20px;
+    border-radius: 12px;
     border-width: fs.has-focus ? 2px : 0px;
     border-color: fs.has-focus ? Theme.accent : transparent;
     background:
@@ -88,8 +88,17 @@ component NavRailItem inherits Rectangle {
         }
     }
 
+    if root.active : Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 18px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
     Image {
-        x: root.collapsed ? (parent.width - self.width) / 2 : 12px;
+        x: root.collapsed ? (parent.width - self.width) / 2 : 13px;
         y: (parent.height - self.height) / 2;
         width: 18px;
         height: 18px;
@@ -126,7 +135,7 @@ component RailUtilityButton inherits Rectangle {
 
     forward-focus: fs;
     height: 36px;
-    border-radius: 18px;
+    border-radius: 10px;
     border-width: fs.has-focus ? 2px : 0px;
     border-color: fs.has-focus ? Theme.accent : transparent;
     background: ta.pressed ? Theme.rail-hover-bg.brighter(0.12) : ta.has-hover ? Theme.rail-hover-bg : transparent;
@@ -237,6 +246,14 @@ export component Sidebar inherits Rectangle {
     background: Theme.rail-bg;
     clip: true;
     animate width { duration: Motion.fluid; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0px;
+        width: 1px;
+        height: 100%;
+        background: Theme.rail-border;
+    }
 
     VerticalLayout {
         padding-left: 10px;

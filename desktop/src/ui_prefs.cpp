@@ -171,8 +171,8 @@ namespace desktop {
         UiPrefs p{};
         auto th = json_get_string(o, "theme", "system");
         p.theme_preference = normalize_theme_pref(th);
-        auto ac = json_get_string(o, "accent", "ocean");
-        if (ac == "ocean" || ac == "emerald" || ac == "violet" || ac == "amber" || ac == "rose") p.accent_preset = std::move(ac);
+        auto ac = json_get_string(o, "accent", "sage");
+        if (ac == "sage" || ac == "ocean" || ac == "emerald" || ac == "violet" || ac == "amber" || ac == "rose") p.accent_preset = std::move(ac);
         p.window_opacity = get_f("window_opacity", p.window_opacity, 0.40f, 1.0f);
         p.blur_enabled = json_get_bool(o, "blur_enabled", p.blur_enabled);
         auto lg = json_get_string(o, "language", "system");

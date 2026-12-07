@@ -72,11 +72,12 @@ namespace desktop_ui_helpers {
             : p.theme_preference == "amber" ? nexus_ui::ThemePreference::Amber
             : nexus_ui::ThemePreference::System);
         theme.set_accent_preset(
-            p.accent_preset == "emerald" ? nexus_ui::AccentPreset::Emerald
+            p.accent_preset == "ocean" ? nexus_ui::AccentPreset::Ocean
+            : p.accent_preset == "emerald" ? nexus_ui::AccentPreset::Emerald
             : p.accent_preset == "violet" ? nexus_ui::AccentPreset::Violet
             : p.accent_preset == "amber" ? nexus_ui::AccentPreset::Amber
             : p.accent_preset == "rose" ? nexus_ui::AccentPreset::Rose
-            : nexus_ui::AccentPreset::Ocean);
+            : nexus_ui::AccentPreset::Sage);
         theme.set_blur_enabled(p.blur_enabled);
         theme.set_window_opacity(std::clamp(p.window_opacity, 0.40f, 1.0f));
 
@@ -103,10 +104,11 @@ namespace desktop_ui_helpers {
             : pref == nexus_ui::ThemePreference::Obsidian ? "obsidian"
             : pref == nexus_ui::ThemePreference::Amber ? "amber" : "system";
         auto accent = theme.get_accent_preset();
-        p.accent_preset = accent == nexus_ui::AccentPreset::Emerald ? "emerald"
+        p.accent_preset = accent == nexus_ui::AccentPreset::Ocean ? "ocean"
+            : accent == nexus_ui::AccentPreset::Emerald ? "emerald"
             : accent == nexus_ui::AccentPreset::Violet ? "violet"
             : accent == nexus_ui::AccentPreset::Amber ? "amber"
-            : accent == nexus_ui::AccentPreset::Rose ? "rose" : "ocean";
+            : accent == nexus_ui::AccentPreset::Rose ? "rose" : "sage";
         p.blur_enabled = theme.get_blur_enabled();
         p.window_opacity = std::clamp(theme.get_window_opacity(), 0.40f, 1.0f);
         p.outbound_mode = std::string(ui.get_outbound_mode());

@@ -218,6 +218,7 @@ namespace desktop_ui_helpers {
 
         std::vector<nexus_ui::WorkspaceProfileRow> all_rows, filt_rows, dash_rows;
         int manual_count = 0;
+        std::string active_proto;
         all_rows.reserve(ctx.doc.outbounds.size());
         for (auto const& ob : ctx.doc.outbounds) {
             std::string eff_sub = ob.subscription_id.empty() ? "manual" : ob.subscription_id;
@@ -232,12 +233,16 @@ namespace desktop_ui_helpers {
             bool const det_broken = ob.detour_broken || (!ob.detour_target.empty() && !desktop::find_outbound(ctx.doc, ob.detour_target) && !desktop::find_group(ctx.doc, ob.detour_target));
             auto sub_it = sub_names.find(eff_sub);
             auto d_it = delays.find(ob.id);
+            bool const is_sel = (ob.id == proxy_sel);
+            if (is_sel) {
+                active_proto = det_name.empty() ? badge : (badge + " → " + det_name);
+            }
             nexus_ui::WorkspaceProfileRow row{
                 slint::SharedString(ob.id), slint::SharedString(ob.tag), slint::SharedString(ob.name.empty() ? ob.id : ob.name),
                 slint::SharedString(badge), slint::SharedString(endpoint),
                 slint::SharedString(ob.detour_target), slint::SharedString(det_name), det_broken,
                 slint::SharedString(eff_sub), slint::SharedString(sub_it != sub_names.end() ? sub_it->second : ""),
-                d_it != delays.end() ? d_it->second : -1, ob.pinned, ob.id == proxy_sel,
+                d_it != delays.end() ? d_it->second : -1, ob.pinned, is_sel,
             };
             bool scope_ok = (rail_kind != "scope") || rail_id == "all" || (rail_id == "manual" && is_manual) || (eff_sub == rail_id);
             bool dash_ok = dash_filter.empty() || dash_filter == "all" || (dash_filter == "manual" && is_manual) || (eff_sub == dash_filter);
@@ -254,6 +259,7 @@ namespace desktop_ui_helpers {
             std::ranges::stable_sort(filt_rows, [](auto const& a, auto const& b) { return std::string_view(a.name) < std::string_view(b.name); });
         }
         ws.set_manual_outbound_count(manual_count);
+        ws.set_active_outbound_proto(slint::SharedString(active_proto));
         sync_vector_model(*ctx.outbounds_model, all_rows);
         sync_vector_model(*ctx.filtered_outbounds_model, filt_rows);
         sync_vector_model(*ctx.dash_outbounds_model, dash_rows);

@@ -119,7 +119,7 @@ namespace desktop_ui_helpers {
 
             auto dl_parts = split_rate_parts(down_kib);
             auto ul_parts = split_rate_parts(up_kib);
-            auto dual = build_dual_speed_wave_paths(down_kib_s, up_kib_s, kSlots, 8.0, 560.0, 56.0);
+            auto dual = build_dual_speed_wave_paths(down_kib_s, up_kib_s, kSlots, 8.0, 560.0, 172.0);
             return {
                 format_rate_human(up_kib), format_rate_human(down_kib),
                 std::move(dl_parts.value), std::move(dl_parts.unit),

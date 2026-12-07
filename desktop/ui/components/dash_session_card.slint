@@ -1,0 +1,222 @@
+import { ControlInspectState } from "../control_inspect_state.slint";
+import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
+import { Theme } from "../theme.slint";
+import { WorkspaceState } from "../workspace_state.slint";
+
+component SessionKvRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> clickable: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 7px;
+    background: (root.clickable && ta.has-hover) ? Theme.well-bg : transparent;
+    animate background { duration: Motion.fast; }
+
+    ta := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 8px;
+
+        Text {
+            text: root.label;
+            font-size: 12.5px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Text {
+            text: root.value;
+            font-size: 12.5px;
+            font-weight: 700;
+            font-family: Theme.mono-font;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component ActionIngressRow inherits Rectangle {
+    in property <string> label;
+    in property <string> summary;
+    in property <bool> active: false;
+    in property <color> dot-color: Theme.live-emerald;
+    callback clicked();
+
+    forward-focus: fs;
+    height: 40px;
+    border-radius: 10px;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (ta.has-hover ? Theme.well-border : Theme.hairline-subtle);
+    background: ta.pressed ? Theme.control-fill-pressed
+        : ta.has-hover ? Theme.inset-bg
+        : Theme.well-bg;
+    transform-scale: ta.pressed ? 0.985 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3.5px;
+            background: root.active ? root.dot-color : Theme.offline-fg;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.label;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.summary;
+            font-size: 11.5px;
+            font-weight: 600;
+            font-family: Theme.mono-font;
+            color: root.active ? Theme.text-secondary : Theme.text-muted;
+            vertical-alignment: center;
+        }
+
+        Image {
+            width: 13px;
+            height: 13px;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("../icons/chevron-right.svg");
+            colorize: ta.has-hover ? Theme.text-primary : Theme.text-muted;
+        }
+    }
+}
+
+export component DashboardSessionCard inherits Rectangle {
+    in property <bool> compact: false;
+    in property <bool> core-running: false;
+    in property <int> active-sessions: 0;
+    in property <int> active-rule-count: 0;
+    in property <string> upload-total: "0 B";
+    in property <string> download-total: "0 B";
+    in property <bool> tun-enabled: false;
+    in property <bool> mixed-enabled: true;
+    in property <string> mixed-port: "7890";
+    in property <bool> socks-enabled: false;
+    in property <string> socks-port: "10808";
+    in property <bool> http-enabled: false;
+    in property <string> http-port: "10809";
+
+    callback open-connections();
+    callback open-routing();
+    callback open-inbounds();
+
+    property <int> eff-rules: ControlInspectState.live-rules.length > 0
+        ? ControlInspectState.live-rules.length
+        : root.active-rule-count;
+    property <bool> eff-tun: root.tun-enabled || WorkspaceState.host-enable-tun;
+    property <int> inbound-proto-count:
+        (root.mixed-enabled ? 1 : 0) + (root.socks-enabled ? 1 : 0) + (root.http-enabled ? 1 : 0);
+    property <string> inbound-summary:
+        root.inbound-proto-count == 0 ? I18n.t("未开启", "Off")
+        : root.inbound-proto-count > 1 ? "\{root.inbound-proto-count} " + I18n.t("协议", "protos")
+        : root.mixed-enabled ? (":" + root.mixed-port)
+        : root.socks-enabled ? (":" + root.socks-port)
+        : (":" + root.http-port);
+
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+
+    VerticalLayout {
+        padding: root.compact ? 16px : 20px;
+        spacing: 8px;
+
+        Text {
+            text: I18n.t("会话概况", "Session Overview");
+            font-size: 14.5px;
+            font-weight: 700;
+            color: Theme.text-primary;
+        }
+
+        Rectangle { height: 2px; }
+
+        SessionKvRow {
+            label: I18n.t("活跃连接", "Connections");
+            value: "\{root.active-sessions}";
+            clickable: true;
+            clicked => { root.open-connections(); }
+        }
+
+        SessionKvRow {
+            label: I18n.t("本会话总计", "Session Total");
+            value: "↑ " + root.upload-total + "  ↓ " + root.download-total;
+        }
+
+        SessionKvRow {
+            label: I18n.t("规则规模", "Rules");
+            value: root.eff-rules > 0
+                ? ("\{root.eff-rules}" + I18n.t(" 条", ""))
+                : "--";
+            clickable: true;
+            clicked => { root.open-routing(); }
+        }
+
+        Rectangle { vertical-stretch: 1; min-height: 4px; }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.hairline-subtle;
+        }
+
+        Rectangle { height: 2px; }
+
+        // Direct actionable detail adjustment buttons (strictly NOT passive read-only status pills)
+        ActionIngressRow {
+            label: I18n.t("TUN 模式", "TUN Mode");
+            active: root.eff-tun;
+            dot-color: Theme.live-emerald;
+            summary: root.eff-tun
+                ? ("MTU " + (WorkspaceState.host-tun-mtu != "" ? WorkspaceState.host-tun-mtu : "1400"))
+                : I18n.t("未开启", "Off");
+            clicked => { root.open-inbounds(); }
+        }
+
+        ActionIngressRow {
+            label: "Mixed / HTTP / SOCKS5";
+            active: root.inbound-proto-count > 0;
+            dot-color: Theme.accent;
+            summary: root.inbound-summary;
+            clicked => { root.open-inbounds(); }
+        }
+    }
+}

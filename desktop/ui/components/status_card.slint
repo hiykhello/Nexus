@@ -1,9 +1,12 @@
 import { ScrollView } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { OutboundGroupItem, OutboundMemberItem } from "../types.slint";
-import { DashboardServersCard } from "dash_servers_card.slint";
+import { WorkspaceState } from "../workspace_state.slint";
+import { DashboardSessionCard } from "dash_session_card.slint";
 import { DashboardTrafficCard } from "dash_traffic_card.slint";
-import { DashboardModeBar, DashboardTunnelCard } from "dash_tunnel_card.slint";
+import { DashboardTunnelCard } from "dash_tunnel_card.slint";
+import { NexusButton } from "nexus_buttons.slint";
 import { NexusVScrollBar } from "nexus_primitives.slint";
 
 export component StatusCard inherits Rectangle {
@@ -16,6 +19,17 @@ export component StatusCard inherits Rectangle {
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
     in property <int> active-sessions: 0;
+    in property <int> active-rule-count: 0;
+    in property <bool> tun-enabled: false;
+    in property <bool> mixed-proxy-enabled: true;
+    in property <string> mixed-proxy-host: "127.0.0.1";
+    in property <string> mixed-proxy-port: "7890";
+    in property <bool> socks-proxy-enabled: false;
+    in property <string> socks-proxy-host: "127.0.0.1";
+    in property <string> socks-proxy-port: "10808";
+    in property <bool> http-proxy-enabled: false;
+    in property <string> http-proxy-host: "127.0.0.1";
+    in property <string> http-proxy-port: "10809";
     in property <[OutboundGroupItem]> groups: [];
     in property <[OutboundMemberItem]> members: [];
     in property <string> selected-group: "";
@@ -39,12 +53,19 @@ export component StatusCard inherits Rectangle {
     callback import-clipboard();
     callback open-connections();
     callback open-profiles();
+    callback open-routing();
     callback open-inbounds();
 
-    // FlClash 4-column Bento Grid (>= 780px content) -> 2-column stacked Bento (< 780px)
-    property <length> pad-x: root.window-width < 840px ? 16px : 24px;
-    property <length> content-w: min(max(320px, dash-sv.visible-width - root.pad-x * 2), 1120px);
-    property <bool> is-compact: root.content-w < 780px;
+    property <length> pad-x: root.window-width < 840px ? 16px : 28px;
+    property <length> content-w: min(max(320px, dash-sv.visible-width - root.pad-x * 2), 1080px);
+    property <bool> is-compact: root.content-w < 760px;
+    property <bool> empty-workspace: WorkspaceState.outbounds.length == 0 && root.members.length == 0 && root.active-node == "";
+    property <string> primary-listen:
+        root.mixed-proxy-enabled ? (root.mixed-proxy-host + ":" + root.mixed-proxy-port)
+        : root.socks-proxy-enabled ? (root.socks-proxy-host + ":" + root.socks-proxy-port)
+        : root.http-proxy-enabled ? (root.http-proxy-host + ":" + root.http-proxy-port)
+        : "";
+    property <length> lower-row-h: max(276px, min(352px, dash-sv.visible-height - 320px));
 
     clip: true;
 
@@ -58,57 +79,93 @@ export component StatusCard inherits Rectangle {
 
         canvas-col := VerticalLayout {
             x: (dash-sv.visible-width - root.content-w) / 2;
-            y: 20px;
+            y: 22px;
             width: root.content-w;
             alignment: start;
             spacing: 16px;
 
-            // Row 1 (Wide 4-col Bento): CurrentOutboundCard (2 cols) + Dual SpeedCards (2 cols)
-            if !root.is-compact : HorizontalLayout {
+            // Clean Minimal Page Title + Quiet Utility Actions
+            HorizontalLayout {
                 vertical-stretch: 0;
-                height: 196px;
-                spacing: 16px;
+                spacing: 10px;
 
-                DashboardTunnelCard {
-                    horizontal-stretch: 2;
-                    preferred-width: 0px;
-                    min-width: 0px;
-                    core-running: root.core-running;
-                    core-toggling: root.core-toggling;
-                    core-uptime: root.core-uptime;
-                    outbound-mode: root.outbound-mode;
-                    active-profile: root.active-profile;
-                    active-node: root.active-node;
-                    active-node-latency-ms: root.active-node-latency-ms;
-                    core-error-message: root.core-error-message;
-                    hero-state-override: root.hero-state-override;
-                    toggle-core => { root.toggle-core(); }
-                    copy-proxy-env => { root.copy-proxy-env(); }
-                    reload-config => { root.reload-config(); }
-                    open-inbounds => { root.open-inbounds(); }
+                Text {
+                    text: I18n.t("仪表盘", "Dashboard");
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
                 }
 
-                DashboardTrafficCard {
-                    horizontal-stretch: 2;
-                    preferred-width: 0px;
-                    min-width: 0px;
-                    core-running: root.core-running;
-                    active-sessions: root.active-sessions;
-                    down-speed-value: root.down-speed-value;
-                    down-speed-unit: root.down-speed-unit;
-                    up-speed-value: root.up-speed-value;
-                    up-speed-unit: root.up-speed-unit;
-                    download-total: root.download-total;
-                    upload-total: root.upload-total;
-                    open-connections => { root.open-connections(); }
+                Rectangle { horizontal-stretch: 1; }
+
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/copy.svg");
+                    label: I18n.t("复制代理", "Copy Env");
+                    clicked => { root.copy-proxy-env(); }
+                }
+
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/reload.svg");
+                    label: I18n.t("重载", "Reload");
+                    clicked => { root.reload-config(); }
                 }
             }
 
-            // Compact Row 1 + 2: Full-width Hero Card then Side-by-Side Speed Cards
-            if root.is-compact : DashboardTunnelCard {
+            // Conditional Single-Line Onboarding Strip (ONLY when workspace has zero nodes)
+            if root.empty-workspace : Rectangle {
                 vertical-stretch: 0;
-                height: 176px;
-                compact: true;
+                height: 52px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                background: Theme.card-surface;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 10px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: I18n.t("暂无节点", "No nodes configured");
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        NexusButton {
+                            btn-height: 30px;
+                            primary: true;
+                            label: I18n.t("粘贴导入", "Paste Import");
+                            clicked => { root.import-clipboard(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        NexusButton {
+                            btn-height: 30px;
+                            label: I18n.t("前往代理", "Open Proxies");
+                            clicked => { root.open-profiles(); }
+                        }
+                    }
+                }
+            }
+
+            // Card 1: Full-Width Hero Control Card (Power + Node + Telemetry + Embedded Mode Bar)
+            DashboardTunnelCard {
+                vertical-stretch: 0;
+                compact: root.is-compact;
                 core-running: root.core-running;
                 core-toggling: root.core-toggling;
                 core-uptime: root.core-uptime;
@@ -116,51 +173,85 @@ export component StatusCard inherits Rectangle {
                 active-profile: root.active-profile;
                 active-node: root.active-node;
                 active-node-latency-ms: root.active-node-latency-ms;
+                listen-summary: root.primary-listen;
                 core-error-message: root.core-error-message;
                 hero-state-override: root.hero-state-override;
                 toggle-core => { root.toggle-core(); }
+                switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                 copy-proxy-env => { root.copy-proxy-env(); }
-                reload-config => { root.reload-config(); }
-                open-inbounds => { root.open-inbounds(); }
+                probe-active => { root.probe-group(root.selected-group != "" ? root.selected-group : "proxy"); }
+                open-proxies => { root.open-profiles(); }
             }
 
+            // Bottom Golden 62:38 Row (Wide: one-screen composure without scrolling)
+            if !root.is-compact : HorizontalLayout {
+                vertical-stretch: 0;
+                height: root.lower-row-h;
+                spacing: 16px;
+
+                DashboardTrafficCard {
+                    horizontal-stretch: 62;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    core-running: root.core-running;
+                    down-speed-value: root.down-speed-value;
+                    down-speed-unit: root.down-speed-unit;
+                    up-speed-value: root.up-speed-value;
+                    up-speed-unit: root.up-speed-unit;
+                }
+
+                DashboardSessionCard {
+                    horizontal-stretch: 38;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    core-running: root.core-running;
+                    active-sessions: root.active-sessions;
+                    active-rule-count: root.active-rule-count;
+                    upload-total: root.upload-total;
+                    download-total: root.download-total;
+                    tun-enabled: root.tun-enabled;
+                    mixed-enabled: root.mixed-proxy-enabled;
+                    mixed-port: root.mixed-proxy-port;
+                    socks-enabled: root.socks-proxy-enabled;
+                    socks-port: root.socks-proxy-port;
+                    http-enabled: root.http-proxy-enabled;
+                    http-port: root.http-proxy-port;
+                    open-connections => { root.open-connections(); }
+                    open-routing => { root.open-routing(); }
+                    open-inbounds => { root.open-inbounds(); }
+                }
+            }
+
+            // Compact Stacked Fallback (< 760px content width)
             if root.is-compact : DashboardTrafficCard {
                 vertical-stretch: 0;
-                height: 152px;
+                height: 236px;
                 compact: true;
                 core-running: root.core-running;
-                active-sessions: root.active-sessions;
                 down-speed-value: root.down-speed-value;
                 down-speed-unit: root.down-speed-unit;
                 up-speed-value: root.up-speed-value;
                 up-speed-unit: root.up-speed-unit;
-                download-total: root.download-total;
-                upload-total: root.upload-total;
-                open-connections => { root.open-connections(); }
             }
 
-            // Row 2: FlClash Concentric Outbound Mode Bar (zero TUN/System Proxy pills on Dashboard)
-            DashboardModeBar {
+            if root.is-compact : DashboardSessionCard {
                 vertical-stretch: 0;
-                compact: root.is-compact;
-                outbound-mode: root.outbound-mode;
-                switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
-            }
-
-            // Row 3: Quick Nodes Bento Card (snugly wraps node rows; outer ScrollView handles long lists)
-            DashboardServersCard {
-                vertical-stretch: 0;
-                compact: root.is-compact;
+                compact: true;
                 core-running: root.core-running;
-                groups: root.groups;
-                members: root.members;
-                selected-group: root.selected-group;
-                groups-probing: root.groups-probing;
-                choose-group(g) => { root.choose-group(g); }
-                select-member(g, m) => { root.select-member(g, m); }
-                probe-group(g) => { root.probe-group(g); }
-                import-clipboard => { root.import-clipboard(); }
-                open-profiles => { root.open-profiles(); }
+                active-sessions: root.active-sessions;
+                active-rule-count: root.active-rule-count;
+                upload-total: root.upload-total;
+                download-total: root.download-total;
+                tun-enabled: root.tun-enabled;
+                mixed-enabled: root.mixed-proxy-enabled;
+                mixed-port: root.mixed-proxy-port;
+                socks-enabled: root.socks-proxy-enabled;
+                socks-port: root.socks-proxy-port;
+                http-enabled: root.http-proxy-enabled;
+                http-port: root.http-proxy-port;
+                open-connections => { root.open-connections(); }
+                open-routing => { root.open-routing(); }
+                open-inbounds => { root.open-inbounds(); }
             }
         }
     }

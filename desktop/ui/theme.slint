@@ -1,11 +1,11 @@
 import { Palette } from "std-widgets.slint";
 
 export enum ThemePreference { system, obsidian, paper, amber }
-export enum AccentPreset { ocean, emerald, violet, amber, rose }
+export enum AccentPreset { sage, ocean, emerald, violet, amber, rose }
 
 export global Theme {
     in-out property <ThemePreference> preference: ThemePreference.system;
-    in-out property <AccentPreset> accent-preset: AccentPreset.ocean;
+    in-out property <AccentPreset> accent-preset: AccentPreset.sage;
     in-out property <bool> blur-enabled: false;
     in-out property <float> window-opacity: 1.0;
 
@@ -49,83 +49,85 @@ export global Theme {
     out property <color> rule-vermilion: dark ? #f87171 : #dc2626;
     out property <color> rule-vermilion-soft: dark ? #f8717122 : #fee2e2;
 
-    // Material You / FlClash Primary Accent (calm blue-indigo default + user presets)
+    // Calm Sage-Neutral Default Accent + User Presets
     out property <color> accent:
-        accent-preset == AccentPreset.emerald ? (dark ? #34d399 : #059669)
+        accent-preset == AccentPreset.ocean ? (dark ? #7aa2ff : #3b6ef6)
+        : accent-preset == AccentPreset.emerald ? (dark ? #34d399 : #059669)
         : accent-preset == AccentPreset.violet ? (dark ? #a78bfa : #6d28d9)
         : accent-preset == AccentPreset.amber ? (dark ? #fbbf24 : #d97706)
         : accent-preset == AccentPreset.rose ? (dark ? #fb7185 : #e11d48)
-        : is-amber ? #f59e0b
-        : (dark ? #7aa2ff : #3b6ef6);
+        : is-amber ? #d97706
+        : (dark ? #6e9c93 : #4f6f69);
 
     out property <color> pill-active-top:
-        accent-preset == AccentPreset.emerald ? (dark ? #10b981 : #059669)
-        : accent-preset == AccentPreset.violet ? (dark ? #8b5cf6 : #6d28d9)
-        : accent-preset == AccentPreset.amber ? (dark ? #f59e0b : #d97706)
-        : accent-preset == AccentPreset.rose ? (dark ? #f43f5e : #e11d48)
-        : is-amber ? #f59e0b
-        : (dark ? #5b87ff : #3b6ef6);
+        accent-preset == AccentPreset.ocean ? (dark ? #3b6ef6 : #3b6ef6)
+        : accent-preset == AccentPreset.emerald ? (dark ? #059669 : #059669)
+        : accent-preset == AccentPreset.violet ? (dark ? #6d28d9 : #6d28d9)
+        : accent-preset == AccentPreset.amber ? (dark ? #d97706 : #d97706)
+        : accent-preset == AccentPreset.rose ? (dark ? #e11d48 : #e11d48)
+        : is-amber ? #b45309
+        : (dark ? #3f6a62 : #4f6f69);
 
     out property <color> pill-active-bot:
-        accent-preset == AccentPreset.emerald ? (dark ? #059669 : #047857)
-        : accent-preset == AccentPreset.violet ? (dark ? #7c3aed : #5b21b6)
-        : accent-preset == AccentPreset.amber ? (dark ? #d97706 : #b45309)
-        : accent-preset == AccentPreset.rose ? (dark ? #e11d48 : #be123c)
-        : is-amber ? #d97706
-        : (dark ? #4f7df3 : #2f60e8);
+        accent-preset == AccentPreset.ocean ? (dark ? #2f60e8 : #2f60e8)
+        : accent-preset == AccentPreset.emerald ? (dark ? #047857 : #047857)
+        : accent-preset == AccentPreset.violet ? (dark ? #5b21b6 : #5b21b6)
+        : accent-preset == AccentPreset.amber ? (dark ? #b45309 : #b45309)
+        : accent-preset == AccentPreset.rose ? (dark ? #be123c : #be123c)
+        : is-amber ? #92400e
+        : (dark ? #355b54 : #435f5a);
 
-    out property <color> pill-active-fg:
-        (accent-preset == AccentPreset.amber && dark) || (accent-preset == AccentPreset.ocean && is-amber)
-            ? #14120f : #ffffff;
+    out property <color> pill-active-fg: #ffffff;
     out property <color> accent-fg: pill-active-fg;
 
-    out property <color> accent-soft: accent.with-alpha(dark ? 0.16 : 0.11);
+    out property <color> accent-soft: accent.with-alpha(dark ? 0.17 : 0.11);
     out property <color> nav-hover-bg: is-amber ? #ffffff0a : dark ? #ffffff0a : #00000008;
-    out property <color> nav-active-bg: accent.with-alpha(dark ? 0.18 : 0.13);
+    out property <color> nav-active-bg: accent.with-alpha(dark ? 0.18 : 0.12);
     out property <color> nav-active-fg: accent;
     out property <brush> selected-bg: accent.with-alpha(dark ? 0.16 : 0.10);
     out property <brush> selected-border: accent.with-alpha(dark ? 0.62 : 0.45);
 
-    // FlClash Tonal Surfaces (page -> card -> well/tone -> inset/tone2, border-light hierarchy)
-    out property <color> surface-bg-solid: is-amber ? #141210 : dark ? #111318 : #f2f3f7;
-    out property <color> card-bg-solid: is-amber ? #1d1a17 : dark ? #1a1d24 : #ffffff;
+    // Sage-Neutral Border-First Layered Surfaces (canvas -> card -> well -> inset)
+    out property <color> surface-bg-solid: is-amber ? #141210 : dark ? #111413 : #f5f6f5;
+    out property <color> card-bg-solid: is-amber ? #1c1916 : dark ? #181c1b : #ffffff;
     out property <color> surface-bg: is-translucent ? surface-bg-solid.with-alpha(effective-alpha) : surface-bg-solid;
     out property <color> card-bg: is-translucent ? card-bg-solid.with-alpha(clamp(effective-alpha + 0.10, 0.56, 1.0)) : card-bg-solid;
     out property <brush> card-surface: card-bg;
-    out property <color> overlay-bg-solid: is-amber ? #24201c : dark ? #20242d : #ffffff;
+    out property <color> overlay-bg-solid: is-amber ? #24201c : dark ? #1e2322 : #ffffff;
     out property <color> overlay-bg: is-translucent ? overlay-bg-solid.with-alpha(clamp(effective-alpha + 0.18, 0.90, 1.0)) : overlay-bg-solid;
-    out property <color> well-bg-solid: is-amber ? #26221d : dark ? #22262f : #f1f3f8;
+    out property <color> well-bg-solid: is-amber ? #25201b : dark ? #202524 : #f0f2f1;
     out property <color> well-bg: is-translucent ? well-bg-solid.with-alpha(clamp(effective-alpha * 0.78, 0.40, 0.96)) : well-bg-solid;
-    out property <color> inset-bg-solid: is-amber ? #302b24 : dark ? #2a2f3a : #e7eaf2;
+    out property <color> inset-bg-solid: is-amber ? #302a23 : dark ? #272d2b : #e6e9e8;
     out property <color> inset-bg: is-translucent ? inset-bg-solid.with-alpha(clamp(effective-alpha * 0.82, 0.45, 0.96)) : inset-bg-solid;
 
     // Soft Tonal Control Fills
     out property <color> control-fill: well-bg-solid;
     out property <color> control-fill-hover: inset-bg-solid;
-    out property <color> control-fill-pressed: is-amber ? #38322a : dark ? #323846 : #dde1ec;
-    out property <brush> control-border-brush: is-amber ? #342e27 : dark ? #2d3340 : #e1e5ef;
-    out property <brush> control-border-hover-brush: is-amber ? #4a4238 : dark ? #3f4759 : #cbd2e2;
+    out property <color> control-fill-pressed: is-amber ? #38322a : dark ? #2f3634 : #dce1df;
+    out property <brush> control-border-brush: is-amber ? #342e27 : dark ? #2c3331 : #dfe3e2;
+    out property <brush> control-border-hover-brush: is-amber ? #4a4238 : dark ? #3d4644 : #c8cfcd;
     out property <brush> accent-control-border: pill-active-bot;
-    out property <color> input-bottom-rest: is-amber ? #5c5246 : dark ? #475063 : #c5ccdc;
+    out property <color> input-bottom-rest: is-amber ? #5c5246 : dark ? #47524f : #c5ccc9;
 
-    // Seamless FlClash Navigation Rail (shares page canvas, pill active indicator)
-    out property <color> rail-bg-solid: surface-bg-solid;
-    out property <color> rail-bg: surface-bg;
-    out property <color> rail-fg: is-amber ? #f5f1e8 : dark ? #f3f5f8 : #14171f;
-    out property <color> rail-fg-muted: is-amber ? #a39a8d : dark ? #8d96a8 : #5f6778;
+    // Calm Narrow Navigation Rail (shares neutral canvas with crisp 1px border)
+    out property <color> rail-bg-solid: is-amber ? #171411 : dark ? #141817 : #fafbfa;
+    out property <color> rail-bg: is-translucent ? rail-bg-solid.with-alpha(effective-alpha) : rail-bg-solid;
+    out property <color> rail-fg: is-amber ? #f5efe6 : dark ? #f2f4f3 : #181c1b;
+    out property <color> rail-fg-muted: is-amber ? #a39a8d : dark ? #8e9a96 : #5b6562;
     out property <color> rail-hover-bg: nav-hover-bg;
     out property <color> rail-active-bg: nav-active-bg;
     out property <color> rail-active-fg: nav-active-fg;
-    out property <color> rail-border: is-amber ? #26221d : dark ? #222630 : #e5e7ef;
+    out property <color> rail-border: is-amber ? #29241e : dark ? #232927 : #e5e8e7;
 
-    // Concentric Segmented Control Active Pill (pure tonal lift, no wireframe border)
+    // Concentric Segmented Control Active Pill
     out property <color> cmd-seg-active-bg: card-bg-solid;
     out property <color> cmd-seg-active-fg: text-primary-color;
 
-    // Monochrome / Analogous Telemetry Channels (Primary RX + soft secondary TX)
-    out property <color> telemetry-down: accent;
-    out property <color> telemetry-up: dark ? #a5b4fc : #6366f1;
-    out property <color> telemetry-up-soft: telemetry-up.with-alpha(dark ? 0.16 : 0.11);
+    // Dual-Series Telemetry Channels (Blue RX + Emerald TX for immediate visual separation)
+    out property <color> telemetry-down: dark ? #60a5fa : #2563eb;
+    out property <color> telemetry-down-soft: telemetry-down.with-alpha(dark ? 0.18 : 0.11);
+    out property <color> telemetry-up: dark ? #34d399 : #16a34a;
+    out property <color> telemetry-up-soft: telemetry-up.with-alpha(dark ? 0.18 : 0.11);
 
     // Nexus Native 4-Tier Latency Palette (<80ms fast / <180ms good / <350ms mid / >=350ms slow)
     out property <color> lat-fast-fg: live-emerald;
@@ -145,35 +147,35 @@ export global Theme {
     out property <color> proto-direct-fg: live-emerald;
     out property <color> proto-direct-bg: live-emerald-soft;
 
-    // Subtle Whisper Hairlines
-    out property <color> card-border: is-amber ? #292520 : dark ? #242833 : #e8eaf2;
-    out property <color> well-border: is-amber ? #342f28 : dark ? #2c313f : #dfe3ee;
-    out property <color> hairline-subtle: is-amber ? #26221d : dark ? #232732 : #eceef5;
-    out property <color> hairline-strong: is-amber ? #4a4238 : dark ? #3d4455 : #cbd2e2;
+    // Subtle Whisper Hairlines (Border-First Elevation)
+    out property <color> card-border: is-amber ? #2f2922 : dark ? #2a302e : #e4e7e6;
+    out property <color> well-border: is-amber ? #383128 : dark ? #313836 : #dce0df;
+    out property <color> hairline-subtle: is-amber ? #29241e : dark ? #242a28 : #ebeeed;
+    out property <color> hairline-strong: is-amber ? #4a4238 : dark ? #3d4644 : #c8cfcd;
     out property <color> modal-backdrop: dark ? #00000099 : #0f172a52;
-    out property <color> modal-border: is-amber ? #4c443a : dark ? #363d4d : #cfd5e3;
+    out property <color> modal-border: is-amber ? #4c443a : dark ? #363e3c : #ced4d2;
     out property <color> popup-border: modal-border;
     out property <color> control-knob-bg: #ffffff;
     out property <color> selection-fg: #ffffff;
     out property <color> scrollbar-rail-border: transparent;
     out property <color> scrollbar-rail-bg: transparent;
-    out property <color> scrollbar-thumb-hover: is-amber ? #aea79c : dark ? #788296 : #6b7280;
-    out property <color> scrollbar-thumb: is-amber ? #5c5448 : dark ? #474f61 : #b8bfd0;
+    out property <color> scrollbar-thumb-hover: is-amber ? #aea79c : dark ? #788480 : #6b7270;
+    out property <color> scrollbar-thumb: is-amber ? #5c5448 : dark ? #47524f : #b8c0bd;
 
     out property <color> pill-danger-bot: #dc2626;
     out property <color> pill-direct-bot: #15803d;
 
     out property <string> mono-font: "monospace";
     out property <color> row-bg: card-bg;
-    out property <color> row-alt-bg-solid: is-amber ? #211d19 : dark ? #1e222b : #f7f8fc;
+    out property <color> row-alt-bg-solid: is-amber ? #211d19 : dark ? #1c2120 : #f7f8f7;
     out property <color> row-alt-bg: is-translucent ? row-alt-bg-solid.with-alpha(effective-alpha) : row-alt-bg-solid;
-    out property <color> row-hover-bg: is-amber ? #2b2620 : dark ? #252a35 : #edf0f7;
+    out property <color> row-hover-bg: is-amber ? #2b2620 : dark ? #232927 : #eef1f0;
 
     // Calibrated Neutral Ink Hierarchy (WCAG AA >= 4.5:1)
-    out property <color> text-primary-color: is-amber ? #f5f1e8 : dark ? #f3f5f8 : #14171f;
+    out property <color> text-primary-color: is-amber ? #f5efe6 : dark ? #f2f4f3 : #181c1b;
     out property <brush> text-primary: text-primary-color;
-    out property <brush> text-secondary: is-amber ? #c0b6a8 : dark ? #9aa3b5 : #525a6b;
-    out property <brush> text-muted: is-amber ? #9e9487 : dark ? #7d8699 : #6c7486;
+    out property <brush> text-secondary: is-amber ? #c0b6a8 : dark ? #9ca8a4 : #5b6562;
+    out property <brush> text-muted: is-amber ? #9e9487 : dark ? #7d8985 : #6e7875;
     out property <brush> success-bg: live-emerald-soft;
     out property <color> success-fg: live-emerald;
     out property <color> success-border: live-emerald-border;
@@ -216,16 +218,16 @@ export global Theme {
         return 1;
     }
 
-    // FlClash Generous Spacing & Concentric Corner Scale
+    // 4px Spacing Scale & Concentric Corner Radii (outer = inner + pad: 16 / 12 / 9)
     out property <length> space-xs: 4px;
     out property <length> space-sm: 8px;
     out property <length> space-md: 12px;
     out property <length> space-lg: 16px;
     out property <length> space-xl: 20px;
-    out property <length> radius-xs: 8px;
-    out property <length> radius-sm: 10px;
-    out property <length> radius-md: 14px;
-    out property <length> radius-block: 18px;
-    out property <length> radius-card: 22px;
-    out property <length> radius-bento: 26px;
+    out property <length> radius-xs: 6px;
+    out property <length> radius-sm: 9px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-block: 14px;
+    out property <length> radius-card: 16px;
+    out property <length> radius-bento: 16px;
 }
