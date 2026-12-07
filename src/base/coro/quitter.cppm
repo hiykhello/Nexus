@@ -35,7 +35,7 @@ export namespace coro {
     // A lazy task that unwinds its body on cancellation, before its parent
     // continues. Its ordinary value may be bool or a protocol-specific type;
     // cancellation never manufactures a value of that type.
-    template<class T=void> class [[nodiscard]] quitter {
+    template<class T=void> class [[nodiscard]] BOOST_CAPY_CORO_AWAIT_ELIDABLE quitter {
     public:
         struct promise_type : boost::capy::context_awaitable_promise_base<promise_type>,detail::result_storage<T> {
             std::exception_ptr error;
@@ -137,10 +137,8 @@ export namespace coro {
             if(!raw)return;
             auto const h=std::coroutine_handle<promise_type>::from_address(
                 reinterpret_cast<void*>(raw & ~std::uintptr_t(1)));
-            if((raw & std::uintptr_t(1)) && !h.done()) {
-                if(!h.promise().environment()->is_unwinding())std::terminate();
-            }
-            h.destroy();
+            if (raw & std::uintptr_t(1)) promise_type::destroy_coro_lent(h);
+            else h.destroy();
         }
     public:
         ~quitter() {destroy();}

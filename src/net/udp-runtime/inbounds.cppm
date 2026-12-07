@@ -288,26 +288,30 @@ export namespace relay::udp_runtime {
         auto run_timed(std::chrono::milliseconds wait) -> void {
             context_.restart();
             if (wait <= std::chrono::milliseconds::zero()) { (void)context_.poll(); return; }
-            auto deadline = std::chrono::steady_clock::now() + wait;
-            udp_capy::async_event wake_ev;
+            std::stop_source cancel;
             bool armed = true, done = false;
-            auto timer = [](udp_io::io_context& ctx, udp_capy::async_event& ev,
-                            std::chrono::steady_clock::time_point dl, bool const& armed_ref) -> udp_capy::task<> {
-                (void)co_await udp_io::timeout(ev.wait(), dl);
+            struct DrainGuard {
+                udp_io::io_context& ctx;
+                std::stop_source& cancel;
+                bool& armed;
+                bool& done;
+                ~DrainGuard() {
+                    armed = false;
+                    if (!done) {
+                        cancel.request_stop();
+                        ctx.restart();
+                        while (!done) { if (!ctx.poll()) (void)ctx.run_one(); }
+                    }
+                }
+            } drain{context_, cancel, armed, done};
+            auto timer = [](udp_io::io_context& ctx, std::chrono::milliseconds d, bool const& armed_ref) -> udp_capy::task<> {
+                (void)co_await udp_io::delay(d);
                 if (armed_ref) ctx.stop();
             };
-            udp_capy::run_async(context_.get_executor(),
+            udp_capy::run_async(context_.get_executor(), cancel.get_token(),
                 [&]() noexcept { done = true; },
-                [&](std::exception_ptr) noexcept { done = true; })(timer(context_, wake_ev, deadline, armed));
+                [&](std::exception_ptr) noexcept { done = true; })(timer(context_, wait, armed));
             (void)context_.run();
-            armed = false;
-            if (!done) {
-                wake_ev.set();
-                context_.restart();
-                while (!done) {
-                    if (!context_.poll()) (void)context_.run_one();
-                }
-            }
         }
     public:
         BasicUdpInbounds() : gen_(make_owned_generation()), context_(*gen_->owned_context) {}

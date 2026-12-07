@@ -119,25 +119,16 @@ namespace cli {
                 corosio::io_context io;
                 std::expected<relay::tor::ControlReply, std::string> out =
                     std::unexpected("tor control: exchange did not complete");
-                std::stop_source cancel;
                 auto timed_exchange = [&]() -> capy::task<std::expected<relay::tor::ControlReply, std::string>> {
-                    capy::async_event done_ev;
-                    std::expected<relay::tor::ControlReply, std::string> res =
-                        std::unexpected("tor control: exchange timed out");
-                    auto watchdog = [&]() -> capy::task<capy::results<>> {
-                        auto [ec] = co_await corosio::timeout(done_ev.wait(), Clock::now() + std::chrono::seconds(3));
-                        if (ec && capy::is_timeout(ec)) cancel.request_stop();
-                        co_return capy::results<>{};
+                    auto work = [&]() -> capy::task<capy::results<std::expected<relay::tor::ControlReply, std::string>>> {
+                        co_return capy::results<std::expected<relay::tor::ControlReply, std::string>>{
+                            {}, co_await control_exchange_coro(io, config, command)};
                     };
-                    auto work = [&]() -> capy::task<capy::results<>> {
-                        struct Signal { capy::async_event& ev; ~Signal() { ev.set(); } } sig{done_ev};
-                        res = co_await control_exchange_coro(io, config, command);
-                        co_return capy::results<>{};
-                    };
-                    (void)co_await capy::when_all(watchdog(), work());
-                    co_return res;
+                    auto [ec, res] = co_await corosio::timeout(work(), Clock::now() + std::chrono::seconds(3));
+                    if (ec) co_return std::unexpected("tor control: exchange timed out");
+                    co_return std::move(res);
                 };
-                capy::run_async(io.get_executor(), cancel.get_token(),
+                capy::run_async(io.get_executor(),
                     [&](auto res) noexcept { out = std::move(res); },
                     [](std::exception_ptr) noexcept {})(timed_exchange());
                 io.run();

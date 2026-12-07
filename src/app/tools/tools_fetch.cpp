@@ -172,15 +172,11 @@ namespace cli::fetch {
             session.relaying = true;
             auto req = build_http1_request(url, opts);
             auto req_bytes = std::span<std::uint8_t const>{reinterpret_cast<std::uint8_t const*>(req.data()), req.size()};
-            capy::async_event done_ev;
             std::expected<void, std::string> ex_res = std::unexpected("outbound HTTP/1.1 response truncated or timed out");
-            auto watchdog = [&]() -> capy::task<capy::results<>> {
-                auto [err] = co_await corosio::timeout(done_ev.wait(), deadline);
-                if (err && capy::is_timeout(err)) session.close();
-                co_return capy::results<>{};
-            };
             auto exchange = [&]() -> capy::task<capy::results<>> {
-                struct Signal { capy::async_event& ev; ~Signal() { ev.set(); } } sig{done_ev};
+                auto stop = co_await capy::this_coro::stop_token;
+                std::stop_callback on_stop(stop, [&]() noexcept { session.close(); });
+                if (stop.stop_requested()) co_return capy::results<>{};
                 if (!co_await session.tunnel->send(req_bytes)) {
                     ex_res = std::unexpected("outbound HTTP write failed");
                     co_return capy::results<>{};
@@ -204,7 +200,7 @@ namespace cli::fetch {
                 if (complete && col.got_headers) ex_res = {};
                 co_return capy::results<>{};
             };
-            (void)co_await capy::when_all(watchdog(), exchange());
+            (void)co_await corosio::timeout(exchange(), deadline);
             co_return ex_res;
         }
 

@@ -232,28 +232,19 @@ export namespace cli::endpoint_dns_wire {
         return false;
     }
 
-    template<class T>
-    auto run_timed_op(capy::task<T> task, std::optional<T>& out) -> capy::task<capy::results<>> {
-        out.emplace(co_await std::move(task));
-        co_return capy::results<>{std::error_code{}};
-    }
-
-    template<class Cancel>
-    auto run_deadline_watch(std::chrono::steady_clock::time_point deadline, bool& timed_out, Cancel& cancel)
-        -> capy::task<capy::results<>> {
-        auto [ec] = co_await corosio::delay(deadline);
-        if (!ec) { timed_out = true; cancel(); }
-        co_return capy::results<>{ec};
-    }
-
     template<class T, class Cancel>
     auto await_with_deadline(capy::task<T> task, std::chrono::steady_clock::time_point deadline, Cancel& cancel)
         -> capy::task<std::pair<bool, std::optional<T>>> {
         std::optional<T> value;
-        bool timed_out = false;
-        (void)co_await capy::when_any(run_timed_op(std::move(task), value),
-                                      run_deadline_watch(deadline, timed_out, cancel));
-        co_return std::pair{timed_out, std::move(value)};
+        auto op = [&]() -> capy::task<capy::results<>> {
+            auto stop = co_await capy::this_coro::stop_token;
+            std::stop_callback on_stop(stop, [&]() noexcept { cancel(); });
+            if (stop.stop_requested()) co_return capy::results<>{std::make_error_code(std::errc::operation_canceled)};
+            value.emplace(co_await std::move(task));
+            co_return capy::results<>{std::error_code{}};
+        };
+        auto [ec] = co_await corosio::timeout(op(), deadline);
+        co_return std::pair{capy::is_timeout(ec), std::move(value)};
     }
 }
 
