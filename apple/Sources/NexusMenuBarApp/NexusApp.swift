@@ -381,7 +381,7 @@ private struct MobileOverviewHeroLeaf: View {
             onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
             onProbeActive: {
                 if let g = model.effectiveGroups.first {
-                    Task { await model.probeGroup(group: g.name) }
+                    Task { await model.probeGroup(group: g.tag) }
                 }
             },
             onOpenProxies: {
