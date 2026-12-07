@@ -1,5 +1,7 @@
 package org.nexus.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +69,7 @@ internal fun HostSettingsCard(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val reducedMotion = isReducedMotionEnabled()
     val a = host.android
@@ -72,6 +77,14 @@ internal fun HostSettingsCard(
     var mixedDraft by rememberSaveable(a.localListen) { mutableStateOf(a.localListen) }
     var httpDraft by rememberSaveable(a.httpListen) { mutableStateOf(a.httpListen) }
     var socksDraft by rememberSaveable(a.socksListen) { mutableStateOf(a.socksListen) }
+    var showTunDetails by rememberSaveable { mutableStateOf(true) }
+
+    fun copyAddress(addr: String) {
+        if (addr.isBlank()) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        context.getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(ClipData.newPlainText("nexus-inbound", addr))
+    }
 
     fun updateAndroid(transform: (AndroidHostSection) -> AndroidHostSection) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -190,24 +203,93 @@ internal fun HostSettingsCard(
                 val shrinkSpec = shrinkVertically(tween(if (reducedMotion) 0 else 130, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110))
 
                 AnimatedVisibility(visible = a.enableLocalProxy, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow("Mixed 地址", mixedDraft, a.localListen, { mixedDraft = it }) {
-                        updateAndroid { it.copy(localListen = mixedDraft.trim()) }
-                    }
+                    InboundListenEditRow(
+                        label = "Mixed 地址",
+                        draft = mixedDraft,
+                        saved = a.localListen,
+                        defaultListen = "127.0.0.1:10808",
+                        onDraftChange = { mixedDraft = it },
+                        onCopy = { copyAddress(mixedDraft.trim().ifEmpty { "127.0.0.1:10808" }) },
+                        onResetDefault = {
+                            mixedDraft = "127.0.0.1:10808"
+                            updateAndroid { it.copy(localListen = "127.0.0.1:10808") }
+                        },
+                        onApply = { updateAndroid { it.copy(localListen = mixedDraft.trim()) } },
+                    )
                 }
                 AnimatedVisibility(visible = a.enableHttp, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow("HTTP 地址", httpDraft, a.httpListen, { httpDraft = it }) {
-                        updateAndroid { it.copy(httpListen = httpDraft.trim()) }
-                    }
+                    InboundListenEditRow(
+                        label = "HTTP 地址",
+                        draft = httpDraft,
+                        saved = a.httpListen,
+                        defaultListen = "127.0.0.1:10809",
+                        onDraftChange = { httpDraft = it },
+                        onCopy = { copyAddress(httpDraft.trim().ifEmpty { "127.0.0.1:10809" }) },
+                        onResetDefault = {
+                            httpDraft = "127.0.0.1:10809"
+                            updateAndroid { it.copy(httpListen = "127.0.0.1:10809") }
+                        },
+                        onApply = { updateAndroid { it.copy(httpListen = httpDraft.trim()) } },
+                    )
                 }
                 AnimatedVisibility(visible = a.enableSocks, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow("SOCKS5 地址", socksDraft, a.socksListen, { socksDraft = it }) {
-                        updateAndroid { it.copy(socksListen = socksDraft.trim()) }
-                    }
+                    InboundListenEditRow(
+                        label = "SOCKS5 地址",
+                        draft = socksDraft,
+                        saved = a.socksListen,
+                        defaultListen = "127.0.0.1:10806",
+                        onDraftChange = { socksDraft = it },
+                        onCopy = { copyAddress(socksDraft.trim().ifEmpty { "127.0.0.1:10806" }) },
+                        onResetDefault = {
+                            socksDraft = "127.0.0.1:10806"
+                            updateAndroid { it.copy(socksListen = "127.0.0.1:10806") }
+                        },
+                        onApply = { updateAndroid { it.copy(socksListen = socksDraft.trim()) } },
+                    )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("TUN MTU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "TUN MTU · ${a.tunMtu}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { updateAndroid { it.copy(tunMtu = (it.tunMtu - 100).coerceIn(1280, 9000)) } },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ext.wellSurface,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(
+                            text = "-100",
+                            style = NexusNumericStyles.monoBadge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = { updateAndroid { it.copy(tunMtu = (it.tunMtu + 100).coerceIn(1280, 9000)) } },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ext.wellSurface,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(
+                            text = "+100",
+                            style = NexusNumericStyles.monoBadge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     MTU_PRESETS.forEach { preset ->
                         val active = a.tunMtu == preset
@@ -235,6 +317,53 @@ internal fun HostSettingsCard(
                 }
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "TUN 详细选项",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { showTunDetails = !showTunDetails },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ext.wellSurface,
+                    ) {
+                        Text(
+                            text = if (showTunDetails) "收起" else "详细调整",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showTunDetails) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ext.wellSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HostToggleItem("排除本应用", a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                            HostToggleItem("允许绕过 TUN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                            HostToggleItem("绕过局域网", a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                            HostToggleItem("IPv6", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                            HostToggleItem("系统 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
+                        }
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.wellSurface,
@@ -244,16 +373,6 @@ internal fun HostSettingsCard(
                     HostToggleItem("自动选择网卡", c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("进程识别", c.findProcess) { v -> updateCommon { it.copy(findProcess = v) } }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("排除本应用", a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("允许绕过 TUN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("绕过局域网", a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("IPv6", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("系统 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem("开机自启", a.autoStartOnBoot) { v -> updateAndroid { it.copy(autoStartOnBoot = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
@@ -295,29 +414,49 @@ private fun InboundListenEditRow(
     label: String,
     draft: String,
     saved: String,
+    defaultListen: String,
     onDraftChange: (String) -> Unit,
+    onCopy: () -> Unit,
+    onResetDefault: () -> Unit,
     onApply: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            label = { Text(label) },
-            shape = RoundedCornerShape(14.dp),
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-        )
-        OutlinedButton(
-            enabled = draft.trim().isNotEmpty() && draft.trim() != saved,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.heightIn(min = 48.dp),
-            onClick = onApply,
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("应用")
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                label = { Text(label) },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(painterResource(R.drawable.ic_copy), contentDescription = "复制地址", modifier = Modifier.size(18.dp))
+            }
+            if (draft.trim() != defaultListen || saved.trim() != defaultListen) {
+                IconButton(
+                    onClick = onResetDefault,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = "恢复默认端口", modifier = Modifier.size(18.dp))
+                }
+            }
+            OutlinedButton(
+                enabled = draft.trim().isNotEmpty() && draft.trim() != saved,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = onApply,
+            ) {
+                Text("应用")
+            }
         }
     }
 }
