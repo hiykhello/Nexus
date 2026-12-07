@@ -59,7 +59,6 @@ export namespace corosio {
     using ::boost::corosio::ipv4_address;
     using ::boost::corosio::ipv6_address;
     using ::boost::corosio::delay;
-    using steady_timer = ::boost::corosio::detail::timer;
     using ::boost::corosio::shutdown_send;
     using ::boost::corosio::wait_type;
     using ::boost::corosio::timeout;

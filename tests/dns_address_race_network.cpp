@@ -75,7 +75,7 @@ auto main(int argc,char** argv) -> int {
         }
         done=true;
     };
-    auto stop=[&]() -> capy::task<> {io::steady_timer timer(context);timer.expires_at(start+std::chrono::milliseconds(150));auto [error]=co_await timer.wait();if(!error)program.cancel();stop_done=true;};
+    auto stop=[&]() -> capy::task<> {auto [error]=co_await io::delay(start+std::chrono::milliseconds(150));if(!error)program.cancel();stop_done=true;};
     capy::run_async(context.get_executor())(work());if(scenario=="cancel")capy::run_async(context.get_executor())(stop());
     (void)context.run_for(std::chrono::seconds(5));
     if(!done || !stop_done){program.cancel();context.restart();(void)context.run();return 5;}

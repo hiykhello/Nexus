@@ -109,12 +109,10 @@ export namespace tls {
                 auto now = std::chrono::steady_clock::now();
                 auto stop_at = std::min(deadline, now + budget);
                 if (stop_at <= now) co_return;
-                corosio::steady_timer timer(socket.context());
                 while (now < stop_at) {
                     if (tcp_acked_all(socket)) co_return;
                     auto step = std::min(stop_at, now + std::chrono::milliseconds(2));
-                    timer.expires_at(step);
-                    auto [ec] = co_await timer.wait();
+                    auto [ec] = co_await corosio::delay(step);
                     if (ec) co_return;
                     now = std::chrono::steady_clock::now();
                 }

@@ -18,8 +18,7 @@ auto work(io::io_context& context,std::uint16_t port,bool tcp,bool& ok) -> capy:
         result=co_await operation.query_borrowed(endpoint,query,deadline);finished.set();
     };
     auto pause=[&]() -> capy::task<bool> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+100ms);
-        auto [error]=co_await timer.wait();co_return !error;
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+100ms);co_return !error;
     };
     capy::run_async(context.get_executor())(launch(first,a,first_done));
     if(!co_await pause() || budget.used()!=capacity){first.cancel();auto [error]=co_await first_done.wait();(void)error;co_return;}

@@ -39,8 +39,7 @@ auto run(io::io_context& context,io::endpoint endpoint,std::string_view mode,boo
     }
     bool cancel_done=mode!="cancel";capy::async_event cancel_finished;
     auto cancel=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+100ms);
-        auto [error]=co_await timer.wait();if(!error)socket.cancel();cancel_done=true;cancel_finished.set();
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+100ms);if(!error)socket.cancel();cancel_done=true;cancel_finished.set();
     };
     if(mode=="cancel")capy::run_async(context.get_executor())(cancel());
     std::vector<std::uint8_t> bytes(mode=="empty" ? 0 : 200000);

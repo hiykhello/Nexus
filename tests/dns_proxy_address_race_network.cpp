@@ -81,7 +81,7 @@ auto main(int argc,char** argv) -> int {
         else ok=result && result->size()==1 && (*result)[0].port()==443 && (*result)[0].address().is_v4();
         done=true;
     };
-    auto stop=[&]() -> capy::task<> {io::steady_timer timer(context);timer.expires_at(start+std::chrono::milliseconds(150));auto [error]=co_await timer.wait();if(!error && session.cancel_dns){held_at_cancel=response_budget.used()>0;session.cancel_dns(session.dns_operation);}stop_done=true;};
+    auto stop=[&]() -> capy::task<> {auto [error]=co_await io::delay(start+std::chrono::milliseconds(150));if(!error && session.cancel_dns){held_at_cancel=response_budget.used()>0;session.cancel_dns(session.dns_operation);}stop_done=true;};
     capy::run_async(context.get_executor())(work());if(scenario=="cancel" || scenario=="serial-cancel")capy::run_async(context.get_executor())(stop());
     (void)context.run_for(std::chrono::seconds(5));
     if(!done || !stop_done){if(session.cancel_dns)session.cancel_dns(session.dns_operation);context.restart();(void)context.run();return 5;}

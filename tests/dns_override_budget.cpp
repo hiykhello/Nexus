@@ -49,8 +49,7 @@ auto work(io::io_context& context,std::uint16_t port,bool& ok) -> capy::task<> {
             dns::MessageExchange exchange(context,upstreams,nullptr,query,step,deadline,&budget);
             auto cancel=[&]() -> capy::task<> {
                 struct Signal {capy::async_event& event;~Signal(){event.set();}} signal{finished};
-                io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+20ms);
-                auto [error]=co_await timer.wait();
+                auto [error]=co_await io::delay(std::chrono::steady_clock::now()+20ms);
                 if(!error){observed=budget.used()>8192 && &exchange.upstream_query()!=&query;driver_done=true;exchange.cancel();}
             };
             capy::run_async(context.get_executor())(cancel());

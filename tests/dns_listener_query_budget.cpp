@@ -26,7 +26,7 @@ auto main(int argc,char** argv) -> int {
     auto endpoint=io::endpoint(io::ipv4_address::loopback(),0);
     if(udp.start(endpoint) || tcp.start(endpoint))return 3;
     auto stop=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+5s);auto [error]=co_await timer.wait();
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+5s);
         if(!error){tcp.stop();udp.stop();}
     };
     capy::run_async(context.get_executor())(stop());

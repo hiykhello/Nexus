@@ -90,8 +90,7 @@ auto run(Fixture& f) -> capy::task<> {
                 co_return capy::results<t::detail::ConnectResult>{std::error_code{},co_await client.start(deadline)};
             };
             auto cancel=[&]() -> capy::task<capy::results<>> {
-                io::steady_timer timer(f.context);timer.expires_at(std::chrono::steady_clock::now()+100ms);
-                auto [error]=co_await timer.wait();if (!error) client.cancel();co_return capy::results<>{error};
+                auto [error]=co_await io::delay(std::chrono::steady_clock::now()+100ms);if (!error) client.cancel();co_return capy::results<>{error};
             };
             auto [error,result,ignored]=co_await capy::when_all(start(),cancel());(void)error;(void)ignored;started=result;
         } else started=co_await client.start(deadline);

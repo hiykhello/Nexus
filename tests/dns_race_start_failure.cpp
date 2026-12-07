@@ -136,10 +136,8 @@ static auto execution_failure(io::io_context& context,bool allocation,bool retai
     };
     auto driver=[&]() -> capy::task<> {
         struct Signal {capy::async_event& event;~Signal(){event.set();}} signal{driver_finished};
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+10ms);
-        auto [first_error]=co_await timer.wait();if(first_error)co_return;
-        first.event.set();timer.expires_at(std::chrono::steady_clock::now()+50ms);
-        auto [second_error]=co_await timer.wait();if(second_error)co_return;
+        auto [first_error]=co_await io::delay(std::chrono::steady_clock::now()+10ms);if(first_error)co_return;
+        first.event.set();auto [second_error]=co_await io::delay(std::chrono::steady_clock::now()+50ms);if(second_error)co_return;
         driver_done=true;second.event.set();
     };
     if(retained)capy::run_async(context.get_executor())(driver());

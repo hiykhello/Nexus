@@ -55,7 +55,7 @@ auto main(int argc,char** argv) -> int {
         Parent::ResponseOperation second(parent,base,coalesce ? 0 : 1,coalesce ? "shared.test" : "fast.test",1,deadline,!coalesce,{},{});
         capy::run_async(context.get_executor())(run(first,first_done,first_ok,true));
         capy::run_async(context.get_executor())(run(second,second_done,second_ok,false));
-        auto stop=[&]() -> capy::task<> {io::steady_timer timer(context);timer.expires_at(Clock::now()+std::chrono::milliseconds(150));auto [error]=co_await timer.wait();if(!error){second_pending_at_cancel=!second_done;first.cancel();}};
+        auto stop=[&]() -> capy::task<> {auto [error]=co_await io::delay(Clock::now()+std::chrono::milliseconds(150));if(!error){second_pending_at_cancel=!second_done;first.cancel();}};
         capy::run_async(context.get_executor())(stop());
         (void)context.run_for(std::chrono::seconds(4));
         if(!first_done || !first_ok || !second_done || !second_ok || !second_pending_at_cancel) {first.cancel();second.cancel();context.restart();(void)context.run();return 6;}

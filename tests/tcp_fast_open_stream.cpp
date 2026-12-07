@@ -52,15 +52,14 @@ auto main(int argc,char** argv) -> int {
         else {
             if(mode=="later") {
                 auto connected=co_await stream.send({},until);if(!connected)co_return;
-                io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+250ms);
-                auto [error]=co_await timer.wait();if(error)co_return;
+                auto [error]=co_await io::delay(std::chrono::steady_clock::now()+250ms);if(error)co_return;
             }
             auto sent=co_await stream.send(payload,until);
             writer_ok=cancel_mode ? !sent : sent && co_await stream.close_output(until);
         }
     };
     auto cancel=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+100ms);auto [error]=co_await timer.wait();
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+100ms);
         if(!error && mode=="duplicate") {
             std::array<std::uint8_t,1> data{};
             auto second_read=co_await stream.read(data,until);auto second_write=co_await stream.send(data,until);

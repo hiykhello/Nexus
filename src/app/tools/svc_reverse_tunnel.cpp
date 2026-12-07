@@ -385,11 +385,9 @@ namespace cli {
             }
 
             auto client_heartbeat(std::shared_ptr<ControlChannel> ch) -> capy::task<capy::results<>> {
-                corosio::steady_timer t(io);
                 auto period = std::chrono::milliseconds(std::max<std::uint32_t>(cfg.heartbeat_timeout_ms / 3, 50));
                 while (!ch->closed && !stopping.load(std::memory_order_acquire)) {
-                    t.expires_after(period);
-                    auto [ec] = co_await t.wait();
+                    auto [ec] = co_await corosio::delay(period);
                     if (ec || ch->closed) break;
                     if (!ch->send_frame({rt::FrameKind::ping, 0, {}})) break;
                 }
@@ -397,7 +395,6 @@ namespace cli {
             }
 
             auto client_loop() -> capy::task<> {
-                corosio::steady_timer backoff(io);
                 while (!stopping.load(std::memory_order_acquire)) {
                     auto ch = std::make_shared<ControlChannel>(io);
                     if (!ch->sock.open()) {
@@ -420,8 +417,7 @@ namespace cli {
                         }
                     }
                     if (stopping.load(std::memory_order_acquire)) break;
-                    backoff.expires_after(100ms);
-                    (void)co_await backoff.wait();
+                    (void)co_await corosio::delay(100ms);
                 }
             }
         };

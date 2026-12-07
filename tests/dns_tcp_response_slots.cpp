@@ -46,7 +46,7 @@ auto main(int argc,char** argv) -> int {
     capy::run_async(context.get_executor())(run(session,context,fast,coalesce ? 0 : 1,coalesce ? "shared.test" : "fast.test",fast_done,fast_ok,false,!coalesce));
     capy::run_async(context.get_executor())(run(session,context,pre_canceled,0,"never.test",pre_done,pre_ok,true));
     auto stop=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(Clock::now()+std::chrono::milliseconds(150));auto [error]=co_await timer.wait();
+        auto [error]=co_await io::delay(Clock::now()+std::chrono::milliseconds(150));
         if(!error) {
             auto duplicate=co_await relay::resolve_response_owned(session,context,slow,0,"duplicate.test",1,Clock::now()+std::chrono::seconds(1),{},true);
             duplicate_rejected=!duplicate && duplicate.error()==dns::detail::ResolveError::state;

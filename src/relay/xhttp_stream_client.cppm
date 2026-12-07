@@ -21,7 +21,6 @@ namespace relay::vless_xhttp {
         using Pool = HttpPool<Carrier>;
         using Ticket = typename Carrier::Ticket;
         Session& session_;
-        corosio::io_context& context_;
         Profile const& profile_;
         TcpSocketOptions options_;
         std::shared_ptr<Worker> worker_;
@@ -53,9 +52,7 @@ namespace relay::vless_xhttp {
             auto start = last_post_ + profile_.transport.limits.post_interval;
             if (start > Clock::now()) {
                 if (start >= until) co_return false;
-                corosio::steady_timer timer(context_);
-                timer.expires_at(start);
-                auto [error] = co_await timer.wait();
+                auto [error] = co_await corosio::delay(start);
                 if (error || stopped_) co_return false;
             }
             if (sequence_ == std::numeric_limits<std::uint64_t>::max()) co_return false;
@@ -87,9 +84,9 @@ namespace relay::vless_xhttp {
             co_return true;
         }
     public:
-        HttpStream(Session& session, corosio::io_context& context, Profile const& profile, TcpSocketOptions const& options,
+        HttpStream(Session& session, corosio::io_context& /*context*/, Profile const& profile, TcpSocketOptions const& options,
                    std::shared_ptr<Worker> worker)
-            : session_(session), context_(context), profile_(profile), options_(options),
+            : session_(session), profile_(profile), options_(options),
               worker_(std::move(worker)),
               mode_(xhttp::select_mode(profile.transport.mode, profile.transport.endpoint.version, profile.up.reality.has_value(), profile.down.has_value())) {}
         ~HttpStream() { cancel(); }

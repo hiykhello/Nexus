@@ -58,8 +58,7 @@ auto main(int argc,char** argv) -> int {
         done=true;
     };
     auto stop=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+200ms);
-        auto [error]=co_await timer.wait();if(!error){observed=large_live.load()==1;if(program_mode)program.cancel();else if(message)message_query.cancel();else operation.cancel();}
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+200ms);if(!error){observed=large_live.load()==1;if(program_mode)program.cancel();else if(message)message_query.cancel();else operation.cancel();}
     };
     capy::run_async(context.get_executor(),[]() noexcept {},[&](std::exception_ptr) noexcept {failed=true;done=true;})(work());
     capy::run_async(context.get_executor())(stop());

@@ -39,7 +39,7 @@ auto main(int argc,char** argv) -> int {
     auto probe=budget.acquire(1);if(!probe || second_udp.start(endpoint)!=std::errc::no_buffer_space)std::terminate();
     probe.reset();if(tcp.start(endpoint))std::terminate();
     auto stop=[&]() -> capy::task<> {
-        io::steady_timer timer(context);timer.expires_at(std::chrono::steady_clock::now()+4s);auto [error]=co_await timer.wait();
+        auto [error]=co_await io::delay(std::chrono::steady_clock::now()+4s);
         if(!error){tcp.stop();udp.stop();}
     };
     capy::run_async(context.get_executor())(stop());
