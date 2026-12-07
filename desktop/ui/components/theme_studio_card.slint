@@ -12,13 +12,13 @@ component AccentChip inherits Rectangle {
     callback chosen();
 
     forward-focus: fs;
-    height: 30px;
-    border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.accent : (root.selected ? root.swatch-color : Theme.well-border);
+    height: 32px;
+    border-radius: 16px;
+    border-width: fs.has-focus ? 2px : root.selected ? 1.5px : 0px;
+    border-color: fs.has-focus ? Theme.accent : (root.selected ? root.swatch-color : transparent);
     background:
-        root.selected ? root.swatch-color.with-alpha(Theme.dark ? 0.22 : 0.14)
-        : ta.has-hover ? Theme.row-hover-bg
+        root.selected ? root.swatch-color.with-alpha(Theme.dark ? 0.20 : 0.13)
+        : ta.has-hover ? Theme.inset-bg
         : Theme.well-bg;
     transform-scale: ta.pressed ? 0.97 : 1.0;
     animate background { duration: Motion.fast; }
@@ -65,7 +65,7 @@ export component ThemeStudioCard inherits Rectangle {
     callback prefs-changed();
 
     vertical-stretch: 0;
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
@@ -156,7 +156,7 @@ export component ThemeStudioCard inherits Rectangle {
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
                 spacing: 6px;
-                AccentChip { label: I18n.t("蓝", "Blue"); swatch-color: Theme.is-amber ? #f59e0b : (Theme.dark ? #60a5fa : #2563eb); selected: Theme.accent-preset == AccentPreset.ocean; chosen => { Theme.accent-preset = AccentPreset.ocean; root.prefs-changed(); } }
+                AccentChip { label: I18n.t("蓝", "Blue"); swatch-color: Theme.dark ? #7aa2ff : #3b6ef6; selected: Theme.accent-preset == AccentPreset.ocean; chosen => { Theme.accent-preset = AccentPreset.ocean; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("绿", "Green"); swatch-color: Theme.dark ? #10b981 : #059669; selected: Theme.accent-preset == AccentPreset.emerald; chosen => { Theme.accent-preset = AccentPreset.emerald; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("紫", "Purple"); swatch-color: Theme.dark ? #a78bfa : #6d28d9; selected: Theme.accent-preset == AccentPreset.violet; chosen => { Theme.accent-preset = AccentPreset.violet; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("橙", "Orange"); swatch-color: Theme.dark ? #f59e0b : #d97706; selected: Theme.accent-preset == AccentPreset.amber; chosen => { Theme.accent-preset = AccentPreset.amber; root.prefs-changed(); } }

@@ -81,7 +81,7 @@ namespace desktop_ui_helpers {
             std::string up_rate;
             std::string down_rate;
             std::string down_value, down_unit, up_value, up_unit;
-            std::string rx_area, rx_line, tx_dashed_line, scale_peak;
+            std::string rx_area, rx_line, tx_dashed_line, tx_area, tx_line, scale_peak;
             bool has_onset = false;
             float onset_ratio = -1.0f;
             std::string onset_label;
@@ -125,6 +125,7 @@ namespace desktop_ui_helpers {
                 std::move(dl_parts.value), std::move(dl_parts.unit),
                 std::move(ul_parts.value), std::move(ul_parts.unit),
                 std::move(dual.rx_area), std::move(dual.rx_line), std::move(dual.tx_dashed_line),
+                std::move(dual.tx_area), std::move(dual.tx_line),
                 format_rate_human(dual.scale_top_kib),
                 has_onset, onset_ratio, std::move(onset_lbl),
             };

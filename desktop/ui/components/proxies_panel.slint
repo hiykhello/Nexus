@@ -1,45 +1,205 @@
-import { ListView } from "std-widgets.slint";
-import { TelemetryWaveState } from "../command_palette_state.slint";
+import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { OutboundMemberItem } from "../types.slint";
 import { WorkspaceState } from "../workspace_state.slint";
-import { GroupSpectrumHeader } from "proxies_spectrum.slint";
 import { IconActionButton } from "icon_button.slint";
-import { NexusButton } from "nexus_buttons.slint";
-import { NexusInput } from "nexus_primitives.slint";
+import { NexusButton, NexusQuietTab } from "nexus_buttons.slint";
+import { NexusInput, NexusVScrollBar } from "nexus_primitives.slint";
 
-component RailItem inherits Rectangle {
-    in property <string> label;
-    in property <string> badge: "";
-    in property <bool> active: false;
-    in property <bool> emerald-rail: false;
+component ProxyGridCard inherits Rectangle {
+    in property <string> name;
+    in property <string> subtitle: "";
+    in property <int> latency-ms: -1;
+    in property <string> state: "healthy";
+    in property <bool> breaker-open: false;
+    in property <bool> selected: false;
+    in property <bool> pinned: false;
+    in property <bool> show-pin: true;
     callback clicked();
+    callback pin-clicked();
 
-    height: 32px;
-    border-radius: Theme.radius-sm;
-    background: root.active ? Theme.nav-active-bg : ta.has-hover ? Theme.row-hover-bg : transparent;
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    if root.active : Rectangle {
-        x: 2px; y: 7px; width: 3px; height: 18px; border-radius: 1.5px;
-        background: root.emerald-rail ? Theme.live-emerald : Theme.accent;
-    }
-    HorizontalLayout {
-        padding-left: 11px; padding-right: 8px; spacing: 6px;
-        Text {
-            horizontal-stretch: 1; min-width: 0px; text: root.label;
-            font-size: 12.5px; font-weight: root.active ? 700 : 500;
-            color: root.active ? Theme.text-primary : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
-            vertical-alignment: center; overflow: elide;
+    property <bool> is-timeout: root.breaker-open
+        || root.state == "timeout" || root.state == "unreachable"
+        || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
+
+    forward-focus: fs;
+    height: 82px;
+    border-radius: 16px;
+    border-width: fs.has-focus ? 2px : root.selected ? 1.5px : 0px;
+    border-color: fs.has-focus ? Theme.accent : root.selected ? Theme.accent : transparent;
+    background: root.selected
+        ? Theme.accent-soft
+        : ta.pressed ? Theme.control-fill-pressed
+        : ta.has-hover ? Theme.inset-bg
+        : Theme.well-bg;
+    transform-scale: ta.pressed ? 0.98 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
         }
-        if root.badge != "" : Text {
-            text: root.badge; font-size: 10.5px; font-weight: 600; font-family: Theme.mono-font;
-            color: root.active ? Theme.text-primary : Theme.text-muted; vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 11px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.name;
+                font-size: 13.5px;
+                font-weight: root.selected ? 700 : 600;
+                color: root.selected ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.show-pin && (root.pinned || ta.has-hover) : Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.pinned ? Theme.accent.with-alpha(0.16) : pin-ta.has-hover ? Theme.row-hover-bg : transparent;
+                pin-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pin-clicked(); } }
+                Image {
+                    x: 5px; y: 5px; width: 12px; height: 12px;
+                    source: @image-url("../icons/pin.svg");
+                    colorize: root.pinned ? Theme.accent : Theme.text-muted;
+                }
+            }
+            if root.selected : Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: Theme.accent;
+                Image {
+                    x: 4px; y: 4px; width: 10px; height: 10px;
+                    source: @image-url("../icons/check.svg");
+                    colorize: Theme.pill-active-fg;
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.subtitle;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
+                    : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
+                font-size: 12px;
+                font-weight: 700;
+                font-family: Theme.mono-font;
+                color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                    : root.is-timeout ? Theme.error-fg : Theme.text-muted;
+                vertical-alignment: center;
+            }
         }
     }
 }
 
-export component ProxiesPanel inherits HorizontalLayout {
+component OutboundGridCard inherits Rectangle {
+    in property <string> name;
+    in property <string> proto-badge;
+    in property <string> endpoint;
+    in property <string> detour-name;
+    in property <bool> detour-broken: false;
+    in property <int> delay-ms: -1;
+    in property <bool> active: false;
+    callback clicked();
+    callback edit-clicked();
+    callback share-clicked();
+    callback delete-clicked();
+
+    height: 92px;
+    border-radius: 16px;
+    border-width: root.active ? 1.5px : 0px;
+    border-color: root.active ? Theme.accent : transparent;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.inset-bg : Theme.well-bg;
+    animate background { duration: Motion.fast; }
+
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 11px;
+        padding-bottom: 10px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1; min-width: 0px; text: root.name;
+                font-size: 13.5px; font-weight: root.active ? 700 : 600;
+                color: root.active ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center; overflow: elide;
+            }
+            Rectangle {
+                horizontal-stretch: 0; width: pb.preferred-width; height: 20px;
+                border-radius: 10px; background: Theme.card-bg-solid;
+                pb := HorizontalLayout {
+                    padding-left: 7px; padding-right: 7px;
+                    Text {
+                        text: root.proto-badge; font-size: 10px; font-weight: 700;
+                        font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.detour-broken ? I18n.t("前置已失效", "Detour broken")
+                : root.detour-name != "" ? (root.endpoint + " · → " + root.detour-name) : root.endpoint;
+            font-size: 11px; font-family: Theme.mono-font;
+            color: root.detour-broken ? Theme.error-fg : Theme.text-muted;
+            overflow: elide;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.delay-ms > 0 ? "\{root.delay-ms} ms" : "--";
+                font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
+                color: root.delay-ms > 0 ? Theme.latency-fg(root.delay-ms, "healthy") : Theme.text-muted;
+                vertical-alignment: center;
+            }
+            IconActionButton { size: 24px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit"); clicked => { root.edit-clicked(); } }
+            IconActionButton { size: 24px; icon: @image-url("../icons/copy.svg"); label: I18n.t("分享", "Share"); clicked => { root.share-clicked(); } }
+            IconActionButton { size: 24px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true; clicked => { root.delete-clicked(); } }
+        }
+    }
+}
+
+export component ProxiesPanel inherits VerticalLayout {
     in property <length> window-width: 1040px;
     in property <[OutboundMemberItem]> members: [];
     in property <string> selected-group: "proxy";
@@ -67,398 +227,214 @@ export component ProxiesPanel inherits HorizontalLayout {
     callback open-edit-group(string);
 
     property <bool> is-group-view: WorkspaceState.proxy-rail-kind == "group";
-    property <bool> compact: root.window-width < 900px;
-    property <bool> compact-toolbar: root.window-width < 1080px;
-    property <string> display-group-name:
-        (root.selected-group-canonical || root.selected-group == "proxy" || root.selected-group-name == "Proxy")
-            ? I18n.t("默认", "Default")
-            : (root.selected-group-name != "" ? root.selected-group-name : root.selected-group);
-    property <string> mode-label:
-        root.selected-group-mode == "selector" ? I18n.t("手动", "Manual")
-        : root.selected-group-mode == "url-test" ? I18n.t("自动", "Auto")
-        : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
-        : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
-        : root.selected-group-mode;
+    property <length> grid-w: max(260px, grid-host.width - 36px);
+    property <int> card-cols: root.grid-w >= 860px ? 3 : root.grid-w >= 500px ? 2 : 1;
+    property <length> card-w: 1px * Math.floor(((root.grid-w - (root.card-cols - 1) * 12px) / root.card-cols) / 1px);
 
-    spacing: Theme.space-md;
+    spacing: 14px;
 
-    // Left Rail: Groups + Outbounds Scopes (All | Manual | <Sub>)
-    Rectangle {
-        horizontal-stretch: 0; width: root.compact ? 168px : 204px;
-        border-radius: Theme.radius-card; border-width: 1px; border-color: Theme.card-border;
-        background: Theme.card-surface; clip: true;
+    // Row 1: FlClash Horizontal Group & Scope Pill Tabs (zero bulky sub-sidebar)
+    HorizontalLayout {
+        vertical-stretch: 0;
+        spacing: 6px;
 
-        VerticalLayout {
-            padding: 10px; spacing: 6px;
+        for g in WorkspaceState.ws-groups : NexusQuietTab {
+            tab-height: 32px;
+            label: ((g.canonical || g.tag == "proxy" || g.name == "Proxy")
+                ? I18n.t("默认", "Default")
+                : (g.name != "" ? g.name : g.tag)) + " (" + g.member-count + ")";
+            active: root.is-group-view && WorkspaceState.proxy-rail-id == g.id;
+            clicked => { WorkspaceState.select-proxy-rail("group", g.id); }
+        }
 
-            HorizontalLayout {
-                vertical-stretch: 0; height: 24px;
-                Text {
-                    horizontal-stretch: 1; text: I18n.t("策略组", "Groups");
-                    font-size: 11px; font-weight: 800; color: Theme.text-muted; vertical-alignment: center;
-                }
-                IconActionButton {
-                    size: 22px; icon: @image-url("../icons/plus.svg"); label: I18n.t("新建策略组", "New Group");
-                    clicked => { WorkspaceState.request-new-group(); root.open-add-group(); }
-                }
-            }
+        Rectangle { width: 1px; height: 20px; y: (parent.height - self.height) / 2; background: Theme.hairline-subtle; }
 
-            glv := ListView {
-                vertical-stretch: 1; min-height: 76px;
-                for g in WorkspaceState.ws-groups : RailItem {
-                    width: glv.visible-width;
-                    label: (g.canonical || g.tag == "proxy" || g.name == "Proxy")
-                        ? I18n.t("默认", "Default")
-                        : (g.name != "" ? g.name : g.tag);
-                    badge: "\{g.member-count}";
-                    active: root.is-group-view && WorkspaceState.proxy-rail-id == g.id;
-                    emerald-rail: true;
-                    clicked => { WorkspaceState.select-proxy-rail("group", g.id); }
-                }
-            }
+        NexusQuietTab {
+            tab-height: 32px;
+            label: I18n.t("全部", "All") + " (" + WorkspaceState.outbounds.length + ")";
+            active: !root.is-group-view && WorkspaceState.proxy-rail-id == "all";
+            clicked => { WorkspaceState.select-proxy-rail("scope", "all"); }
+        }
+        NexusQuietTab {
+            tab-height: 32px;
+            label: I18n.t("手动", "Manual") + " (" + WorkspaceState.manual-outbound-count + ")";
+            active: !root.is-group-view && WorkspaceState.proxy-rail-id == "manual";
+            clicked => { WorkspaceState.select-proxy-rail("scope", "manual"); }
+        }
 
-            Rectangle { height: 1px; background: Theme.hairline-subtle; }
+        Rectangle { horizontal-stretch: 1; }
 
-            HorizontalLayout {
-                vertical-stretch: 0; height: 24px;
-                Text {
-                    horizontal-stretch: 1; text: I18n.t("节点", "Outbounds");
-                    font-size: 11px; font-weight: 800; color: Theme.text-muted; vertical-alignment: center;
-                }
-                IconActionButton {
-                    size: 22px; icon: @image-url("../icons/plus.svg"); label: I18n.t("新建节点", "New Outbound");
-                    clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
-                }
-            }
-
-            RailItem {
-                label: I18n.t("全部", "All"); badge: "\{WorkspaceState.outbounds.length}";
-                active: !root.is-group-view && WorkspaceState.proxy-rail-id == "all";
-                clicked => { WorkspaceState.select-proxy-rail("scope", "all"); }
-            }
-            RailItem {
-                label: I18n.t("手动", "Manual"); badge: "\{WorkspaceState.manual-outbound-count}";
-                active: !root.is-group-view && WorkspaceState.proxy-rail-id == "manual";
-                clicked => { WorkspaceState.select-proxy-rail("scope", "manual"); }
-            }
-
-            if WorkspaceState.subscriptions.length > 0 : slv := ListView {
-                vertical-stretch: 1; min-height: 44px;
-                for s in WorkspaceState.subscriptions : RailItem {
-                    width: slv.visible-width; label: s.name; badge: "\{s.node-count}";
-                    active: !root.is-group-view && WorkspaceState.proxy-rail-id == s.id;
-                    clicked => { WorkspaceState.select-proxy-rail("scope", s.id); }
-                }
-            }
+        IconActionButton {
+            icon: @image-url("../icons/groups.svg"); label: I18n.t("新建策略组", "New Group");
+            clicked => { WorkspaceState.request-new-group(); root.open-add-group(); }
+        }
+        IconActionButton {
+            icon: @image-url("../icons/plus.svg"); label: I18n.t("新建节点", "New Outbound");
+            clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
         }
     }
 
-    // Right Pane: Group Member Selector OR Outbound Table
-    right-pane := VerticalLayout {
-        horizontal-stretch: 1; min-width: 0px; spacing: Theme.space-sm;
+    // Row 2: Clean Search + Tonal Controls + Primary Probe/Add CTA
+    if root.is-group-view : HorizontalLayout {
+        vertical-stretch: 0;
+        spacing: 8px;
 
-        if root.is-group-view && !root.compact-toolbar : HorizontalLayout {
-            vertical-stretch: 0; spacing: 6px;
-            Text {
-                min-width: 0px; max-width: 176px;
-                text: root.display-group-name; font-size: 15px; font-weight: 800;
-                color: Theme.text-primary; vertical-alignment: center; overflow: elide;
-            }
-            Rectangle {
-                height: 22px; y: (parent.height - self.height) / 2;
-                border-radius: Theme.radius-sm; background: Theme.well-bg;
-                HorizontalLayout {
-                    padding-left: 7px; padding-right: 7px;
-                    Text { text: root.mode-label; font-size: 10.5px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
-                }
-            }
-            NexusInput {
-                horizontal-stretch: 1; min-width: 96px; search-icon: true;
-                text <=> root.member-filter;
-                placeholder-text: I18n.t("搜索…", "Search…");
-                edited(q) => { root.filter-members(q); }
-            }
-            NexusButton {
-                btn-height: 28px; subtle: true;
-                label: root.member-sort == "latency" ? I18n.t("按延迟", "RTT")
-                    : root.member-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
-                active: root.member-sort != "default";
-                clicked => {
-                    let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
-                    root.member-sort = next; root.sort-members(next);
-                }
-            }
-            NexusButton {
-                btn-height: 28px; subtle: true;
-                label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
-                clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
-            }
-            NexusButton {
-                btn-height: 28px; subtle: true;
-                label: I18n.t("自动", "Auto"); active: root.active-group-auto;
-                clicked => { root.reset-group-auto(root.selected-group); }
-            }
-            NexusButton {
-                btn-height: 28px; has-icon: true; active: true;
-                icon: root.probing ? @image-url("../icons/loader.svg") : @image-url("../icons/bolt.svg");
-                label: root.probing ? I18n.t("测速中", "Probing") : I18n.t("测速", "Probe");
-                clicked => { if (!root.probing) { root.probe-group(root.selected-group); } }
-            }
-            IconActionButton {
-                size: 28px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑组", "Edit Group");
-                clicked => { WorkspaceState.request-edit-group(WorkspaceState.proxy-rail-id); root.open-edit-group(WorkspaceState.proxy-rail-id); }
-            }
-            if !root.selected-group-canonical : IconActionButton {
-                size: 28px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除组", "Delete Group"); danger: true;
-                clicked => { WorkspaceState.delete-group(WorkspaceState.proxy-rail-id); }
+        NexusInput {
+            horizontal-stretch: 1;
+            min-width: 120px;
+            input-height: 34px;
+            search-icon: true;
+            text <=> root.member-filter;
+            placeholder-text: I18n.t("搜索节点…", "Search nodes…");
+            edited(q) => { root.filter-members(q); }
+        }
+        NexusButton {
+            btn-height: 34px; subtle: true;
+            label: root.member-sort == "latency" ? I18n.t("按延迟", "RTT")
+                : root.member-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
+            active: root.member-sort != "default";
+            clicked => {
+                let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
+                root.member-sort = next; root.sort-members(next);
             }
         }
+        NexusButton {
+            btn-height: 34px; subtle: true;
+            label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
+            clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
+        }
+        NexusButton {
+            btn-height: 34px; subtle: true;
+            label: I18n.t("自动", "Auto"); active: root.active-group-auto;
+            clicked => { root.reset-group-auto(root.selected-group); }
+        }
+        NexusButton {
+            btn-height: 34px; has-icon: true; primary: true;
+            icon: root.probing ? @image-url("../icons/loader.svg") : @image-url("../icons/bolt.svg");
+            label: root.probing ? I18n.t("测速中", "Probing") : I18n.t("测速", "Probe");
+            clicked => { if (!root.probing) { root.probe-group(root.selected-group); } }
+        }
+        IconActionButton {
+            size: 34px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑组", "Edit Group");
+            clicked => { WorkspaceState.request-edit-group(WorkspaceState.proxy-rail-id); root.open-edit-group(WorkspaceState.proxy-rail-id); }
+        }
+        if !root.selected-group-canonical : IconActionButton {
+            size: 34px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除组", "Delete Group"); danger: true;
+            clicked => { WorkspaceState.delete-group(WorkspaceState.proxy-rail-id); }
+        }
+    }
 
-        if root.is-group-view && root.compact-toolbar : VerticalLayout {
-            vertical-stretch: 0; spacing: 6px;
+    if !root.is-group-view : HorizontalLayout {
+        vertical-stretch: 0;
+        spacing: 8px;
+
+        NexusInput {
+            horizontal-stretch: 1; min-width: 120px; input-height: 34px; search-icon: true;
+            text <=> WorkspaceState.outbound-search;
+            placeholder-text: I18n.t("搜索节点…", "Search nodes…");
+            edited(q) => { WorkspaceState.set-outbound-search(q); }
+        }
+        NexusButton {
+            btn-height: 34px; subtle: true;
+            label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "RTT")
+                : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
+            active: WorkspaceState.outbound-sort != "default";
+            clicked => { WorkspaceState.cycle-outbound-sort(); }
+        }
+        NexusButton {
+            btn-height: 34px; has-icon: true; icon: @image-url("../icons/download.svg");
+            label: I18n.t("导入", "Import");
+            clicked => { WorkspaceState.import-clipboard-uris(); }
+        }
+        NexusButton {
+            btn-height: 34px; has-icon: true; icon: @image-url("../icons/plus.svg"); primary: true;
+            label: I18n.t("新建", "New");
+            clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
+        }
+    }
+
+    // Main FlClash Bento Card Hosting Multi-Column Proxy Cards
+    grid-host := Rectangle {
+        vertical-stretch: 1;
+        border-radius: Theme.radius-bento;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+        clip: true;
+
+        if root.is-group-view && root.members.length == 0 : VerticalLayout {
+            alignment: center; spacing: 10px;
+            Text { text: I18n.t("暂无节点", "No nodes"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
             HorizontalLayout {
-                spacing: 6px;
-                Text {
-                    horizontal-stretch: 1; min-width: 0px;
-                    text: root.display-group-name; font-size: 15px; font-weight: 800;
-                    color: Theme.text-primary; vertical-alignment: center; overflow: elide;
-                }
-                Rectangle {
-                    height: 22px; y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm; background: Theme.well-bg;
-                    HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px;
-                        Text { text: root.mode-label; font-size: 10.5px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
-                    }
-                }
-                NexusButton {
-                    btn-height: 28px; subtle: true;
-                    label: I18n.t("自动", "Auto"); active: root.active-group-auto;
-                    clicked => { root.reset-group-auto(root.selected-group); }
-                }
-                NexusButton {
-                    btn-height: 28px; has-icon: true; active: true;
-                    icon: root.probing ? @image-url("../icons/loader.svg") : @image-url("../icons/bolt.svg");
-                    label: root.probing ? I18n.t("测速中", "Probing") : I18n.t("测速", "Probe");
-                    clicked => { if (!root.probing) { root.probe-group(root.selected-group); } }
-                }
-                IconActionButton {
-                    size: 28px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑组", "Edit Group");
-                    clicked => { WorkspaceState.request-edit-group(WorkspaceState.proxy-rail-id); root.open-edit-group(WorkspaceState.proxy-rail-id); }
-                }
-                if !root.selected-group-canonical : IconActionButton {
-                    size: 28px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除组", "Delete Group"); danger: true;
-                    clicked => { WorkspaceState.delete-group(WorkspaceState.proxy-rail-id); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                NexusInput {
-                    horizontal-stretch: 1; min-width: 80px; search-icon: true;
-                    text <=> root.member-filter;
-                    placeholder-text: I18n.t("搜索…", "Search…");
-                    edited(q) => { root.filter-members(q); }
-                }
-                NexusButton {
-                    btn-height: 28px; subtle: true;
-                    label: root.member-sort == "latency" ? I18n.t("按延迟", "RTT")
-                        : root.member-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
-                    active: root.member-sort != "default";
-                    clicked => {
-                        let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
-                        root.member-sort = next; root.sort-members(next);
-                    }
-                }
-                NexusButton {
-                    btn-height: 28px; subtle: true;
-                    label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
-                    clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
-                }
+                alignment: center; spacing: 8px;
+                NexusButton { btn-height: 34px; label: I18n.t("导入", "Import"); clicked => { WorkspaceState.import-clipboard-uris(); } }
+                NexusButton { btn-height: 34px; primary: true; label: I18n.t("新建", "New"); clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); } }
             }
         }
 
-        if !root.is-group-view : HorizontalLayout {
-            vertical-stretch: 0; spacing: 6px;
-            NexusInput {
-                horizontal-stretch: 1; min-width: 120px; search-icon: true;
-                text <=> WorkspaceState.outbound-search;
-                placeholder-text: I18n.t("搜索…", "Search…");
-                edited(q) => { WorkspaceState.set-outbound-search(q); }
-            }
-            NexusButton {
-                btn-height: 28px; subtle: true;
-                label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "RTT")
-                    : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
-                active: WorkspaceState.outbound-sort != "default";
-                clicked => { WorkspaceState.cycle-outbound-sort(); }
-            }
-            NexusButton {
-                btn-height: 28px; has-icon: true; icon: @image-url("../icons/download.svg");
-                label: I18n.t("导入", "Import");
-                clicked => { WorkspaceState.import-clipboard-uris(); }
-            }
-            NexusButton {
-                btn-height: 28px; has-icon: true; icon: @image-url("../icons/plus.svg"); primary: true;
-                label: I18n.t("新建", "New");
-                clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
-            }
+        if !root.is-group-view && WorkspaceState.filtered-outbounds.length == 0 : VerticalLayout {
+            alignment: center; spacing: 10px;
+            Text { text: I18n.t("暂无节点", "No outbounds"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
         }
 
-        // Virtualized Content Surface
-        Rectangle {
-            vertical-stretch: 1; border-radius: Theme.radius-card; border-width: 1px;
-            border-color: Theme.card-border; background: Theme.card-surface; clip: true;
+        if (root.is-group-view && root.members.length > 0) || (!root.is-group-view && WorkspaceState.filtered-outbounds.length > 0) : Rectangle {
+            sv := ScrollView {
+                width: 100%;
+                height: 100%;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, grid-col.preferred-height + 36px);
 
-            if root.is-group-view : VerticalLayout {
-                if root.members.length > 0 || TelemetryWaveState.spectrum.has-data : GroupSpectrumHeader {
-                    healthy-count: root.active-group-healthy;
-                    total-count: root.active-group-total;
-                }
-                if root.members.length == 0 : VerticalLayout {
-                    vertical-stretch: 1; alignment: center; spacing: 8px;
-                    Text { text: I18n.t("暂无成员", "No members"); font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
-                    HorizontalLayout {
-                        alignment: center; spacing: 8px;
-                        NexusButton { label: I18n.t("导入", "Import"); clicked => { WorkspaceState.import-clipboard-uris(); } }
-                        NexusButton { primary: true; label: I18n.t("新建", "New"); clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); } }
+                grid-col := VerticalLayout {
+                    x: 18px;
+                    y: 18px;
+                    width: max(220px, sv.visible-width - 36px);
+                    alignment: start;
+
+                    if root.is-group-view : FlexboxLayout {
+                        spacing: 12px;
+                        for m in root.members : ProxyGridCard {
+                            width: root.card-w;
+                            name: m.display-name != "" ? m.display-name : m.name;
+                            subtitle: m.overridden ? I18n.t("手动指定", "Manual") : "";
+                            latency-ms: m.latency-ms;
+                            state: m.state;
+                            breaker-open: m.breaker-open;
+                            selected: m.selected;
+                            pinned: m.pinned;
+                            clicked => { root.select-member(root.selected-group, m.name); }
+                            pin-clicked => { root.toggle-pin-member(root.selected-group, m.name); }
+                        }
                     }
-                }
-                if root.members.length > 0 : mlv := ListView {
-                    vertical-stretch: 1;
-                    for m[idx] in root.members : Rectangle {
-                        width: mlv.visible-width; height: 46px;
-                        background: m.selected ? Theme.selected-bg : mta.has-hover ? Theme.row-hover-bg
-                            : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
-                        // Subtle flat relative latency tint behind healthy rows (suppressed on active/timeout/untested for >12:1 contrast)
-                        if !m.selected && m.latency-ms > 0 && TelemetryWaveState.spectrum.max-ms > 0 : Rectangle {
-                            x: 0px; y: 0px; height: parent.height - 1px;
-                            width: parent.width * clamp(m.latency-ms / max(1, TelemetryWaveState.spectrum.max-ms), 0.04, 1.0);
-                            background: Theme.latency-fg(m.latency-ms, m.state).with-alpha(Theme.dark ? 0.06 : 0.05);
+
+                    if !root.is-group-view : FlexboxLayout {
+                        spacing: 12px;
+                        for ob in WorkspaceState.filtered-outbounds : OutboundGridCard {
+                            width: root.card-w;
+                            name: ob.name;
+                            proto-badge: ob.proto-badge;
+                            endpoint: ob.endpoint;
+                            detour-name: ob.detour-name;
+                            detour-broken: ob.detour-broken;
+                            delay-ms: ob.delay-ms;
+                            active: ob.active;
+                            clicked => { WorkspaceState.select-outbound(ob.id); }
+                            edit-clicked => { WorkspaceState.request-edit-outbound(ob.id); root.open-edit-outbound(ob.id); }
+                            share-clicked => { WorkspaceState.export-outbound-share(ob.id); }
+                            delete-clicked => { WorkspaceState.delete-outbound(ob.id); }
                         }
-                        mta := TouchArea { mouse-cursor: pointer; clicked => { root.select-member(root.selected-group, m.name); } }
-                        if m.selected : Rectangle { x: 0px; y: 8px; width: 3px; height: 30px; border-radius: 1.5px; background: Theme.live-emerald; }
-                        HorizontalLayout {
-                            padding-left: 14px; padding-right: 12px; spacing: 10px;
-                            Rectangle {
-                                width: 8px; height: 8px; y: (parent.height - self.height) / 2; border-radius: 4px;
-                                background: m.selected ? Theme.live-emerald : m.latency-ms > 0 ? Theme.latency-fg(m.latency-ms, m.state) : Theme.offline-fg;
-                            }
-                            Text {
-                                horizontal-stretch: 1; min-width: 0px;
-                                text: m.display-name != "" ? m.display-name : m.name;
-                                font-size: 13px; font-weight: m.selected ? 700 : 500;
-                                color: m.selected ? Theme.nav-active-fg : Theme.text-primary;
-                                vertical-alignment: center; overflow: elide;
-                            }
-                            if m.overridden : Rectangle {
-                                height: 20px; y: (parent.height - self.height) / 2;
-                                border-radius: Theme.radius-xs; background: Theme.accent-soft;
-                                HorizontalLayout {
-                                    padding-left: 6px; padding-right: 6px;
-                                    Text { text: I18n.t("手动", "Manual"); font-size: 10px; font-weight: 700; color: Theme.nav-active-fg; vertical-alignment: center; }
-                                }
-                            }
-                            Text {
-                                width: 64px;
-                                text: m.latency-ms > 0 ? "\{m.latency-ms} ms" : (m.state == "timeout" || m.state == "unhealthy") ? I18n.t("超时", "Timeout") : "--";
-                                font-size: 11.5px; font-weight: 700; font-family: Theme.mono-font;
-                                color: m.latency-ms > 0 ? Theme.latency-fg(m.latency-ms, m.state) : Theme.text-muted;
-                                horizontal-alignment: right; vertical-alignment: center;
-                            }
-                            IconActionButton {
-                                size: 24px; icon: @image-url("../icons/pin.svg"); label: I18n.t("置顶", "Pin"); active: m.pinned;
-                                clicked => { root.toggle-pin-member(root.selected-group, m.name); }
-                            }
-                        }
-                        Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.hairline-subtle; }
                     }
                 }
             }
 
-            if !root.is-group-view : VerticalLayout {
-                if WorkspaceState.filtered-outbounds.length > 0 : Rectangle {
-                    vertical-stretch: 0; height: 34px; background: Theme.well-bg;
-                    HorizontalLayout {
-                        padding-left: 14px; padding-right: 12px; spacing: 8px;
-                        Text { horizontal-stretch: 1.3; min-width: 0px; text: I18n.t("名称", "NAME"); font-size: 10.5px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                        Text { width: 76px; text: I18n.t("协议", "PROTO"); font-size: 10.5px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                        if !root.compact : Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("地址", "HOST"); font-size: 10.5px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                        Text { width: 92px; text: I18n.t("前置", "DETOUR"); font-size: 10.5px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                        Text { width: 58px; text: I18n.t("延迟", "RTT"); font-size: 10.5px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
-                        Rectangle { width: 84px; }
-                    }
-                    Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.card-border; }
-                }
-                if WorkspaceState.filtered-outbounds.length == 0 : VerticalLayout {
-                    vertical-stretch: 1; alignment: center; spacing: 8px;
-                    Text { text: I18n.t("暂无节点", "No outbounds"); font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
-                }
-                if WorkspaceState.filtered-outbounds.length > 0 : olv := ListView {
-                    vertical-stretch: 1;
-                    for ob[idx] in WorkspaceState.filtered-outbounds : Rectangle {
-                        width: olv.visible-width; height: 46px;
-                        background: ob.active ? Theme.selected-bg : ota.has-hover ? Theme.row-hover-bg
-                            : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
-                        ota := TouchArea { mouse-cursor: pointer; clicked => { WorkspaceState.select-outbound(ob.id); } }
-                        if ob.active : Rectangle { x: 0px; y: 8px; width: 3px; height: 30px; border-radius: 1.5px; background: Theme.live-emerald; }
-                        HorizontalLayout {
-                            padding-left: 14px; padding-right: 12px; spacing: 8px;
-                            Text {
-                                horizontal-stretch: 1.3; min-width: 0px; text: ob.name;
-                                font-size: 12.5px; font-weight: ob.active ? 700 : 600;
-                                color: ob.active ? Theme.nav-active-fg : Theme.text-primary;
-                                vertical-alignment: center; overflow: elide;
-                            }
-                            Rectangle {
-                                width: 76px;
-                                Rectangle {
-                                    x: 0px; y: (parent.height - self.height) / 2;
-                                    width: min(parent.width, pbl.preferred-width + 10px); height: 20px;
-                                    border-radius: Theme.radius-xs; background: Theme.well-bg;
-                                    pbl := Text {
-                                        x: 5px; height: 100%; text: ob.proto-badge;
-                                        font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                        color: Theme.text-secondary; vertical-alignment: center;
-                                    }
-                                }
-                            }
-                            if !root.compact : Text {
-                                horizontal-stretch: 1; min-width: 0px; text: ob.endpoint;
-                                font-size: 11px; font-family: Theme.mono-font;
-                                color: Theme.text-secondary; vertical-alignment: center; overflow: elide;
-                            }
-                            Text {
-                                width: 92px;
-                                text: ob.detour-broken ? I18n.t("已失效", "Broken") : ob.detour-name != "" ? ob.detour-name : "-";
-                                font-size: 11px; font-weight: ob.detour-broken ? 700 : 500;
-                                color: ob.detour-broken ? Theme.error-fg : Theme.text-secondary;
-                                vertical-alignment: center; overflow: elide;
-                            }
-                            Text {
-                                width: 58px; text: ob.delay-ms > 0 ? "\{ob.delay-ms} ms" : "--";
-                                font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
-                                color: ob.delay-ms > 0 ? Theme.latency-fg(ob.delay-ms, "healthy") : Theme.text-muted;
-                                horizontal-alignment: right; vertical-alignment: center;
-                            }
-                            HorizontalLayout {
-                                width: 84px; spacing: 4px; alignment: end;
-                                IconActionButton {
-                                    size: 24px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit");
-                                    clicked => { WorkspaceState.request-edit-outbound(ob.id); root.open-edit-outbound(ob.id); }
-                                }
-                                IconActionButton {
-                                    size: 24px; icon: @image-url("../icons/copy.svg"); label: I18n.t("分享", "Share");
-                                    clicked => { WorkspaceState.export-outbound-share(ob.id); }
-                                }
-                                IconActionButton {
-                                    size: 24px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true;
-                                    clicked => { WorkspaceState.delete-outbound(ob.id); }
-                                }
-                            }
-                        }
-                        Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.hairline-subtle; }
-                    }
-                }
+            NexusVScrollBar {
+                x: parent.width - self.width - 4px;
+                y: 12px;
+                height: max(0px, parent.height - 24px);
+                viewport-size: sv.visible-height;
+                content-size: sv.content-height;
+                scroll-pos <=> sv.content-y;
             }
         }
     }

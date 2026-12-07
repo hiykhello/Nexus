@@ -53,7 +53,7 @@ export component SlidingSegmentBar inherits Rectangle {
     vertical-stretch: 0;
     min-width: 0px;
     height: root.bar-height;
-    border-radius: Theme.radius-md;
+    border-radius: root.bar-height / 2;
     border-width: fs.has-focus ? 2px : 0px;
     border-color: Theme.accent;
     background: Theme.inset-bg;
@@ -77,9 +77,7 @@ export component SlidingSegmentBar inherits Rectangle {
         y: 3px;
         width: root.seg-w;
         height: max(0px, parent.height - 6px);
-        border-radius: Theme.radius-xs;
-        border-width: 1px;
-        border-color: Theme.accent.with-alpha(Theme.dark ? 0.50 : 0.28);
+        border-radius: max(6px, (parent.height - 6px) / 2);
         background: Theme.cmd-seg-active-bg;
         animate x { duration: Motion.normal; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
     }
@@ -93,7 +91,7 @@ export component SlidingSegmentBar inherits Rectangle {
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
-            border-radius: Theme.radius-xs;
+            border-radius: max(6px, (root.bar-height - 6px) / 2);
             background: !is-active && seg-ta.has-hover ? Theme.row-hover-bg : transparent;
 
             accessible-role: tab;
@@ -142,34 +140,16 @@ export component NexusInput inherits Rectangle {
     vertical-stretch: 0;
     height: root.input-height;
     min-width: root.borderless ? 44px : 56px;
-    border-radius: Theme.radius-md;
-    border-width: root.borderless && !ti.has-focus && !in-ta.has-hover ? 0px : 1px;
-    border-color:
-        !root.enabled ? Theme.card-border
-        : ti.has-focus ? Theme.well-border
-        : in-ta.has-hover ? Theme.control-border-hover-brush
-        : Theme.control-border-brush;
+    border-radius: root.search-icon ? root.input-height / 2 : Theme.radius-sm;
+    border-width: ti.has-focus ? 1.5px : 0px;
+    border-color: ti.has-focus ? Theme.accent : transparent;
     background:
         !root.enabled ? Theme.well-bg
         : root.borderless
             ? (ti.has-focus ? Theme.control-fill : in-ta.has-hover ? Theme.row-hover-bg : transparent)
-            : (ti.has-focus ? Theme.control-fill : in-ta.has-hover ? Theme.control-fill-hover : Theme.control-fill);
+            : (ti.has-focus ? Theme.control-fill-hover : in-ta.has-hover ? Theme.control-fill-hover : Theme.control-fill);
     opacity: root.enabled ? 1.0 : 0.56;
     clip: true;
-
-    // Fluent 2 signature bottom focus bar (1px rest hairline -> 2px accent bar on focus)
-    if !root.borderless || ti.has-focus : Rectangle {
-        x: 0px;
-        y: parent.height - self.height;
-        width: parent.width;
-        height: ti.has-focus ? 2px : 1px;
-        background:
-            !root.enabled ? transparent
-            : ti.has-focus ? Theme.accent
-            : Theme.input-bottom-rest;
-        animate height { duration: Motion.micro; }
-        animate background { duration: Motion.fast; }
-    }
 
     in-ta := TouchArea {
         enabled: root.enabled;

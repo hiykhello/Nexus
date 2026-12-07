@@ -1,4 +1,3 @@
-import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
@@ -7,8 +6,9 @@ import { WorkspaceState } from "../workspace_state.slint";
 import { IconActionButton } from "icon_button.slint";
 import { NexusButton, NexusQuietTab } from "nexus_buttons.slint";
 
-component QuickNodeRow inherits Rectangle {
+component FlProxyTile inherits Rectangle {
     in property <string> name;
+    in property <string> meta: "";
     in property <int> latency-ms: -1;
     in property <string> state: "healthy";
     in property <bool> breaker-open: false;
@@ -20,13 +20,18 @@ component QuickNodeRow inherits Rectangle {
         || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
 
     forward-focus: tile-fs;
-    height: 40px;
-    border-radius: Theme.radius-md;
-    border-width: tile-fs.has-focus ? 2px : root.active ? 1px : 0px;
-    border-color: tile-fs.has-focus ? Theme.accent : root.active ? Theme.card-border : transparent;
-    background: root.active ? Theme.card-surface : tile-ta.has-hover ? Theme.row-hover-bg : transparent;
-    transform-scale: tile-ta.pressed ? 0.99 : 1.0;
+    height: 76px;
+    border-radius: 16px;
+    border-width: tile-fs.has-focus ? 2px : root.active ? 1.5px : 0px;
+    border-color: tile-fs.has-focus ? Theme.accent : root.active ? Theme.accent : transparent;
+    background: root.active
+        ? Theme.accent-soft
+        : tile-ta.pressed ? Theme.control-fill-pressed
+        : tile-ta.has-hover ? Theme.inset-bg
+        : Theme.well-bg;
+    transform-scale: tile-ta.pressed ? 0.98 : 1.0;
     animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
     animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
     accessible-role: button;
@@ -45,50 +50,63 @@ component QuickNodeRow inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    // Subtle Fluent 2 active left indicator bar
-    if root.active : Rectangle {
-        x: 3px;
-        y: 10px;
-        width: 3px;
-        height: parent.height - 20px;
-        border-radius: 1.5px;
-        background: Theme.live-emerald;
-    }
-
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: 14px;
-        padding-right: 12px;
-        spacing: 8px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 11px;
+        spacing: 6px;
 
-        Rectangle {
-            width: 7px;
-            height: 7px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 3.5px;
-            background: root.active ? Theme.live-emerald
-                : root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
-                : root.is-timeout ? Theme.error-fg
-                : Theme.offline-fg;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.name;
+                font-size: 13.5px;
+                font-weight: root.active ? 700 : 600;
+                color: root.active ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.active : Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: Theme.accent;
+                Image {
+                    x: 4px; y: 4px; width: 10px; height: 10px;
+                    source: @image-url("../icons/check.svg");
+                    colorize: Theme.pill-active-fg;
+                }
+            }
         }
-        Text {
-            horizontal-stretch: 1;
-            min-width: 0px;
-            text: root.name;
-            font-size: 13px;
-            font-weight: root.active ? 700 : 500;
-            color: Theme.text-primary;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
-                : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
-            font-size: 11.5px;
-            font-weight: 600;
-            font-family: Theme.mono-font;
-            color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
-                : root.is-timeout ? Theme.error-fg : Theme.text-muted;
-            vertical-alignment: center;
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            spacing: 6px;
+            if root.meta != "" : Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.meta;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.meta == "" : Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
+                    : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
+                font-size: 12px;
+                font-weight: 700;
+                font-family: Theme.mono-font;
+                color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                    : root.is-timeout ? Theme.error-fg : Theme.text-muted;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -107,24 +125,31 @@ export component DashboardServersCard inherits Rectangle {
     callback import-clipboard();
     callback open-profiles();
 
-    // Only show group switcher when user has multiple groups; never render default "Proxy" noise
     property <bool> show-multi-policy-groups: root.core-running && root.groups.length > 1 && root.members.length > 0;
     property <bool> show-live-members: root.core-running && root.members.length > 0;
-    property <length> grid-inner-w: max(220px, root.width);
-    property <int> node-cols: root.grid-inner-w >= 860px ? 3 : root.grid-inner-w >= 460px ? 2 : 1;
-    property <length> node-tile-w: 1px * Math.floor(((root.grid-inner-w - (root.node-cols - 1) * 10px) / root.node-cols) / 1px);
+    property <length> grid-inner-w: max(220px, root.width - (root.compact ? 36px : 44px));
+    property <int> node-cols: root.grid-inner-w >= 800px ? 3 : root.grid-inner-w >= 460px ? 2 : 1;
+    property <length> node-tile-w: 1px * Math.floor(((root.grid-inner-w - (root.node-cols - 1) * 12px) / root.node-cols) / 1px);
+
+    border-radius: Theme.radius-bento;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+    clip: true;
 
     VerticalLayout {
-        spacing: 12px;
+        padding: root.compact ? 18px : 22px;
+        spacing: 14px;
 
-        // Quiet Action Bar (custom group switcher when > 1, never subscription names or "Proxy")
+        // FlClash Bento Header: Group Pill Tabs + Quiet Tonal Actions
         HorizontalLayout {
-            height: 28px;
+            height: 32px;
             spacing: 8px;
 
             if root.show-multi-policy-groups : HorizontalLayout {
-                spacing: 4px;
+                spacing: 6px;
                 for g in root.groups : NexusQuietTab {
+                    tab-height: 32px;
                     label: (g.tag == "proxy" || g.display-name == "Proxy")
                         ? I18n.t("默认", "Default")
                         : (g.display-name != "" ? g.display-name : g.tag);
@@ -135,29 +160,29 @@ export component DashboardServersCard inherits Rectangle {
 
             if !root.show-multi-policy-groups : Text {
                 text: I18n.t("节点", "Nodes");
-                font-size: 13px;
+                font-size: 14px;
                 font-weight: 700;
-                color: Theme.text-secondary;
+                color: Theme.text-primary;
                 vertical-alignment: center;
             }
 
             Rectangle { horizontal-stretch: 1; }
 
             if !root.compact : NexusButton {
-                btn-height: 28px;
+                btn-height: 30px;
                 has-icon: true;
                 icon: @image-url("../icons/download.svg");
                 label: I18n.t("导入", "Import");
                 clicked => { root.import-clipboard(); }
             }
             if root.compact : IconActionButton {
-                size: 28px;
+                size: 30px;
                 icon: @image-url("../icons/download.svg");
                 label: I18n.t("导入", "Import");
                 clicked => { root.import-clipboard(); }
             }
             if root.core-running && root.selected-group != "" : NexusButton {
-                btn-height: 28px;
+                btn-height: 30px;
                 has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
                 label: root.groups-probing ? I18n.t("测速中", "Probing") : I18n.t("测速", "Probe");
@@ -165,94 +190,66 @@ export component DashboardServersCard inherits Rectangle {
                 clicked => { if (!root.groups-probing) { root.probe-group(root.selected-group); } }
             }
             NexusButton {
-                btn-height: 28px;
+                btn-height: 30px;
                 label: I18n.t("全部", "All");
                 clicked => { root.open-profiles(); }
             }
         }
 
-        if !root.show-live-members && WorkspaceState.outbounds.length == 0 : Rectangle {
+        if !root.show-live-members && WorkspaceState.outbounds.length == 0 : VerticalLayout {
             vertical-stretch: 1;
             min-height: 140px;
-            border-radius: Theme.radius-card;
-            background: Theme.card-surface;
-            border-width: 1px;
-            border-color: Theme.card-border;
+            alignment: center;
+            spacing: 10px;
 
-            VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-sm;
+            Text {
+                text: I18n.t("暂无节点", "No nodes");
+                font-size: 13.5px;
+                font-weight: 600;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
                 alignment: center;
-
-                Text {
-                    text: I18n.t("暂无节点", "No nodes");
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: Theme.text-secondary;
-                    horizontal-alignment: center;
+                NexusButton {
+                    btn-height: 34px;
+                    primary: true;
+                    has-icon: true;
+                    icon: @image-url("../icons/download.svg");
+                    label: I18n.t("导入节点", "Import Nodes");
+                    clicked => { root.import-clipboard(); }
                 }
+            }
+        }
 
-                HorizontalLayout {
-                    alignment: center;
-                    padding-top: 4px;
-                    spacing: Theme.space-sm;
-                    NexusButton {
-                        btn-height: 30px;
-                        active: true;
-                        has-icon: true;
-                        icon: @image-url("../icons/download.svg");
-                        label: I18n.t("导入", "Import");
-                        clicked => { root.import-clipboard(); }
+        if root.show-live-members : FlexboxLayout {
+            spacing: 12px;
+            for m in root.members : FlProxyTile {
+                width: root.node-tile-w;
+                name: m.display-name != "" ? m.display-name : m.name;
+                meta: m.overridden ? I18n.t("手动", "Manual") : "";
+                latency-ms: m.latency-ms;
+                state: m.state;
+                breaker-open: m.breaker-open;
+                active: m.selected;
+                clicked => {
+                    if (!m.selected && root.selected-group != "") {
+                        root.select-member(root.selected-group, m.name);
                     }
                 }
             }
         }
 
-        if root.show-live-members || WorkspaceState.outbounds.length > 0 : Rectangle {
-            vertical-stretch: 1;
-            min-height: 160px;
-            clip: true;
-
-            srv-sv := ScrollView {
-                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                content-width: self.visible-width;
-                content-height: max(self.visible-height, srv-col.preferred-height);
-
-                srv-col := VerticalLayout {
-                    x: 0px;
-                    y: 0px;
-                    width: srv-sv.visible-width;
-                    alignment: start;
-
-                    if root.show-live-members : FlexboxLayout {
-                        spacing: 10px;
-                        for m in root.members : QuickNodeRow {
-                            width: root.node-tile-w;
-                            name: m.display-name != "" ? m.display-name : m.name;
-                            latency-ms: m.latency-ms;
-                            state: m.state;
-                            breaker-open: m.breaker-open;
-                            active: m.selected;
-                            clicked => {
-                                if (!m.selected && root.selected-group != "") {
-                                    root.select-member(root.selected-group, m.name);
-                                }
-                            }
-                        }
-                    }
-
-                    if !root.show-live-members && WorkspaceState.dash-outbounds.length > 0 : FlexboxLayout {
-                        spacing: 10px;
-                        for p in WorkspaceState.dash-outbounds : QuickNodeRow {
-                            width: root.node-tile-w;
-                            name: p.name != "" ? p.name : p.id;
-                            latency-ms: p.delay-ms;
-                            active: p.active;
-                            clicked => { WorkspaceState.select-outbound(p.id); }
-                        }
-                    }
-                }
+        if !root.show-live-members && WorkspaceState.dash-outbounds.length > 0 : FlexboxLayout {
+            spacing: 12px;
+            for p in WorkspaceState.dash-outbounds : FlProxyTile {
+                width: root.node-tile-w;
+                name: p.name != "" ? p.name : p.id;
+                meta: p.proto-badge;
+                latency-ms: p.delay-ms;
+                active: p.active;
+                clicked => { WorkspaceState.select-outbound(p.id); }
             }
         }
     }

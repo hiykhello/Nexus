@@ -3,9 +3,155 @@ import { I18n } from "../i18n.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
-import { SlidingSegmentBar } from "nexus_primitives.slint";
-import { NexusQuietTab } from "nexus_buttons.slint";
-import { IconActionButton } from "icon_button.slint";
+import { NexusButton, NexusQuietTab } from "nexus_buttons.slint";
+
+component ModePillButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    forward-focus: fs;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    height: 38px;
+    border-radius: 13px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    background: root.active
+        ? (ta.pressed ? Theme.pill-active-bot.darker(0.08) : Theme.pill-active-bot)
+        : (ta.pressed ? Theme.control-fill-pressed : ta.has-hover ? Theme.inset-bg : transparent);
+    transform-scale: ta.pressed ? 0.97 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        padding-left: 8px;
+        padding-right: 8px;
+
+        Image {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            colorize: root.active ? Theme.pill-active-fg : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 600;
+            color: root.active ? Theme.pill-active-fg : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component DashboardModeBar inherits Rectangle {
+    in property <bool> compact: false;
+    in property <string> outbound-mode: "rule";
+    callback switch-outbound-mode(string);
+
+    height: 58px;
+    border-radius: 22px;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+
+    HorizontalLayout {
+        padding-left: root.compact ? 10px : 18px;
+        padding-right: 8px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 14px;
+
+        if !root.compact : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 8px;
+            Image {
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("../icons/rule-edit.svg");
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: I18n.t("出站模式", "Outbound");
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+        }
+
+        // FlClash concentric connected mode selector (outer 22px - inset 7px ≈ 15px)
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 200px;
+            height: 44px;
+            border-radius: 16px;
+            background: Theme.well-bg;
+
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 4px;
+
+                ModePillButton {
+                    icon: @image-url("../icons/rule-edit.svg");
+                    label: I18n.t("规则", "Rule");
+                    active: root.outbound-mode != "global" && root.outbound-mode != "direct";
+                    clicked => { root.switch-outbound-mode("rule"); }
+                }
+                ModePillButton {
+                    icon: @image-url("../icons/groups.svg");
+                    label: I18n.t("全局", "Global");
+                    active: root.outbound-mode == "global";
+                    clicked => { root.switch-outbound-mode("global"); }
+                }
+                ModePillButton {
+                    icon: @image-url("../icons/external-link.svg");
+                    label: I18n.t("直连", "Direct");
+                    active: root.outbound-mode == "direct";
+                    clicked => { root.switch-outbound-mode("direct"); }
+                }
+            }
+        }
+
+        if !root.compact && WorkspaceState.routing-schemes.length > 1 : Rectangle {
+            width: 1px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+            background: Theme.hairline-subtle;
+        }
+
+        if !root.compact && WorkspaceState.routing-schemes.length > 1 : HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 4px;
+            for rs in WorkspaceState.routing-schemes : NexusQuietTab {
+                tab-height: 32px;
+                y: (parent.height - self.height) / 2;
+                label: rs.name;
+                active: rs.active && root.outbound-mode == "rule";
+                clicked => { WorkspaceState.select-routing-scheme(rs.id); }
+            }
+        }
+    }
+}
 
 export component DashboardTunnelCard inherits Rectangle {
     in property <bool> compact: false;
@@ -20,7 +166,6 @@ export component DashboardTunnelCard inherits Rectangle {
     in property <string> hero-state-override: "";
 
     callback toggle-core();
-    callback switch-outbound-mode(string);
     callback copy-proxy-env();
     callback reload-config();
 
@@ -34,45 +179,93 @@ export component DashboardTunnelCard inherits Rectangle {
         : root.active-profile != ""
             ? (root.active-profile == "Proxy" ? I18n.t("默认", "Default") : root.active-profile)
         : I18n.t("未连接", "Disconnected");
-    property <int> mode-idx: root.outbound-mode == "global" ? 1 : root.outbound-mode == "direct" ? 2 : 0;
+    property <length> power-sz: root.compact ? 74px : 84px;
 
-    VerticalLayout {
-        spacing: 14px;
+    border-radius: Theme.radius-bento;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+    clip: true;
 
-        // Primary Focal Row: Active Exit Headline + Mode Segmented Control + Compact Connect/Disconnect CTA
-        HorizontalLayout {
-            spacing: 12px;
+    // FlClash signature soft concentric circular backdrop motif behind Start/Stop toggle
+    Rectangle {
+        x: parent.width - (root.compact ? 124px : 146px);
+        y: root.compact ? -32px : -42px;
+        width: root.compact ? 186px : 216px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.is-error ? Theme.error-bg
+            : root.core-running ? Theme.accent.with-alpha(Theme.dark ? 0.11 : 0.08)
+            : Theme.well-bg;
+        animate background { duration: Motion.normal; }
+    }
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                spacing: 4px;
+    HorizontalLayout {
+        padding: root.compact ? 18px : 22px;
+        spacing: 16px;
 
-                // Subtle status eyebrow line (dot + uptime only when running)
-                HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        width: 8px; height: 8px; y: (parent.height - self.height) / 2; border-radius: 4px;
-                        background: root.is-error ? Theme.error-fg
-                            : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
-                            : root.core-running ? Theme.live-emerald : Theme.offline-fg;
-                        animate background { duration: Motion.normal; }
-                    }
-                    Text {
-                        text: root.is-error ? I18n.t("连接异常", "Error")
-                            : root.core-toggling ? I18n.t("切换中", "Switching")
-                            : root.core-running ? (root.core-uptime != "" ? root.core-uptime : I18n.t("已连接", "Connected"))
-                            : I18n.t("待机", "Idle");
-                        font-size: 12px;
-                        font-weight: 600;
-                        font-family: root.core-running && root.core-uptime != "" ? Theme.mono-font : "";
-                        color: root.is-error ? Theme.error-fg
-                            : root.core-running ? Theme.live-emerald : Theme.text-muted;
-                        vertical-alignment: center;
+        // Left: Status chip + Focal Active Node + Quiet Utility Actions
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    horizontal-stretch: 0;
+                    width: st-row.preferred-width;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: root.is-error ? Theme.error-bg
+                        : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-bg
+                        : root.core-running ? Theme.live-emerald-soft
+                        : Theme.well-bg;
+
+                    st-row := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 11px;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 3.5px;
+                            background: root.is-error ? Theme.error-fg
+                                : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
+                                : root.core-running ? Theme.live-emerald : Theme.offline-fg;
+                        }
+                        Text {
+                            text: root.is-error ? I18n.t("连接异常", "Error")
+                                : root.core-toggling ? I18n.t("切换中", "Switching")
+                                : root.core-running
+                                    ? (root.core-uptime != "" ? (I18n.t("已连接 · ", "Running · ") + root.core-uptime) : I18n.t("已连接", "Running"))
+                                : I18n.t("待机", "Standby");
+                            font-size: 11.5px;
+                            font-weight: 700;
+                            color: root.is-error ? Theme.error-fg
+                                : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
+                                : root.core-running ? Theme.live-emerald : Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
                     }
                 }
 
-                // Single visual focal headline: active node + inline RTT
+                if root.needs-restart : NexusButton {
+                    btn-height: 26px;
+                    warn: true;
+                    label: I18n.t("需重启", "Restart");
+                    enabled: !root.core-toggling;
+                    clicked => { ControlInspectState.restart-core(); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            // Focal Exit Node Headline + Clean Green Delay Pill
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+
                 HorizontalLayout {
                     spacing: 10px;
                     Text {
@@ -80,177 +273,124 @@ export component DashboardTunnelCard inherits Rectangle {
                         min-width: 0px;
                         text: root.exit-title;
                         font-size: root.compact ? 20px : 24px;
-                        font-weight: 700;
+                        font-weight: 800;
                         color: Theme.text-primary;
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if root.core-running && root.active-node-latency-ms > 0 : Text {
-                        text: "\{root.active-node-latency-ms} ms";
-                        font-size: 13px;
-                        font-weight: 700;
-                        font-family: Theme.mono-font;
-                        color: Theme.latency-fg(root.active-node-latency-ms, "healthy");
-                        vertical-alignment: bottom;
+                    if root.core-running && root.active-node-latency-ms > 0 : Rectangle {
+                        horizontal-stretch: 0;
+                        width: rtt-row.preferred-width;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: Theme.latency-bg(root.active-node-latency-ms, "healthy");
+                        rtt-row := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: "\{root.active-node-latency-ms} ms";
+                                font-size: 11.5px;
+                                font-weight: 700;
+                                font-family: Theme.mono-font;
+                                color: Theme.latency-fg(root.active-node-latency-ms, "healthy");
+                                vertical-alignment: center;
+                            }
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
             }
 
-            // Right Controls: Mode Selector (wide) + Primary Action Button + Subtle Utility Icons
-            VerticalLayout {
-                horizontal-stretch: 0;
-                alignment: center;
-                HorizontalLayout {
-                    spacing: 8px;
-
-                    if !root.compact : SlidingSegmentBar {
-                        horizontal-stretch: 0;
-                        width: 196px;
-                        bar-height: 36px;
-                        options: [I18n.t("规则", "Rule"), I18n.t("全局", "Global"), I18n.t("直连", "Direct")];
-                        current-index: root.mode-idx;
-                        selected(idx) => {
-                            root.switch-outbound-mode(idx == 1 ? "global" : idx == 2 ? "direct" : "rule");
-                        }
-                    }
-
-                    // Compact Focal Primary Button (Fluent 2 Accent/Emerald button — crisp fixed-content width)
-                    Rectangle {
-                        forward-focus: cta-fs;
-                        horizontal-stretch: 0;
-                        width: max(96px, cta-row.preferred-width);
-                        height: 36px;
-                        border-radius: Theme.radius-md;
-                        border-width: cta-fs.has-focus ? 2px : 1px;
-                        border-color:
-                            cta-fs.has-focus ? Theme.text-primary
-                            : root.is-error ? Theme.error-fg
-                            : root.core-running ? #059669
-                            : Theme.accent-control-border;
-                        background:
-                            root.is-error ? Theme.pill-danger-bot
-                            : root.core-running ? (cta-ta.pressed ? #065f46 : cta-ta.has-hover ? #059669 : #047857)
-                            : (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10) : cta-ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot);
-                        transform-scale: (cta-ta.pressed && !root.core-toggling) ? 0.97 : 1.0;
-                        animate background { duration: Motion.fast; }
-                        animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
-
-                        accessible-role: button;
-                        accessible-label: root.core-running ? I18n.t("断开", "Disconnect") : I18n.t("连接", "Connect");
-                        accessible-action-default => { if (!root.core-toggling) { root.toggle-core(); } }
-
-                        cta-fs := FocusScope {
-                            key-pressed(ev) => {
-                                if (!root.core-toggling && (ev.text == Key.Return || ev.text == " ")) {
-                                    root.toggle-core();
-                                    return accept;
-                                }
-                                reject
-                            }
-                        }
-
-                        cta-ta := TouchArea {
-                            enabled: !root.core-toggling;
-                            mouse-cursor: root.core-toggling ? default : pointer;
-                            clicked => { root.toggle-core(); }
-                        }
-
-                        cta-row := HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 7px;
-                            alignment: center;
-
-                            Image {
-                                width: 14px;
-                                height: 14px;
-                                y: (parent.height - self.height) / 2;
-                                source: root.core-toggling ? @image-url("../icons/loader.svg")
-                                    : root.core-running ? @image-url("../icons/stop.svg")
-                                    : @image-url("../icons/play.svg");
-                                colorize: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
-                                transform-rotation: (root.core-toggling && !Motion.reduced) ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0)) : 0deg;
-                            }
-
-                            Text {
-                                text: root.core-toggling ? I18n.t("切换中", "Wait")
-                                    : root.core-running ? I18n.t("断开", "Stop")
-                                    : I18n.t("连接", "Start");
-                                font-size: 13px;
-                                font-weight: 700;
-                                color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    IconActionButton {
-                        size: 36px;
-                        icon: @image-url("../icons/copy.svg");
-                        label: I18n.t("复制代理命令", "Copy Proxy Env");
-                        clicked => { root.copy-proxy-env(); }
-                    }
-                    IconActionButton {
-                        size: 36px;
-                        icon: @image-url("../icons/reload.svg");
-                        label: I18n.t("重载配置", "Reload");
-                        clicked => { root.reload-config(); }
-                    }
-                }
-            }
-        }
-
-        // Compact mode selector on narrow viewports
-        if root.compact : SlidingSegmentBar {
-            options: [I18n.t("规则", "Rule"), I18n.t("全局", "Global"), I18n.t("直连", "Direct")];
-            current-index: root.mode-idx;
-            selected(idx) => {
-                root.switch-outbound-mode(idx == 1 ? "global" : idx == 2 ? "direct" : "rule");
-            }
-        }
-
-        // Quiet routing-scheme selector (only shown when user has > 1 scheme; zero TUN/System Proxy clutter on Dashboard)
-        if WorkspaceState.routing-schemes.length > 1 : HorizontalLayout {
-            spacing: 4px;
-            for rs in WorkspaceState.routing-schemes : NexusQuietTab {
-                label: rs.name;
-                active: rs.active && root.outbound-mode == "rule";
-                clicked => { WorkspaceState.select-routing-scheme(rs.id); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-
-        // Conditional Restart Notice (0px when healthy)
-        if root.needs-restart : Rectangle {
-            height: 32px; border-radius: Theme.radius-md;
-            border-width: 1px; border-color: Theme.warn-border; background: Theme.warn-bg;
+            // Quiet Tonal Utility Pills (zero wireframe boxes)
             HorizontalLayout {
-                padding-left: 10px; padding-right: 6px; spacing: 8px;
-                Rectangle {
-                    width: 7px; height: 7px; y: (parent.height - self.height) / 2;
-                    border-radius: 3.5px; background: Theme.warn-fg;
+                spacing: 8px;
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/copy.svg");
+                    label: I18n.t("复制代理", "Copy Env");
+                    clicked => { root.copy-proxy-env(); }
                 }
-                Text {
-                    horizontal-stretch: 1; min-width: 0px;
-                    text: I18n.t("需重启", "Restart needed")
-                        + (ControlInspectState.restart-reasons-text != "" ? (" · " + ControlInspectState.restart-reasons-text) : "");
-                    font-size: 11.5px; font-weight: 700; color: Theme.warn-fg;
-                    vertical-alignment: center; overflow: elide;
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/reload.svg");
+                    label: I18n.t("重载配置", "Reload");
+                    clicked => { root.reload-config(); }
                 }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // Right: FlClash Iconic Large Circular Start / Stop Hero Button
+        VerticalLayout {
+            horizontal-stretch: 0;
+            width: root.power-sz + 14px;
+            alignment: center;
+
+            Rectangle {
+                width: root.power-sz + 14px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: root.is-error ? Theme.error-fg.with-alpha(0.14)
+                    : root.core-running ? Theme.accent.with-alpha(Theme.dark ? 0.18 : 0.14)
+                    : Theme.well-bg;
+
                 Rectangle {
-                    height: 22px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm;
-                    border-width: 1px; border-color: Theme.warn-border;
-                    background: rst-ta.pressed ? Theme.warn-fg.with-alpha(0.26) : rst-ta.has-hover ? Theme.warn-fg.with-alpha(0.16) : Theme.card-bg-solid;
-                    opacity: root.core-toggling ? 0.5 : 1.0;
-                    rst-ta := TouchArea {
+                    forward-focus: cta-fs;
+                    x: 7px;
+                    y: 7px;
+                    width: root.power-sz;
+                    height: root.power-sz;
+                    border-radius: root.power-sz / 2;
+                    border-width: cta-fs.has-focus ? 2px : 0px;
+                    border-color: Theme.text-primary;
+                    background:
+                        root.is-error ? Theme.pill-danger-bot
+                        : root.core-running
+                            ? (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10)
+                                : cta-ta.has-hover ? Theme.pill-active-bot.brighter(0.06)
+                                : Theme.pill-active-bot)
+                        : (cta-ta.pressed ? Theme.control-fill-pressed
+                            : cta-ta.has-hover ? Theme.inset-bg
+                            : Theme.card-bg-solid);
+                    transform-scale: (cta-ta.pressed && !root.core-toggling) ? 0.93 : (cta-ta.has-hover && !root.core-toggling) ? 1.03 : 1.0;
+                    animate background { duration: Motion.fast; }
+                    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+                    accessible-role: button;
+                    accessible-label: root.core-running ? I18n.t("断开", "Disconnect") : I18n.t("连接", "Connect");
+                    accessible-action-default => { if (!root.core-toggling) { root.toggle-core(); } }
+
+                    cta-fs := FocusScope {
+                        key-pressed(ev) => {
+                            if (!root.core-toggling && (ev.text == Key.Return || ev.text == " ")) {
+                                root.toggle-core();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+
+                    cta-ta := TouchArea {
                         enabled: !root.core-toggling;
                         mouse-cursor: root.core-toggling ? default : pointer;
-                        clicked => { ControlInspectState.restart-core(); }
+                        clicked => { root.toggle-core(); }
                     }
-                    HorizontalLayout {
-                        padding-left: 8px; padding-right: 8px;
-                        Text { text: I18n.t("重启", "Restart"); font-size: 11px; font-weight: 800; color: Theme.warn-fg; vertical-alignment: center; }
+
+                    Image {
+                        x: (parent.width - self.width) / 2 + (root.core-running || root.core-toggling ? 0px : 2px);
+                        y: (parent.height - self.height) / 2;
+                        width: 38px;
+                        height: 38px;
+                        source: root.core-toggling ? @image-url("../icons/loader.svg")
+                            : root.core-running ? @image-url("../icons/stop.svg")
+                            : @image-url("../icons/play.svg");
+                        colorize: (root.core-running || root.is-error) ? Theme.pill-active-fg : Theme.accent;
+                        transform-rotation: (root.core-toggling && !Motion.reduced)
+                            ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0))
+                            : 0deg;
                     }
                 }
             }

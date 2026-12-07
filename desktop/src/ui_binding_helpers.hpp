@@ -173,6 +173,8 @@ namespace desktop_ui_helpers {
         wave.set_rx_area(slint::SharedString(rate.rx_area));
         wave.set_rx_line(slint::SharedString(rate.rx_line));
         wave.set_tx_dashed_line(slint::SharedString(rate.tx_dashed_line));
+        wave.set_tx_area(slint::SharedString(rate.tx_area));
+        wave.set_tx_line(slint::SharedString(rate.tx_line));
         wave.set_scale_peak_text(slint::SharedString(rate.scale_peak));
         wave.set_has_onset(rate.has_onset);
         wave.set_onset_ratio(rate.onset_ratio);
@@ -197,6 +199,8 @@ namespace desktop_ui_helpers {
         wave.set_rx_area(slint::SharedString(""));
         wave.set_rx_line(slint::SharedString(""));
         wave.set_tx_dashed_line(slint::SharedString(""));
+        wave.set_tx_area(slint::SharedString(""));
+        wave.set_tx_line(slint::SharedString(""));
         wave.set_scale_peak_text(slint::SharedString("8.0 KB/s"));
         wave.set_has_onset(false);
         wave.set_onset_ratio(-1.0f);

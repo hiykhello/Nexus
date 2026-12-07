@@ -20,18 +20,9 @@ export component NexusButton inherits Rectangle {
     forward-focus: fs;
     horizontal-stretch: 0;
     height: root.btn-height;
-    border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : (root.subtle && !root.active && !root.danger && !root.warn && !root.primary) ? 0px : 1px;
-    border-color:
-        fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
-        : !root.enabled ? (root.subtle ? transparent : Theme.card-border)
-        : root.danger ? Theme.error-border
-        : root.warn ? Theme.warn-border
-        : root.primary ? Theme.accent-control-border
-        : root.subtle ? (root.active ? Theme.card-border : transparent)
-        : root.active ? Theme.selected-border
-        : ta.has-hover ? Theme.control-border-hover-brush
-        : Theme.control-border-brush;
+    border-radius: root.btn-height / 2;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent) : transparent;
     background:
         !root.enabled ? transparent
         : root.danger ? (ta.pressed ? Theme.error-fg.with-alpha(0.24) : ta.has-hover ? Theme.error-fg.with-alpha(0.16) : Theme.error-bg)
@@ -43,8 +34,8 @@ export component NexusButton inherits Rectangle {
                 : (ta.pressed ? Theme.control-fill-pressed : ta.has-hover ? Theme.nav-hover-bg : transparent))
         : root.active
             ? (ta.pressed ? Theme.accent.with-alpha(Theme.dark ? 0.28 : 0.18)
-                : ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.13)
-                : Theme.selected-bg)
+                : ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.14)
+                : Theme.accent-soft)
         : ta.pressed ? Theme.control-fill-pressed
         : ta.has-hover ? Theme.control-fill-hover
         : Theme.control-fill;
@@ -230,11 +221,11 @@ export component NexusQuietTab inherits Rectangle {
     forward-focus: fs;
     horizontal-stretch: 0;
     height: root.tab-height;
-    border-radius: Theme.radius-sm;
+    border-radius: root.tab-height / 2;
     border-width: fs.has-focus ? 2px : 0px;
     border-color: Theme.accent;
     background:
-        root.active ? Theme.nav-active-bg
+        root.active ? Theme.accent-soft
         : (ta.pressed && root.enabled) ? Theme.control-fill-pressed
         : (ta.has-hover && root.enabled) ? Theme.nav-hover-bg
         : transparent;
@@ -264,25 +255,16 @@ export component NexusQuietTab inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    if root.active : Rectangle {
-        x: 8px;
-        y: parent.height - 2px;
-        width: max(12px, parent.width - 16px);
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.accent;
-    }
-
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
         Text {
             min-width: 0px;
             text: root.label;
             font-size: 12px;
             font-weight: root.active ? 700 : 500;
             color:
-                root.active ? Theme.text-primary
+                root.active ? Theme.accent
                 : (ta.has-hover && root.enabled) ? Theme.text-primary
                 : Theme.text-secondary;
             horizontal-alignment: center;

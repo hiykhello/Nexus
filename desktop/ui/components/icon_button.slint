@@ -18,21 +18,14 @@ export component IconActionButton inherits Rectangle {
     forward-focus: fs;
     width: root.size;
     height: root.size;
-    border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color:
-        fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
-        : root.success ? Theme.success-border
-        : root.primary ? Theme.accent-control-border
-        : root.danger && root.enabled && ta.has-hover ? Theme.error-border
-        : root.active ? Theme.selected-border
-        : ta.has-hover && root.enabled ? Theme.control-border-hover-brush
-        : Theme.control-border-brush;
+    border-radius: root.size / 2;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent) : transparent;
     background:
         root.success ? Theme.success-bg
         : root.primary ? (ta.pressed ? Theme.pill-active-bot.darker(0.12) : ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot)
         : root.danger && root.enabled && (ta.has-hover || ta.pressed) ? Theme.error-bg
-        : root.active ? Theme.selected-bg
+        : root.active ? Theme.accent-soft
         : !root.enabled ? transparent
         : ta.pressed ? Theme.control-fill-pressed
         : ta.has-hover ? Theme.control-fill-hover

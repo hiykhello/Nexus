@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { OutboundGroupItem, OutboundMemberItem } from "../types.slint";
 import { DashboardServersCard } from "dash_servers_card.slint";
 import { DashboardTrafficCard } from "dash_traffic_card.slint";
-import { DashboardTunnelCard } from "dash_tunnel_card.slint";
+import { DashboardModeBar, DashboardTunnelCard } from "dash_tunnel_card.slint";
 import { NexusVScrollBar } from "nexus_primitives.slint";
 
 export component StatusCard inherits Rectangle {
@@ -40,10 +40,10 @@ export component StatusCard inherits Rectangle {
     callback open-connections();
     callback open-profiles();
 
-    // Calm, single-focal-point Fluent 2 canvas (max 1040px centered with generous whitespace)
-    property <length> pad-x: root.window-width < 840px ? 20px : 32px;
-    property <length> content-w: min(max(320px, dash-sv.visible-width - root.pad-x * 2), 1040px);
-    property <bool> is-compact: root.content-w < 680px;
+    // FlClash 4-column Bento Grid (>= 780px content) -> 2-column stacked Bento (< 780px)
+    property <length> pad-x: root.window-width < 840px ? 16px : 24px;
+    property <length> content-w: min(max(320px, dash-sv.visible-width - root.pad-x * 2), 1120px);
+    property <bool> is-compact: root.content-w < 780px;
 
     clip: true;
 
@@ -53,18 +53,60 @@ export component StatusCard inherits Rectangle {
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         content-width: self.visible-width;
-        content-height: max(self.visible-height, canvas-col.preferred-height + 48px);
+        content-height: max(self.visible-height, canvas-col.preferred-height + 40px);
 
         canvas-col := VerticalLayout {
             x: (dash-sv.visible-width - root.content-w) / 2;
-            y: 24px;
+            y: 20px;
             width: root.content-w;
-            height: max(self.preferred-height, dash-sv.visible-height - 48px);
-            spacing: 22px;
+            alignment: start;
+            spacing: 16px;
 
-            // Band 1: Single Focal Hero (Active exit, mode, primary Connect/Disconnect)
-            DashboardTunnelCard {
-                compact: root.is-compact;
+            // Row 1 (Wide 4-col Bento): CurrentOutboundCard (2 cols) + Dual SpeedCards (2 cols)
+            if !root.is-compact : HorizontalLayout {
+                vertical-stretch: 0;
+                height: 196px;
+                spacing: 16px;
+
+                DashboardTunnelCard {
+                    horizontal-stretch: 2;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    core-running: root.core-running;
+                    core-toggling: root.core-toggling;
+                    core-uptime: root.core-uptime;
+                    outbound-mode: root.outbound-mode;
+                    active-profile: root.active-profile;
+                    active-node: root.active-node;
+                    active-node-latency-ms: root.active-node-latency-ms;
+                    core-error-message: root.core-error-message;
+                    hero-state-override: root.hero-state-override;
+                    toggle-core => { root.toggle-core(); }
+                    copy-proxy-env => { root.copy-proxy-env(); }
+                    reload-config => { root.reload-config(); }
+                }
+
+                DashboardTrafficCard {
+                    horizontal-stretch: 2;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    core-running: root.core-running;
+                    active-sessions: root.active-sessions;
+                    down-speed-value: root.down-speed-value;
+                    down-speed-unit: root.down-speed-unit;
+                    up-speed-value: root.up-speed-value;
+                    up-speed-unit: root.up-speed-unit;
+                    download-total: root.download-total;
+                    upload-total: root.upload-total;
+                    open-connections => { root.open-connections(); }
+                }
+            }
+
+            // Compact Row 1 + 2: Full-width Hero Card then Side-by-Side Speed Cards
+            if root.is-compact : DashboardTunnelCard {
+                vertical-stretch: 0;
+                height: 176px;
+                compact: true;
                 core-running: root.core-running;
                 core-toggling: root.core-toggling;
                 core-uptime: root.core-uptime;
@@ -75,16 +117,14 @@ export component StatusCard inherits Rectangle {
                 core-error-message: root.core-error-message;
                 hero-state-override: root.hero-state-override;
                 toggle-core => { root.toggle-core(); }
-                switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                 copy-proxy-env => { root.copy-proxy-env(); }
                 reload-config => { root.reload-config(); }
             }
 
-            Rectangle { height: 1px; background: Theme.hairline-subtle; }
-
-            // Band 2: Quiet Full-Width Live Throughput Band
-            DashboardTrafficCard {
-                compact: root.is-compact;
+            if root.is-compact : DashboardTrafficCard {
+                vertical-stretch: 0;
+                height: 152px;
+                compact: true;
                 core-running: root.core-running;
                 active-sessions: root.active-sessions;
                 down-speed-value: root.down-speed-value;
@@ -96,11 +136,17 @@ export component StatusCard inherits Rectangle {
                 open-connections => { root.open-connections(); }
             }
 
-            Rectangle { height: 1px; background: Theme.hairline-subtle; }
+            // Row 2: FlClash Concentric Outbound Mode Bar (zero TUN/System Proxy pills on Dashboard)
+            DashboardModeBar {
+                vertical-stretch: 0;
+                compact: root.is-compact;
+                outbound-mode: root.outbound-mode;
+                switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
+            }
 
-            // Band 3: Airy Multi-Column Quick Nodes
+            // Row 3: Quick Nodes Bento Card (snugly wraps node rows; outer ScrollView handles long lists)
             DashboardServersCard {
-                vertical-stretch: 1;
+                vertical-stretch: 0;
                 compact: root.is-compact;
                 core-running: root.core-running;
                 groups: root.groups;
