@@ -1,6 +1,6 @@
 # GUI 工程边界与硬性红线
 
-本文定义 Nexus 四端图形客户端（Desktop Slint、Android Compose、Apple SwiftUI、Web Lit）的**产品边界、文案纪律、渲染/内存硬红线与平台隔离契约**；具体视觉排版与原生组件风格遵循各平台设计指南与克制极简原则，不预设堆叠卡片模板。
+本文定义 Nexus 四端图形客户端（Desktop Slint、Android Compose、Apple SwiftUI、Web Lit）的**产品边界、文案纪律、渲染/内存硬红线与平台隔离契约**；具体的空间骨架、一屏布局、交互人体工学与视觉 Token 蓝图见姊妹文档[《跨平台 GUI 界面与空间设计蓝图》](gui-interface-blueprint.md)。
 
 ## 1. 产品边界：裸核 CLI vs GUI 客户端
 

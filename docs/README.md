@@ -36,6 +36,7 @@
 | [协议与出站策略组原则](design-principles/protocols-and-groups.md) | 协议线规边界、HTTP 连接池租约、EWMA/断路器/滞后选路状态机 |
 | [多平台集成与运维原则](design-principles/platform-and-operations.md) | Linux nftables/systemd、Android 免 Root VPN、macOS 验签、Windows 代理/防火墙与 OpenWrt |
 | [GUI 工程边界与硬性红线](design-principles/gui-design-system.md) | CLI/GUI 产品边界、KDL 无感与文案纪律、GPU/内存红线与四端能力基线 |
+| [跨平台 GUI 界面与空间设计蓝图](design-principles/gui-interface-blueprint.md) | `1+2` 一屏秩序、同心圆角与边框分层、三源融合架构、多主题 Token 与四端原生自适应蓝图 |
 
 ---
 
