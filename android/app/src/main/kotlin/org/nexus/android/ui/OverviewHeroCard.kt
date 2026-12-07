@@ -1,6 +1,5 @@
 package org.nexus.android.ui
 
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -11,14 +10,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +37,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.nexus.android.R
@@ -70,7 +68,12 @@ data class ActiveExitSummary(
 internal fun shouldStackHeroHeader(fontScale: Float, isError: Boolean): Boolean =
     fontScale >= 1.4f || isError
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Full-width Hero Control Card (`16dp` border-first card):
+ * - Left circular `60dp` power anchor + middle status dot / bold clickable node / terse subtitle
+ * - Embedded concentric `路由模式` segmented bar (`12dp` well -> `9dp` active pill, `>= 44dp` touch target)
+ * - Conditional routing scheme quick selector shown ONLY when >= 2 schemes exist
+ */
 @Composable
 internal fun FiveStateHeroCard(
     heroState: HeroConnectionState,
@@ -82,6 +85,7 @@ internal fun FiveStateHeroCard(
     activeRoutingSchemeId: String = "",
     errorDetail: String,
     outboundMode: String = "rule",
+    listenSummary: String = "",
     onStartStop: () -> Unit,
     onSwitchOutboundMode: (String) -> Unit = {},
     onSelectRoutingScheme: (String) -> Unit = {},
@@ -104,27 +108,10 @@ internal fun FiveStateHeroCard(
         HeroConnectionState.STANDBY -> ext.muted
     }
 
-    val statusPillBg = when (heroState) {
-        HeroConnectionState.CONNECTED -> ext.successContainer
-        HeroConnectionState.STARTING, HeroConnectionState.DEGRADED -> ext.warningContainer
-        HeroConnectionState.ERROR -> ext.dangerContainer
-        HeroConnectionState.STANDBY -> ext.wellSurface
-    }
-
-    val statusPillFg = when (heroState) {
-        HeroConnectionState.CONNECTED -> ext.success
-        HeroConnectionState.STARTING, HeroConnectionState.DEGRADED -> ext.warning
-        HeroConnectionState.ERROR -> ext.danger
-        HeroConnectionState.STANDBY -> scheme.onSurfaceVariant
-    }
-
     val statusTitle = when (heroState) {
-        HeroConnectionState.STANDBY -> "未连接"
+        HeroConnectionState.STANDBY -> "已停止"
         HeroConnectionState.STARTING -> "连接中"
-        HeroConnectionState.CONNECTED -> buildString {
-            append(if (powerSave) "省电" else "已连接")
-            if (uptimeMs > 0L) append(" · ${formatDurationClock(uptimeMs)}")
-        }
+        HeroConnectionState.CONNECTED -> if (powerSave) "已连接 · 省电" else "已连接"
         HeroConnectionState.DEGRADED -> "线路波动"
         HeroConnectionState.ERROR -> "连接异常"
     }
@@ -137,275 +124,220 @@ internal fun FiveStateHeroCard(
         else -> "未选择"
     }
     val showRtt = isLive && !isDirect && (activeExit.latencyMs >= 0L || isLatencyFailed(activeExit.latencyMs, activeExit.state))
+    val subLine = when {
+        isError && errorDetail.isNotBlank() -> errorDetail
+        isDirect -> "直连出口"
+        isLive && uptimeMs > 0L -> buildString {
+            append(formatDurationClock(uptimeMs))
+            if (listenSummary.isNotBlank()) append(" · $listenSummary")
+        }
+        listenSummary.isNotBlank() -> listenSummary
+        else -> if (isLive) "核心运行中" else "待机"
+    }
 
     val buttonBgTarget = when (heroState) {
         HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.primary
         HeroConnectionState.STARTING -> scheme.primaryContainer
         HeroConnectionState.ERROR -> ext.danger
-        HeroConnectionState.STANDBY -> ext.cardSurface
+        HeroConnectionState.STANDBY -> ext.wellSurface
     }
     val buttonFgTarget = when (heroState) {
         HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.onPrimary
         HeroConnectionState.STARTING -> scheme.onPrimaryContainer
         HeroConnectionState.ERROR -> Color.White
-        HeroConnectionState.STANDBY -> scheme.primary
-    }
-    val haloColor = when (heroState) {
-        HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.primary.copy(alpha = if (ext.isDark) 0.22f else 0.14f)
-        HeroConnectionState.ERROR -> ext.danger.copy(alpha = 0.18f)
-        else -> ext.wellSurface
-    }
-    val backdropMotif = when (heroState) {
-        HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.primary.copy(alpha = if (ext.isDark) 0.11f else 0.08f)
-        HeroConnectionState.ERROR -> ext.dangerContainer
-        else -> ext.wellSurface.copy(alpha = 0.85f)
+        HeroConnectionState.STANDBY -> scheme.onSurfaceVariant
     }
 
     val reducedMotion = isReducedMotionEnabled()
-    val animSpec = tween<Color>(if (reducedMotion) 0 else 160, easing = NexusStrongEaseOut)
+    val animSpec = tween<Color>(if (reducedMotion) 0 else 150, easing = NexusStrongEaseOut)
     val animatedButtonBg = animateColorAsState(buttonBgTarget, animSpec, label = "heroCtaBg").value
     val animatedButtonFg = animateColorAsState(buttonFgTarget, animSpec, label = "heroCtaFg").value
-
-    val statusPill: @Composable () -> Unit = {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = statusPillBg,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(modifier = Modifier.size(7.dp).background(dotColor, CircleShape))
-                Text(
-                    text = statusTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = statusPillFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-
-    val headlineBlock: @Composable (Modifier) -> Unit = { mod ->
-        Column(
-            modifier = mod
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = !isDirect, onClick = onOpenProxies)
-                .padding(vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = focalTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = scheme.onSurface,
-                maxLines = if (stackHero) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (showRtt) {
-                val tier = classifyLatencyTier(activeExit.latencyMs, activeExit.state)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = latencyTierContainerColor(tier, ext),
-                ) {
-                    LatencyReadoutText(
-                        latencyMs = activeExit.latencyMs,
-                        state = activeExit.state,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            if (isError && errorDetail.isNotBlank()) {
-                Text(
-                    text = errorDetail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.danger,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
 
     val circularPowerButton: @Composable () -> Unit = {
         val pwrInteraction = remember { MutableInteractionSource() }
         val actionDesc = when {
             isStarting -> "连接中"
-            isError -> "重试"
-            isLive -> "断开"
-            else -> "启动"
+            isError -> "重试连接"
+            isLive -> "断开连接"
+            else -> "启动连接"
         }
-        Box(
+        Surface(
+            onClick = {
+                if (!isStarting) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onStartStop()
+                }
+            },
+            enabled = !isStarting,
+            interactionSource = pwrInteraction,
+            shape = CircleShape,
+            color = animatedButtonBg,
+            contentColor = animatedButtonFg,
+            border = if (heroState == HeroConnectionState.STANDBY) BorderStroke(1.25.dp, ext.hairlineStrong) else null,
             modifier = Modifier
-                .size(84.dp)
-                .background(haloColor, CircleShape),
-            contentAlignment = Alignment.Center,
+                .size(60.dp)
+                .tactilePress(pwrInteraction, pressedScale = 0.94f)
+                .semantics { contentDescription = actionDesc },
         ) {
-            Surface(
-                onClick = {
-                    if (!isStarting) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onStartStop()
-                    }
-                },
-                enabled = !isStarting,
-                interactionSource = pwrInteraction,
-                shape = CircleShape,
-                color = animatedButtonBg,
-                contentColor = animatedButtonFg,
-                border = if (heroState == HeroConnectionState.STANDBY) BorderStroke(1.dp, ext.hairlineStrong) else null,
-                modifier = Modifier
-                    .size(70.dp)
-                    .tactilePress(pwrInteraction, pressedScale = 0.93f)
-                    .semantics { contentDescription = actionDesc },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (isStarting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.6.dp,
-                            color = animatedButtonFg,
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(
-                                when {
-                                    isError -> R.drawable.ic_refresh
-                                    isLive -> R.drawable.ic_stop
-                                    else -> R.drawable.ic_play
-                                },
-                            ),
-                            contentDescription = null,
-                            tint = animatedButtonFg,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
+            Box(contentAlignment = Alignment.Center) {
+                if (isStarting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.4.dp,
+                        color = animatedButtonFg,
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(if (isError) R.drawable.ic_refresh else R.drawable.ic_power),
+                        contentDescription = null,
+                        tint = animatedButtonFg,
+                        modifier = Modifier.size(26.dp),
+                    )
                 }
             }
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // FlClash Bento Card 1: CurrentOutboundCard with Circular Start/Stop Hero Toggle
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = ext.cardSurface,
-            border = BorderStroke(0.5.dp, ext.hairline),
-            modifier = Modifier.fillMaxWidth(),
+    val focalBlock: @Composable (Modifier) -> Unit = { mod ->
+        Column(
+            modifier = mod
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !isDirect, onClick = onOpenProxies)
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp)),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clip(RoundedCornerShape(28.dp)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 46.dp, y = (-42).dp)
-                            .size(168.dp)
-                            .background(backdropMotif, CircleShape),
+                Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
+                Text(
+                    text = statusTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isError) ext.danger else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showRtt) {
+                    LatencyReadoutText(
+                        latencyMs = activeExit.latencyMs,
+                        state = activeExit.state,
                     )
                 }
-                if (stackHero) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        statusPill()
-                        headlineBlock(Modifier.fillMaxWidth())
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            circularPowerButton()
-                        }
-                    }
-                } else {
+            }
+
+            Text(
+                text = focalTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+                maxLines = if (stackHero) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Text(
+                text = subLine,
+                style = if (isError) MaterialTheme.typography.bodySmall else NexusNumericStyles.monoBadge,
+                color = if (isError) ext.danger else ext.muted,
+                maxLines = if (isError) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ext.cardSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (stackHero) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            statusPill()
-                            headlineBlock(Modifier.fillMaxWidth())
-                        }
                         circularPowerButton()
+                        focalBlock(Modifier.weight(1f))
                     }
                 }
-            }
-        }
-
-        // FlClash Bento Card 2: Concentric Outbound Mode Card
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = ext.cardSurface,
-            border = BorderStroke(0.5.dp, ext.hairline),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    FlModeTile(
-                        iconRes = R.drawable.ic_rule,
-                        label = "规则",
-                        selected = !outboundMode.equals("global", true) && !outboundMode.equals("direct", true),
-                        compactText = fontScale >= 1.5f,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwitchOutboundMode("rule")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FlModeTile(
-                        iconRes = R.drawable.ic_nav_groups,
-                        label = "全局",
-                        selected = outboundMode.equals("global", true),
-                        compactText = fontScale >= 1.5f,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwitchOutboundMode("global")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    FlModeTile(
-                        iconRes = R.drawable.ic_nav_connections,
-                        label = "直连",
-                        selected = outboundMode.equals("direct", true),
-                        compactText = fontScale >= 1.5f,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSwitchOutboundMode("direct")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                    circularPowerButton()
+                    focalBlock(Modifier.weight(1f))
+                }
+            }
+
+            // Embedded Concentric Routing Mode Selector (card 16dp -> well 12dp -> pill 9dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Text(
+                    text = "路由模式",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
+                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        EmbeddedModeSegment(
+                            label = "规则",
+                            selected = !outboundMode.equals("global", true) && !outboundMode.equals("direct", true),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSwitchOutboundMode("rule")
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        EmbeddedModeSegment(
+                            label = "全局",
+                            selected = outboundMode.equals("global", true),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSwitchOutboundMode("global")
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        EmbeddedModeSegment(
+                            label = "直连",
+                            selected = outboundMode.equals("direct", true),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSwitchOutboundMode("direct")
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
                 if (routingSchemes.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -424,43 +356,27 @@ internal fun FiveStateHeroCard(
 }
 
 @Composable
-private fun FlModeTile(
-    @DrawableRes iconRes: Int,
+private fun EmbeddedModeSegment(
     label: String,
     selected: Boolean,
-    compactText: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
-    val bg = if (selected) scheme.primary else ext.wellSurface
-    val fg = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = bg,
-        contentColor = fg,
-        modifier = modifier.heightIn(min = 52.dp),
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) scheme.primary else Color.Transparent,
+        contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+        modifier = modifier.heightIn(min = 42.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-        ) {
-            if (!compactText) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                color = fg,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

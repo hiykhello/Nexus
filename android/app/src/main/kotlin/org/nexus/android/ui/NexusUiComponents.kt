@@ -58,9 +58,9 @@ import org.nexus.android.ui.theme.NexusTheme
 @Composable
 fun OpticalCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 16.dp,
     borderColor: Color = NexusTheme.colors.hairline,
-    borderWidth: Dp = 0.5.dp,
+    borderWidth: Dp = 0.75.dp,
     accentTint: Color = Color.Transparent,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,

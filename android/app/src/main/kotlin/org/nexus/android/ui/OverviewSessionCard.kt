@@ -1,0 +1,215 @@
+package org.nexus.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.nexus.android.R
+import org.nexus.android.bridge.workspace.AndroidHostSection
+import org.nexus.android.bridge.workspace.AndroidRunMode
+import org.nexus.android.ui.theme.NexusNumericStyles
+import org.nexus.android.ui.theme.NexusTheme
+
+/**
+ * Right-hand (~38% on Expanded / stacked on Compact) Session Overview & Actionable TUN/Inbound Card:
+ * - 3 aligned left-label / right-mono-value Key-Value scan rows
+ * - Thin hairline divider
+ * - 2 interactive detail adjustment entry buttons (`TUN 模式` & `Mixed / HTTP / SOCKS5`), never passive pills
+ */
+@Composable
+internal fun OverviewSessionCard(
+    activeSessions: Long,
+    uploadTotalBytes: Long,
+    downloadTotalBytes: Long,
+    rulesCount: Int,
+    androidHost: AndroidHostSection,
+    onOpenTraffic: () -> Unit,
+    onOpenRouting: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ext = NexusTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val tunActive = androidHost.runMode == AndroidRunMode.VPN
+    val tunSummary = if (tunActive) "MTU ${androidHost.tunMtu}" else "未开启"
+
+    val protoCount = (if (androidHost.enableLocalProxy) 1 else 0) +
+        (if (androidHost.enableHttp) 1 else 0) +
+        (if (androidHost.enableSocks) 1 else 0)
+    val inboundSummary = when {
+        protoCount == 0 -> "未开启"
+        protoCount > 1 -> "$protoCount 协议"
+        androidHost.enableLocalProxy -> ":${androidHost.localListen.substringAfterLast(':', "10808")}"
+        androidHost.enableHttp -> ":${androidHost.httpListen.substringAfterLast(':', "10809")}"
+        else -> ":${androidHost.socksListen.substringAfterLast(':', "10806")}"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ext.cardSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "会话概况",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+
+            SessionKvRow(
+                label = "活跃连接",
+                value = "$activeSessions",
+                onClick = onOpenTraffic,
+            )
+
+            SessionKvRow(
+                label = "本会话总计",
+                value = "↑ ${formatTrafficBytes(uploadTotalBytes)}  ↓ ${formatTrafficBytes(downloadTotalBytes)}",
+                onClick = null,
+            )
+
+            SessionKvRow(
+                label = "规则规模",
+                value = if (rulesCount > 0) "$rulesCount 条" else "--",
+                onClick = onOpenRouting,
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+            HorizontalDivider(thickness = 0.75.dp, color = ext.hairline)
+            Spacer(modifier = Modifier.height(2.dp))
+
+            ActionIngressButton(
+                title = "TUN 模式",
+                summary = tunSummary,
+                active = tunActive,
+                dotColor = ext.success,
+                onClick = onOpenSettings,
+            )
+
+            ActionIngressButton(
+                title = "Mixed / HTTP / SOCKS5",
+                summary = inboundSummary,
+                active = protoCount > 0,
+                dotColor = scheme.primary,
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionKvRow(
+    label: String,
+    value: String,
+    onClick: (() -> Unit)?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = value,
+            style = NexusNumericStyles.monoBadge,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ActionIngressButton(
+    title: String,
+    summary: String,
+    active: Boolean,
+    dotColor: Color,
+    onClick: () -> Unit,
+) {
+    val ext = NexusTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = ext.wellSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(if (active) dotColor else ext.muted.copy(alpha = 0.5f), CircleShape),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = summary,
+                style = NexusNumericStyles.monoBadge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = ext.muted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}

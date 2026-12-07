@@ -98,6 +98,13 @@ fun OverviewScreen(
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
     val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
     val activeScheme = workspaceState.activeRoutingScheme
+    val androidHost = workspaceState.host.android
+    val primaryListen = when {
+        androidHost.enableLocalProxy && androidHost.localListen.isNotBlank() -> androidHost.localListen
+        androidHost.enableHttp && androidHost.httpListen.isNotBlank() -> androidHost.httpListen
+        androidHost.enableSocks && androidHost.socksListen.isNotBlank() -> androidHost.socksListen
+        else -> ""
+    }
 
     val heroSection: @Composable (Modifier) -> Unit = { mod ->
         FiveStateHeroCard(
@@ -110,6 +117,7 @@ fun OverviewScreen(
             activeRoutingSchemeId = activeScheme.id,
             errorDetail = errorDetail,
             outboundMode = outboundMode,
+            listenSummary = primaryListen,
             onStartStop = onStartStop,
             onSwitchOutboundMode = onSwitchOutboundMode,
             onSelectRoutingScheme = onSelectRoutingScheme,
@@ -134,20 +142,16 @@ fun OverviewScreen(
         )
     }
 
-    val nodesSection: @Composable (Modifier) -> Unit = { mod ->
-        QuickNodesCarouselCard(
-            running = running,
-            groupTag = activeExit.groupTag,
-            nodes = quickNodes,
-            workspaceOutbounds = workspaceState.document.outbounds,
-            activeSelectedTargetId = workspaceState.activeSelectedTargetId,
-            isProbing = isProbing,
-            onSelectNode = onSelectQuickNode,
-            onSelectWorkspaceOutbound = onSelectWorkspaceOutbound,
-            onQuickPasteImport = onQuickPasteImport,
-            onProbeGroup = onProbeActiveGroup,
-            onOpenProxies = onOpenProxies,
-            maxVisibleNodes = 6,
+    val sessionSection: @Composable (Modifier) -> Unit = { mod ->
+        OverviewSessionCard(
+            activeSessions = metrics.activeSessions,
+            uploadTotalBytes = metrics.uploadBytes,
+            downloadTotalBytes = metrics.downloadBytes,
+            rulesCount = activeScheme.rules.size,
+            androidHost = androidHost,
+            onOpenTraffic = onOpenTraffic,
+            onOpenRouting = onOpenRouting,
+            onOpenSettings = onOpenSettings,
             modifier = mod,
         )
     }
@@ -188,32 +192,27 @@ fun OverviewScreen(
             }
         }
 
+        item(key = "section_hero", contentType = "section_hero") {
+            heroSection(Modifier.fillMaxWidth())
+        }
+
         if (isExpanded) {
-            item(key = "expanded_overview", contentType = "expanded_overview") {
+            item(key = "expanded_lower_pair", contentType = "expanded_lower_pair") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1.06f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        heroSection(Modifier.fillMaxWidth())
-                        trafficSection(Modifier.fillMaxWidth())
-                    }
-                    nodesSection(Modifier.weight(0.94f))
+                    trafficSection(Modifier.weight(0.62f))
+                    sessionSection(Modifier.weight(0.38f))
                 }
             }
         } else {
-            item(key = "section_hero", contentType = "section_hero") {
-                heroSection(Modifier.fillMaxWidth())
-            }
             item(key = "section_traffic", contentType = "section_traffic") {
                 trafficSection(Modifier.fillMaxWidth())
             }
-            item(key = "section_nodes", contentType = "section_nodes") {
-                nodesSection(Modifier.fillMaxWidth())
+            item(key = "section_session", contentType = "section_session") {
+                sessionSection(Modifier.fillMaxWidth())
             }
         }
     }

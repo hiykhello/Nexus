@@ -1,6 +1,7 @@
 package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,10 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,10 +41,10 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 /**
- * FlClash-style `NetworkSpeedCard`:
- * - Rounded `28dp` Bento container with header (`实时速率` + clickable `18 连接` tonal pill)
- * - Two side-by-side `20dp` inner tonal speed tiles (`↓ 下载` & `↑ 上传`), each carrying its own
- *   independently scaled full-bleed smooth bottom area waveform (stacked cleanly at >= 1.5x font scale)
+ * Unified Dual-Series Throughput & Waveform Card (`16dp` border-first card):
+ * - Top Upload (`↑`, emerald badge) & Download (`↓`, blue badge) live rate counters
+ * - Shared proportional dual-series smooth Bezier area & line chart with 3 whisper guide lines
+ * - Zero heap allocations on the 1Hz draw path via preallocated `Path` & `WaveScratchBuffers`
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,275 +63,242 @@ fun ThroughputSparklineCard(
 ) {
     val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
-    val fontScale = LocalDensity.current.fontScale
-    val largeFont = fontScale >= 1.5f
+    val density = LocalDensity.current
+    val largeFont = density.fontScale >= 1.5f
 
     val activeRx = if (running) downloadSamples else emptyList()
     val activeTx = if (running) uploadSamples else emptyList()
-    val rxScaleBps = remember(activeRx) { computeSharedPeakScaleBps(activeRx, emptyList()) }
-    val txScaleBps = remember(activeTx) { computeSharedPeakScaleBps(activeTx, emptyList()) }
+    val sharedScaleBps = remember(activeRx, activeTx) { computeSharedPeakScaleBps(activeRx, activeTx) }
+    val rawPeakBps = remember(activeRx, activeTx) {
+        maxOf(activeRx.maxOrNull() ?: 0L, activeTx.maxOrNull() ?: 0L)
+    }
+
+    val rxLinePath = remember { Path() }
+    val rxAreaPath = remember { Path() }
+    val txLinePath = remember { Path() }
+    val txAreaPath = remember { Path() }
+    val rxScratch = remember { WaveScratchBuffers() }
+    val txScratch = remember { WaveScratchBuffers() }
+
+    val rxStrokePx = remember(density) { with(density) { 2.dp.toPx() } }
+    val txStrokePx = remember(density) { with(density) { 1.8.dp.toPx() } }
+    val guideStrokePx = remember(density) { with(density) { 0.75.dp.toPx() } }
+    val idleStrokePx = remember(density) { with(density) { 1.5.dp.toPx() } }
+    val rxStroke = remember(rxStrokePx) { Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    val txStroke = remember(txStrokePx) { Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
 
     val a11ySummary = if (running) {
-        "下载 ${formatTrafficRate(downloadRateBps)}，上传 ${formatTrafficRate(uploadRateBps)}"
+        "上传 ${formatTrafficRate(uploadRateBps)}，下载 ${formatTrafficRate(downloadRateBps)}"
     } else {
         "速率待机"
     }
-    val sessionsActionText = if (running && activeSessions > 0L) "$activeSessions 连接" else null
 
     Surface(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(16.dp),
         color = ext.cardSurface,
-        border = BorderStroke(0.5.dp, ext.hairline),
+        border = BorderStroke(0.75.dp, ext.hairline),
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .semantics { contentDescription = a11ySummary },
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val sessionsPill: @Composable () -> Unit = {
-                if (sessionsActionText != null) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ext.wellSurface,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-                    ) {
+            if (largeFont) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DualRateHeaderItem(
+                        arrow = "↑",
+                        label = "上传速率",
+                        rateBps = if (running) uploadRateBps else 0L,
+                        tintFg = ext.telemetryUpload,
+                        tintBg = ext.telemetryUploadContainer,
+                    )
+                    DualRateHeaderItem(
+                        arrow = "↓",
+                        label = "下载速率",
+                        rateBps = if (running) downloadRateBps else 0L,
+                        tintFg = ext.telemetryDownload,
+                        tintBg = ext.telemetryDownloadContainer,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    DualRateHeaderItem(
+                        arrow = "↑",
+                        label = "上传速率",
+                        rateBps = if (running) uploadRateBps else 0L,
+                        tintFg = ext.telemetryUpload,
+                        tintBg = ext.telemetryUploadContainer,
+                    )
+                    DualRateHeaderItem(
+                        arrow = "↓",
+                        label = "下载速率",
+                        rateBps = if (running) downloadRateBps else 0L,
+                        tintFg = ext.telemetryDownload,
+                        tintBg = ext.telemetryDownloadContainer,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (running && rawPeakBps > 0L) {
                         Text(
-                            text = sessionsActionText,
+                            text = formatTrafficRate(rawPeakBps),
                             style = NexusNumericStyles.monoBadge,
-                            fontWeight = FontWeight.Bold,
-                            color = scheme.primary,
+                            color = ext.muted,
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                 }
             }
 
-            if (largeFont) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "实时速率",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                    )
-                    sessionsPill()
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "实时速率",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    sessionsPill()
-                }
-            }
+            // Shared Dual-Series Area & Line Chart Canvas
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(144.dp)
+                    .clipToBounds()
+                    .drawWithCache {
+                        val baselineY = size.height - 1f
+                        val padTop = 6.dp.toPx()
+                        val guideColor = ext.hairline
+                        val rxFill = ext.telemetryDownload.copy(alpha = if (ext.isDark) 0.17f else 0.12f)
+                        val txFill = ext.telemetryUpload.copy(alpha = if (ext.isDark) 0.15f else 0.11f)
+                        val onsetColor = scheme.primary.copy(alpha = 0.42f)
+                        val idleColor = ext.hairlineStrong.copy(alpha = 0.55f)
 
-            if (largeFont) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    FlSpeedTile(
-                        arrow = "↓",
-                        label = "下载",
-                        rateBps = if (running) downloadRateBps else 0L,
-                        totalBytes = downloadTotalBytes,
-                        samples = activeRx,
-                        scaleBps = rxScaleBps,
-                        accentColor = ext.telemetryDownload,
-                        onClick = onClick,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    FlSpeedTile(
-                        arrow = "↑",
-                        label = "上传",
-                        rateBps = if (running) uploadRateBps else 0L,
-                        totalBytes = uploadTotalBytes,
-                        samples = activeTx,
-                        scaleBps = txScaleBps,
-                        accentColor = ext.telemetryUpload,
-                        onClick = onClick,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    FlSpeedTile(
-                        arrow = "↓",
-                        label = "下载",
-                        rateBps = if (running) downloadRateBps else 0L,
-                        totalBytes = downloadTotalBytes,
-                        samples = activeRx,
-                        scaleBps = rxScaleBps,
-                        accentColor = ext.telemetryDownload,
-                        onClick = onClick,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FlSpeedTile(
-                        arrow = "↑",
-                        label = "上传",
-                        rateBps = if (running) uploadRateBps else 0L,
-                        totalBytes = uploadTotalBytes,
-                        samples = activeTx,
-                        scaleBps = txScaleBps,
-                        accentColor = ext.telemetryUpload,
-                        onClick = onClick,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+                        val hasRx = buildCalibratedWavePaths(
+                            samples = activeRx,
+                            topScale = sharedScaleBps,
+                            width = size.width,
+                            leftOffset = 0f,
+                            chartTop = padTop,
+                            baselineY = baselineY,
+                            strokeWidthPx = rxStrokePx,
+                            linePath = rxLinePath,
+                            areaPath = rxAreaPath,
+                            scratch = rxScratch,
+                        )
+                        val hasTx = buildCalibratedWavePaths(
+                            samples = activeTx,
+                            topScale = sharedScaleBps,
+                            width = size.width,
+                            leftOffset = 0f,
+                            chartTop = padTop,
+                            baselineY = baselineY,
+                            strokeWidthPx = txStrokePx,
+                            linePath = txLinePath,
+                            areaPath = txAreaPath,
+                            scratch = txScratch,
+                        )
+
+                        val sampleCount = maxOf(activeRx.size, activeTx.size)
+                        val onsetCount = if (running && sampleCount >= 2) onsetMarkers.size else 0
+                        if (onsetCount > 0) {
+                            rxScratch.ensureOnsetCapacity(onsetCount)
+                            for (i in 0 until onsetCount) {
+                                rxScratch.onsetXs[i] = onsetSampleX(
+                                    sampleIndex = onsetMarkers[i].sampleIndex,
+                                    sampleCount = sampleCount,
+                                    width = size.width,
+                                    leftOffset = 0f,
+                                )
+                            }
+                        }
+
+                        onDrawBehind {
+                            // 3 whisper horizontal guide lines + bottom baseline
+                            drawLine(guideColor, Offset(0f, size.height * 0.25f), Offset(size.width, size.height * 0.25f), guideStrokePx)
+                            drawLine(guideColor, Offset(0f, size.height * 0.50f), Offset(size.width, size.height * 0.50f), guideStrokePx)
+                            drawLine(guideColor, Offset(0f, size.height * 0.75f), Offset(size.width, size.height * 0.75f), guideStrokePx)
+                            drawLine(guideColor, Offset(0f, baselineY), Offset(size.width, baselineY), guideStrokePx)
+
+                            if (hasRx) {
+                                drawPath(rxAreaPath, color = rxFill)
+                                drawPath(rxLinePath, color = ext.telemetryDownload, style = rxStroke)
+                            }
+                            if (hasTx) {
+                                drawPath(txAreaPath, color = txFill)
+                                drawPath(txLinePath, color = ext.telemetryUpload, style = txStroke)
+                            }
+                            if (!hasRx && !hasTx) {
+                                val y = baselineY - 1.5f
+                                drawLine(idleColor, Offset(0f, y), Offset(size.width, y), idleStrokePx, StrokeCap.Round)
+                            }
+                            for (i in 0 until onsetCount) {
+                                val x = rxScratch.onsetXs[i]
+                                drawLine(onsetColor, Offset(x, padTop), Offset(x, baselineY), guideStrokePx)
+                            }
+                        }
+                    },
+            )
         }
     }
 }
 
 @Composable
-private fun FlSpeedTile(
+private fun DualRateHeaderItem(
     arrow: String,
     label: String,
     rateBps: Long,
-    totalBytes: Long,
-    samples: List<Long>,
-    scaleBps: Float,
-    accentColor: Color,
-    onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
+    tintFg: Color,
+    tintBg: Color,
 ) {
     val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
     val (valueText, unitText) = remember(rateBps) { splitTrafficRate(rateBps) }
-    val totalText = remember(totalBytes) { formatTrafficBytes(totalBytes) }
-    val linePath = remember { Path() }
-    val areaPath = remember { Path() }
-    val scratch = remember { WaveScratchBuffers() }
-    val strokePx = remember(density) { with(density) { 2.dp.toPx() } }
-    val lineStroke = remember(strokePx) { Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
-    val idleStrokePx = remember(density) { with(density) { 1.5.dp.toPx() } }
 
-    val largeFont = density.fontScale >= 1.5f
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = ext.wellSurface,
-        modifier = modifier
-            .heightIn(min = if (largeFont) 168.dp else 118.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().heightIn(min = if (largeFont) 168.dp else 118.dp).clipToBounds()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(if (largeFont) 46.dp else 54.dp)
-                    .drawWithCache {
-                        val baselineY = size.height
-                        val padTop = 6.dp.toPx()
-                        val fillColor = accentColor.copy(alpha = if (ext.isDark) 0.18f else 0.12f)
-                        val hasWave = buildCalibratedWavePaths(
-                            samples = samples,
-                            topScale = scaleBps,
-                            width = size.width,
-                            leftOffset = 0f,
-                            chartTop = padTop,
-                            baselineY = baselineY,
-                            strokeWidthPx = strokePx,
-                            linePath = linePath,
-                            areaPath = areaPath,
-                            scratch = scratch,
-                        )
-                        onDrawBehind {
-                            if (hasWave) {
-                                drawPath(path = areaPath, color = fillColor)
-                                drawPath(path = linePath, color = accentColor, style = lineStroke)
-                            } else {
-                                drawLine(
-                                    color = accentColor.copy(alpha = 0.28f),
-                                    start = Offset(0f, baselineY - 4.dp.toPx()),
-                                    end = Offset(size.width, baselineY - 4.dp.toPx()),
-                                    strokeWidth = idleStrokePx,
-                                )
-                            }
-                        }
-                    },
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(tintBg, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = arrow,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = tintFg,
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = if (largeFont) 50.dp else 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = ext.muted,
+                maxLines = 1,
+            )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = arrow,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = accentColor,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = valueText,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = unitText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                }
                 Text(
-                    text = totalText,
-                    style = NexusNumericStyles.monoBadge,
-                    color = scheme.onSurfaceVariant,
+                    text = valueText,
+                    style = NexusNumericStyles.kpiCompact,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
+                )
+                Text(
+                    text = unitText,
+                    style = NexusNumericStyles.monoBadge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
