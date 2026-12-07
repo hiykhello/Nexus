@@ -58,12 +58,12 @@ export const themeVarsCss = css`
     --nx-err-border: var(--error-border);
     --nx-lat-fast-fg: var(--success);
     --nx-lat-fast-bg: var(--success-soft);
-    --nx-lat-good-fg: var(--success);
-    --nx-lat-good-bg: var(--success-soft);
-    --nx-lat-mid-fg: var(--success);
-    --nx-lat-mid-bg: var(--success-soft);
-    --nx-lat-slow-fg: var(--warn);
-    --nx-lat-slow-bg: var(--warn-soft);
+    --nx-lat-good-fg: var(--lat-good-fg);
+    --nx-lat-good-bg: var(--lat-good-bg);
+    --nx-lat-mid-fg: var(--warn);
+    --nx-lat-mid-bg: var(--warn-soft);
+    --nx-lat-slow-fg: var(--lat-slow-fg);
+    --nx-lat-slow-bg: var(--lat-slow-bg);
     --nx-lat-down-fg: var(--error);
     --nx-lat-down-bg: var(--error-soft);
     --nx-lat-unprobed-fg: var(--text-muted);
@@ -83,6 +83,10 @@ export const themeVarsCss = css`
     --error: #f87171;
     --error-soft: rgba(239, 68, 68, 0.14);
     --error-border: rgba(248, 113, 113, 0.34);
+    --lat-good-fg: #60a5fa;
+    --lat-good-bg: rgba(59, 130, 246, 0.16);
+    --lat-slow-fg: #fb923c;
+    --lat-slow-bg: rgba(251, 146, 60, 0.16);
     --wave-fill-opacity: 0.18;
     --motif-opacity: 0.65;
   }
@@ -139,6 +143,10 @@ export const themeVarsCss = css`
     --error: #dc2626;
     --error-soft: #fee2e2;
     --error-border: rgba(220, 38, 38, 0.26);
+    --lat-good-fg: #1d4ed8;
+    --lat-good-bg: #dbeafe;
+    --lat-slow-fg: #c2410c;
+    --lat-slow-bg: #ffedd5;
     --text: #14171f;
     --text-secondary: #525a6b;
     --text-muted: #6c7486;

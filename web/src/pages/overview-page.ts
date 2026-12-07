@@ -4,6 +4,7 @@ import {
   displayNameOrTag,
   formatErrorMessage,
   formatNodeState,
+  getLatencyTier,
   groupLabel,
   memberLabel,
   nexusApi,
@@ -13,7 +14,6 @@ import {
 import { renderRestartBanner, runtimeHealthStyles } from '../components/runtime-health.ts';
 import {
   formatUptimeClock,
-  getFlDelayTone,
   resolveTransitExit,
 } from '../components/telemetry-math.ts';
 import { renderSpeedCards, throughputChartStyles } from '../components/throughput-chart.ts';
@@ -257,7 +257,7 @@ export class NexusOverviewPage extends LitElement {
             statusLabel,
             heroLabel,
             rttMs: mode !== 'direct' ? exit.rttMs : undefined,
-            exitTone: getFlDelayTone(exit.rttMs, exit.state, exit.breakerOpen),
+            exitTier: exit.breakerOpen ? 'down' : getLatencyTier(exit.rttMs, exit.state),
             canProbeHero:
               mode !== 'direct' && (isProbeableGroup(currentGroup) || Boolean(exit.memberTag)),
             authRequired: appStore.authRequired,

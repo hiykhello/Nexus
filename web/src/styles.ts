@@ -249,45 +249,53 @@ export const sharedStyles = css`
     white-space: nowrap;
   }
   .badge.ok,
-  .badge.delay-ok,
-  .badge.lat-fast,
-  .badge.lat-good,
-  .badge.lat-mid {
-    color: var(--success);
-    background: var(--success-soft);
+  .badge.lat-fast {
+    color: var(--nx-lat-fast-fg);
+    background: var(--nx-lat-fast-bg);
+  }
+  .badge.lat-good {
+    color: var(--nx-lat-good-fg);
+    background: var(--nx-lat-good-bg);
   }
   .badge.warn,
-  .badge.delay-warn,
+  .badge.lat-mid {
+    color: var(--nx-lat-mid-fg);
+    background: var(--nx-lat-mid-bg);
+  }
   .badge.lat-slow {
-    color: var(--warn);
-    background: var(--warn-soft);
+    color: var(--nx-lat-slow-fg);
+    background: var(--nx-lat-slow-bg);
   }
   .badge.err,
-  .badge.delay-err,
   .badge.lat-down {
-    color: var(--error);
-    background: var(--error-soft);
+    color: var(--nx-lat-down-fg);
+    background: var(--nx-lat-down-bg);
   }
-  .badge.delay-muted,
   .badge.lat-unprobed {
-    color: var(--text-muted);
-    background: var(--tone);
+    color: var(--nx-lat-unprobed-fg);
+    background: var(--nx-lat-unprobed-bg);
   }
   .badge.accent {
     color: var(--primary-text);
     background: var(--primary-soft);
   }
-  .delay-ok {
-    color: var(--success);
+  .lat-fast {
+    color: var(--nx-lat-fast-fg);
   }
-  .delay-warn {
-    color: var(--warn);
+  .lat-good {
+    color: var(--nx-lat-good-fg);
   }
-  .delay-err {
-    color: var(--error);
+  .lat-mid {
+    color: var(--nx-lat-mid-fg);
   }
-  .delay-muted {
-    color: var(--text-muted);
+  .lat-slow {
+    color: var(--nx-lat-slow-fg);
+  }
+  .lat-down {
+    color: var(--nx-lat-down-fg);
+  }
+  .lat-unprobed {
+    color: var(--nx-lat-unprobed-fg);
   }
   .dot {
     width: 7px;

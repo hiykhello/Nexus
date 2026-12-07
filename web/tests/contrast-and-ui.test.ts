@@ -11,11 +11,11 @@ import {
   type PaletteCommand,
 } from '../src/components/palette-logic.ts';
 import { runtimeHealthStyles } from '../src/components/runtime-health.ts';
+import { getLatencyTier } from '../src/api.ts';
 import {
   buildSmoothWavePaths,
   formatChartAriaSummary,
   formatUptimeClock,
-  getFlDelayTone,
   splitRateParts,
 } from '../src/components/telemetry-math.ts';
 import { throughputChartStyles } from '../src/components/throughput-chart.ts';
@@ -209,17 +209,16 @@ test('all 3 FlClash themes lock exact neutral tonal tokens and meet WCAG contras
   }
 });
 
-test('FlClash delay tone, independent waveform scaling, splitRateParts, and uptime clock work accurately', () => {
-  // FlClash delay discipline: < 600ms green (ok), >= 600ms amber (warn), timeout/error red (err).
-  assert.equal(getFlDelayTone(28, 'up'), 'ok');
-  assert.equal(getFlDelayTone(220, 'up'), 'ok');
-  assert.equal(getFlDelayTone(599, 'up'), 'ok');
-  assert.equal(getFlDelayTone(600, 'up'), 'warn');
-  assert.equal(getFlDelayTone(1250, 'up'), 'warn');
-  assert.equal(getFlDelayTone(null, 'timeout'), 'err');
-  assert.equal(getFlDelayTone(0, 'down'), 'err');
-  assert.equal(getFlDelayTone(40, 'up', true), 'err');
-  assert.equal(getFlDelayTone(null, 'unknown'), 'muted');
+test('Nexus 4-tier latency classification, independent waveform scaling, splitRateParts, and uptime clock work accurately', () => {
+  // Nexus native 4-tier latency thresholds: <80ms fast, <180ms good, <350ms mid, >=350ms slow, timeout down.
+  assert.equal(getLatencyTier(28, 'up'), 'fast');
+  assert.equal(getLatencyTier(118, 'up'), 'good');
+  assert.equal(getLatencyTier(245, 'up'), 'mid');
+  assert.equal(getLatencyTier(388, 'up'), 'slow');
+  assert.equal(getLatencyTier(1250, 'up'), 'slow');
+  assert.equal(getLatencyTier(null, 'timeout'), 'down');
+  assert.equal(getLatencyTier(0, 'down'), 'down');
+  assert.equal(getLatencyTier(null, 'unknown'), 'unprobed');
 
   // Independent RX/TX waveform scaling produces distinct smooth cubic Bezier curves.
   const idle = buildSmoothWavePaths([0, 0, 0]);
@@ -477,10 +476,10 @@ test('FlClash Bento CSS, layout invariants, and hard prohibitions stay locked', 
   assert.equal(overviewSrc.includes('renderComponentHealthStrip'), false);
   assert.equal(/局域网|系统代理|入站|内存|\bTUN\b/.test(overviewSrc), false);
 
-  // Outbounds FlClash horizontal pill group tabs + ZERO rainbow spectrum / lat-meter.
+  // Outbounds Bento layout preserving Nexus native latency spectrum & P50 readout (no node-card lat-meter).
   const outboundsSrc = readFileSync(new URL('../src/pages/outbounds-page.ts', import.meta.url), 'utf8');
   assert.equal(outboundsSrc.includes('group-tabs-bar'), true);
-  assert.equal(outboundsSrc.includes('latency-spectrum'), false);
+  assert.equal(outboundsSrc.includes('latency-spectrum'), true);
   assert.equal(outboundsSrc.includes('lat-meter'), false);
 
   assert.equal(EN['theme.short.system'], 'Auto');

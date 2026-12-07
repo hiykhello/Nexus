@@ -24,24 +24,6 @@ export interface TransitExitInfo {
   tier?: LatencyTier;
 }
 
-export type FlDelayTone = 'ok' | 'warn' | 'err' | 'muted';
-
-/** FlClash delay discipline: < 600ms calm green, >= 600ms amber, timeout/error soft red. */
-export function getFlDelayTone(
-  ms: number | null | undefined,
-  state?: string,
-  breakerOpen = false,
-): FlDelayTone {
-  if (breakerOpen) return 'err';
-  const st = (state ?? '').trim().toLowerCase();
-  const failed =
-    st === 'down' || st === 'timeout' || st === 'unreachable' || st === 'error' || st === 'failed';
-  if (ms === undefined || ms === null || ms <= 0) {
-    return failed ? 'err' : 'muted';
-  }
-  return ms < 600 ? 'ok' : 'warn';
-}
-
 export function splitRateParts(bytesPerSec: number): { value: string; unit: string } {
   const n = Number.isFinite(bytesPerSec) && bytesPerSec > 0 ? bytesPerSec : 0;
   if (n < 1024) return { value: String(Math.round(n)), unit: 'B/s' };

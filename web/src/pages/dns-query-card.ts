@@ -3,12 +3,12 @@ import { customElement, state } from 'lit/decorators.js';
 import {
   formatCacheCleared,
   formatErrorMessage,
+  getLatencyTier,
   nexusApi,
   type CacheClearTarget,
   type DnsQueryResponse,
   type DnsRecordType,
 } from '../api.ts';
-import { getFlDelayTone } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -216,7 +216,7 @@ export class NexusDnsQueryCard extends LitElement {
     const r = this.result;
     const answers = r?.answers ?? [];
     const rcodeClass = !r ? '' : r.rcode === 0 ? 'ok' : r.rcode === 3 ? 'warn' : 'err';
-    const elapsedTone = r ? getFlDelayTone(r.elapsed_ms, 'up') : 'muted';
+    const elapsedTier = r ? getLatencyTier(r.elapsed_ms, 'up') : 'unprobed';
 
     return html`
       <section class="bento-panel" aria-label=${t('dns.title')}>
@@ -319,7 +319,7 @@ export class NexusDnsQueryCard extends LitElement {
                   </div>
                   <div class="row mono">
                     <span class="muted tabular">${t('dns.col.ttl')} ${r.ttl}s</span>
-                    <span class="badge delay-${elapsedTone}">${r.elapsed_ms} ms</span>
+                    <span class="badge lat-${elapsedTier}">${r.elapsed_ms} ms</span>
                   </div>
                 </div>
                 ${answers.length === 0

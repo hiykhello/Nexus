@@ -11,7 +11,6 @@ import { setLocale } from '../src/i18n.ts';
 import {
   connectionDrawerStyles,
   connectionOutboundTone,
-  resolveConnectionRuleAction,
 } from '../src/pages/connection-drawer.ts';
 import { formatLevelPill } from '../src/pages/log-helpers.ts';
 import { sharedStyles } from '../src/styles.ts';
@@ -21,14 +20,7 @@ function readWebSrc(rel: string): string {
   return readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8');
 }
 
-test('connection helpers resolve direct/route/reject posture and Bento drawer/KPI styles stay locked', () => {
-  assert.equal(resolveConnectionRuleAction({ outbound: 'direct', path: 'direct' }), 'direct');
-  assert.equal(resolveConnectionRuleAction({ outbound: 'bypass', path: '' }), 'direct');
-  assert.equal(resolveConnectionRuleAction({ outbound: '', path: 'proxy', route_mode: 'direct' }), 'direct');
-  assert.equal(resolveConnectionRuleAction({ outbound: 'reject', path: 'reject' }), 'reject');
-  assert.equal(resolveConnectionRuleAction({ outbound: 'block', path: 'block' }), 'reject');
-  assert.equal(resolveConnectionRuleAction({ outbound: 'ob_123456', path: 'proxy', route_mode: 'rule' }), 'route');
-
+test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay locked', () => {
   assert.equal(connectionOutboundTone('direct'), 'ok');
   assert.equal(connectionOutboundTone('reject'), 'err');
   assert.equal(connectionOutboundTone('ob_123456'), 'accent');
@@ -40,13 +32,12 @@ test('connection helpers resolve direct/route/reject posture and Bento drawer/KP
   assert.equal(sharedStyles.cssText.includes('border-radius: 26px'), true);
   assert.equal(sharedStyles.cssText.includes('border-radius: 18px'), true);
 
-  // Drawer uses 18px tonal inset metadata group, 16px connection rows, and soft tonal concentric pill selector.
+  // Drawer uses 18px tonal inset metadata group and 16px connection rows without invented rule mutation buttons.
   assert.equal(connectionDrawerStyles.cssText.includes('.drawer-meta'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 18px'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('.conn-row'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 16px'), true);
-  assert.equal(connectionDrawerStyles.cssText.includes('.rule-pill-track'), true);
-  assert.equal(connectionDrawerStyles.cssText.includes('var(--success-soft)'), true);
+  assert.equal(connectionDrawerStyles.cssText.includes('.rule-pill-track'), false);
 
   const connsSrc = readWebSrc('pages/connections-page.ts');
   const drawerSrc = readWebSrc('pages/connection-drawer.ts');
@@ -54,9 +45,7 @@ test('connection helpers resolve direct/route/reject posture and Bento drawer/KP
   assert.equal(connsSrc.includes('bento-bar'), true);
   assert.equal(connsSrc.includes('bento-panel'), true);
   assert.equal(connsSrc.includes('<table'), false);
-  assert.equal(drawerSrc.includes('rules.action.direct'), true);
-  assert.equal(drawerSrc.includes('rules.action.route'), true);
-  assert.equal(drawerSrc.includes('rules.action.reject'), true);
+  assert.equal(drawerSrc.includes('resolveConnectionRuleAction'), false);
 });
 
 test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 14px tonal rows without left-edge bars', () => {
@@ -95,7 +84,7 @@ test('rules, diagnostics, DNS query card, and auth modal follow FlClash Bento vi
   const dnsSrc = readWebSrc('pages/dns-query-card.ts');
   assert.equal(dnsSrc.includes('bento-panel'), true);
   assert.equal(dnsSrc.includes('border-radius: 16px'), true);
-  assert.equal(dnsSrc.includes('getFlDelayTone'), true);
+  assert.equal(dnsSrc.includes('getLatencyTier'), true);
   assert.equal(dnsSrc.includes('<table'), false);
 
   const authSrc = readWebSrc('auth-modal.ts');

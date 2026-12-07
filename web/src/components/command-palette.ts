@@ -4,6 +4,7 @@ import {
   formatErrorMessage,
   formatRuleAction,
   formatTargetLabel,
+  getLatencyTier,
   memberLabel,
   modeOutboundLabel,
   nexusApi,
@@ -14,7 +15,6 @@ import {
   type RuleItem,
   type ThemePreference,
 } from '../api.ts';
-import { getFlDelayTone } from './telemetry-math.ts';
 import { captureDeepActiveElement, restoreFocusSafe, trapShadowFocus } from '../focus-utils.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
@@ -388,7 +388,7 @@ export class NexusCommandPalette extends LitElement {
                           <span class="badge group-pill">${formatTargetLabel(resolvedExit.groupLabel)}</span>
                           <span class="mono">${resolvedExit.nodeLabel}</span>
                           ${resolvedExit.rttMs !== undefined
-                            ? html`<span class="badge delay-${getFlDelayTone(resolvedExit.rttMs, resolvedExit.tier === 'down' ? 'down' : undefined)} mono tabular">${resolvedExit.rttMs} ms</span>`
+                            ? html`<span class="badge lat-${resolvedExit.tier ?? getLatencyTier(resolvedExit.rttMs)} mono tabular">${resolvedExit.rttMs} ms</span>`
                             : ''}
                         `
                       : ''}
@@ -400,7 +400,7 @@ export class NexusCommandPalette extends LitElement {
                             <span class="badge ${this.dnsResult.rcode === 0 ? 'ok' : 'warn'}">${this.dnsResult.rcode_name}</span>
                             ${isFakeIp ? html`<span class="badge warn">${t('palette.fakeip')}</span>` : ''}
                             <span class="mono">${firstAns ? firstAns.data : t('dns.noAnswers')}</span>
-                            <span class="badge delay-${getFlDelayTone(this.dnsResult.elapsed_ms, 'up')} mono tabular">${this.dnsResult.elapsed_ms} ms</span>
+                            <span class="badge lat-${getLatencyTier(this.dnsResult.elapsed_ms, 'up')} mono tabular">${this.dnsResult.elapsed_ms} ms</span>
                             <span class="muted mono tabular">TTL ${this.dnsResult.ttl}s</span>
                           `
                         : html`<span class="muted">${this.dnsError}</span>`}
@@ -437,7 +437,7 @@ export class NexusCommandPalette extends LitElement {
                   }
                   const label = memberLabel(item.member);
                   const gLabel = formatTargetLabel(item.groupLabel);
-                  const tone = getFlDelayTone(item.member.latency_ms, item.member.state, item.member.breaker_open);
+                  const tier = item.member.breaker_open ? 'down' : getLatencyTier(item.member.latency_ms, item.member.state);
                   return html`
                     <button
                       type="button"
@@ -462,7 +462,7 @@ export class NexusCommandPalette extends LitElement {
                             ></span>`
                           : ''}
                       </span>
-                      <span class="badge delay-${tone} mono tabular">${this.formatNodeDelay(item.member)}</span>
+                      <span class="badge lat-${tier} mono tabular">${this.formatNodeDelay(item.member)}</span>
                     </button>
                   `;
                 })}

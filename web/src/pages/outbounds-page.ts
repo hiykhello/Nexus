@@ -21,6 +21,11 @@ import {
   type OutboundMember,
   type OutboundProbeResult,
 } from '../api.ts';
+import {
+  latencySpectrumStyles,
+  renderLatencySpectrum,
+} from '../components/latency-spectrum.ts';
+import { computeGroupSpectrum } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -39,6 +44,7 @@ const ENDPOINTS_VIEW = '__endpoints__';
 export class NexusOutboundsPage extends LitElement {
   static styles = [
     sharedStyles,
+    latencySpectrumStyles,
     nodeCardStyles,
     css`
       .group-tabs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -259,6 +265,9 @@ export class NexusOutboundsPage extends LitElement {
       ? null
       : (this.groups.find((g) => g.name === this.activeGroup) ?? this.groups[0] ?? null);
     const categoryCounts = group ? countMembersByCategory(group.members) : null;
+    const activeSpectrum = group
+      ? computeGroupSpectrum(group.members, (m) => this.effectiveLatency(m), (m) => this.effectiveState(m))
+      : null;
     const members = group ? this.sortedMembers(group.members) : [];
     const filteredEndpoints = viewingEndpoints ? this.filterEndpoints(allEndpoints) : [];
     const canProbeGroup =
@@ -423,6 +432,12 @@ export class NexusOutboundsPage extends LitElement {
                             <option value="name">${t('outbounds.sort.name')}</option>
                           </select>
                         </div>
+
+                        ${activeSpectrum
+                          ? html`<div style="margin-top:12px">
+                              ${renderLatencySpectrum(activeSpectrum, { showP50: true })}
+                            </div>`
+                          : ''}
 
                         ${renderCategoryChips({
                           counts: categoryCounts,

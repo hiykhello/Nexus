@@ -1,13 +1,14 @@
 import { css, html } from 'lit';
 import {
   classifyMemberProtocol,
+  getLatencyTier,
   groupLabel,
   memberLabel,
+  type LatencyTier,
   type OutboundGroup,
   type OutboundMember,
   type RouteMode,
 } from '../api.ts';
-import { getFlDelayTone, type FlDelayTone } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
 
@@ -159,7 +160,7 @@ export function renderHeroCard(p: {
   statusLabel: string;
   heroLabel: string;
   rttMs?: number;
-  exitTone: FlDelayTone;
+  exitTier: LatencyTier;
   canProbeHero: boolean;
   authRequired: boolean;
   busy: boolean;
@@ -180,7 +181,7 @@ export function renderHeroCard(p: {
         <div class="hero-exit-row">
           <h1 class="hero-exit truncate" title=${p.heroLabel}>${p.heroLabel}</h1>
           ${p.rttMs !== undefined && p.rttMs > 0
-            ? html`<span class="badge delay-${p.exitTone} mono tabular">${p.rttMs} ms</span>`
+            ? html`<span class="badge lat-${p.exitTier} mono tabular">${p.rttMs} ms</span>`
             : ''}
         </div>
 
@@ -318,7 +319,7 @@ export function renderQuickNodesCard(p: {
               ${g.members.map((m) => {
                 const label = memberLabel(m);
                 const isSelected = m.name === g.selected;
-                const tone = getFlDelayTone(m.latency_ms, m.state, m.breaker_open);
+                const tier = m.breaker_open ? 'down' : getLatencyTier(m.latency_ms, m.state);
                 const proto = classifyMemberProtocol(m);
                 return html`
                   <button
@@ -337,7 +338,7 @@ export function renderQuickNodesCard(p: {
                     </span>
                     <span class="proxy-foot">
                       <span class="proxy-meta mono truncate">${proto?.badge ?? ''}</span>
-                      <span class="proxy-rtt delay-${tone} mono tabular">${formatNodeDelay(m)}</span>
+                      <span class="proxy-rtt lat-${tier} mono tabular">${formatNodeDelay(m)}</span>
                     </span>
                   </button>
                 `;

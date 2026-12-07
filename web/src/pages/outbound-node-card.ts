@@ -4,13 +4,13 @@ import {
   classifyMemberProtocol,
   endpointLabel,
   formatNodeState,
+  getLatencyTier,
   memberLabel,
   type EndpointStatusItem,
   type OutboundCategoryFilter,
   type OutboundMember,
   type OutboundProbeResult,
 } from '../api.ts';
-import { getFlDelayTone } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
 
@@ -170,7 +170,7 @@ export function renderOutboundNodeCard(p: {
       : (m.latency_ms ?? null);
   const st = p.liveProbe?.state ?? m.state;
   const stLower = (st ?? '').toLowerCase();
-  const tone = getFlDelayTone(ms, st, m.breaker_open);
+  const tier = m.breaker_open ? 'down' : getLatencyTier(ms, st);
   const delayText = m.breaker_open
     ? t('outbounds.breaker')
     : ms !== null && ms > 0
@@ -203,7 +203,7 @@ export function renderOutboundNodeCard(p: {
             : ''}
         </span>
         <div class="row nowrap" style="gap:6px">
-          <span class="node-delay delay-${tone} mono tabular">${delayText}</span>
+          <span class="node-delay lat-${tier} mono tabular">${delayText}</span>
           <button
             type="button"
             class="probe-pill"
@@ -236,7 +236,7 @@ export function renderEndpointCard(p: {
     p.liveProbe && p.liveProbe.latency_ms !== undefined && p.liveProbe.latency_ms !== null
       ? p.liveProbe.latency_ms
       : (ep.latency_ms ?? null);
-  const tone = ms !== null && ms > 0 ? getFlDelayTone(ms, st) : isUp ? 'ok' : isDown ? 'err' : 'muted';
+  const tier = ms !== null && ms > 0 ? getLatencyTier(ms, st) : isUp ? 'fast' : isDown ? 'down' : 'unprobed';
   const modeLabel =
     ep.system === true
       ? t('outbounds.endpoint.system')
@@ -252,7 +252,7 @@ export function renderEndpointCard(p: {
       </div>
       <div class="row" style="gap:6px">
         <span
-          class="badge delay-${tone}"
+          class="badge lat-${tier}"
           title=${formatNodeState(st)}
           aria-label=${ms !== null ? `${ms} ms` : formatNodeState(st)}
         >

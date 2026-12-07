@@ -13,18 +13,6 @@ import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
 import { appStore } from '../store.ts';
 
-export type ConnectionRuleAction = 'direct' | 'route' | 'reject';
-
-export function resolveConnectionRuleAction(
-  d: Pick<ConnectionItem, 'outbound' | 'path' | 'route_mode'>,
-): ConnectionRuleAction {
-  const out = (d.outbound || d.path || '').trim().toLowerCase();
-  const mode = (d.route_mode ?? '').trim().toLowerCase();
-  if (out === 'reject' || out === 'block') return 'reject';
-  if (out === 'direct' || out === 'bypass' || mode === 'direct') return 'direct';
-  return 'route';
-}
-
 export function connectionOutboundTone(outbound: string): 'ok' | 'err' | 'accent' {
   const o = outbound.trim().toLowerCase();
   if (o === 'reject' || o === 'block') return 'err';
@@ -34,26 +22,6 @@ export function connectionOutboundTone(outbound: string): 'ok' | 'err' | 'accent
 
 export const connectionDrawerStyles = css`
   .drawer-card { display: flex; flex-direction: column; gap: 14px; }
-  .drawer-rule-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
-  .drawer-rule-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
-  .rule-pill-track {
-    display: inline-grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-    padding: 4px; border-radius: 999px; background: var(--tone); border: 1px solid var(--hairline);
-  }
-  button.rule-pill-opt {
-    border: 1px solid transparent; background: transparent; color: var(--text-muted);
-    padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    min-height: 30px; white-space: nowrap;
-  }
-  button.rule-pill-opt.active.direct {
-    background: var(--success-soft); color: var(--success); border-color: var(--success-border); font-weight: 700;
-  }
-  button.rule-pill-opt.active.route {
-    background: var(--primary-soft); color: var(--primary-text); border-color: var(--primary-border); font-weight: 700;
-  }
-  button.rule-pill-opt.active.reject {
-    background: var(--error-soft); color: var(--error); border-color: var(--error-border); font-weight: 700;
-  }
   .drawer-meta {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 18px;
     border-radius: 18px; background: var(--tone); border: 1px solid var(--hairline);
@@ -83,17 +51,12 @@ export const connectionDrawerStyles = css`
   .traffic-bar span { height: 100%; flex-shrink: 0; }
   @media (hover: hover) and (pointer: fine) {
     .conn-row:hover:not(.selected) { background: var(--inset); }
-    button.rule-pill-opt:hover:not(:disabled):not(.active) { background: var(--inset); color: var(--text); }
-    button.rule-pill-opt.active.direct:hover:not(:disabled) { background: var(--success-soft); }
-    button.rule-pill-opt.active.route:hover:not(:disabled) { background: var(--primary-soft); }
-    button.rule-pill-opt.active.reject:hover:not(:disabled) { background: var(--error-soft); }
   }
   @media (max-width: 780px) {
     .conn-row { flex-direction: column; align-items: stretch; gap: 10px; }
     .conn-side { justify-content: space-between; }
     .conn-traffic { align-items: flex-start; flex: 1; min-width: 0; }
   }
-  @media (pointer: coarse) { button.rule-pill-opt { min-height: 40px; } }
 `;
 
 export function renderConnectionKpis(p: {
@@ -217,14 +180,7 @@ export function renderConnectionDrawer(
   const host = normalizeHostQuery(d.target ?? '');
   const outboundRaw = d.outbound || d.path || '';
   const outboundLabel = formatTargetLabel(connectionOutboundLabel(d));
-  const activeAction = resolveConnectionRuleAction(d);
   const outTone = connectionOutboundTone(outboundRaw);
-
-  const ruleOptions: ReadonlyArray<{ key: ConnectionRuleAction; label: string }> = [
-    { key: 'direct', label: t('rules.action.direct') },
-    { key: 'route', label: t('rules.action.route') },
-    { key: 'reject', label: t('rules.action.reject') },
-  ];
 
   return html`
     <section class="bento-panel drawer-card" role="region" aria-label=${t('connections.detail')}>
@@ -234,6 +190,7 @@ export function renderConnectionDrawer(
           <span class="badge accent mono">#${d.id}</span>
           <span class="badge mono">${d.protocol.toUpperCase()}</span>
           ${outboundLabel ? html`<span class="badge ${outTone}">${outboundLabel}</span>` : ''}
+          <span class="badge">${formatRouteMode(d.route_mode)}</span>
         </div>
         <div class="row">
           ${host
@@ -254,31 +211,6 @@ export function renderConnectionDrawer(
           <button type="button" class="ghost sm" aria-label=${t('common.close')} @click=${handlers.onDismiss}>
             ${icons.close()}
           </button>
-        </div>
-      </div>
-
-      <div class="drawer-rule-bar">
-        <div class="drawer-rule-group">
-          <span class="kv-label">${t('rules.col.action')}</span>
-          <div class="rule-pill-track" role="group" aria-label=${t('rules.col.action')}>
-            ${ruleOptions.map(
-              (opt) => html`
-                <button
-                  type="button"
-                  class="rule-pill-opt ${opt.key} ${activeAction === opt.key ? 'active' : ''}"
-                  aria-pressed=${activeAction === opt.key ? 'true' : 'false'}
-                  title="${t('connections.filterRule')}: ${opt.label}"
-                  @click=${() => appStore.requestRuleFilter(opt.key)}
-                >
-                  ${opt.label}
-                </button>
-              `,
-            )}
-          </div>
-        </div>
-        <div class="row" style="gap:6px">
-          <span class="badge">${formatRouteMode(d.route_mode)}</span>
-          ${d.route_rule ? html`<span class="badge mono">${d.route_rule}</span>` : ''}
         </div>
       </div>
 

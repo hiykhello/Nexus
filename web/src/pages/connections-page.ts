@@ -15,10 +15,10 @@ import { appStore } from '../store.ts';
 import { sharedStyles } from '../styles.ts';
 import {
   connectionDrawerStyles,
+  connectionOutboundTone,
   renderConnectionDrawer,
   renderConnectionKpis,
   renderConnectionRow,
-  resolveConnectionRuleAction,
 } from './connection-drawer.ts';
 
 type ConnSort = 'bytes' | 'down' | 'up' | 'duration' | 'newest';
@@ -220,9 +220,9 @@ export class NexusConnectionsPage extends LitElement {
       const proto = c.protocol.toLowerCase();
       if (proto === 'tcp') tcpCount++;
       else if (proto === 'udp') udpCount++;
-      const act = resolveConnectionRuleAction(c);
-      if (act === 'direct') directCount++;
-      else if (act === 'route') routeCount++;
+      const tone = connectionOutboundTone(c.outbound || c.path || '');
+      if (tone === 'ok') directCount++;
+      else if (tone === 'accent') routeCount++;
     }
 
     const protos = Array.from(
