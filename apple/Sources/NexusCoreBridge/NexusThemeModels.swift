@@ -4,8 +4,8 @@ import Foundation
 /// Persisted strictly in local `NexusClientDatabase` `host_kv` (never synced, zero `UserDefaults`).
 public enum NexusThemePreset: String, Codable, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
     case system = "system"
-    case obsidian = "obsidian"
     case paper = "paper"
+    case obsidian = "obsidian"
     case studioAmber = "studio_amber"
 
     public var id: String { rawValue }

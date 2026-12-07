@@ -36,9 +36,18 @@ struct SettingsView: View {
 
     private var appearanceThemeSection: some View {
         Section("外观") {
-            ThemeSwatchPickerView(selected: model.themePreset) { preset in
-                model.setThemePreset(preset)
+            Picker("主题", selection: Binding(
+                get: { model.themePreset },
+                set: { model.setThemePreset($0) }
+            )) {
+                ForEach(NexusThemePreset.allCases) { preset in
+                    Text(preset.displayTitle).tag(preset)
+                }
             }
+            .pickerStyle(.segmented)
+            #if os(iOS)
+            .sensoryFeedback(.selection, trigger: model.themePreset)
+            #endif
         }
     }
 

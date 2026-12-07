@@ -108,7 +108,9 @@ public struct ProxiesGroupsView: View {
     private func preparedMembers(for group: OutboundGroupSnapshot) -> [OutboundMemberSnapshot] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var list = q.isEmpty ? group.members : group.members.filter {
-            $0.displayTitle.lowercased().contains(q)
+            let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle($0.displayTitle, fallbackTag: $0.name)
+            return memberTitle.lowercased().contains(q)
+                || $0.displayTitle.lowercased().contains(q)
                 || $0.name.lowercased().contains(q)
                 || $0.state.lowercased().contains(q)
         }
@@ -117,7 +119,9 @@ public struct ProxiesGroupsView: View {
                 let lVal = GroupLatencySummary.effectiveLatency(lhs) ?? Int64.max
                 let rVal = GroupLatencySummary.effectiveLatency(rhs) ?? Int64.max
                 if lVal != rVal { return lVal < rVal }
-                return lhs.displayTitle < rhs.displayTitle
+                let lTitle = NexusDisplayCopy.outboundTargetDisplayTitle(lhs.displayTitle, fallbackTag: lhs.name)
+                let rTitle = NexusDisplayCopy.outboundTargetDisplayTitle(rhs.displayTitle, fallbackTag: rhs.name)
+                return lTitle < rTitle
             }
         }
         return list
@@ -209,7 +213,9 @@ public struct ProxiesGroupsView: View {
                     .buttonStyle(NexusProminentButtonStyle())
             }
         } else {
-            groupRail(resolvedGroups: resolvedGroups, activeTag: currentActive?.tag)
+            if resolvedGroups.count > 1 {
+                groupRail(resolvedGroups: resolvedGroups, activeTag: currentActive?.tag)
+            }
             if let group = currentActive {
                 let groupSummary = GroupLatencySummary.compute(members: group.members)
                 activeGroupToolbar(group, summary: groupSummary)
@@ -340,7 +346,7 @@ public struct ProxiesGroupsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Text(group.displayTitle)
+                                Text(NexusDisplayCopy.groupDisplayTitle(group))
                                     .font(.subheadline.weight(.semibold))
                                 Text(NexusDisplayCopy.groupModeTitle(group.mode))
                                     .font(.caption2)
@@ -390,9 +396,12 @@ public struct ProxiesGroupsView: View {
 
     private func groupTitleBlock(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {
         let p50Part = summary.p50Ms.map { "P50 \($0) ms · " } ?? ""
-        let activeLabel = group.activeDisplayTitle.isEmpty ? "—" : group.activeDisplayTitle
+        let groupTitle = NexusDisplayCopy.groupDisplayTitle(group)
+        let activeLabel = group.activeDisplayTitle.isEmpty
+            ? "—"
+            : NexusDisplayCopy.outboundTargetDisplayTitle(group.activeDisplayTitle, fallbackTag: group.active)
         return VStack(alignment: .leading, spacing: 2) {
-            Text("\(group.displayTitle) · \(NexusDisplayCopy.groupModeTitle(group.mode))")
+            Text("\(groupTitle) · \(NexusDisplayCopy.groupModeTitle(group.mode))")
                 .font(.headline)
                 .lineLimit(1)
             Text("\(activeLabel) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount)")

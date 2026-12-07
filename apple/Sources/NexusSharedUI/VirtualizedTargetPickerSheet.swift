@@ -40,7 +40,7 @@ public struct TargetPickerOption: Identifiable, Hashable, Sendable {
                 let modeTitle = NexusDisplayCopy.groupModeTitle(grp.mode)
                 list.append(TargetPickerOption(
                     id: grp.id,
-                    title: grp.displayName,
+                    title: NexusDisplayCopy.groupDisplayTitle(tag: grp.tag, displayName: grp.displayName),
                     subtitle: modeTitle,
                     badge: "策略组",
                     searchTokens: "\(grp.id) \(grp.tag) \(grp.mode) \(modeTitle)"

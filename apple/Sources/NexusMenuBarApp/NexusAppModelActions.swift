@@ -174,11 +174,14 @@ extension NexusAppModel {
         do {
             let text = try await session.status()
             isRunning = true
+            if connectedSince == nil { connectedSince = Date() }
             if !isStorageBlocked { actionErrorMessage = nil }
             statusSummary = NexusDisplayCopy.coreStateTitle(text.trimmingCharacters(in: .whitespacesAndNewlines))
             await restoreActiveRawConfigSelectionsIfNeeded()
         } catch {
             isRunning = false
+            connectedSince = nil
+            uptimeSeconds = 0
             cancelPendingSelectionAndReplayTasks()
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
@@ -330,7 +333,8 @@ extension NexusAppModel {
     }
 
     func probeGroup(group: String) async {
-        let title = groups.first(where: { $0.tag == group })?.displayTitle ?? workspace.targetDisplayName(for: group)
+        let title = groups.first(where: { $0.tag == group }).map { NexusDisplayCopy.groupDisplayTitle($0) }
+            ?? NexusDisplayCopy.groupDisplayTitle(tag: group, displayName: workspace.targetDisplayName(for: group))
         do {
             try await httpControl.probeGroup(tag: group)
             actionErrorMessage = nil

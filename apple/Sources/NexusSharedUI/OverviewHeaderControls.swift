@@ -3,95 +3,89 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Shared Overview hero status + mode & routing scheme switcher for both macOS and iOS.
+/// Calm, single-focal-point Apple HIG Overview header shared between macOS and iOS:
+/// left side shows live status dot + uptime + prominent active exit title + quiet inline RTT;
+/// right side shows native `规则 | 全局 | 直连` segmented picker + compact native start/stop control.
 public struct OverviewHeaderControls: View {
     public let activeProfileName: String
-    public let activeProfileKind: String
+    public let activeRttMs: Int64?
     public let isRunning: Bool
-    public let statusSummary: String
-    public let workspaceSummary: String
+    public let uptimeSeconds: UInt64
     public let outboundMode: String
-    public let routingSchemes: [WorkspaceRoutingScheme]
-    public let activeRoutingSchemeId: String
     public let restartRequired: Bool
     public let restartReasons: [String]
     public let components: RuntimeComponentsSnapshot
     public let cacheActionMessage: String?
     public let actionErrorMessage: String?
-    public let showPrimaryRefreshActions: Bool
     public let onSelectMode: (String) -> Void
-    public let onSelectRoutingScheme: (String) -> Void
-    public let onRefresh: (() -> Void)?
-    public let onReload: (() -> Void)?
+    public let onToggleRunning: (() -> Void)?
     public let onDismissError: () -> Void
     public let onRetryError: (() -> Void)?
+    @Environment(\.nexusTheme) private var theme
 
     public init(
         activeProfileName: String,
-        activeProfileKind: String = "",
+        activeRttMs: Int64? = nil,
         isRunning: Bool,
-        statusSummary: String,
-        workspaceSummary: String,
+        uptimeSeconds: UInt64 = 0,
         outboundMode: String,
-        routingSchemes: [WorkspaceRoutingScheme] = [],
-        activeRoutingSchemeId: String = "",
         restartRequired: Bool = false,
         restartReasons: [String] = [],
         components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
         cacheActionMessage: String? = nil,
         actionErrorMessage: String? = nil,
-        showPrimaryRefreshActions: Bool = false,
         onSelectMode: @escaping (String) -> Void,
-        onSelectRoutingScheme: @escaping (String) -> Void = { _ in },
-        onRefresh: (() -> Void)? = nil,
-        onReload: (() -> Void)? = nil,
+        onToggleRunning: (() -> Void)? = nil,
         onDismissError: @escaping () -> Void = {},
         onRetryError: (() -> Void)? = nil
     ) {
         self.activeProfileName = activeProfileName
-        self.activeProfileKind = activeProfileKind
+        self.activeRttMs = activeRttMs
         self.isRunning = isRunning
-        self.statusSummary = statusSummary
-        self.workspaceSummary = workspaceSummary
+        self.uptimeSeconds = uptimeSeconds
         self.outboundMode = outboundMode
-        self.routingSchemes = routingSchemes
-        self.activeRoutingSchemeId = activeRoutingSchemeId
         self.restartRequired = restartRequired
         self.restartReasons = restartReasons
         self.components = components
         self.cacheActionMessage = cacheActionMessage
         self.actionErrorMessage = actionErrorMessage
-        self.showPrimaryRefreshActions = showPrimaryRefreshActions
         self.onSelectMode = onSelectMode
-        self.onSelectRoutingScheme = onSelectRoutingScheme
-        self.onRefresh = onRefresh
-        self.onReload = onReload
+        self.onToggleRunning = onToggleRunning
         self.onDismissError = onDismissError
         self.onRetryError = onRetryError
     }
 
-    private var hasFooterRow: Bool {
-        (showPrimaryRefreshActions && (onRefresh != nil || onReload != nil))
-            || (cacheActionMessage?.isEmpty == false)
+    private var normalizedExitName: String {
+        NexusDisplayCopy.outboundTargetDisplayTitle(activeProfileName)
+    }
+
+    private var statusDotColor: Color {
+        if !isRunning { return theme.secondaryInk }
+        return components.allHealthy ? theme.signalEmerald : theme.danger
+    }
+
+    private var statusLabel: String {
+        if !isRunning { return "已停止" }
+        return components.allHealthy ? "运行中" : "部分异常"
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    titleBlock
-                    Spacer(minLength: 8)
-                    HStack(spacing: 8) {
-                        schemePicker
+                HStack(alignment: .bottom, spacing: 16) {
+                    focalTitleBlock
+                    Spacer(minLength: 12)
+                    HStack(spacing: 10) {
                         modePicker
-                            .frame(minWidth: 168, idealWidth: 196, maxWidth: 224)
+                            .frame(minWidth: 168, idealWidth: 192, maxWidth: 216)
+                        startStopButton
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    titleBlock
-                    HStack(spacing: 8) {
-                        schemePicker
+                VStack(alignment: .leading, spacing: 12) {
+                    focalTitleBlock
+                    HStack(spacing: 10) {
                         modePicker
+                        startStopButton
                     }
                 }
             }
@@ -107,74 +101,53 @@ public struct OverviewHeaderControls: View {
             if let err = actionErrorMessage, !err.isEmpty {
                 ActionErrorBanner(
                     message: err,
-                    flush: true,
+                    flush: false,
                     onRetry: onRetryError,
                     onDismiss: onDismissError
                 )
             }
 
-            if hasFooterRow {
-                actionStrip
-            }
-        }
-        .bentoCard(padding: 14)
-    }
-
-    @ViewBuilder
-    private var schemePicker: some View {
-        if !routingSchemes.isEmpty {
-            let activeName = routingSchemes.first(where: { $0.id == activeRoutingSchemeId })?.name
-                ?? routingSchemes.first?.name ?? "默认分流"
-            Menu {
-                ForEach(routingSchemes) { scheme in
-                    Button {
-                        onSelectRoutingScheme(scheme.id)
-                    } label: {
-                        if scheme.id == activeRoutingSchemeId {
-                            Label(scheme.name, systemImage: "checkmark")
-                        } else {
-                            Text(scheme.name)
-                        }
-                    }
-                }
-            } label: {
-                Label(activeName, systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.caption.weight(.medium))
+            if let msg = cacheActionMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .accessibilityLabel("路由方案")
         }
     }
 
-    private static let redundantStates: Set<String> = ["未连接", "运行中", "已连接", "离线", "在线"]
+    private var focalTitleBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text(statusLabel)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.secondaryInk)
+                if isRunning {
+                    Text(NexusDisplayCopy.uptimeText(seconds: uptimeSeconds))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(theme.secondaryInk)
+                }
+            }
+            .accessibilityElement(children: .combine)
 
-    private var detailSubtitle: String {
-        let trimmedStatus = statusSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedWorkspace = workspaceSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedStatus.isEmpty || Self.redundantStates.contains(trimmedStatus) {
-            return trimmedWorkspace.isEmpty ? trimmedStatus : trimmedWorkspace
-        }
-        return trimmedWorkspace.isEmpty ? trimmedStatus : "\(trimmedStatus) · \(trimmedWorkspace)"
-    }
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(activeProfileName)
-                    .font(.title2.weight(.bold))
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(normalizedExitName)
+                    .font(.title.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .nexusTooltip(activeProfileName)
-                StatusBadgeView(
-                    isOnline: isRunning && components.allHealthy,
-                    label: !isRunning ? "离线" : (components.allHealthy ? "在线" : "异常")
-                )
+                    .nexusTooltip(normalizedExitName)
+                if let rtt = activeRttMs, rtt >= 0 {
+                    Text("\(rtt) ms")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(theme.rttColor(latencyMs: rtt, state: isRunning ? "up" : "idle"))
+                        .lineLimit(1)
+                        .accessibilityLabel("延迟 \(rtt) 毫秒")
+                }
             }
-            Text(detailSubtitle)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
         }
     }
 
@@ -194,39 +167,30 @@ public struct OverviewHeaderControls: View {
         #endif
     }
 
-    private var actionStrip: some View {
-        HStack(spacing: 8) {
-            if showPrimaryRefreshActions, let onRefresh {
-                Button(action: onRefresh) {
-                    Label("刷新", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(NexusProminentButtonStyle())
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-            }
-            if showPrimaryRefreshActions, let onReload {
-                Button(action: onReload) {
-                    Label("重载", systemImage: "arrow.triangle.2.circlepath")
+    @ViewBuilder
+    private var startStopButton: some View {
+        if let onToggleRunning {
+            if isRunning {
+                Button(action: onToggleRunning) {
+                    Label("停止", systemImage: "stop.fill")
                 }
                 .buttonStyle(.bordered)
-                .disabled(!isRunning)
                 #if os(iOS)
                 .frame(minHeight: 44)
                 #endif
-            }
-            Spacer(minLength: 4)
-            if let msg = cacheActionMessage, !msg.isEmpty {
-                Text(msg)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .accessibilityLabel("停止服务")
+            } else {
+                Button(action: onToggleRunning) {
+                    Label("启动", systemImage: "play.fill")
+                }
+                .buttonStyle(NexusProminentButtonStyle())
+                .accessibilityLabel("启动服务")
             }
         }
     }
 }
 
-/// Concise flat runtime-health and restart-required notice leaf embedded inside `OverviewHeaderControls`.
+/// Concise runtime-health / restart-required notice rendered ONLY when degraded or restart is needed.
 private struct RuntimeHealthNoticeBanner: View {
     let restartRequired: Bool
     let restartReasons: [String]
@@ -234,72 +198,41 @@ private struct RuntimeHealthNoticeBanner: View {
     @Environment(\.nexusTheme) private var theme
 
     private var isDegraded: Bool { !components.allHealthy }
-
     private var accent: Color { isDegraded ? theme.danger : theme.warning }
 
-    private var titleText: String {
-        if isDegraded && restartRequired { return "部分异常 · 需重启" }
-        if isDegraded { return "部分异常" }
-        return "需重启生效"
-    }
-
-    private var detailText: String {
+    private var summaryText: String {
         var parts: [String] = []
-        if restartRequired && !restartReasons.isEmpty {
-            let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle)
-            parts.append(names.joined(separator: "、"))
+        if isDegraded {
+            let degraded = components.degradedSummaries
+            parts.append(degraded.isEmpty ? "部分异常" : degraded.joined(separator: "、"))
         }
-        let degraded = components.degradedSummaries
-        if !degraded.isEmpty {
-            parts.append(degraded.joined(separator: " · "))
+        if restartRequired {
+            if restartReasons.isEmpty {
+                parts.append("需重启生效")
+            } else {
+                let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle).joined(separator: "、")
+                parts.append("需重启生效（\(names)）")
+            }
         }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: isDegraded ? "exclamationmark.octagon.fill" : "arrow.clockwise.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .accessibilityHidden(true)
-                Text(titleText)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-                Spacer(minLength: 4)
-            }
-            if !detailText.isEmpty {
-                Text(detailText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            if isDegraded {
-                HStack(spacing: 6) {
-                    componentChip(name: "入站", health: components.listeners)
-                    componentChip(name: "DNS", health: components.dns)
-                    componentChip(name: "TUN", health: components.tun)
-                }
-            }
+        HStack(spacing: 8) {
+            Image(systemName: isDegraded ? "exclamationmark.octagon.fill" : "arrow.clockwise.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            Text(summaryText)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(accent.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityElement(children: .combine)
-    }
-
-    private func componentChip(name: String, health: ComponentHealthSnapshot) -> some View {
-        let tint = health.healthy ? theme.secondaryInk : theme.danger
-        return Text(NexusDisplayCopy.componentStatusLabel(name: name, health: health))
-            .font(.caption2.weight(.medium).monospacedDigit())
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                health.healthy ? theme.wellSurface : theme.danger.opacity(0.16),
-                in: Capsule()
-            )
     }
 }
 #endif

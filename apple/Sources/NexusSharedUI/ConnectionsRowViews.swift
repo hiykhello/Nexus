@@ -25,9 +25,11 @@ internal struct ConnectionOutboundCapsule: View {
             return .block
         }
         let title = conn.outboundDisplayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { return .proxy(title) }
+        if !title.isEmpty {
+            return .proxy(NexusDisplayCopy.outboundTargetDisplayTitle(title, fallbackTag: conn.outbound))
+        }
         let fallback = conn.path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .proxy(fallback.isEmpty ? "代理" : fallback)
+        return .proxy(fallback.isEmpty ? "默认" : NexusDisplayCopy.outboundTargetDisplayTitle(fallback))
     }
 
     var body: some View {

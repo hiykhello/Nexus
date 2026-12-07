@@ -25,7 +25,7 @@ extension NexusAppModel {
         if let primary = primaryGroup {
             actions.append(CommandPaletteAction(
                 id: "probe.primary",
-                title: "测速 · \(primary.displayTitle)",
+                title: "测速 · \(NexusDisplayCopy.groupDisplayTitle(primary))",
                 subtitle: "",
                 systemImage: "bolt.horizontal"
             ))

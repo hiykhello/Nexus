@@ -142,6 +142,15 @@ extension NexusAppModel {
         statusSnapshot = snap
         let nextRunning = snap.state.lowercased() == "running"
         if isRunning != nextRunning { isRunning = nextRunning }
+        if nextRunning {
+            let since = connectedSince ?? Date()
+            if connectedSince == nil { connectedSince = since }
+            let elapsed = UInt64(max(0, Int(Date().timeIntervalSince(since))))
+            if uptimeSeconds != elapsed { uptimeSeconds = elapsed }
+        } else {
+            if connectedSince != nil { connectedSince = nil }
+            if uptimeSeconds != 0 { uptimeSeconds = 0 }
+        }
         if runtimeComponents != snap.components { runtimeComponents = snap.components }
         if statusRestartRequired != snap.restartRequired { statusRestartRequired = snap.restartRequired }
         if statusRestartReasons != snap.restartReasons { statusRestartReasons = snap.restartReasons }

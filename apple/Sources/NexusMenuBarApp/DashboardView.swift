@@ -5,7 +5,7 @@ import NexusCoreBridge
 import NexusSharedUI
 
 /// Primary macOS Dashboard built with `NavigationSplitView` sidebar (canonical 5 tabs),
-/// conditional top-level `RawConfigActiveBanner`, Live Route Transit Strip, and global `⌘K` Palette.
+/// conditional top-level `RawConfigActiveBanner`, calm single-focal Overview, and global `⌘K` Palette.
 struct DashboardView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.nexusTheme) private var theme
@@ -193,25 +193,35 @@ private struct SidebarStatusFooter: View {
     var model: NexusAppModel
     @Environment(\.nexusTheme) private var theme
 
+    private var statusDotColor: Color {
+        if !model.isRunning { return theme.secondaryInk }
+        return model.runtimeComponents.allHealthy ? theme.signalEmerald : theme.danger
+    }
+
+    private var statusLabel: String {
+        if !model.isRunning { return "已停止" }
+        return model.runtimeComponents.allHealthy ? "运行中" : "异常"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                StatusBadgeView(
-                    isOnline: model.isRunning && model.runtimeComponents.allHealthy,
-                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "异常")
-                )
-                Spacer()
-                Text(NexusDisplayCopy.outboundModeTitle(model.outboundMode))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            Text(String(format: "内存 %.1f MiB", model.residentMemoryMiB))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(statusLabel)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.secondaryInk)
+            Spacer(minLength: 4)
+            Text(NexusDisplayCopy.outboundModeTitle(model.outboundMode))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(theme.secondaryInk)
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(theme.chassisBackground)
         .overlay(alignment: .top) { Divider() }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -220,23 +230,20 @@ struct OverviewPane: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 20) {
                 OverviewHeaderControls(
                     activeProfileName: model.activeExitDisplayName,
+                    activeRttMs: model.activeGroupRttMs,
                     isRunning: model.isRunning,
-                    statusSummary: model.statusSummary,
-                    workspaceSummary: model.workspaceSummaryText,
+                    uptimeSeconds: model.uptimeSeconds,
                     outboundMode: model.outboundMode,
-                    routingSchemes: model.workspace.routingSchemes,
-                    activeRoutingSchemeId: model.workspace.activeRoutingSchemeId,
                     restartRequired: model.effectiveRestartRequired,
                     restartReasons: model.effectiveRestartReasons,
                     components: model.runtimeComponents,
                     cacheActionMessage: model.cacheActionMessage,
                     actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
-                    showPrimaryRefreshActions: false,
                     onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-                    onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
+                    onToggleRunning: { Task { await model.toggleRunning() } },
                     onDismissError: { model.clearActionError() },
                     onRetryError: {
                         Task {
@@ -245,38 +252,12 @@ struct OverviewPane: View {
                         }
                     }
                 )
-                OverviewTransitLeaf(model: model)
+                Divider()
                 OverviewLiveMetricsLeaf(model: model)
             }
-            .padding()
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
         }
-    }
-}
-
-private struct OverviewTransitLeaf: View {
-    var model: NexusAppModel
-
-    var body: some View {
-        RouteTransitStripView(
-            isRunning: model.isRunning,
-            inboundLabel: model.transitInboundLabel,
-            inboundDetail: model.transitInboundDetail,
-            outboundMode: model.outboundMode,
-            activeSchemeName: model.activeRoutingSchemeName,
-            rulesCount: model.rules.count,
-            fakeIpEnabled: model.workspace.dns.simple.fakeIpEnabled,
-            primaryGroup: model.primaryGroup,
-            activeRttMs: model.activeGroupRttMs,
-            rxRateBytesPerSec: model.rxRateBytesPerSec,
-            txRateBytesPerSec: model.txRateBytesPerSec,
-            activeSessions: model.metrics.activeSessions,
-            onTapInbound: { model.selectedSection = .settings },
-            onTapRouting: { model.selectedSection = .routing },
-            onTapProxies: { model.selectedSection = .proxies },
-            onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
-            onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
-            onTapTraffic: { model.selectedSection = .traffic }
-        )
     }
 }
 
@@ -317,17 +298,15 @@ private struct OverviewLiveMetricsLeaf: View {
     var body: some View {
         OverviewMetricsSection(
             metrics: model.metrics,
-            diagnostics: model.diagnostics,
-            network: model.network,
             isRunning: model.isRunning,
-            residentMemoryMiB: model.residentMemoryMiB,
-            coreMemoryMiB: model.coreMemoryMiB,
-            workers: max(model.statusWorkers, model.hostConfig.workers),
             rxHistory: model.rxHistory,
             txHistory: model.txHistory,
-            onsetMarkers: model.sparklineOnsets,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
-            txRateBytesPerSec: model.txRateBytesPerSec
+            txRateBytesPerSec: model.txRateBytesPerSec,
+            onTapConnections: {
+                model.trafficSubtab = .connections
+                model.selectedSection = .traffic
+            }
         )
     }
 }

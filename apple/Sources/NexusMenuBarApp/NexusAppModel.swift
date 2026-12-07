@@ -27,6 +27,8 @@ final class NexusAppModel {
     var showCommandPalette = false
     var commandPaletteInitialQuery = ""
     var isRunning = false
+    var connectedSince: Date?
+    var uptimeSeconds: UInt64 = 0
     var outboundMode = "rule"
     #if os(iOS)
     var backend: AppleTunnelBackend = .networkExtension
@@ -231,32 +233,6 @@ final class NexusAppModel {
         sparklineOnsetTracker.markers
     }
 
-    private var mixedPortSuffix: String {
-        if let parsed = AppleTunnelHttpProxyConfig.parseHostPort(hostConfig.desktop.mixedListen) {
-            return ":\(parsed.port)"
-        }
-        return ":7890"
-    }
-
-    var transitInboundLabel: String {
-        if hostConfig.platform == .iOS { return "TUN" }
-        if hostConfig.desktop.enableMixed {
-            return hostConfig.desktop.tunHttpProxyEnabled ? "TUN \(mixedPortSuffix)" : mixedPortSuffix
-        }
-        return "TUN"
-    }
-
-    var transitInboundDetail: String {
-        guard isRunning else { return "待机" }
-        if hostConfig.platform == .iOS { return "\(statusListeners) 监听" }
-        return hostConfig.desktop.tunHttpProxyEnabled ? "TUN + 代理" : "\(statusListeners) 监听"
-    }
-
-    var miniTransitInboundLabel: String {
-        if hostConfig.platform == .iOS { return "TUN" }
-        return hostConfig.desktop.enableMixed ? mixedPortSuffix : "TUN"
-    }
-
     var effectiveGroups: [OutboundGroupSnapshot] {
         if !groups.isEmpty { return groups }
         guard workspace.activeRawConfig == nil else { return [] }
@@ -269,17 +245,21 @@ final class NexusAppModel {
     }
 
     var activeExitDisplayName: String {
-        if let active = primaryGroup?.activeDisplayTitle, !active.isEmpty { return active }
+        if let group = primaryGroup, !group.activeDisplayTitle.isEmpty {
+            return NexusDisplayCopy.outboundTargetDisplayTitle(group.activeDisplayTitle, fallbackTag: group.active)
+        }
         if let raw = workspace.activeRawConfig { return raw.displayName }
         if let selected = workspace.canonicalProxyGroup?.selectedTarget, !selected.isEmpty {
-            return workspace.targetDisplayName(for: selected)
+            return NexusDisplayCopy.outboundTargetDisplayTitle(
+                workspace.targetDisplayName(for: selected),
+                fallbackTag: selected
+            )
         }
-        return workspace.targetDisplayName(for: workspace.activeRoutingScheme().defaultTarget)
-    }
-
-    var activeHeroBadge: String {
-        if workspace.activeRawConfig != nil { return "原始配置" }
-        return workspace.activeRoutingScheme().name
+        let fallback = workspace.activeRoutingScheme().defaultTarget
+        return NexusDisplayCopy.outboundTargetDisplayTitle(
+            workspace.targetDisplayName(for: fallback),
+            fallbackTag: fallback
+        )
     }
 
     var activeRoutingSchemeName: String {
@@ -295,10 +275,6 @@ final class NexusAppModel {
 
     var showDaemonManagementControls: Bool {
         daemonController.shouldShowDaemonControls(for: tunElevationMode, state: daemonState)
-    }
-
-    var workspaceSummaryText: String {
-        "\(workspace.outbounds.count) 节点 · \(workspace.subscriptions.count) 订阅"
     }
 
     private func startNetworkMonitor() {

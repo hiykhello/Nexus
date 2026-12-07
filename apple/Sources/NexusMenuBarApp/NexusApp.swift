@@ -200,23 +200,20 @@ private struct AdaptiveMobileRootView: View {
         switch tab {
         case .overview:
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 16) {
                     OverviewHeaderControls(
                         activeProfileName: model.activeExitDisplayName,
+                        activeRttMs: model.activeGroupRttMs,
                         isRunning: model.isRunning,
-                        statusSummary: model.statusSummary,
-                        workspaceSummary: model.workspaceSummaryText,
+                        uptimeSeconds: model.uptimeSeconds,
                         outboundMode: model.outboundMode,
-                        routingSchemes: model.workspace.routingSchemes,
-                        activeRoutingSchemeId: model.workspace.activeRoutingSchemeId,
                         restartRequired: model.effectiveRestartRequired,
                         restartReasons: model.effectiveRestartReasons,
                         components: model.runtimeComponents,
                         cacheActionMessage: model.cacheActionMessage,
                         actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
-                        showPrimaryRefreshActions: false,
                         onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-                        onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
+                        onToggleRunning: { Task { await model.toggleRunning() } },
                         onDismissError: { model.clearActionError() },
                         onRetryError: {
                             Task {
@@ -225,7 +222,7 @@ private struct AdaptiveMobileRootView: View {
                             }
                         }
                     )
-                    MobileOverviewTransitLeaf(model: model)
+                    Divider()
                     MobileOverviewMetricsLeaf(model: model)
                 }
                 .padding()
@@ -310,33 +307,6 @@ private struct AdaptiveMobileRootView: View {
     }
 }
 
-private struct MobileOverviewTransitLeaf: View {
-    var model: NexusAppModel
-
-    var body: some View {
-        RouteTransitStripView(
-            isRunning: model.isRunning,
-            inboundLabel: model.transitInboundLabel,
-            inboundDetail: model.transitInboundDetail,
-            outboundMode: model.outboundMode,
-            activeSchemeName: model.activeRoutingSchemeName,
-            rulesCount: model.rules.count,
-            fakeIpEnabled: model.workspace.dns.simple.fakeIpEnabled,
-            primaryGroup: model.primaryGroup,
-            activeRttMs: model.activeGroupRttMs,
-            rxRateBytesPerSec: model.rxRateBytesPerSec,
-            txRateBytesPerSec: model.txRateBytesPerSec,
-            activeSessions: model.metrics.activeSessions,
-            onTapInbound: { model.selectedSection = .settings },
-            onTapRouting: { model.selectedSection = .routing },
-            onTapProxies: { model.selectedSection = .proxies },
-            onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
-            onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
-            onTapTraffic: { model.selectedSection = .traffic }
-        )
-    }
-}
-
 private struct MobileTrafficLeaf: View {
     @Bindable var model: NexusAppModel
 
@@ -374,17 +344,15 @@ private struct MobileOverviewMetricsLeaf: View {
     var body: some View {
         OverviewMetricsSection(
             metrics: model.metrics,
-            diagnostics: model.diagnostics,
-            network: model.network,
             isRunning: model.isRunning,
-            residentMemoryMiB: model.residentMemoryMiB,
-            coreMemoryMiB: model.coreMemoryMiB,
-            workers: max(model.statusWorkers, model.hostConfig.workers),
             rxHistory: model.rxHistory,
             txHistory: model.txHistory,
-            onsetMarkers: model.sparklineOnsets,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
-            txRateBytesPerSec: model.txRateBytesPerSec
+            txRateBytesPerSec: model.txRateBytesPerSec,
+            onTapConnections: {
+                model.trafficSubtab = .connections
+                model.selectedSection = .traffic
+            }
         )
     }
 }

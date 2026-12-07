@@ -3,124 +3,173 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Crisp Overview live throughput chart and network summary card shared between macOS and iOS/iPadOS.
+/// Calm, subtle-surface Overview throughput section shared between macOS and iOS:
+/// full-width sparkline with single 50% horizontal guide, quiet `↓` / `↑` rates + cumulative totals,
+/// and a clean clickable connection count link.
 public struct OverviewMetricsSection: View {
     public let metrics: MetricsSnapshot
-    public let diagnostics: DiagnosticsSnapshot
-    public let network: AppleNetworkSnapshot
     public let isRunning: Bool
-    public let residentMemoryMiB: Double?
-    public let coreMemoryMiB: Double?
-    public let memoryBudgetMiB: Int
-    public let workers: Int
     public let rxHistory: [Double]
     public let txHistory: [Double]
-    public let onsetMarkers: [SparklineOnsetMarker]
     public let rxRateBytesPerSec: Double
     public let txRateBytesPerSec: Double
+    public let onTapConnections: (() -> Void)?
+
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
+    @ScaledMetric(relativeTo: .subheadline) private var rateSlotWidth: CGFloat = 86
+    #if os(macOS)
+    @State private var isConnectionsHovered = false
+    #endif
 
     public init(
         metrics: MetricsSnapshot,
-        diagnostics: DiagnosticsSnapshot,
-        network: AppleNetworkSnapshot,
         isRunning: Bool = true,
-        residentMemoryMiB: Double? = nil,
-        coreMemoryMiB: Double? = nil,
-        memoryBudgetMiB: Int = 50,
-        workers: Int = 1,
         rxHistory: [Double] = [],
         txHistory: [Double] = [],
-        onsetMarkers: [SparklineOnsetMarker] = [],
         rxRateBytesPerSec: Double = 0,
-        txRateBytesPerSec: Double = 0
+        txRateBytesPerSec: Double = 0,
+        onTapConnections: (() -> Void)? = nil
     ) {
         self.metrics = metrics
-        self.diagnostics = diagnostics
-        self.network = network
         self.isRunning = isRunning
-        self.residentMemoryMiB = residentMemoryMiB
-        self.coreMemoryMiB = coreMemoryMiB
-        self.memoryBudgetMiB = memoryBudgetMiB
-        self.workers = max(1, workers)
         self.rxHistory = rxHistory
         self.txHistory = txHistory
-        self.onsetMarkers = onsetMarkers
         self.rxRateBytesPerSec = rxRateBytesPerSec
         self.txRateBytesPerSec = txRateBytesPerSec
+        self.onTapConnections = onTapConnections
+    }
+
+    private var connectionsHovered: Bool {
+        #if os(macOS)
+        return isConnectionsHovered
+        #else
+        return false
+        #endif
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            rateSlots
-            ThroughputSparklineView(rxSamples: rxHistory, txSamples: txHistory, onsetMarkers: onsetMarkers)
-            Divider()
-            networkAndTotalsFooter
-        }
-        .bentoCard(padding: 12)
-    }
+        let sparklineShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let increased = contrast == .increased
+        VStack(alignment: .leading, spacing: 12) {
+            ThroughputSparklineView(
+                rxSamples: rxHistory,
+                txSamples: txHistory,
+                onsetMarkers: [],
+                height: 88,
+                showOnsetBadge: false
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(theme.cardSurface, in: sparklineShape)
+            .overlay(
+                sparklineShape.strokeBorder(
+                    increased ? theme.strongBorder : theme.hairlineBorder.opacity(0.6),
+                    lineWidth: increased ? 1.5 : 0.75
+                )
+            )
 
-    private var rateSlots: some View {
-        HStack(spacing: 12) {
-            LiveRateLabel(text: NexusByteFormat.rate(rxRateBytesPerSec), systemImage: "arrow.down", tint: theme.rxLine)
-            LiveRateLabel(text: NexusByteFormat.rate(txRateBytesPerSec), systemImage: "arrow.up", tint: theme.txLine)
-        }
-    }
-
-    private var connectivitySymbol: String {
-        guard network.hasConnectivity else { return "wifi.slash" }
-        if network.isExpensive { return "antenna.radiowaves.left.and.right" }
-        switch NexusDisplayCopy.networkTypeTitle(for: network) {
-        case "Wi-Fi": return "wifi"
-        case "蜂窝": return "antenna.radiowaves.left.and.right"
-        default: return "network"
+            metricsFooter
         }
     }
 
-    private var networkAndTotalsFooter: some View {
-        let netTitle = NexusDisplayCopy.networkTypeTitle(for: network)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                networkStatusGroup(netTitle)
-                Spacer(minLength: 6)
-                cumulativeTrafficLabel
+    private var metricsFooter: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
+                throughputColumns
+                Spacer(minLength: 8)
+                connectionsLink
             }
-            VStack(alignment: .leading, spacing: 6) {
-                networkStatusGroup(netTitle)
-                cumulativeTrafficLabel
+            VStack(alignment: .leading, spacing: 8) {
+                throughputColumns
+                connectionsLink
             }
         }
     }
 
-    private func networkStatusGroup(_ netTitle: String) -> some View {
-        HStack(spacing: 8) {
-            Label(netTitle, systemImage: connectivitySymbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(network.hasConnectivity ? .primary : .secondary)
-            if network.isExpensive {
-                Label("计费", systemImage: "cellularbars")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(theme.warning)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(theme.warning.opacity(theme.pillFillOpacity), in: Capsule())
-            }
-            if network.isConstrained {
-                Label("低数据", systemImage: "tortoise.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(theme.warning)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(theme.warning.opacity(theme.pillFillOpacity), in: Capsule())
-            }
+    private var throughputColumns: some View {
+        HStack(spacing: 18) {
+            rateMetricSlot(
+                symbol: "↓",
+                rate: NexusByteFormat.rate(rxRateBytesPerSec),
+                total: NexusByteFormat.bytes(metrics.downloadBytes),
+                tint: theme.rxLine,
+                accessibilityPrefix: "下行"
+            )
+            rateMetricSlot(
+                symbol: "↑",
+                rate: NexusByteFormat.rate(txRateBytesPerSec),
+                total: NexusByteFormat.bytes(metrics.uploadBytes),
+                tint: theme.txLine,
+                accessibilityPrefix: "上行"
+            )
         }
     }
 
-    private var cumulativeTrafficLabel: some View {
-        Text("↓ \(NexusByteFormat.bytes(metrics.downloadBytes)) · ↑ \(NexusByteFormat.bytes(metrics.uploadBytes))")
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+    private func rateMetricSlot(
+        symbol: String,
+        rate: String,
+        total: String,
+        tint: Color,
+        accessibilityPrefix: String
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(rate)
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(minWidth: rateSlotWidth, alignment: .leading)
+            Text(total)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(accessibilityPrefix) \(rate)，累计 \(total)")
+    }
+
+    @ViewBuilder
+    private var connectionsLink: some View {
+        let countLabel = "\(metrics.activeSessions) 连接"
+        if let onTapConnections {
+            Button(action: onTapConnections) {
+                HStack(spacing: 4) {
+                    Text(countLabel)
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(connectionsHovered ? theme.accentText : theme.secondaryInk)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(connectionsHovered ? theme.accentText : theme.secondaryInk)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                #if os(macOS)
+                .background(
+                    connectionsHovered ? theme.hoverSurface : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                #elseif os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            #if os(macOS)
+            .onHover { isConnectionsHovered = $0 }
+            #endif
+            .accessibilityLabel("查看 \(countLabel)")
+        } else {
+            Text(countLabel)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
+                .lineLimit(1)
+        }
     }
 }
 #endif

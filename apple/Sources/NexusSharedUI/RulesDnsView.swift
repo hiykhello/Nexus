@@ -239,7 +239,7 @@ public struct RulesDnsView: View {
             }
             HStack(spacing: 8) {
                 Text("远端前置").font(.caption).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
-                Button(workspace.targetDisplayName(for: draftDns.remoteDetourTarget)) {
+                Button(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: draftDns.remoteDetourTarget), fallbackTag: draftDns.remoteDetourTarget)) {
                     showRemoteDetourPicker = true
                 }
                 .buttonStyle(.bordered)

@@ -155,19 +155,23 @@ public struct RouteTransitStripView: View {
     @ViewBuilder
     private var exitChip: some View {
         if let group = primaryGroup {
-            let activeName = group.activeDisplayTitle.isEmpty ? "—" : group.activeDisplayTitle
+            let groupTitle = NexusDisplayCopy.groupDisplayTitle(group)
+            let activeName = group.activeDisplayTitle.isEmpty
+                ? "—"
+                : NexusDisplayCopy.outboundTargetDisplayTitle(group.activeDisplayTitle, fallbackTag: group.active)
             let rttText = activeRttMs.map { "\($0) ms" }
             Menu {
                 if group.supportsManualSelection {
                     ForEach(group.members) { member in
+                        let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
                         Button {
                             onSelectMember(group.tag, member.name)
                         } label: {
                             if member.name == group.active {
-                                Label(member.displayTitle, systemImage: "checkmark")
+                                Label(memberTitle, systemImage: "checkmark")
                             } else {
                                 let rtt = GroupLatencySummary.effectiveLatency(member)
-                                Text(rtt.map { "\(member.displayTitle) (\($0) ms)" } ?? member.displayTitle)
+                                Text(rtt.map { "\(memberTitle) (\($0) ms)" } ?? memberTitle)
                             }
                         }
                     }
@@ -212,7 +216,7 @@ public struct RouteTransitStripView: View {
             #elseif os(iOS)
             .sensoryFeedback(.selection, trigger: group.active)
             #endif
-            .nexusTooltip(rttText.map { "\(group.displayTitle) → \(activeName) (\($0))" } ?? "\(group.displayTitle) → \(activeName)")
+            .nexusTooltip(rttText.map { "\(groupTitle) → \(activeName) (\($0))" } ?? "\(groupTitle) → \(activeName)")
         } else {
             Button(action: onTapProxies) {
                 HStack(spacing: 5) {

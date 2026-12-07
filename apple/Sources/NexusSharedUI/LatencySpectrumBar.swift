@@ -130,16 +130,22 @@ public struct ThroughputSparklineView: View {
     public let rxSamples: [Double]
     public let txSamples: [Double]
     public let onsetMarkers: [SparklineOnsetMarker]
+    public let height: CGFloat
+    public let showOnsetBadge: Bool
     @Environment(\.nexusTheme) private var theme
 
     public init(
         rxSamples: [Double],
         txSamples: [Double],
-        onsetMarkers: [SparklineOnsetMarker] = []
+        onsetMarkers: [SparklineOnsetMarker] = [],
+        height: CGFloat = 54,
+        showOnsetBadge: Bool = true
     ) {
         self.rxSamples = rxSamples
         self.txSamples = txSamples
         self.onsetMarkers = onsetMarkers
+        self.height = max(36, height)
+        self.showOnsetBadge = showOnsetBadge
     }
 
     private var maxSample: Double {
@@ -150,7 +156,7 @@ public struct ThroughputSparklineView: View {
         let peakSample = maxSample
         let maxVal = max(1024.0, peakSample)
         let count = max(rxSamples.count, txSamples.count)
-        let latestOnset = onsetMarkers.last?.label
+        let latestOnset = showOnsetBadge ? onsetMarkers.last?.label : nil
         ZStack(alignment: .topTrailing) {
             Canvas { context, size in
                 let midY = size.height * 0.5
@@ -167,7 +173,7 @@ public struct ThroughputSparklineView: View {
                 drawSeries(txSamples, maxVal: maxVal, color: theme.txLine, in: &context, size: size, fill: false, dashed: true)
                 drawOnsets(count: count, in: &context, size: size)
             }
-            .frame(height: 54)
+            .frame(height: height)
 
             if (latestOnset?.isEmpty == false) || peakSample > 0 {
                 HStack(spacing: 6) {

@@ -206,7 +206,7 @@ public struct RoutingSchemesPane: View {
                     showDefaultTargetPicker = true
                 } label: {
                     HStack(spacing: 4) {
-                        Text(workspace.targetDisplayName(for: activeScheme.defaultTarget))
+                        Text(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: activeScheme.defaultTarget), fallbackTag: activeScheme.defaultTarget))
                             .font(.subheadline.weight(.medium))
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2)
@@ -314,7 +314,7 @@ public struct RoutingSchemesPane: View {
                 }
             }
             Spacer(minLength: 4)
-            Text(workspace.targetDisplayName(for: rule.target))
+            Text(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: rule.target), fallbackTag: rule.target))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(targetTint(rule.target))
                 .lineLimit(1)
@@ -423,7 +423,7 @@ private struct AddSchemeRuleSheet: View {
                 HStack {
                     Text("目标")
                     Spacer()
-                    Button(workspace.targetDisplayName(for: selectedTarget)) {
+                    Button(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: selectedTarget), fallbackTag: selectedTarget)) {
                         showTargetPicker = true
                     }
                     .buttonStyle(.bordered)

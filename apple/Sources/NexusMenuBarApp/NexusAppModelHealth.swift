@@ -35,6 +35,45 @@ extension NexusAppModel {
         workspace.effectiveActiveConfigMode
     }
 
+    func toggleRunning() async {
+        await setServiceRunning(!isRunning)
+    }
+
+    func setServiceRunning(_ shouldRun: Bool) async {
+        if shouldRun {
+            if canComposeLocally {
+                _ = try? await composeAndPublishActiveWorkspace()
+            }
+            #if os(macOS)
+            if daemonState == .notRegistered && tunElevationMode == .persistentDaemon {
+                try? daemonController.register()
+                daemonState = daemonController.status()
+            }
+            #endif
+            await refreshStatus()
+            await refreshGroupsAndMetrics()
+            return
+        }
+        if let hooks = embeddedCoreHooks, hooks.isRunning() {
+            hooks.requestStop()
+        }
+        #if os(macOS)
+        if daemonState == .enabled {
+            try? await daemonController.unregister()
+            daemonState = daemonController.status()
+        }
+        #endif
+        stopLiveStreams()
+        cancelPendingSelectionAndReplayTasks()
+        isRunning = false
+        connectedSince = nil
+        uptimeSeconds = 0
+        pendingReloadRestartRequired = false
+        pendingReloadRestartReasons = []
+        statusSummary = "已停止"
+        if !isStorageBlocked { actionErrorMessage = nil }
+    }
+
     func cancelPendingSelectionAndReplayTasks() {
         rawSelectionReplayGeneration &+= 1
         rawSelectionReplayTask?.cancel()

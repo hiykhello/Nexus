@@ -25,7 +25,7 @@ public struct ConnectionDetailCard: View {
 
     private var outboundLabel: String {
         let title = detail.outboundDisplayTitle
-        return title.isEmpty ? detail.path : title
+        return NexusDisplayCopy.outboundTargetDisplayTitle(title.isEmpty ? detail.path : title, fallbackTag: detail.outbound)
     }
 
     private var routeSummary: String {

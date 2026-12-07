@@ -92,6 +92,26 @@ final class DisplayAndStateTests: XCTestCase {
         XCTAssertEqual(WorkspaceRawConfig(id: "raw_123", name: "").displayName, "原始配置")
         XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "grp_unknown"), "未命名策略组")
         XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "ob_unknown"), "未命名节点")
+
+        // Canonical proxy group presentation maps "proxy" / "Proxy" / default "代理" -> "默认" while preserving custom names.
+        XCTAssertTrue(NexusDisplayCopy.isCanonicalProxyGroup(tag: "proxy"))
+        XCTAssertTrue(NexusDisplayCopy.isCanonicalProxyGroup(tag: "grp_proxy", displayName: "Proxy"))
+        XCTAssertFalse(NexusDisplayCopy.isCanonicalProxyGroup(tag: "grp_hk", displayName: "香港策略"))
+        XCTAssertEqual(NexusDisplayCopy.groupDisplayTitle(tag: "proxy", displayName: nil), "默认")
+        XCTAssertEqual(NexusDisplayCopy.groupDisplayTitle(tag: "proxy", displayName: "Proxy"), "默认")
+        XCTAssertEqual(NexusDisplayCopy.groupDisplayTitle(tag: "proxy", displayName: "代理"), "默认")
+        XCTAssertEqual(NexusDisplayCopy.groupDisplayTitle(tag: "proxy", displayName: "自定义组"), "自定义组")
+        XCTAssertEqual(NexusDisplayCopy.groupDisplayTitle(tag: "grp_hk", displayName: "香港策略"), "香港策略")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("Proxy"), "默认")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("proxy"), "默认")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("代理", fallbackTag: "grp_proxy"), "默认")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("direct"), "直连")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("block"), "拦截")
+        XCTAssertEqual(NexusDisplayCopy.outboundTargetDisplayTitle("香港 01", fallbackTag: "ob_hk_1"), "香港 01")
+
+        XCTAssertEqual(NexusDisplayCopy.uptimeText(seconds: 0), "00:00")
+        XCTAssertEqual(NexusDisplayCopy.uptimeText(seconds: 65), "01:05")
+        XCTAssertEqual(NexusDisplayCopy.uptimeText(seconds: 3661), "1:01:01")
     }
 
     func testOptimisticTransitionCommitsAndRollsBackDeterministically() {

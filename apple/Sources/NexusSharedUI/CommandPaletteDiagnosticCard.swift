@@ -99,9 +99,10 @@ internal struct CommandPaletteDiagnosticCard: View {
             "#\($0) · \(explanation.matchedRuleSummary)"
         } ?? explanation.matchedRuleSummary
         let targetLabel = resolvedTargetDisplayTitle(for: explanation.targetTag)
-        let targetSummary = targetLabel.caseInsensitiveCompare(explanation.resolvedOutbound) == .orderedSame
-            ? explanation.resolvedOutbound
-            : "\(targetLabel) → \(explanation.resolvedOutbound)"
+        let resolvedLabel = NexusDisplayCopy.outboundTargetDisplayTitle(explanation.resolvedOutbound, fallbackTag: explanation.targetTag)
+        let targetSummary = targetLabel.caseInsensitiveCompare(resolvedLabel) == .orderedSame
+            ? resolvedLabel
+            : "\(targetLabel) → \(resolvedLabel)"
 
         return HStack(spacing: 6) {
             Text(ruleLabel)
@@ -171,16 +172,19 @@ internal struct CommandPaletteDiagnosticCard: View {
         if lower == "direct" { return "直连" }
         if lower == "block" || lower == "reject" { return "拦截" }
         if let grp = groups.first(where: { $0.tag.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return grp.displayTitle
+            return NexusDisplayCopy.groupDisplayTitle(grp)
         }
         for grp in groups {
             if let member = grp.members.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                return member.displayTitle
+                return NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
             }
+        }
+        if lower == WorkspaceDocument.canonicalProxyGroupTag || lower == WorkspaceDocument.canonicalProxyGroupId {
+            return "默认"
         }
         if lower.hasPrefix("grp_") { return "策略组" }
         if lower.hasPrefix("ob_") { return "节点" }
-        return trimmed
+        return NexusDisplayCopy.outboundTargetDisplayTitle(trimmed)
     }
 }
 #endif

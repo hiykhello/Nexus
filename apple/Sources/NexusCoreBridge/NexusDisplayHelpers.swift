@@ -56,6 +56,74 @@ public enum NexusDisplayCopy {
         }
     }
 
+    public static func isCanonicalProxyGroup(tag: String, displayName: String? = nil) -> Bool {
+        let normTag = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return normTag == WorkspaceDocument.canonicalProxyGroupTag
+            || normTag == WorkspaceDocument.canonicalProxyGroupId
+            || normName == WorkspaceDocument.canonicalProxyGroupTag
+    }
+
+    /// User-facing policy group title: canonical `proxy` / `"Proxy"` always presents as `"默认"`.
+    public static func groupDisplayTitle(tag: String, displayName: String? = nil) -> String {
+        let trimmedName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerName = trimmedName.lowercased()
+        let lowerTag = trimmedTag.lowercased()
+        if lowerTag == WorkspaceDocument.canonicalProxyGroupTag || lowerTag == WorkspaceDocument.canonicalProxyGroupId {
+            if trimmedName.isEmpty || lowerName == WorkspaceDocument.canonicalProxyGroupTag || trimmedName == "代理" {
+                return "默认"
+            }
+            return trimmedName
+        }
+        if lowerName == WorkspaceDocument.canonicalProxyGroupTag {
+            return "默认"
+        }
+        if !trimmedName.isEmpty {
+            return trimmedName
+        }
+        return trimmedTag.isEmpty ? "默认" : trimmedTag
+    }
+
+    public static func groupDisplayTitle(_ group: OutboundGroupSnapshot) -> String {
+        groupDisplayTitle(tag: group.tag, displayName: group.displayName)
+    }
+
+    /// User-facing outbound/target display title normalizing `direct`, `block`, and canonical `proxy` / `"Proxy"`.
+    public static func outboundTargetDisplayTitle(_ rawTitle: String, fallbackTag: String = "") -> String {
+        let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTag = fallbackTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerTitle = trimmedTitle.lowercased()
+        let lowerTag = trimmedTag.lowercased()
+        if lowerTitle == "direct" || (trimmedTitle.isEmpty && lowerTag == "direct") {
+            return "直连"
+        }
+        if lowerTitle == "block" || lowerTitle == "reject"
+            || (trimmedTitle.isEmpty && (lowerTag == "block" || lowerTag == "reject")) {
+            return "拦截"
+        }
+        if lowerTitle == WorkspaceDocument.canonicalProxyGroupTag
+            || lowerTitle == WorkspaceDocument.canonicalProxyGroupId
+            || ((trimmedTitle.isEmpty || trimmedTitle == "代理")
+                && (lowerTag == WorkspaceDocument.canonicalProxyGroupTag
+                    || lowerTag == WorkspaceDocument.canonicalProxyGroupId)) {
+            return "默认"
+        }
+        if !trimmedTitle.isEmpty {
+            return trimmedTitle
+        }
+        return trimmedTag.isEmpty ? "默认" : trimmedTag
+    }
+
+    public static func uptimeText(seconds: UInt64) -> String {
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let secs = seconds % 60
+        let mm = minutes < 10 ? "0\(minutes)" : "\(minutes)"
+        let ss = secs < 10 ? "0\(secs)" : "\(secs)"
+        return hours > 0 ? "\(hours):\(mm):\(ss)" : "\(mm):\(ss)"
+    }
+
     public static func domainStrategyTitle(_ rawStrategy: String) -> String {
         switch rawStrategy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "as-is":

@@ -5,23 +5,27 @@ import SwiftUI
 import NexusCoreBridge
 import NexusSharedUI
 
-/// Native macOS `.window`-style MenuBarExtra popover with flattened hairline dividers,
-/// Routing Scheme quick switcher, `display_name` rendering, and conditional `RawConfigActiveBanner`.
+/// Ultra-clean Apple-native macOS MenuBarExtra popover:
+/// status + switch toggle, segmented mode picker, active group node picker (zero `"Proxy"` noise),
+/// conditional active raw-config / error notice, and open window + quit footer.
 struct MenuBarPopoverView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.nexusTheme) private var theme
 
+    private var statusDotColor: Color {
+        if !model.isRunning { return theme.secondaryInk }
+        return model.runtimeComponents.allHealthy ? theme.signalEmerald : theme.danger
+    }
+
+    private var statusLabel: String {
+        if !model.isRunning { return "已停止" }
+        return model.runtimeComponents.allHealthy ? "运行中" : "部分异常"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             headerSection
-            MiniTransitStrip(
-                isRunning: model.isRunning,
-                inboundLabel: model.miniTransitInboundLabel,
-                outboundMode: model.outboundMode,
-                activeExit: model.activeExitDisplayName,
-                activeRttMs: model.activeGroupRttMs
-            )
             if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
                 ActionErrorBanner(
                     message: storageErr,
@@ -50,19 +54,18 @@ struct MenuBarPopoverView: View {
                 )
             }
             Divider()
-            modeAndSchemeSection
-            PopoverThroughputStrip(model: model)
+            modePickerSection
             Divider()
             if let group = model.primaryGroup {
-                quickGroupSection(group)
+                activeGroupSection(group)
             } else {
                 emptyGroupHint
             }
             Divider()
-            quickActionsFooter
+            footerSection
         }
         .padding(14)
-        .frame(minWidth: 300, idealWidth: 320, maxWidth: 360)
+        .frame(minWidth: 280, idealWidth: 300, maxWidth: 340)
         .background(theme.canvasBackground)
         .task {
             await model.refreshStatus()
@@ -71,92 +74,82 @@ struct MenuBarPopoverView: View {
     }
 
     private var headerSection: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Nexus")
                     .font(.headline)
-                StatusBadgeView(
-                    isOnline: model.isRunning && model.runtimeComponents.allHealthy,
-                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "异常")
-                )
-            }
-            Spacer(minLength: 6)
-            Button {
-                Task {
+                HStack(spacing: 6) {
+                    Text(statusLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.secondaryInk)
                     if model.isRunning {
-                        await model.reloadConfig()
-                    } else {
-                        await model.refreshStatus()
-                        await model.refreshGroupsAndMetrics()
+                        Text(NexusDisplayCopy.uptimeText(seconds: model.uptimeSeconds))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(theme.secondaryInk)
                     }
                 }
-            } label: {
-                Image(systemName: model.isRunning ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
-                    .font(.subheadline.weight(.semibold))
             }
-            .buttonStyle(.bordered)
-            .help(model.isRunning ? "重载配置" : "刷新状态")
-            .accessibilityLabel(model.isRunning ? "重载配置" : "刷新状态")
-        }
-    }
-
-    private var modeAndSchemeSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !model.workspace.routingSchemes.isEmpty {
-                HStack {
-                    Menu {
-                        ForEach(model.workspace.routingSchemes) { scheme in
-                            Button {
-                                Task { await model.selectRoutingScheme(scheme.id) }
-                            } label: {
-                                if scheme.id == model.workspace.activeRoutingSchemeId {
-                                    Label(scheme.name, systemImage: "checkmark")
-                                } else {
-                                    Text(scheme.name)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(model.activeRoutingSchemeName, systemImage: "point.3.connected.trianglepath.dotted")
-                            .font(.caption2.weight(.medium))
-                            .lineLimit(1)
-                    }
-                    .menuStyle(.borderlessButton)
-                    Spacer()
+            Spacer(minLength: 8)
+            Toggle(isOn: Binding(
+                get: { model.isRunning },
+                set: { next in
+                    guard next != model.isRunning else { return }
+                    Task { await model.setServiceRunning(next) }
                 }
-            }
-            Picker("出站模式", selection: Binding(
-                get: { model.outboundMode },
-                set: { mode in Task { await model.setOutboundMode(mode) } }
             )) {
-                Text("规则").tag("rule")
-                Text("全局").tag("global")
-                Text("直连").tag("direct")
+                Text(model.isRunning ? "停止" : "启动")
             }
-            .pickerStyle(.segmented)
+            .toggleStyle(.switch)
+            .controlSize(.small)
             .labelsHidden()
+            .accessibilityLabel(model.isRunning ? "停止服务" : "启动服务")
         }
     }
 
-    private func quickGroupSection(_ group: OutboundGroupSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(group.displayTitle)
+    private var modePickerSection: some View {
+        Picker("出站模式", selection: Binding(
+            get: { model.outboundMode },
+            set: { mode in Task { await model.setOutboundMode(mode) } }
+        )) {
+            Text("规则").tag("rule")
+            Text("全局").tag("global")
+            Text("直连").tag("direct")
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    private func activeGroupSection(_ group: OutboundGroupSnapshot) -> some View {
+        let isSoleCanonicalDefault = model.effectiveGroups.count <= 1
+            && NexusDisplayCopy.isCanonicalProxyGroup(tag: group.tag, displayName: group.displayName)
+        let sectionLabel = isSoleCanonicalDefault ? "节点" : NexusDisplayCopy.groupDisplayTitle(group)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(sectionLabel)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(group.displayTitle)
                 Spacer(minLength: 4)
-                RttPillView(latencyMs: model.activeGroupRttMs, state: model.isRunning ? "up" : "idle")
+                if let rtt = model.activeGroupRttMs, rtt >= 0 {
+                    Text("\(rtt) ms")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(theme.rttColor(latencyMs: rtt, state: model.isRunning ? "up" : "idle"))
+                        .accessibilityLabel("延迟 \(rtt) 毫秒")
+                }
             }
             Picker("当前出站", selection: Binding(
                 get: { group.active },
                 set: { member in Task { await model.selectMember(group: group.tag, member: member) } }
             )) {
                 ForEach(group.members) { member in
+                    let title = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
                     let rtt = GroupLatencySummary.effectiveLatency(member)
-                    Text(rtt.map { "\(member.displayTitle) (\($0) ms)" } ?? member.displayTitle)
+                    Text(rtt.map { "\(title) (\($0) ms)" } ?? title)
                         .tag(member.name)
                 }
             }
@@ -166,79 +159,28 @@ struct MenuBarPopoverView: View {
     }
 
     private var emptyGroupHint: some View {
-        HStack(spacing: 8) {
-            Image(systemName: model.isRunning ? "arrow.triangle.branch" : "bolt.slash")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(model.isRunning ? "暂无策略组" : "未连接")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var quickActionsFooter: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button {
-                    Task { await model.flushFakeIpCache() }
-                } label: {
-                    Label("刷新 FakeIP", systemImage: "sparkles")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!model.isRunning)
-
-                Button {
-                    openWindow(id: "dashboard")
-                    NSApp.activate()
-                } label: {
-                    Label("控制台", systemImage: "macwindow")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(NexusProminentButtonStyle())
-            }
-
-            HStack {
-                SettingsLink {
-                    Label("设置…", systemImage: "gearshape")
-                }
-                .buttonStyle(.borderless)
-                Button {
-                    model.openCommandPalette()
-                    openWindow(id: "dashboard")
-                    NSApp.activate()
-                } label: {
-                    Label("命令", systemImage: "magnifyingglass")
-                }
-                .buttonStyle(.borderless)
-                .keyboardShortcut("k", modifiers: .command)
-                Spacer()
-                Button("退出", role: .destructive) {
-                    NSApp.terminate(nil)
-                }
-                .buttonStyle(.borderless)
-            }
+        Text(model.isRunning ? "暂无节点" : "未连接")
             .font(.caption)
-        }
+            .foregroundStyle(theme.secondaryInk)
+            .padding(.vertical, 2)
     }
-}
 
-private struct PopoverThroughputStrip: View {
-    var model: NexusAppModel
-    @Environment(\.nexusTheme) private var theme
-
-    var body: some View {
-        HStack(spacing: 8) {
-            LiveRateLabel(text: NexusByteFormat.rate(model.rxRateBytesPerSec), systemImage: "arrow.down", tint: theme.rxLine)
-            LiveRateLabel(text: NexusByteFormat.rate(model.txRateBytesPerSec), systemImage: "arrow.up", tint: theme.txLine)
-            Spacer(minLength: 4)
-            Text("\(model.metrics.activeSessions) 连接")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+    private var footerSection: some View {
+        HStack {
+            Button {
+                openWindow(id: "dashboard")
+                NSApp.activate()
+            } label: {
+                Label("打开主窗口", systemImage: "macwindow")
+            }
+            .buttonStyle(.borderless)
+            Spacer(minLength: 8)
+            Button("退出", role: .destructive) {
+                NSApp.terminate(nil)
+            }
+            .buttonStyle(.borderless)
         }
-        .padding(.vertical, 2)
+        .font(.subheadline)
     }
 }
 #endif

@@ -203,7 +203,7 @@ private struct NexusProminentButtonBody: View {
     }
 }
 
-/// Tactile Reduce-Motion-aware button style for interactive matte cards, transit stages, and theme swatches.
+/// Tactile Reduce-Motion-aware button style for interactive matte cards and rows.
 public struct NexusSurfaceButtonStyle: ButtonStyle {
     public let cornerRadius: CGFloat
 
@@ -241,113 +241,31 @@ private struct NexusSurfaceButtonBody: View {
     }
 }
 
-/// 4 pure-SwiftUI miniature window swatch preview cards (`0ms` instant theme apply, `>= 44pt` on iOS).
+/// Native SwiftUI segmented theme preset picker (`跟随系统 | 浅色 | 深色 | 琥珀`).
 public struct ThemeSwatchPickerView: View {
     public let selected: NexusThemePreset
     public let onSelect: (NexusThemePreset) -> Void
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.colorSchemeContrast) private var contrast
 
     public init(selected: NexusThemePreset, onSelect: @escaping (NexusThemePreset) -> Void) {
         self.selected = selected
         self.onSelect = onSelect
     }
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 112, maximum: 180), spacing: 10),
-    ]
-
     public var body: some View {
-        LazyVGrid(columns: columns, spacing: 10) {
+        Picker("主题", selection: Binding(
+            get: { selected },
+            set: { onSelect($0) }
+        )) {
             ForEach(NexusThemePreset.allCases) { preset in
-                ThemeSwatchCard(
-                    preset: preset,
-                    previewTokens: NexusThemeTokens.resolve(
-                        preset: preset,
-                        systemColorScheme: systemScheme,
-                        increasedContrast: contrast == .increased
-                    ),
-                    isSelected: preset == selected,
-                    onTap: { onSelect(preset) }
-                )
+                Text(preset.displayTitle).tag(preset)
             }
         }
+        .pickerStyle(.segmented)
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: selected)
+        #endif
     }
 }
 
-private struct ThemeSwatchCard: View {
-    let preset: NexusThemePreset
-    let previewTokens: NexusThemeTokens
-    let isSelected: Bool
-    let onTap: () -> Void
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.nexusTheme) private var activeTheme
-
-    var body: some View {
-        let outerShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let innerShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        let increased = contrast == .increased
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(previewTokens.chassisBackground)
-                        .frame(width: 14)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 4) {
-                            Circle().fill(previewTokens.accentFill).frame(width: 6, height: 6)
-                            Circle().fill(previewTokens.signalEmeraldFill).frame(width: 6, height: 6)
-                            Spacer()
-                        }
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(previewTokens.cardSurface)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                    .strokeBorder(
-                                        increased ? previewTokens.strongBorder : previewTokens.hairlineBorder,
-                                        lineWidth: increased ? 1.5 : 0.75
-                                    )
-                            )
-                    }
-                    .padding(4)
-                }
-                .frame(height: 40)
-                .background(previewTokens.canvasBackground, in: innerShape)
-                .overlay(
-                    innerShape.strokeBorder(
-                        increased ? previewTokens.strongBorder : previewTokens.hairlineBorder,
-                        lineWidth: increased ? 1.5 : 0.75
-                    )
-                )
-
-                HStack(spacing: 4) {
-                    Text(preset.displayTitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(activeTheme.accentText)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .padding(6)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(activeTheme.cardSurface, in: outerShape)
-            .overlay(
-                outerShape.strokeBorder(
-                    isSelected ? activeTheme.accentFill : (increased ? activeTheme.strongBorder : activeTheme.hairlineBorder),
-                    lineWidth: isSelected ? 1.75 : (increased ? 1.5 : 1)
-                )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 12))
-        .accessibilityLabel(preset.displayTitle)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
+public typealias ThemePresetPickerBar = ThemeSwatchPickerView
 #endif

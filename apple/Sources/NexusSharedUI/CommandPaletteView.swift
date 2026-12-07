@@ -127,15 +127,18 @@ public struct CommandPaletteView: View {
 
         if !isCommandOnlyMode {
             for group in groups {
+                let groupTitle = NexusDisplayCopy.groupDisplayTitle(group)
                 for member in group.members {
+                    let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
                     if q.isEmpty
+                        || memberTitle.lowercased().contains(q)
                         || member.displayTitle.lowercased().contains(q)
                         || member.name.lowercased().contains(q)
-                        || group.displayTitle.lowercased().contains(q)
+                        || groupTitle.lowercased().contains(q)
                         || group.tag.lowercased().contains(q) {
                         entries.append(.node(
                             groupTag: group.tag,
-                            groupTitle: group.displayTitle,
+                            groupTitle: groupTitle,
                             member: member,
                             isActive: member.name == group.active,
                             canSelect: group.supportsManualSelection
@@ -327,19 +330,27 @@ public struct CommandPaletteView: View {
     @ViewBuilder
     private func entryRow(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
         switch entry {
-        case .node(_, let groupTitle, let member, let isActive, let canSelect):
+        case .node(let groupTag, let groupTitle, let member, let isActive, let canSelect):
+            let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
+            let hideDefaultGroup = groups.count <= 1
+                && NexusDisplayCopy.isCanonicalProxyGroup(tag: groupTag, displayName: groupTitle)
+            let subtitle: String = hideDefaultGroup
+                ? (canSelect ? "" : "自动")
+                : (canSelect ? groupTitle : "\(groupTitle) · 自动")
             HStack(spacing: 8) {
                 Image(systemName: isActive ? "checkmark.circle.fill" : "arrow.triangle.branch")
                     .foregroundStyle(isActive ? theme.signalEmerald : .secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(member.displayTitle)
+                    Text(memberTitle)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(canSelect ? groupTitle : "\(groupTitle) · 自动")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 4)
                 RttPillView(latencyMs: GroupLatencySummary.effectiveLatency(member), state: member.state)

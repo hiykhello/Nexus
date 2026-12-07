@@ -89,7 +89,7 @@ internal struct RuleRowView: View {
                 .truncationMode(.middle)
                 .textSelection(.enabled)
             Spacer(minLength: 6)
-            Text(rule.targetDisplayTitle)
+            Text(NexusDisplayCopy.outboundTargetDisplayTitle(rule.targetDisplayTitle, fallbackTag: rule.target))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(targetTint)
                 .lineLimit(1)

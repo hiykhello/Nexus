@@ -78,17 +78,18 @@ internal struct ProxyNodeCard: View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let increased = contrast == .increased
         let rttTint = theme.rttColor(latencyMs: displayLatency, state: member.state)
+        let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
                 Circle()
                     .fill(isActive ? theme.signalEmerald : rttTint.opacity(0.75))
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
-                Text(member.displayTitle)
+                Text(memberTitle)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .nexusTooltip(member.displayTitle)
+                    .nexusTooltip(memberTitle)
                 if member.breakerOpen {
                     Image(systemName: "exclamationmark.octagon.fill")
                         .font(.caption2)
