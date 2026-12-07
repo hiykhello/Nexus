@@ -227,7 +227,7 @@ private struct QuickCardActionPill: View {
     let title: String
     let systemImage: String?
     let accent: Bool
-    let onTap: @MainActor () -> Void
+    let onTap: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
