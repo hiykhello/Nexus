@@ -28,8 +28,13 @@ export function displayNameOrTag(
   return raw;
 }
 
+export function isCanonicalProxyGroupName(raw: string | undefined | null): boolean {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'proxy';
+}
+
 export function groupLabel(group: Pick<OutboundGroup, 'name' | 'display_name'>): string {
-  return displayNameOrTag(group.display_name, group.name);
+  const label = displayNameOrTag(group.display_name, group.name);
+  return isCanonicalProxyGroupName(label) ? t('outbounds.defaultGroup') : label;
 }
 
 export function memberLabel(member: Pick<OutboundMember, 'name' | 'display_name'>): string {
@@ -58,7 +63,7 @@ export function modeOutboundLabel(
 ): string {
   if (!mode) return '';
   const explicit = typeof mode.outbound_display_name === 'string' ? mode.outbound_display_name.trim() : '';
-  if (explicit) return explicit;
+  if (explicit) return isCanonicalProxyGroupName(explicit) ? t('outbounds.defaultGroup') : explicit;
   const tag = typeof mode.outbound === 'string' ? mode.outbound.trim() : '';
   if (!tag) return '';
   const asGroup = groups.find((g) => g.name === tag);
@@ -67,7 +72,8 @@ export function modeOutboundLabel(
     const member = g.members.find((m) => m.name === tag);
     if (member) return memberLabel(member);
   }
-  return displayNameOrTag('', tag);
+  const resolved = displayNameOrTag('', tag);
+  return isCanonicalProxyGroupName(resolved) ? t('outbounds.defaultGroup') : resolved;
 }
 
 export function connectionOutboundLabel(

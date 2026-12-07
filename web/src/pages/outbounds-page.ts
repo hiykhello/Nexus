@@ -50,6 +50,7 @@ export class NexusOutboundsPage extends LitElement {
     nodeCardStyles,
     css`
       .split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }
+      .split.single { grid-template-columns: 1fr; }
       @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
       .rail { display: flex; flex-direction: column; gap: 6px; }
       .rail-item { position: relative; overflow: hidden; width: 100%; text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 10px 12px; border-radius: 8px; background: var(--nx-well); border: 1px solid transparent; transition: background 120ms ease-out, border-color 120ms ease-out, transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -264,6 +265,7 @@ export class NexusOutboundsPage extends LitElement {
     const canSwitch =
       group !== null &&
       (group.mode === 'selector' || group.mode === 'select' || group.mode === 'url-test');
+    const showRail = this.groups.length > 1 || allEndpoints.length > 0;
 
     return html`
       <div class="page">
@@ -300,29 +302,33 @@ export class NexusOutboundsPage extends LitElement {
               </div>
             `
           : html`
-              <div class="split">
-                <div class="card rail">
-                  <div class="row between" style="margin-bottom:4px">
-                    <h2>${t('outbounds.groups')}</h2>
-                    <span class="muted tabular">${this.groups.length}</span>
-                  </div>
-                  ${this.groups.map((g) =>
-                    renderGroupRailItem({
-                      group: g,
-                      active: !viewingEndpoints && g.name === group?.name,
-                      onSelect: () => {
-                        this.activeGroup = g.name;
-                      },
-                    }),
-                  )}
-                  ${renderEndpointsRailItem({
-                    endpoints: allEndpoints,
-                    active: viewingEndpoints,
-                    onSelect: () => {
-                      this.activeGroup = ENDPOINTS_VIEW;
-                    },
-                  })}
-                </div>
+              <div class="split ${showRail ? '' : 'single'}">
+                ${showRail
+                  ? html`
+                      <div class="card rail">
+                        <div class="row between" style="margin-bottom:4px">
+                          <h2>${t('outbounds.groups')}</h2>
+                          <span class="muted tabular">${this.groups.length}</span>
+                        </div>
+                        ${this.groups.map((g) =>
+                          renderGroupRailItem({
+                            group: g,
+                            active: !viewingEndpoints && g.name === group?.name,
+                            onSelect: () => {
+                              this.activeGroup = g.name;
+                            },
+                          }),
+                        )}
+                        ${renderEndpointsRailItem({
+                          endpoints: allEndpoints,
+                          active: viewingEndpoints,
+                          onSelect: () => {
+                            this.activeGroup = ENDPOINTS_VIEW;
+                          },
+                        })}
+                      </div>
+                    `
+                  : ''}
 
                 ${viewingEndpoints
                   ? renderEndpointsPane({

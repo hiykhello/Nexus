@@ -31,12 +31,15 @@ const NAV_ITEMS: NavSpec[] = [
   { path: '/diagnostics', key: '6', labelKey: 'nav.diagnostics', icon: icons.diagnostics },
 ];
 
-const THEME_CYCLE: ThemePreference[] = ['system', 'obsidian', 'daylight', 'amber'];
-
-const SWATCHES: Array<{ pref: ThemePreference; bg: string; accent: string; signal: string }> = [
-  { pref: 'obsidian', bg: '#181b22', accent: '#2563eb', signal: '#34d399' },
-  { pref: 'daylight', bg: '#f6f5f2', accent: '#1d4ed8', signal: '#047857' },
-  { pref: 'amber', bg: '#1b1916', accent: '#e59a2e', signal: '#34d399' },
+const THEME_OPTIONS: ReadonlyArray<{
+  pref: ThemePreference;
+  shortKey: I18nKey;
+  labelKey: I18nKey;
+}> = [
+  { pref: 'system', shortKey: 'theme.short.system', labelKey: 'theme.system' },
+  { pref: 'daylight', shortKey: 'theme.short.daylight', labelKey: 'theme.daylight' },
+  { pref: 'obsidian', shortKey: 'theme.short.obsidian', labelKey: 'theme.obsidian' },
+  { pref: 'amber', shortKey: 'theme.short.amber', labelKey: 'theme.amber' },
 ];
 
 function normalizeRoutePath(pathname: string): string {
@@ -120,9 +123,9 @@ export class NexusApp extends LitElement {
   }
 
   private cycleTheme(): void {
-    const idx = THEME_CYCLE.indexOf(appStore.themePref);
-    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
-    appStore.setTheme(next);
+    const idx = THEME_OPTIONS.findIndex((o) => o.pref === appStore.themePref);
+    const next = THEME_OPTIONS[(idx + 1) % THEME_OPTIONS.length];
+    appStore.setTheme(next.pref);
   }
 
   private isTypingTarget(ev: KeyboardEvent): boolean {
@@ -203,7 +206,8 @@ export class NexusApp extends LitElement {
     const badgeCls = connected ? 'ok' : st === 'connecting' ? 'warn' : 'err';
     const streamLabel = t(`stream.${st}`);
     const locale = getLocale();
-    const activeSwatch = SWATCHES.find((s) => s.pref === appStore.resolvedTheme) ?? SWATCHES[0];
+    const activeThemeOpt =
+      THEME_OPTIONS.find((o) => o.pref === appStore.themePref) ?? THEME_OPTIONS[0];
 
     return html`
       <a
@@ -247,14 +251,11 @@ export class NexusApp extends LitElement {
                 <button
                   type="button"
                   class="sm mob-btn"
-                  aria-label="${t('theme.label')}: ${t(`theme.${appStore.themePref}` as I18nKey)}"
-                  title="${t('theme.label')}: ${t(`theme.${appStore.themePref}` as I18nKey)}"
+                  aria-label="${t('theme.label')}: ${t(activeThemeOpt.labelKey)}"
+                  title="${t('theme.label')}: ${t(activeThemeOpt.labelKey)}"
                   @click=${() => this.cycleTheme()}
                 >
-                  <span class="swatch-chip" style="background:${activeSwatch.bg}" aria-hidden="true">
-                    <span class="swatch-dot" style="background:${activeSwatch.accent}"></span>
-                    <span class="swatch-dot" style="background:${activeSwatch.signal}"></span>
-                  </span>
+                  ${t(activeThemeOpt.shortKey)}
                 </button>
                 <button type="button" class="sm mob-btn" @click=${() => toggleLocale()}>
                   ${locale === 'zh' ? '中' : 'EN'}
@@ -313,30 +314,18 @@ export class NexusApp extends LitElement {
               </span>
             </div>
 
-            <div class="theme-swatches" role="group" aria-label=${t('theme.label')}>
-              <button
-                type="button"
-                class="swatch-btn ${appStore.themePref === 'system' ? 'active' : ''}"
-                aria-pressed=${appStore.themePref === 'system' ? 'true' : 'false'}
-                title=${t('theme.system')}
-                @click=${() => appStore.setTheme('system')}
-              >
-                ${t('theme.system')}
-              </button>
-              ${SWATCHES.map(
-                (sw) => html`
+            <div class="theme-segment" role="group" aria-label=${t('theme.label')}>
+              ${THEME_OPTIONS.map(
+                (opt) => html`
                   <button
                     type="button"
-                    class="swatch-btn ${appStore.themePref === sw.pref ? 'active' : ''}"
-                    aria-pressed=${appStore.themePref === sw.pref ? 'true' : 'false'}
-                    aria-label=${t(`theme.${sw.pref}` as I18nKey)}
-                    title=${t(`theme.${sw.pref}` as I18nKey)}
-                    @click=${() => appStore.setTheme(sw.pref)}
+                    class="theme-seg-btn ${appStore.themePref === opt.pref ? 'active' : ''}"
+                    aria-pressed=${appStore.themePref === opt.pref ? 'true' : 'false'}
+                    aria-label=${t(opt.labelKey)}
+                    title=${t(opt.labelKey)}
+                    @click=${() => appStore.setTheme(opt.pref)}
                   >
-                    <span class="swatch-chip" style="background:${sw.bg}" aria-hidden="true">
-                      <span class="swatch-dot" style="background:${sw.accent}"></span>
-                      <span class="swatch-dot" style="background:${sw.signal}"></span>
-                    </span>
+                    ${t(opt.shortKey)}
                   </button>
                 `,
               )}

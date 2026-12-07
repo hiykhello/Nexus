@@ -136,44 +136,31 @@ export const shellStyles = css`
     justify-content: space-between;
     gap: 6px;
   }
-  .theme-swatches {
+  .theme-segment {
     display: grid;
-    grid-template-columns: 1.15fr repeat(3, 1fr);
-    gap: 4px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
     background: var(--nx-inset);
     border: 1px solid var(--nx-border);
     border-radius: 9px;
     padding: 3px;
   }
-  .swatch-btn {
+  button.theme-seg-btn {
+    min-width: 0;
     border: 1px solid transparent;
     background: transparent;
     color: var(--nx-text-secondary);
     border-radius: 6px;
-    padding: 5px 4px;
+    padding: 5px 2px;
     font-size: 11px;
     font-weight: 600;
     min-height: 28px;
+    white-space: nowrap;
   }
-  .swatch-btn.active {
+  button.theme-seg-btn.active {
     background: var(--nx-surface);
     color: var(--nx-text);
-    border-color: var(--nx-accent);
-  }
-  .swatch-chip {
-    width: 18px;
-    height: 12px;
-    border-radius: 4px;
-    border: 1px solid var(--nx-border-strong);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-  }
-  .swatch-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
+    border-color: var(--nx-accent-border);
   }
   .controls-row {
     display: grid;
@@ -214,18 +201,24 @@ export const shellStyles = css`
       background: var(--nx-well);
       color: var(--nx-text);
     }
-    .swatch-btn:hover:not(.active) {
+    button.theme-seg-btn:hover:not(:disabled):not(.active) {
       background: var(--nx-well);
+      border-color: transparent;
+      color: var(--nx-text);
+    }
+    button.theme-seg-btn.active:hover:not(:disabled) {
+      background: var(--nx-surface);
+      border-color: var(--nx-accent-border);
     }
   }
   @media (pointer: coarse) {
     nav a,
-    .swatch-btn,
+    button.theme-seg-btn,
     .mob-btn {
       min-height: 44px;
     }
     .mob-btn,
-    .swatch-btn {
+    button.theme-seg-btn {
       min-width: 44px;
     }
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { ApiError, getBearerToken, nexusApi, onAuthEvent, setBearerToken } from '../src/api.ts';
 import {
@@ -114,18 +115,22 @@ test('all 3 themes meet WCAG 2.1 AA (>= 4.5:1) on badges/muted and > 12:1 on tit
       return [c[0], c[1], c[2]];
     };
 
+    const bg = rgb('--nx-bg');
+    const inset = rgb('--nx-inset');
     const surface = rgb('--nx-surface');
     const well = rgb('--nx-well');
     const overlay = rgb('--nx-overlay');
     const sidebar = rgb('--nx-sidebar');
     const rowHover = rgb('--nx-row-hover');
     const text = rgb('--nx-text');
+    const textSecondary = rgb('--nx-text-secondary');
     const muted = rgb('--nx-muted');
     const accent = rgb('--nx-accent');
     const accentFg = rgb('--nx-accent-fg');
     const accentSoft = parseColor(v['--nx-accent-soft']);
 
     const bases: Record<string, Rgb> = {
+      bg,
       surface,
       well,
       overlay,
@@ -138,6 +143,10 @@ test('all 3 themes meet WCAG 2.1 AA (>= 4.5:1) on badges/muted and > 12:1 on tit
     assert.ok(
       contrastRatio(accentFg, accent) >= 4.5,
       `${theme} primary button contrast failed`,
+    );
+    assert.ok(
+      contrastRatio(textSecondary, inset) >= 4.5,
+      `${theme} segmented secondary text on inset must be >= 4.5:1`,
     );
 
     for (const [baseName, baseRgb] of Object.entries(bases)) {
@@ -162,6 +171,21 @@ test('all 3 themes meet WCAG 2.1 AA (>= 4.5:1) on badges/muted and > 12:1 on tit
         cr > 12,
         `${theme} title over ${tier} relative meter must be > 12:1, got ${cr.toFixed(2)}`,
       );
+    }
+
+    for (const tier of ['fast', 'good', 'mid', 'slow', 'down', 'unprobed']) {
+      const fg = rgb(`--nx-lat-${tier}-fg`);
+      for (const [bName, bRgb] of [
+        ['bg', bg],
+        ['surface', surface],
+        ['well', well],
+      ] as const) {
+        const cr = contrastRatio(fg, bRgb);
+        assert.ok(
+          cr >= 4.5,
+          `${theme} raw lat-${tier}-fg on ${bName} must be >= 4.5:1, got ${cr.toFixed(2)}`,
+        );
+      }
     }
 
     for (const [bName, fgKey, bgKey] of badges) {
@@ -374,9 +398,12 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
   );
 });
 
-test('CSS & copy invariants stay locked against Round 2 regressions', () => {
+test('CSS & copy invariants stay locked against minimalist design regressions', () => {
   assert.equal(runtimeHealthStyles.cssText.includes('opacity: 0.72'), false);
   assert.equal(throughputChartStyles.cssText.includes('opacity: 0.72'), false);
+  assert.equal(throughputChartStyles.cssText.includes('.onset-tag'), false);
+  assert.equal(throughputChartStyles.cssText.includes('.onset-layer'), false);
+  assert.equal(throughputChartStyles.cssText.includes('button.conn-btn'), true);
   assert.equal(nodeCardStyles.cssText.includes('.node-card.selected .lat-meter'), true);
   assert.equal(sharedStyles.cssText.includes('min-width: 12ch'), true);
   assert.equal(sharedStyles.cssText.includes('.byte-slot'), true);
@@ -384,6 +411,33 @@ test('CSS & copy invariants stay locked against Round 2 regressions', () => {
   assert.equal(shellStyles.cssText.includes('.skip-link'), true);
   assert.equal(shellStyles.cssText.includes('overflow-y: auto'), true);
   assert.equal(shellStyles.cssText.includes('env(safe-area-inset-right)'), true);
+
+  // Hard Prohibition #4: zero miniature theme swatch drawings; clean 4-segment theme bar.
+  for (const forbidden of ['.theme-swatches', '.swatch-btn', '.swatch-chip', '.swatch-dot']) {
+    assert.equal(shellStyles.cssText.includes(forbidden), false, `shellStyles must not contain ${forbidden}`);
+  }
+  assert.equal(shellStyles.cssText.includes('.theme-segment'), true);
+  assert.equal(shellStyles.cssText.includes('button.theme-seg-btn'), true);
+
+  const mainSrc = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.equal(/swatch-(?:btn|chip|dot)|theme-swatches/.test(mainSrc), false);
+  assert.equal(mainSrc.includes('theme-segment'), true);
+
+  const overviewSrc = readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8');
+  assert.equal(overviewSrc.includes('transit-strip'), false);
+  assert.equal(overviewSrc.includes('this.groups.length > 1'), true);
+  assert.equal(overviewSrc.includes('width: 3px; background: var(--nx-signal)'), true);
+
+  assert.equal(EN['theme.short.system'], 'Auto');
+  assert.equal(EN['theme.short.daylight'], 'Light');
+  assert.equal(EN['theme.short.obsidian'], 'Dark');
+  assert.equal(EN['theme.short.amber'], 'Amber');
+  assert.equal(ZH['theme.short.system'], '自动');
+  assert.equal(ZH['theme.short.daylight'], '浅');
+  assert.equal(ZH['theme.short.obsidian'], '深');
+  assert.equal(ZH['theme.short.amber'], '琥珀');
+  assert.equal(EN['outbounds.defaultGroup'], 'Default');
+  assert.equal(ZH['outbounds.defaultGroup'], '默认');
   assert.equal(EN['connections.inspectDomain'], 'Diagnose');
   assert.equal(ZH['connections.inspectDomain'], '诊断');
   assert.equal(EN['palette.placeholder'], 'Search…');

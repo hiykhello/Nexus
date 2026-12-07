@@ -137,6 +137,7 @@ export function formatTargetLabel(label: string | undefined, tr: Translator = t)
   if (lower === 'direct' || lower === 'bypass') return tr('overview.mode.direct');
   if (lower === 'reject' || lower === 'block') return tr('rules.action.reject');
   if (lower === 'default' || lower === 'final') return tr('rules.type.final');
+  if (lower === 'proxy') return tr('outbounds.defaultGroup');
   if (lower === 'global') return tr('overview.mode.global');
   return clean;
 }

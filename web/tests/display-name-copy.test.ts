@@ -72,7 +72,7 @@ test('display-name helpers prefer display_name, mask internal ob_/grp_ IDs, and 
   };
   assert.equal(groupSelectedLabel(optimistic), 'JP Tokyo 02');
 
-  // Fallback to tag when display_name is absent.
+  // Canonical proxy/Proxy group renders as Default / 默认 while preserving non-canonical legacy tags.
   const grpLegacy: OutboundGroup = {
     name: 'proxy',
     mode: 'selector',
@@ -80,7 +80,17 @@ test('display-name helpers prefer display_name, mask internal ob_/grp_ IDs, and 
     override: false,
     members: [{ name: 'hk-01', state: 'up' }],
   };
-  assert.equal(groupLabel(grpLegacy), 'proxy');
+  assert.equal(groupLabel(grpLegacy), 'Default');
+  assert.equal(groupLabel({ name: 'grp_001122334455', display_name: 'Proxy' }), 'Default');
+  assert.equal(groupLabel({ name: 'streaming', display_name: undefined }), 'streaming');
+  assert.equal(formatTargetLabel('proxy'), 'Default');
+  assert.equal(modeOutboundLabel({ mode: 'global', outbound: 'proxy' }, []), 'Default');
+  setLocale('zh');
+  assert.equal(groupLabel(grpLegacy), '默认');
+  assert.equal(groupLabel({ name: 'Proxy', display_name: 'Proxy' }), '默认');
+  assert.equal(formatTargetLabel('proxy'), '默认');
+  assert.equal(modeOutboundLabel({ mode: 'global', outbound: 'proxy' }, []), '默认');
+  setLocale('en');
   assert.equal(groupSelectedLabel(grpLegacy), 'hk-01');
   assert.equal(memberLabel(grpLegacy.members[0]), 'hk-01');
 

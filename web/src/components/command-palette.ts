@@ -434,7 +434,9 @@ export class NexusCommandPalette extends LitElement {
                       @click=${() => void this.executeItem(item)}
                     >
                       <span class="item-main">
-                        <span class="muted" style="font-size:11px;flex-shrink:0" title=${item.groupLabel}>${item.groupLabel}</span>
+                        ${this.groups.length > 1
+                          ? html`<span class="muted" style="font-size:11px;flex-shrink:0" title=${item.groupLabel}>${item.groupLabel}</span>`
+                          : ''}
                         <span class="truncate" title=${label}>${label}</span>
                         ${item.active
                           ? html`<span
