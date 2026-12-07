@@ -1,6 +1,7 @@
 export module cli.outbounds;
 import std;
 import config;
+import functional;
 import platform.socket_options;
 import cli.dns_transports;
 import cli.route_files;
@@ -23,7 +24,7 @@ export namespace cli {
         relay::SharedOutboundsHandle,std::uint64_t config_generation = 0) -> std::expected<void,std::string>;
     [[nodiscard]] auto outbound_secrets_fingerprint(config::Config const&) -> std::expected<std::string,std::string>;
     [[nodiscard]] auto system_endpoint_secrets_fingerprint(config::Config const&, RuleFileInput* = nullptr,
-        std::function<std::optional<std::string>(std::size_t)> const& = {}) -> std::expected<std::string,std::string>;
+        std::optional<functional::function_ref<std::optional<std::string>(std::size_t)>> = std::nullopt) -> std::expected<std::string,std::string>;
 
     namespace masque_reload_detail {
         constexpr auto same_opt = [](auto const& a, auto const& b, auto cmp) noexcept -> bool {

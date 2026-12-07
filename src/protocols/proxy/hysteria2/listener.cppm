@@ -26,8 +26,8 @@ import capy;
 import corosio;
 
 export namespace hysteria2 {
-    template<class Hooks,class=void>struct ListenerConnectionState {using Type=std::monostate;};
-    template<class Hooks>struct ListenerConnectionState<Hooks,std::void_t<typename Hooks::ConnectionState>> {using Type=typename Hooks::ConnectionState;};
+    template<class Hooks> struct ListenerConnectionState { using Type=std::monostate; };
+    template<class Hooks> requires requires { typename Hooks::ConnectionState; } struct ListenerConnectionState<Hooks> { using Type=typename Hooks::ConnectionState; };
     // One concrete owner per UDP listener/executor. Hooks and immutable TLS
     // credentials outlive this owner. Host retains it through context shutdown,
     // then checks drained() before releasing it. Per-stream business tasks are

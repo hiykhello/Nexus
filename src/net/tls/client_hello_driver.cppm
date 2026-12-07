@@ -37,13 +37,13 @@ export namespace tls {
         template<class T> static auto release(void* p) -> CertificateVerifier {
             return CertificateVerifier(std::move(*object<Holder<T>>(p)));
         }
-        template<class T> static void destroy(void* p) noexcept { std::destroy_at(object<Holder<T>>(p)); }
-        template<class T> static void move(void* to,void* from) noexcept {
+        template<class T> static auto destroy(void* p) noexcept -> void { std::destroy_at(object<Holder<T>>(p)); }
+        template<class T> static auto move(void* to,void* from) noexcept -> void {
             std::construct_at(reinterpret_cast<Holder<T>*>(to),std::move(*object<Holder<T>>(from)));
             std::destroy_at(object<Holder<T>>(from));
         }
         template<class T> inline static constexpr Operations operations{release<T>,destroy<T>,move<T>};
-        void reset() noexcept {
+        auto reset() noexcept -> void {
             if (operations_) { operations_->destroy(storage_); operations_=nullptr; }
         }
     public:

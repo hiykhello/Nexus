@@ -336,7 +336,7 @@ export namespace mux::smux {
                     std::uint32_t id;
                     std::size_t n;
                     bool armed = true;
-                    void commit() noexcept { armed = false; }
+                    auto commit() noexcept -> void { armed = false; }
                     ~TxGuard() { if (armed) table.unrecord_tx(id, n); }
                 } tx_guard{streams_, sid, chunk.size()};
                 auto [err, lock] = co_await write_mutex_.scoped_lock();

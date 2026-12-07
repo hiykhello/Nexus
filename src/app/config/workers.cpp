@@ -1,10 +1,4 @@
 // Host parallelism detection and KDL workers specification parser.
-module;
-#include <cerrno>
-#if __has_include(<sched.h>)
-#include <sched.h>
-#endif
-
 module config;
 import std;
 import config.kdl_common;
@@ -182,37 +176,7 @@ namespace config {
             if (v > 0 && (result == 0 || v < result)) result = v;
         };
         combine(std::thread::hardware_concurrency());
-#if defined(CPU_ZERO) && defined(CPU_COUNT)
-        try {
-            cpu_set_t set{};
-            CPU_ZERO(&set);
-            if (::sched_getaffinity(0, sizeof(set), &set) == 0) {
-                int count = CPU_COUNT(&set);
-                if (count > 0) combine(static_cast<unsigned>(count));
-            }
-#if defined(CPU_ALLOC) && defined(CPU_ALLOC_SIZE) && defined(CPU_COUNT_S) && defined(CPU_FREE)
-            else if (errno == EINVAL) {
-                for (std::size_t ncpus = 2048; ncpus <= 65536; ncpus *= 2) {
-                    cpu_set_t* dyn = CPU_ALLOC(ncpus);
-                    if (!dyn) break;
-                    std::size_t bytes = CPU_ALLOC_SIZE(ncpus);
-                    CPU_ZERO_S(bytes, dyn);
-                    int rc = ::sched_getaffinity(0, bytes, dyn);
-                    int err = errno;
-                    if (rc == 0) {
-                        int count = CPU_COUNT_S(bytes, dyn);
-                        CPU_FREE(dyn);
-                        if (count > 0) combine(static_cast<unsigned>(count));
-                        break;
-                    }
-                    CPU_FREE(dyn);
-                    if (err != EINVAL) break;
-                }
-            }
-#endif
-        } catch (...) {
-        }
-#endif
+        combine(platform::detect_affinity_parallelism());
         auto const host_os = platform::host_os_name();
         if (host_os == "linux" || host_os == "android") {
             try {

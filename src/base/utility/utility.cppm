@@ -1,8 +1,3 @@
-module;
-#if defined(_MSC_VER) && !defined(__clang__)
-#include <intrin.h>
-#endif
-
 export module utility;
 import std;
 
@@ -12,11 +7,7 @@ export namespace utility {
         using MemsetFn = void* (*)(void*, int, std::size_t);
         static MemsetFn const volatile memset_fn = &std::memset;
         memset_fn(ptr, 0, size);
-#if defined(_MSC_VER) && !defined(__clang__)
-        _ReadWriteBarrier();
-#else
         asm volatile("" : : "r"(ptr) : "memory");
-#endif
     }
 
     template<class T, std::size_t Extent>

@@ -144,7 +144,8 @@ auto Hysteria2Host::start(corosio::endpoint local,unsigned count) -> std::expect
     try {
         for(unsigned i=0;i<count;++i) {
             auto worker=std::make_unique<Worker>(parent_,i,count,passwords_,names_,credential_,atomic_credential_,options_,masquerade_,ech_keys_);
-            auto activated=worker->routing.activate_context();if(!activated)throw std::system_error(activated.error());
+            auto activated=worker->routing.activate_context();
+            if(!activated) { worker.reset(); stop(); return std::unexpected(Hysteria2HostFailure{activated.error()}); }
             auto endpoint=corosio::endpoint(local,bound);
             auto result=worker->listener.prepare(endpoint,count>1,i,count);
             if(!result) {

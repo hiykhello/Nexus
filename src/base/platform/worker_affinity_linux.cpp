@@ -215,6 +215,17 @@ namespace platform {
         }
     }
 
+    auto detect_affinity_parallelism() noexcept -> unsigned {
+        try {
+            CpuSet inherited;
+            if (!get_thread_affinity(inherited)) return 0;
+            int const count = inherited.count();
+            return count > 0 ? static_cast<unsigned>(count) : 0u;
+        } catch (...) {
+            return 0;
+        }
+    }
+
     auto detect_pcore_parallelism() noexcept -> unsigned {
         try {
             if (char const* disable = std::getenv("NEXUS_NO_WORKER_AFFINITY")) {

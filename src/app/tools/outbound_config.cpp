@@ -417,7 +417,7 @@ namespace cli {
     }
 
     auto system_endpoint_secrets_fingerprint(config::Config const& cfg, RuleFileInput* rule_input,
-        std::function<std::optional<std::string>(std::size_t)> const& hosts_lookup) -> std::expected<std::string, std::string> {
+        std::optional<functional::function_ref<std::optional<std::string>(std::size_t)>> hosts_lookup) -> std::expected<std::string, std::string> {
         std::vector<std::string> paths; std::vector<std::pair<std::string, std::string>> hosts_hashes; bool uses_dns_view = false;
         auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); }; auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
         auto add_slot = [&](std::size_t idx, std::optional<std::size_t>& next_det, std::optional<std::size_t>& hop_boot) {
@@ -446,7 +446,7 @@ namespace cli {
                 if ((srv.kind == config::DnsServerKind::tailscale || srv.kind == config::DnsServerKind::openvpn || srv.kind == config::DnsServerKind::openconnect) && !srv.endpoint_tag.empty() && masque_reload_detail::dns_endpoint_slot(cfg, srv.kind, srv.endpoint_tag, ep_slot) && ep_slot)
                     self_out(self_out, self_dns, *ep_slot);
                 if (srv.kind == config::DnsServerKind::hosts && !srv.hosts_file.empty()) {
-                    if (auto h = hosts_lookup ? hosts_lookup(*boot) : std::nullopt) hosts_hashes.emplace_back(srv.hosts_file, std::move(*h));
+                    if (auto h = hosts_lookup ? (*hosts_lookup)(*boot) : std::nullopt) hosts_hashes.emplace_back(srv.hosts_file, std::move(*h));
                     else add(srv.hosts_file);
                 }
                 if (!srv.upstream) return;

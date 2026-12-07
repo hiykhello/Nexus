@@ -124,6 +124,8 @@ export namespace platform {
     }
 
     auto apply_worker_affinity(std::size_t worker_index, std::size_t worker_count) noexcept -> void;
+    // Returns the count of CPUs allowed by the process affinity mask (0 if unavailable).
+    [[nodiscard]] auto detect_affinity_parallelism() noexcept -> unsigned;
     // Returns the count of inherited P-cores on hybrid Linux CPUs (0 on homogeneous CPUs).
     [[nodiscard]] auto detect_pcore_parallelism() noexcept -> unsigned;
 }

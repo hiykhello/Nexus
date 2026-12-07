@@ -3,6 +3,7 @@ export module relay.endpoints.openvpn_server;
 import std;
 import containers.flat_hash_map;
 import config.endpoint_types;
+import functional;
 import openvpn.types;
 import platform.socket_fast_io;
 import tls.mtls;
@@ -13,9 +14,9 @@ import corosio;
 
 export namespace relay::endpoints {
     struct OpenVpnServerCallbacks {
-        std::function<void(std::uint32_t peer_id, std::span<std::uint8_t const> ip_packet)> on_client_ip;
-        std::function<void(std::uint32_t peer_id, std::string_view username, std::optional<std::string_view> cert_cn)> on_client_connected;
-        std::function<void(std::uint32_t peer_id)> on_client_disconnected;
+        functional::move_only_function<void(std::uint32_t peer_id, std::span<std::uint8_t const> ip_packet)> on_client_ip;
+        functional::move_only_function<void(std::uint32_t peer_id, std::string_view username, std::optional<std::string_view> cert_cn)> on_client_connected;
+        functional::move_only_function<void(std::uint32_t peer_id)> on_client_disconnected;
         bool issue_auth_token = true;
         bool start_paused = false;
     };

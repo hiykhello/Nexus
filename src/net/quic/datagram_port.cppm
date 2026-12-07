@@ -8,8 +8,8 @@ import corosio;
 
 export namespace quic {
     enum class DatagramPortError { state,random,exhausted,invalid_output,invalid_token };
-    template<class Factory,class=void>struct DatagramPortFailure {using type=DatagramPortError;};
-    template<class Factory>struct DatagramPortFailure<Factory,std::void_t<typename Factory::ControlFailure>> {
+    template<class Factory> struct DatagramPortFailure { using type=DatagramPortError; };
+    template<class Factory> requires requires { typename Factory::ControlFailure; } struct DatagramPortFailure<Factory> {
         using type=std::variant<DatagramPortError,typename Factory::ControlFailure>;
     };
     template<class Failure,bool Enabled> struct GracefulFailureState {};

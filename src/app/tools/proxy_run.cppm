@@ -265,9 +265,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!control_socket.empty() || control_http_config) route_outbound_names=cli::outbound_names(*config);
         if (auto sec=cli::outbound_secrets_fingerprint(*config); !sec) return log_failure(logs,logging::Domain::core,"outbound credentials",sec.error());
         else outbound_secrets_id=std::move(*sec);
-        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config, &rule_input,
-                [&](std::size_t idx) { return idx < dns_transports->size() ? cli::dns_protection_hosts_hash((*dns_transports)[idx].get()) : std::nullopt; });
-            !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
+        auto hosts_hash_fn = [&](std::size_t idx) { return idx < dns_transports->size() ? cli::dns_protection_hosts_hash((*dns_transports)[idx].get()) : std::nullopt; };
+        if (auto msec=cli::system_endpoint_secrets_fingerprint(*config, &rule_input, functional::function_ref<std::optional<std::string>(std::size_t)>(hosts_hash_fn)); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
         else masque_secrets_id=std::move(*msec);
         if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config ||
             masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0 || system_endpoints.has_endpoints())

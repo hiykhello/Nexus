@@ -22,8 +22,8 @@ export namespace http2 {
         HeaderBlock(std::size_t max_fields, std::size_t max_bytes)
             : max_fields_(max_fields), max_bytes_(max_bytes) {}
 
-        void begin(std::int32_t stream) noexcept;
-        void discard() noexcept;
+        auto begin(std::int32_t stream) noexcept -> void;
+        auto discard() noexcept -> void;
         auto stream() const noexcept -> std::int32_t { return stream_; }
         auto fields() const noexcept -> std::span<Header const> { return fields_; }
         // Logical charge, not allocator consumption or vector/string capacity.
@@ -35,10 +35,10 @@ export namespace http2 {
 module :private;
 
 namespace http2 {
-    void HeaderBlock::begin(std::int32_t stream) noexcept {
+    auto HeaderBlock::begin(std::int32_t stream) noexcept -> void {
         discard(); stream_ = stream;
     }
-    void HeaderBlock::discard() noexcept { std::vector<Header>{}.swap(fields_); bytes_ = 0; stream_ = 0; }
+    auto HeaderBlock::discard() noexcept -> void { std::vector<Header>{}.swap(fields_); bytes_ = 0; stream_ = 0; }
     auto HeaderBlock::memory_charge() const noexcept -> std::size_t { return bytes_ + fields_.size() * sizeof(Header); }
     auto HeaderBlock::add(std::int32_t stream, std::string_view name, std::string_view value) noexcept -> HeaderResult {
         if (stream <= 0 || stream != stream_) return HeaderResult::invalid_state;

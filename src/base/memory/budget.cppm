@@ -18,7 +18,7 @@ export namespace memory {
         // The owner enforces the limit before increasing its usage. One connection
         // session can attach at a time; it must detach before destruction.
         auto attach(void* owner,std::size_t (*usage)(void*) noexcept) noexcept -> bool;
-        void detach(void* owner) noexcept;
+        auto detach(void* owner) noexcept -> void;
         class Reservation {
             std::shared_ptr<Budget> budget_;
             std::size_t size_=0;
@@ -33,7 +33,7 @@ export namespace memory {
                 return *this;
             }
             ~Reservation() { reset(); }
-            void reset() noexcept;
+            auto reset() noexcept -> void;
             // Only reduce an existing reservation; growing requires a new admission.
             auto shrink(std::size_t size) noexcept -> bool;
             [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
@@ -53,8 +53,8 @@ namespace memory {
         if (!owner || !usage || owner_ || usage(owner)>limit_-reserved_) return false;
         owner_=owner; owner_usage_=usage; return true;
     }
-    void Budget::detach(void* owner) noexcept { if (owner_==owner) { owner_=nullptr; owner_usage_=nullptr; } }
-    void Budget::Reservation::reset() noexcept { if (budget_) { budget_->reserved_-=size_; budget_.reset(); size_=0; } }
+    auto Budget::detach(void* owner) noexcept -> void { if (owner_==owner) { owner_=nullptr; owner_usage_=nullptr; } }
+    auto Budget::Reservation::reset() noexcept -> void { if (budget_) { budget_->reserved_-=size_; budget_.reset(); size_=0; } }
     auto Budget::Reservation::shrink(std::size_t size) noexcept -> bool {
         if (size>size_) return false;
         if (budget_) budget_->reserved_-=size_-size;

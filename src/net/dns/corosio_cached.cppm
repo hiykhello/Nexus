@@ -5,8 +5,8 @@ export import dns.address_sequence;
 export import dns.cache;
 
 export namespace dns::detail {
-    template<class Cache,class=void> struct CacheTokenType { using type=CacheToken; };
-    template<class Cache> struct CacheTokenType<Cache,std::void_t<typename Cache::Token>> { using type=typename Cache::Token; };
+    template<class Cache> struct CacheTokenType { using type=CacheToken; };
+    template<class Cache> requires requires { typename Cache::Token; } struct CacheTokenType<Cache> { using type=typename Cache::Token; };
     template<class Cache> using CacheTokenFor=typename CacheTokenType<Cache>::type;
     // The cache interface can be adapted to an executor's membership in a
     // shared owner; the default alias below retains the existing cache API.
