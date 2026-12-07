@@ -266,7 +266,7 @@ export class NexusOverviewPage extends LitElement {
             </span>
             <span class="mono" style="font-size:15px">${st?.instance ?? 'nexus'}</span>
             ${globalTarget
-              ? html`<span class="badge accent">${t('overview.mode.global')} → ${globalTarget}</span>`
+              ? html`<span class="badge accent">→ ${globalTarget}</span>`
               : ''}
           </div>
 
@@ -300,8 +300,6 @@ export class NexusOverviewPage extends LitElement {
           mode: appStore.mode,
           groups: this.groups,
           ruleCount: this.ruleCount,
-          downRate: appStore.downRate,
-          upRate: appStore.upRate,
           streamState: appStore.streamState,
         })}
 
@@ -341,7 +339,7 @@ export class NexusOverviewPage extends LitElement {
                         <div class="row between nowrap">
                           <strong class="truncate" title=${gLabel}>${gLabel}</strong>
                           <span class="badge lat-${tier}">
-                            ${active?.latency_ms !== undefined ? `${active.latency_ms} ms` : t('outbounds.unprobed')}
+                            ${active?.latency_ms !== undefined ? `${active.latency_ms}ms` : t('outbounds.unprobed')}
                           </span>
                         </div>
                         <div class="row between muted" style="font-size:11.5px">
@@ -397,8 +395,13 @@ export class NexusOverviewPage extends LitElement {
                           ${ep.interface_name
                             ? html`<span class="mono truncate" title=${ep.interface_name}>${ep.interface_name}</span>`
                             : html`<span class="truncate" title=${info.label}>${info.label}</span>`}
-                          <span class="badge ${ok ? 'ok' : ''}">
-                            ${ep.latency_ms !== undefined ? `${ep.latency_ms} ms` : formatNodeState(stateRaw)}
+                          <span
+                            class="badge ${ok ? 'ok' : ''}"
+                            title=${formatNodeState(stateRaw)}
+                            aria-label=${ep.latency_ms !== undefined ? `${ep.latency_ms}ms` : formatNodeState(stateRaw)}
+                          >
+                            <span class="dot" aria-hidden="true"></span>
+                            ${ep.latency_ms !== undefined ? `${ep.latency_ms}ms` : ok ? '' : formatNodeState(stateRaw)}
                           </span>
                         </div>
                       </div>

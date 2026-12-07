@@ -8,7 +8,6 @@ import {
   memberLabel,
   modeOutboundLabel,
   nexusApi,
-  paletteShortcutLabel,
   type DnsQueryResponse,
   type OutboundGroup,
   type RouteMode,
@@ -49,7 +48,7 @@ export class NexusCommandPalette extends LitElement {
       .item:active:not(:disabled) { transform: none; }
       .item.active { background: var(--nx-accent-soft); border-color: var(--nx-accent-border); }
       .item-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-      .foot { padding: 7px 12px; border-top: 1px solid var(--nx-border); font-size: 11px; color: var(--nx-muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .active-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--nx-signal); flex-shrink: 0; }
       @media (hover: hover) and (pointer: fine) { .item:hover:not(.active) { background: var(--nx-row-hover); } }
       @media (pointer: coarse) { .input-row input { font-size: 16px; min-height: 44px; } .item { min-height: 44px; } }
     `,
@@ -344,7 +343,7 @@ export class NexusCommandPalette extends LitElement {
                 <div class="diag-card" aria-live="polite">
                   <div class="row between">
                     <span class="muted" style="font-size:11.5px;font-weight:600">
-                      ${t('palette.section.diag')} · ${t('palette.rulePreview')}
+                      ${t('palette.section.diag')}
                     </span>
                     <div class="row" style="gap:6px">
                       ${isFakeIp
@@ -375,7 +374,7 @@ export class NexusCommandPalette extends LitElement {
                           <span class="muted" aria-hidden="true">→</span>
                           <span class="mono">${resolvedExit.groupLabel} · ${resolvedExit.nodeLabel}</span>
                           ${resolvedExit.rttMs !== undefined && resolvedExit.tier
-                            ? html`<span class="badge lat-${resolvedExit.tier}">${resolvedExit.rttMs} ms</span>`
+                            ? html`<span class="badge lat-${resolvedExit.tier}">${resolvedExit.rttMs}ms</span>`
                             : ''}
                         `
                       : ''}
@@ -418,7 +417,6 @@ export class NexusCommandPalette extends LitElement {
                         @click=${() => void this.executeItem(item)}
                       >
                         <span class="item-main truncate" title=${item.command.label}>${item.command.label}</span>
-                        ${item.command.hint ? html`<span class="muted" style="font-size:11px">${item.command.hint}</span>` : ''}
                       </button>
                     `;
                   }
@@ -438,18 +436,20 @@ export class NexusCommandPalette extends LitElement {
                       <span class="item-main">
                         <span class="muted" style="font-size:11px;flex-shrink:0" title=${item.groupLabel}>${item.groupLabel}</span>
                         <span class="truncate" title=${label}>${label}</span>
-                        ${item.active ? html`<span class="badge ok">${t('outbounds.selected')}</span>` : ''}
+                        ${item.active
+                          ? html`<span
+                              class="active-dot"
+                              aria-label=${t('outbounds.selected')}
+                              title=${t('outbounds.selected')}
+                            ></span>`
+                          : ''}
                       </span>
                       <span class="badge lat-${tier}">
-                        ${item.member.latency_ms !== undefined ? `${item.member.latency_ms} ms` : t('outbounds.unprobed')}
+                        ${item.member.latency_ms !== undefined ? `${item.member.latency_ms}ms` : t('outbounds.unprobed')}
                       </span>
                     </button>
                   `;
                 })}
-          </div>
-          <div class="foot">
-            <span>${t('palette.hint')}</span>
-            <span class="mono">${paletteShortcutLabel()}</span>
           </div>
         </div>
       </div>

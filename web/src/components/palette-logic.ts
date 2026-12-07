@@ -24,12 +24,11 @@ export function findProbeableGroup(groups: OutboundGroup[]): OutboundGroup | nul
 export function buildPaletteCommands(
   tr: (key: I18nKey, params?: Record<string, string | number>) => string,
 ): PaletteCommand[] {
-  const modeHint = tr('palette.hint.mode');
   return [
-    { id: 'mode:rule', label: tr('palette.cmd.rule'), keywords: 'rule mode', hint: modeHint, pinned: true },
-    { id: 'mode:global', label: tr('palette.cmd.global'), keywords: 'global mode', hint: modeHint, pinned: true },
-    { id: 'mode:direct', label: tr('palette.cmd.direct'), keywords: 'direct mode', hint: modeHint, pinned: true },
-    { id: 'action:probe', label: tr('palette.cmd.probe'), keywords: 'probe latency test', hint: tr('palette.hint.test'), pinned: true },
+    { id: 'mode:rule', label: tr('palette.cmd.rule'), keywords: 'rule mode', pinned: true },
+    { id: 'mode:global', label: tr('palette.cmd.global'), keywords: 'global mode', pinned: true },
+    { id: 'mode:direct', label: tr('palette.cmd.direct'), keywords: 'direct mode', pinned: true },
+    { id: 'action:probe', label: tr('palette.cmd.probe'), keywords: 'probe latency test', pinned: true },
     { id: 'action:flush-fakeip', label: tr('palette.cmd.flushFakeip'), keywords: 'flush fakeip cache', pinned: true },
     { id: 'action:flush-dns', label: tr('palette.cmd.flushDns'), keywords: 'flush clear dns cache' },
     { id: 'action:reload', label: tr('palette.cmd.reload'), keywords: 'reload config', pinned: true },
@@ -52,7 +51,6 @@ export interface PaletteCommand {
   id: string;
   label: string;
   keywords: string;
-  hint?: string;
   pinned?: boolean;
 }
 

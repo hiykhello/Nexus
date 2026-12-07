@@ -184,7 +184,7 @@ export class NexusOutboundsPage extends LitElement {
       const nextMap = new Map(this.liveProbes);
       nextMap.set(tag, res);
       this.liveProbes = nextMap;
-      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms} ms)` : '';
+      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms}ms)` : '';
       this.toast = t('outbounds.nodeProbed', {
         node: label,
         state: formatNodeState(res.state),
@@ -344,7 +344,7 @@ export class NexusOutboundsPage extends LitElement {
                             <strong class="truncate" style="font-size:16px" title=${groupLabel(group)}>${groupLabel(group)}</strong>
                             <span class="muted">${formatGroupMode(group.mode)}</span>
                             ${groupSelectedLabel(group)
-                              ? html`<span class="badge ok">${t('outbounds.selected')}: ${groupSelectedLabel(group)}</span>`
+                              ? html`<span class="badge ok"><span class="dot" aria-hidden="true"></span>${groupSelectedLabel(group)}</span>`
                               : ''}
                             ${group.override
                               ? html`<span class="badge warn">${t('outbounds.override')}</span>`

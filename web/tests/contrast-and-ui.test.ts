@@ -384,6 +384,14 @@ test('CSS & copy invariants stay locked against Round 2 regressions', () => {
   assert.equal(shellStyles.cssText.includes('.skip-link'), true);
   assert.equal(shellStyles.cssText.includes('overflow-y: auto'), true);
   assert.equal(shellStyles.cssText.includes('env(safe-area-inset-right)'), true);
-  assert.equal(EN['connections.inspectDomain'], 'Diagnose Domain');
-  assert.equal(ZH['connections.inspectDomain'], '诊断域名');
+  assert.equal(EN['connections.inspectDomain'], 'Diagnose');
+  assert.equal(ZH['connections.inspectDomain'], '诊断');
+  assert.equal(EN['palette.placeholder'], 'Search…');
+  assert.equal(ZH['palette.placeholder'], '搜索…');
+  assert.equal(ZH['overview.throughput'], '速率');
+  assert.equal(ZH['diag.activeConns'], '连接');
+  assert.equal(ZH['outbounds.p50'], 'P50 {ms}ms');
+  assert.equal(EN['outbounds.p50'], 'P50 {ms}ms');
+  assert.equal(ZH['health.state.disabled'], '—');
+  assert.equal(EN['health.state.disabled'], '—');
 });

@@ -439,8 +439,8 @@ test('EN and ZH dictionaries strictly enforce 2-4 word tool-style copy and KDL-u
 
 test('format-labels localizes raw backend enums and sanitizes API errors cleanly', () => {
   setLocale('zh');
-  assert.equal(formatGroupMode('selector'), '手动选择');
-  assert.equal(formatGroupMode('url-test'), '自动测速');
+  assert.equal(formatGroupMode('selector'), '手动');
+  assert.equal(formatGroupMode('url-test'), '自动');
   assert.equal(formatGroupMode('fallback'), '故障转移');
   assert.equal(formatGroupMode('load-balance'), '负载均衡');
   assert.equal(formatNodeState('up'), '可用');
@@ -453,7 +453,8 @@ test('format-labels localizes raw backend enums and sanitizes API errors cleanly
   assert.equal(formatRuleAction('reject'), '拦截');
   assert.equal(formatTargetLabel('direct'), '直连');
   assert.equal(formatControlEvent('selector-changed'), '切换节点');
-  assert.equal(formatCacheCleared('all'), '已清空全部缓存');
+  assert.equal(formatCacheCleared('all'), '已清缓存');
+  assert.equal(formatCacheCleared('rulesets'), '已清规则集');
   assert.equal(formatLogDomain('global'), '全部');
   assert.equal(formatErrorMessage(new ApiError('unauthorized: bad', 401, 'unauthorized')), '需要认证');
   assert.equal(formatErrorMessage(new ApiError('reload-busy: wait', 409, 'reload-busy')), '操作进行中');

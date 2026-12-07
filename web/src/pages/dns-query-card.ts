@@ -232,7 +232,7 @@ export class NexusDnsQueryCard extends LitElement {
         ${this.recent.length > 0
           ? html`
               <div class="row" style="margin-top:8px">
-                <span class="muted" style="font-size:11.5px">${t('dns.recent')}:</span>
+                <span class="muted" style="font-size:11.5px">${t('dns.recent')}</span>
                 ${this.recent.map(
                   (item) => html`
                     <button
@@ -280,7 +280,7 @@ export class NexusDnsQueryCard extends LitElement {
                   </div>
                   <div class="row mono">
                     <span class="muted tabular">${t('dns.col.ttl')} ${r.ttl}s</span>
-                    <span class="badge ok">${r.elapsed_ms} ms</span>
+                    <span class="badge ok">${r.elapsed_ms}ms</span>
                   </div>
                 </div>
                 ${answers.length === 0

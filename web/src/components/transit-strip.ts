@@ -1,6 +1,5 @@
 import { css, html } from 'lit';
 import {
-  formatRate,
   type ModeResponse,
   type OutboundGroup,
   type RouteMode,
@@ -13,78 +12,38 @@ import { resolveTransitExit } from './telemetry-math.ts';
 
 export const transitStripStyles = css`
   .transit-strip {
-    padding: 8px;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    padding: 6px 10px;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
-  .transit-stage {
-    width: 100%;
+  .transit-chip {
     min-width: 0;
-    min-height: 48px;
-    padding: 7px 10px;
+    max-width: 100%;
+    min-height: 30px;
+    padding: 4px 10px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--nx-well);
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 3px;
-    text-align: left;
-  }
-  .transit-k {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--nx-muted);
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-  }
-  .transit-v {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 6px;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 12.5px;
+    font-weight: 600;
     color: var(--nx-text);
-    min-width: 0;
   }
-  .transit-sub {
-    width: 100%;
-    font-size: 11px;
-    color: var(--nx-muted);
-  }
-  .transit-stage .rate-slot {
-    text-align: left;
-  }
-  .transit-rate-main {
-    justify-content: flex-start;
-    gap: 4px;
-    color: var(--nx-down);
-  }
-  .transit-rate-sub {
-    display: flex;
-    align-items: baseline;
-    gap: 4px;
-    min-width: 0;
-  }
-  .transit-rate-up {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 3px;
-    flex-shrink: 0;
-    color: var(--nx-up);
+  .transit-exit {
+    flex: 0 1 auto;
+    max-width: 320px;
   }
   .transit-sep {
     color: var(--nx-muted);
-    font-size: 13px;
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 600;
     padding: 0 2px;
     user-select: none;
+    line-height: 1;
   }
   .transit-sep.live {
     color: var(--nx-signal);
@@ -100,18 +59,19 @@ export const transitStripStyles = css`
     background: var(--nx-signal);
   }
   @media (hover: hover) and (pointer: fine) {
-    .transit-stage:hover {
+    .transit-chip:hover {
       background: var(--nx-row-hover);
       border-color: var(--nx-border-strong);
     }
   }
-  @media (max-width: 860px) {
-    .transit-strip {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+  @media (pointer: coarse) {
+    .transit-chip {
+      min-height: 44px;
     }
-    .transit-sep {
-      display: none;
+  }
+  @media (max-width: 860px) {
+    .transit-exit {
+      max-width: 100%;
     }
   }
 `;
@@ -121,8 +81,6 @@ export interface TransitStripProps {
   mode: ModeResponse | null;
   groups: OutboundGroup[];
   ruleCount: number;
-  downRate: number;
-  upRate: number;
   streamState: StreamState;
 }
 
@@ -138,51 +96,44 @@ export function renderTransitStrip(p: TransitStripProps) {
 
   return html`
     <div class="card transit-strip" role="region" aria-label=${t('transit.label')}>
-      <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/diagnostics')}>
-        <span class="transit-k">${t('transit.inbound')}</span>
-        <span class="transit-v tabular">${p.status?.listeners ?? 0} ${t('overview.listeners')}</span>
-        <span class="transit-sub mono truncate" title=${p.status?.instance ?? 'nexus'}>
-          ${p.status?.instance ?? 'nexus'}
-        </span>
-      </button>
-      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">→</span>
-      <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/services')}>
-        <span class="transit-k">${t('transit.route')}</span>
-        <span class="transit-v">${t(`overview.mode.${activeMode}`)}</span>
-        <span class="transit-sub tabular">${t('transit.rules', { count: p.ruleCount })}</span>
-      </button>
-      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">→</span>
       <button
         type="button"
-        class="transit-stage"
-        title=${exit.label}
+        class="transit-chip"
+        title=${p.status?.instance ?? 'nexus'}
+        @click=${() => appStore.requestNavigate('/diagnostics')}
+      >
+        <span class="tabular">${p.status?.listeners ?? 0} ${t('overview.listeners')}</span>
+      </button>
+      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">›</span>
+      <button
+        type="button"
+        class="transit-chip"
+        title=${t('transit.rules', { count: p.ruleCount })}
+        @click=${() => appStore.requestNavigate('/services')}
+      >
+        <span>${t(`overview.mode.${activeMode}`)}</span>
+      </button>
+      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">›</span>
+      <button
+        type="button"
+        class="transit-chip transit-exit"
+        title=${exit.subtitle ? `${exit.subtitle} · ${exit.label}` : exit.label}
         @click=${() =>
           p.groups.length > 0 ? appStore.requestOpenPalette('') : appStore.requestNavigate('/outbounds')}
       >
-        <span class="transit-k">
-          <span class="sig-dot ${live ? 'live' : ''}" aria-hidden="true"></span>
-          ${t('transit.exit')}
-        </span>
-        <span class="transit-v">
-          <span class="truncate">${exit.label}</span>
-          ${exit.rttMs !== undefined && exit.tier
-            ? html`<span class="badge lat-${exit.tier}">${exit.rttMs} ms</span>`
-            : ''}
-        </span>
-        <span class="transit-sub truncate" title=${exit.subtitle}>${exit.subtitle}</span>
+        <span class="sig-dot ${live ? 'live' : ''}" aria-hidden="true"></span>
+        <span class="truncate">${exit.label}</span>
+        ${exit.rttMs !== undefined && exit.tier
+          ? html`<span class="badge lat-${exit.tier}">${exit.rttMs}ms</span>`
+          : ''}
       </button>
-      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">→</span>
-      <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/connections')}>
-        <span class="transit-k">${t('transit.rate')}</span>
-        <span class="transit-v mono transit-rate-main">
-          <span aria-hidden="true">↓</span><span class="rate-slot">${formatRate(p.downRate)}</span>
-        </span>
-        <span class="transit-sub tabular transit-rate-sub">
-          <span class="mono transit-rate-up">
-            <span aria-hidden="true">↑</span><span class="rate-slot">${formatRate(p.upRate)}</span>
-          </span>
-          <span class="truncate">· ${t('transit.sessions', { count: p.status?.active_sessions ?? 0 })}</span>
-        </span>
+      <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">›</span>
+      <button
+        type="button"
+        class="transit-chip"
+        @click=${() => appStore.requestNavigate('/connections')}
+      >
+        <span class="tabular">${t('transit.sessions', { count: p.status?.active_sessions ?? 0 })}</span>
       </button>
     </div>
   `;

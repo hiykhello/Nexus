@@ -110,26 +110,26 @@ export function renderThroughputChart(p: {
       <div class="row between">
         <h2>${t('overview.throughput')}</h2>
         <div class="legend tabular">
-          <span class="legend-item">
+          <span class="legend-item" aria-label=${t('overview.download')} title=${t('overview.download')}>
             <span class="swatch-solid" aria-hidden="true"></span>
-            ${t('overview.download')}
+            <span class="mono" style="color:var(--nx-down)" aria-hidden="true">↓</span>
             <span class="rate-slot mono">${formatRate(p.downRate)}</span>
             ${p.totalDown !== undefined
-              ? html`<span class="muted mono">(${formatBytes(p.totalDown)})</span>`
+              ? html`<span class="muted mono">${formatBytes(p.totalDown)}</span>`
               : ''}
           </span>
-          <span class="legend-item">
+          <span class="legend-item" aria-label=${t('overview.upload')} title=${t('overview.upload')}>
             <span class="swatch-dash" aria-hidden="true"></span>
-            ${t('overview.upload')}
+            <span class="mono" style="color:var(--nx-up)" aria-hidden="true">↑</span>
             <span class="rate-slot mono">${formatRate(p.upRate)}</span>
             ${p.totalUp !== undefined
-              ? html`<span class="muted mono">(${formatBytes(p.totalUp)})</span>`
+              ? html`<span class="muted mono">${formatBytes(p.totalUp)}</span>`
               : ''}
           </span>
         </div>
       </div>
       <div class="spark-wrap">
-        <span class="peak-tag mono tabular">${t('overview.peak')}: ${formatRate(maxVal)}</span>
+        <span class="peak-tag mono tabular" title=${t('overview.peak')}>${formatRate(maxVal)}</span>
         <span class="mid-tag mono tabular">${t('chart.mid')}</span>
         ${markers.length > 0
           ? html`

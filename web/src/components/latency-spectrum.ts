@@ -61,8 +61,10 @@ export function renderLatencySpectrum(
           return html`<span class="spec-seg ${tier}" style="width:${((count / stats.total) * 100).toFixed(2)}%"></span>`;
         })}
       </div>
-      ${opts.showP50 && stats.p50 !== null
-        ? html`<span class="spec-p50 mono tabular">${t('outbounds.p50', { ms: stats.p50 })}</span>`
+      ${opts.showP50
+        ? html`<span class="spec-p50 mono tabular">
+            ${stats.probed}/${stats.total}${stats.p50 !== null ? ` · ${t('outbounds.p50', { ms: stats.p50 })}` : ''}
+          </span>`
         : ''}
     </div>
   `;

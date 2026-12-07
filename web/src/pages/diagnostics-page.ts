@@ -305,7 +305,7 @@ export class NexusDiagnosticsPage extends LitElement {
                       ${this.showRawMetrics ? t('diag.summary') : t('diag.raw')}
                     </button>
                   `
-                : html`<span class="badge">${t('common.off')}</span>`}
+                : ''}
             </div>
             ${!this.metricsEnabled
               ? html`<div class="empty-state">${t('diag.metricsOff')}</div>`

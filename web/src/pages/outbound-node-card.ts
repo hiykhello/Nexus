@@ -78,6 +78,19 @@ export const nodeCardStyles = css`
     justify-content: space-between;
     gap: 8px;
   }
+  .node-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .node-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
   .node-select-btn:disabled {
     opacity: 1;
     cursor: default;
@@ -149,6 +162,7 @@ export function renderOutboundNodeCard(p: {
       ? p.liveProbe.latency_ms
       : (m.latency_ms ?? null);
   const st = p.liveProbe?.state ?? m.state;
+  const stLower = (st ?? '').toLowerCase();
   const tier = m.breaker_open ? 'down' : getLatencyTier(ms, st);
   const bars = latencyBars(ms);
   const meter = computeRelativeMeterScale(
@@ -174,7 +188,14 @@ export function renderOutboundNodeCard(p: {
         ?disabled=${!p.canSwitch || p.busy}
         @click=${() => p.canSwitch && !p.busy && p.onSelect()}
       >
-        <span class="truncate">${label}</span>
+        <span class="node-name">
+          <span
+            class="node-dot"
+            style="background:var(--nx-lat-${tier}-fg)"
+            aria-hidden="true"
+          ></span>
+          <span class="truncate">${label}</span>
+        </span>
         <span class="badge lat-${tier}">
           <span class="bars" aria-hidden="true">
             ${[4, 7, 10, 12].map(
@@ -184,10 +205,12 @@ export function renderOutboundNodeCard(p: {
           ${m.breaker_open
             ? t('outbounds.breaker')
             : ms !== null
-              ? `${ms} ms`
-              : st === 'down'
-                ? t('outbounds.down')
-                : t('outbounds.unprobed')}
+              ? `${ms}ms`
+              : stLower === 'timeout'
+                ? t('state.timeout')
+                : stLower === 'down' || stLower === 'unreachable' || stLower === 'error' || stLower === 'failed'
+                  ? t('outbounds.down')
+                  : t('outbounds.unprobed')}
         </span>
       </button>
       <div class="row between nowrap">
@@ -200,13 +223,6 @@ export function renderOutboundNodeCard(p: {
                 ${proto.badge}
               </span>`
             : ''}
-          <span
-            class="muted truncate"
-            style="font-size:11.5px"
-            title=${formatNodeState(st, Boolean(m.breaker_open))}
-          >
-            ${formatNodeState(st, Boolean(m.breaker_open))}
-          </span>
         </div>
         <button type="button" class="sm probe-btn" ?disabled=${p.probing} @click=${() => p.onProbe()}>
           ${icons.bolt()} ${p.probing ? t('outbounds.probing') : t('outbounds.probeNode')}
@@ -227,7 +243,7 @@ export function renderEndpointCard(p: {
   const label = endpointLabel(ep);
   const st = (p.liveProbe?.state ?? ep.state ?? 'unknown').toLowerCase();
   const isUp = st === 'up' || st === 'running' || st === 'active' || st === 'ok';
-  const isDown = st === 'down' || st === 'error' || st === 'failed' || st === 'degraded';
+  const isDown = st === 'down' || st === 'timeout' || st === 'error' || st === 'failed' || st === 'degraded';
   const ms =
     p.liveProbe && p.liveProbe.latency_ms !== undefined && p.liveProbe.latency_ms !== null
       ? p.liveProbe.latency_ms
@@ -247,9 +263,13 @@ export function renderEndpointCard(p: {
         <span class="badge accent proto-badge" title=${info.label}>${info.badge}</span>
       </div>
       <div class="row" style="gap:6px">
-        <span class="badge ${stateCls}">
+        <span
+          class="badge ${stateCls}"
+          title=${formatNodeState(st)}
+          aria-label=${ms !== null ? `${ms}ms` : formatNodeState(st)}
+        >
           <span class="dot" aria-hidden="true"></span>
-          ${ms !== null ? `${ms} ms` : formatNodeState(st)}
+          ${ms !== null ? `${ms}ms` : isUp ? '' : isDown ? formatNodeState(st) : t('outbounds.unprobed')}
         </span>
         <span class="badge">
           ${info.isServer ? t('outbounds.endpoint.server') : t('outbounds.endpoint.client')}

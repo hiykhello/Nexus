@@ -185,21 +185,11 @@ export const runtimeHealthStyles = css`
     color: var(--nx-warn-fg);
     font-size: 13px;
   }
-  .restart-head {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
   .restart-title {
     display: inline-flex;
     align-items: center;
     gap: 7px;
     font-weight: 700;
-  }
-  .restart-desc {
-    color: var(--nx-text-secondary);
-    font-size: 12px;
   }
   .reason-list {
     display: flex;
@@ -256,13 +246,10 @@ export function renderRestartBanner(
 
   return html`
     <div class="restart-banner" role="status" aria-live="polite">
-      <div class="restart-head">
-        <span class="restart-title">
-          <span class="dot" aria-hidden="true"></span>
-          ${t('restart.title')}
-        </span>
-        <span class="restart-desc">${t('restart.desc')}</span>
-      </div>
+      <span class="restart-title">
+        <span class="dot" aria-hidden="true"></span>
+        ${t('restart.title')}
+      </span>
       ${cleanReasons.length > 0
         ? html`
             <div class="reason-list">
