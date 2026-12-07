@@ -1,6 +1,3 @@
-module;
-#include <openssl/x509.h>
-
 export module tls.tls12_peer_auth;
 import std;
 import tls.signature;
@@ -35,7 +32,7 @@ namespace tls {
         auto cursor=leaf.data();
         std::unique_ptr<X509,decltype(&X509_free)> certificate(d2i_X509(nullptr,&cursor,static_cast<long>(leaf.size())),X509_free);
         if (!certificate || cursor!=leaf.data()+leaf.size() ||
-            !(::X509_get_key_usage(certificate.get()) & X509v3_KU_DIGITAL_SIGNATURE))
+            !(X509_get_key_usage(certificate.get()) & x509v3_ku_digital_signature))
             return std::unexpected(CertificateTrustError::verification_failed);
         std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(X509_get_pubkey(certificate.get()),EVP_PKEY_free);
         if (!key || EVP_PKEY_id(key.get())!=parameters->key_type)
@@ -85,8 +82,8 @@ namespace tls {
         std::unique_ptr<X509,decltype(&X509_free)> certificate(d2i_X509(nullptr,&cursor,static_cast<long>(leaf.size())),X509_free);
         if (!certificate || cursor!=leaf.data()+leaf.size())
             return std::unexpected(CertificateTrustError::invalid_certificate);
-        auto ku=::X509_get_key_usage(certificate.get());
-        if (ku!=UINT32_MAX && !(ku & X509v3_KU_DIGITAL_SIGNATURE))
+        auto ku=X509_get_key_usage(certificate.get());
+        if (ku!=std::numeric_limits<std::uint32_t>::max() && !(ku & x509v3_ku_digital_signature))
             return std::unexpected(CertificateTrustError::verification_failed);
         std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(X509_get_pubkey(certificate.get()),EVP_PKEY_free);
         if (!key || EVP_PKEY_id(key.get())!=parameters->key_type)

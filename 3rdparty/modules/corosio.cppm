@@ -20,12 +20,10 @@ module;
 #include <boost/corosio/shutdown_type.hpp>
 #include <boost/corosio/timeout.hpp>
 
-#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <vector>
 
 export module corosio;

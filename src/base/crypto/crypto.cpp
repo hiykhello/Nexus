@@ -176,7 +176,7 @@ namespace crypto {
     auto HmacSha1Context::snapshot() const -> std::expected<std::array<std::uint8_t, 20>, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> copy(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        if (!copy || !HMAC_CTX_copy_ex(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         std::array<std::uint8_t,20> output{}; unsigned int length=0;
         if (!HMAC_Final(copy.get(),output.data(),&length) || length!=output.size()) {
             ERR_clear_error(); return std::unexpected(Error::backend_failure);
@@ -186,7 +186,7 @@ namespace crypto {
     auto HmacSha1Context::clone() const -> std::expected<HmacSha1Context, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> copy(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        if (!copy || !HMAC_CTX_copy_ex(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return HmacSha1Context(copy.release());
     }
     auto hmac(Hash hash, std::span<std::uint8_t const> key, std::span<std::uint8_t const> input) -> std::expected<Bytes, Error> {

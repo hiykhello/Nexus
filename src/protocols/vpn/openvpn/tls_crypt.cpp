@@ -1,8 +1,3 @@
-module;
-
-#include <openssl/aes.h>
-#include <openssl/mem.h>
-
 module openvpn.tls_crypt;
 import std;
 import crypto;
@@ -35,14 +30,14 @@ namespace openvpn {
                             std::span<std::uint8_t const> input,
                             std::span<std::uint8_t> output) noexcept -> bool {
             if (input.size() != output.size()) return false;
-            AES_KEY aes{};
-            if (AES_set_encrypt_key(key.data(), 256, &aes) != 0) return false;
+            boringssl::AES_KEY aes{};
+            if (boringssl::AES_set_encrypt_key(key.data(), 256, &aes) != 0) return false;
             struct KeyCleanse {
-                AES_KEY& k;
+                boringssl::AES_KEY& k;
                 std::array<std::uint8_t, 16> ctr{};
                 std::array<std::uint8_t, 16> ks{};
                 ~KeyCleanse() {
-                    OPENSSL_cleanse(&k, sizeof(k));
+                    boringssl::OPENSSL_cleanse(&k, sizeof(k));
                     crypto::cleanse(ctr);
                     crypto::cleanse(ks);
                 }
@@ -50,7 +45,7 @@ namespace openvpn {
             std::ranges::copy(iv, state.ctr.begin());
             std::size_t pos = 0;
             while (pos < input.size()) {
-                AES_encrypt(state.ctr.data(), state.ks.data(), &aes);
+                boringssl::AES_encrypt(state.ctr.data(), state.ks.data(), &aes);
                 increment_be128(state.ctr);
                 std::size_t chunk = std::min<std::size_t>(16, input.size() - pos);
                 for (std::size_t i = 0; i < chunk; ++i)

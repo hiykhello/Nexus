@@ -17,7 +17,7 @@ namespace tls {
         Ed25519CertificateFields result{}; std::size_t size=result.public_key.size();
         if (EVP_PKEY_get_raw_public_key(key.get(),result.public_key.data(),&size)!=1 || size!=result.public_key.size()) return std::unexpected(CertificateVerifyError::invalid_certificate);
         ASN1_BIT_STRING const* sig=nullptr; X509_get0_signature(&sig,nullptr,cert.get());
-        if (!sig || ASN1_BIT_STRING_unused_bits(sig)!=0 || ASN1_STRING_length(sig)!=64) return std::unexpected(CertificateVerifyError::invalid_certificate);
+        if (!sig || ASN1_BIT_STRING_unused_bits(sig)!=0 || ASN1_STRING_get_length(sig)!=64) return std::unexpected(CertificateVerifyError::invalid_certificate);
         std::copy_n(ASN1_STRING_get0_data(sig),result.signature.size(),result.signature.begin()); return result;
     }
     namespace {

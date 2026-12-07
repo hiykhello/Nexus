@@ -130,12 +130,10 @@ namespace {
         require(req != nullptr, "d2i_X509_REQ");
         std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pub(X509_REQ_get_pubkey(req.get()), EVP_PKEY_free);
         require(pub != nullptr, "X509_REQ_get_pubkey");
-        std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> kctx(EVP_PKEY_CTX_new_id(evp_pkey_ed25519, nullptr), EVP_PKEY_CTX_free);
-        EVP_PKEY* ca_raw = nullptr;
-        require(kctx && EVP_PKEY_keygen_init(kctx.get()) == 1 && EVP_PKEY_keygen(kctx.get(), &ca_raw) == 1, "ca keygen");
-        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> ca_key(ca_raw, EVP_PKEY_free);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> ca_key(EVP_PKEY_generate_from_alg(EVP_pkey_ed25519()), EVP_PKEY_free);
+        require(ca_key != nullptr, "ca keygen");
         std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
-        require(cert && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 42) == 1, "x509 init");
+        require(cert && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set_uint64(X509_get_serialNumber(cert.get()), 42) == 1, "x509 init");
         require(X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60) && X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400 * 90), "x509 time");
         require(X509_set_pubkey(cert.get(), pub.get()) == 1, "x509 pubkey");
         require(X509_set_subject_name(cert.get(), X509_REQ_get_subject_name(req.get())) == 1, "x509 subj");

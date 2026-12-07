@@ -99,7 +99,7 @@ namespace cli {
         SslPtr<X509, X509_free> x(X509_new());
         if (!x) return std::unexpected("X509_new failed");
         X509_set_version(x.get(), 2);
-        ASN1_INTEGER_set(X509_get_serialNumber(x.get()), 1);
+        ASN1_INTEGER_set_uint64(X509_get_serialNumber(x.get()), 1);
         X509_gmtime_adj(X509_getm_notBefore(x.get()), 0);
         X509_gmtime_adj(X509_getm_notAfter(x.get()), static_cast<long>(days) * 86400L);
         X509_set_pubkey(x.get(), pkey.get());
@@ -110,6 +110,14 @@ namespace cli {
         if (!X509_sign(x.get(), pkey.get(), EVP_sha256())) return std::unexpected("X509_sign failed");
 
         SslPtr<BIO, BIO_free> cert_bio(BIO_new(BIO_s_mem())), key_bio(BIO_new(BIO_s_mem()));
+        struct WipeBio {
+            BIO* b;
+            ~WipeBio() {
+                BUF_MEM* mem = nullptr;
+                if (b && BIO_get_mem_ptr(b, &mem) && mem && mem->data && mem->length)
+                    crypto::cleanse({reinterpret_cast<std::uint8_t*>(mem->data), mem->length});
+            }
+        } wipe_key_bio{key_bio.get()};
         if (!cert_bio || !key_bio || !PEM_write_bio_X509(cert_bio.get(), x.get()) ||
             !PEM_write_bio_PrivateKey(key_bio.get(), pkey.get(), nullptr, nullptr, 0, nullptr, nullptr))
             return std::unexpected("PEM serialization failed");

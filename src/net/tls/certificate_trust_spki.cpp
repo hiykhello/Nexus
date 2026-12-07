@@ -1,5 +1,6 @@
 module;
 #include <openssl/bn.h>
+#include <openssl/bytestring.h>
 #include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/mem.h>
@@ -191,11 +192,12 @@ namespace tls {
             if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
             if (size <= 0 || !bytes) return std::unexpected(CertificateTrustError::invalid_certificate);
             if (decode_pubkey) {
-                auto const* pub_cur = static_cast<std::uint8_t const*>(bytes);
+                CBS pub_cbs;
+                CBS_init(&pub_cbs, bytes, static_cast<std::size_t>(size));
                 std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
-                    d2i_PUBKEY(nullptr, &pub_cur, size), EVP_PKEY_free);
+                    EVP_parse_public_key(&pub_cbs), EVP_PKEY_free);
                 if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
-                if (!key || pub_cur != bytes + size)
+                if (!key || CBS_len(&pub_cbs) != 0)
                     return std::unexpected(CertificateTrustError::invalid_certificate);
             }
             return std::vector<std::uint8_t>(bytes, bytes + static_cast<std::size_t>(size));
@@ -222,22 +224,28 @@ namespace tls {
         if (spki_der.empty() || spki_der.size() > max_spki_bytes)
             return std::unexpected(CertificateTrustError::invalid_input);
         crypto::BackendErrors backend_errors;
-        auto const* cursor = spki_der.data();
+        CBS spki_cbs;
+        CBS_init(&spki_cbs, spki_der.data(), spki_der.size());
         std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
-            d2i_PUBKEY(nullptr, &cursor, static_cast<long>(spki_der.size())), EVP_PKEY_free);
+            EVP_parse_public_key(&spki_cbs), EVP_PKEY_free);
         if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
-        if (!key || cursor != spki_der.data() + spki_der.size())
+        if (!key || CBS_len(&spki_cbs) != 0)
             return std::unexpected(CertificateTrustError::invalid_input);
         auto scheme = spki_key_signature_scheme(key.get());
         if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
         if (!scheme) return std::unexpected(CertificateTrustError::invalid_input);
+        CBB cbb;
+        if (!CBB_init(&cbb, spki_der.size()))
+            return std::unexpected(CertificateTrustError::crypto_error);
         std::uint8_t* reencoded = nullptr;
-        auto reencoded_len = i2d_PUBKEY(key.get(), &reencoded);
+        std::size_t reencoded_len = 0;
+        bool const marshaled = EVP_marshal_public_key(&cbb, key.get()) && CBB_finish(&cbb, &reencoded, &reencoded_len);
+        if (!marshaled) CBB_cleanup(&cbb);
         std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> reencoded_guard(reencoded, OPENSSL_free);
         if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
-        if (reencoded_len <= 0 || !reencoded)
+        if (!marshaled || reencoded_len == 0 || !reencoded)
             return std::unexpected(CertificateTrustError::invalid_input);
-        auto canonical = std::span<std::uint8_t const>(reencoded, static_cast<std::size_t>(reencoded_len));
+        auto canonical = std::span<std::uint8_t const>(reencoded, reencoded_len);
         if (!crypto::constant_time_equal(canonical, spki_der))
             return std::unexpected(CertificateTrustError::invalid_input);
         return *scheme;

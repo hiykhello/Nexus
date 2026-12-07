@@ -30,13 +30,11 @@ namespace {
         assert(req != nullptr);
         std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pub(X509_REQ_get_pubkey(req.get()), EVP_PKEY_free);
         assert(pub != nullptr);
-        std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> kctx(
-            EVP_PKEY_CTX_new_id(evp_pkey_ed25519, nullptr), EVP_PKEY_CTX_free);
-        EVP_PKEY* ca_raw = nullptr;
-        assert(kctx && EVP_PKEY_keygen_init(kctx.get()) == 1 && EVP_PKEY_keygen(kctx.get(), &ca_raw) == 1);
-        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> ca_key(ca_raw, EVP_PKEY_free);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> ca_key(
+            EVP_PKEY_generate_from_alg(EVP_pkey_ed25519()), EVP_PKEY_free);
+        assert(ca_key != nullptr);
         std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
-        assert(cert && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 7) == 1);
+        assert(cert && X509_set_version(cert.get(), 2) == 1 && ASN1_INTEGER_set_uint64(X509_get_serialNumber(cert.get()), 7) == 1);
         assert(X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60) &&
                X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400 * 90));
         assert(X509_set_pubkey(cert.get(), pub.get()) == 1);

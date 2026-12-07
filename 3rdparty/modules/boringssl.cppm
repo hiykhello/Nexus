@@ -53,11 +53,11 @@ export namespace boringssl {
     using ::AES_encrypt;
     using ::AES_set_decrypt_key;
     using ::AES_set_encrypt_key;
-    using ::ASN1_INTEGER_set;
+    using ::ASN1_INTEGER_set_uint64;
     using ::ASN1_BIT_STRING;
     using ::ASN1_BIT_STRING_unused_bits;
     using ::ASN1_STRING_get0_data;
-    using ::ASN1_STRING_length;
+    using ::ASN1_STRING_get_length;
     using ::BIGNUM;
     using ::BN_bin2bn;
     using ::BN_bn2bin;
@@ -70,12 +70,12 @@ export namespace boringssl {
     using ::CBB;
     using ::CBB_cleanup;
     using ::CBB_data;
+    using ::CBB_finish;
     using ::CBB_init;
     using ::CBB_len;
     using ::CBS;
     using ::CBS_init;
     using ::CRYPTO_memcmp;
-    using ::ED25519_keypair;
     using ::ED25519_keypair_from_seed;
     using ::ED25519_sign;
     using ::ED25519_verify;
@@ -99,7 +99,6 @@ export namespace boringssl {
     using ::EC_KEY_set_public_key;
     using ::EC_POINT_new;
     using ::EC_POINT_free;
-    using ::EC_POINT_mul;
     using ::EC_POINT_point2oct;
     using ::EC_POINT_oct2point;
     using ::EC_POINT_is_at_infinity;
@@ -143,12 +142,14 @@ export namespace boringssl {
     using ::EVP_MD_size;
     using ::EVP_PBE_scrypt;
     using ::EVP_PKEY;
-    using ::EVP_PKEY2PKCS8;
+    using ::EVP_PKEY_ALG;
     using ::EVP_PKEY_CTX;
-    using ::EVP_PKEY_CTX_new_id;
-    using ::EVP_PKEY_CTX_free;
-    using ::EVP_PKEY_keygen_init;
-    using ::EVP_PKEY_keygen;
+    using ::EVP_PKEY_generate_from_alg;
+    using ::EVP_pkey_ed25519;
+    using ::EVP_pkey_ml_dsa_44;
+    using ::EVP_pkey_ml_dsa_65;
+    using ::EVP_pkey_ml_dsa_87;
+    using ::EVP_marshal_private_key;
     using ::EVP_PKEY_CTX_set_rsa_mgf1_md;
     using ::EVP_PKEY_CTX_set_rsa_padding;
     using ::EVP_PKEY_CTX_set_rsa_pss_saltlen;
@@ -158,8 +159,6 @@ export namespace boringssl {
     using ::EVP_PKEY_get_raw_private_key;
     using ::EVP_PKEY_get_raw_public_key;
     using ::EVP_PKEY_id;
-    using ::EVP_PKEY_new_raw_private_key;
-    using ::EVP_PKEY_new_raw_public_key;
     using ::EVP_PKEY_size;
     using ::EVP_PKEY_up_ref;
     using ::EVP_aead_aes_128_gcm;
@@ -176,7 +175,7 @@ export namespace boringssl {
     using ::HKDF_extract;
     using ::HMAC;
     using ::HMAC_CTX;
-    using ::HMAC_CTX_copy;
+    using ::HMAC_CTX_copy_ex;
     using ::HMAC_CTX_free;
     using ::HMAC_CTX_new;
     using ::HMAC_Final;
@@ -196,8 +195,6 @@ export namespace boringssl {
     using ::PEM_bytes_read_bio;
     using ::PEM_read_bio_PrivateKey;
     using ::PEM_read_bio_X509;
-    using ::PKCS8_PRIV_KEY_INFO;
-    using ::PKCS8_PRIV_KEY_INFO_free;
     using ::RAND_bytes;
     using ::X25519_public_from_private;
     using ::X509;
@@ -216,7 +213,6 @@ export namespace boringssl {
     using ::X509_STORE_CTX_free;
     using ::X509_STORE_CTX_get0_param;
     using ::X509_STORE_CTX_get_error;
-    inline constexpr auto x509_v_err_out_of_mem=X509_V_ERR_OUT_OF_MEM;
     using ::X509_STORE_CTX_init;
     using ::X509_STORE_CTX_new;
     using ::X509_STORE_add_cert;
@@ -231,6 +227,7 @@ export namespace boringssl {
     using ::X509_check_private_key;
     using ::X509_free;
     using ::X509_get0_signature;
+    using ::X509_get_key_usage;
     using ::X509_get_pubkey;
     using ::X509_verify_cert;
     using ::d2i_AutoPrivateKey;
@@ -238,7 +235,6 @@ export namespace boringssl {
     using ::env_md_ctx_st;
     using ::hmac_ctx_st;
     using ::evp_pkey_st;
-    using ::i2d_PKCS8_PRIV_KEY_INFO;
     using ::i2d_X509;
     using ::sk_X509_free;
     using ::sk_X509_new_null;
@@ -254,7 +250,5 @@ export namespace boringssl {
     inline constexpr auto nid_secp384r1 = NID_secp384r1;
     inline constexpr auto nid_secp521r1 = NID_secp521r1;
     inline constexpr auto rsa_pkcs1_pss_padding = RSA_PKCS1_PSS_PADDING;
-    inline constexpr auto x509_check_flag_never_check_subject = X509_CHECK_FLAG_NEVER_CHECK_SUBJECT;
-    inline constexpr auto x509_purpose_ssl_server = X509_PURPOSE_SSL_SERVER;
-    inline constexpr auto pem_string_x509 = PEM_STRING_X509;
+    inline constexpr auto x509v3_ku_digital_signature = X509v3_KU_DIGITAL_SIGNATURE;
 }

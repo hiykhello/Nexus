@@ -1,5 +1,6 @@
 module;
 #include <openssl/bn.h>
+#include <openssl/bytestring.h>
 #include <openssl/ec.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -240,10 +241,11 @@ namespace config {
             ClearErrors() noexcept { ERR_clear_error(); }
             ~ClearErrors() { ERR_clear_error(); }
         } clear_errors;
-        auto const* cursor = der.data();
+        CBS spki_cbs;
+        CBS_init(&spki_cbs, der.data(), der.size());
         std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
-            d2i_PUBKEY(nullptr, &cursor, static_cast<long>(der.size())), EVP_PKEY_free);
-        if (!key || cursor != der.data() + der.size()) return error("invalid remote-public-key SPKI DER");
+            EVP_parse_public_key(&spki_cbs), EVP_PKEY_free);
+        if (!key || CBS_len(&spki_cbs) != 0) return error("invalid remote-public-key SPKI DER");
         bool supported = false;
         switch (EVP_PKEY_id(key.get())) {
         case EVP_PKEY_RSA: supported = valid_masque_rsa_spki(key.get()); break;
@@ -264,10 +266,14 @@ namespace config {
         default: break;
         }
         if (!supported) return error("unsupported, weak, or degenerate remote-public-key");
+        CBB cbb;
+        if (!CBB_init(&cbb, der.size())) return error("failed to marshal remote-public-key SPKI DER");
         std::uint8_t* reencoded = nullptr;
-        auto reencoded_len = i2d_PUBKEY(key.get(), &reencoded);
+        std::size_t reencoded_len = 0;
+        bool const marshaled = EVP_marshal_public_key(&cbb, key.get()) && CBB_finish(&cbb, &reencoded, &reencoded_len);
+        if (!marshaled) CBB_cleanup(&cbb);
         std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> guard(reencoded, OPENSSL_free);
-        if (reencoded_len <= 0 || !reencoded || static_cast<std::size_t>(reencoded_len) != der.size() ||
+        if (!marshaled || !reencoded || reencoded_len != der.size() ||
             CRYPTO_memcmp(reencoded, der.data(), der.size()) != 0)
             return error("non-canonical remote-public-key SPKI DER");
         return der;

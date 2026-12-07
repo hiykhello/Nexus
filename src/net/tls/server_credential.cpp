@@ -17,13 +17,10 @@ namespace tls {
         return *this;
     }
     auto ServerCredential::generate_ed25519() -> std::expected<ServerCredential,ServerCredentialError> {
-        std::unique_ptr<EVP_PKEY_CTX,decltype(&EVP_PKEY_CTX_free)> context(EVP_PKEY_CTX_new_id(evp_pkey_ed25519,nullptr),EVP_PKEY_CTX_free);
-        if (!context || EVP_PKEY_keygen_init(context.get())!=1) return std::unexpected(ServerCredentialError::crypto_error);
-        EVP_PKEY* raw=nullptr; auto generated=EVP_PKEY_keygen(context.get(),&raw);
-        std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(raw,EVP_PKEY_free);
-        if (generated!=1 || !key) return std::unexpected(ServerCredentialError::crypto_error);
+        std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(EVP_PKEY_generate_from_alg(EVP_pkey_ed25519()),EVP_PKEY_free);
+        if (!key) return std::unexpected(ServerCredentialError::crypto_error);
         std::unique_ptr<X509,decltype(&X509_free)> certificate(X509_new(),X509_free);
-        if (!certificate || X509_set_version(certificate.get(),2)!=1 || ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()),1)!=1 ||
+        if (!certificate || X509_set_version(certificate.get(),2)!=1 || ASN1_INTEGER_set_uint64(X509_get_serialNumber(certificate.get()),1)!=1 ||
             !X509_gmtime_adj(X509_getm_notBefore(certificate.get()),-60) ||
             !X509_gmtime_adj(X509_getm_notAfter(certificate.get()),31536000) ||
             X509_set_pubkey(certificate.get(),key.get())!=1 ||
@@ -36,15 +33,12 @@ namespace tls {
         return ServerCredential(key.release(),0x0807,Certificates{std::move(encoded),{}});
     }
     auto ServerCredential::generate_mldsa(std::uint16_t scheme) -> std::expected<ServerCredential,ServerCredentialError> {
-        int key_id=scheme==0x0904 ? evp_pkey_ml_dsa_44 : scheme==0x0905 ? evp_pkey_ml_dsa_65 : scheme==0x0906 ? evp_pkey_ml_dsa_87 : 0;
-        if (!key_id) return std::unexpected(ServerCredentialError::unsupported_key);
-        std::unique_ptr<EVP_PKEY_CTX,decltype(&EVP_PKEY_CTX_free)> context(EVP_PKEY_CTX_new_id(key_id,nullptr),EVP_PKEY_CTX_free);
-        if (!context || EVP_PKEY_keygen_init(context.get())!=1) return std::unexpected(ServerCredentialError::crypto_error);
-        EVP_PKEY* raw=nullptr; auto generated=EVP_PKEY_keygen(context.get(),&raw);
-        std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(raw,EVP_PKEY_free);
-        if (generated!=1 || !key) return std::unexpected(ServerCredentialError::crypto_error);
+        EVP_PKEY_ALG const* alg=scheme==0x0904 ? EVP_pkey_ml_dsa_44() : scheme==0x0905 ? EVP_pkey_ml_dsa_65() : scheme==0x0906 ? EVP_pkey_ml_dsa_87() : nullptr;
+        if (!alg) return std::unexpected(ServerCredentialError::unsupported_key);
+        std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(EVP_PKEY_generate_from_alg(alg),EVP_PKEY_free);
+        if (!key) return std::unexpected(ServerCredentialError::crypto_error);
         std::unique_ptr<X509,decltype(&X509_free)> certificate(X509_new(),X509_free);
-        if (!certificate || X509_set_version(certificate.get(),2)!=1 || ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()),1)!=1 ||
+        if (!certificate || X509_set_version(certificate.get(),2)!=1 || ASN1_INTEGER_set_uint64(X509_get_serialNumber(certificate.get()),1)!=1 ||
             !X509_gmtime_adj(X509_getm_notBefore(certificate.get()),-60) ||
             !X509_gmtime_adj(X509_getm_notAfter(certificate.get()),31536000) ||
             X509_set_pubkey(certificate.get(),key.get())!=1 ||
@@ -146,13 +140,15 @@ namespace tls {
             auto no_password=[](char*,int,int,void*) -> int { return 0; };
             std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(bio ? PEM_read_bio_PrivateKey(bio.get(),nullptr,no_password,nullptr) : nullptr,EVP_PKEY_free);
             if (!key || BIO_ctrl_pending(bio.get())!=0) return std::unexpected(ServerCredentialError::invalid_private_key);
-            std::unique_ptr<PKCS8_PRIV_KEY_INFO,decltype(&PKCS8_PRIV_KEY_INFO_free)> pkcs8(EVP_PKEY2PKCS8(key.get()),PKCS8_PRIV_KEY_INFO_free);
-            if (!pkcs8) return std::unexpected(ServerCredentialError::invalid_private_key);
-            auto size=i2d_PKCS8_PRIV_KEY_INFO(pkcs8.get(),nullptr);
-            if (size<=0 || static_cast<std::size_t>(size)>limit) return std::unexpected(ServerCredentialError::invalid_private_key);
-            key_der.resize(size); auto cursor=key_der.data();
-            if (i2d_PKCS8_PRIV_KEY_INFO(pkcs8.get(),&cursor)!=size) return std::unexpected(ServerCredentialError::invalid_private_key);
-            private_key=key_der;
+            CBB cbb;
+            if (!CBB_init(&cbb, 256)) return std::unexpected(ServerCredentialError::invalid_private_key);
+            std::uint8_t* raw_buf = nullptr; std::size_t raw_len = 0;
+            bool const ok = EVP_marshal_private_key(&cbb, key.get()) && CBB_finish(&cbb, &raw_buf, &raw_len);
+            if (!ok) { CBB_cleanup(&cbb); return std::unexpected(ServerCredentialError::invalid_private_key); }
+            struct FreeRaw { std::uint8_t* p; std::size_t n; ~FreeRaw() { if (p) { OPENSSL_cleanse(p, n); OPENSSL_free(p); } } } free_raw{raw_buf, raw_len};
+            if (raw_len == 0 || raw_len > limit) return std::unexpected(ServerCredentialError::invalid_private_key);
+            key_der.assign(raw_buf, raw_buf + raw_len);
+            private_key = key_der;
         }
         std::size_t list_size=certificate.size()+5;
         if (list_size>max_certificate_list_size) return std::unexpected(ServerCredentialError::invalid_certificate);

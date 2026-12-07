@@ -10,7 +10,6 @@ export namespace glaze {
     using ::glz::raw_json_view;
     using ::glz::read;
     using ::glz::read_json;
-    using ::glz::format_error;
     // Non-template out-of-line overloads keep `glz::detail::get_source_info`'s
     // constrained template out of downstream module BMIs (avoids a Clang 23.1.6
     // ASTReader segfault when deserializing ConceptSpecializationExpr from glaze.pcm).
