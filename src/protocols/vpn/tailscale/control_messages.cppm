@@ -80,7 +80,7 @@ export namespace tailscale::control_messages {
         MapMode mode=MapMode::unchanged;
         bool keep_alive=false;
         JsonField original_map,session_handle,sequence,derp_map,dns_config,domain,control_time;
-        Presence self_presence=Presence::missing,peers_presence=Presence::missing,changed_presence=Presence::missing,removed_presence=Presence::missing;
+        Presence peers_presence=Presence::missing,changed_presence=Presence::missing,removed_presence=Presence::missing;
         PeerCandidate const* self=nullptr;
         std::span<PeerCandidate const> peers,changed;
         std::span<std::int64_t const> removed;

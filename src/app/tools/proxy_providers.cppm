@@ -296,11 +296,6 @@ export namespace cli {
             auto it = std::ranges::find_if(entries_, [&](Entry const& e) { return e.spec.name == name; });
             return it != entries_.end() ? std::optional(it->next_refresh) : std::nullopt;
         }
-        [[nodiscard]] auto fetched_at_for(std::string_view name) const -> std::optional<std::uint64_t> {
-            std::lock_guard lock(mutex_);
-            auto it = std::ranges::find_if(entries_, [&](Entry const& e) { return e.spec.name == name; });
-            return it != entries_.end() ? std::optional(it->fetched_at) : std::nullopt;
-        }
         [[nodiscard]] auto has_providers() const noexcept -> bool {
             std::lock_guard lock(mutex_);
             return !entries_.empty();

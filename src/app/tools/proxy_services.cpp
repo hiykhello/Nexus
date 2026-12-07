@@ -193,12 +193,12 @@ namespace cli {
                 auto cache_dir = cert_cache_dir_for(endpoint_tag, domains.front());
                 auto publish_dns01 = [tag = endpoint_tag, stop](std::string_view dom, std::string_view txt) -> bool {
                     if (stop.stop_requested()) return false;
-                    auto prom = std::make_shared<std::promise<std::expected<void, std::string>>>();
-                    auto fut = prom->get_future();
+                    std::promise<std::expected<void, std::string>> prom;
+                    auto fut = prom.get_future();
                     auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(15);
                     tailscale_outbound::cert_set_dns_txt(tag, dom, txt, dl,
                         [p = std::move(prom)](std::expected<void, std::string> res) mutable {
-                            try { p->set_value(std::move(res)); } catch (...) {}
+                            try { p.set_value(std::move(res)); } catch (...) {}
                         });
                     while (std::chrono::steady_clock::now() < dl && !stop.stop_requested()) {
                         if (fut.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready)

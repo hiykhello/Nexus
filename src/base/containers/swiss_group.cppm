@@ -1,8 +1,8 @@
 module;
-#if !defined(NEXUS_SWISS_FORCE_SWAR) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <immintrin.h>
 #define NEXUS_SWISS_SSE2 1
-#elif !defined(NEXUS_SWISS_FORCE_SWAR) && (defined(__ARM_NEON) || defined(__aarch64__))
+#elif defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
 #define NEXUS_SWISS_NEON 1
 #endif
@@ -20,7 +20,6 @@ export namespace containers {
     [[nodiscard]] constexpr auto is_empty(ctrl_t c) noexcept -> bool { return c == kEmpty; }
     [[nodiscard]] constexpr auto is_full(ctrl_t c) noexcept -> bool { return c >= 0; }
     [[nodiscard]] constexpr auto is_deleted(ctrl_t c) noexcept -> bool { return c == kDeleted; }
-    [[nodiscard]] constexpr auto is_empty_or_deleted(ctrl_t c) noexcept -> bool { return c < kSentinel; }
     [[nodiscard]] constexpr auto h1(std::uint64_t hash) noexcept -> std::size_t { return static_cast<std::size_t>(hash >> 7); }
     [[nodiscard]] constexpr auto h2(std::uint64_t hash) noexcept -> ctrl_t { return static_cast<ctrl_t>(hash & 0x7full); }
 
@@ -107,11 +106,6 @@ export namespace containers {
 #endif
         }
         constexpr auto clear_lowest() noexcept -> void { bits &= (bits - 1); }
-        [[nodiscard]] constexpr auto pop_lowest() noexcept -> std::uint32_t {
-            auto const i = lowest_bit();
-            bits &= (bits - 1);
-            return i;
-        }
         [[nodiscard]] constexpr auto begin() const noexcept -> Iterator { return {bits}; }
         [[nodiscard]] constexpr auto end() const noexcept -> Iterator { return {0}; }
     };

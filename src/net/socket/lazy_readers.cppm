@@ -228,9 +228,6 @@ export namespace net {
         auto operator=(LazyReaders const&) -> LazyReaders& = delete;
 
         [[nodiscard]] auto capacity() const noexcept -> std::size_t { return max_capacity_; }
-        auto set_capacity(std::size_t capacity) noexcept -> void {
-            if constexpr (Capacity == 0) max_capacity_ = std::max<std::size_t>(capacity, 1);
-        }
 
         // A request can precede run(), and repeated publication after a slot
         // rotation reuses the already-started slot reader rather than spawning.

@@ -365,6 +365,5 @@ export namespace dns_shared {
             std::lock_guard lock(mutex_);
             return direct_;
         }
-        [[nodiscard]] auto backoff_reserved_bytes() const noexcept -> std::size_t { return max_flights_ * sizeof(Backoff); }
     };
 }

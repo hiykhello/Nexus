@@ -4,8 +4,6 @@ import platform.ip_address;
 
 export namespace dns::mdns {
     inline constexpr std::uint16_t port = 5353;
-    inline constexpr std::string_view ipv4_multicast = "224.0.0.251";
-    inline constexpr std::string_view ipv6_multicast = "ff02::fb";
 
     enum class RecordType : std::uint16_t { a = 1, ptr = 12, txt = 16, aaaa = 28, srv = 33, any = 255 };
 

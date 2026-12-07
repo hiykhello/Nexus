@@ -38,13 +38,6 @@ export namespace platform {
 
         ~ExternalTunBridge() { close(); }
 
-        auto set_output_callback(TunBridgeOutputCallback cb, void* ctx = nullptr) noexcept -> void {
-            std::unique_lock lock(mutex_);
-            output_cb_ = cb;
-            output_ctx_ = cb ? ctx : nullptr;
-            inflight_cv_.wait(lock, [&] { return inflight_ == 0; });
-        }
-
         auto set_wake_callback(TunBridgeWakeCallback cb, void* ctx = nullptr) noexcept -> void {
             std::unique_lock lock(mutex_);
             wake_cb_ = cb;

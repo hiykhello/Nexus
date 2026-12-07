@@ -11,7 +11,6 @@ export namespace mux::sing {
     inline constexpr std::uint8_t version_0 = 0;
     inline constexpr std::uint8_t version_1 = 1;
     inline constexpr std::uint8_t proto_smux = 0;
-    inline constexpr std::uint8_t proto_yamux = 1;
     inline constexpr std::uint8_t proto_h2mux = 2;
     inline constexpr std::uint16_t flag_udp = 1;
     inline constexpr std::uint16_t flag_addr = 2;

@@ -3,7 +3,6 @@ export import net.datagram_frame;
 import std;
 
 export namespace uot {
-    inline constexpr std::string_view v1_destination="sp.udp-over-tcp.arpa";
     inline constexpr std::string_view v2_destination="sp.v2.udp-over-tcp.arpa";
     using Family=net::ProxyAddressFamily;
     using Address=net::ProxyAddress;

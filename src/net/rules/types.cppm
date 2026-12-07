@@ -57,15 +57,6 @@ export namespace rules {
         if (text == "other") return NetworkType::other;
         return {};
     }
-    [[nodiscard]] inline constexpr auto network_type_name(NetworkType type) noexcept -> std::string_view {
-        switch (type) {
-        case NetworkType::wifi: return "wifi";
-        case NetworkType::cellular: return "cellular";
-        case NetworkType::ethernet: return "ethernet";
-        case NetworkType::other: return "other";
-        }
-        return "other";
-    }
 
     enum class DnsRuleStrategy : std::uint8_t { prefer_ipv4, prefer_ipv6, ipv4_only, ipv6_only };
     [[nodiscard]] inline constexpr auto parse_dns_rule_strategy(std::string_view text) noexcept -> std::optional<DnsRuleStrategy> {

@@ -102,9 +102,6 @@ export namespace openvpn {
         [[nodiscard]] auto staged_key_id() const noexcept -> std::optional<std::uint8_t>;
         [[nodiscard]] auto active_cipher() const noexcept -> Cipher { return active_slot().cipher; }
         [[nodiscard]] auto peer_id() const noexcept -> std::uint32_t { return peer_id_; }
-        [[nodiscard]] auto active_tx_bytes() const noexcept -> std::uint64_t { return active_slot().tx_bytes; }
-        [[nodiscard]] auto active_rx_bytes() const noexcept -> std::uint64_t { return active_slot().rx_bytes; }
         [[nodiscard]] auto active_tx_packets() const noexcept -> std::uint64_t { return active_slot().tx_packets; }
-        [[nodiscard]] auto active_rx_packets() const noexcept -> std::uint64_t { return active_slot().rx_packets; }
     };
 }

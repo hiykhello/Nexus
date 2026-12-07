@@ -276,7 +276,6 @@ export namespace tuic {
             if (fin) s->local_fin = true;
             signal(); return true;
         }
-        auto has_readable(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return s && (!s->rx.empty() || s->peer_fin || s->reset_flag); }
         auto stream_eof(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return !s || (s->rx.empty() && s->peer_fin); }
         auto stream_failed(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return !s || s->reset_flag; }
         auto stream_fin_flushed(StreamHandle h) const noexcept -> bool { auto const* s = get(h); return s && !s->reset_flag && s->fin_queued && s->tx.empty(); }
@@ -324,10 +323,6 @@ export namespace tuic {
             auto wire = encode_dissociate(assoc_id);
             if (!open_uni_write(wire)) return false;
             signal(); return true;
-        }
-        auto send_heartbeat() -> bool {
-            if (!authenticated_ || stopping_ || !max_udp_payload_ || datagrams_.size() >= max_datagram_queue) return false;
-            auto hb = encode_heartbeat(); datagrams_.emplace_back(hb.begin(), hb.end()); signal(); return true;
         }
 
         auto early_stream_data(Transport& t, std::uint32_t flags, std::int64_t id, std::uint64_t off, std::span<std::uint8_t const> bytes, void* p) -> int {

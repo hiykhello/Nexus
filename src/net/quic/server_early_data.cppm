@@ -64,11 +64,6 @@ export namespace quic {
             if (!store_.publish(std::move(entry), now)) return false;
             record_suite_locked(id, suite); return true;
         }
-        auto record_suite(std::array<std::uint8_t, 32> const& id, std::uint16_t suite) -> void { std::lock_guard lk(mu_); record_suite_locked(id, suite); }
-        [[nodiscard]] auto ticket_suite(std::span<std::uint8_t const> id) const noexcept -> std::optional<std::uint16_t> {
-            if (id.size() != 32) return {};
-            std::lock_guard lk(mu_); return find_suite_locked(id);
-        }
         [[nodiscard]] auto try_consume_early(std::span<std::uint8_t const> id) -> bool {
             if (id.size() != 32) return false;
             std::lock_guard lk(mu_); return consume_locked(id);

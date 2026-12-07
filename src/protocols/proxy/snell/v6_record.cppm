@@ -222,7 +222,6 @@ export namespace snell::v6 {
 
         [[nodiscard]] auto mode() const noexcept -> Mode { return mode_; }
         [[nodiscard]] auto salt() const noexcept -> std::array<std::uint8_t, salt_len> { return salt_; }
-        [[nodiscard]] auto salt_sent() const noexcept -> bool { return salt_sent_; }
 
         [[nodiscard]] auto estimate_stream_wire_size(std::size_t payload_size, std::int64_t now_unix) const noexcept -> std::size_t {
             if (payload_size == 0) return 0;

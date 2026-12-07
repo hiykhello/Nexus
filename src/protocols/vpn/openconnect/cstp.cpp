@@ -56,9 +56,7 @@ namespace openconnect {
     }
 
     auto Session::handle_frame(CstpFrame const& frame) -> std::optional<CstpFrame> {
-        ++rx_frames_;
         if (frame.type == CstpType::dpd_req) {
-            ++tx_frames_;
             return CstpFrame{.type = CstpType::dpd_resp, .payload = frame.payload};
         }
         if (frame.type == CstpType::disconnect) {
@@ -69,12 +67,10 @@ namespace openconnect {
     }
 
     auto Session::make_dpd_req() -> CstpFrame {
-        ++tx_frames_;
         return CstpFrame{.type = CstpType::dpd_req, .payload = {}};
     }
 
     auto Session::make_keepalive() -> CstpFrame {
-        ++tx_frames_;
         return CstpFrame{.type = CstpType::keepalive, .payload = {}};
     }
 }

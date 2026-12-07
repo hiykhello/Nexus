@@ -17,7 +17,6 @@ export namespace tailscale::magic_dns {
     struct ResolverEndpoint {
         std::string addr;
         std::uint16_t port = 53;
-        bool bootstrap_only = false;
         bool use_with_exit_node = false;
         auto operator==(ResolverEndpoint const&) const -> bool = default;
     };

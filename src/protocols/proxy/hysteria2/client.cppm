@@ -295,7 +295,6 @@ export namespace hysteria2 {
         }
         // The caller must also join any scheduled run() task before destruction.
         auto drained() const noexcept -> bool {return !driver_.running() && port_.drained();}
-        auto native_failure() const noexcept -> int {return factory_.failure;}
     };
     using Client=BasicClient<corosio::udp_socket>;
 }

@@ -18,9 +18,7 @@ export namespace ssh {
     inline constexpr std::uint8_t kMsgUserauthFailure = 51;
     inline constexpr std::uint8_t kMsgUserauthSuccess = 52;
     inline constexpr std::uint8_t kMsgUserauthBanner = 53;
-    inline constexpr std::uint8_t kMsgUserauthPkOk = 60;
     inline constexpr std::uint8_t kMsgGlobalRequest = 80;
-    inline constexpr std::uint8_t kMsgRequestSuccess = 81;
     inline constexpr std::uint8_t kMsgRequestFailure = 82;
     inline constexpr std::uint8_t kMsgChannelOpen = 90;
     inline constexpr std::uint8_t kMsgChannelOpenConfirm = 91;

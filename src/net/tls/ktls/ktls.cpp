@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <cstring>
 #include <linux/tls.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -385,7 +384,7 @@ namespace tls {
 
     auto KtlsSession::recv_record(int fd, std::span<std::uint8_t> out) -> KtlsRecvResult {
         if (!rx_active_ || rx_closed_ || failed_ || !ops_.recv_record_fn || out.empty())
-            return {KtlsRecvKind::io_error, 0, 0, EINVAL};
+            return {KtlsRecvKind::io_error};
         if (rx_buf_off_ < rx_buf_len_) {
             auto take = std::min(out.size(), rx_buf_len_ - rx_buf_off_);
             std::copy_n(rx_buffered_.begin() + static_cast<std::ptrdiff_t>(rx_buf_off_), take, out.begin());
@@ -402,9 +401,9 @@ namespace tls {
         int err = 0;
         auto n = ops_.recv_record_fn(fd, dst.data(), dst.size(), &rtype, &err);
         if (n < 0) {
-            if (err == EAGAIN || err == EWOULDBLOCK) return {KtlsRecvKind::would_block, 0, 0, err};
+            if (err == EAGAIN || err == EWOULDBLOCK) return {KtlsRecvKind::would_block};
             failed_ = true;
-            return {err == EBADMSG ? KtlsRecvKind::protocol_error : KtlsRecvKind::io_error, 0, 0, err};
+            return {err == EBADMSG ? KtlsRecvKind::protocol_error : KtlsRecvKind::io_error};
         }
         if (n == 0) {
             if (!rx_closed_ || !handshake_pending_.empty()) {

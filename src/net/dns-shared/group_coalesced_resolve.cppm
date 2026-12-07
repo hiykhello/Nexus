@@ -158,9 +158,8 @@ export namespace dns_shared {
             return std::nullopt;
         }
     public:
-        template<bool Full>
-        [[nodiscard]] auto try_resolve_cached_impl(io::endpoint upstream, std::uint64_t view, std::string_view name,
-            Clock::time_point deadline) -> std::optional<std::expected<d::detail::AddressResult<Full>, d::detail::ResolveError>> {
+        [[nodiscard]] auto try_resolve_cached(io::endpoint upstream, std::uint64_t view, std::string_view name,
+            Clock::time_point deadline) -> std::optional<std::expected<std::vector<d::Address>, d::detail::ResolveError>> {
             using Error = d::detail::ResolveError;
             if (started_ || canceled_) return std::nullopt;
             if (subnet_ && !d::valid_client_subnet(*subnet_)) return std::unexpected(Error::state);
@@ -168,7 +167,7 @@ export namespace dns_shared {
             if (tp >= deadline) return std::unexpected(Error::timeout);
             auto const ms_val = std::chrono::duration_cast<std::chrono::milliseconds>(tp.time_since_epoch()).count();
             auto const now = ms_val < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(ms_val);
-            d::detail::AddressAnswers<Full> answers;
+            d::detail::AddressAnswers<false> answers;
             auto types = d::detail::address_types(strategy_);
             auto count = d::detail::address_type_count(strategy_);
             for (unsigned i = 0; i < count; ++i) {
@@ -215,14 +214,6 @@ export namespace dns_shared {
             auto result = answers.finish();
             if (!result) co_return std::unexpected(result.error());
             co_return result;
-        }
-        [[nodiscard]] auto try_resolve_cached(io::endpoint upstream, std::uint64_t view, std::string_view name, Clock::time_point deadline)
-            -> std::optional<std::expected<std::vector<d::Address>, d::detail::ResolveError>> {
-            return try_resolve_cached_impl<false>(upstream, view, name, deadline);
-        }
-        [[nodiscard]] auto try_resolve_cached_answer(io::endpoint upstream, std::uint64_t view, std::string_view name, Clock::time_point deadline)
-            -> std::optional<std::expected<d::AddressAnswer, d::detail::ResolveError>> {
-            return try_resolve_cached_impl<true>(upstream, view, name, deadline);
         }
         auto resolve(io::endpoint upstream, std::uint64_t view, std::string name, Clock::time_point deadline)
             -> capy::task<std::expected<std::vector<d::Address>, d::detail::ResolveError>> {

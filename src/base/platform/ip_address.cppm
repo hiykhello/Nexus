@@ -25,9 +25,6 @@ export namespace platform {
         if constexpr (std::endian::native == std::endian::little) return std::byteswap(v);
         else return v;
     }
-    [[nodiscard]] constexpr auto net_to_host32(std::uint32_t v) noexcept -> std::uint32_t {
-        return host_to_net32(v);
-    }
 
     namespace ip_detail {
         [[nodiscard]] constexpr auto hex_digit(char c) noexcept -> int {

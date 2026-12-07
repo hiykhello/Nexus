@@ -168,11 +168,6 @@ export namespace cli::run_detail {
             auto it = std::ranges::find_if(entries_, [&](auto const& e) { return e.spec.url == url; });
             return it != entries_.end() ? std::optional(it->next_refresh) : std::nullopt;
         }
-        [[nodiscard]] auto fetched_at_for(std::string_view url) const -> std::optional<std::uint64_t> {
-            std::lock_guard lock(mutex_);
-            auto it = std::ranges::find_if(entries_, [&](auto const& e) { return e.spec.url == url; });
-            return it != entries_.end() ? std::optional(it->fetched_at) : std::nullopt;
-        }
         [[nodiscard]] auto consume_updated() noexcept -> bool { return updated_.exchange(false, std::memory_order_acq_rel); }
 
         auto fetch_initial(config::Config const& config, std::string_view source, RuleFileInput& input)

@@ -142,7 +142,6 @@ export namespace net {
             kind_ = Kind::none; tcp_ = nullptr; fast_ = nullptr; lower_ = {};
         }
 
-        [[nodiscard]] auto is_physical() const noexcept -> bool { return kind_ == Kind::tcp; }
         [[nodiscard]] auto native_handle() const noexcept -> int {
             return kind_ == Kind::tcp && tcp_ ? static_cast<int>(tcp_->native_handle()) : -1;
         }

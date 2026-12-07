@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <cstring>
 #include <netinet/in.h>
 #include <netinet/udp.h>
 #include <sys/socket.h>
@@ -242,10 +241,7 @@ namespace platform {
         if (self.gso_enabled_ && seg_count > 1 && seg_count <= 64) {
             auto fn = custom_gso ? custom_gso : default_send_gso;
             int err = fn(fd, peer, peer_len, payload, segment_size);
-            if (err == 0) {
-                ++self.gso_bursts_;
-                return payload.size();
-            }
+            if (err == 0) return payload.size();
             if (gso_unsupported_error(err)) {
                 self.gso_enabled_ = false;
                 ++self.fallback_bursts_;

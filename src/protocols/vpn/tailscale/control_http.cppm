@@ -5,7 +5,7 @@ import http.header;
 export namespace tailscale::control_http {
     using Clock=std::chrono::steady_clock;
     inline constexpr std::size_t initiation_bytes=101,max_authority_bytes=512;
-    inline constexpr std::size_t early_protocol_limit=10<<20,max_early_payload=64<<10,max_map_frame=4<<20;
+    inline constexpr std::size_t max_early_payload=64<<10,max_map_frame=4<<20;
     inline constexpr std::string_view upgrade_protocol="tailscale-control-protocol";
     enum class Error { state,closed,timeout,capacity,overlap,authority,initiation,header,status,upgrade,body,size,truncated };
     struct Feed {std::size_t consumed=0;bool ready=false;std::optional<Error> error;};

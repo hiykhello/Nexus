@@ -34,7 +34,6 @@ export namespace tls {
         KtlsRecvKind kind = KtlsRecvKind::io_error;
         std::size_t bytes = 0;
         std::uint8_t alert_description = 0;
-        int sys_errno = 0;
     };
 
     // Encoded kernel tls12_crypto_info_* blob (cleansed on destruction).
@@ -132,11 +131,9 @@ export namespace tls {
         auto operator=(KtlsSession&&) noexcept -> KtlsSession& = default;
         ~KtlsSession() { crypto::cleanse(handshake_pending_); crypto::cleanse(rx_buffered_); }
 
-        [[nodiscard]] auto ulp_attached() const noexcept -> bool { return ulp_attached_; }
         [[nodiscard]] auto tx_active() const noexcept -> bool { return tx_active_ && !failed_; }
         [[nodiscard]] auto rx_active() const noexcept -> bool { return rx_active_ && !failed_; }
         [[nodiscard]] auto tx_closed() const noexcept -> bool { return tx_closed_; }
-        [[nodiscard]] auto key_update_supported() const noexcept -> bool { return key_update_supported_; }
         [[nodiscard]] auto tx_rekey_required() const noexcept -> bool { return tx_records_ >= kMaxTxRecords; }
         [[nodiscard]] auto failed() const noexcept -> bool { return failed_; }
 

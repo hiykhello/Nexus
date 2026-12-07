@@ -81,7 +81,6 @@ export namespace naive {
     public:
         explicit PaddingEncoder(bool enabled = true) noexcept : enabled_(enabled) {}
         [[nodiscard]] auto enabled() const noexcept -> bool { return enabled_; }
-        [[nodiscard]] auto frames_sent() const noexcept -> std::uint8_t { return frames_sent_; }
         [[nodiscard]] auto in_passthrough() const noexcept -> bool {
             return !enabled_ || frames_sent_ >= kFirstPaddings;
         }

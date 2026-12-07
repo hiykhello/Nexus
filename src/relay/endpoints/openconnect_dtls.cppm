@@ -167,7 +167,6 @@ export namespace relay::oc_detail {
         [[nodiscard]] auto established() const noexcept -> bool {
             return enabled && udp.has_value() && dtls.established() && final_flight_sent;
         }
-        [[nodiscard]] auto strict_mode() const noexcept -> bool { return !allow_fallback; }
         [[nodiscard]] auto may_send_cstp_data() const noexcept -> bool { return allow_fallback; }
 
         auto mark_final_flight_sent(std::uint64_t now_ms) noexcept -> void {

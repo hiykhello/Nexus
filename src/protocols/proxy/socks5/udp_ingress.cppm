@@ -185,13 +185,6 @@ export namespace socks5 {
         [[nodiscard]] auto deferred_bytes() const noexcept -> std::size_t { return deferred_bytes_; }
         // The returned data borrows the driver until completion, discard or close.
         [[nodiscard]] auto pending_domain() const noexcept -> std::optional<UdpDatagram>;
-        // The admitted datagram peer stays fixed while its domain is pending.
-        [[nodiscard]] auto pending_domain_source() const noexcept -> std::optional<UdpPeer> {
-            return domain_pending_ ? std::optional<UdpPeer>{input_source_} : std::nullopt;
-        }
-        [[nodiscard]] auto pending_domain_deadline() const noexcept -> std::chrono::steady_clock::time_point {
-            return input_metadata_.deadline;
-        }
         // Failure leaves the request pending, allowing another candidate or retry.
         [[nodiscard]] auto send_resolved(UdpPeer candidate) -> std::expected<void,UdpDirectError>;
         auto discard_domain() noexcept -> void;

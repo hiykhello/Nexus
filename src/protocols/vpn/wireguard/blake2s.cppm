@@ -118,13 +118,6 @@ export namespace wireguard::blake2s {
         auto updated=state->update(input); if (!updated) return std::unexpected(updated.error());
         return state->finish();
     }
-    template<std::size_t Size=32> requires (Size>0 && Size<=32)
-    [[nodiscard]] auto digest_parts(std::initializer_list<std::span<std::uint8_t const>> input,std::span<std::uint8_t const> key={}) noexcept
-        -> std::expected<std::array<std::uint8_t,Size>,Error> {
-        auto state=State<Size>::keyed(key); if (!state) return std::unexpected(state.error());
-        for (auto part:input) { auto updated=state->update(part); if (!updated) return std::unexpected(updated.error()); }
-        return state->finish();
-    }
     // WireGuard's HKDF uses HMAC-BLAKE2s, while its MAC1/MAC2 use native keyed
     // BLAKE2s-128. The two constructions are intentionally separate.
     [[nodiscard]] inline auto hmac_to(std::span<std::uint8_t,32> output,std::span<std::uint8_t const> key,

@@ -353,7 +353,7 @@ namespace tailscale::control_messages {
     }
     auto MapCandidate::view() const noexcept -> std::expected<MapView,Failure> {
         if (!ready_) return failure(Error::state);
-        return MapView{origin_,mode_,keep_alive_,original_map_,session_handle_,sequence_,derp_map_,dns_config_,domain_,control_time_,self_presence_,peers_presence_,changed_presence_,removed_presence_,
+        return MapView{origin_,mode_,keep_alive_,original_map_,session_handle_,sequence_,derp_map_,dns_config_,domain_,control_time_,peers_presence_,changed_presence_,removed_presence_,
             self_ ? &*self_ : nullptr,{peers_.data(),peers_.size()},{changed_.data(),changed_.size()},{removed_.data(),removed_.size()}};
     }
     auto MapCandidate::parse(std::span<std::uint8_t const> input,DecodeOrigin const& origin,FilterFields* filters) noexcept -> std::expected<void,Failure> {

@@ -24,7 +24,6 @@ export namespace openvpn {
     public:
         [[nodiscard]] auto check_and_accept(std::uint32_t packet_id) noexcept -> bool;
         auto reset() noexcept -> void { highest_ = 0; bitmap_ = 0; initialized_ = false; }
-        [[nodiscard]] auto highest() const noexcept -> std::uint32_t { return highest_; }
     };
 
     [[nodiscard]] auto encode_control_packet(ControlPacket const& pkt) -> std::expected<std::vector<std::uint8_t>, std::string>;

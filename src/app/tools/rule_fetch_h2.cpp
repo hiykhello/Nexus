@@ -79,7 +79,6 @@ namespace cli::rule_fetch {
 
     class Http2Pool::Connection {
     public:
-        static constexpr std::size_t streams=8;
         struct Lower {
             Http2Stream& stream;
 

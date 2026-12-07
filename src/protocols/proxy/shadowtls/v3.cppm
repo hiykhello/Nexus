@@ -3,7 +3,6 @@ import std;
 import crypto;
 
 export namespace shadowtls {
-    inline constexpr std::uint8_t tls_record_change_cipher_spec = 20;
     inline constexpr std::uint8_t tls_record_alert = 21;
     inline constexpr std::uint8_t tls_record_handshake = 22;
     inline constexpr std::uint8_t tls_record_application_data = 23;
@@ -106,7 +105,6 @@ export namespace shadowtls {
         [[nodiscard]] auto handshake() const noexcept -> std::span<std::uint8_t const> {
             return std::span(hs_buf_).first(msg_len_);
         }
-        [[nodiscard]] auto wire_records() const noexcept -> std::span<std::uint8_t const> { return wire_; }
         [[nodiscard]] auto take_wire_records() noexcept -> std::vector<std::uint8_t> { return std::move(wire_); }
         [[nodiscard]] auto record_count() const noexcept -> std::size_t { return records_; }
         [[nodiscard]] auto too_large() const noexcept -> bool { return too_large_; }

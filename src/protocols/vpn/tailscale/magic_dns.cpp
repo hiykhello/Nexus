@@ -73,7 +73,7 @@ namespace tailscale::magic_dns {
                     if (!p) return std::nullopt;
                     port = *p;
                 }
-                return ResolverEndpoint{std::string(raw), port, false, use_with_exit_node};
+                return ResolverEndpoint{std::string(raw), port, use_with_exit_node};
             }
             std::uint16_t port = 53;
             std::string host;
@@ -100,7 +100,7 @@ namespace tailscale::magic_dns {
                 }
             }
             if (host.empty()) return std::nullopt;
-            return ResolverEndpoint{std::move(host), port, false, use_with_exit_node};
+            return ResolverEndpoint{std::move(host), port, use_with_exit_node};
         }
 
         auto label_suffix_match(std::string_view name, std::string_view suffix) noexcept -> bool {

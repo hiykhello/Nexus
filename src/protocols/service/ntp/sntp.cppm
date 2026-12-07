@@ -76,11 +76,6 @@ export namespace ntp {
         [[nodiscard]] auto sync_count(this ClockCalibrator const& self) noexcept -> std::uint64_t {
             return self.sync_count_.load(std::memory_order_relaxed);
         }
-        [[nodiscard]] auto calibrated_unix_seconds(this ClockCalibrator const& self) noexcept -> std::int64_t {
-            auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
-            return (now_ms + self.offset_ms()) / 1000;
-        }
     };
 
     inline auto reset_offset() noexcept -> void {

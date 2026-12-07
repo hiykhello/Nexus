@@ -157,7 +157,6 @@ export namespace openconnect {
 
         [[nodiscard]] auto active() const noexcept -> bool { return active_; }
         [[nodiscard]] auto reason() const noexcept -> FallbackReason { return reason_; }
-        [[nodiscard]] auto missed_dpd() const noexcept -> std::uint32_t { return missed_dpd_; }
     };
 
     [[nodiscard]] auto parse_dtls_cipher_name(std::string_view name) noexcept -> std::optional<DtlsCipher>;

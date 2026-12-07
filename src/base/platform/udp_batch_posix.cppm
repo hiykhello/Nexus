@@ -74,13 +74,11 @@ export namespace platform {
     // kernels/NICs that return EIO/EINVAL/EOPNOTSUPP/ENOPROTOOPT/EMSGSIZE.
     class UdpGsoSender {
         bool gso_enabled_ = true;
-        std::uint64_t gso_bursts_ = 0;
         std::uint64_t fallback_bursts_ = 0;
     public:
         explicit UdpGsoSender(bool enable_gso = true) noexcept : gso_enabled_(enable_gso) {}
 
         [[nodiscard]] auto gso_enabled(this UdpGsoSender const& self) noexcept -> bool { return self.gso_enabled_; }
-        [[nodiscard]] auto gso_bursts(this UdpGsoSender const& self) noexcept -> std::uint64_t { return self.gso_bursts_; }
         [[nodiscard]] auto fallback_bursts(this UdpGsoSender const& self) noexcept -> std::uint64_t {
             return self.fallback_bursts_;
         }

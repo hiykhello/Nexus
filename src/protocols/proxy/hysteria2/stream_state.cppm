@@ -37,7 +37,6 @@ export namespace hysteria2 {
             :id(id),generation(generation),input(memory,input_limit) {
             if (!server) decoder.template emplace<TcpResponseDecoder>();
         }
-        auto complete_header() const noexcept -> bool { return header_done; }
         auto address() const noexcept -> std::string_view {
             if (auto* decoder=std::get_if<TcpRequestDecoder>(&this->decoder)) {
                 if (auto request=decoder->request()) return request->address;

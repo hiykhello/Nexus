@@ -11,8 +11,6 @@ import tls.certificate_trust;
 namespace tls {
     namespace {
         using Error=Tls12ClientError;
-        constexpr std::size_t handshake_limit=4194300;
-        constexpr std::array<std::uint16_t,4> groups{29,23,24,25};
         constexpr std::array<std::uint16_t,9> signatures{
             0x0403,0x0503,0x0603,0x0804,0x0805,0x0806,0x0401,0x0501,0x0601
         };

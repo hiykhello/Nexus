@@ -1,5 +1,3 @@
-module;
-#include <string.h>
 module cli.outbounds;
 import std;
 import utility;
@@ -70,7 +68,7 @@ namespace cli {
                 return std::isalnum(c) || c == '-' || c == '_' || c == '.';
             });
         };
-        auto dynamic_dns = std::make_shared<config::DnsRouting>();
+        config::DnsRouting dynamic_dns;
         for (auto const& dns_srv : cfg.servers) {
             relay::DnsServer entry;
             if (dns_srv.upstream) entry={dns_srv.upstream->address,dns_srv.upstream->ipv6,dns_srv.upstream->port,
@@ -81,9 +79,9 @@ namespace cli {
             if (dns_srv.kind == config::DnsServerKind::standard) {
                 if (valid_dns_tag(dns_srv.name)) entry.name = dns_srv.name;
                 else if (dns_srv.upstream && dns_srv.upstream->host.empty())
-                    dynamic_dns->servers.push_back(dns_srv);
+                    dynamic_dns.servers.push_back(dns_srv);
             } else {
-                dynamic_dns->servers.push_back(dns_srv);
+                dynamic_dns.servers.push_back(dns_srv);
             }
             if (routing.servers.size() < protection.size())
                 entry.protection=protection[routing.servers.size()];
@@ -93,7 +91,7 @@ namespace cli {
             entry.proxy_detour=(dns_srv.upstream && (dns_srv.upstream->detour_index || dns_srv.upstream->detour_group)) || endpoint_tunnel;
             routing.servers.push_back(std::move(entry));
         }
-        if (!dynamic_dns->servers.empty()) {
+        if (!dynamic_dns.servers.empty()) {
             cli::ensure_vpn_dns_bridge_registered(); cli::ensure_tailscale_dns_metadata_hook();
             struct DynamicDnsPublisher {
                 config::DnsRouting dcfg; std::uint64_t config_generation = 0; std::mutex mu;
@@ -112,7 +110,7 @@ namespace cli {
                 auto refresh() noexcept -> void { try { std::lock_guard lk(mu); snapshot.store(build(), std::memory_order_release); } catch (...) {} }
             };
             auto pub = std::make_shared<DynamicDnsPublisher>();
-            pub->dcfg = std::move(*dynamic_dns); pub->config_generation = config_generation; pub->refresh();
+            pub->dcfg = std::move(dynamic_dns); pub->config_generation = config_generation; pub->refresh();
             pub->sub = cli::subscribe_endpoint_dns_metadata([w = std::weak_ptr<DynamicDnsPublisher>(pub)]() noexcept { if (auto p = w.lock()) p->refresh(); });
             routing.active_dns_context = [pub = std::move(pub)]() -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
                 return cli::endpoint_dns_metadata_epoch() == 0 ? pub->build() : pub->snapshot.load(std::memory_order_acquire);

@@ -167,7 +167,6 @@ export namespace platform {
 
     namespace linux_socket_abi {
         using SetOptionSignature = int (*)(int, int, int, void const*, unsigned int) noexcept;
-        using GetOptionSignature = int (*)(int, int, int, void*, unsigned int*) noexcept;
         inline constexpr int socket_level = 1, tcp_level = 6, tcp_nodelay = 1, keepalive = 9;
         inline constexpr int keepalive_idle = 4, keepalive_interval = 5, keepalive_count = 6, tcp_user_timeout = 18;
         inline constexpr int bind_to_device = 25, bind_to_ifindex = 62, mark = 36, reuse_addr = 2, reuse_port = 15;

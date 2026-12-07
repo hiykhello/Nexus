@@ -14,9 +14,6 @@ export namespace memory {
         static constexpr auto ios_ne_50mib() noexcept -> WatchdogPolicy {
             return {36ull * 1024 * 1024, 44ull * 1024 * 1024, 48ull * 1024 * 1024, 2000};
         }
-        static constexpr auto router_128mib() noexcept -> WatchdogPolicy {
-            return {64ull * 1024 * 1024, 88ull * 1024 * 1024, 104ull * 1024 * 1024, 5000};
-        }
     };
 
     struct MemorySample {

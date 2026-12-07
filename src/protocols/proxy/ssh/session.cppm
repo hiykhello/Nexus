@@ -31,7 +31,7 @@ export namespace ssh {
         RekeyState rekey_state_ = RekeyState::idle;
         bool closed_ = false, running_ = false, authed_ = false, strict_kex_ = false, want_local_rekey_ = false;
         std::size_t active_channels_ = 0;
-        std::chrono::milliseconds close_reclaim_timeout_{5000};
+        static constexpr std::chrono::milliseconds close_reclaim_timeout_{5000};
 
         auto wait_event(capy::async_event& ev, Deadline dl) -> capy::task<bool> {
             auto op = ev.wait();
@@ -331,7 +331,6 @@ export namespace ssh {
         auto usable() const noexcept -> bool { return !closed_ && authed_; }
         auto available() const noexcept -> bool { return usable() && active_channels_ < kMaxChannels; }
         auto rekey_count() const noexcept -> std::uint64_t { return rekey_.count; }
-        auto set_close_reclaim_timeout(std::chrono::milliseconds d) noexcept -> void { close_reclaim_timeout_ = d; }
         auto set_rekey_limits(std::uint64_t bytes, std::uint32_t pkts = kMaxEncryptedPackets - 65536u,
                               std::chrono::milliseconds iv = std::chrono::hours(1)) noexcept -> void { rekey_.set_limits(bytes, pkts, iv); }
         auto cancel() noexcept -> void { closed_ = true; ka_stop_.set(); ctrl_ev_.set(); changed_.set(); opened_.set(); rekey_ev_.set(); stream_.cancel(); }
