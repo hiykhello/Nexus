@@ -394,6 +394,7 @@ namespace desktop_ui_helpers {
         ws.set_host_tun_exclude_private(ctx.host.tun_route_exclude_private);
         ws.set_host_tun_exclude_cidr(slint::SharedString(join_csv(ctx.host.tun_route_exclude)));
         ws.set_host_tun_udp_mapping(slint::SharedString(ctx.host.tun_udp_mapping.empty() ? "address-port-dependent" : ctx.host.tun_udp_mapping));
+        ws.set_host_tun_udp_filtering(slint::SharedString(ctx.host.tun_udp_filtering));
         ws.set_host_auto_detect_interface(ctx.host.auto_detect_interface); ws.set_host_find_process(ctx.host.find_process);
         ws.set_host_bind_iface(slint::SharedString(ctx.host.bind_interface));
         ws.set_host_workers(slint::SharedString(std::to_string(ctx.host.workers)));

@@ -180,6 +180,7 @@ export component AboutPanel inherits VerticalLayout {
     callback ui-prefs-changed();
     callback grant-tun-privilege();
     callback revoke-tun-privilege();
+    callback open-inbounds();
 
     property <bool> is-compact: LayoutMetrics.is-compact-w(root.window-width);
     property <bool> about-two-col: root.window-width >= 840px;
@@ -257,6 +258,7 @@ export component AboutPanel inherits VerticalLayout {
                     prefs-changed => { root.tray-prefs-changed(); }
                     grant-tun-privilege => { root.grant-tun-privilege(); }
                     revoke-tun-privilege => { root.revoke-tun-privilege(); }
+                    open-inbounds => { root.open-inbounds(); }
                 }
 
                 if root.active-subtab == 2 : StorageSettingsCard {}

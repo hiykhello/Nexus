@@ -36,6 +36,7 @@ export component AppWindow inherits Window {
     preferred-height: 760px;
 
     in-out property <int> active-tab: 0; // 0: Dashboard, 1: Proxies, 2: Subscriptions, 3: Routing, 4: DNS & Inbounds, 5: Connections, 6: Logs, 7: Settings
+    in-out property <int> host-subtab: 0;
     in-out property <int> settings-subtab: 0;
     in-out property <bool> rule-modal-open: false;
     in-out property <int> rule-modal-tab: 0;
@@ -352,6 +353,7 @@ export component AppWindow inherits Window {
                                 import-clipboard => { WorkspaceState.import-clipboard-uris(); }
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
+                                open-inbounds => { root.host-subtab = 1; root.active-tab = 4; }
                             }
 
                             if active-tab == 1 : ProxiesPanel {
@@ -393,6 +395,9 @@ export component AppWindow inherits Window {
                             if active-tab == 4 : WorkspaceHostPortableView {
                                 window-width: root.width;
                                 vertical-stretch: 1;
+                                sub-tab <=> root.host-subtab;
+                                copy-text(t) => { root.copy-text(t); }
+                                open-tun-auth => { root.settings-subtab = 1; root.active-tab = 7; }
                             }
 
                             if active-tab == 5 : ConnectionsPanel {
@@ -442,6 +447,7 @@ export component AppWindow inherits Window {
                                 tray-prefs-changed => { root.tray-prefs-changed(); }
                                 ui-prefs-changed => { root.ui-prefs-changed(); }
                                 grant-tun-privilege => { root.grant-tun-privilege(); } revoke-tun-privilege => { root.revoke-tun-privilege(); }
+                                open-inbounds => { root.host-subtab = 1; root.active-tab = 4; }
                             }
                         }
                         }

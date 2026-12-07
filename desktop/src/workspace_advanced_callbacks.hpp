@@ -63,6 +63,7 @@ namespace desktop_ui_helpers {
             next_host.tun_route_exclude_private = g.get_host_tun_exclude_private();
             next_host.tun_route_exclude = split_csv_trim(std::string_view(g.get_host_tun_exclude_cidr()));
             next_host.tun_udp_mapping = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_udp_mapping())));
+            next_host.tun_udp_filtering = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_udp_filtering())));
             next_host.auto_detect_interface = g.get_host_auto_detect_interface();
             next_host.find_process = g.get_host_find_process();
             next_host.bind_interface = std::string(trim_ascii_ws(std::string_view(g.get_host_bind_iface())));

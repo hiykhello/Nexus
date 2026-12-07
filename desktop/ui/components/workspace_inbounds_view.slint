@@ -1,0 +1,446 @@
+import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
+import { Theme } from "../theme.slint";
+import { WorkspaceState } from "../workspace_state.slint";
+import { IconActionButton } from "icon_button.slint";
+import { NexusButton } from "nexus_buttons.slint";
+import { NexusSwitch } from "nexus_controls.slint";
+import { NexusInput } from "nexus_primitives.slint";
+import { NexusSelect } from "nexus_select.slint";
+
+component InboundProtoCard inherits Rectangle {
+    in property <string> title;
+    in property <string> default-listen;
+    in-out property <bool> enabled: false;
+    in-out property <string> listen: "";
+    callback copy-clicked(string);
+
+    border-radius: 18px;
+    border-width: root.enabled ? 1.5px : 0px;
+    border-color: root.enabled ? Theme.accent : transparent;
+    background: root.enabled ? Theme.accent-soft : Theme.well-bg;
+    animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.title;
+                font-size: 14px;
+                font-weight: 800;
+                color: root.enabled ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                NexusSwitch {
+                    checked <=> root.enabled;
+                }
+            }
+        }
+
+        NexusInput {
+            input-height: 34px;
+            elevated: true;
+            mono: true;
+            text <=> root.listen;
+            placeholder-text: root.default-listen;
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            NexusButton {
+                btn-height: 28px;
+                elevated: true;
+                has-icon: true;
+                icon: @image-url("../icons/copy.svg");
+                label: I18n.t("复制", "Copy");
+                clicked => { root.copy-clicked(root.listen != "" ? root.listen : root.default-listen); }
+            }
+            NexusButton {
+                btn-height: 28px;
+                elevated: true;
+                has-icon: true;
+                icon: @image-url("../icons/reload.svg");
+                label: I18n.t("默认", "Reset");
+                clicked => { root.listen = root.default-listen; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+component MtuPresetButton inherits Rectangle {
+    in property <string> value;
+    in property <bool> active: false;
+    callback clicked();
+
+    forward-focus: fs;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 54px;
+    height: 34px;
+    border-radius: 17px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    background: root.active
+        ? Theme.pill-active-bot
+        : ta.pressed ? Theme.control-fill-pressed
+        : ta.has-hover ? Theme.inset-bg
+        : Theme.well-bg;
+    animate background { duration: Motion.fast; }
+
+    accessible-role: button;
+    accessible-label: "MTU " + root.value;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    Text {
+        text: root.value;
+        font-size: 12px;
+        font-weight: root.active ? 700 : 600;
+        font-family: Theme.mono-font;
+        color: root.active ? Theme.pill-active-fg : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component WorkspaceInboundsView inherits VerticalLayout {
+    in property <length> grid-w: 960px;
+    callback copy-text(string);
+    callback open-tun-auth();
+
+    property <bool> three-col: root.grid-w >= 760px;
+    property <bool> show-tun-details: true;
+
+    spacing: 14px;
+
+    if WorkspaceState.host-notice != "" : Rectangle {
+        border-radius: 16px;
+        background: Theme.warn-bg;
+        HorizontalLayout {
+            padding: 12px;
+            Text { text: WorkspaceState.host-notice; font-size: 12px; font-weight: 600; color: Theme.warn-fg; wrap: word-wrap; }
+        }
+    }
+
+    // Card 1: Local Inbounds (Mixed / HTTP / SOCKS5 detailed adjustment cards + LAN & Auth)
+    Rectangle {
+        border-radius: Theme.radius-bento;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("本地入站（Mixed / HTTP / SOCKS5）", "Local Inbounds (Mixed / HTTP / SOCKS5)");
+                    font-size: 15px;
+                    font-weight: 800;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/reload.svg");
+                    label: I18n.t("重置默认端口", "Default Ports");
+                    clicked => {
+                        WorkspaceState.host-mixed-listen = "127.0.0.1:7890";
+                        WorkspaceState.host-http-listen = "127.0.0.1:10809";
+                        WorkspaceState.host-socks-listen = "127.0.0.1:10808";
+                    }
+                }
+            }
+
+            if root.three-col : HorizontalLayout {
+                spacing: 12px;
+                InboundProtoCard {
+                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
+                    title: "Mixed";
+                    default-listen: "127.0.0.1:7890";
+                    enabled <=> WorkspaceState.host-enable-mixed;
+                    listen <=> WorkspaceState.host-mixed-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+                InboundProtoCard {
+                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
+                    title: "HTTP";
+                    default-listen: "127.0.0.1:10809";
+                    enabled <=> WorkspaceState.host-enable-http;
+                    listen <=> WorkspaceState.host-http-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+                InboundProtoCard {
+                    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
+                    title: "SOCKS5";
+                    default-listen: "127.0.0.1:10808";
+                    enabled <=> WorkspaceState.host-enable-socks;
+                    listen <=> WorkspaceState.host-socks-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+            }
+
+            if !root.three-col : VerticalLayout {
+                spacing: 10px;
+                InboundProtoCard {
+                    title: "Mixed";
+                    default-listen: "127.0.0.1:7890";
+                    enabled <=> WorkspaceState.host-enable-mixed;
+                    listen <=> WorkspaceState.host-mixed-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+                InboundProtoCard {
+                    title: "HTTP";
+                    default-listen: "127.0.0.1:10809";
+                    enabled <=> WorkspaceState.host-enable-http;
+                    listen <=> WorkspaceState.host-http-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+                InboundProtoCard {
+                    title: "SOCKS5";
+                    default-listen: "127.0.0.1:10808";
+                    enabled <=> WorkspaceState.host-enable-socks;
+                    listen <=> WorkspaceState.host-socks-listen;
+                    copy-clicked(addr) => { root.copy-text(addr); }
+                }
+            }
+
+            Rectangle {
+                border-radius: 16px;
+                background: Theme.well-bg;
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: I18n.t("允许局域网连接与鉴权", "Allow LAN & Auth");
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            NexusSwitch { checked <=> WorkspaceState.host-allow-lan; }
+                        }
+                    }
+
+                    if WorkspaceState.host-allow-lan : HorizontalLayout {
+                        spacing: 10px;
+                        NexusInput { horizontal-stretch: 1; input-height: 34px; elevated: true; mono: true; text <=> WorkspaceState.host-lan-user; placeholder-text: I18n.t("用户名", "Username"); }
+                        NexusInput { horizontal-stretch: 1; input-height: 34px; elevated: true; mono: true; password: true; text <=> WorkspaceState.host-lan-pass; placeholder-text: I18n.t("密码", "Password"); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Card 2: TUN Mode & Detailed Parameters
+    Rectangle {
+        border-radius: Theme.radius-bento;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("TUN 模式", "TUN Mode");
+                    font-size: 15px;
+                    font-weight: 800;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/settings.svg");
+                    label: I18n.t("授权管理", "Auth");
+                    clicked => { root.open-tun-auth(); }
+                }
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/reload.svg");
+                    label: I18n.t("默认参数", "Defaults");
+                    clicked => {
+                        WorkspaceState.host-tun-name = "nexus-tun0";
+                        WorkspaceState.host-tun-mtu = "1400";
+                        WorkspaceState.host-tun-inet4 = "172.19.0.1/30";
+                        WorkspaceState.host-tun-inet6 = "";
+                        WorkspaceState.host-tun-auto-route = true;
+                        WorkspaceState.host-tun-strict-route = false;
+                        WorkspaceState.host-tun-exclude-private = true;
+                        WorkspaceState.host-tun-udp-mapping = "address-port-dependent";
+                        WorkspaceState.host-tun-udp-filtering = "";
+                    }
+                }
+                NexusButton {
+                    btn-height: 30px;
+                    subtle: true;
+                    label: root.show-tun-details ? I18n.t("收起详细", "Collapse") : I18n.t("详细调整", "Details");
+                    clicked => { root.show-tun-details = !root.show-tun-details; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    NexusSwitch { checked <=> WorkspaceState.host-enable-tun; }
+                }
+            }
+
+            // Quick MTU Presets + Custom Input
+            HorizontalLayout {
+                spacing: 8px;
+                Text { width: 76px; text: "MTU"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                MtuPresetButton { value: "1280"; active: WorkspaceState.host-tun-mtu == "1280"; clicked => { WorkspaceState.host-tun-mtu = "1280"; } }
+                MtuPresetButton { value: "1400"; active: WorkspaceState.host-tun-mtu == "1400"; clicked => { WorkspaceState.host-tun-mtu = "1400"; } }
+                MtuPresetButton { value: "1500"; active: WorkspaceState.host-tun-mtu == "1500"; clicked => { WorkspaceState.host-tun-mtu = "1500"; } }
+                MtuPresetButton { value: "9000"; active: WorkspaceState.host-tun-mtu == "9000"; clicked => { WorkspaceState.host-tun-mtu = "9000"; } }
+                NexusInput { width: 92px; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-mtu; placeholder-text: "1400"; }
+            }
+
+            if root.show-tun-details : VerticalLayout {
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { width: 76px; text: I18n.t("网卡名", "Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-name; placeholder-text: "nexus-tun0"; }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { width: 76px; text: I18n.t("UDP 映射", "UDP Map"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    NexusSelect {
+                        horizontal-stretch: 1;
+                        control-height: 34px;
+                        mono: false;
+                        options: ["address-port-dependent", "address-dependent", "endpoint-independent"];
+                        labels: [I18n.t("对称 NAT (严格)", "Symmetric (Strict)"), I18n.t("地址受限", "Address-Dependent"), I18n.t("全锥形 NAT", "Full Cone")];
+                        display-text: WorkspaceState.host-tun-udp-mapping == "address-dependent"
+                            ? I18n.t("地址受限", "Address-Dependent")
+                            : WorkspaceState.host-tun-udp-mapping == "endpoint-independent"
+                            ? I18n.t("全锥形 NAT", "Full Cone")
+                            : I18n.t("对称 NAT (严格)", "Symmetric (Strict)");
+                        current-value <=> WorkspaceState.host-tun-udp-mapping;
+                    }
+                    Text { text: I18n.t("UDP 过滤", "UDP Filter"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    NexusSelect {
+                        horizontal-stretch: 1;
+                        control-height: 34px;
+                        mono: false;
+                        options: ["", "address-port-dependent", "address-dependent", "endpoint-independent"];
+                        labels: [I18n.t("默认 (随映射)", "Default (Auto)"), I18n.t("对称过滤 (严格)", "Symmetric (Strict)"), I18n.t("地址受限", "Address-Dependent"), I18n.t("全锥形过滤", "Full Cone")];
+                        display-text: WorkspaceState.host-tun-udp-filtering == "address-port-dependent"
+                            ? I18n.t("对称过滤 (严格)", "Symmetric (Strict)")
+                            : WorkspaceState.host-tun-udp-filtering == "address-dependent"
+                            ? I18n.t("地址受限", "Address-Dependent")
+                            : WorkspaceState.host-tun-udp-filtering == "endpoint-independent"
+                            ? I18n.t("全锥形过滤", "Full Cone")
+                            : I18n.t("默认 (随映射)", "Default (Auto)");
+                        current-value <=> WorkspaceState.host-tun-udp-filtering;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { width: 76px; text: "IPv4 / v6"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet4; placeholder-text: "172.19.0.1/30"; }
+                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet6; placeholder-text: "fdfe:dcba:9876::1/126"; }
+                }
+
+                Rectangle {
+                    border-radius: 16px;
+                    background: Theme.well-bg;
+                    HorizontalLayout {
+                        padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
+                        FlexboxLayout {
+                            spacing: 20px;
+                            NexusSwitch { text: I18n.t("自动路由", "Auto Route"); checked <=> WorkspaceState.host-tun-auto-route; }
+                            if WorkspaceState.host-is-linux : NexusSwitch { text: I18n.t("严格路由", "Strict Route"); checked <=> WorkspaceState.host-tun-strict-route; }
+                            NexusSwitch { text: I18n.t("排除私网", "Exclude Private"); checked <=> WorkspaceState.host-tun-exclude-private; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { width: 76px; text: I18n.t("排除网段", "Exclude"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-exclude-cidr; placeholder-text: "10.0.0.0/8, 192.168.0.0/16"; }
+                    IconActionButton {
+                        icon: @image-url("../icons/x.svg");
+                        label: I18n.t("清空", "Clear");
+                        clicked => { WorkspaceState.host-tun-exclude-cidr = ""; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Card 3: Network & Runtime
+    Rectangle {
+        border-radius: Theme.radius-bento;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            Text { text: I18n.t("网络与运行", "Network & Runtime"); font-size: 15px; font-weight: 800; color: Theme.text-primary; }
+
+            Rectangle {
+                border-radius: 16px; background: Theme.well-bg;
+                HorizontalLayout {
+                    padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
+                    FlexboxLayout {
+                        spacing: 20px;
+                        NexusSwitch { text: I18n.t("自动网卡", "Auto Interface"); checked <=> WorkspaceState.host-auto-detect-interface; }
+                        NexusSwitch { text: I18n.t("进程识别", "Process Match"); checked <=> WorkspaceState.host-find-process; }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text { width: 76px; text: I18n.t("绑定网卡", "Bind Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-bind-iface; placeholder-text: I18n.t("自动", "Auto"); }
+                Text { text: I18n.t("工作线程", "Workers"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { width: 76px; input-height: 34px; mono: true; text <=> WorkspaceState.host-workers; placeholder-text: "1"; }
+                NexusInput { width: 96px; input-height: 34px; mono: true; text <=> WorkspaceState.host-workers-spec; placeholder-text: "auto / max"; }
+            }
+        }
+    }
+}

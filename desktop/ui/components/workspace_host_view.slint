@@ -6,6 +6,7 @@ import { NexusInput, NexusVScrollBar, SlidingSegmentBar } from "nexus_primitives
 import { NexusButton } from "nexus_buttons.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { NexusSelect } from "nexus_select.slint";
+import { WorkspaceInboundsView } from "workspace_inbounds_view.slint";
 import { WorkspaceSyncCard, WorkspaceUdpProbeCard } from "workspace_sync_cards.slint";
 
 component ToggleOptionRow inherits VerticalLayout {
@@ -44,7 +45,9 @@ component ToggleOptionRow inherits VerticalLayout {
 // Strictly KDL-unaware DNS & Inbounds view (FlClash Material You Bento, centered max-width 980px).
 export component WorkspaceHostPortableView inherits VerticalLayout {
     in property <length> window-width: 1040px;
-    in-out property <int> sub-tab: 0; // 0: DNS | 1: Inbounds | 2: Sync & Probe
+    in-out property <int> sub-tab: 0; // 0: DNS | 1: Inbounds & TUN | 2: Sync & Probe
+    callback copy-text(string);
+    callback open-tun-auth();
 
     spacing: 14px;
 
@@ -54,8 +57,8 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
         spacing: Theme.space-sm;
 
         SlidingSegmentBar {
-            width: 288px;
-            options: [I18n.t("DNS", "DNS"), I18n.t("入站", "Inbounds"), I18n.t("同步与检测", "Sync & Check")];
+            width: 320px;
+            options: [I18n.t("DNS", "DNS"), I18n.t("入站与 TUN", "Inbounds & TUN"), I18n.t("同步与检测", "Sync & Check")];
             current-index: root.sub-tab;
             selected(i) => { root.sub-tab = i; sv.content-y = 0px; }
         }
@@ -209,158 +212,11 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
                     }
                 }
 
-                // Tab 1: Canonical Inbounds (Mixed, SOCKS5, HTTP, TUN) + Host Flags
-                if root.sub-tab == 1 : VerticalLayout {
-                    spacing: 14px;
-
-                    if WorkspaceState.host-notice != "" : Rectangle {
-                        border-radius: 16px;
-                        background: Theme.warn-bg;
-                        HorizontalLayout {
-                            padding: 12px;
-                            Text { text: WorkspaceState.host-notice; font-size: 12px; font-weight: 600; color: Theme.warn-fg; wrap: word-wrap; }
-                        }
-                    }
-
-                    Rectangle {
-                        border-radius: Theme.radius-bento; border-width: 1px;
-                        border-color: Theme.card-border; background: Theme.card-surface;
-
-                        VerticalLayout {
-                            padding: 20px; spacing: 10px;
-
-                            Text { text: I18n.t("本地入站", "Local Inbounds"); font-size: 15px; font-weight: 800; color: Theme.text-primary; }
-
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
-                                    NexusSwitch { width: 112px; text: "Mixed"; checked <=> WorkspaceState.host-enable-mixed; }
-                                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-mixed-listen; placeholder-text: "127.0.0.1:7890"; }
-                                }
-                            }
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
-                                    NexusSwitch { width: 112px; text: "SOCKS5"; checked <=> WorkspaceState.host-enable-socks; }
-                                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-socks-listen; placeholder-text: "127.0.0.1:10808"; }
-                                }
-                            }
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
-                                    NexusSwitch { width: 112px; text: "HTTP"; checked <=> WorkspaceState.host-enable-http; }
-                                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-http-listen; placeholder-text: "127.0.0.1:10809"; }
-                                }
-                            }
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
-                                    NexusSwitch { width: 112px; text: I18n.t("局域网", "Allow LAN"); checked <=> WorkspaceState.host-allow-lan; }
-                                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-lan-user; placeholder-text: I18n.t("用户名", "Username"); }
-                                    NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; password: true; text <=> WorkspaceState.host-lan-pass; placeholder-text: I18n.t("密码", "Password"); }
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        border-radius: Theme.radius-bento; border-width: 1px;
-                        border-color: Theme.card-border; background: Theme.card-surface;
-
-                        VerticalLayout {
-                            padding: 20px; spacing: 12px;
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { horizontal-stretch: 1; text: "TUN"; font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; }
-                                NexusSwitch { text: I18n.t("启用", "Enable"); checked <=> WorkspaceState.host-enable-tun; }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 76px; text: I18n.t("网卡名", "Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-name; placeholder-text: "nexus-tun0"; }
-                                Text { text: "MTU"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { width: 84px; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-mtu; placeholder-text: "1400"; }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 76px; text: "IPv4 / v6"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet4; placeholder-text: "172.19.0.1/30"; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet6; placeholder-text: "fdfe:dcba:9876::1/126"; }
-                            }
-
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
-                                    FlexboxLayout {
-                                        spacing: 20px;
-                                        NexusSwitch { text: I18n.t("自动路由", "Auto Route"); checked <=> WorkspaceState.host-tun-auto-route; }
-                                        if WorkspaceState.host-is-linux : NexusSwitch { text: I18n.t("严格路由", "Strict Route"); checked <=> WorkspaceState.host-tun-strict-route; }
-                                        NexusSwitch { text: I18n.t("排除私网", "Exclude Private"); checked <=> WorkspaceState.host-tun-exclude-private; }
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 76px; text: I18n.t("排除网段", "Exclude"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-exclude-cidr; placeholder-text: "10.0.0.0/8, 192.168.0.0/16"; }
-                                Text { text: "UDP NAT"; font-size: 11.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusSelect {
-                                    width: 176px;
-                                    control-height: 34px;
-                                    mono: false;
-                                    options: ["address-port-dependent", "address-dependent", "endpoint-independent"];
-                                    labels: [I18n.t("对称 NAT (严格)", "Symmetric (Strict)"), I18n.t("地址受限", "Address-Dependent"), I18n.t("全锥形 NAT", "Full Cone")];
-                                    display-text: WorkspaceState.host-tun-udp-mapping == "address-dependent"
-                                        ? I18n.t("地址受限", "Address-Dependent")
-                                        : WorkspaceState.host-tun-udp-mapping == "endpoint-independent"
-                                        ? I18n.t("全锥形 NAT", "Full Cone")
-                                        : I18n.t("对称 NAT (严格)", "Symmetric (Strict)");
-                                    current-value <=> WorkspaceState.host-tun-udp-mapping;
-                                }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        border-radius: Theme.radius-bento; border-width: 1px;
-                        border-color: Theme.card-border; background: Theme.card-surface;
-
-                        VerticalLayout {
-                            padding: 20px; spacing: 12px;
-
-                            Text { text: I18n.t("网络与运行", "Network & Runtime"); font-size: 15px; font-weight: 800; color: Theme.text-primary; }
-
-                            Rectangle {
-                                border-radius: 16px; background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
-                                    FlexboxLayout {
-                                        spacing: 20px;
-                                        NexusSwitch { text: I18n.t("自动网卡", "Auto Interface"); checked <=> WorkspaceState.host-auto-detect-interface; }
-                                        NexusSwitch { text: I18n.t("进程识别", "Process Match"); checked <=> WorkspaceState.host-find-process; }
-                                    }
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 76px; text: I18n.t("绑定网卡", "Bind Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-bind-iface; placeholder-text: I18n.t("自动", "Auto"); }
-                                Text { text: I18n.t("工作线程", "Workers"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { width: 76px; input-height: 34px; mono: true; text <=> WorkspaceState.host-workers; placeholder-text: "1"; }
-                                NexusInput { width: 96px; input-height: 34px; mono: true; text <=> WorkspaceState.host-workers-spec; placeholder-text: "auto / max"; }
-                            }
-                        }
-                    }
+                // Tab 1: Canonical Inbounds (Mixed, HTTP, SOCKS5, TUN) + Host Flags
+                if root.sub-tab == 1 : WorkspaceInboundsView {
+                    grid-w: body.width;
+                    copy-text(t) => { root.copy-text(t); }
+                    open-tun-auth => { root.open-tun-auth(); }
                 }
 
                 // Tab 2: E2EE WebDAV Sync + UDP Probe

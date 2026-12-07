@@ -39,6 +39,7 @@ export component StatusCard inherits Rectangle {
     callback import-clipboard();
     callback open-connections();
     callback open-profiles();
+    callback open-inbounds();
 
     // FlClash 4-column Bento Grid (>= 780px content) -> 2-column stacked Bento (< 780px)
     property <length> pad-x: root.window-width < 840px ? 16px : 24px;
@@ -84,6 +85,7 @@ export component StatusCard inherits Rectangle {
                     toggle-core => { root.toggle-core(); }
                     copy-proxy-env => { root.copy-proxy-env(); }
                     reload-config => { root.reload-config(); }
+                    open-inbounds => { root.open-inbounds(); }
                 }
 
                 DashboardTrafficCard {
@@ -119,6 +121,7 @@ export component StatusCard inherits Rectangle {
                 toggle-core => { root.toggle-core(); }
                 copy-proxy-env => { root.copy-proxy-env(); }
                 reload-config => { root.reload-config(); }
+                open-inbounds => { root.open-inbounds(); }
             }
 
             if root.is-compact : DashboardTrafficCard {

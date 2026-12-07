@@ -125,6 +125,7 @@ export component NexusInput inherits Rectangle {
     in property <bool> password: false;
     in property <bool> search-icon: false;
     in property <bool> borderless: false;
+    in property <bool> elevated: false;
     in property <string> prefix: "";
     in property <length> input-height: 32px;
     in property <bool> enabled: true;
@@ -147,7 +148,9 @@ export component NexusInput inherits Rectangle {
         !root.enabled ? Theme.well-bg
         : root.borderless
             ? (ti.has-focus ? Theme.control-fill : in-ta.has-hover ? Theme.row-hover-bg : transparent)
-            : (ti.has-focus ? Theme.control-fill-hover : in-ta.has-hover ? Theme.control-fill-hover : Theme.control-fill);
+            : root.elevated
+                ? (ti.has-focus ? Theme.card-bg : in-ta.has-hover ? Theme.control-fill-hover : Theme.card-bg)
+                : (ti.has-focus ? Theme.control-fill-hover : in-ta.has-hover ? Theme.control-fill-hover : Theme.control-fill);
     opacity: root.enabled ? 1.0 : 0.56;
     clip: true;
 

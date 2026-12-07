@@ -1,5 +1,6 @@
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
+import { NexusButton } from "nexus_buttons.slint";
 import { SlidingSegmentBar } from "nexus_primitives.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { TunPrivilegeCard } from "tun_privilege_card.slint";
@@ -50,6 +51,7 @@ component SystemTakeoverCard inherits Rectangle {
     in property <bool> tun-busy: false;
     callback toggle-system-proxy(bool);
     callback toggle-tun(bool);
+    callback open-inbounds();
 
     border-radius: Theme.radius-bento;
     border-width: 1px;
@@ -61,11 +63,26 @@ component SystemTakeoverCard inherits Rectangle {
         padding: 20px;
         spacing: 12px;
 
-        Text {
-            text: I18n.t("网络接管", "Traffic Takeover");
-            font-size: 15px;
-            font-weight: 800;
-            color: Theme.text-primary;
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: I18n.t("网络接管", "Traffic Takeover");
+                font-size: 15px;
+                font-weight: 800;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            NexusButton {
+                btn-height: 28px;
+                has-icon: true;
+                icon: @image-url("../icons/settings.svg");
+                label: I18n.t("详细调整", "Configure");
+                clicked => { root.open-inbounds(); }
+            }
         }
 
         Rectangle {
@@ -270,6 +287,7 @@ export component TraySettingsCard inherits VerticalLayout {
     callback prefs-changed();
     callback grant-tun-privilege();
     callback revoke-tun-privilege();
+    callback open-inbounds();
 
     property <bool> two-col: root.window-width >= 900px;
 
@@ -289,6 +307,7 @@ export component TraySettingsCard inherits VerticalLayout {
             tun-busy: root.tun-privilege-busy;
             toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
             toggle-tun(on) => { root.toggle-tun(on); }
+            open-inbounds => { root.open-inbounds(); }
         }
 
         TunPrivilegeCard {
@@ -316,6 +335,7 @@ export component TraySettingsCard inherits VerticalLayout {
             tun-busy: root.tun-privilege-busy;
             toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
             toggle-tun(on) => { root.toggle-tun(on); }
+            open-inbounds => { root.open-inbounds(); }
         }
 
         TunPrivilegeCard {

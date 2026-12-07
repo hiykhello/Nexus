@@ -168,6 +168,7 @@ export component DashboardTunnelCard inherits Rectangle {
     callback toggle-core();
     callback copy-proxy-env();
     callback reload-config();
+    callback open-inbounds();
 
     property <bool> is-error: root.hero-state-override == "error" || root.core-error-message != "";
     property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
@@ -318,6 +319,13 @@ export component DashboardTunnelCard inherits Rectangle {
                     icon: @image-url("../icons/reload.svg");
                     label: I18n.t("重载配置", "Reload");
                     clicked => { root.reload-config(); }
+                }
+                NexusButton {
+                    btn-height: 30px;
+                    has-icon: true;
+                    icon: @image-url("../icons/settings.svg");
+                    label: I18n.t("入站与 TUN", "Inbounds & TUN");
+                    clicked => { root.open-inbounds(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
