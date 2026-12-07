@@ -175,6 +175,7 @@ export namespace cli::tun_enabled {
                         for (auto const& pkt : batch) {
                             auto slot = host.routing.acquire_session();
                             if (!slot) { if (pkt.token) (void)bridge.complete(flow, pkt.token, false, now); continue; }
+                            bool token_completed = false;
                             try {
                                 auto session = std::make_unique<relay::Session>(host.routing.executor_context());
                                 host.routing.attach_session(*session, std::move(*slot), snapshot);
@@ -192,12 +193,12 @@ export namespace cli::tun_enabled {
                                     }
                                 }
                                 session->begin_traffic(relay::TrafficProtocol::tun_udp, remote.port);
-                                auto answer = answer_tun_dns(host, bridge, remote, flow, source, std::move(session),
-                                    dns::Bytes(pkt.payload.begin(), pkt.payload.end()), deadline);
                                 bool ok = pkt.token ? bridge.complete(flow, pkt.token, true, now).has_value() : completed;
-                                if (pkt.token && ok) completed = true;
-                                if (ok) capy::run_async(host.routing.executor_context().get_executor(), [] {}, [](std::exception_ptr) noexcept {})(std::move(answer));
-                            } catch (...) { if (pkt.token) (void)bridge.complete(flow, pkt.token, false, now); }
+                                if (pkt.token) { token_completed = true; if (ok) completed = true; }
+                                if (ok) capy::run_async(host.routing.executor_context().get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
+                                    answer_tun_dns(host, bridge, remote, flow, source, std::move(session),
+                                        dns::Bytes(pkt.payload.begin(), pkt.payload.end()), deadline));
+                            } catch (...) { if (pkt.token && !token_completed) (void)bridge.complete(flow, pkt.token, false, now); }
                         }
                         return;
                     }

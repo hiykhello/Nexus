@@ -1,6 +1,6 @@
---- a/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers/buffer_copy.hpp
-+++ b/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers/buffer_copy.hpp
-@@ -22,7 +22,8 @@
+--- a/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers/buffer_copy.hpp
++++ b/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers/buffer_copy.hpp
+@@ -23,7 +23,8 @@
  
      @functionobject
  */
@@ -8,9 +8,9 @@
 +namespace detail {
 +struct buffer_copy_fn
  {
+ #if BOOST_CAPY_HAS_CONCEPTS
      /** Copy the contents of a buffer sequence into another buffer sequence.
- 
-@@ -104,7 +105,9 @@
+@@ -116,7 +117,9 @@
          }
          return total;
      }
@@ -21,9 +21,9 @@
  
  } // capy
  } // boost
---- a/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers/buffers_front.hpp
-+++ b/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers/buffers_front.hpp
-@@ -29,7 +29,8 @@
+--- a/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers/buffers_front.hpp
++++ b/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers/buffers_front.hpp
+@@ -30,7 +30,8 @@
  
      @functionobject
  */
@@ -31,9 +31,9 @@
 +namespace detail {
 +struct buffers_front_fn
  {
+ #if BOOST_CAPY_HAS_CONCEPTS
      /** Return the first mutable buffer, or an empty buffer.
- 
-@@ -64,7 +65,9 @@
+@@ -91,7 +92,9 @@
              return *it;
          return {};
      }
@@ -44,9 +44,9 @@
  
  } // capy
  } // boost
---- a/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers.hpp
-+++ b/capy-e1b6e1dcf5a82303dd30de572e000b36054fe2c4/include/boost/capy/buffers.hpp
-@@ -352,7 +352,8 @@
+--- a/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers.hpp
++++ b/capy-1cc2259353c50c88aa541b6c8298ca49f23cef41/include/boost/capy/buffers.hpp
+@@ -431,7 +431,8 @@
  
      @functionobject
  */
@@ -54,12 +54,12 @@
 +namespace detail {
 +struct buffer_sequence_begin_fn
  {
+ #if BOOST_CAPY_HAS_CONCEPTS
      /** Return a pointer to a single buffer, forming a one-element range.
- 
-@@ -391,13 +392,16 @@
-     {
-         return std::ranges::begin(bs);
+@@ -497,13 +498,16 @@
+         return detail::adl_begin(bs);
      }
+ #endif
 -} buffer_sequence_begin {};
 +};
 +} // detail
@@ -73,12 +73,12 @@
 +namespace detail {
 +struct buffer_sequence_end_fn
  {
+ #if BOOST_CAPY_HAS_CONCEPTS
      /** Return a pointer one past a single buffer, forming a one-element range.
- 
-@@ -436,13 +440,16 @@
-     {
-         return std::ranges::end(bs);
+@@ -569,13 +573,16 @@
+         return detail::adl_end(bs);
      }
+ #endif
 -} buffer_sequence_end {};
 +};
 +} // detail
@@ -94,7 +94,7 @@
  {
      // GCC 13 falsely flags reads of arr_[i].n_ in detail::buffer_array
      // when iterating here. The class uses union storage with placement
-@@ -479,13 +486,16 @@
+@@ -617,13 +624,16 @@
  #if defined(__GNUC__) && !defined(__clang__)
  #pragma GCC diagnostic pop
  #endif
@@ -113,7 +113,7 @@
  {
      // See note on buffer_size above - same union-storage false positive.
  #if defined(__GNUC__) && !defined(__clang__)
-@@ -515,7 +525,9 @@
+@@ -658,7 +668,9 @@
  #if defined(__GNUC__) && !defined(__clang__)
  #pragma GCC diagnostic pop
  #endif
@@ -122,5 +122,5 @@
 +} // detail
 +inline constexpr detail::buffers_empty_fn buffers_empty{};
  
+ #if BOOST_CAPY_HAS_CONCEPTS
  /** Return the number of buffer elements in a sequence.
- 

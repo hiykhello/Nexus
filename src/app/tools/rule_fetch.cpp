@@ -131,8 +131,6 @@ static auto fetch_once(int argc,char** argv,WatchState* watch=nullptr) -> int {
             data.append(bytes);
             co_return true;
         };
-        auto operation=client.get({url->target,request_headers,until,alternative,started,policy.conditional,policy.redirect},
-            consume,observe);
         bool done=false;
         std::stop_source stop;
         context.restart();
@@ -144,7 +142,9 @@ static auto fetch_once(int argc,char** argv,WatchState* watch=nullptr) -> int {
             done=true;
             sig_arm.disarm();
             context.stop();
-        },[&](std::exception_ptr) noexcept {done=true; sig_arm.disarm(); context.stop();})(std::move(operation));
+        },[&](std::exception_ptr) noexcept {done=true; sig_arm.disarm(); context.stop();})(
+            client.get({url->target,request_headers,until,alternative,started,policy.conditional,policy.redirect},
+                consume,observe));
         if(watch && interrupted) stop.request_stop();
         while(!done) {
             if(watch && interrupted) stop.request_stop();
@@ -362,7 +362,6 @@ namespace {
             body.append(bytes);
             co_return true;
         };
-        auto op=client.get({url->target,req_headers,deadline,{},started,conditional,false},consume,observe);
         bool done=false;
         std::stop_source stop;
         context.restart();
@@ -371,7 +370,8 @@ namespace {
             else result=std::unexpected(std::move(value.error()));
             done=true;
             context.stop();
-        },[&](std::exception_ptr) noexcept { done=true; context.stop(); })(std::move(op));
+        },[&](std::exception_ptr) noexcept { done=true; context.stop(); })(
+            client.get({url->target,req_headers,deadline,{},started,conditional,false},consume,observe));
         run_with_stop(context, stop, external_stop, done);
         if (external_stop.stop_requested()) return std::unexpected("HTTPS remote rule-set fetch canceled");
         if (!result) {
@@ -451,7 +451,6 @@ namespace {
             body.append(bytes);
             co_return true;
         };
-        auto op = client.get({url->target, req_headers, deadline, {}, started, conditional, false}, consume, observe);
         bool done = false;
         std::stop_source stop;
         context.restart();
@@ -460,7 +459,8 @@ namespace {
             else result = std::unexpected(std::move(value.error()));
             done = true;
             context.stop();
-        }, [&](std::exception_ptr) noexcept { done = true; context.stop(); })(std::move(op));
+        }, [&](std::exception_ptr) noexcept { done = true; context.stop(); })(
+            client.get({url->target, req_headers, deadline, {}, started, conditional, false}, consume, observe));
         run_with_stop(context, stop, external_stop, done);
         if (external_stop.stop_requested()) return std::unexpected("HTTPS proxy-provider fetch canceled");
         if (!result) {

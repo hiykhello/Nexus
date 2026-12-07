@@ -112,9 +112,8 @@ namespace {
             {
                 Protocol::Driver driver(socket,protocol,Clock::now()+300ms); protocol.driver=&driver;
                 try {
-                    auto run=driver.run();
                     capy::run_async(context.get_executor(),[&](auto result) { failed=bool(std::get<0>(result)); done=true; },
-                        [&](std::exception_ptr) noexcept { caught=true; done=true; })(std::move(run));
+                        [&](std::exception_ptr) noexcept { caught=true; done=true; })(driver.run());
                     context.run_for(500ms);
                 } catch (std::bad_alloc const&) { caught=true; }
                 allocations::enabled=false;

@@ -98,7 +98,11 @@ export namespace relay::endpoints {
         std::atomic<std::size_t> active_tasks_{0};
         std::mutex cross_tx_mu_;
         std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> cross_tx_q_;
-        bool cross_tx_posted_ = false;
+        std::atomic_bool cross_tx_posted_{false};
+        std::shared_ptr<OpenVpnServerHost> cross_tx_keepalive_;
+        struct CrossTxResume { OpenVpnServerHost* host; auto operator()() const noexcept -> void; };
+        struct CrossTxDestroy { OpenVpnServerHost* host; auto operator()() const noexcept -> void; };
+        capy::IntrusiveWorkNode<CrossTxResume, CrossTxDestroy> cross_tx_node_;
 
         OpenVpnServerHost(corosio::io_context& ctx, ovpn_srv_detail::ServerSharedConfig sh,
                           OpenVpnServerCallbacks cb, ovpn_srv_detail::IpLeasePool p);

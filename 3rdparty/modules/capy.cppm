@@ -35,8 +35,6 @@ export namespace capy {
     using ::boost::capy::work_item;
     using ::boost::capy::work_queue;
     using ::boost::capy::coro_chain;
-    using ::boost::capy::to_coroutine_handle;
-    using ::boost::capy::safe_resume;
     using ::boost::capy::task;
     using ::coro::quitter;
     using ::boost::capy::when_all;
@@ -187,5 +185,24 @@ export namespace capy {
             open_ = false;
             ctx_ = nullptr;
         }
+    };
+
+    // Single-slot intrusive work_node for zero-allocation coalesced callbacks.
+    // Caller ensures at most one submission is queued at a time (e.g. via atomic_bool).
+    template<class ResumeFn, class DestroyFn>
+    class IntrusiveWorkNode final : work_node {
+        ResumeFn resume_;
+        DestroyFn destroy_;
+        static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) noexcept {
+            static_cast<IntrusiveWorkNode*>(p)->resume_();
+        }
+        static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+            static_cast<IntrusiveWorkNode*>(p)->destroy_();
+        }
+    public:
+        IntrusiveWorkNode(ResumeFn r, DestroyFn d) noexcept
+            : work_node{{&do_resume, &do_destroy}, nullptr},
+              resume_(std::move(r)), destroy_(std::move(d)) {}
+        [[nodiscard]] auto item() noexcept -> work_item { return work_item{this}; }
     };
 }

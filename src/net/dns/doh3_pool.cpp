@@ -166,9 +166,9 @@ namespace dns {
                     owner->stop();
                     owner->finish_if_idle();
                 };
-                auto run=apply([](auto& client) {return client.run();});
                 capy::run_async(io.get_executor(),[joined](auto) noexcept {joined();},
-                    [joined](std::exception_ptr) noexcept {joined();})(std::move(run));
+                    [joined](std::exception_ptr) noexcept {joined();})(
+                    apply([](auto& client) {return client.run();}));
                 start_guard.launched=true;
                 started_=true;
                 if (co_await apply([until,stop](auto& client) {return client.wait_http_ready(until,stop);}))
@@ -207,7 +207,6 @@ namespace dns {
                 connecting_.clear();
             }
             auto resume() noexcept -> void {stopped_=false;}
-            auto reset() noexcept -> void {stop(); resume();}
             [[nodiscard]] auto stopped() const noexcept -> bool {return stopped_;}
             [[nodiscard]] auto generation() const noexcept -> std::uint64_t {return generation_;}
             auto reap(Clock::time_point now) noexcept -> void {

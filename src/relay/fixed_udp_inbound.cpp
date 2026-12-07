@@ -1,22 +1,6 @@
 module;
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <cstring>
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/socket_option.hpp>
-#include <boost/corosio/udp_socket.hpp>
 
 module relay;
 import std;
@@ -402,13 +386,13 @@ namespace relay {
             struct WriterGuard { FixedUdpInbound& s; bool armed = true; ~WriterGuard() { if (armed) { s.down_writer_active_ = false; s.socket_.close(); s.sync_active_flag(); } } };
             auto finish = [self = this]() noexcept { --self->active_tasks_; self->sync_active_flag(); };
             auto on_err = [finish](std::exception_ptr) noexcept { finish(); };
-            auto spawn = [&](capy::task<> t) -> bool {
+            auto spawn = [&](auto&& make_task) -> bool {
                 ++active_tasks_; sync_active_flag();
-                try { capy::run_async(server_.executor_context().get_executor(), finish, on_err)(std::move(t)); return true; }
+                try { capy::run_async(server_.executor_context().get_executor(), finish, on_err)(make_task()); return true; }
                 catch (...) { finish(); return false; }
             };
-            { WriterGuard wg{*this}; down_writer_active_ = true; if (!spawn(down_writer_loop())) return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); wg.armed = false; }
-            try { if (!spawn(recv_loop())) { stop(); return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); } } catch (...) { stop(); throw; }
+            { WriterGuard wg{*this}; down_writer_active_ = true; if (!spawn([&] { return down_writer_loop(); })) return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); wg.armed = false; }
+            try { if (!spawn([&] { return recv_loop(); })) { stop(); return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); } } catch (...) { stop(); throw; }
             return bound;
         }
         auto poll(Clock::time_point now) -> void { for (auto& [k, f] : flows_) if (f->active && now - f->last_active >= f->idle_timeout) f->cancel(); }

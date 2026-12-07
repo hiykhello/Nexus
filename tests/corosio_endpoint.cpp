@@ -26,5 +26,9 @@ auto main() -> int {
     auto [long_error, unused] = io::make_local_endpoint(std::string(io::local_endpoint::max_path_length + 1, 'x'));
     if (!long_error || !unused.empty()) return 7;
 
+    // RFC 5952 section 4.2.2: a single 16-bit 0 field must not be shortened to '::'.
+    auto [rfc_err, rfc_ep] = io::make_endpoint("[2001:db8:0:1:2:3:4:5]:443");
+    if (rfc_err || !rfc_ep.is_v6() || rfc_ep.address().to_string() != "2001:db8:0:1:2:3:4:5") return 8;
+
     std::println("Corosio endpoint factories and module exports passed");
 }

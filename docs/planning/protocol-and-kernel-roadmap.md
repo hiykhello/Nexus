@@ -75,6 +75,6 @@
 
 ## 5. 演进阶段总览
 
-- **第一至四阶段（核心内核增强 + P1–P4 全协议矩阵 + 全端工具链统一，已完成）**：落地 **K1–K12**、**P1–P4 全部协议与服务**（`fixed-udp`、`ssh`、`naive`、`acme`、`sni-demux`、`dns-dhcp`/`dns-mdns`、`derp-server`、`ssmapi`、`memory.watchdog`、`openvpn`、`openconnect`、`reverse-tunnel`、`bridge`、`tor`），全端统一为 **Clang (`llvm@23.1.6`) + C++26 Modules（`libc++` 静态链接）** 与 `mcpp >= 2026.12.6.1` 多平台工程化。
+- **第一至四阶段（核心内核增强 + P1–P4 全协议矩阵 + 全端工具链统一，已完成）**：落地 **K1–K12**、**P1–P4 全部协议与服务**（`fixed-udp`、`ssh`、`naive`、`acme`、`sni-demux`、`dns-dhcp`/`dns-mdns`、`derp-server`、`ssmapi`、`memory.watchdog`、`openvpn`、`openconnect`、`reverse-tunnel`、`bridge`、`tor`），全端统一为 **Clang (`llvm@23.1.6`) + C++26 Modules（`libc++` 静态链接）** 与 `mcpp >= 2026.12.7.1` 多平台工程化。
 - **第五阶段（去前缀收拢、遗产清理与全端存储/边界硬化，已完成）**：拆除过渡模块与历史前缀，淘汰 `SOCKS4`/`SOCKS4a` 与 `smux-v1` 等弱安全/历史兼容路径，统一全静态 `musl + mimalloc` 发行构建与 Apple 守护进程打包清单，确立 **Core 无数据库 + 客户端统一 SQLite 3（WAL）与 Workspace v2** 及 [四支柱配置边界](../architecture/config-boundary.md)。
 - **第六阶段（现代协议彻底完善、`endpoints` 断代重构与能力对齐，已完成）**：全部 Wave 4A/4B/4C 工程落地——自研 TLS 1.3/1.2 客户端 mTLS 与服务端 TLS 1.3 mTLS、主配置顶层 7 类 `endpoints` 断代重构（收口至 `src/relay/endpoints/` 并彻底移除 `src/endpoint/` 与 `nexus endpoint`）、OpenVPN/OpenConnect/Tailscale（零静态 pin 自动引导与证书提供者）/MASQUE/Snell v6 补齐、废弃字段彻底清理（`endpoint-independent-nat`/`gso`/`independent-cache`/`download_detour`）、`platform.socket_fast_io` 跨平台解耦，以及 `.ovpn`/现代订阅导入与四端 GUI（含 Apple 手动节点/端点编辑器）贯通，详见 [protocol-parity-and-singbox-plan.md](protocol-parity-and-singbox-plan.md)。

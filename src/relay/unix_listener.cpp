@@ -4,15 +4,6 @@ module;
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/local_stream_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module relay;
 import std;
@@ -160,9 +151,9 @@ namespace relay {
             auto const& matcher=session->route_snapshot ? session->route_snapshot->matcher : policy;
             auto stop=session->stop.get_token();
             auto on_error=session_error(*session);
-            auto task=serve_local(std::move(session),std::move(peer),context,matcher,
-                                  fixed_tcp_target ? &*fixed_tcp_target : nullptr,fixed_unix_target);
-            capy::run_async(context.get_executor(),stop,[] {},std::move(on_error))(std::move(task));
+            capy::run_async(context.get_executor(),stop,[] {},std::move(on_error))(
+                serve_local(std::move(session),std::move(peer),context,matcher,
+                            fixed_tcp_target ? &*fixed_tcp_target : nullptr,fixed_unix_target));
         }
     }
     auto Server::set_fixed_unix_target(std::string_view path) -> bool {

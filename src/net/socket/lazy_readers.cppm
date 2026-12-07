@@ -288,11 +288,10 @@ export namespace net {
                     if (index >= self.states_.size() || self.states_[index] != kRequested) continue;
                     self.states_[index] = kStarted;
                     try {
-                        auto reader = factory(index);
                         ++st->active;
                         st->done_ev.clear();
                         st->launching = true;
-                        capy::run_async(ex, st->child_stop.get_token(), detail::LazyChildHandler{st})(std::move(reader));
+                        capy::run_async(ex, st->child_stop.get_token(), detail::LazyChildHandler{st})(factory(index));
                         st->launching = false;
                     } catch (...) {
                         st->launching = false;

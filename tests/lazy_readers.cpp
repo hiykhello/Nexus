@@ -104,17 +104,17 @@ auto rotated_reader(State& s,std::size_t i) -> capy::task<capy::results<>> {
     co_return capy::results<>{};
 }
 struct Result {bool done=false,error=false;};
-template<class Task>
-auto launch(Context& ctx,Result& result,Task task,std::stop_token stop={}) -> void {
+template<class MakeTask>
+auto launch(Context& ctx,Result& result,MakeTask&& make_task,std::stop_token stop={}) -> void {
     capy::run_async(ctx.executor(),stop,[&](capy::results<> value){result.done=true;result.error=bool(std::get<0>(value));},
-        [&](std::exception_ptr){result.done=true;result.error=true;})(std::move(task));
+        [&](std::exception_ptr){result.done=true;result.error=true;})(std::forward<MakeTask>(make_task)());
 }
 auto zero_and_precanceled() -> bool {
     for(unsigned mode=0;mode<3;++mode) {
         State s;Context ctx;Result r;std::stop_source stop;
         if(mode==1)s.owner.stop();
         if(mode==2){(void)s.owner.request(2);stop.request_stop();}
-        launch(ctx,r,s.owner.run([&](std::size_t i){++s.made[i];return wait_reader(s,i);}),stop.get_token());
+        launch(ctx,r,[&]{return s.owner.run([&](std::size_t i){++s.made[i];return wait_reader(s,i);});},stop.get_token());
         ctx.pump();
         if(mode==0){if(r.done)return false;s.owner.stop();ctx.pump();}
         if(!r.done || s.live || std::ranges::any_of(s.made,[](auto n){return n!=0;}))return false;
@@ -125,7 +125,7 @@ auto requested_and_stable_factory() -> bool {
     State s;Context ctx;Result r;
     if(!s.owner.request(7) || !s.owner.request(7) || s.owner.request(32))return false;
     // Temporary closure is destroyed after run() has copied it into its frame.
-    launch(ctx,r,s.owner.run([ptr=&s](std::size_t i){++ptr->made[i];return wait_reader(*ptr,i);}));
+    launch(ctx,r,[&]{return s.owner.run([ptr=&s](std::size_t i){++ptr->made[i];return wait_reader(*ptr,i);});});
     ctx.pump();
     if(s.live!=1 || s.made[7]!=1 || r.done)return false;
     for(std::size_t i=0;i<32;++i)if(!s.owner.request(i))return false;
@@ -139,12 +139,12 @@ auto requested_and_stable_factory() -> bool {
 auto failure(unsigned mode) -> bool {
     State s;Context ctx;Result r;
     (void)s.owner.request(0);
-    launch(ctx,r,s.owner.run([&](std::size_t i)->capy::task<capy::results<>> {
+    launch(ctx,r,[&]{return s.owner.run([&](std::size_t i)->capy::task<capy::results<>> {
         ++s.made[i];
         if(i==1 && mode==2)throw std::bad_alloc();
         if(i==1)return failed_reader(s,i,mode==1);
         return wait_reader(s,i);
-    }));
+    });});
     ctx.pump();if(s.live!=1)return false;
     (void)s.owner.request(1);ctx.pump();
     return r.done && r.error && !s.live && s.destroyed[0]==1 && s.made[1]==1;
@@ -152,7 +152,7 @@ auto failure(unsigned mode) -> bool {
 auto external_cancel() -> bool {
     State s;Context ctx;Result r;std::stop_source stop;
     (void)s.owner.request(0);
-    launch(ctx,r,s.owner.run([&](std::size_t i){++s.made[i];return wait_reader(s,i);}),stop.get_token());
+    launch(ctx,r,[&]{return s.owner.run([&](std::size_t i){++s.made[i];return wait_reader(s,i);});},stop.get_token());
     ctx.pump();if(s.live!=1)return false;
     stop.request_stop();(void)s.owner.request(1);ctx.pump();
     return r.done && r.error && !s.live && !s.made[1];
@@ -160,7 +160,7 @@ auto external_cancel() -> bool {
 auto rotation() -> bool {
     State s;Context ctx;Result r;s.ready=true;
     (void)s.owner.request(3);
-    launch(ctx,r,s.owner.run([&](std::size_t i){++s.made[i];return rotated_reader(s,i);}));
+    launch(ctx,r,[&]{return s.owner.run([&](std::size_t i){++s.made[i];return rotated_reader(s,i);});});
     ctx.pump();if(s.rounds!=1)return false;
     s.ready=false;s.readiness.clear();s.reading.set();ctx.pump();
     s.reading.clear();s.ready=true;(void)s.owner.request(3);s.readiness.set();ctx.pump();
@@ -174,7 +174,7 @@ auto abandonment() -> bool {
     State s;Result r;
     {
         Context ctx;(void)s.owner.request(0);(void)s.owner.request(1);
-        launch(ctx,r,s.owner.run([&](std::size_t i){++s.made[i];return parked_reader(s,i,ctx);}));
+        launch(ctx,r,[&]{return s.owner.run([&](std::size_t i){++s.made[i];return parked_reader(s,i,ctx);});});
         ctx.pump();if(s.live!=2 || r.done)return false;
     }
     return !r.done && !s.live && s.destroyed[0]==1 && s.destroyed[1]==1;

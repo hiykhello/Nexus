@@ -234,9 +234,8 @@ auto main(int argc,char** argv) -> int {
                 catch (std::exception const& e) { std::cerr<<e.what()<<std::endl; }
                 state.client->stop(); result=98; done=true;
             };
-            auto operation=mode=="warm" ? warm_reuse(state,target,result) :
-                mode.ends_with("cancel") ? cancel_request(state,target,mode,result) : lifecycle(state,target,mode,ready,result);
-            capy::run_async(context.get_executor(),finished,failed)(std::move(operation));
+            capy::run_async(context.get_executor(),finished,failed)(mode=="warm" ? warm_reuse(state,target,result) :
+                mode.ends_with("cancel") ? cancel_request(state,target,mode,result) : lifecycle(state,target,mode,ready,result));
             auto deadline=a::IoClock::now()+8s;
             while (!ready && !done && a::IoClock::now()<deadline) { context.restart(); context.run_for(5ms); }
             if (!ready && !done) {

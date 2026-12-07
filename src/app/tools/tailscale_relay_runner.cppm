@@ -49,56 +49,58 @@ export namespace cli::tailscale_endpoint::runner_detail {
 
     struct Dns01WakeBridge : WakeBridge, std::enable_shared_from_this<Dns01WakeBridge> {
         std::mutex mu;
-        std::condition_variable cv;
-        std::atomic<bool> alive{false};
         io::io_context* ctx = nullptr;
         capy::async_event* ev = nullptr;
-        std::size_t in_flight_posts = 0;
         bool wake_scheduled = false;
+        std::shared_ptr<Dns01WakeBridge> keepalive;
+
+        struct DoResume {
+            Dns01WakeBridge* self;
+            auto operator()() const noexcept -> void {
+                std::shared_ptr<Dns01WakeBridge> hold;
+                capy::async_event* target = nullptr;
+                {
+                    std::lock_guard lk(self->mu);
+                    self->wake_scheduled = false;
+                    hold = std::move(self->keepalive);
+                    target = self->ev;
+                }
+                if (target) target->set();
+            }
+        };
+        struct DoDestroy {
+            Dns01WakeBridge* self;
+            auto operator()() const noexcept -> void {
+                std::shared_ptr<Dns01WakeBridge> hold;
+                {
+                    std::lock_guard lk(self->mu);
+                    self->wake_scheduled = false;
+                    hold = std::move(self->keepalive);
+                }
+            }
+        };
+        capy::IntrusiveWorkNode<DoResume, DoDestroy> work_node{DoResume{this}, DoDestroy{this}};
 
         auto attach(io::io_context& context, capy::async_event& event) noexcept -> void {
             std::lock_guard lk(mu);
-            ctx = &context; ev = &event; wake_scheduled = false;
-            alive.store(true, std::memory_order_release);
+            ctx = &context; ev = &event;
         }
         auto detach() noexcept -> void {
-            std::unique_lock lk(mu);
-            alive.store(false, std::memory_order_release);
-            cv.wait(lk, [this] { return in_flight_posts == 0; });
-            ctx = nullptr; ev = nullptr; wake_scheduled = false;
+            std::lock_guard lk(mu);
+            ctx = nullptr; ev = nullptr;
         }
         auto notify() noexcept -> void override {
-            if (!alive.load(std::memory_order_acquire)) return;
-            io::io_context* target_ctx = nullptr;
-            {
-                std::lock_guard lk(mu);
-                if (!alive.load(std::memory_order_relaxed) || !ctx || !ev || wake_scheduled) return;
-                wake_scheduled = true; ++in_flight_posts; target_ctx = ctx;
-            }
-            struct PostDone {
-                std::shared_ptr<Dns01WakeBridge> br;
-                ~PostDone() {
-                    if (!br) return;
-                    std::lock_guard lk(br->mu);
-                    if (br->in_flight_posts > 0 && --br->in_flight_posts == 0) br->cv.notify_all();
-                }
-            };
-            auto self = shared_from_this();
-            PostDone done_guard{self};
+            std::shared_ptr<Dns01WakeBridge> rollback;
+            std::lock_guard lk(mu);
+            if (!ctx || !ev || wake_scheduled) return;
+            wake_scheduled = true;
+            keepalive = shared_from_this();
             try {
-                capy::run_async(target_ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                    [](std::shared_ptr<Dns01WakeBridge> br) -> capy::task<> {
-                        co_await capy::yield_to_executor();
-                        capy::async_event* target_ev = nullptr;
-                        {
-                            std::lock_guard inner_lk(br->mu);
-                            br->wake_scheduled = false;
-                            if (br->alive.load(std::memory_order_acquire) && br->ev) target_ev = br->ev;
-                        }
-                        if (target_ev) target_ev->set();
-                        co_return;
-                    }(std::move(self)));
-            } catch (...) { std::lock_guard lk(mu); wake_scheduled = false; }
+                ctx->get_executor().post(work_node.item());
+            } catch (...) {
+                wake_scheduled = false;
+                rollback = std::move(keepalive);
+            }
         }
     };
 

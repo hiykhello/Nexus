@@ -1,19 +1,4 @@
 // OpenVPN Server Endpoint Host implementation (event-driven Corosio UDP & TCP listeners).
-module;
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
-
 module relay.endpoints.openvpn_server;
 import std;
 import containers.flat_hash_map;
@@ -81,7 +66,8 @@ namespace relay::endpoints {
     }
 
     OpenVpnServerHost::OpenVpnServerHost(io::io_context& ctx, ServerSharedConfig sh, OpenVpnServerCallbacks cb, IpLeasePool p)
-        : context_(ctx), shared_(std::move(sh)), callbacks_(std::move(cb)), pool_(std::move(p)), admitting_flag_(!callbacks_.start_paused) {}
+        : context_(ctx), shared_(std::move(sh)), callbacks_(std::move(cb)), pool_(std::move(p)), admitting_flag_(!callbacks_.start_paused),
+          cross_tx_node_(CrossTxResume{this}, CrossTxDestroy{this}) {}
 
     OpenVpnServerHost::~OpenVpnServerHost() {
         stopped_flag_.store(true, std::memory_order_release);
@@ -177,23 +163,16 @@ namespace relay::endpoints {
         if (!self) return false;
         struct ActiveGuard {
             std::shared_ptr<OpenVpnServerHost> host;
-            ActiveGuard() noexcept = default;
             explicit ActiveGuard(std::shared_ptr<OpenVpnServerHost> h) noexcept : host(std::move(h)) {}
             ActiveGuard(ActiveGuard&&) noexcept = default;
             auto operator=(ActiveGuard&&) noexcept -> ActiveGuard& = default;
-            ActiveGuard(ActiveGuard const&) = delete;
-            auto operator=(ActiveGuard const&) -> ActiveGuard& = delete;
-            ~ActiveGuard() noexcept {
-                if (host) host->active_tasks_.fetch_sub(1, std::memory_order_acq_rel);
-            }
+            ~ActiveGuard() noexcept { if (host) host->active_tasks_.fetch_sub(1, std::memory_order_acq_rel); }
         };
         active_tasks_.fetch_add(1, std::memory_order_acq_rel);
-        ActiveGuard guard(std::move(self));
         try {
-            capy::post_work(context_.get_executor(),
-                [g = std::move(guard), f = std::forward<Fn>(fn)]() mutable noexcept {
-                    try { f(*g.host); } catch (...) {}
-                });
+            capy::post_work(context_.get_executor(), [g = ActiveGuard(std::move(self)), f = std::forward<Fn>(fn)]() mutable noexcept {
+                try { f(*g.host); } catch (...) {}
+            });
             return true;
         } catch (...) { return false; }
     }
@@ -439,9 +418,9 @@ namespace relay::endpoints {
         auto ep = make_listen_endpoint(shared_.cfg); if (!ep) return std::unexpected(ep.error());
         udp_tx_queue_.clear(); udp_tx_in_flight_ = false; stop_src_ = std::stop_source{}; stop_event_.clear(); stopped_flag_.store(false, std::memory_order_relaxed);
         config::ListenOptions lopts{};
-        auto spawn = [&](auto task, auto on_fail) -> std::expected<void, std::string> {
+        auto spawn = [&](auto&& make_task, auto on_fail) -> std::expected<void, std::string> {
             running_flag_.store(true, std::memory_order_relaxed); active_tasks_.fetch_add(1, std::memory_order_acq_rel);
-            try { capy::run_async(context_.get_executor(), stop_src_.get_token(), []() noexcept {}, [self](std::exception_ptr) noexcept { self->stopped_flag_.store(true, std::memory_order_release); self->stop_src_.request_stop(); })(std::move(task)); }
+            try { capy::run_async(context_.get_executor(), stop_src_.get_token(), []() noexcept {}, [self](std::exception_ptr) noexcept { self->stopped_flag_.store(true, std::memory_order_release); self->stop_src_.request_stop(); })(make_task()); }
             catch (...) { active_tasks_.fetch_sub(1, std::memory_order_acq_rel); running_flag_.store(false, std::memory_order_relaxed); on_fail(); return std::unexpected("failed to spawn OpenVPN server loop"); }
             return {};
         };
@@ -449,25 +428,38 @@ namespace relay::endpoints {
             udp_.emplace(context_);
             if (auto err = open_and_bind_udp_listener(*udp_, *ep, lopts, false)) { udp_.reset(); return std::unexpected("OpenVPN UDP listen bind failed: " + err.message()); }
             auto const port = udp_->local_endpoint().port(); bound_port_val_.store(port, std::memory_order_relaxed);
-            if (auto ok = spawn(run_udp(self), [&] { udp_->close(); udp_.reset(); }); !ok) return std::unexpected(ok.error());
+            if (auto ok = spawn([&] { return run_udp(self); }, [&] { udp_->close(); udp_.reset(); }); !ok) return std::unexpected(ok.error());
             return port;
         }
         acceptor_.emplace(context_);
         if (auto err = open_and_bind_tcp_listener(*acceptor_, *ep, lopts, false, false, true, false)) { acceptor_.reset(); return std::unexpected("OpenVPN TCP listen bind failed: " + err.message()); }
         if (auto err = acceptor_->listen()) { acceptor_->close(); acceptor_.reset(); return std::unexpected("OpenVPN TCP listen failed: " + err.message()); }
         auto const port = acceptor_->local_endpoint().port(); bound_port_val_.store(port, std::memory_order_relaxed);
-        if (auto ok = spawn(run_tcp_accept(self), [&] { acceptor_->close(); acceptor_.reset(); }); !ok) return std::unexpected(ok.error());
+        if (auto ok = spawn([&] { return run_tcp_accept(self); }, [&] { acceptor_->close(); acceptor_.reset(); }); !ok) return std::unexpected(ok.error());
         return port;
+    }
+    auto OpenVpnServerHost::CrossTxResume::operator()() const noexcept -> void {
+        auto self = std::move(host->cross_tx_keepalive_); if (!self) return;
+        struct Guard { std::shared_ptr<OpenVpnServerHost> h; ~Guard() noexcept { h->active_tasks_.fetch_sub(1, std::memory_order_acq_rel); } } g{std::move(self)};
+        g.h->cross_tx_posted_.store(false, std::memory_order_release);
+        std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> batch;
+        { std::lock_guard lk(g.h->cross_tx_mu_); batch.swap(g.h->cross_tx_q_); }
+        for (auto const& [pid, pkt] : batch) try { (void)g.h->send_ip_to_peer_on_executor(pid, pkt); } catch (...) {}
+    }
+    auto OpenVpnServerHost::CrossTxDestroy::operator()() const noexcept -> void {
+        if (auto self = std::move(host->cross_tx_keepalive_)) { self->cross_tx_posted_.store(false, std::memory_order_release); self->active_tasks_.fetch_sub(1, std::memory_order_acq_rel); }
     }
     auto OpenVpnServerHost::send_ip_to_peer(std::uint32_t peer_id, std::span<std::uint8_t const> ip_packet) -> bool {
         if (stopped_flag_.load(std::memory_order_acquire) || ip_packet.empty()) return false;
         if (context_.get_executor().running_in_this_thread()) return send_ip_to_peer_on_executor(peer_id, ip_packet);
         if (!pool_.has_peer(peer_id)) return false;
-        bool need_post = false;
         { std::lock_guard lk(cross_tx_mu_); if (stopped_flag_.load(std::memory_order_acquire) || cross_tx_q_.size() >= kMaxPendingTunTx) return false;
-          cross_tx_q_.emplace_back(peer_id, std::vector<std::uint8_t>(ip_packet.begin(), ip_packet.end())); if (!cross_tx_posted_) { cross_tx_posted_ = true; need_post = true; } }
-        if (need_post && !post_on_executor([](OpenVpnServerHost& s) { std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> batch; { std::lock_guard lk(s.cross_tx_mu_); s.cross_tx_posted_ = false; batch.swap(s.cross_tx_q_); } for (auto const& [pid, pkt] : batch) (void)s.send_ip_to_peer_on_executor(pid, pkt); })) {
-            std::lock_guard lk(cross_tx_mu_); cross_tx_posted_ = false; return false;
+          cross_tx_q_.emplace_back(peer_id, std::vector<std::uint8_t>(ip_packet.begin(), ip_packet.end())); }
+        if (!cross_tx_posted_.exchange(true, std::memory_order_acq_rel)) {
+            auto self = weak_from_this().lock();
+            if (!self) { cross_tx_posted_.store(false, std::memory_order_release); return false; }
+            active_tasks_.fetch_add(1, std::memory_order_acq_rel); cross_tx_keepalive_ = std::move(self);
+            try { context_.get_executor().post(cross_tx_node_.item()); } catch (...) { return false; }
         }
         return true;
     }

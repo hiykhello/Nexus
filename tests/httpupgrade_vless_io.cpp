@@ -244,8 +244,8 @@ auto main(int argc,char** argv) -> int {
          mode!="upgrade-cancel" && mode!="upgrade-stop" && mode!="upgrade-abandon")) return 64;
     bool uring=backend=="1"; if (uring && !io::has_uring) return 77;
     State state{mode}; auto context=std::unique_ptr<io::io_context>(new io::io_context(io::make_io_context(uring)));
-    auto operation=role=="server" ? root<true>(*context,state) : root<false>(*context,state);
-    capy::run_async(context->get_executor(),state.stop.get_token(),[] {},[&](std::exception_ptr) { state.valid=false; })(std::move(operation));
+    capy::run_async(context->get_executor(),state.stop.get_token(),[] {},[&](std::exception_ptr) { state.valid=false; })(
+        role=="server" ? root<true>(*context,state) : root<false>(*context,state));
     context->run_for(7s); auto stopped=context->stopped(); context.reset();
     bool valid=state.valid && stopped && !state.reading[0] && !state.reading[1] && !state.writing[0] && !state.writing[1];
     if (mode=="key-update") valid=valid && state.finished && state.updates==8 && state.overlap && state.sent[0] && state.sent[1] && state.received[0] && state.received[1];

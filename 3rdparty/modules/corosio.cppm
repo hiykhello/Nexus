@@ -74,6 +74,7 @@ export namespace corosio {
 #endif
     namespace socket_option {
         using ::boost::corosio::socket_option::keep_alive;
+        using ::boost::corosio::socket_option::linger;
         using ::boost::corosio::socket_option::send_buffer_size;
         using ::boost::corosio::socket_option::receive_buffer_size;
         using ::boost::corosio::socket_option::reuse_address;
