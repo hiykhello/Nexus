@@ -3,11 +3,11 @@ import { I18n } from "../i18n.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
-import { ProportionBar, SlidingSegmentBar } from "nexus_primitives.slint";
-import { NexusChip } from "nexus_buttons.slint";
+import { SlidingSegmentBar } from "nexus_primitives.slint";
+import { NexusQuietTab } from "nexus_buttons.slint";
 import { IconActionButton } from "icon_button.slint";
 
-component QuickSwitchPill inherits Rectangle {
+component InlineSwitchPill inherits Rectangle {
     in property <string> label;
     in property <bool> checked: false;
     in property <bool> live: false;
@@ -15,11 +15,20 @@ component QuickSwitchPill inherits Rectangle {
     callback toggled(bool);
 
     forward-focus: fs;
-    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; height: 32px;
-    border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : root.checked ? 1px : 0px;
-    border-color: fs.has-focus ? Theme.accent : root.checked ? (root.live ? Theme.live-emerald-border : Theme.selected-border) : transparent;
-    background: root.checked ? (root.live ? Theme.live-emerald-soft : Theme.selected-bg) : (ta.has-hover && root.enabled) ? Theme.row-hover-bg : Theme.well-bg;
+    horizontal-stretch: 0;
+    height: 28px;
+    border-radius: 14px;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent
+        : root.checked
+            ? (root.live ? Theme.live-emerald-border.with-alpha(0.75) : Theme.live-emerald.with-alpha(Theme.dark ? 0.34 : 0.28))
+        : (ta.has-hover && root.enabled) ? Theme.well-border
+        : Theme.card-border;
+    background: root.checked
+            ? (root.live ? Theme.live-emerald-soft : Theme.live-emerald.with-alpha(Theme.dark ? 0.10 : 0.06))
+        : (ta.pressed && root.enabled) ? Theme.control-fill-pressed
+        : (ta.has-hover && root.enabled) ? Theme.row-hover-bg
+        : Theme.well-bg;
     opacity: root.enabled ? 1.0 : 0.45;
     transform-scale: (ta.pressed && root.enabled) ? 0.98 : 1.0;
     animate background { duration: Motion.fast; }
@@ -44,55 +53,23 @@ component QuickSwitchPill inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: center;
+        padding-left: 10px; padding-right: 12px; spacing: 6px;
         Rectangle {
-            width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 3.5px;
-            background: !root.checked ? Theme.offline-fg : root.live ? Theme.live-emerald : Theme.accent;
+            width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
+            background: !root.checked ? Theme.offline-fg.with-alpha(0.75)
+                : root.live ? Theme.live-emerald : Theme.live-emerald.with-alpha(0.72);
             animate background { duration: Motion.fast; }
         }
         Text {
-            text: root.label; font-size: 12px; font-weight: root.checked ? 700 : 600;
-            color: !root.checked ? Theme.text-secondary : root.live ? Theme.live-emerald : Theme.nav-active-fg;
-            vertical-alignment: center; overflow: elide;
-        }
-    }
-}
-
-component RuntimeHealthChip inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <string> state: "disabled";
-    in property <bool> healthy: true;
-
-    property <bool> is-bad: !root.healthy || root.state == "degraded" || root.state == "failed" || root.state == "error";
-    property <bool> is-live: root.healthy && root.state == "running";
-
-    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; height: 24px;
-    border-radius: Theme.radius-sm;
-    border-width: root.is-bad ? 1px : 0px;
-    border-color: root.is-bad ? Theme.error-border : transparent;
-    background: root.is-bad ? Theme.error-bg : Theme.well-bg;
-
-    HorizontalLayout {
-        padding-left: 8px; padding-right: 8px; spacing: 5px;
-        Rectangle {
-            width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
-            background: root.is-bad ? Theme.error-fg : root.is-live ? Theme.live-emerald : Theme.offline-fg;
-        }
-        Text {
-            text: root.label; font-size: 10.5px; font-weight: 700; vertical-alignment: center;
-            color: root.is-bad ? Theme.error-fg : Theme.text-secondary;
-        }
-        Text {
-            horizontal-stretch: 1; min-width: 0px; text: root.value;
-            font-size: 10.5px; font-weight: 700; font-family: Theme.mono-font;
-            color: root.is-bad ? Theme.error-fg : root.is-live ? Theme.live-emerald : Theme.text-muted;
-            horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+            text: root.label; font-size: 12px; font-weight: root.checked ? 600 : 500;
+            color: !root.checked ? Theme.text-secondary : root.live ? Theme.live-emerald : Theme.text-primary;
+            vertical-alignment: center;
         }
     }
 }
 
 export component DashboardTunnelCard inherits Rectangle {
+    in property <bool> compact: false;
     in property <bool> core-running: false;
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
@@ -100,12 +77,9 @@ export component DashboardTunnelCard inherits Rectangle {
     in property <bool> system-proxy-supported: true;
     in property <bool> system-proxy-enabled: false;
     in property <bool> tun-enabled: false;
-    in property <bool> lan-share-enabled: false;
     in property <string> active-profile: "";
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
-    in property <string> core-memory-text: "--";
-    in property <string> app-memory-text: "--";
     in property <string> core-error-message: "";
     in property <string> hero-state-override: "";
 
@@ -113,159 +87,188 @@ export component DashboardTunnelCard inherits Rectangle {
     callback switch-outbound-mode(string);
     callback toggle-system-proxy(bool);
     callback toggle-tun(bool);
-    callback toggle-lan-share(bool);
     callback copy-proxy-env();
     callback reload-config();
-    callback open-profiles();
-    callback open-routing();
 
     property <bool> is-error: root.hero-state-override == "error" || root.core-error-message != "";
     property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
         && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy);
     property <bool> needs-restart: root.core-running && ControlInspectState.restart-required;
-    property <bool> strict-lock: WorkspaceState.host-is-linux && WorkspaceState.host-enable-tun && WorkspaceState.host-tun-strict-route;
-    property <bool> has-exit: root.active-node != "" || root.active-profile != "" || (root.core-running && root.outbound-mode == "direct");
     property <string> exit-title:
         root.core-running && root.outbound-mode == "direct" ? I18n.t("直连", "Direct")
         : root.active-node != "" ? root.active-node
-        : root.active-profile != "" ? root.active-profile
-        : I18n.t("未选择", "None");
+        : root.active-profile != ""
+            ? (root.active-profile == "Proxy" ? I18n.t("默认", "Default") : root.active-profile)
+        : I18n.t("未连接", "Disconnected");
     property <int> mode-idx: root.outbound-mode == "global" ? 1 : root.outbound-mode == "direct" ? 2 : 0;
 
-    border-radius: Theme.radius-card;
-    border-width: 1px;
-    border-color: Theme.card-border;
-    background: Theme.card-surface;
-
     VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
+        spacing: 14px;
 
-        // Card Header (static matte status indicator + uptime + copy env + reload)
+        // Primary Focal Row: Active Exit Headline + Mode Segmented Control + Compact Connect/Disconnect CTA
         HorizontalLayout {
-            height: 28px; spacing: 8px;
-            Rectangle {
-                width: 10px; height: 10px; y: (parent.height - self.height) / 2; border-radius: 5px;
-                background: root.is-error ? Theme.error-fg
-                    : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
-                    : root.core-running ? Theme.live-emerald : Theme.offline-fg;
-                animate background { duration: Motion.normal; }
-            }
-            Text {
-                horizontal-stretch: 1; min-width: 0px; text: I18n.t("状态", "Status");
-                font-size: 16px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
-            }
-            if root.core-running && root.core-uptime != "" : Text {
-                text: root.core-uptime;
-                font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
-                color: Theme.live-emerald; vertical-alignment: center;
-            }
-            IconActionButton {
-                size: 28px; icon: @image-url("../icons/copy.svg");
-                label: I18n.t("复制代理命令", "Copy Proxy Env");
-                clicked => { root.copy-proxy-env(); }
-            }
-            IconActionButton {
-                size: 28px; icon: @image-url("../icons/reload.svg");
-                label: I18n.t("重载配置", "Reload Config");
-                clicked => { root.reload-config(); }
-            }
-        }
+            spacing: 12px;
 
-        // Primary 52px Tactile Connect / Disconnect CTA
-        Rectangle {
-            forward-focus: cta-fs;
-            height: 52px;
-            border-radius: Theme.radius-md;
-            border-width: cta-fs.has-focus ? 2px : 1px;
-            border-color:
-                cta-fs.has-focus ? Theme.text-primary
-                : root.is-error ? Theme.error-fg
-                : root.core-running ? #059669
-                : Theme.accent-control-border;
-            background:
-                root.is-error ? Theme.pill-danger-bot
-                : root.core-running ? (cta-ta.pressed ? #065f46 : cta-ta.has-hover ? #059669 : #047857)
-                : (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10) : cta-ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot);
-            transform-scale: (cta-ta.pressed && !root.core-toggling) ? 0.98 : 1.0;
-            animate background { duration: Motion.fast; }
-            animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 4px;
 
-            accessible-role: button;
-            accessible-label: root.core-running ? I18n.t("断开", "Disconnect") : I18n.t("连接", "Connect");
-            accessible-action-default => { if (!root.core-toggling) { root.toggle-core(); } }
-
-            cta-fs := FocusScope {
-                key-pressed(ev) => {
-                    if (!root.core-toggling && (ev.text == Key.Return || ev.text == " ")) {
-                        root.toggle-core();
-                        return accept;
+                // Subtle status eyebrow line (dot + uptime only when running)
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        width: 8px; height: 8px; y: (parent.height - self.height) / 2; border-radius: 4px;
+                        background: root.is-error ? Theme.error-fg
+                            : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg
+                            : root.core-running ? Theme.live-emerald : Theme.offline-fg;
+                        animate background { duration: Motion.normal; }
                     }
-                    reject
+                    Text {
+                        text: root.is-error ? I18n.t("连接异常", "Error")
+                            : root.core-toggling ? I18n.t("切换中", "Switching")
+                            : root.core-running ? (root.core-uptime != "" ? root.core-uptime : I18n.t("已连接", "Connected"))
+                            : I18n.t("待机", "Idle");
+                        font-size: 12px;
+                        font-weight: 600;
+                        font-family: root.core-running && root.core-uptime != "" ? Theme.mono-font : "";
+                        color: root.is-error ? Theme.error-fg
+                            : root.core-running ? Theme.live-emerald : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Single visual focal headline: active node + inline RTT
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 0;
+                        min-width: 0px;
+                        text: root.exit-title;
+                        font-size: root.compact ? 20px : 24px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.core-running && root.active-node-latency-ms > 0 : Text {
+                        text: "\{root.active-node-latency-ms} ms";
+                        font-size: 13px;
+                        font-weight: 700;
+                        font-family: Theme.mono-font;
+                        color: Theme.latency-fg(root.active-node-latency-ms, "healthy");
+                        vertical-alignment: bottom;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
 
-            cta-ta := TouchArea {
-                enabled: !root.core-toggling;
-                mouse-cursor: root.core-toggling ? default : pointer;
-                clicked => { root.toggle-core(); }
-            }
+            // Right Controls: Mode Selector (wide) + Primary Action Button + Subtle Utility Icons
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
 
-            if cta-fs.has-focus : Rectangle {
-                x: 2px;
-                y: 2px;
-                width: max(0px, parent.width - 4px);
-                height: max(0px, parent.height - 4px);
-                border-radius: max(1px, Theme.radius-md - 2px);
-                border-width: 1.5px;
-                border-color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
-            }
+                    if !root.compact : SlidingSegmentBar {
+                        horizontal-stretch: 0;
+                        width: 196px;
+                        bar-height: 36px;
+                        options: [I18n.t("规则", "Rule"), I18n.t("全局", "Global"), I18n.t("直连", "Direct")];
+                        current-index: root.mode-idx;
+                        selected(idx) => {
+                            root.switch-outbound-mode(idx == 1 ? "global" : idx == 2 ? "direct" : "rule");
+                        }
+                    }
 
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                spacing: 10px;
+                    // Compact Focal Primary Button (Fluent 2 Accent/Emerald button — crisp fixed-content width)
+                    Rectangle {
+                        forward-focus: cta-fs;
+                        horizontal-stretch: 0;
+                        width: max(96px, cta-row.preferred-width);
+                        height: 36px;
+                        border-radius: Theme.radius-md;
+                        border-width: cta-fs.has-focus ? 2px : 1px;
+                        border-color:
+                            cta-fs.has-focus ? Theme.text-primary
+                            : root.is-error ? Theme.error-fg
+                            : root.core-running ? #059669
+                            : Theme.accent-control-border;
+                        background:
+                            root.is-error ? Theme.pill-danger-bot
+                            : root.core-running ? (cta-ta.pressed ? #065f46 : cta-ta.has-hover ? #059669 : #047857)
+                            : (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10) : cta-ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot);
+                        transform-scale: (cta-ta.pressed && !root.core-toggling) ? 0.97 : 1.0;
+                        animate background { duration: Motion.fast; }
+                        animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
-                Image {
-                    width: 18px;
-                    height: 18px;
-                    y: (parent.height - self.height) / 2;
-                    source: root.core-toggling ? @image-url("../icons/loader.svg")
-                        : root.core-running ? @image-url("../icons/stop.svg")
-                        : @image-url("../icons/play.svg");
-                    colorize: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
-                    transform-rotation: (root.core-toggling && !Motion.reduced) ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0)) : 0deg;
-                }
+                        accessible-role: button;
+                        accessible-label: root.core-running ? I18n.t("断开", "Disconnect") : I18n.t("连接", "Connect");
+                        accessible-action-default => { if (!root.core-toggling) { root.toggle-core(); } }
 
-                Text {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    text: root.core-toggling ? I18n.t("切换中…", "Switching…")
-                        : root.core-running ? root.exit-title
-                        : (root.has-exit ? (I18n.t("连接 · ", "Connect · ") + root.exit-title) : I18n.t("连接", "Connect"));
-                    font-size: 15px;
-                    font-weight: 800;
-                    color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+                        cta-fs := FocusScope {
+                            key-pressed(ev) => {
+                                if (!root.core-toggling && (ev.text == Key.Return || ev.text == " ")) {
+                                    root.toggle-core();
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
 
-                Text {
-                    text: root.core-running && root.active-node-latency-ms > 0 ? "\{root.active-node-latency-ms} ms"
-                        : root.core-running ? I18n.t("断开", "Disconnect")
-                        : "";
-                    font-size: 12px;
-                    font-weight: 700;
-                    font-family: root.core-running && root.active-node-latency-ms > 0 ? Theme.mono-font : "";
-                    color: root.core-running ? #d1fae5 : root.is-error ? #fee2e2 : Theme.pill-active-fg.with-alpha(0.88);
-                    vertical-alignment: center;
+                        cta-ta := TouchArea {
+                            enabled: !root.core-toggling;
+                            mouse-cursor: root.core-toggling ? default : pointer;
+                            clicked => { root.toggle-core(); }
+                        }
+
+                        cta-row := HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 7px;
+                            alignment: center;
+
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                y: (parent.height - self.height) / 2;
+                                source: root.core-toggling ? @image-url("../icons/loader.svg")
+                                    : root.core-running ? @image-url("../icons/stop.svg")
+                                    : @image-url("../icons/play.svg");
+                                colorize: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
+                                transform-rotation: (root.core-toggling && !Motion.reduced) ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0)) : 0deg;
+                            }
+
+                            Text {
+                                text: root.core-toggling ? I18n.t("切换中", "Wait")
+                                    : root.core-running ? I18n.t("断开", "Stop")
+                                    : I18n.t("连接", "Start");
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    IconActionButton {
+                        size: 36px;
+                        icon: @image-url("../icons/copy.svg");
+                        label: I18n.t("复制代理命令", "Copy Proxy Env");
+                        clicked => { root.copy-proxy-env(); }
+                    }
+                    IconActionButton {
+                        size: 36px;
+                        icon: @image-url("../icons/reload.svg");
+                        label: I18n.t("重载配置", "Reload");
+                        clicked => { root.reload-config(); }
+                    }
                 }
             }
         }
 
-        // 3-Way Outbound Mode Segmented Bar
-        SlidingSegmentBar {
-            bar-height: 36px;
+        // Compact mode selector on narrow viewports
+        if root.compact : SlidingSegmentBar {
             options: [I18n.t("规则", "Rule"), I18n.t("全局", "Global"), I18n.t("直连", "Direct")];
             current-index: root.mode-idx;
             selected(idx) => {
@@ -273,18 +276,18 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
-        // Compact Quick Toggles: TUN | System Proxy | Allow LAN
+        // Quiet inline control row: TUN + System Proxy (+ custom schemes only if > 1). Zero Allow-LAN, zero Subscription quota, zero Memory.
         HorizontalLayout {
             spacing: 8px;
 
-            QuickSwitchPill {
+            InlineSwitchPill {
                 label: "TUN";
                 checked: root.tun-enabled;
                 live: root.core-running;
                 toggled(v) => { root.toggle-tun(v); }
             }
 
-            QuickSwitchPill {
+            InlineSwitchPill {
                 label: I18n.t("系统代理", "System Proxy");
                 checked: root.system-proxy-enabled;
                 live: root.core-running;
@@ -292,51 +295,27 @@ export component DashboardTunnelCard inherits Rectangle {
                 toggled(v) => { root.toggle-system-proxy(v); }
             }
 
-            QuickSwitchPill {
-                label: I18n.t("局域网", "Allow LAN");
-                checked: root.lan-share-enabled;
-                live: root.core-running;
-                enabled: !root.strict-lock;
-                toggled(v) => { root.toggle-lan-share(v); }
+            if WorkspaceState.routing-schemes.length > 1 : Rectangle {
+                width: 1px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                background: Theme.hairline-subtle;
             }
-        }
 
-        // Routing Scheme Quick Picker
-        if WorkspaceState.routing-schemes.length > 0 : HorizontalLayout {
-            spacing: 6px;
-            Rectangle {
+            if WorkspaceState.routing-schemes.length > 1 : HorizontalLayout {
                 horizontal-stretch: 0;
-                height: 24px;
-                border-radius: Theme.radius-xs;
-                background: rs-ta.has-hover ? Theme.row-hover-bg : transparent;
-                rs-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-routing(); }
-                }
-                HorizontalLayout {
-                    padding-left: 2px;
-                    padding-right: 4px;
-                    Text {
-                        text: I18n.t("方案", "Scheme");
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: rs-ta.has-hover ? Theme.nav-active-fg : Theme.text-muted;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-            FlexboxLayout {
-                horizontal-stretch: 1; spacing: 5px;
-                for rs in WorkspaceState.routing-schemes : NexusChip {
-                    chip-height: 24px;
+                spacing: 4px;
+                for rs in WorkspaceState.routing-schemes : NexusQuietTab {
                     label: rs.name;
                     active: rs.active && root.outbound-mode == "rule";
                     clicked => { WorkspaceState.select-routing-scheme(rs.id); }
                 }
             }
+
+            Rectangle { horizontal-stretch: 1; }
         }
 
-        // Conditional Restart-Required Notice (zero height when not required)
+        // Conditional Restart Notice (0px when healthy)
         if root.needs-restart : Rectangle {
             height: 32px; border-radius: Theme.radius-md;
             border-width: 1px; border-color: Theme.warn-border; background: Theme.warn-bg;
@@ -366,87 +345,6 @@ export component DashboardTunnelCard inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px;
                         Text { text: I18n.t("重启", "Restart"); font-size: 11px; font-weight: 800; color: Theme.warn-fg; vertical-alignment: center; }
-                    }
-                }
-            }
-        }
-
-        // Health Notice ONLY when a component is degraded
-        if root.is-degraded : HorizontalLayout {
-            spacing: 6px;
-            RuntimeHealthChip {
-                label: I18n.t("入站", "IN");
-                state: ControlInspectState.listeners-state; healthy: ControlInspectState.listeners-healthy;
-                value: !ControlInspectState.listeners-healthy ? I18n.t("异常", "ERR")
-                    : ControlInspectState.listeners-state == "running" ? "\{ControlInspectState.listeners-count}" : "OFF";
-            }
-            RuntimeHealthChip {
-                label: "DNS";
-                state: ControlInspectState.dns-state; healthy: ControlInspectState.dns-healthy;
-                value: !ControlInspectState.dns-healthy ? I18n.t("异常", "ERR")
-                    : ControlInspectState.dns-state == "running" ? "ON" : "OFF";
-            }
-            RuntimeHealthChip {
-                label: "TUN";
-                state: ControlInspectState.tun-state; healthy: ControlInspectState.tun-healthy;
-                value: !ControlInspectState.tun-healthy ? I18n.t("异常", "ERR")
-                    : ControlInspectState.tun-state == "running" ? "ON" : "OFF";
-            }
-        }
-
-        // 2-Column Symmetrical Metric Wells (Nodes/Quota + Memory)
-        HorizontalLayout {
-            spacing: 10px;
-
-            Rectangle {
-                horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px; height: 58px;
-                border-radius: Theme.radius-md;
-                background: sub-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
-                sub-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-profiles(); } }
-                VerticalLayout {
-                    padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; alignment: space-between;
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Text {
-                            horizontal-stretch: 1; min-width: 0px;
-                            text: WorkspaceState.subscriptions.length > 0
-                                ? (WorkspaceState.subscriptions[0].name != "" ? WorkspaceState.subscriptions[0].name : WorkspaceState.subscriptions[0].id)
-                                : I18n.t("代理", "Proxies");
-                            font-size: 11px; font-weight: 600; color: Theme.text-secondary; overflow: elide;
-                        }
-                        Image {
-                            width: 12px; height: 12px; y: (parent.height - self.height) / 2;
-                            source: @image-url("../icons/chevron-right.svg"); colorize: Theme.text-muted;
-                        }
-                    }
-                    if WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-ratio > 0.0 : ProportionBar {
-                        bar-height: 4px;
-                        first-ratio: WorkspaceState.subscriptions[0].quota-ratio;
-                        first-color: WorkspaceState.subscriptions[0].quota-ratio >= 0.90 ? Theme.error-fg
-                            : WorkspaceState.subscriptions[0].quota-ratio >= 0.75 ? Theme.warn-fg
-                            : Theme.live-emerald;
-                        has-second: false;
-                    }
-                    Text {
-                        text: WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-text != ""
-                            ? WorkspaceState.subscriptions[0].quota-text
-                            : I18n.t("\{WorkspaceState.outbounds.length} 节点", "\{WorkspaceState.outbounds.length} nodes");
-                        font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
-                    }
-                }
-            }
-
-            Rectangle {
-                horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px; height: 58px;
-                border-radius: Theme.radius-md; background: Theme.well-bg;
-                VerticalLayout {
-                    padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px; alignment: space-between;
-                    Text { text: I18n.t("内存", "Memory"); font-size: 11px; font-weight: 600; color: Theme.text-secondary; overflow: elide; }
-                    Text {
-                        text: root.core-running
-                            ? (root.core-memory-text + " / " + root.app-memory-text)
-                            : root.app-memory-text;
-                        font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
                     }
                 }
             }

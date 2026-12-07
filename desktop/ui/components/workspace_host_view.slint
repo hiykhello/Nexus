@@ -112,7 +112,8 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
                             Text { width: 96px; text: I18n.t("前置代理", "Detour"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                             NexusButton {
                                 btn-height: 28px;
-                                label: WorkspaceState.dns-remote-detour-name != "" ? WorkspaceState.dns-remote-detour-name : I18n.t("代理", "Proxy");
+                                label: (WorkspaceState.dns-remote-detour-name == "" || WorkspaceState.dns-remote-detour-name == "Proxy")
+                                    ? I18n.t("默认", "Default") : WorkspaceState.dns-remote-detour-name;
                                 clicked => { WorkspaceState.open-picker("dns-detour"); }
                             }
                             Rectangle { horizontal-stretch: 1; }

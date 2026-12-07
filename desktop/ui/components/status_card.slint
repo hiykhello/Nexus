@@ -1,7 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { OutboundGroupItem, OutboundMemberItem } from "../types.slint";
-import { DashboardInboundCard } from "dash_inbound_card.slint";
 import { DashboardServersCard } from "dash_servers_card.slint";
 import { DashboardTrafficCard } from "dash_traffic_card.slint";
 import { DashboardTunnelCard } from "dash_tunnel_card.slint";
@@ -65,10 +64,10 @@ export component StatusCard inherits Rectangle {
     callback open-host-settings();
     callback open-profiles();
 
-    // Clean 2x2 Bento Grid on desktop (>= 920px window and >= 820px content), 1-column stack below 920px
-    property <length> grid-w: min(max(320px, dash-sv.visible-width - 40px), 1480px);
-    property <bool> is-compact: root.grid-w < 920px;
-    property <bool> is-2col-cards: root.window-width >= 920px && root.grid-w >= 820px;
+    // Calm, single-focal-point Fluent 2 canvas (max 1040px centered with generous whitespace)
+    property <length> pad-x: root.window-width < 840px ? 20px : 32px;
+    property <length> content-w: min(max(320px, dash-sv.visible-width - root.pad-x * 2), 1040px);
+    property <bool> is-compact: root.content-w < 680px;
 
     clip: true;
 
@@ -78,148 +77,70 @@ export component StatusCard inherits Rectangle {
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
         content-width: self.visible-width;
-        content-height: max(self.visible-height, bento-col.preferred-height + 32px);
+        content-height: max(self.visible-height, canvas-col.preferred-height + 48px);
 
-        bento-col := VerticalLayout {
-            x: (dash-sv.visible-width - root.grid-w) / 2;
-            y: 16px;
-            width: root.grid-w;
-            height: max(self.preferred-height, dash-sv.visible-height - 32px);
-            spacing: 14px;
+        canvas-col := VerticalLayout {
+            x: (dash-sv.visible-width - root.content-w) / 2;
+            y: 24px;
+            width: root.content-w;
+            height: max(self.preferred-height, dash-sv.visible-height - 48px);
+            spacing: 22px;
 
-            if root.is-2col-cards : VerticalLayout {
-                vertical-stretch: 1;
-                spacing: 14px;
-
-                // Row 1: Status & Quick Controls (Top-Left) + Network Speed & Waveform (Top-Right)
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-
-                    DashboardTunnelCard {
-                        horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
-                        outbound-mode: root.outbound-mode;
-                        system-proxy-supported: root.system-proxy-supported;
-                        system-proxy-enabled: root.system-proxy-enabled;
-                        tun-enabled: root.tun-enabled;
-                        lan-share-enabled: root.lan-share-enabled;
-                        active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
-                        core-memory-text: root.core-memory-text; app-memory-text: root.app-memory-text;
-                        core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
-                        toggle-core => { root.toggle-core(); }
-                        switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
-                        toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
-                        toggle-tun(on) => { root.toggle-tun(on); }
-                        toggle-lan-share(on) => { root.toggle-lan-share(on); }
-                        copy-proxy-env => { root.copy-proxy-env(); }
-                        reload-config => { root.reload-config(); }
-                        open-profiles => { root.open-profiles(); }
-                        open-routing => { root.open-routing(); }
-                    }
-
-                    DashboardTrafficCard {
-                        horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        compact: root.is-compact;
-                        core-running: root.core-running; active-sessions: root.active-sessions;
-                        down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
-                        up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
-                        download-total: root.download-total; upload-total: root.upload-total;
-                        open-connections => { root.open-connections(); }
-                    }
-                }
-
-                // Row 2: Quick Nodes (Bottom-Left) + Inbounds & Summary (Bottom-Right)
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: 14px;
-
-                    DashboardServersCard {
-                        horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        compact: root.is-compact;
-                        core-running: root.core-running;
-                        groups: root.groups; members: root.members;
-                        selected-group: root.selected-group; groups-probing: root.groups-probing;
-                        choose-group(g) => { root.choose-group(g); }
-                        select-member(g, m) => { root.select-member(g, m); }
-                        probe-group(g) => { root.probe-group(g); }
-                        import-clipboard => { root.import-clipboard(); }
-                        open-profiles => { root.open-profiles(); }
-                    }
-
-                    DashboardInboundCard {
-                        horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        core-running: root.core-running; tun-enabled: root.tun-enabled;
-                        lan-share-enabled: root.lan-share-enabled; lan-share-subtitle: root.lan-share-subtitle;
-                        mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
-                        socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
-                        http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
-                        toggle-mixed-port(v) => { root.toggle-mixed-port(v); }
-                        toggle-http-port(v) => { root.toggle-http-port(v); }
-                        toggle-socks-port(v) => { root.toggle-socks-port(v); }
-                        clear-cache => { root.clear-cache(); }
-                        open-dns-host => { root.open-host-settings(); }
-                    }
-                }
+            // Band 1: Single Focal Hero (Active exit, mode, primary Connect/Disconnect, TUN & System Proxy)
+            DashboardTunnelCard {
+                compact: root.is-compact;
+                core-running: root.core-running;
+                core-toggling: root.core-toggling;
+                core-uptime: root.core-uptime;
+                outbound-mode: root.outbound-mode;
+                system-proxy-supported: root.system-proxy-supported;
+                system-proxy-enabled: root.system-proxy-enabled;
+                tun-enabled: root.tun-enabled;
+                active-profile: root.active-profile;
+                active-node: root.active-node;
+                active-node-latency-ms: root.active-node-latency-ms;
+                core-error-message: root.core-error-message;
+                hero-state-override: root.hero-state-override;
+                toggle-core => { root.toggle-core(); }
+                switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
+                toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
+                toggle-tun(on) => { root.toggle-tun(on); }
+                copy-proxy-env => { root.copy-proxy-env(); }
+                reload-config => { root.reload-config(); }
             }
 
-            if !root.is-2col-cards : VerticalLayout {
-                spacing: 12px;
+            Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
-                DashboardTunnelCard {
-                    core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
-                    outbound-mode: root.outbound-mode;
-                    system-proxy-supported: root.system-proxy-supported;
-                    system-proxy-enabled: root.system-proxy-enabled;
-                    tun-enabled: root.tun-enabled;
-                    lan-share-enabled: root.lan-share-enabled;
-                    active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
-                    core-memory-text: root.core-memory-text; app-memory-text: root.app-memory-text;
-                    core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
-                    toggle-core => { root.toggle-core(); }
-                    switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
-                    toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
-                    toggle-tun(on) => { root.toggle-tun(on); }
-                    toggle-lan-share(on) => { root.toggle-lan-share(on); }
-                    copy-proxy-env => { root.copy-proxy-env(); }
-                    reload-config => { root.reload-config(); }
-                    open-profiles => { root.open-profiles(); }
-                    open-routing => { root.open-routing(); }
-                }
+            // Band 2: Quiet Full-Width Live Throughput Band
+            DashboardTrafficCard {
+                compact: root.is-compact;
+                core-running: root.core-running;
+                active-sessions: root.active-sessions;
+                down-speed-value: root.down-speed-value;
+                down-speed-unit: root.down-speed-unit;
+                up-speed-value: root.up-speed-value;
+                up-speed-unit: root.up-speed-unit;
+                download-total: root.download-total;
+                upload-total: root.upload-total;
+                open-connections => { root.open-connections(); }
+            }
 
-                DashboardTrafficCard {
-                    compact: true;
-                    core-running: root.core-running; active-sessions: root.active-sessions;
-                    down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
-                    up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
-                    download-total: root.download-total; upload-total: root.upload-total;
-                    open-connections => { root.open-connections(); }
-                }
+            Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
-                DashboardServersCard {
-                    compact: true;
-                    core-running: root.core-running;
-                    groups: root.groups; members: root.members;
-                    selected-group: root.selected-group; groups-probing: root.groups-probing;
-                    choose-group(g) => { root.choose-group(g); }
-                    select-member(g, m) => { root.select-member(g, m); }
-                    probe-group(g) => { root.probe-group(g); }
-                    import-clipboard => { root.import-clipboard(); }
-                    open-profiles => { root.open-profiles(); }
-                }
-
-                DashboardInboundCard {
-                    core-running: root.core-running; tun-enabled: root.tun-enabled;
-                    lan-share-enabled: root.lan-share-enabled; lan-share-subtitle: root.lan-share-subtitle;
-                    mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
-                    socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
-                    http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
-                    toggle-mixed-port(v) => { root.toggle-mixed-port(v); }
-                    toggle-http-port(v) => { root.toggle-http-port(v); }
-                    toggle-socks-port(v) => { root.toggle-socks-port(v); }
-                    clear-cache => { root.clear-cache(); }
-                    open-dns-host => { root.open-host-settings(); }
-                }
+            // Band 3: Airy Multi-Column Quick Nodes
+            DashboardServersCard {
+                vertical-stretch: 1;
+                compact: root.is-compact;
+                core-running: root.core-running;
+                groups: root.groups;
+                members: root.members;
+                selected-group: root.selected-group;
+                groups-probing: root.groups-probing;
+                choose-group(g) => { root.choose-group(g); }
+                select-member(g, m) => { root.select-member(g, m); }
+                probe-group(g) => { root.probe-group(g); }
+                import-clipboard => { root.import-clipboard(); }
+                open-profiles => { root.open-profiles(); }
             }
         }
     }

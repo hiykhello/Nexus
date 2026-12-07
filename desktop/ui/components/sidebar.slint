@@ -120,7 +120,7 @@ component NavRailItem inherits Rectangle {
         text: root.label;
         font-size: 13px;
         font-weight: root.active ? 700 : 500;
-        color: Theme.rail-fg;
+        color: (root.active || ta.has-hover) ? Theme.rail-fg : Theme.text-secondary;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -274,10 +274,10 @@ export component Sidebar inherits Rectangle {
                 width: max(0px, parent.width - 44px);
                 height: 100%;
                 text: "Nexus";
-                font-size: 18px;
-                font-weight: 800;
-                letter-spacing: 0.2px;
-                color: Theme.nav-active-fg;
+                font-size: 16px;
+                font-weight: 700;
+                letter-spacing: -0.2px;
+                color: Theme.rail-fg;
                 vertical-alignment: center;
                 overflow: elide;
             }

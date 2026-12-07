@@ -168,7 +168,8 @@ export component PickerModal inherits Rectangle {
                                 Text {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    text: item.label;
+                                    text: (item.id == "grp_proxy" && (item.label == "" || item.label == "Proxy"))
+                                        ? I18n.t("默认", "Default") : item.label;
                                     font-size: 12.5px;
                                     font-weight: item.selected ? 700 : 500;
                                     color: Theme.text-primary;

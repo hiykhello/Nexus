@@ -11,6 +11,7 @@ export component NexusButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> active: false;
+    in property <bool> subtle: false;
     in property <bool> warn: false;
     in property <bool> enabled: true;
     in property <length> btn-height: 32px;
@@ -20,13 +21,14 @@ export component NexusButton inherits Rectangle {
     horizontal-stretch: 0;
     height: root.btn-height;
     border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : 1px;
+    border-width: fs.has-focus ? 2px : (root.subtle && !root.active && !root.danger && !root.warn && !root.primary) ? 0px : 1px;
     border-color:
         fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
-        : !root.enabled ? Theme.card-border
+        : !root.enabled ? (root.subtle ? transparent : Theme.card-border)
         : root.danger ? Theme.error-border
         : root.warn ? Theme.warn-border
         : root.primary ? Theme.accent-control-border
+        : root.subtle ? (root.active ? Theme.card-border : transparent)
         : root.active ? Theme.selected-border
         : ta.has-hover ? Theme.control-border-hover-brush
         : Theme.control-border-brush;
@@ -35,7 +37,14 @@ export component NexusButton inherits Rectangle {
         : root.danger ? (ta.pressed ? Theme.error-fg.with-alpha(0.24) : ta.has-hover ? Theme.error-fg.with-alpha(0.16) : Theme.error-bg)
         : root.warn ? Theme.warn-bg
         : root.primary ? (ta.pressed ? Theme.pill-active-bot.darker(0.12) : ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot)
-        : root.active ? Theme.selected-bg
+        : root.subtle
+            ? (root.active
+                ? (ta.pressed ? Theme.control-fill-pressed : ta.has-hover ? Theme.row-hover-bg : Theme.nav-active-bg)
+                : (ta.pressed ? Theme.control-fill-pressed : ta.has-hover ? Theme.nav-hover-bg : transparent))
+        : root.active
+            ? (ta.pressed ? Theme.accent.with-alpha(Theme.dark ? 0.28 : 0.18)
+                : ta.has-hover ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.13)
+                : Theme.selected-bg)
         : ta.pressed ? Theme.control-fill-pressed
         : ta.has-hover ? Theme.control-fill-hover
         : Theme.control-fill;
@@ -91,6 +100,7 @@ export component NexusButton inherits Rectangle {
                 : root.danger ? Theme.error-fg
                 : root.warn ? Theme.warn-fg
                 : root.primary ? Theme.pill-active-fg
+                : root.subtle ? (root.active || ta.has-hover ? Theme.text-primary : Theme.text-secondary)
                 : root.active ? Theme.nav-active-fg
                 : ta.has-hover ? Theme.text-primary
                 : Theme.text-secondary;
@@ -100,12 +110,15 @@ export component NexusButton inherits Rectangle {
             min-width: 0px;
             text: root.label;
             font-size: 12px;
-            font-weight: (root.primary || root.active || root.danger) ? 700 : 600;
+            font-weight: (root.primary || root.danger) ? 700
+                : root.subtle ? (root.active ? 700 : 500)
+                : root.active ? 700 : 600;
             color:
                 !root.enabled ? Theme.text-muted
                 : root.danger ? Theme.error-fg
                 : root.warn ? Theme.warn-fg
                 : root.primary ? Theme.pill-active-fg
+                : root.subtle ? (root.active || ta.has-hover ? Theme.text-primary : Theme.text-secondary)
                 : root.active ? Theme.nav-active-fg
                 : Theme.text-primary;
             vertical-alignment: center;
@@ -198,6 +211,79 @@ export component NexusChip inherits Rectangle {
             color:
                 root.active ? (root.warn-accent ? Theme.warn-fg : Theme.pill-active-fg)
                 : ta.has-hover && root.enabled ? Theme.text-primary
+                : Theme.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// Calm Fluent 2 subtle underline / tonal tab (never competes with primary focal CTA buttons).
+export component NexusQuietTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <length> tab-height: 28px;
+    callback clicked();
+
+    forward-focus: fs;
+    horizontal-stretch: 0;
+    height: root.tab-height;
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    background:
+        root.active ? Theme.nav-active-bg
+        : (ta.pressed && root.enabled) ? Theme.control-fill-pressed
+        : (ta.has-hover && root.enabled) ? Theme.nav-hover-bg
+        : transparent;
+    opacity: root.enabled ? 1.0 : 0.45;
+    transform-scale: (ta.pressed && root.enabled) ? 0.98 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if root.active : Rectangle {
+        x: 8px;
+        y: parent.height - 2px;
+        width: max(12px, parent.width - 16px);
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            min-width: 0px;
+            text: root.label;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color:
+                root.active ? Theme.text-primary
+                : (ta.has-hover && root.enabled) ? Theme.text-primary
                 : Theme.text-secondary;
             horizontal-alignment: center;
             vertical-alignment: center;

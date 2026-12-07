@@ -5,7 +5,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { IconActionButton } from "icon_button.slint";
-import { NexusButton, NexusChip } from "nexus_buttons.slint";
+import { NexusButton, NexusQuietTab } from "nexus_buttons.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { NexusInput, SlidingSegmentBar } from "nexus_primitives.slint";
 import { NexusSelect } from "nexus_select.slint";
@@ -43,16 +43,16 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     vertical-alignment: center;
                 }
 
-                FlexboxLayout {
+                HorizontalLayout {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    spacing: 6px;
-                    for rs in WorkspaceState.routing-schemes : NexusChip {
-                        chip-height: 26px;
+                    spacing: 4px;
+                    for rs in WorkspaceState.routing-schemes : NexusQuietTab {
                         label: rs.name + " (\{rs.rule-count})";
                         active: rs.active;
                         clicked => { WorkspaceState.select-routing-scheme(rs.id); }
                     }
+                    Rectangle { horizontal-stretch: 1; min-width: 0px; }
                 }
 
                 NexusInput {
@@ -97,14 +97,14 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                         text: I18n.t("方案", "Scheme");
                         font-size: 13px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                     }
-                    FlexboxLayout {
-                        horizontal-stretch: 1; min-width: 0px; spacing: 6px;
-                        for rs in WorkspaceState.routing-schemes : NexusChip {
-                            chip-height: 26px;
+                    HorizontalLayout {
+                        horizontal-stretch: 1; min-width: 0px; spacing: 4px;
+                        for rs in WorkspaceState.routing-schemes : NexusQuietTab {
                             label: rs.name + " (\{rs.rule-count})";
                             active: rs.active;
                             clicked => { WorkspaceState.select-routing-scheme(rs.id); }
                         }
+                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
                     }
                 }
                 HorizontalLayout {
@@ -147,8 +147,8 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 }
                 NexusButton {
                     btn-height: 28px;
-                    label: WorkspaceState.routing-default-target-name != ""
-                        ? WorkspaceState.routing-default-target-name : I18n.t("代理", "Proxy");
+                    label: (WorkspaceState.routing-default-target-name == "" || WorkspaceState.routing-default-target-name == "Proxy")
+                        ? I18n.t("默认", "Default") : WorkspaceState.routing-default-target-name;
                     clicked => { WorkspaceState.open-picker("scheme-default"); }
                 }
 
@@ -199,8 +199,8 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     }
                     NexusButton {
                         btn-height: 28px;
-                        label: WorkspaceState.routing-default-target-name != ""
-                            ? WorkspaceState.routing-default-target-name : I18n.t("代理", "Proxy");
+                        label: (WorkspaceState.routing-default-target-name == "" || WorkspaceState.routing-default-target-name == "Proxy")
+                            ? I18n.t("默认", "Default") : WorkspaceState.routing-default-target-name;
                         clicked => { WorkspaceState.open-picker("scheme-default"); }
                     }
                     Text {
@@ -272,7 +272,8 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
 
                 NexusButton {
                     btn-height: 30px;
-                    label: WorkspaceState.rule-target-name != "" ? WorkspaceState.rule-target-name : I18n.t("代理", "Proxy");
+                    label: (WorkspaceState.rule-target-name == "" || WorkspaceState.rule-target-name == "Proxy")
+                        ? I18n.t("默认", "Default") : WorkspaceState.rule-target-name;
                     clicked => { WorkspaceState.open-picker("rule-target"); }
                 }
 
@@ -347,7 +348,9 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                             background: rule.target-missing ? Theme.error-bg : Theme.well-bg;
                             Text {
                                 width: 100%; height: 100%;
-                                text: rule.target-missing ? I18n.t("目标失效", "Missing") : rule.target-label;
+                                text: rule.target-missing ? I18n.t("目标失效", "Missing")
+                                    : (rule.target-label == "Proxy" || rule.target-label == "proxy") ? I18n.t("默认", "Default")
+                                    : rule.target-label;
                                 font-size: 11px; font-weight: 700;
                                 color: rule.target-missing ? Theme.error-fg : Theme.nav-active-fg;
                                 horizontal-alignment: center; vertical-alignment: center; overflow: elide;
