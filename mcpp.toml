@@ -1,5 +1,3 @@
-# The workspace is being organized by responsibility; only declared features
-# and tests are available in the current build graph.
 [workspace]
 members = ["3rdparty/mcpp-corosio", "tests/dns-flight-copy", "tests/wireguard-endpoint", "tests/wireguard-reverse-fault", "src", "src/net/rules", "src/net/dns", "src/relay", "src/base/crypto", "src/base/containers", "src/base/functional", "src/base/utility", "src/base/encoding", "src/base/platform", "src/net/tun", "src/net/udp-runtime", "tests/protocol", "tests/dns", "tests/fakeip", "tests/http2", "tests/http2-client", "tests/tls", "tests/platform", "tests/deps", "tests/proxy-faults", "tests/proxy-preload", "tests/shims/proxy-start", "tests/shims/slow-resolver", "tests/shims/clock-fault", "tests/shims/dns-system-guard", "tests/shims/ss-udp-observe", "tests/tun", "tests/udp-faults", "tests/udp-runtime", "tests/udp-owner-faults", "tests/uot-client", "tests/chain-client", "src/net/dns-shared", "src/net/udp-shared", "tests/fixtures"]
 
@@ -35,7 +33,6 @@ functional = { path = "src/base/functional" }
 utility = { path = "src/base/utility" }
 encoding = { path = "src/base/encoding" }
 platform = { path = "src/base/platform" }
-glaze-kdl = "=0.1.2"
 
 [build-dependencies]
 nexus-pgo-plugin = { path = "mcpp/pgo-plugin", host-module = true }
@@ -62,7 +59,7 @@ profile-sidecar = [
     "control-http", "metrics-openmetrics", "ntp",
 ]
 profile-linux = [
-    "profile-sidecar", "io-uring", "masque-ip-server", "log-journald", "tun-host-dns", "wireguard-host-dns",
+    "profile-sidecar", "io-uring", "masque-ip-server", "log-journald", "tun-host-dns",
     "tproxy-udp", "ktls", "memory-budget", "acme", "derp-server", "sni-demux",
     "ssmapi", "reverse-tunnel", "bridge", "tor", "dns-dhcp", "dns-mdns",
     "openvpn", "openconnect",
@@ -92,7 +89,6 @@ srs = ["policy/srs"]
 tproxy-udp = ["relay-runtime/tproxy-udp"]
 http-connect-tls = ["tls", "relay-runtime/http-connect-tls"]
 io-uring = ["protocols/io-uring", "platform/io-uring"]
-# Crypto can also be selected without the VLESS transport.
 crypto = ["crypto-primitives"]
 crypto-primitives = []
 tls = { implies = ["crypto", "protocols/tls"], sources = ["src/app/tools/cert_reloader.cppm", "!src/app/tools/cert_reloader_disabled.cppm", "src/app/tools/proxy_services_cert_tls.cpp", "!src/app/tools/proxy_services_cert_disabled.cpp"] }

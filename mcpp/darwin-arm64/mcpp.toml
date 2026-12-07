@@ -1,4 +1,4 @@
-# Apple ARM64 (macOS / iOS) kqueue sidecar profile.
+# Apple ARM64 (macOS) kqueue sidecar profile.
 # Selects the cross-platform aggregate feature `profile-sidecar`.
 [package]
 name = "nexus-darwin-arm64"

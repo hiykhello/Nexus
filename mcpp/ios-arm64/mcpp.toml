@@ -1,4 +1,4 @@
-# Apple iOS ARM64 NetworkExtension static library profile (`XCFramework`).
+# Apple iOS ARM64 NetworkExtension shared library profile (`XCFramework`).
 # Uses `profile-embedded` (slim cross-platform client core without external compression or server/niche features).
 [package]
 name = "nexus-ios-arm64"

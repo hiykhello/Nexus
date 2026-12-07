@@ -31,7 +31,7 @@ nexus = { path = "../..", default-features = false, features = [
     "xhttp-vless", "grpc-vless", "masque-ip-endpoint",
     "snell", "shadowtls-proxy", "ssh", "naive",
     "control-http", "metrics-openmetrics", "ntp",
-    "masque-ip-server", "log-journald", "tun-host-dns", "wireguard-host-dns",
+    "masque-ip-server", "log-journald", "tun-host-dns",
     "tproxy-udp", "ktls", "memory-budget", "acme", "derp-server", "sni-demux",
     "ssmapi", "reverse-tunnel", "bridge", "tor", "dns-dhcp", "dns-mdns",
     "openvpn", "openconnect",
