@@ -1,5 +1,6 @@
 export module dns.cache_types;
 import std;
+import utility;
 import dns.message;
 
 export namespace dns {
@@ -93,28 +94,11 @@ export namespace dns::detail {
 
     inline auto siphash_cache_key(std::array<std::uint64_t, 2> const& key, CacheKeyView ck,
                                   bool sent_edns = false) noexcept -> std::size_t {
-        auto load64 = [](char const* p) noexcept -> std::uint64_t {
-            std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
-        };
-        auto v0 = key[0] ^ 0x736f6d6570736575ull, v1 = key[1] ^ 0x646f72616e646f6dull;
-        auto v2 = key[0] ^ 0x6c7967656e657261ull, v3 = key[1] ^ 0x7465646279746573ull;
-        auto round = [&] noexcept {
-            v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
-            v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
-            v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
-            v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
-        };
-        auto mix = [&](std::uint64_t m) noexcept { v3 ^= m; round(); round(); v0 ^= m; };
-        mix(ck.view);
-        mix((static_cast<std::uint64_t>(ck.type) << 1) | static_cast<std::uint64_t>(sent_edns));
-        std::size_t off = 0;
-        for (; off + 8 <= ck.name.size(); off += 8) mix(load64(ck.name.data() + off));
-        std::uint64_t tail = static_cast<std::uint64_t>(ck.name.size() & 0xffu) << 56;
-        for (std::size_t i = 0; off + i < ck.name.size(); ++i)
-            tail |= static_cast<std::uint64_t>(static_cast<unsigned char>(ck.name[off + i])) << (i * 8);
-        mix(tail);
-        v2 ^= 0xff; round(); round(); round(); round();
-        return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+        utility::SipHash24 h(key[0], key[1]);
+        h.mix(ck.view);
+        h.mix((static_cast<std::uint64_t>(ck.type) << 1) | static_cast<std::uint64_t>(sent_edns));
+        h.mix_bytes(ck.name);
+        return static_cast<std::size_t>(h.finish());
     }
 
     inline auto siphash_cache_key(std::array<std::uint64_t, 2> const& key, CacheKey const& ck,

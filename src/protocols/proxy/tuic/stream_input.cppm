@@ -2,6 +2,7 @@
 export module tuic.stream_input;
 import std;
 import crypto;
+import utility;
 import tuic.wire;
 import tuic.transport_options;
 import ngtcp2;
@@ -13,17 +14,11 @@ export namespace tuic::detail {
         std::vector<std::uint32_t> buckets_;
         std::uint64_t seed_ = 0;
 
-        static auto splitmix64(std::uint64_t x) noexcept -> std::uint64_t {
-            x += 0x9e3779b97f4a7c15ULL;
-            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-            return x ^ (x >> 31);
-        }
         static auto hash_uuid(std::array<std::uint8_t, 16> const& u, std::uint64_t seed) noexcept -> std::uint64_t {
             std::uint64_t lo = 0, hi = 0;
             std::memcpy(&lo, u.data(), 8);
             std::memcpy(&hi, u.data() + 8, 8);
-            return splitmix64(lo ^ seed) ^ splitmix64(hi ^ (seed * 0x9e3779b97f4a7c15ULL + 1u));
+            return utility::splitmix64(lo ^ seed) ^ utility::splitmix64(hi ^ (seed * 0x9e3779b97f4a7c15ULL + 1u));
         }
     public:
         UserIndex() = default;
@@ -33,7 +28,7 @@ export namespace tuic::detail {
             if (!crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed_), sizeof(seed_)))) {
                 static std::atomic<std::uint64_t> seq{0};
                 auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-                seed_ = splitmix64(now ^ reinterpret_cast<std::uintptr_t>(this) ^ seq.fetch_add(1, std::memory_order_relaxed));
+                seed_ = utility::splitmix64(now ^ reinterpret_cast<std::uintptr_t>(this) ^ seq.fetch_add(1, std::memory_order_relaxed));
             }
             std::size_t cap = 4;
             while (cap < users.size() * 2) cap <<= 1;

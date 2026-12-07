@@ -1,5 +1,6 @@
 module snell.v6_profile;
 import std;
+import utility;
 import snell.record;
 
 namespace snell::v6 {
@@ -28,19 +29,10 @@ namespace snell::v6 {
             0xfe, 0xfd, 0xfb, 0xf7, 0xef, 0xdf, 0xbf, 0x7f, 0xfe, 0xfd, 0xfb, 0xf7, 0xef, 0xdf, 0xbf, 0x7f,
         };
 
-        constexpr auto splitmix64(std::uint64_t x) noexcept -> std::uint64_t {
-            x ^= x >> 30;
-            x *= 0xbf58476d1ce4e5b9ULL;
-            x ^= x >> 27;
-            x *= 0x94d049bb133111ebULL;
-            x ^= x >> 31;
-            return x;
-        }
-
         constexpr auto prf32_fold(std::uint64_t ns, std::uint32_t label, std::uint64_t a, std::uint64_t b) noexcept
             -> std::uint32_t {
             std::uint64_t const x = ns ^ (b * coef_b + add_b) ^ (static_cast<std::uint64_t>(label) * golden_gamma) ^ (a * coef_a + add_a);
-            std::uint64_t const y = splitmix64(x);
+            std::uint64_t const y = utility::splitmix64_mix(x);
             return static_cast<std::uint32_t>(y ^ (y >> 32));
         }
 
@@ -57,7 +49,7 @@ namespace snell::v6 {
             std::uint64_t const rdx = static_cast<std::uint64_t>(index) * coef_b + add_b;
             std::uint64_t const rdi = ns_salt ^ salt_ns_xor;
             std::uint64_t const rsi = static_cast<std::uint64_t>(domain) * coef_a + add_a;
-            std::uint64_t const y = splitmix64((rdx ^ rdi) ^ rsi);
+            std::uint64_t const y = utility::splitmix64_mix((rdx ^ rdi) ^ rsi);
             return static_cast<std::uint32_t>(y ^ (y >> 32));
         }
 

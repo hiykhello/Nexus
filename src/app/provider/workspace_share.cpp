@@ -32,41 +32,11 @@ namespace provider {
             std::vector<std::string> root_ids;
         };
 
-        auto url_b64_digit(char c) noexcept -> int {
-            if (c >= 'A' && c <= 'Z') return c - 'A';
-            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-            if (c >= '0' && c <= '9') return c - '0' + 52;
-            if (c == '-') return 62;
-            if (c == '_') return 63;
-            return -1;
-        }
-
         auto decode_base64url_unpadded(std::string_view in) -> std::optional<std::string> {
-            if (in.empty() || (in.size() % 4u) == 1u) return std::nullopt;
-            std::string out;
-            out.reserve((in.size() / 4u) * 3u + 3u);
-            std::size_t i = 0;
-            while (i + 4u <= in.size()) {
-                int a = url_b64_digit(in[i]), b = url_b64_digit(in[i + 1]);
-                int c = url_b64_digit(in[i + 2]), d = url_b64_digit(in[i + 3]);
-                if (a < 0 || b < 0 || c < 0 || d < 0) return std::nullopt;
-                out.push_back(static_cast<char>((a << 2) | (b >> 4)));
-                out.push_back(static_cast<char>(((b & 15) << 4) | (c >> 2)));
-                out.push_back(static_cast<char>(((c & 3) << 6) | d));
-                i += 4u;
-            }
-            std::size_t rem = in.size() - i;
-            if (rem == 2u) {
-                int a = url_b64_digit(in[i]), b = url_b64_digit(in[i + 1]);
-                if (a < 0 || b < 0 || (b & 15) != 0) return std::nullopt;
-                out.push_back(static_cast<char>((a << 2) | (b >> 4)));
-            } else if (rem == 3u) {
-                int a = url_b64_digit(in[i]), b = url_b64_digit(in[i + 1]), c = url_b64_digit(in[i + 2]);
-                if (a < 0 || b < 0 || c < 0 || (c & 3) != 0) return std::nullopt;
-                out.push_back(static_cast<char>((a << 2) | (b >> 4)));
-                out.push_back(static_cast<char>(((b & 15) << 4) | (c >> 2)));
-            }
-            return out;
+            if (in.empty()) return std::nullopt;
+            auto raw = encoding::decode_base64url(in, false);
+            if (!raw) return std::nullopt;
+            return std::string(reinterpret_cast<char const*>(raw->data()), raw->size());
         }
 
         auto check_v2_dag(

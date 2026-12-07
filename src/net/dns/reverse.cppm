@@ -1,5 +1,6 @@
 export module dns.reverse;
 import std;
+import utility;
 import dns.message;
 
 export namespace dns {
@@ -73,28 +74,11 @@ export namespace dns {
             return address;
         }
         auto siphash(std::uint64_t view,std::span<std::uint8_t const> bytes,std::uint8_t tag) const noexcept -> std::uint64_t {
-            auto v0=hash_key_[0]^0x736f6d6570736575ULL, v1=hash_key_[1]^0x646f72616e646f6dULL;
-            auto v2=hash_key_[0]^0x6c7967656e657261ULL, v3=hash_key_[1]^0x7465646279746573ULL;
-            auto round=[&] {
-                v0+=v1; v1=std::rotl(v1,13); v1^=v0; v0=std::rotl(v0,32);
-                v2+=v3; v3=std::rotl(v3,16); v3^=v2;
-                v0+=v3; v3=std::rotl(v3,21); v3^=v0;
-                v2+=v1; v1=std::rotl(v1,17); v1^=v2; v2=std::rotl(v2,32);
-            };
-            auto block=[&](std::uint64_t word) { v3^=word; round(); round(); v0^=word; };
-            block(view);
-            block(tag);
-            std::size_t off=0;
-            for (;off+8<=bytes.size();off+=8) {
-                std::uint64_t w=0;
-                for (unsigned i=0;i<8;++i) w|=std::uint64_t(bytes[off+i])<<(8*i);
-                block(w);
-            }
-            std::uint64_t tail=std::uint64_t(bytes.size()&0xffu)<<56;
-            for (std::size_t i=0;off+i<bytes.size();++i) tail|=std::uint64_t(bytes[off+i])<<(8*i);
-            block(tail);
-            v2^=0xff; round(); round(); round(); round();
-            return v0^v1^v2^v3;
+            utility::SipHash24 h(hash_key_[0], hash_key_[1]);
+            h.mix(view);
+            h.mix(tag);
+            h.mix_bytes(bytes);
+            return h.finish();
         }
         auto hash(Key const& key) const noexcept -> std::size_t {
             return static_cast<std::size_t>(siphash(key.view,std::span<std::uint8_t const>(key.bytes.data(),16),key.size));

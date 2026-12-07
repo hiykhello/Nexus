@@ -2,6 +2,7 @@
 export module ss_udp.listener_state;
 import std;
 import crypto;
+import utility;
 import platform.socket_options;
 import rules;
 import shadowsocks.key;
@@ -51,30 +52,10 @@ export namespace shadowsocks::detail {
         [[nodiscard]] static auto siphash_key(
             std::array<std::uint8_t, 16> const& hkey,
             std::span<std::uint8_t const> key, CipherMethod method) noexcept -> std::size_t {
-            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
-                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
-            };
-            auto k0 = load64(hkey.data()), k1 = load64(hkey.data() + 8);
-            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
-            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
-            auto round = [&] noexcept {
-                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
-                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
-                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
-                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
-            };
-            auto mix = [&](std::uint64_t m) noexcept {
-                v3 ^= m; round(); round(); v0 ^= m;
-            };
-            mix(static_cast<std::uint64_t>(method));
-            std::size_t off = 0;
-            for (; off + 8 <= key.size(); off += 8) mix(load64(key.data() + off));
-            std::uint64_t tail = static_cast<std::uint64_t>(key.size() & 0xffU) << 56;
-            for (std::size_t rem = key.size() - off, i = 0; i < rem; ++i)
-                tail |= static_cast<std::uint64_t>(key[off + i]) << (i * 8);
-            mix(tail);
-            v2 ^= 0xff; round(); round(); round(); round();
-            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+            utility::SipHash24 h(hkey);
+            h.mix(static_cast<std::uint64_t>(method));
+            h.mix_bytes(key);
+            return static_cast<std::size_t>(h.finish());
         }
 
         auto insert_bucket(std::vector<std::size_t>& buckets, std::size_t idx) const noexcept -> void {

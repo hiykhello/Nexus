@@ -1,5 +1,6 @@
 module config.kdl_common;
 import std;
+import encoding.hex;
 import glaze;
 import platform.platform_defaults;
 
@@ -119,13 +120,9 @@ namespace config::kdl {
         return {};
     }
     auto parse_hex_bytes(std::string_view text, std::span<std::uint8_t> out) -> std::optional<std::size_t> {
-        if (text.empty() || (text.size()%2)!=0 || text.size()/2>out.size()) return {};
-        for (std::size_t i=0;i<text.size()/2;++i) {
-            auto begin=text.data()+i*2;
-            auto [end,ec]=std::from_chars(begin,begin+2,out[i],16);
-            if (ec!=std::errc{} || end!=begin+2) return {};
-        }
-        return text.size()/2;
+        if (text.empty() || (text.size() % 2) != 0 || text.size() / 2 > out.size()) return {};
+        if (!encoding::hex_decode(text, out.first(text.size() / 2))) return {};
+        return text.size() / 2;
     }
     auto parse_duration_ms(std::string_view text) -> std::optional<std::uint32_t> {
         if (text.empty() || text.size() > 32) return {};

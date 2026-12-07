@@ -16,6 +16,15 @@ namespace encoding {
             if (c == '/') return 63;
             return -1;
         }
+
+        [[nodiscard]] constexpr auto url_digit(char c) noexcept -> int {
+            if (c >= 'A' && c <= 'Z') return c - 'A';
+            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+            if (c >= '0' && c <= '9') return c - '0' + 52;
+            if (c == '-') return 62;
+            if (c == '_') return 63;
+            return -1;
+        }
     }
 
     auto decode_base64_exact(std::span<char const> input, std::span<std::uint8_t> output) noexcept -> bool {
@@ -116,6 +125,38 @@ namespace encoding {
             int val = std_digit(static_cast<char>(c));
             if (val < 0) return std::nullopt;
             acc = (acc << 6) | static_cast<std::uint32_t>(val);
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xffu));
+            }
+        }
+        if (bits >= 6 || (bits > 0 && (acc & ((1u << bits) - 1u)) != 0)) return std::nullopt;
+        return out;
+    }
+
+    auto decode_base64url(std::string_view in, bool allow_padding, std::size_t max_bytes)
+        -> std::optional<std::vector<std::uint8_t>> {
+        if (in.empty()) return std::vector<std::uint8_t>{};
+        if (allow_padding) {
+            std::size_t pad = 0;
+            while (!in.empty() && in.back() == '=') {
+                if (++pad > 2) return std::nullopt;
+                in.remove_suffix(1);
+            }
+            if (in.empty()) return std::nullopt;
+        }
+        if ((in.size() % 4u) == 1u) return std::nullopt;
+        std::size_t const expected = (in.size() / 4u) * 3u + ((in.size() % 4u) == 3u ? 2u : (in.size() % 4u) == 2u ? 1u : 0u);
+        if (expected > max_bytes) return std::nullopt;
+        std::vector<std::uint8_t> out;
+        out.reserve(expected);
+        std::uint32_t acc = 0;
+        int bits = 0;
+        for (char c : in) {
+            int v = url_digit(c);
+            if (v < 0) return std::nullopt;
+            acc = (acc << 6) | static_cast<std::uint32_t>(v);
             bits += 6;
             if (bits >= 8) {
                 bits -= 8;

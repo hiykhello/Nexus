@@ -1,6 +1,7 @@
 module vless;
 import std;
 import crypto;
+import utility;
 
 namespace vless {
     auto parse_user_id(std::string_view text) -> std::optional<std::array<std::uint8_t,16>> {
@@ -181,17 +182,11 @@ namespace vless {
     }
     auto encode_response() noexcept -> std::array<std::uint8_t,2> { return {0,0}; }
     namespace {
-        auto splitmix64(std::uint64_t x) noexcept -> std::uint64_t {
-            x += 0x9e3779b97f4a7c15ULL;
-            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-            return x ^ (x >> 31);
-        }
         auto hash_user_id(UserId const& id, std::uint64_t seed) noexcept -> std::uint64_t {
             std::uint64_t lo = 0, hi = 0;
             std::memcpy(&lo, id.data(), 8);
             std::memcpy(&hi, id.data() + 8, 8);
-            return splitmix64(lo ^ seed) ^ splitmix64(hi ^ (seed * 0x9e3779b97f4a7c15ULL + 1u));
+            return utility::splitmix64(lo ^ seed) ^ utility::splitmix64(hi ^ (seed * 0x9e3779b97f4a7c15ULL + 1u));
         }
         auto ct_equal_uuid(UserId const& a, UserId const& b) noexcept -> bool {
             return crypto::constant_time_equal(a, b);
@@ -201,7 +196,7 @@ namespace vless {
             if (crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed), sizeof(seed))))
                 return seed;
             seed = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-            return splitmix64(seed);
+            return utility::splitmix64(seed);
         }
     }
     UserTable::~UserTable() {

@@ -20,36 +20,7 @@ export namespace websocket {
     namespace detail {
         inline auto decode_base64url(std::string_view input,std::size_t max_bytes)
             -> std::optional<std::vector<std::uint8_t>> {
-            if (input.empty()) return std::vector<std::uint8_t>{};
-            std::size_t pad=0;
-            while (!input.empty() && input.back()=='=') {
-                if (++pad>2) return {};
-                input.remove_suffix(1);
-            }
-            if (input.empty() || (input.size()%4)==1) return {};
-            auto const expected=(input.size()*3)/4;
-            if (expected>max_bytes) return {};
-            std::vector<std::uint8_t> out;
-            out.reserve(expected);
-            std::uint32_t acc=0;
-            int bits=0;
-            for (char c:input) {
-                int v=-1;
-                if (c>='A' && c<='Z') v=c-'A';
-                else if (c>='a' && c<='z') v=c-'a'+26;
-                else if (c>='0' && c<='9') v=c-'0'+52;
-                else if (c=='-') v=62;
-                else if (c=='_') v=63;
-                else return {};
-                acc=(acc<<6)|static_cast<std::uint32_t>(v);
-                bits+=6;
-                if (bits>=8) {
-                    bits-=8;
-                    out.push_back(static_cast<std::uint8_t>((acc>>bits)&0xffu));
-                }
-            }
-            if (bits>=6 || (bits>0 && (acc&((1u<<bits)-1u))!=0)) return {};
-            return out;
+            return encoding::decode_base64url(input, true, max_bytes);
         }
 
         inline auto proof(std::string_view key) -> std::optional<std::string> {

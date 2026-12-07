@@ -170,6 +170,69 @@ export namespace utility {
     template<class F>
     scope_exit(F) -> scope_exit<std::decay_t<F>>;
 
+    [[nodiscard]] constexpr auto splitmix64_mix(std::uint64_t x) noexcept -> std::uint64_t {
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+        return x ^ (x >> 31);
+    }
+
+    [[nodiscard]] constexpr auto splitmix64(std::uint64_t x) noexcept -> std::uint64_t {
+        return splitmix64_mix(x + 0x9e3779b97f4a7c15ull);
+    }
+
+    [[nodiscard]] constexpr auto next_splitmix64(std::uint64_t& state) noexcept -> std::uint64_t {
+        return splitmix64_mix(state += 0x9e3779b97f4a7c15ull);
+    }
+
+    struct SipHash24 {
+        std::uint64_t v0, v1, v2, v3;
+
+        constexpr SipHash24(std::uint64_t k0, std::uint64_t k1) noexcept
+            : v0(k0 ^ 0x736f6d6570736575ull), v1(k1 ^ 0x646f72616e646f6dull),
+              v2(k0 ^ 0x6c7967656e657261ull), v3(k1 ^ 0x7465646279746573ull) {}
+
+        explicit SipHash24(std::span<std::uint8_t const, 16> key) noexcept {
+            std::uint64_t k0 = 0, k1 = 0;
+            std::memcpy(&k0, key.data(), 8);
+            std::memcpy(&k1, key.data() + 8, 8);
+            v0 = k0 ^ 0x736f6d6570736575ull; v1 = k1 ^ 0x646f72616e646f6dull;
+            v2 = k0 ^ 0x6c7967656e657261ull; v3 = k1 ^ 0x7465646279746573ull;
+        }
+
+        constexpr auto round() noexcept -> void {
+            v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
+            v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
+            v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
+            v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
+        }
+
+        constexpr auto mix(std::uint64_t m) noexcept -> void {
+            v3 ^= m; round(); round(); v0 ^= m;
+        }
+
+        auto mix_bytes(std::span<std::uint8_t const> bytes) noexcept -> void {
+            std::size_t off = 0;
+            for (; off + 8 <= bytes.size(); off += 8) {
+                std::uint64_t w = 0;
+                std::memcpy(&w, bytes.data() + off, 8);
+                mix(w);
+            }
+            std::uint64_t tail = static_cast<std::uint64_t>(bytes.size() & 0xffu) << 56;
+            for (std::size_t i = 0; off + i < bytes.size(); ++i)
+                tail |= static_cast<std::uint64_t>(bytes[off + i]) << (i * 8);
+            mix(tail);
+        }
+
+        auto mix_bytes(std::string_view sv) noexcept -> void {
+            mix_bytes({reinterpret_cast<std::uint8_t const*>(sv.data()), sv.size()});
+        }
+
+        [[nodiscard]] constexpr auto finish() noexcept -> std::uint64_t {
+            v2 ^= 0xff; round(); round(); round(); round();
+            return v0 ^ v1 ^ v2 ^ v3;
+        }
+    };
+
     struct TransparentStringHash {
         using is_transparent = void;
         using is_avalanching = void;
@@ -211,10 +274,8 @@ export namespace utility {
                 a = read8(p + n - 16);
                 b = read8(p + n - 8);
             }
-            auto x = (mul_mix64(a ^ kS1, b ^ seed ^ kS2) ^ a ^ b ^ seed ^ static_cast<std::uint64_t>(n)) + 0x9e3779b97f4a7c15ull;
-            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
-            x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
-            return static_cast<std::size_t>(x ^ (x >> 31));
+            return static_cast<std::size_t>(splitmix64(
+                mul_mix64(a ^ kS1, b ^ seed ^ kS2) ^ a ^ b ^ seed ^ static_cast<std::uint64_t>(n)));
         }
 
         [[nodiscard]] auto operator()(std::string_view sv) const noexcept -> std::size_t { return hash_bytes(sv); }
@@ -328,11 +389,6 @@ export namespace utility {
             if (!s.empty()) ptr_ = std::make_shared<std::string const>(std::move(s));
         }
         SharedString(char const* s) : SharedString(s ? std::string_view(s) : std::string_view{}) {}
-        [[nodiscard]] static auto from_shared(std::shared_ptr<std::string const> p) noexcept -> SharedString {
-            SharedString out;
-            out.ptr_ = std::move(p);
-            return out;
-        }
         [[nodiscard]] auto view() const noexcept -> std::string_view {
             return ptr_ ? std::string_view(*ptr_) : std::string_view{};
         }

@@ -1,6 +1,7 @@
 export module tls.outbound_fragment;
 import std;
 import crypto;
+import utility;
 import capy;
 import corosio;
 import platform.os_socket;
@@ -17,8 +18,6 @@ export namespace tls {
     };
 
     struct ClientHelloSniRange {
-        std::size_t ext_offset = 0;
-        std::size_t ext_end = 0;
         std::size_t host_offset = 0;
         std::size_t host_len = 0;
     };
@@ -26,13 +25,6 @@ export namespace tls {
     namespace detail {
         inline auto read_u16_be(std::span<std::uint8_t const> s, std::size_t pos) noexcept -> std::uint16_t {
             return static_cast<std::uint16_t>((std::uint16_t{s[pos]} << 8) | s[pos + 1]);
-        }
-
-        inline auto splitmix64(std::uint64_t& state) noexcept -> std::uint64_t {
-            std::uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
-            z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-            z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-            return z ^ (z >> 31);
         }
 
         inline auto random_seed() noexcept -> std::uint64_t {
@@ -60,11 +52,11 @@ export namespace tls {
                 }
             }
             if (best_len >= 2) {
-                auto inner_off = 1 + static_cast<std::size_t>(splitmix64(prng) % (best_len - 1));
+                auto inner_off = 1 + static_cast<std::size_t>(utility::next_splitmix64(prng) % (best_len - 1));
                 return sni.host_offset + best_start + inner_off;
             }
             if (sni.host_len >= 2) {
-                auto inner_off = 1 + static_cast<std::size_t>(splitmix64(prng) % (sni.host_len - 1));
+                auto inner_off = 1 + static_cast<std::size_t>(utility::next_splitmix64(prng) % (sni.host_len - 1));
                 return sni.host_offset + inner_off;
             }
             return sni.host_offset;
@@ -157,7 +149,6 @@ export namespace tls {
         if (ext_total > end - pos) return std::nullopt;
         auto ext_limit = pos + ext_total;
         while (pos + 4 <= ext_limit) {
-            auto ext_start = pos;
             auto type = detail::read_u16_be(wire, pos);
             auto len = std::size_t{detail::read_u16_be(wire, pos + 2)};
             pos += 4;
@@ -169,7 +160,7 @@ export namespace tls {
                 if (list_len + 2 != len || wire[pos + 2] != 0) return std::nullopt;
                 auto host_len = std::size_t{detail::read_u16_be(wire, pos + 3)};
                 if (host_len == 0 || host_len + 5 > len) return std::nullopt;
-                return ClientHelloSniRange{ext_start, pos + len, pos + 5, host_len};
+                return ClientHelloSniRange{pos + 5, host_len};
             }
             pos += len;
         }
@@ -186,7 +177,7 @@ export namespace tls {
         std::uint64_t prng = seed ? seed : 0x5eed1234abcd5678ULL;
         auto next_step = [&]() -> std::size_t {
             if (lo == hi) return lo;
-            return lo + static_cast<std::size_t>(detail::splitmix64(prng) % (hi - lo + 1));
+            return lo + static_cast<std::size_t>(utility::next_splitmix64(prng) % (hi - lo + 1));
         };
         std::optional<std::size_t> mandatory_cut;
         if (auto sni = locate_client_hello_sni(wire); sni && sni->host_len >= 2) {
@@ -222,7 +213,7 @@ export namespace tls {
         std::uint64_t prng = seed ? seed : 0x5eed1234abcd5678ULL;
         auto next_step = [&]() -> std::size_t {
             if (lo == hi) return lo;
-            return lo + static_cast<std::size_t>(detail::splitmix64(prng) % (hi - lo + 1));
+            return lo + static_cast<std::size_t>(utility::next_splitmix64(prng) % (hi - lo + 1));
         };
         std::optional<std::size_t> mandatory_cut;
         if (auto sni = locate_client_hello_sni(wire); sni && sni->host_len >= 2) {

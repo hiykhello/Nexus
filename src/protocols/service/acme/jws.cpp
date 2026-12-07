@@ -94,33 +94,10 @@ namespace acme {
         auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
         while (!text.empty() && is_ws(text.front())) text.remove_prefix(1);
         while (!text.empty() && is_ws(text.back())) text.remove_suffix(1);
-        if (text.empty() || text.size() % 4 == 1)
-            return std::unexpected("invalid base64url length");
-        auto url_digit = [](char c) -> int {
-            if (c >= 'A' && c <= 'Z') return c - 'A';
-            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-            if (c >= '0' && c <= '9') return c - '0' + 52;
-            if (c == '-') return 62;
-            if (c == '_') return 63;
-            return -1;
-        };
-        std::vector<std::uint8_t> out;
-        out.reserve((text.size() * 3) / 4);
-        std::uint32_t acc = 0;
-        int bits = 0;
-        for (char c : text) {
-            int d = url_digit(c);
-            if (d < 0) return std::unexpected("invalid base64url character");
-            acc = (acc << 6) | static_cast<std::uint32_t>(d);
-            bits += 6;
-            if (bits >= 8) {
-                bits -= 8;
-                out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xffu));
-            }
-        }
-        if (bits > 0 && (acc & ((1u << bits) - 1u)) != 0)
-            return std::unexpected("non-canonical base64url trailing bits");
-        return out;
+        if (text.empty()) return std::unexpected("invalid base64url length");
+        auto decoded = encoding::decode_base64url(text, false);
+        if (!decoded) return std::unexpected("invalid base64url encoding");
+        return std::move(*decoded);
     }
 
     auto sha256_bytes(std::span<std::uint8_t const> bytes) -> std::expected<std::array<std::uint8_t, 32>, std::string> {

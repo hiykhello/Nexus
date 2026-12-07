@@ -1,6 +1,7 @@
 module snell.v6_profile;
 import std;
 import crypto;
+import utility;
 import snell.record;
 
 namespace snell::v6 {
@@ -44,19 +45,10 @@ namespace snell::v6 {
             0x33, 0x18, 0xc0, 0x6e, 0x4a, 0x91, 0x25, 0xfd, 0xb8, 0x03, 0x77, 0xac,
         };
 
-        constexpr auto splitmix64(std::uint64_t x) noexcept -> std::uint64_t {
-            x ^= x >> 30;
-            x *= 0xbf58476d1ce4e5b9ULL;
-            x ^= x >> 27;
-            x *= 0x94d049bb133111ebULL;
-            x ^= x >> 31;
-            return x;
-        }
-
         constexpr auto prf32_fold(std::uint64_t ns, std::uint32_t label, std::uint64_t a, std::uint64_t b) noexcept
             -> std::uint32_t {
             std::uint64_t const x = ns ^ (b * coef_b + add_b) ^ (static_cast<std::uint64_t>(label) * golden_gamma) ^ (a * coef_a + add_a);
-            std::uint64_t const y = splitmix64(x);
+            std::uint64_t const y = utility::splitmix64_mix(x);
             return static_cast<std::uint32_t>(y ^ (y >> 32));
         }
 
@@ -73,7 +65,7 @@ namespace snell::v6 {
             auto const s2 = read_le64(secret, 16), s3 = read_le64(secret, 24);
             std::uint64_t const mixed = (static_cast<std::uint64_t>(label) * domain_mul)
                 ^ (seed_const + namespace_add) ^ s0 ^ (s1 + golden_gamma) ^ std::rotl(s2, 17) ^ std::rotr(s3, 11);
-            return splitmix64(mixed);
+            return utility::splitmix64_mix(mixed);
         }
 
         constexpr auto pick(std::uint32_t raw, int lo, int hi) noexcept -> int {
@@ -142,7 +134,7 @@ namespace snell::v6 {
         std::size_t offset = 0;
         while (offset < output.size()) {
             seed += golden_gamma;
-            std::uint64_t const block = splitmix64(seed);
+            std::uint64_t const block = utility::splitmix64_mix(seed);
             for (unsigned shift = 0; shift < 64 && offset < output.size(); shift += 8) {
                 output[offset++] = static_cast<std::uint8_t>(block >> shift);
             }

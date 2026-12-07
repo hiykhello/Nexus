@@ -1,6 +1,7 @@
 module dns.fakeip;
 import std;
 import containers.swiss_group;
+import utility;
 namespace dns {
     namespace {
         auto canonicalize_to(std::string_view input,std::array<char,255>& storage) noexcept
@@ -52,27 +53,10 @@ namespace dns {
         }
     }
     auto FakeIpPool::forward_hash(std::uint64_t view,std::string_view domain) const noexcept -> std::size_t {
-        auto load64=[](char const* p) noexcept -> std::uint64_t {
-            std::uint64_t v=0; std::memcpy(&v,p,8); return v;
-        };
-        auto v0=hash_key_[0]^0x736f6d6570736575ull, v1=hash_key_[1]^0x646f72616e646f6dull;
-        auto v2=hash_key_[0]^0x6c7967656e657261ull, v3=hash_key_[1]^0x7465646279746573ull;
-        auto round=[&] noexcept {
-            v0+=v1; v1=std::rotl(v1,13); v1^=v0; v0=std::rotl(v0,32);
-            v2+=v3; v3=std::rotl(v3,16); v3^=v2;
-            v0+=v3; v3=std::rotl(v3,21); v3^=v0;
-            v2+=v1; v1=std::rotl(v1,17); v1^=v2; v2=std::rotl(v2,32);
-        };
-        auto mix=[&](std::uint64_t m) noexcept { v3^=m; round(); round(); v0^=m; };
-        mix(view);
-        std::size_t off=0;
-        for (; off+8<=domain.size(); off+=8) mix(load64(domain.data()+off));
-        std::uint64_t tail=static_cast<std::uint64_t>(domain.size()&0xffu)<<56;
-        for (std::size_t i=0; off+i<domain.size(); ++i)
-            tail|=static_cast<std::uint64_t>(static_cast<unsigned char>(domain[off+i]))<<(i*8);
-        mix(tail);
-        v2^=0xff; round(); round(); round(); round();
-        return static_cast<std::size_t>(v0^v1^v2^v3);
+        utility::SipHash24 h(hash_key_[0], hash_key_[1]);
+        h.mix(view);
+        h.mix_bytes(domain);
+        return static_cast<std::size_t>(h.finish());
     }
     auto FakeIpPool::offset_hash(std::uint32_t offset) noexcept -> std::size_t {
         return static_cast<std::size_t>(containers::fast_hash_u64(offset));

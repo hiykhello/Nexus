@@ -1,5 +1,6 @@
 module config;
 import std;
+import encoding.base64;
 import glaze;
 import config.kdl_common;
 
@@ -10,37 +11,15 @@ namespace config {
     namespace {
         using namespace config::kdl;
 
-        auto b64_idx(unsigned char c) noexcept -> int {
-            if (c >= 'A' && c <= 'Z') return c - 'A';
-            if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-            if (c >= '0' && c <= '9') return c - '0' + 52;
-            if (c == '+') return 62;
-            if (c == '/') return 63;
-            return -1;
-        }
-
         auto parse_ssh_sha256_pin(std::string_view text) -> std::optional<std::array<std::uint8_t, 32>> {
             if (text.starts_with("SHA256:") || text.starts_with("sha256:")) {
                 auto b = text.substr(7);
-                std::vector<std::uint8_t> out;
-                std::uint32_t acc = 0;
-                int bits = 0;
-                bool pad = false;
-                for (unsigned char c : b) {
-                    if (c == '=') { pad = true; continue; }
-                    if (pad) return {};
-                    int v = b64_idx(c);
-                    if (v < 0) return {};
-                    acc = (acc << 6) | static_cast<std::uint32_t>(v);
-                    bits += 6;
-                    if (bits >= 8) {
-                        bits -= 8;
-                        out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xffu));
-                    }
-                }
-                if (out.size() != 32 || bits >= 6 || (bits > 0 && (acc & ((1u << bits) - 1u)) != 0)) return {};
+                if (std::ranges::any_of(b, [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }))
+                    return {};
+                auto out = encoding::decode_base64_pem(b);
+                if (!out || out->size() != 32) return {};
                 std::array<std::uint8_t, 32> fp{};
-                std::ranges::copy(out, fp.begin());
+                std::ranges::copy(*out, fp.begin());
                 return fp;
             }
             if (text.size() != 64 && text.size() != 95) return {};

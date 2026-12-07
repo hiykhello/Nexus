@@ -16,15 +16,8 @@ export import config.listen_types;
 export import config.routing_defaults_types;
 export import config.endpoint_types;
 export namespace config {
-    struct TransparentStringHash {
-        using is_transparent = void;
-        auto operator()(std::string_view sv) const noexcept -> std::size_t { return std::hash<std::string_view>{}(sv); }
-        auto operator()(std::string const& s) const noexcept -> std::size_t { return std::hash<std::string_view>{}(s); }
-    };
-    struct TransparentStringEq {
-        using is_transparent = void;
-        auto operator()(std::string_view a, std::string_view b) const noexcept -> bool { return a == b; }
-    };
+    using TransparentStringHash = utility::TransparentStringHash;
+    using TransparentStringEq = std::equal_to<>;
     template<class V>
     using FlatNameMap = std::unordered_map<std::string, V, TransparentStringHash, TransparentStringEq>;
     using TcpSocketOptions=platform::TcpSocketOptions;

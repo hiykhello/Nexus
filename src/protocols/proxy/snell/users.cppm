@@ -1,6 +1,7 @@
 export module snell.users;
 import std;
 import crypto;
+import utility;
 import snell.record;
 
 export namespace snell {
@@ -48,24 +49,9 @@ export namespace snell {
 
         static auto hash_padded(std::array<std::uint8_t, 16> const& key,
                                 std::span<std::uint8_t const, 256> buf) noexcept -> std::size_t {
-            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
-                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
-            };
-            auto k0 = load64(key.data()), k1 = load64(key.data() + 8);
-            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
-            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
-            auto round = [&] noexcept {
-                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
-                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
-                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
-                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
-            };
-            for (std::size_t off = 0; off < 256; off += 8) {
-                auto m = load64(buf.data() + off);
-                v3 ^= m; round(); round(); v0 ^= m;
-            }
-            v2 ^= 0xff; round(); round(); round(); round();
-            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3);
+            utility::SipHash24 h(key);
+            h.mix_bytes(buf);
+            return static_cast<std::size_t>(h.finish());
         }
 
         static constexpr std::uint32_t kEmpty = std::numeric_limits<std::uint32_t>::max();

@@ -1,6 +1,7 @@
 export module snell.replay;
 import std;
 import crypto;
+import utility;
 export namespace snell {
     // Lazy hash+min-heap replay cache per credential epoch. Capacity == 0 grows
     // dynamically with 0 upfront allocation; Capacity > 0 bounds active salts
@@ -25,22 +26,9 @@ export namespace snell {
             }
         }
         auto hash(std::span<std::uint8_t const,16> salt,std::size_t mask) const noexcept ->std::size_t {
-            auto load64 = [](std::uint8_t const* p) noexcept -> std::uint64_t {
-                std::uint64_t v = 0; std::memcpy(&v, p, 8); return v;
-            };
-            auto k0 = load64(hash_key_.data()), k1 = load64(hash_key_.data() + 8);
-            auto v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
-            auto v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
-            auto round = [&] noexcept {
-                v0 += v1; v1 = std::rotl(v1, 13); v1 ^= v0; v0 = std::rotl(v0, 32);
-                v2 += v3; v3 = std::rotl(v3, 16); v3 ^= v2;
-                v0 += v3; v3 = std::rotl(v3, 21); v3 ^= v0;
-                v2 += v1; v1 = std::rotl(v1, 17); v1 ^= v2; v2 = std::rotl(v2, 32);
-            };
-            auto mix = [&](std::uint64_t m) noexcept { v3 ^= m; round(); round(); v0 ^= m; };
-            mix(load64(salt.data())); mix(load64(salt.data() + 8)); mix(std::uint64_t{16} << 56);
-            v2 ^= 0xff; round(); round(); round(); round();
-            return static_cast<std::size_t>(v0 ^ v1 ^ v2 ^ v3) & mask;
+            utility::SipHash24 h(hash_key_);
+            h.mix_bytes(salt);
+            return static_cast<std::size_t>(h.finish()) & mask;
         }
         auto less(Index a,Index b) const noexcept ->bool {return entries_[a].expires<entries_[b].expires;}
         auto push(Index index) noexcept ->void {

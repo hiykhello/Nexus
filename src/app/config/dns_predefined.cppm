@@ -1,6 +1,7 @@
 // Predefined response & RR type/rcode parsing module for DNS config.
 export module config.dns_predefined;
 import std;
+import encoding.hex;
 import glaze;
 import config;
 import config.kdl_common;
@@ -13,18 +14,8 @@ export namespace config::dns_detail {
 #ifdef NEXUS_DNS_RESPONSE
     inline auto hex_bytes(std::string_view text) -> std::optional<std::vector<std::uint8_t>> {
         if (text.size() % 2 || text.size() > 8192) return {};
-        auto digit = [](char c) -> int {
-            return c >= '0' && c <= '9' ? c - '0' :
-                   c >= 'a' && c <= 'f' ? c - 'a' + 10 :
-                   c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        };
-        std::vector<std::uint8_t> bytes;
-        bytes.reserve(text.size() / 2);
-        for (std::size_t i = 0; i < text.size(); i += 2) {
-            auto high = digit(text[i]), low = digit(text[i + 1]);
-            if (high < 0 || low < 0) return {};
-            bytes.push_back(static_cast<std::uint8_t>((high << 4) | low));
-        }
+        std::vector<std::uint8_t> bytes(text.size() / 2);
+        if (!encoding::hex_decode(text, bytes)) return {};
         return bytes;
     }
 

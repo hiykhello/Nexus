@@ -15,6 +15,7 @@ protocols = { path = "../..", features = ["ss2022"] }
 relay-runtime = { path = "../../relay", default-features = false }
 containers = { path = "../../base/containers" }
 functional = { path = "../../base/functional" }
+utility = { path = "../../base/utility" }
 crypto = { path = "../../base/crypto" }
 
 [features]

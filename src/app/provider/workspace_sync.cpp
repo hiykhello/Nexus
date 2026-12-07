@@ -101,14 +101,8 @@ namespace provider {
         }
 
         auto decode_hex_32(std::string_view hex) -> std::optional<std::array<std::uint8_t, 32>> {
-            if (hex.size() != 64u) return std::nullopt;
             std::array<std::uint8_t, 32> out{};
-            for (std::size_t i = 0; i < 32u; ++i) {
-                int hi = encoding::hex_value(hex[i * 2u]);
-                int lo = encoding::hex_value(hex[i * 2u + 1u]);
-                if (hi < 0 || lo < 0) return std::nullopt;
-                out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
-            }
+            if (!encoding::hex_decode(hex, out)) return std::nullopt;
             return out;
         }
     }
