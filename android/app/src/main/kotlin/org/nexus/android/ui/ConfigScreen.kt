@@ -118,21 +118,21 @@ fun ConfigScreen(
                 contentPadding = PaddingValues(top = topPad, bottom = bottomPad + 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "diag") {
+                item(key = "diag", contentType = "diag") {
                     AnimatedVisibility(
                         visible = diagnostic.isNotEmpty(),
                         enter = expandVertically(tween(if (reducedMotion) 0 else 165, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 150)),
                         exit = shrinkVertically(tween(if (reducedMotion) 0 else 120, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110)),
                     ) { diagnosticBanner() }
                 }
-                item(key = "host") {
+                item(key = "host", contentType = "host") {
                     HostSettingsCard(
                         host = workspaceState.host,
                         onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                         onOpenSplitTunnel = onOpenSplitTunnel,
                     )
                 }
-                item(key = "storage") {
+                item(key = "storage", contentType = "storage") {
                     StorageSettingsCard(
                         storage = workspaceState.storageInfo,
                         actions = workspaceActions,
@@ -147,21 +147,21 @@ fun ConfigScreen(
                 contentPadding = PaddingValues(top = topPad, bottom = bottomPad + 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "sync") {
+                item(key = "sync", contentType = "sync") {
                     WebDavSyncCard(
                         state = workspaceState,
                         actions = workspaceActions,
                         onFeedback = onDiagnosticChange,
                     )
                 }
-                item(key = "advanced_raw") {
+                item(key = "advanced_raw", contentType = "advanced_raw") {
                     AdvancedRawConfigCard(
                         state = workspaceState,
                         actions = workspaceActions,
                         onFeedback = onDiagnosticChange,
                     )
                 }
-                item(key = "udp") {
+                item(key = "udp", contentType = "udp") {
                     UdpProbeCard(
                         state = workspaceState,
                         actions = workspaceActions,
@@ -169,7 +169,7 @@ fun ConfigScreen(
                     )
                 }
                 if (onOpenDiagnostics != null) {
-                    item(key = "diag_btn") {
+                    item(key = "diag_btn", contentType = "diag_btn") {
                         OutlinedButton(
                             onClick = onOpenDiagnostics,
                             shape = RoundedCornerShape(999.dp),
@@ -193,42 +193,42 @@ fun ConfigScreen(
             contentPadding = PaddingValues(start = startPad, end = endPad, top = topPad, bottom = bottomPad + 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "diag") {
+            item(key = "diag", contentType = "diag") {
                 AnimatedVisibility(
                     visible = diagnostic.isNotEmpty(),
                     enter = expandVertically(tween(if (reducedMotion) 0 else 165, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 150)),
                     exit = shrinkVertically(tween(if (reducedMotion) 0 else 120, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110)),
                 ) { diagnosticBanner() }
             }
-            item(key = "host") {
+            item(key = "host", contentType = "host") {
                 HostSettingsCard(
                     host = workspaceState.host,
                     onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                     onOpenSplitTunnel = onOpenSplitTunnel,
                 )
             }
-            item(key = "storage") {
+            item(key = "storage", contentType = "storage") {
                 StorageSettingsCard(
                     storage = workspaceState.storageInfo,
                     actions = workspaceActions,
                     onFeedback = onDiagnosticChange,
                 )
             }
-            item(key = "sync") {
+            item(key = "sync", contentType = "sync") {
                 WebDavSyncCard(
                     state = workspaceState,
                     actions = workspaceActions,
                     onFeedback = onDiagnosticChange,
                 )
             }
-            item(key = "advanced_raw") {
+            item(key = "advanced_raw", contentType = "advanced_raw") {
                 AdvancedRawConfigCard(
                     state = workspaceState,
                     actions = workspaceActions,
                     onFeedback = onDiagnosticChange,
                 )
             }
-            item(key = "udp") {
+            item(key = "udp", contentType = "udp") {
                 UdpProbeCard(
                     state = workspaceState,
                     actions = workspaceActions,
@@ -236,7 +236,7 @@ fun ConfigScreen(
                 )
             }
             if (onOpenDiagnostics != null) {
-                item(key = "diag_btn") {
+                item(key = "diag_btn", contentType = "diag_btn") {
                     OutlinedButton(
                         onClick = onOpenDiagnostics,
                         shape = RoundedCornerShape(999.dp),

@@ -55,7 +55,7 @@ data class NexusExtendedColors(
     val surfaceAlpha: Float = 1.0f,
 )
 
-private val ObsidianExtendedBase = NexusExtendedColors(
+internal val ObsidianExtendedBase = NexusExtendedColors(
     isDark = true,
     success = Color(0xFF10B981),
     successContainer = Color(0xFF0E2E24),
@@ -65,7 +65,7 @@ private val ObsidianExtendedBase = NexusExtendedColors(
     slowContainer = Color(0xFF362115),
     danger = Color(0xFFF87171),
     dangerContainer = Color(0xFF381A1F),
-    muted = Color(0xFF7E8FA6),
+    muted = Color(0xFF94A3B8),
     mutedContainer = Color(0xFF1E2736),
     telemetryDownload = Color(0xFF60A5FA),
     telemetryDownloadContainer = Color(0xFF172B4D),
@@ -84,7 +84,7 @@ private val ObsidianExtendedBase = NexusExtendedColors(
     insetSurface = Color(0xFF283447),
 )
 
-private val StudioAmberExtendedBase = ObsidianExtendedBase.copy(
+internal val StudioAmberExtendedBase = ObsidianExtendedBase.copy(
     muted = Color(0xFFA89F91),
     mutedContainer = Color(0xFF24201B),
     telemetryDownload = Color(0xFFF59E0B),
@@ -96,27 +96,27 @@ private val StudioAmberExtendedBase = ObsidianExtendedBase.copy(
     insetSurface = Color(0xFF302B24),
 )
 
-private val PaperExtendedBase = NexusExtendedColors(
+internal val PaperExtendedBase = NexusExtendedColors(
     isDark = false,
-    success = Color(0xFF059669),
-    successContainer = Color(0xFFD1FAE5),
-    warning = Color(0xFFD97706),
+    success = Color(0xFF047857),
+    successContainer = Color(0xFFDCFCE7),
+    warning = Color(0xFFB45309),
     warningContainer = Color(0xFFFEF3C7),
-    slow = Color(0xFFEA580C),
+    slow = Color(0xFFC2410C),
     slowContainer = Color(0xFFFFEDD5),
-    danger = Color(0xFFDC2626),
+    danger = Color(0xFFB91C1C),
     dangerContainer = Color(0xFFFEE2E2),
-    muted = Color(0xFF64748B),
+    muted = Color(0xFF526071),
     mutedContainer = Color(0xFFF1F5F9),
-    telemetryDownload = Color(0xFF2563EB),
+    telemetryDownload = Color(0xFF1D4ED8),
     telemetryDownloadContainer = Color(0xFFDBEAFE),
-    telemetryUpload = Color(0xFF059669),
-    telemetryUploadContainer = Color(0xFFD1FAE5),
-    protocolQuic = Color(0xFFD97706),
+    telemetryUpload = Color(0xFF047857),
+    telemetryUploadContainer = Color(0xFFDCFCE7),
+    protocolQuic = Color(0xFFB45309),
     protocolQuicContainer = Color(0xFFFEF3C7),
-    protocolTls = Color(0xFF2563EB),
+    protocolTls = Color(0xFF1D4ED8),
     protocolTlsContainer = Color(0xFFDBEAFE),
-    ruleVermilion = Color(0xFFD97706),
+    ruleVermilion = Color(0xFFB45309),
     ruleVermilionContainer = Color(0xFFFEF3C7),
     hairline = Color(0xFFE2E8F0),
     hairlineStrong = Color(0xFFCBD5E1),
@@ -154,7 +154,7 @@ private fun deriveExtendedColors(
 
 val LocalNexusExtendedColors = staticCompositionLocalOf { PaperExtendedBase }
 
-private val ObsidianDarkColorScheme = darkColorScheme(
+internal val ObsidianDarkColorScheme = darkColorScheme(
     primary = Color(0xFF60A5FA),
     onPrimary = Color(0xFF081A38),
     primaryContainer = Color(0xFF1E3A6E),
@@ -184,16 +184,16 @@ private val ObsidianDarkColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFFECACA),
 )
 
-private val PaperLightColorScheme = lightColorScheme(
+internal val PaperLightColorScheme = lightColorScheme(
     primary = Color(0xFF2563EB),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFDBEAFE),
     onPrimaryContainer = Color(0xFF1E3A8A),
-    secondary = Color(0xFF3B82F6),
+    secondary = Color(0xFF1D4ED8),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFF1F5F9),
     onSecondaryContainer = Color(0xFF0F172A),
-    tertiary = Color(0xFF059669),
+    tertiary = Color(0xFF047857),
     onTertiary = Color(0xFFFFFFFF),
     background = Color(0xFFF4F6F9),
     onBackground = Color(0xFF0F172A),
@@ -208,13 +208,13 @@ private val PaperLightColorScheme = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE2E8F0),
     outline = Color(0xFFCBD5E1),
     outlineVariant = Color(0xFFE2E8F0),
-    error = Color(0xFFDC2626),
+    error = Color(0xFFB91C1C),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFEE2E2),
     onErrorContainer = Color(0xFF7F1D1D),
 )
 
-private val StudioAmberDarkColorScheme = darkColorScheme(
+internal val StudioAmberDarkColorScheme = darkColorScheme(
     primary = Color(0xFFF59E0B),
     onPrimary = Color(0xFF17120A),
     primaryContainer = Color(0xFF3D2A0F),
@@ -272,13 +272,15 @@ fun NexusTheme(
     val dynamicActive = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val useAmberBase = !dynamicActive && themePreset == AndroidThemePreset.STUDIO_AMBER
     val clampedAlpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
-    val rawScheme = when {
-        dynamicActive -> {
-            if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val rawScheme = remember(dynamicActive, effectiveDark, themePreset, context) {
+        when {
+            dynamicActive -> {
+                if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            themePreset == AndroidThemePreset.STUDIO_AMBER -> StudioAmberDarkColorScheme
+            effectiveDark -> ObsidianDarkColorScheme
+            else -> PaperLightColorScheme
         }
-        themePreset == AndroidThemePreset.STUDIO_AMBER -> StudioAmberDarkColorScheme
-        effectiveDark -> ObsidianDarkColorScheme
-        else -> PaperLightColorScheme
     }
     val colorScheme = remember(rawScheme, clampedAlpha) {
         if (clampedAlpha < 0.995f) {

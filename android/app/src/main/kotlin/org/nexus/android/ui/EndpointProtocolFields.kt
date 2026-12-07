@@ -102,7 +102,7 @@ internal fun EndpointProtocolFields(
             OutlinedTextField(
                 node.extra.tsControlUrl,
                 { onChange(node.copy(extra = node.extra.copy(tsControlUrl = it))) },
-                label = { Text("Control URL (默认官方 / Headscale)") },
+                label = { Text("Control URL") },
                 placeholder = { Text("https://controlplane.tailscale.com") },
                 shape = RoundedCornerShape(8.dp),
                 singleLine = true,
@@ -153,7 +153,7 @@ internal fun EndpointProtocolFields(
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("导入 .ovpn 配置文件 / 文本", fontWeight = FontWeight.SemiBold)
+                Text("导入 .ovpn 配置", fontWeight = FontWeight.SemiBold)
             }
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EditorChoiceChip("UDP", node.extra.ovpnTransport != "tcp") {

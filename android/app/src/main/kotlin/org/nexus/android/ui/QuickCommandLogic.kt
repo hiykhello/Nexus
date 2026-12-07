@@ -3,6 +3,9 @@ package org.nexus.android.ui
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.model.EndpointParser
+import org.nexus.android.bridge.workspace.RoutingRuleItem
+import org.nexus.android.bridge.workspace.WorkspaceComposer
+import org.nexus.android.bridge.workspace.WorkspaceDocument
 
 data class RuleExplainSummary(
     val dnsPolicy: String,
@@ -102,12 +105,72 @@ fun normalizeExplainTarget(raw: String): String {
 }
 
 /**
+ * Masks unmapped Core internal IDs (`ob_*`, `grp_*`) so raw identifiers never leak into UI.
+ */
+fun maskInternalTargetId(raw: String): String {
+    val t = raw.trim()
+    if (t.isEmpty()) return "-"
+    if (t.contains('/')) {
+        return t.split('/').joinToString("/") { part -> maskInternalTargetId(part) }
+    }
+    return when {
+        t.startsWith("ob_") -> "未命名节点"
+        t.startsWith("grp_") -> "未命名策略组"
+        else -> t
+    }
+}
+
+/**
+ * Resolves a Core-emitted outbound/group tag (including composite `grp/ob` paths) into a human
+ * display name from [doc], masking any unmapped `ob_*`/`grp_*` internal identifiers.
+ */
+fun resolveDisplayTargetTag(raw: String, doc: WorkspaceDocument): String {
+    val t = raw.trim()
+    if (t.isEmpty() || t == "-") return "-"
+    if (t.contains('/')) {
+        return t.split('/').joinToString("/") { part -> resolveDisplayTargetTag(part, doc) }
+    }
+    val id = WorkspaceComposer.resolveIdFromTag(t, doc)
+    return maskInternalTargetId(doc.resolveTargetName(id))
+}
+
+/**
+ * Cyclic keyboard selection helper (`Up` / `Down` wraparound) for Quick Command navigation.
+ */
+fun stepCyclicIndex(current: Int, delta: Int, count: Int): Int {
+    if (count <= 0) return -1
+    val safe = if (current in 0 until count) current else 0
+    return ((safe + delta) % count + count) % count
+}
+
+/**
+ * Extracts a concrete domain/host suitable for live DNS + rule probing from a workspace rule.
+ */
+fun extractProbeDomainFromRule(rule: RoutingRuleItem): String? {
+    for (entry in rule.domains) {
+        val raw = entry.trim()
+        if (raw.isEmpty() || raw.startsWith("regexp:", ignoreCase = true) || raw.startsWith("regex:", ignoreCase = true)) {
+            continue
+        }
+        val cleaned = raw
+            .removePrefix("full:")
+            .removePrefix("domain:")
+            .removePrefix("suffix:")
+            .removePrefix(".")
+            .trim()
+        if (looksLikeDomainOrHost(cleaned)) return extractDiagnosticHost(cleaned)
+    }
+    return null
+}
+
+/**
  * Parses Core `rule explain --oneline` output (`dns=... route=... action=... outbound=...`)
- * into clean user-facing labels without exposing raw CLI syntax.
+ * into clean user-facing labels without exposing raw CLI syntax or internal IDs.
  */
 fun parseExplainOneline(
     rawOutput: String,
     running: Boolean = true,
+    resolveOutbound: (String) -> String = ::maskInternalTargetId,
 ): RuleExplainSummary? {
     val line = rawOutput.lineSequence().map { it.trim() }.firstOrNull { it.contains("action=") && it.contains("outbound=") }
         ?: return null
@@ -141,11 +204,16 @@ fun parseExplainOneline(
         rawDns.startsWith("evaluate:", ignoreCase = true) -> rawDns.removePrefix("evaluate:")
         else -> rawDns
     }
+    val displayOutbound = if (rawOutbound.isEmpty()) {
+        "-"
+    } else {
+        maskInternalTargetId(resolveOutbound(rawOutbound))
+    }
     return RuleExplainSummary(
         dnsPolicy = humanDns,
         routeRule = humanRoute,
         action = humanAction,
-        outbound = rawOutbound.ifEmpty { "-" },
+        outbound = displayOutbound,
         isOffline = !running,
     )
 }

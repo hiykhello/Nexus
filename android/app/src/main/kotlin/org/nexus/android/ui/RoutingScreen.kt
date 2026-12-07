@@ -41,13 +41,14 @@ fun RoutingScreen(
     workspaceActions: WorkspaceUiActions,
     contentPadding: PaddingValues,
     onOpenDiagnostics: (() -> Unit)? = null,
+    onProbeDomain: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val ext = NexusTheme.colors
     var subTab by rememberSaveable { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf("") }
-    var showAddRuleModal by remember { mutableStateOf(false) }
+    var showAddRuleModal by rememberSaveable { mutableStateOf(false) }
 
     val startPad = contentPadding.calculateStartPadding(layoutDirection) + 16.dp
     val endPad = contentPadding.calculateEndPadding(layoutDirection) + 16.dp
@@ -91,7 +92,7 @@ fun RoutingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             when (subTab) {
-                0 -> item(key = "routing_schemes") {
+                0 -> item(key = "routing_schemes", contentType = "routing_schemes") {
                     RoutingSchemesPane(
                         state = workspaceState,
                         actions = workspaceActions,
@@ -99,17 +100,18 @@ fun RoutingScreen(
                     )
                 }
 
-                1 -> item(key = "routing_rules") {
+                1 -> item(key = "routing_rules", contentType = "routing_rules") {
                     RoutingRulesPane(
                         state = workspaceState,
                         actions = workspaceActions,
                         onOpenAddRuleModal = { showAddRuleModal = true },
                         onOpenDiagnostics = onOpenDiagnostics,
+                        onProbeDomain = onProbeDomain,
                         onFeedback = { feedback = it },
                     )
                 }
 
-                else -> item(key = "routing_dns") {
+                else -> item(key = "routing_dns", contentType = "routing_dns") {
                     DnsConfigurationCard(
                         state = workspaceState,
                         actions = workspaceActions,

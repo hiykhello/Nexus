@@ -8,6 +8,7 @@ activityCompose = "1.13.0"
 composeBom = "2026.11.01"
 junit = "4.13.2"
 orgJson = "20260814"
+screenshotValidation = "0.0.1-alpha17"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -24,6 +25,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
+screenshot-validation-api = { group = "com.android.tools.screenshot", name = "screenshot-validation-api", version.ref = "screenshotValidation" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

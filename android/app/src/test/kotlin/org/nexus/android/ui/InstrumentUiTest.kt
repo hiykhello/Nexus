@@ -59,10 +59,11 @@ class InstrumentUiTest {
         assertEquals(4, stats.healthyCount)
         assertEquals(180L, stats.p50Ms) // median of [40, 120, 240, 400] = (120 + 240)/2
         assertEquals(400L, stats.maxHealthyMs)
-        assertEquals(1, stats.fastCount)
-        assertEquals(1, stats.goodCount)
-        assertEquals(1, stats.slowCount)
-        assertEquals(2, stats.badCount) // >=350ms + timeout
+        assertEquals(1, stats.fastCount)    // <80ms (40ms)
+        assertEquals(1, stats.goodCount)    // 80..179ms (120ms)
+        assertEquals(1, stats.mediumCount)  // 180..349ms (240ms)
+        assertEquals(1, stats.slowCount)    // >=350ms (400ms)
+        assertEquals(1, stats.badCount)     // timeout
         assertEquals(1, stats.unprobedCount)
 
         assertEquals(0.10f, computeMemberRelativeFraction(40L, "healthy", 400L), 0.001f)

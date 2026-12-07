@@ -247,13 +247,13 @@ fun StatusPill(
 }
 
 /**
- * 5-tier semantic latency pill decoupled from brand accent colors:
+ * Unified 5-tier semantic latency pill + unprobed state:
  * - Unprobed: Neutral "未测速"
- * - Timeout / 0ms: Danger "超时"
+ * - Failed (timeout/error/unreachable/circuit_open/0ms): Danger "超时"
  * - <80ms: Emerald
- * - 80..179ms: Amber
- * - 180..349ms: Orange-Coral (slow)
- * - >=350ms: Danger Rose
+ * - 80..179ms: Cobalt
+ * - 180..349ms: Amber
+ * - >=350ms: Slow Orange
  */
 @Composable
 fun LatencyBadge(
@@ -262,29 +262,25 @@ fun LatencyBadge(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
-    val isTimeout = state.equals("timeout", ignoreCase = true) ||
-        state.equals("unreachable", ignoreCase = true) ||
-        latencyMs == 0L
-    val unprobed = latencyMs < 0L && !isTimeout
-    val (bg, fg, label) = when {
-        unprobed -> Triple(ext.mutedContainer, ext.muted, "未测速")
-        isTimeout -> Triple(ext.dangerContainer, ext.danger, "超时")
-        latencyMs < 80L -> Triple(ext.successContainer, ext.success, "$latencyMs ms")
-        latencyMs < 180L -> Triple(ext.warningContainer, ext.warning, "$latencyMs ms")
-        latencyMs < 350L -> Triple(ext.slowContainer, ext.slow, "$latencyMs ms")
-        else -> Triple(ext.dangerContainer, ext.danger, "$latencyMs ms")
+    val tier = classifyLatencyTier(latencyMs, state)
+    val bg = latencyTierContainerColor(tier, ext)
+    val fg = latencyTierContentColor(tier, ext)
+    val label = when (tier) {
+        LatencyTier.UNPROBED -> "未测速"
+        LatencyTier.FAILED -> "超时"
+        else -> "$latencyMs ms"
     }
     StatusPill(
         text = label,
         containerColor = bg,
         contentColor = fg,
-        mono = !unprobed && !isTimeout,
+        mono = tier != LatencyTier.UNPROBED && tier != LatencyTier.FAILED,
         modifier = modifier,
     )
 }
 
 /**
- * 4-bar ascending optical signal strength indicator aligned with Desktop Slint UI.
+ * 4-bar ascending optical signal strength indicator aligned with unified 5-tier latency colors.
  */
 @Composable
 fun SignalBarsIndicator(
@@ -293,19 +289,16 @@ fun SignalBarsIndicator(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
-    val isTimeout = state.equals("timeout", ignoreCase = true) ||
-        state.equals("unreachable", ignoreCase = true) ||
-        latencyMs == 0L
-    val unprobed = latencyMs < 0L && !isTimeout
-    val (activeBars, activeColor) = when {
-        unprobed -> 0 to ext.muted
-        isTimeout -> 0 to ext.danger
-        latencyMs < 80L -> 4 to ext.success
-        latencyMs < 180L -> 3 to ext.warning
-        latencyMs < 350L -> 2 to ext.slow
-        else -> 1 to ext.danger
+    val tier = classifyLatencyTier(latencyMs, state)
+    val activeBars = when (tier) {
+        LatencyTier.FAST -> 4
+        LatencyTier.GOOD -> 3
+        LatencyTier.MEDIUM -> 2
+        LatencyTier.SLOW -> 1
+        LatencyTier.FAILED, LatencyTier.UNPROBED -> 0
     }
-    val inactiveColor = if (isTimeout) {
+    val activeColor = latencyTierContentColor(tier, ext)
+    val inactiveColor = if (tier == LatencyTier.FAILED) {
         ext.danger.copy(alpha = 0.24f)
     } else {
         ext.muted.copy(alpha = 0.28f)
@@ -315,18 +308,21 @@ fun SignalBarsIndicator(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        listOf(4.dp, 7.dp, 10.dp, 13.dp).forEachIndexed { idx, h ->
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(h)
-                    .background(
-                        color = if (idx < activeBars) activeColor else inactiveColor,
-                        shape = RoundedCornerShape(1.5.dp),
-                    ),
-            )
-        }
+        SignalBarSlice(height = 4.dp, color = if (activeBars >= 1) activeColor else inactiveColor)
+        SignalBarSlice(height = 7.dp, color = if (activeBars >= 2) activeColor else inactiveColor)
+        SignalBarSlice(height = 10.dp, color = if (activeBars >= 3) activeColor else inactiveColor)
+        SignalBarSlice(height = 13.dp, color = if (activeBars >= 4) activeColor else inactiveColor)
     }
+}
+
+@Composable
+private fun SignalBarSlice(height: Dp, color: Color) {
+    Box(
+        modifier = Modifier
+            .width(3.dp)
+            .height(height)
+            .background(color = color, shape = RoundedCornerShape(1.5.dp)),
+    )
 }
 
 @Composable

@@ -11,7 +11,15 @@ data class LiveRuleSnapshot(
     val targetDisplayName: String = "",
     val summary: String,
 ) {
-    val targetLabel: String get() = targetDisplayName.ifBlank { target }
+    val targetLabel: String
+        get() {
+            val candidate = targetDisplayName.ifBlank { target }.trim()
+            return when {
+                candidate.startsWith("ob_") -> "未命名节点"
+                candidate.startsWith("grp_") -> "未命名策略组"
+                else -> candidate
+            }
+        }
 }
 
 data class DnsAnswerRecord(

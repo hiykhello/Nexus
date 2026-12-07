@@ -119,10 +119,7 @@ fun GroupsScreen(
         val raw = activeGroup?.members.orEmpty()
         val q = searchQuery.trim().lowercase()
         val filtered = raw.filter { m ->
-            val isTimeout = m.state.equals("timeout", ignoreCase = true) ||
-                m.state.equals("unreachable", ignoreCase = true) ||
-                m.latencyMs == 0L
-            (!hideTimeout || !isTimeout) &&
+            (!hideTimeout || !isLatencyFailed(m.latencyMs, m.state)) &&
                 (q.isEmpty() || m.label.lowercase().contains(q) || m.name.lowercase().contains(q))
         }
         when (sortMode) {
@@ -417,7 +414,10 @@ private fun StandbyGroupsList(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
-    var pickingForGroup by remember { mutableStateOf<WorkspaceGroup?>(null) }
+    var pickingForGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickingForGroup = remember(pickingForGroupId, workspaceState.document.groups) {
+        pickingForGroupId?.let { id -> workspaceState.document.groups.firstOrNull { it.id == id } }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -425,7 +425,7 @@ private fun StandbyGroupsList(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (onAddGroup != null) {
-            item(key = "standby_groups_bar") {
+            item(key = "standby_groups_bar", contentType = "standby_groups_bar") {
                 Button(
                     onClick = onAddGroup,
                     shape = RoundedCornerShape(10.dp),
@@ -437,7 +437,11 @@ private fun StandbyGroupsList(
                 }
             }
         }
-        items(items = workspaceState.document.groups, key = { it.id }) { grp ->
+        items(
+            items = workspaceState.document.groups,
+            key = { it.id },
+            contentType = { "standby_group_card" },
+        ) { grp ->
             val selectedLabel = grp.selectedTarget.takeIf { it.isNotBlank() }
                 ?.let { workspaceState.document.resolveTargetName(it) }
                 ?: "自动"
@@ -461,7 +465,7 @@ private fun StandbyGroupsList(
                         PickerTriggerRow(
                             label = "当前出口",
                             valueText = selectedLabel,
-                            onClick = { pickingForGroup = grp },
+                            onClick = { pickingForGroupId = grp.id },
                         )
                     }
                 }
@@ -477,7 +481,7 @@ private fun StandbyGroupsList(
             },
             selectedId = grp.selectedTarget,
             onSelect = { targetId -> onSelectTarget?.invoke(grp.id, targetId) },
-            onDismiss = { pickingForGroup = null },
+            onDismiss = { pickingForGroupId = null },
         )
     }
 }

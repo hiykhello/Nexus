@@ -47,7 +47,6 @@ fun OverviewScreen(
     activeExit: ActiveExitSummary,
     quickNodes: List<OutboundMemberSnapshot>,
     workspaceState: WorkspaceUiState = WorkspaceUiState(),
-    memoryText: String,
     isProbing: Boolean,
     metrics: MetricsSummary,
     downloadRateBps: Long,
@@ -150,6 +149,30 @@ fun OverviewScreen(
         )
     }
 
+    val transitStrip: @Composable () -> Unit = {
+        RouteTransitStrip(
+            running = running,
+            runMode = runMode,
+            hostSection = workspaceState.host.android,
+            perAppMode = perAppMode,
+            excludedCount = excludedCount,
+            bypassLan = bypassLan,
+            outboundMode = outboundMode,
+            ruleCount = activeScheme.rules.size,
+            fakeIpEnabled = fakeIpEnabled,
+            activeTargetTitle = activeTargetTitle,
+            activeExit = activeExit,
+            downloadRateBps = downloadRateBps,
+            uploadRateBps = uploadRateBps,
+            activeSessions = metrics.activeSessions,
+            windowSizeClass = windowSizeClass,
+            onOpenInbound = onOpenSplitTunnel,
+            onOpenRouting = onOpenRouting,
+            onOpenExit = onOpenProxies,
+            onOpenTraffic = onOpenTraffic,
+        )
+    }
+
     val inboundCard: @Composable (Modifier) -> Unit = { mod ->
         TrafficSplitCard(
             running = running,
@@ -164,6 +187,7 @@ fun OverviewScreen(
             onOpenDiagnostics = onOpenDiagnostics,
             hostSection = workspaceState.host.android,
             onUpdateHostSection = onUpdateHostSection,
+            compactLayout = windowSizeClass == NexusWindowSizeClass.COMPACT,
             modifier = mod,
         )
     }
@@ -192,6 +216,7 @@ fun OverviewScreen(
                     trafficCard(Modifier.weight(1f))
                 }
             }
+            item(key = "route_transit", contentType = "route_transit") { transitStrip() }
             item(key = "grid_bottom_row", contentType = "grid_row") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
                     serversCard(Modifier.weight(1f))
@@ -200,6 +225,7 @@ fun OverviewScreen(
             }
         } else {
             item(key = "card_tunnel", contentType = "card_tunnel") { tunnelCard(Modifier.fillMaxWidth()) }
+            item(key = "route_transit", contentType = "route_transit") { transitStrip() }
             item(key = "card_traffic", contentType = "card_traffic") { trafficCard(Modifier.fillMaxWidth()) }
             item(key = "card_servers", contentType = "card_servers") { serversCard(Modifier.fillMaxWidth()) }
             item(key = "card_inbound", contentType = "card_inbound") { inboundCard(Modifier.fillMaxWidth()) }

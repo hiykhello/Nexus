@@ -100,7 +100,11 @@ internal fun HostSettingsCard(
                 surfaceAlpha = a.surfaceAlpha,
                 onSelectPreset = { preset -> updateAndroid { it.copy(themePreset = preset) } },
                 onToggleDynamicColor = { enabled -> updateAndroid { it.copy(dynamicColor = enabled) } },
-                onChangeSurfaceAlpha = { alpha -> updateAndroid { it.copy(surfaceAlpha = alpha) } },
+                onChangeSurfaceAlpha = { alpha ->
+                    if (alpha != host.android.surfaceAlpha) {
+                        onUpdateHost(host.copy(android = host.android.copy(surfaceAlpha = alpha)))
+                    }
+                },
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -171,29 +175,18 @@ internal fun HostSettingsCard(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AndroidInboundProtoTile(
-                        title = "Mixed",
-                        port = AndroidHostConfig.parseHostPort(a.localListen)?.second ?: 10808,
-                        active = a.enableLocalProxy,
-                        onClick = { updateAndroid { it.copy(enableLocalProxy = !it.enableLocalProxy) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    AndroidInboundProtoTile(
-                        title = "HTTP",
-                        port = AndroidHostConfig.parseHostPort(a.httpListen)?.second ?: 10809,
-                        active = a.enableHttp,
-                        onClick = { updateAndroid { it.copy(enableHttp = !it.enableHttp) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                    AndroidInboundProtoTile(
-                        title = "SOCKS5",
-                        port = AndroidHostConfig.parseHostPort(a.socksListen)?.second ?: 10806,
-                        active = a.enableSocks,
-                        onClick = { updateAndroid { it.copy(enableSocks = !it.enableSocks) } },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                InboundProtoTilesGrid(
+                    compact = rememberWindowSizeClass() == NexusWindowSizeClass.COMPACT,
+                    mixedPort = AndroidHostConfig.parseHostPort(a.localListen)?.second ?: 10808,
+                    mixedActive = a.enableLocalProxy,
+                    httpPort = AndroidHostConfig.parseHostPort(a.httpListen)?.second ?: 10809,
+                    httpActive = a.enableHttp,
+                    socksPort = AndroidHostConfig.parseHostPort(a.socksListen)?.second ?: 10806,
+                    socksActive = a.enableSocks,
+                    onToggleMixed = { updateAndroid { it.copy(enableLocalProxy = !it.enableLocalProxy) } },
+                    onToggleHttp = { updateAndroid { it.copy(enableHttp = !it.enableHttp) } },
+                    onToggleSocks = { updateAndroid { it.copy(enableSocks = !it.enableSocks) } },
+                )
 
                 val expandSpec = expandVertically(tween(if (reducedMotion) 0 else 170, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 150))
                 val shrinkSpec = shrinkVertically(tween(if (reducedMotion) 0 else 130, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110))

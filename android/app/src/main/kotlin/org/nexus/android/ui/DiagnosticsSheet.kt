@@ -138,8 +138,8 @@ internal fun DiagnosticsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -346,13 +346,14 @@ internal fun DiagnosticsSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     val q = ruleFilter.trim().lowercase()
-                    val matched = remember(liveRules, q) {
+                    val matched = remember(liveRules, q, doc) {
                         if (q.isEmpty()) liveRules.take(60)
                         else liveRules.filter {
+                            val resolvedTarget = it.targetDisplayName.ifBlank { resolveDisplayTargetTag(it.target, doc) }
                             it.type.lowercase().contains(q) ||
                                 it.action.lowercase().contains(q) ||
                                 it.target.lowercase().contains(q) ||
-                                it.targetLabel.lowercase().contains(q) ||
+                                resolvedTarget.lowercase().contains(q) ||
                                 it.summary.lowercase().contains(q)
                         }.take(60)
                     }
@@ -374,11 +375,12 @@ internal fun DiagnosticsSheet(
                                     border = BorderStroke(1.dp, ext.hairline),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
+                                    val resolvedTarget = r.targetDisplayName.ifBlank { resolveDisplayTargetTag(r.target, doc) }
                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             StatusPill("#${r.index}", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
                                             StatusPill(formatLiveRuleType(r.type), ext.telemetryDownloadContainer, ext.telemetryDownload)
-                                            StatusPill("${formatLiveRuleAction(r.action)} → ${r.targetLabel}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                            StatusPill("${formatLiveRuleAction(r.action)} → $resolvedTarget", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
                                         if (r.summary.isNotBlank()) {
                                             Text(r.summary, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)

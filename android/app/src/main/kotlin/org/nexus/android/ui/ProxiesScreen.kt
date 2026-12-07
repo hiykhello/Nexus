@@ -83,10 +83,16 @@ fun ProxiesScreen(
     var isProbing by remember { mutableStateOf(false) }
     var liveLatencies by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
 
-    var showOutboundEditor by remember { mutableStateOf(false) }
-    var editingOutbound by remember { mutableStateOf<WorkspaceOutbound?>(null) }
-    var showGroupEditor by remember { mutableStateOf(false) }
-    var editingGroup by remember { mutableStateOf<WorkspaceGroup?>(null) }
+    var showOutboundEditor by rememberSaveable { mutableStateOf(false) }
+    var editingOutboundId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showGroupEditor by rememberSaveable { mutableStateOf(false) }
+    var editingGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingOutbound = remember(editingOutboundId, workspaceState.document.outbounds) {
+        editingOutboundId?.let { id -> workspaceState.document.outbounds.firstOrNull { it.id == id } }
+    }
+    val editingGroup = remember(editingGroupId, workspaceState.document.groups) {
+        editingGroupId?.let { id -> workspaceState.document.groups.firstOrNull { it.id == id } }
+    }
 
     LaunchedEffect(running, subTab) {
         if (running && subTab == 1) {
@@ -140,8 +146,8 @@ fun ProxiesScreen(
                 running = running,
                 onOpenOverview = onOpenOverview,
                 workspaceState = workspaceState,
-                onAddGroup = { editingGroup = null; showGroupEditor = true },
-                onEditGroup = { grp -> editingGroup = grp; showGroupEditor = true },
+                onAddGroup = { editingGroupId = null; showGroupEditor = true },
+                onEditGroup = { grp -> editingGroupId = grp.id; showGroupEditor = true },
                 onDeleteGroup = { gid -> scope.launch { feedback = workspaceActions.onDeleteGroup(gid) } },
                 onSelectStandbyTarget = { gid, tid ->
                     scope.launch { feedback = workspaceActions.onSelectGroupTarget(gid, tid) }
@@ -196,8 +202,8 @@ fun ProxiesScreen(
                                 }
                             }
                         },
-                        onCreateOutbound = { editingOutbound = null; showOutboundEditor = true },
-                        onEditOutbound = { ob -> editingOutbound = ob; showOutboundEditor = true },
+                        onCreateOutbound = { editingOutboundId = null; showOutboundEditor = true },
+                        onEditOutbound = { ob -> editingOutboundId = ob.id; showOutboundEditor = true },
                         onImportClipboard = {
                             val clip = context.getSystemService(ClipboardManager::class.java)
                                 ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
@@ -220,7 +226,7 @@ fun ProxiesScreen(
                     contentPadding = PaddingValues(start = startPad, end = endPad, top = 6.dp, bottom = bottomPad + 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item(key = "subscriptions_pane") {
+                    item(key = "subscriptions_pane", contentType = "subscriptions_pane") {
                         SubscriptionsPane(
                             state = workspaceState,
                             actions = workspaceActions,

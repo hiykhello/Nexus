@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,7 @@ internal fun TrafficSplitCard(
     onOpenDiagnostics: (() -> Unit)? = null,
     hostSection: AndroidHostSection = AndroidHostSection(localListen = localListen, tunMtu = tunMtu),
     onUpdateHostSection: ((AndroidHostSection) -> Unit)? = null,
+    compactLayout: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
@@ -113,53 +115,40 @@ internal fun TrafficSplitCard(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AndroidInboundProtoTile(
-                    title = "Mixed",
-                    port = mixedPort,
-                    active = hostSection.enableLocalProxy,
-                    live = running,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (onUpdateHostSection != null) {
-                            onUpdateHostSection(hostSection.copy(enableLocalProxy = !hostSection.enableLocalProxy))
-                        } else {
-                            onOpenConfig()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                AndroidInboundProtoTile(
-                    title = "HTTP",
-                    port = httpPort,
-                    active = hostSection.enableHttp,
-                    live = running,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (onUpdateHostSection != null) {
-                            onUpdateHostSection(hostSection.copy(enableHttp = !hostSection.enableHttp))
-                        } else {
-                            onOpenConfig()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                AndroidInboundProtoTile(
-                    title = "SOCKS5",
-                    port = socksPort,
-                    active = hostSection.enableSocks,
-                    live = running,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (onUpdateHostSection != null) {
-                            onUpdateHostSection(hostSection.copy(enableSocks = !hostSection.enableSocks))
-                        } else {
-                            onOpenConfig()
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            InboundProtoTilesGrid(
+                compact = compactLayout,
+                mixedPort = mixedPort,
+                mixedActive = hostSection.enableLocalProxy,
+                httpPort = httpPort,
+                httpActive = hostSection.enableHttp,
+                socksPort = socksPort,
+                socksActive = hostSection.enableSocks,
+                live = running,
+                onToggleMixed = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (onUpdateHostSection != null) {
+                        onUpdateHostSection(hostSection.copy(enableLocalProxy = !hostSection.enableLocalProxy))
+                    } else {
+                        onOpenConfig()
+                    }
+                },
+                onToggleHttp = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (onUpdateHostSection != null) {
+                        onUpdateHostSection(hostSection.copy(enableHttp = !hostSection.enableHttp))
+                    } else {
+                        onOpenConfig()
+                    }
+                },
+                onToggleSocks = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (onUpdateHostSection != null) {
+                        onUpdateHostSection(hostSection.copy(enableSocks = !hostSection.enableSocks))
+                    } else {
+                        onOpenConfig()
+                    }
+                },
+            )
 
             Surface(
                 onClick = onOpenSplitTunnel,
@@ -220,6 +209,36 @@ internal fun TrafficSplitCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun InboundProtoTilesGrid(
+    compact: Boolean,
+    mixedPort: Int,
+    mixedActive: Boolean,
+    httpPort: Int,
+    httpActive: Boolean,
+    socksPort: Int,
+    socksActive: Boolean,
+    onToggleMixed: () -> Unit,
+    onToggleHttp: () -> Unit,
+    onToggleSocks: () -> Unit,
+    live: Boolean = true,
+) {
+    val stackVertical = compact && LocalDensity.current.fontScale >= 1.5f
+    if (stackVertical) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AndroidInboundProtoTile("Mixed", mixedPort, mixedActive, onToggleMixed, Modifier.fillMaxWidth(), live)
+            AndroidInboundProtoTile("HTTP", httpPort, httpActive, onToggleHttp, Modifier.fillMaxWidth(), live)
+            AndroidInboundProtoTile("SOCKS5", socksPort, socksActive, onToggleSocks, Modifier.fillMaxWidth(), live)
+        }
+    } else {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AndroidInboundProtoTile("Mixed", mixedPort, mixedActive, onToggleMixed, Modifier.weight(1f), live)
+            AndroidInboundProtoTile("HTTP", httpPort, httpActive, onToggleHttp, Modifier.weight(1f), live)
+            AndroidInboundProtoTile("SOCKS5", socksPort, socksActive, onToggleSocks, Modifier.weight(1f), live)
         }
     }
 }

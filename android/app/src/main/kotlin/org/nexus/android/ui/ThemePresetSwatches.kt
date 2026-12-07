@@ -25,10 +25,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -108,8 +114,12 @@ internal fun ThemePresetSwatches(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val haptic = LocalHapticFeedback.current
     val compact = rememberWindowSizeClass() == NexusWindowSizeClass.COMPACT
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val clampedSavedAlpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
+    var sliderAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
+    var lastSteppedAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -175,17 +185,26 @@ internal fun ThemePresetSwatches(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${(surfaceAlpha.coerceIn(0.50f, 1.0f) * 100f).roundToInt()}%",
+                            text = "${(sliderAlpha * 100f).roundToInt()}%",
                             style = NexusNumericStyles.monoBadge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Slider(
-                        value = surfaceAlpha.coerceIn(0.50f, 1.0f),
+                        value = sliderAlpha,
                         onValueChange = { raw ->
                             val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 1.0f)
-                            onChangeSurfaceAlpha(stepped)
+                            sliderAlpha = stepped
+                            if (stepped != lastSteppedAlpha) {
+                                lastSteppedAlpha = stepped
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (sliderAlpha != clampedSavedAlpha) {
+                                onChangeSurfaceAlpha(sliderAlpha)
+                            }
                         },
                         valueRange = 0.50f..1.0f,
                         modifier = Modifier.fillMaxWidth(),

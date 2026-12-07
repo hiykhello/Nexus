@@ -2,6 +2,7 @@ package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +76,8 @@ fun LogsScreen(
     var activeCoreLevel by rememberSaveable(coreLogLevel) { mutableStateOf(coreLogLevel) }
     var coreLevelNote by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val isAtBottom by remember(listState) { derivedStateOf { !listState.canScrollForward } }
+    var isUserDragging by remember { mutableStateOf(false) }
 
     val visibleLogs = remember(logs, logSearch, logLevel, selectedDomain) {
         val q = logSearch.trim().lowercase()
@@ -88,8 +92,26 @@ fun LogsScreen(
         }
     }
 
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> isUserDragging = true
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    isUserDragging = false
+                    if (listState.canScrollForward) pauseAutoScroll = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isUserDragging, isAtBottom) {
+        if (isUserDragging && !isAtBottom) {
+            pauseAutoScroll = true
+        }
+    }
+
     LaunchedEffect(visibleLogs.size, pauseAutoScroll) {
-        if (!pauseAutoScroll && visibleLogs.isNotEmpty()) {
+        if (!pauseAutoScroll && !isUserDragging && visibleLogs.isNotEmpty()) {
             listState.scrollToItem(visibleLogs.lastIndex)
         }
     }
@@ -275,7 +297,7 @@ fun LogsScreen(
                                 onLogLevelChange(lvl)
                             },
                         )
-                        if (pauseAutoScroll && visibleLogs.isNotEmpty()) {
+                        if ((!isAtBottom || pauseAutoScroll) && visibleLogs.isNotEmpty()) {
                             Surface(
                                 onClick = {
                                     pauseAutoScroll = false

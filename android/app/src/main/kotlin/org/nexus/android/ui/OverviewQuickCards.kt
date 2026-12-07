@@ -59,20 +59,14 @@ internal fun LatencyReadoutText(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
-    val isFailed = state == "timeout" || state == "error" || state == "circuit_open" || latencyMs == 0L
-    val color = when {
-        isFailed -> ext.danger
-        latencyMs < 0L -> ext.muted
-        latencyMs < 80L -> ext.success
-        latencyMs < 180L -> MaterialTheme.colorScheme.primary
-        latencyMs < 350L -> ext.warning
-        else -> ext.danger
-    }
+    val tier = classifyLatencyTier(latencyMs, state)
+    val color = latencyTierContentColor(tier, ext)
+    val isFailed = tier == LatencyTier.FAILED
     Text(
-        text = when {
-            isFailed -> "超时"
-            latencyMs > 0L -> "$latencyMs ms"
-            else -> "--"
+        text = when (tier) {
+            LatencyTier.FAILED -> "超时"
+            LatencyTier.UNPROBED -> "--"
+            else -> "$latencyMs ms"
         },
         style = if (isFailed) MaterialTheme.typography.labelSmall else NexusNumericStyles.monoBadge,
         fontWeight = FontWeight.Bold,
@@ -193,6 +187,9 @@ internal fun QuickNodesCarouselCard(
     val knownSubIds = remember(subscriptions) { subscriptions.map { it.id }.toSet() }
     var selectedSubTab by rememberSaveable { mutableStateOf("all") }
     val effSubTab = if (selectedSubTab == "all" || selectedSubTab == "manual" || selectedSubTab in knownSubIds) selectedSubTab else "all"
+    val subCounts = remember(workspaceOutbounds) {
+        workspaceOutbounds.groupingBy { it.subscriptionId }.eachCount()
+    }
     val manualCount = remember(workspaceOutbounds, knownSubIds) {
         workspaceOutbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
     }
@@ -267,7 +264,7 @@ internal fun QuickNodesCarouselCard(
                     EditorChoiceChip("全部 (${workspaceOutbounds.size})", selected = effSubTab == "all") { selectedSubTab = "all" }
                     EditorChoiceChip("手动 ($manualCount)", selected = effSubTab == "manual") { selectedSubTab = "manual" }
                     subscriptions.forEach { sub ->
-                        val cnt = workspaceOutbounds.count { it.subscriptionId == sub.id }
+                        val cnt = subCounts[sub.id] ?: 0
                         EditorChoiceChip("${sub.displayName} ($cnt)", selected = effSubTab == sub.id) { selectedSubTab = sub.id }
                     }
                 }
@@ -275,7 +272,27 @@ internal fun QuickNodesCarouselCard(
 
             val cols = nodeColumns.coerceIn(1, 3)
             if (running && nodes.isNotEmpty()) {
-                LatencySpectrumBar(stats = stats, height = 4.dp)
+                if (showP50Badge && stats.p50Ms != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StatusPill(
+                            text = "P50 ${stats.p50Ms} ms",
+                            containerColor = ext.wellSurface,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            mono = true,
+                        )
+                        StatusPill(
+                            text = "${stats.healthyCount}/${stats.total} 可用",
+                            containerColor = if (stats.healthyCount > 0) ext.successContainer else ext.mutedContainer,
+                            contentColor = if (stats.healthyCount > 0) ext.success else ext.muted,
+                            mono = true,
+                        )
+                    }
+                }
+                LatencySpectrumBar(stats = stats, height = 3.dp)
                 if (filteredNodes.isEmpty()) {
                     Text("暂无节点", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
@@ -374,7 +391,7 @@ private fun BentoQuickNodeTile(
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(modifier = Modifier.size(7.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.55f), CircleShape))
                 Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, color = if (active) primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (latencyMs >= 0L || state == "timeout") LatencyReadoutText(latencyMs = latencyMs, state = state)
+                if (latencyMs >= 0L || isLatencyFailed(latencyMs, state)) LatencyReadoutText(latencyMs = latencyMs, state = state)
             }
             if (badge.isNotBlank() || subtitle.isNotBlank()) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

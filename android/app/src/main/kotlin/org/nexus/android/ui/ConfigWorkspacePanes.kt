@@ -42,6 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -245,8 +248,11 @@ private fun NodesToolbarCard(
     onRefreshSubs: () -> Unit,
 ) {
     val doc = state.document
-    val knownSubIds = doc.subscriptions.map { it.id }.toSet()
-    val manualCount = doc.outbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
+    val knownSubIds = remember(doc.subscriptions) { doc.subscriptions.map { it.id }.toSet() }
+    val subCounts = remember(doc.outbounds) { doc.outbounds.groupingBy { it.subscriptionId }.eachCount() }
+    val manualCount = remember(doc.outbounds, knownSubIds) {
+        doc.outbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
+    }
     val sortLabel = when (sortMode) {
         "latency" -> "按延迟"
         "name" -> "按名称"
@@ -307,7 +313,7 @@ private fun NodesToolbarCard(
                 EditorChoiceChip("全部 (${doc.outbounds.size})", selected = selectedSubTab == "all" || selectedSubTab.isEmpty()) { onSelectSubTab("all") }
                 EditorChoiceChip("手动 ($manualCount)", selected = selectedSubTab == "manual") { onSelectSubTab("manual") }
                 doc.subscriptions.forEach { sub ->
-                    val cnt = doc.outbounds.count { it.subscriptionId == sub.id }
+                    val cnt = subCounts[sub.id] ?: 0
                     EditorChoiceChip("${sub.displayName} ($cnt)", selected = selectedSubTab == sub.id) { onSelectSubTab(sub.id) }
                 }
             }
@@ -334,84 +340,104 @@ private fun OutboundListRow(
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
-        onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect() },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = if (active) primary.copy(alpha = if (ext.isDark) 0.16f else 0.07f) else ext.cardSurface,
         border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) primary.copy(alpha = 0.80f) else ext.hairline),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.size(8.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
-                Text(
-                    text = outbound.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (outbound.pinned) {
-                    StatusPill("置顶", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-                if (subLabel.isNotEmpty()) {
-                    StatusPill(subLabel, ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                LatencyReadoutText(latencyMs = latencyMs, state = if (latencyMs > 0L) "healthy" else "unknown")
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutboundKindBadge(outbound)
-                val meta = if (outbound.kind == OutboundKind.PROTOCOL) {
-                    shortOutboundEndpoint(outbound)
-                } else {
-                    "自定义出站"
-                }
-                Text(
-                    text = meta,
-                    style = NexusNumericStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (outbound.detourBroken) {
-                    StatusPill("前置失效", ext.dangerContainer, ext.danger)
-                } else if (detourLabel.isNotEmpty()) {
-                    StatusPill("前置:$detourLabel", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (outbound.kind == OutboundKind.PROTOCOL) {
-                    CompactRowIconBtn(R.drawable.ic_edit, "编辑", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
-                }
-                Box {
-                    CompactRowIconBtn(R.drawable.ic_more_vert, "更多", MaterialTheme.colorScheme.onSurfaceVariant) { menuOpen = true }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(if (outbound.pinned) "取消置顶" else "置顶") },
-                            onClick = { menuOpen = false; onTogglePin() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("复制分享") },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_share), null, Modifier.size(16.dp)) },
-                            onClick = { menuOpen = false; onExportShare() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除") },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(16.dp)) },
-                            onClick = { menuOpen = false; onDelete() },
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (active) {
+                        drawRect(
+                            color = ext.success,
+                            topLeft = Offset.Zero,
+                            size = Size(3.dp.toPx(), size.height),
                         )
                     }
+                }
+                .padding(end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect() }
+                    .padding(start = 13.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(8.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
+                    Text(
+                        text = outbound.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (outbound.pinned) {
+                        StatusPill("置顶", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    if (subLabel.isNotEmpty()) {
+                        StatusPill(subLabel, ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    LatencyReadoutText(latencyMs = latencyMs, state = if (latencyMs > 0L) "healthy" else "unknown")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutboundKindBadge(outbound)
+                    val meta = if (outbound.kind == OutboundKind.PROTOCOL) {
+                        shortOutboundEndpoint(outbound)
+                    } else {
+                        "自定义出站"
+                    }
+                    Text(
+                        text = meta,
+                        style = NexusNumericStyles.monoBadge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (outbound.detourBroken) {
+                        StatusPill("前置失效", ext.dangerContainer, ext.danger)
+                    } else if (detourLabel.isNotEmpty()) {
+                        StatusPill("前置:$detourLabel", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (outbound.kind == OutboundKind.PROTOCOL) {
+                CompactRowIconBtn(R.drawable.ic_edit, "编辑", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
+            }
+            Box {
+                CompactRowIconBtn(R.drawable.ic_more_vert, "更多", MaterialTheme.colorScheme.onSurfaceVariant) { menuOpen = true }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (outbound.pinned) "取消置顶" else "置顶") },
+                        onClick = { menuOpen = false; onTogglePin() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("复制分享") },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_share), null, Modifier.size(16.dp)) },
+                        onClick = { menuOpen = false; onExportShare() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除") },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(16.dp)) },
+                        onClick = { menuOpen = false; onDelete() },
+                    )
                 }
             }
         }

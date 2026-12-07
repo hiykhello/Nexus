@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,17 +71,18 @@ internal fun ProfileEditorSheet(
     val ext = NexusTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var name by remember(editingOutbound) { mutableStateOf(editingOutbound?.name ?: "") }
-    var subId by remember(editingOutbound, defaultSubId) {
+    val editKey = editingOutbound?.id ?: "__new__"
+    var name by rememberSaveable(editKey) { mutableStateOf(editingOutbound?.name ?: "") }
+    var subId by rememberSaveable(editKey, defaultSubId) {
         mutableStateOf(
             editingOutbound?.subscriptionId
                 ?: defaultSubId.takeIf { it != "all" && it != "manual" }.orEmpty(),
         )
     }
     var nodeDraft by remember(editingOutbound) { mutableStateOf(editingOutbound?.node ?: NodeConfig()) }
-    var detourTarget by remember(editingOutbound) { mutableStateOf(editingOutbound?.detourTarget ?: "") }
-    var showDetourPicker by remember { mutableStateOf(false) }
-    var showOvpnImport by remember { mutableStateOf(false) }
+    var detourTarget by rememberSaveable(editKey) { mutableStateOf(editingOutbound?.detourTarget ?: "") }
+    var showDetourPicker by rememberSaveable(editKey) { mutableStateOf(false) }
+    var showOvpnImport by rememberSaveable(editKey) { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
@@ -98,8 +100,8 @@ internal fun ProfileEditorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -175,7 +177,7 @@ internal fun ProfileEditorSheet(
                             )
                         }
                         Text(
-                            text = "仅可编辑名称、订阅与前置代理",
+                            text = "仅可改名称与前置",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -266,7 +268,7 @@ internal fun buildEditedOutbound(
     }
     if (editingOutbound != null && editingOutbound.kind == OutboundKind.CUSTOM_KDL && editingOutbound.customKdl.isNotBlank()) {
         if (nodeDraft != editingOutbound.node) {
-            return Result.failure(IllegalArgumentException("仅支持修改名称、订阅与前置代理"))
+            return Result.failure(IllegalArgumentException("仅可改名称与前置"))
         }
         val finalName = name.trim().ifEmpty { editingOutbound.name.ifBlank { editingOutbound.id } }
         return Result.success(
@@ -294,7 +296,7 @@ internal fun buildEditedOutbound(
             normalizedNode.extra.tsHostname.isNotBlank() ||
             normalizedNode.server.isNotBlank()
         if (!hasTsConfig) {
-            return Result.failure(IllegalArgumentException("请填写 Tailscale Auth Key 或 Control URL"))
+            return Result.failure(IllegalArgumentException("缺少 Auth Key 或地址"))
         }
     } else if (!isWireGuardWithPeers && (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535)) {
         return Result.failure(IllegalArgumentException("地址或端口无效"))

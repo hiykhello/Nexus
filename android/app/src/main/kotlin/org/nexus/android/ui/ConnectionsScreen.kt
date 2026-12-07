@@ -100,6 +100,7 @@ fun ConnectionsScreen(
     val layoutDirection = LocalLayoutDirection.current
     val ext = NexusTheme.colors
     val primary = MaterialTheme.colorScheme.primary
+    val reducedMotion = isReducedMotionEnabled()
     val twoPane = windowSizeClass == NexusWindowSizeClass.EXPANDED
 
     // Hoisted scroll state above conditional branches.
@@ -109,7 +110,8 @@ fun ConnectionsScreen(
     val latestInspect by rememberUpdatedState(onInspectConnection)
     val latestResolveOwner by rememberUpdatedState(onResolveOwnerPackage)
 
-    var connections by remember { mutableStateOf<List<ActiveConnectionSnapshot>>(emptyList()) }
+    var polledConnections by remember { mutableStateOf<List<ActiveConnectionSnapshot>>(emptyList()) }
+    var pausedSnapshot by remember { mutableStateOf<List<ActiveConnectionSnapshot>?>(null) }
     var selectedId by rememberSaveable { mutableLongStateOf(initialSelectedConnection?.id ?: -1L) }
     var inspectedDetail by remember(initialSelectedConnection) { mutableStateOf(initialSelectedConnection) }
     var resolvedOwner by remember { mutableStateOf<String?>(null) }
@@ -117,28 +119,27 @@ fun ConnectionsScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var isPaused by rememberSaveable { mutableStateOf(false) }
 
-    // Consume multiplexed WebSocket snapshots directly when active (respecting Pause toggle)
-    LaunchedEffect(wsConnections, isPaused) {
-        if (wsConnections != null && !isPaused) {
-            connections = wsConnections
-        }
+    val connections = if (isPaused) {
+        pausedSnapshot ?: wsConnections ?: polledConnections
+    } else {
+        wsConnections ?: polledConnections
     }
 
     // Lifecycle-scoped SSE / polling fallback when multiplexed WebSocket is not active
     val wsFeeding = wsActive || wsConnections != null
     LaunchedEffect(running, powerSave, isPaused, wsFeeding, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (wsConnections == null) connections = latestFetch()
+            if (wsConnections == null && !isPaused) polledConnections = latestFetch()
             if (!running || isPaused || wsFeeding) return@repeatOnLifecycle
             val sseFactory = latestStream
             if (!powerSave && sseFactory != null) {
                 sseFactory().collect { snapshot ->
-                    if (!isPaused) connections = snapshot
+                    if (!isPaused) polledConnections = snapshot
                 }
             } else {
                 while (isActive) {
                     delay(if (powerSave) 5_000L else 2_000L)
-                    if (!isPaused) connections = latestFetch()
+                    if (!isPaused) polledConnections = latestFetch()
                 }
             }
         }
@@ -199,11 +200,21 @@ fun ConnectionsScreen(
         actionFeedback = ""
     }
 
+    val refreshNow: () -> Unit = {
+        scope.launch {
+            val fresh = latestFetch()
+            polledConnections = fresh
+            if (isPaused) pausedSnapshot = fresh
+        }
+    }
+
     val closeSingle: (Long) -> Unit = { id ->
         scope.launch {
             if (onCloseConnection(id)) {
                 if (selectedId == id) dismissDetail()
-                connections = latestFetch()
+                val fresh = latestFetch()
+                polledConnections = fresh
+                if (isPaused) pausedSnapshot = fresh
             }
         }
     }
@@ -259,7 +270,13 @@ fun ConnectionsScreen(
             FilledTonalIconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isPaused = !isPaused
+                    if (!isPaused) {
+                        pausedSnapshot = connections
+                        isPaused = true
+                    } else {
+                        pausedSnapshot = null
+                        isPaused = false
+                    }
                 },
                 colors = if (isPaused) {
                     IconButtonDefaults.filledTonalIconButtonColors(
@@ -276,7 +293,7 @@ fun ConnectionsScreen(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            FilledTonalIconButton(onClick = { scope.launch { connections = latestFetch() } }) {
+            FilledTonalIconButton(onClick = refreshNow) {
                 Icon(painterResource(R.drawable.ic_refresh), "刷新", Modifier.size(20.dp))
             }
             if (windowSizeClass == NexusWindowSizeClass.COMPACT) {
@@ -287,7 +304,9 @@ fun ConnectionsScreen(
                         scope.launch {
                             if (onCloseAllConnections()) {
                                 dismissDetail()
-                                connections = latestFetch()
+                                val fresh = latestFetch()
+                                polledConnections = fresh
+                                if (isPaused) pausedSnapshot = fresh
                             }
                         }
                     },
@@ -306,7 +325,9 @@ fun ConnectionsScreen(
                             scope.launch {
                                 if (onCloseAllConnections()) {
                                     dismissDetail()
-                                    connections = latestFetch()
+                                    val fresh = latestFetch()
+                                    polledConnections = fresh
+                                    if (isPaused) pausedSnapshot = fresh
                                 }
                             }
                         }
@@ -362,7 +383,7 @@ fun ConnectionsScreen(
                         title = if (query.isNotEmpty()) "无匹配连接" else "暂无连接",
                         iconRes = R.drawable.ic_nav_connections,
                         actionLabel = if (query.isNotEmpty()) "清除搜索" else "刷新",
-                        onAction = { if (query.isNotEmpty()) query = "" else scope.launch { connections = latestFetch() } },
+                        onAction = { if (query.isNotEmpty()) query = "" else refreshNow() },
                     )
                 }
             } else {
@@ -409,8 +430,8 @@ fun ConnectionsScreen(
 
             AnimatedVisibility(
                 visible = twoPane && activeDetail != null,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(120)),
+                enter = fadeIn(tween(if (reducedMotion) 0 else 150)),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 120)),
             ) {
                 activeDetail?.let { detail ->
                     Column(

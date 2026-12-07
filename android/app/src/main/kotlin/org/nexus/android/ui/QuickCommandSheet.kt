@@ -1,52 +1,43 @@
 package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -57,7 +48,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,13 +61,14 @@ import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.bridge.ipc.DnsQueryResult
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
-import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 /**
  * Signature Move #2 — Quick Command & Inline Domain Diagnostic Sheet:
  * - `0ms` instant open & instant filtering (zero stagger/shimmer)
  * - Compact phone: `ModalBottomSheet`; Foldable/Tablet: centered `Dialog` (`max 560.dp`)
+ * - Unified scrollable body (`weight(1f, fill = false)`) prevents IME / 200% font-scale clipping
+ * - Cyclic `Up` / `Down` keyboard highlight + `Enter` execute + `Esc` dismiss
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,12 +139,12 @@ internal fun QuickCommandContent(
     previewExplain: RuleExplainSummary? = null,
     previewDns: DnsQueryResult? = null,
 ) {
-    val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
+    val listState = rememberLazyListState()
 
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     var diagLoading by remember { mutableStateOf(false) }
     var explainResult by remember(previewExplain) { mutableStateOf(previewExplain) }
     var dnsResult by remember(previewDns) { mutableStateOf(previewDns) }
@@ -163,6 +154,12 @@ internal fun QuickCommandContent(
     val nodeMatches = remember(groups, query) { filterCommandNodes(groups, query, limit = 10) }
     val matchedActions = remember(query, running, outboundMode) { filterQuickCommandActions(query, running, outboundMode) }
     val commandMode = query.trim().isEmpty() || query.trim().startsWith(">")
+
+    val actionCount = if (commandMode) matchedActions.size else 0
+    val totalSelectable = actionCount + nodeMatches.size
+    var highlightedIndex by remember(query, actionCount, nodeMatches.size) {
+        mutableIntStateOf(if (totalSelectable > 0) 0 else -1)
+    }
 
     fun runAction(id: QuickCommandActionId) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -178,15 +175,18 @@ internal fun QuickCommandContent(
         onDismiss()
     }
 
-    fun executePrimaryMatch(): Boolean {
-        if (commandMode && matchedActions.isNotEmpty()) {
-            runAction(matchedActions.first().id)
+    fun executeHighlighted(): Boolean {
+        if (totalSelectable <= 0) return false
+        val idx = highlightedIndex.coerceIn(0, totalSelectable - 1)
+        if (idx < actionCount) {
+            runAction(matchedActions[idx].id)
             return true
         }
-        if (nodeMatches.isNotEmpty()) {
-            val top = nodeMatches.first()
+        val nodeIdx = idx - actionCount
+        if (nodeIdx in nodeMatches.indices) {
+            val match = nodeMatches[nodeIdx]
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            scope.launch { onSelectNode(top.groupTag, top.member.name); onDismiss() }
+            scope.launch { onSelectNode(match.groupTag, match.member.name); onDismiss() }
             return true
         }
         return false
@@ -194,6 +194,14 @@ internal fun QuickCommandContent(
 
     LaunchedEffect(Unit) {
         if (previewExplain == null && previewDns == null) runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(highlightedIndex, isDomain, commandMode, nodeMatches.size) {
+        val nodeOffset = highlightedIndex - actionCount
+        if (nodeOffset in nodeMatches.indices) {
+            val prefixItems = (if (isDomain) 1 else 0) + (if (commandMode) 1 else 0) + 1
+            listState.scrollToItem(prefixItems + nodeOffset)
+        }
     }
 
     LaunchedEffect(query, running, outboundMode, previewExplain, previewDns) {
@@ -234,7 +242,19 @@ internal fun QuickCommandContent(
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.Escape -> { onDismiss(); true }
-                    Key.Enter, Key.NumPadEnter -> executePrimaryMatch()
+                    Key.DirectionDown -> {
+                        if (totalSelectable > 0) {
+                            highlightedIndex = stepCyclicIndex(highlightedIndex, 1, totalSelectable)
+                            true
+                        } else false
+                    }
+                    Key.DirectionUp -> {
+                        if (totalSelectable > 0) {
+                            highlightedIndex = stepCyclicIndex(highlightedIndex, -1, totalSelectable)
+                            true
+                        } else false
+                    }
+                    Key.Enter, Key.NumPadEnter -> executeHighlighted()
                     else -> false
                 }
             }
@@ -260,7 +280,7 @@ internal fun QuickCommandContent(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { executePrimaryMatch() }),
+                keyboardActions = KeyboardActions(onGo = { executeHighlighted() }),
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.weight(1f).focusRequester(focusRequester),
             )
@@ -269,209 +289,96 @@ internal fun QuickCommandContent(
             }
         }
 
-        if (isDomain) {
-            DomainDiagnosticCard(
-                host = diagHost,
-                running = running,
-                loading = diagLoading,
-                explain = explainResult,
-                dns = dnsResult,
-                onFlushFakeIp = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onFlushFakeIp()
-                    onDismiss()
-                },
-                onCreateRule = { action, outbound ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onCreateRuleForHost(diagHost, action, outbound)
-                    onDismiss()
-                },
-            )
-        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            if (isDomain) {
+                item(key = "domain_diag", contentType = "diag_card") {
+                    DomainDiagnosticCard(
+                        host = diagHost,
+                        running = running,
+                        loading = diagLoading,
+                        explain = explainResult,
+                        dns = dnsResult,
+                        onFlushFakeIp = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onFlushFakeIp()
+                            onDismiss()
+                        },
+                        onCreateRule = { action, outbound ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onCreateRuleForHost(diagHost, action, outbound)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
 
-        if (commandMode) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("快捷操作", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (matchedActions.isNotEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        matchedActions.forEach { spec ->
-                            CommandActionChip(spec.label, spec.selected) { runAction(spec.id) }
+            if (commandMode) {
+                item(key = "quick_actions", contentType = "quick_actions") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("快捷操作", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (matchedActions.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                matchedActions.forEachIndexed { idx, spec ->
+                                    CommandActionChip(
+                                        label = spec.label,
+                                        selected = spec.selected,
+                                        highlighted = highlightedIndex == idx,
+                                    ) { runAction(spec.id) }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "无匹配命令",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
-                } else {
+                }
+            }
+
+            if (nodeMatches.isNotEmpty()) {
+                item(key = "nodes_header", contentType = "nodes_header") {
                     Text(
-                        text = "无匹配命令",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = if (query.isBlank()) "切换节点" else "匹配节点 (${nodeMatches.size})",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
-
-        if (nodeMatches.isNotEmpty()) {
-            Text(
-                text = if (query.isBlank()) "切换节点" else "匹配节点 (${nodeMatches.size})",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 8.dp),
-            ) {
-                items(items = nodeMatches, key = { "${it.groupTag}:${it.member.name}" }) { match ->
-                    val sel = match.member.selected
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (sel) MaterialTheme.colorScheme.primaryContainer else ext.wellSurface,
-                        border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else ext.hairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch { onSelectNode(match.groupTag, match.member.name); onDismiss() }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(Modifier.size(7.dp).background(if (sel) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
-                            Text(
-                                text = match.member.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StatusPill(match.groupLabel, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
-                            SignalBarsIndicator(match.member.latencyMs, match.member.state)
-                            LatencyBadge(match.member.latencyMs, match.member.state)
-                        }
-                    }
-                }
-            }
-        } else if (!isDomain && !commandMode) {
-            Text(
-                text = "无匹配节点",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DomainDiagnosticCard(
-    host: String,
-    running: Boolean,
-    loading: Boolean,
-    explain: RuleExplainSummary?,
-    dns: DnsQueryResult?,
-    onFlushFakeIp: () -> Unit,
-    onCreateRule: (action: String, outbound: String) -> Unit,
-) {
-    val ext = NexusTheme.colors
-    val hasFakeIp = dns?.answers?.any { isFakeIpAddress(it.data) } == true
-    val pillPad = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = ext.wellSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = host,
-                    style = NexusNumericStyles.rateReadout,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                else if (!running) StatusPill("未运行 · 仅本地匹配", ext.mutedContainer, ext.muted)
-            }
-            if (explain != null) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(explain.routeRule, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterVertically))
-                    Text("→", style = MaterialTheme.typography.labelSmall, color = ext.muted, modifier = Modifier.align(Alignment.CenterVertically))
-                    StatusPill(
-                        text = "${explain.action} · ${explain.outbound}",
-                        containerColor = if (explain.action == "拦截") ext.dangerContainer else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (explain.action == "拦截") ext.danger else MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.align(Alignment.CenterVertically),
+                itemsIndexed(
+                    items = nodeMatches,
+                    key = { _, it -> "${it.groupTag}:${it.member.name}" },
+                    contentType = { _, _ -> "node_match" },
+                ) { idx, match ->
+                    val globalIdx = actionCount + idx
+                    QuickCommandNodeRow(
+                        match = match,
+                        highlighted = highlightedIndex == globalIdx,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch { onSelectNode(match.groupTag, match.member.name); onDismiss() }
+                        },
                     )
-                    StatusPill(explain.dnsPolicy, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true, modifier = Modifier.align(Alignment.CenterVertically))
                 }
-            } else if (!loading && dns == null) {
-                Text(
-                    text = if (running) "暂无诊断结果" else "未运行",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (dns != null) {
-                HorizontalDivider(color = ext.hairline)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val answerText = when {
-                        !dns.ok -> dns.errorMessage.ifEmpty { "解析失败" }
-                        dns.answers.isEmpty() -> "无记录 (${dns.rcodeName.ifEmpty { "NOERROR" }})"
-                        else -> dns.answers.take(2).joinToString(", ") { it.data }
-                    }
-                    Text(answerText, style = NexusNumericStyles.monoBadge, color = if (dns.ok) MaterialTheme.colorScheme.onSurface else ext.danger, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (hasFakeIp) StatusPill("FakeIP", ext.telemetryUploadContainer, ext.telemetryUpload, mono = true)
-                    if (dns.elapsedMs > 0L) Text("${dns.elapsedMs} ms", style = NexusNumericStyles.monoBadge, color = ext.success)
+            } else if (!isDomain && !commandMode) {
+                item(key = "empty_match", contentType = "empty_match") {
+                    Text(
+                        text = "无匹配节点",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onCreateRule("route", "direct") }, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp)) { Text("设为直连", maxLines = 1) }
-                FilledTonalButton(
-                    onClick = { onCreateRule("route", "proxy") },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
-                    contentPadding = pillPad,
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
-                ) { Text("设为代理", maxLines = 1) }
-                if (hasFakeIp && running) {
-                    OutlinedButton(onClick = onFlushFakeIp, shape = RoundedCornerShape(999.dp), contentPadding = pillPad, modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp)) { Text("刷新 FakeIP", maxLines = 1) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CommandActionChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val ext = NexusTheme.colors
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else ext.wellSurface,
-        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else ext.hairline),
-        modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp),
-    ) {
-        Box(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-            )
         }
     }
 }

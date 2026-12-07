@@ -81,7 +81,7 @@ internal fun RuleDnsModalSheet(
     var routePattern by rememberSaveable { mutableStateOf("") }
     var selectedTarget by rememberSaveable { mutableStateOf(WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID) }
     var routeTlsFragment by rememberSaveable { mutableStateOf(false) }
-    var showTargetPicker by remember { mutableStateOf(false) }
+    var showTargetPicker by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var inlineError by remember { mutableStateOf("") }
 
@@ -98,8 +98,8 @@ internal fun RuleDnsModalSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

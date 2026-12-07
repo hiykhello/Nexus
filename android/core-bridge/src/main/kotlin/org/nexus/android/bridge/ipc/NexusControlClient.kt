@@ -153,7 +153,7 @@ class NexusControlClient(
     ): DnsQueryResult {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) {
-            return DnsQueryResult(ok = false, errorCode = "invalid-name", errorMessage = "请输入待查询的域名")
+            return DnsQueryResult(ok = false, errorCode = "invalid-name", errorMessage = "请输入域名")
         }
         val params = buildList {
             add("name=${encodeQueryValue(cleanName)}")

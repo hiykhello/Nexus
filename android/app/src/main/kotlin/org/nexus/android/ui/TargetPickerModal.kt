@@ -1,7 +1,6 @@
 package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -30,10 +30,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,6 +44,11 @@ import org.nexus.android.R
 import org.nexus.android.bridge.workspace.WorkspaceDocument
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
+
+internal val StringListSaver = Saver<List<String>, ArrayList<String>>(
+    save = { ArrayList(it) },
+    restore = { it.toList() },
+)
 
 data class TargetPickerOption(
     val id: String,
@@ -156,7 +164,7 @@ internal fun SingleTargetPickerModal(
     val ext = NexusTheme.colors
     val primary = MaterialTheme.colorScheme.primary
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(options, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) options
@@ -193,21 +201,25 @@ internal fun SingleTargetPickerModal(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp),
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(items = filtered, key = { it.id.ifEmpty { "__none__" } }) { opt ->
+                items(
+                    items = filtered,
+                    key = { it.id.ifEmpty { "__none__" } },
+                    contentType = { "single_target_option" },
+                ) { opt ->
                     val active = opt.id == selectedId
                     Surface(
                         onClick = { onSelect(opt.id); onDismiss() },
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) primary.copy(alpha = if (ext.isDark) 0.18f else 0.10f) else ext.wellSurface,
                         border = BorderStroke(1.dp, if (active) primary else ext.hairline),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -245,8 +257,8 @@ internal fun MultiTargetPickerModal(
 ) {
     val ext = NexusTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var query by remember { mutableStateOf("") }
-    var picked by remember(selectedIds) { mutableStateOf(selectedIds) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var picked by rememberSaveable(selectedIds, stateSaver = StringListSaver) { mutableStateOf(selectedIds) }
     val pickedSet = remember(picked) { picked.toSet() }
     val filtered = remember(options, query) {
         val q = query.trim().lowercase()
@@ -284,32 +296,40 @@ internal fun MultiTargetPickerModal(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 360.dp),
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(items = filtered, key = { it.id }) { opt ->
+                items(
+                    items = filtered,
+                    key = { it.id },
+                    contentType = { "multi_target_option" },
+                ) { opt ->
                     val checked = opt.id in pickedSet
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = ext.wellSurface,
                         border = BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else ext.hairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                picked = if (checked) picked.filterNot { it == opt.id } else picked + opt.id
-                            },
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = checked,
+                                    role = Role.Checkbox,
+                                    onValueChange = { next ->
+                                        picked = if (next) (picked + opt.id).distinct() else picked.filterNot { it == opt.id }
+                                    },
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Checkbox(
                                 checked = checked,
-                                onCheckedChange = { next ->
-                                    picked = if (next) (picked + opt.id).distinct() else picked.filterNot { it == opt.id }
-                                },
+                                onCheckedChange = null,
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(opt.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)

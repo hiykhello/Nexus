@@ -297,8 +297,8 @@ internal fun ExpandedDrawerContent(
     selectedTab: Int,
     showSplitTunnel: Boolean,
     heroState: HeroConnectionState,
-    downloadRateBps: Long,
-    uploadRateBps: Long,
+    downloadRateProvider: () -> Long,
+    uploadRateProvider: () -> Long,
     showQuickPower: Boolean = true,
     onSelectTab: (Int) -> Unit,
     onStartStop: () -> Unit,
@@ -375,33 +375,45 @@ internal fun ExpandedDrawerContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = "↓ ${formatTrafficRate(downloadRateBps)}",
-                                style = NexusNumericStyles.monoBadge,
-                                color = ext.telemetryDownload,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "↑ ${formatTrafficRate(uploadRateBps)}",
-                                style = NexusNumericStyles.monoBadge,
-                                color = ext.telemetryUpload,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        DrawerRateRow(
+                            downloadRateProvider = downloadRateProvider,
+                            uploadRateProvider = uploadRateProvider,
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerRateRow(
+    downloadRateProvider: () -> Long,
+    uploadRateProvider: () -> Long,
+) {
+    val ext = NexusTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "↓ ${formatTrafficRate(downloadRateProvider())}",
+            style = NexusNumericStyles.monoBadge,
+            color = ext.telemetryDownload,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "↑ ${formatTrafficRate(uploadRateProvider())}",
+            style = NexusNumericStyles.monoBadge,
+            color = ext.telemetryUpload,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

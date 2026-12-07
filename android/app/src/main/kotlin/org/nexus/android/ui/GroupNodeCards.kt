@@ -1,15 +1,18 @@
 package org.nexus.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,7 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -154,7 +159,21 @@ internal fun GroupRailCard(
         onClick = onClick,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (selected) {
+                        val railInset = 8.dp.toPx().coerceAtMost(size.height * 0.25f)
+                        val railW = 3.dp.toPx()
+                        drawRoundRect(
+                            color = ext.success,
+                            topLeft = Offset(2.dp.toPx(), railInset),
+                            size = Size(railW, (size.height - railInset * 2f).coerceAtLeast(railW)),
+                            cornerRadius = CornerRadius(railW / 2f, railW / 2f),
+                        )
+                    }
+                }
+                .padding(start = 13.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
@@ -209,12 +228,10 @@ internal fun GroupMemberCard(
     val primary = MaterialTheme.colorScheme.primary
     val selected = member.selected
     val meterFraction = computeMemberRelativeFraction(member.latencyMs, member.state, groupMaxHealthyMs)
-    val meterColor = when {
-        meterFraction <= 0f -> Color.Transparent
-        member.latencyMs < 80L -> ext.success
-        member.latencyMs < 180L -> ext.warning
-        member.latencyMs < 350L -> ext.slow
-        else -> ext.danger
+    val meterColor = if (meterFraction <= 0f) {
+        Color.Transparent
+    } else {
+        latencyTierContentColor(classifyLatencyTier(member.latencyMs, member.state), ext)
     }
     val meterAlpha = if (ext.isDark) 0.08f else 0.06f
 
@@ -224,13 +241,21 @@ internal fun GroupMemberCard(
         borderColor = if (selected) primary.copy(alpha = 0.80f) else ext.hairline,
         borderWidth = if (selected) 1.5.dp else 1.dp,
         accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.14f else 0.07f) else Color.Transparent,
-        onClick = if (!selected) onSelect else null,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .drawBehind {
-                    if (!selected && meterFraction > 0f) {
+                    if (selected) {
+                        val railInset = 8.dp.toPx().coerceAtMost(size.height * 0.25f)
+                        val railW = 3.dp.toPx()
+                        drawRoundRect(
+                            color = ext.success,
+                            topLeft = Offset(2.dp.toPx(), railInset),
+                            size = Size(railW, (size.height - railInset * 2f).coerceAtLeast(railW)),
+                            cornerRadius = CornerRadius(railW / 2f, railW / 2f),
+                        )
+                    } else if (meterFraction > 0f) {
                         drawRect(
                             color = meterColor.copy(alpha = meterAlpha),
                             topLeft = Offset.Zero,
@@ -238,52 +263,62 @@ internal fun GroupMemberCard(
                         )
                     }
                 }
-                .padding(start = 13.dp, end = if (onProbe != null) 4.dp else 13.dp, top = 11.dp, bottom = 11.dp),
+                .padding(end = if (onProbe != null) 4.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier.size(20.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (selected) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_check),
-                        contentDescription = "当前节点",
-                        tint = primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(ext.muted.copy(alpha = 0.42f), CircleShape),
-                    )
-                }
-            }
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !selected, onClick = onSelect)
+                    .padding(start = 14.dp, end = if (onProbe != null) 6.dp else 13.dp, top = 11.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = member.label,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (member.overridden) {
-                    StatusPill(
-                        text = "手动",
-                        containerColor = ext.ruleVermilionContainer,
-                        contentColor = ext.ruleVermilion,
-                    )
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = "当前节点",
+                            tint = ext.success,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(ext.muted.copy(alpha = 0.42f), CircleShape),
+                        )
+                    }
                 }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = member.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (member.overridden) {
+                        StatusPill(
+                            text = "手动",
+                            containerColor = ext.ruleVermilionContainer,
+                            contentColor = ext.ruleVermilion,
+                        )
+                    }
+                }
+                LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
             }
-            LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
             if (onProbe != null) {
                 IconButton(
                     onClick = onProbe,

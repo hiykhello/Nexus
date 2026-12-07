@@ -38,9 +38,11 @@ import org.nexus.android.bridge.workspace.SubscriptionItem
 import org.nexus.android.bridge.workspace.SubscriptionKind
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val SUB_EXPIRE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
 /**
  * Workspace v2 Subscriptions Manager (Proxies -> 订阅).
@@ -62,7 +64,7 @@ internal fun SubscriptionsPane(
     var excRegex by rememberSaveable { mutableStateOf("") }
     var userAgent by rememberSaveable { mutableStateOf("") }
     var defaultDetourId by rememberSaveable { mutableStateOf("") }
-    var showDetourPicker by remember { mutableStateOf(false) }
+    var showDetourPicker by rememberSaveable { mutableStateOf(false) }
 
     fun resetForm() {
         editingSubId = ""; subName = ""; subUrl = ""
@@ -152,9 +154,12 @@ internal fun SubscriptionsPane(
         if (state.document.subscriptions.isEmpty()) {
             EmptyStateCard(title = "暂无订阅", iconRes = R.drawable.ic_nav_groups)
         } else {
+            val subCounts = remember(state.document.outbounds) {
+                state.document.outbounds.groupingBy { it.subscriptionId }.eachCount()
+            }
             state.document.subscriptions.forEach { sub ->
                 key(sub.id) {
-                    val count = state.document.outbounds.count { it.subscriptionId == sub.id }
+                    val count = subCounts[sub.id] ?: 0
                     val detourName = sub.defaultDetourTarget.takeIf { it.isNotBlank() }
                         ?.let { state.document.resolveTargetName(it) }
                         .orEmpty()
@@ -228,7 +233,14 @@ private fun SubscriptionRowCard(
                     )
                     val meta = buildList {
                         add("$nodeCount 节点")
-                        if (sub.usage.expireUnixSec > 0L) add(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(sub.usage.expireUnixSec * 1000L)))
+                        if (sub.usage.expireUnixSec > 0L) {
+                            add(
+                                Instant.ofEpochSecond(sub.usage.expireUnixSec)
+                                    .atZone(ZoneId.systemDefault())
+                                    .toLocalDate()
+                                    .format(SUB_EXPIRE_FORMATTER),
+                            )
+                        }
                         if (sub.autoUpdateMinutes > 0) add("每 ${sub.autoUpdateMinutes} 分")
                     }.joinToString(" · ")
                     Text(meta, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -253,12 +265,14 @@ private fun SubscriptionRowCard(
             }
             if (sub.usage.hasQuota) {
                 val used = sub.usage.usedBytes
-                val rem = (sub.usage.totalBytes - used).coerceAtLeast(0L)
-                NexusProportionBar(used, rem, MaterialTheme.colorScheme.primary, ext.insetSurface)
+                val total = sub.usage.totalBytes.coerceAtLeast(1L)
+                val rem = (total - used).coerceAtLeast(0L)
+                val quotaColor = quotaTierColor(classifyQuotaTier(used, total), ext)
+                NexusProportionBar(used, rem, quotaColor, ext.insetSurface)
                 Text(
                     text = "${formatTrafficBytes(used)} / ${formatTrafficBytes(sub.usage.totalBytes)}",
                     style = NexusNumericStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = quotaColor,
                 )
             }
         }

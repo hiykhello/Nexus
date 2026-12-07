@@ -4,15 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -87,7 +88,11 @@ internal fun LogDomainFilterRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(items = LOG_DOMAIN_OPTIONS, key = { it.first }) { (key, label) ->
+        items(
+            items = LOG_DOMAIN_OPTIONS,
+            key = { it.first },
+            contentType = { "log_domain_chip" },
+        ) { (key, label) ->
             val selected = selectedDomain == key
             FilterChip(
                 selected = selected,
@@ -301,20 +306,24 @@ internal fun LogLineRow(line: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
             .background(rowTint, RoundedCornerShape(6.dp))
-            .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .drawBehind {
+                val railW = 2.dp.toPx()
+                val vPad = 3.dp.toPx()
+                val railH = (size.height - vPad * 2f).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = railColor,
+                    topLeft = Offset(0f, vPad),
+                    size = Size(railW, railH),
+                    cornerRadius = CornerRadius(railW * 0.5f, railW * 0.5f),
+                )
+            }
+            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .width(2.dp)
-                .fillMaxHeight()
-                .background(railColor, CircleShape),
-        )
         Surface(
-            modifier = Modifier.width(44.dp),
+            modifier = Modifier.widthIn(min = 44.dp),
             shape = RoundedCornerShape(4.dp),
             color = badgeBg,
         ) {
@@ -325,7 +334,7 @@ internal fun LogLineRow(line: String) {
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
             )
         }
         if (parsed.timestamp.isNotEmpty()) {

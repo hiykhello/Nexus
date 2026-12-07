@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +73,7 @@ fun ConnectionDetailContent(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var copiedHost by remember(detail.id) { mutableStateOf(false) }
-    var ruleTargetMode by remember(detail.id) { mutableStateOf("proxy") }
+    var ruleTargetMode by rememberSaveable(detail.id) { mutableStateOf("proxy") }
 
     val targetDisplay = detail.target.ifEmpty {
         if (detail.destinationPort > 0) "${detail.path}:${detail.destinationPort}" else detail.path

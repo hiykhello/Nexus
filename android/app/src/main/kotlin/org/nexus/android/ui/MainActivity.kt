@@ -181,19 +181,20 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
-                val initial = workspaceCoordinator.loadInitialState()
-                applyWorkspace(initial)
-                if (initial.isStorageBlocked) {
-                    externalToast = initial.storageError
-                } else if (!socketPaths.composedConfigFile.isFile && initial.hasAnyOutbound) {
-                    workspaceCoordinator.composeForLaunch()
+                launch {
+                    val initial = workspaceCoordinator.loadInitialState()
+                    applyWorkspace(initial)
+                    if (initial.isStorageBlocked) {
+                        externalToast = initial.storageError
+                    } else if (!socketPaths.composedConfigFile.isFile && initial.hasAnyOutbound) {
+                        workspaceCoordinator.composeForLaunch()
+                    }
                 }
-            }
-
-            LaunchedEffect(Unit) {
-                backupFeedback.collect { (nextState, msg) ->
-                    if (nextState != null) applyWorkspace(nextState)
-                    if (msg.isNotBlank()) externalToast = msg
+                launch {
+                    backupFeedback.collect { (nextState, msg) ->
+                        if (nextState != null) applyWorkspace(nextState)
+                        if (msg.isNotBlank()) externalToast = msg
+                    }
                 }
             }
 
@@ -408,7 +409,13 @@ class MainActivity : ComponentActivity() {
                     onExplainRule = { target, routeMode ->
                         workspaceCoordinator.explainRule(target, routeMode, running = running)
                             ?.takeIf { it.ok }
-                            ?.let { parseExplainOneline(it.output, running = running) }
+                            ?.let {
+                                parseExplainOneline(
+                                    rawOutput = it.output,
+                                    running = running,
+                                    resolveOutbound = { raw -> resolveDisplayTargetTag(raw, workspaceState.document) },
+                                )
+                            }
                     },
                     onSetCoreLogLevel = { level -> controlClient.setLogLevel(level).ok },
                     commandShortcutNonce = commandShortcutNonce,

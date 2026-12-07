@@ -182,69 +182,74 @@ internal fun ConnectionItemCard(
             .background(
                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.15f else 0.08f)
                 else Color.Transparent,
-            )
-            .clickable(onClick = onInspect),
+            ),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 54.dp)
-                .padding(start = 6.dp, top = 8.dp, bottom = if (shareFrac > 0f) 4.dp else 8.dp, end = 2.dp),
+            modifier = Modifier.fillMaxWidth().padding(end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            StatusPill(
-                text = formatProtocolLabel(conn.protocol),
-                containerColor = protocolContainerColor(conn.protocol),
-                contentColor = protocolContentColor(conn.protocol),
-                mono = true,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 54.dp)
+                    .clickable(onClick = onInspect)
+                    .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = if (shareFrac > 0f) 4.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                StatusPill(
+                    text = formatProtocolLabel(conn.protocol),
+                    containerColor = protocolContainerColor(conn.protocol),
+                    contentColor = protocolContentColor(conn.protocol),
+                    mono = true,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = targetHost,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (ruleBadge.isNotEmpty()) {
-                        StatusPill(
-                            text = ruleBadge,
-                            containerColor = if (isDirect) ext.successContainer else ext.ruleVermilionContainer,
-                            contentColor = if (isDirect) ext.success else ext.ruleVermilion,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = targetHost,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (ruleBadge.isNotEmpty()) {
+                            StatusPill(
+                                text = ruleBadge,
+                                containerColor = if (isDirect) ext.successContainer else ext.ruleVermilionContainer,
+                                contentColor = if (isDirect) ext.success else ext.ruleVermilion,
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = conn.outboundLabel.ifEmpty { conn.path },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isDirect) ext.success else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = "↓${formatTrafficBytes(conn.downloadBytes)}",
+                            style = NexusNumericStyles.monoBadge,
+                            color = ext.telemetryDownload,
+                        )
+                        Text(
+                            text = "↑${formatTrafficBytes(conn.uploadBytes)}",
+                            style = NexusNumericStyles.monoBadge,
+                            color = ext.telemetryUpload,
                         )
                     }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = conn.outboundLabel.ifEmpty { conn.path },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isDirect) ext.success else MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Text(
-                        text = "↓${formatTrafficBytes(conn.downloadBytes)}",
-                        style = NexusNumericStyles.monoBadge,
-                        color = ext.telemetryDownload,
-                    )
-                    Text(
-                        text = "↑${formatTrafficBytes(conn.uploadBytes)}",
-                        style = NexusNumericStyles.monoBadge,
-                        color = ext.telemetryUpload,
-                    )
                 }
             }
             IconButton(onClick = onClose) {

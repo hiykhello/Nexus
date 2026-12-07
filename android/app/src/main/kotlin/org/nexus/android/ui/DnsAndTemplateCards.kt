@@ -80,7 +80,7 @@ internal fun DnsConfigurationCard(
     var blockSvcb by rememberSaveable(cur.simple.blockSvcbHttps) { mutableStateOf(cur.simple.blockSvcbHttps) }
     var useSysHosts by rememberSaveable(cur.simple.useSystemHosts) { mutableStateOf(cur.simple.useSystemHosts) }
     var hostsText by rememberSaveable(cur.simple.hosts) { mutableStateOf(formatHostsPairs(cur.simple.hosts)) }
-    var showDetourPicker by remember { mutableStateOf(false) }
+    var showDetourPicker by rememberSaveable { mutableStateOf(false) }
 
     val detourOptions = remember(state.document) {
         buildRoutingTargetOptions(state.document).filterNot { it.id == "block" }

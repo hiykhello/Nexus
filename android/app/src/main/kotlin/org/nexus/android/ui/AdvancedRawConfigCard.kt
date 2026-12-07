@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,15 +62,18 @@ internal fun AdvancedRawConfigCard(
     val doc = state.document
     val activeRawId = doc.activeRawConfigId
 
-    var showEditor by remember { mutableStateOf(false) }
-    var editingRaw by remember { mutableStateOf<RawConfigItem?>(null) }
+    var showEditor by rememberSaveable { mutableStateOf(false) }
+    var editingRawId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingRaw = remember(editingRawId, doc.rawConfigs) {
+        editingRawId?.let { id -> doc.rawConfigs.firstOrNull { it.id == id } }
+    }
 
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("高级 · 原始配置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 FilledTonalButton(
-                    onClick = { editingRaw = null; showEditor = true },
+                    onClick = { editingRawId = null; showEditor = true },
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) { Text("新增") }
@@ -121,7 +125,7 @@ internal fun AdvancedRawConfigCard(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) { Text("启用") }
                             }
-                            IconButton(onClick = { editingRaw = rc; showEditor = true }) {
+                            IconButton(onClick = { editingRawId = rc.id; showEditor = true }) {
                                 Icon(painterResource(R.drawable.ic_edit), "编辑", tint = ext.muted, modifier = Modifier.size(18.dp))
                             }
                             IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRawConfig(rc.id)) } }) {
@@ -159,10 +163,11 @@ private fun RawConfigEditorSheet(
     val ext = NexusTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var name by remember(editingRaw) { mutableStateOf(editingRaw?.name ?: "") }
-    var kdl by remember(editingRaw) { mutableStateOf(editingRaw?.kdl ?: "") }
-    var untrusted by remember(editingRaw) { mutableStateOf(editingRaw?.untrusted ?: false) }
-    var overrideDns by remember(editingRaw) { mutableStateOf(editingRaw?.overrideDns ?: false) }
+    val editKey = editingRaw?.id ?: "__new__"
+    var name by rememberSaveable(editKey) { mutableStateOf(editingRaw?.name ?: "") }
+    var kdl by rememberSaveable(editKey) { mutableStateOf(editingRaw?.kdl ?: "") }
+    var untrusted by rememberSaveable(editKey) { mutableStateOf(editingRaw?.untrusted ?: false) }
+    var overrideDns by rememberSaveable(editKey) { mutableStateOf(editingRaw?.overrideDns ?: false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -173,8 +178,8 @@ private fun RawConfigEditorSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

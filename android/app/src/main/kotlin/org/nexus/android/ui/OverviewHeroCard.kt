@@ -116,18 +116,16 @@ internal fun FiveStateHeroCard(
     }
 
     val buttonBg = when {
-        isStarting -> Color(0xFF2563EB).copy(alpha = 0.76f)
-        heroState == HeroConnectionState.ERROR -> Color(0xFFDC2626)
-        isLive -> Color(0xFF059669)
-        else -> Color(0xFF2563EB)
+        isStarting -> Color(0xFF1E40AF)
+        heroState == HeroConnectionState.ERROR -> Color(0xFFB91C1C)
+        isLive -> Color(0xFF047857)
+        else -> Color(0xFF1D4ED8)
     }
 
-    val isDirect = isLive && outboundMode == "direct"
-    val exitName = when {
-        isDirect -> "直连"
-        isLive && activeExit.displayLabel.isNotEmpty() -> activeExit.displayLabel
-        activeTargetTitle.isNotEmpty() -> activeTargetTitle
-        else -> "未选择"
+    val secondaryCueColor = when {
+        heroState == HeroConnectionState.ERROR -> Color(0xFFFEE2E2)
+        isLive -> Color(0xFFD1FAE5)
+        else -> Color(0xFFDBEAFE)
     }
 
     val reducedMotion = isReducedMotionEnabled()
@@ -216,7 +214,7 @@ internal fun FiveStateHeroCard(
                             text = buttonActionLabel,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.90f),
+                            color = secondaryCueColor,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -248,55 +246,19 @@ internal fun FiveStateHeroCard(
                 }
             }
 
-            Surface(
-                onClick = onOpenProxies,
-                shape = RoundedCornerShape(8.dp),
-                color = ext.wellSurface,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "当前出口",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = exitName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!isDirect && activeExit.latencyMs > 0L) {
-                        LatencyReadoutText(activeExit.latencyMs, activeExit.state)
-                    }
-                    Icon(painterResource(R.drawable.ic_chevron_right), null, tint = ext.muted, modifier = Modifier.size(16.dp))
-                }
-            }
-
             if (primarySub != null && primarySub.usage.hasQuota) {
                 val used = primarySub.usage.usedBytes
                 val total = primarySub.usage.totalBytes.coerceAtLeast(1L)
                 val rem = (total - used).coerceAtLeast(0L)
-                val ratio = (used.toDouble() / total.toDouble()).toFloat()
-                val quotaColor = when {
-                    ratio >= 0.90f -> ext.danger
-                    ratio >= 0.75f -> ext.warning
-                    else -> ext.success
-                }
+                val quotaColor = quotaTierColor(classifyQuotaTier(used, total), ext)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onOpenSubs)
-                        .padding(horizontal = 2.dp, vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

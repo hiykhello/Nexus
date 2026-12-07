@@ -53,6 +53,7 @@ internal class WaveScratchBuffers(initialLen: Int = 40) {
     var padded = FloatArray(initialLen)
     var heights = FloatArray(initialLen)
     var slopes = FloatArray(initialLen)
+    var onsetXs = FloatArray(MAX_SPARKLINE_ONSETS)
 
     fun ensureCapacity(len: Int) {
         if (padded.size < len) {
@@ -63,6 +64,12 @@ internal class WaveScratchBuffers(initialLen: Int = 40) {
             padded.fill(0f, 0, len)
             heights.fill(0f, 0, len)
             slopes.fill(0f, 0, len)
+        }
+    }
+
+    fun ensureOnsetCapacity(count: Int) {
+        if (onsetXs.size < count) {
+            onsetXs = FloatArray(count)
         }
     }
 }

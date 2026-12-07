@@ -304,19 +304,19 @@ internal fun NodeProtocolFields(
 @Composable
 internal fun EditorChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val ext = NexusTheme.colors
-    val primary = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) primary.copy(alpha = if (ext.isDark) 0.24f else 0.12f) else ext.wellSurface,
-        border = if (selected) BorderStroke(1.2.dp, primary) else null,
+        color = if (selected) scheme.primaryContainer else ext.wellSurface,
+        border = if (selected) BorderStroke(1.2.dp, scheme.primary) else null,
         modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 38.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
         )
     }

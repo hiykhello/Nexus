@@ -16,6 +16,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +30,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.nexus.android.apps.InstalledAppEntry
@@ -45,7 +45,6 @@ import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.bridge.ipc.WsEvent
 import org.nexus.android.bridge.vpn.VpnTunnelState
-import org.nexus.android.bridge.workspace.WorkspaceDefaults
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,20 +171,23 @@ internal fun NexusRootScreen(
 
     BackHandler(enabled = showSplitTunnel) { showSplitTunnel = false }
 
-    val liveRuntimeHealth = remember(running, telemetry.liveStatus, workspaceState.runtimeHealth) {
-        resolveRuntimeHealthUi(running, telemetry.liveStatus, workspaceState.runtimeHealth)
+    val liveRuntimeHealth by remember(running, telemetry, workspaceState.runtimeHealth) {
+        derivedStateOf {
+            resolveRuntimeHealthUi(running, telemetry.liveStatus, workspaceState.runtimeHealth)
+        }
     }
-    val exitTimedOut = running &&
-        telemetry.activeExit.memberName.isNotEmpty() &&
-        (telemetry.activeExit.state.equals("timeout", ignoreCase = true) ||
-            telemetry.activeExit.state.equals("unreachable", ignoreCase = true) ||
-            telemetry.activeExit.latencyMs == 0L)
-    val heroState = when {
-        tunnelState == VpnTunnelState.STARTING -> HeroConnectionState.STARTING
-        tunnelState == VpnTunnelState.ERROR -> HeroConnectionState.ERROR
-        running && (exitTimedOut || liveRuntimeHealth.hasDegradedComponents) -> HeroConnectionState.DEGRADED
-        running -> HeroConnectionState.CONNECTED
-        else -> HeroConnectionState.STANDBY
+    val heroState by remember(running, tunnelState, telemetry, workspaceState.runtimeHealth) {
+        derivedStateOf {
+            val exit = telemetry.activeExit
+            val exitTimedOut = running && exit.memberName.isNotEmpty() && isLatencyFailed(exit.latencyMs, exit.state)
+            when {
+                tunnelState == VpnTunnelState.STARTING -> HeroConnectionState.STARTING
+                tunnelState == VpnTunnelState.ERROR -> HeroConnectionState.ERROR
+                running && (exitTimedOut || liveRuntimeHealth.hasDegradedComponents) -> HeroConnectionState.DEGRADED
+                running -> HeroConnectionState.CONNECTED
+                else -> HeroConnectionState.STANDBY
+            }
+        }
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -268,109 +270,43 @@ internal fun NexusRootScreen(
                             label = "nexusTabTransition",
                         ) { tab ->
                             when (tab) {
-                                NexusTab.OVERVIEW -> {
-                                    val dnsCfg = workspaceState.document.dns
-                                    OverviewScreen(
-                                        heroState = heroState,
-                                        powerSave = powerSave,
-                                        uptimeMs = telemetry.uptimeMs,
-                                        activeTargetTitle = activeTargetTitle,
-                                        outboundMode = outboundMode,
-                                        hasAnyOutbound = workspaceState.hasAnyOutbound,
-                                        activeExit = telemetry.activeExit,
-                                        quickNodes = telemetry.quickNodes,
-                                        workspaceState = workspaceState,
-                                        memoryText = telemetry.memoryText,
-                                        isProbing = isProbingOverview,
-                                        metrics = telemetry.metrics,
-                                        downloadRateBps = telemetry.downloadRateBps,
-                                        uploadRateBps = telemetry.uploadRateBps,
-                                        downloadSamples = telemetry.downloadSamples,
-                                        uploadSamples = telemetry.uploadSamples,
-                                        excludedCount = excludedPackages.size,
-                                        perAppMode = perAppMode,
-                                        diagnostic = diagnostic,
-                                        errorDetail = lastError,
-                                        windowSizeClass = windowSizeClass,
-                                        contentPadding = screenPadding,
-                                        onStartStop = { onStartStop(running) },
-                                        onSwitchOutboundMode = { m ->
-                                            scope.launch {
-                                                diagnostic = onSwitchOutboundMode(m)
-                                                if (running) telemetry.recordOnset(if (m == "global") "全局" else if (m == "direct") "直连" else "规则")
-                                            }
-                                        },
-                                        onSelectRoutingScheme = { schemeId ->
-                                            scope.launch {
-                                                diagnostic = workspaceActions.onSelectRoutingScheme(schemeId)
-                                                if (running) telemetry.recordOnset("规则")
-                                            }
-                                        },
-                                        onQuickPasteImport = { raw ->
-                                            scope.launch {
-                                                diagnostic = importClipboardPayload(
-                                                    raw = raw,
-                                                    onImportWorkspaceShare = workspaceActions.onImportShareUri,
-                                                    onImportWorkspaceBackup = workspaceActions.onImportWorkspaceJson,
-                                                    onImportRawConfig = onImportRawConfig,
-                                                    onImportSubscription = onImportSubscription,
-                                                    onImportShareLink = onImportShareLink,
-                                                )
-                                                selectedTab = NexusTab.PROXIES.ordinal
-                                            }
-                                        },
-                                        onSelectQuickNode = { node ->
-                                            val tag = telemetry.activeExit.groupTag.ifEmpty { return@OverviewScreen }
-                                            scope.launch {
-                                                val ok = onSelectMember(tag, node.name)
-                                                diagnostic = if (ok) "已切换 ${node.label}" else "切换失败"
-                                                if (ok) {
-                                                    telemetry.recordOnset(node.label)
-                                                    telemetry.applyPrimaryGroups(onFetchGroups(), tag)
-                                                }
-                                            }
-                                        },
-                                        onSelectWorkspaceOutbound = { outboundId ->
-                                            scope.launch {
-                                                diagnostic = workspaceActions.onSelectGroupTarget(
-                                                    WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID,
-                                                    outboundId,
-                                                )
-                                            }
-                                        },
-                                        onProbeActiveGroup = {
-                                            val tag = telemetry.activeExit.groupTag.ifEmpty { return@OverviewScreen }
-                                            scope.launch {
-                                                isProbingOverview = true
-                                                val ok = onProbeGroup(tag)
-                                                if (ok) {
-                                                    delay(650L)
-                                                    telemetry.applyPrimaryGroups(onFetchGroups(), tag)
-                                                    diagnostic = "测速完成"
-                                                } else {
-                                                    diagnostic = "测速失败"
-                                                }
-                                                isProbingOverview = false
-                                            }
-                                        },
-                                        onClearCache = { scope.launch { diagnostic = if (onClearCache()) "缓存已清理" else "清理失败" } },
-                                        onOpenProxies = { selectedTab = NexusTab.PROXIES.ordinal },
-                                        onOpenRouting = { selectedTab = NexusTab.ROUTING.ordinal },
-                                        onOpenTraffic = { selectedTab = NexusTab.TRAFFIC.ordinal },
-                                        onOpenSettings = { selectedTab = NexusTab.SETTINGS.ordinal },
-                                        onOpenSplitTunnel = { showSplitTunnel = true },
-                                        onOpenDiagnostics = { showDiagnostics = true },
-                                        runMode = workspaceState.host.android.runMode,
-                                        bypassLan = workspaceState.host.android.bypassLan,
-                                        fakeIpEnabled = dnsCfg.mode == "simple" && dnsCfg.simple.fakeIpEnabled,
-                                        onsetMarkers = telemetry.onsetMarkers,
-                                        runtimeHealth = liveRuntimeHealth,
-                                        onRestartCore = onRestartVpn,
-                                        onUpdateHostSection = { next ->
-                                            scope.launch { diagnostic = workspaceActions.onUpdateHost(workspaceState.host.copy(android = next)) }
-                                        },
-                                    )
-                                }
+                                NexusTab.OVERVIEW -> OverviewTabHost(
+                                    heroState = heroState,
+                                    running = running,
+                                    powerSave = powerSave,
+                                    activeTargetTitle = activeTargetTitle,
+                                    outboundMode = outboundMode,
+                                    workspaceState = workspaceState,
+                                    workspaceActions = workspaceActions,
+                                    telemetry = telemetry,
+                                    liveRuntimeHealth = liveRuntimeHealth,
+                                    excludedCount = excludedPackages.size,
+                                    perAppMode = perAppMode,
+                                    diagnostic = diagnostic,
+                                    errorDetail = lastError,
+                                    isProbingOverview = isProbingOverview,
+                                    windowSizeClass = windowSizeClass,
+                                    contentPadding = screenPadding,
+                                    scope = scope,
+                                    onSetDiagnostic = { diagnostic = it },
+                                    onSetProbingOverview = { isProbingOverview = it },
+                                    onStartStop = { onStartStop(running) },
+                                    onSwitchOutboundMode = onSwitchOutboundMode,
+                                    onImportRawConfig = onImportRawConfig,
+                                    onImportSubscription = onImportSubscription,
+                                    onImportShareLink = onImportShareLink,
+                                    onSelectMember = onSelectMember,
+                                    onFetchGroups = onFetchGroups,
+                                    onProbeGroup = onProbeGroup,
+                                    onClearCache = onClearCache,
+                                    onRestartCore = onRestartVpn,
+                                    onOpenProxies = { selectedTab = NexusTab.PROXIES.ordinal },
+                                    onOpenRouting = { selectedTab = NexusTab.ROUTING.ordinal },
+                                    onOpenTraffic = { selectedTab = NexusTab.TRAFFIC.ordinal },
+                                    onOpenSettings = { selectedTab = NexusTab.SETTINGS.ordinal },
+                                    onOpenSplitTunnel = { showSplitTunnel = true },
+                                    onOpenDiagnostics = { showDiagnostics = true },
+                                )
 
                                 NexusTab.PROXIES -> ProxiesScreen(
                                     running = running,
@@ -396,18 +332,27 @@ internal fun NexusRootScreen(
                                     workspaceActions = workspaceActions,
                                     contentPadding = innerPadding,
                                     onOpenDiagnostics = { showDiagnostics = true },
+                                    onProbeDomain = { domain -> quickCommandInitialQuery = domain; showQuickCommand = true },
                                 )
 
-                                NexusTab.TRAFFIC -> TrafficScreen(
+                                NexusTab.TRAFFIC -> TrafficTabHost(
                                     subTab = trafficSubTab,
                                     onSelectSubTab = { trafficSubTab = it },
                                     running = running,
                                     powerSave = powerSave,
                                     excludedPackages = excludedPackages,
                                     perAppMode = perAppMode,
+                                    telemetry = telemetry,
+                                    localLogs = localLogs,
+                                    logSearch = logSearch,
+                                    onLogSearchChange = { logSearch = it },
+                                    logLevel = logLevel,
+                                    onLogLevelChange = { logLevel = it },
+                                    coreLogLevel = workspaceState.host.common.logLevel,
+                                    windowSizeClass = windowSizeClass,
+                                    contentPadding = innerPadding,
+                                    scope = scope,
                                     onFetchConnections = onFetchConnections,
-                                    wsActive = telemetry.wsActive && !powerSave,
-                                    wsConnections = telemetry.wsLiveConnections,
                                     connectionsStream = connectionsStream,
                                     onInspectConnection = onInspectConnection,
                                     onResolveOwnerPackage = onResolveOwnerPackage,
@@ -416,20 +361,9 @@ internal fun NexusRootScreen(
                                     onCreateRuleFromConnection = onCreateRuleFromConnection,
                                     onBypassPackage = { pkg -> onBypassFromConnection?.invoke(pkg) ?: onToggleExcluded(pkg, true) },
                                     onDiagnoseHost = { host -> quickCommandInitialQuery = host; showQuickCommand = true },
-                                    downloadRateBps = telemetry.downloadRateBps,
-                                    uploadRateBps = telemetry.uploadRateBps,
-                                    logs = if (telemetry.ringLogs.isNotEmpty()) telemetry.ringLogs else localLogs,
-                                    logSearch = logSearch,
-                                    onLogSearchChange = { logSearch = it },
-                                    logLevel = logLevel,
-                                    onLogLevelChange = { logLevel = it },
-                                    onRefreshLogs = { scope.launch { telemetry.ringLogs = onFetchLogs(logLevel, logSearch) } },
+                                    onFetchLogs = onFetchLogs,
                                     onShareLogs = onShareLogs,
-                                    sseStreaming = telemetry.logsSseActive,
-                                    coreLogLevel = workspaceState.host.common.logLevel,
                                     onSetCoreLogLevel = onSetCoreLogLevel,
-                                    windowSizeClass = windowSizeClass,
-                                    contentPadding = innerPadding,
                                 )
 
                                 NexusTab.SETTINGS -> ConfigScreen(
@@ -458,8 +392,8 @@ internal fun NexusRootScreen(
         showSplitTunnel = showSplitTunnel,
         running = running,
         heroState = heroState,
-        downloadRateBps = telemetry.downloadRateBps,
-        uploadRateBps = telemetry.uploadRateBps,
+        downloadRateProvider = { telemetry.downloadRateBps },
+        uploadRateProvider = { telemetry.uploadRateBps },
         onSelectTab = { idx -> showSplitTunnel = false; selectedTab = idx },
         onStartStop = { onStartStop(running) },
         onOpenQuickCommand = { quickCommandInitialQuery = ""; showQuickCommand = true },

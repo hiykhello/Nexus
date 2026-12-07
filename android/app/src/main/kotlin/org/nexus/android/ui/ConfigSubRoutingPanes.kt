@@ -1,6 +1,7 @@
 package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -34,6 +35,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,7 +85,7 @@ internal fun RoutingSchemesPane(
     val active = doc.activeRoutingScheme()
 
     var newSchemeName by rememberSaveable { mutableStateOf("") }
-    var showDefaultTargetPicker by remember { mutableStateOf(false) }
+    var showDefaultTargetPicker by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OpticalCard(cornerRadius = 12.dp) {
@@ -90,18 +95,35 @@ internal fun RoutingSchemesPane(
                 doc.routingSchemes.forEach { scheme ->
                     val isSelected = scheme.id == active.id
                     Surface(
-                        onClick = { scope.launch { onFeedback(actions.onSelectRoutingScheme(scheme.id)) } },
                         shape = RoundedCornerShape(10.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else ext.wellSurface,
                         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    if (isSelected) {
+                                        drawRect(
+                                            color = ext.success,
+                                            topLeft = Offset.Zero,
+                                            size = Size(3.dp.toPx(), size.height),
+                                        )
+                                    }
+                                }
+                                .padding(end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { scope.launch { onFeedback(actions.onSelectRoutingScheme(scheme.id)) } }
+                                    .padding(start = 13.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            ) {
                                 Text(
                                     text = scheme.name,
                                     style = MaterialTheme.typography.titleSmall,
@@ -204,6 +226,7 @@ internal fun RoutingRulesPane(
     actions: WorkspaceUiActions,
     onOpenAddRuleModal: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null,
+    onProbeDomain: ((String) -> Unit)? = null,
     onFeedback: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -249,6 +272,7 @@ internal fun RoutingRulesPane(
                             else -> r.networks.joinToString(",")
                         }
                         val targetLabel = doc.resolveTargetName(r.target)
+                        val probeDomain = remember(r.domains) { extractProbeDomainFromRule(r) }
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -259,12 +283,32 @@ internal fun RoutingRulesPane(
                                 enabled = !r.locked,
                                 onCheckedChange = { en -> scope.launch { onFeedback(actions.onToggleRoutingRule(r.id, en)) } },
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            val rowMod = if (probeDomain != null && onProbeDomain != null) {
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onProbeDomain(probeDomain) }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                            } else {
+                                Modifier.weight(1f)
+                            }
+                            Column(
+                                modifier = rowMod,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
                                 Text(matchSummary.ifBlank { "规则" }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val scopeSuffix = buildString {
+                                    append(formatRuleScopeLabel(r.scope))
+                                    if (r.tlsFragment) append(" · TLS 分片")
+                                    if (probeDomain != null && onProbeDomain != null) append(" · 点击探测")
+                                }
                                 Text(
-                                    text = formatRuleScopeLabel(r.scope) + if (r.tlsFragment) " · TLS 分片" else "",
+                                    text = scopeSuffix,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             if (r.targetMissing) {
@@ -321,7 +365,10 @@ internal fun RoutingRulesPane(
                     Row(modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("@${rs.tag}", ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(rs.url.ifBlank { rs.path }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val displaySource = rs.url.ifBlank {
+                                rs.path.substringAfterLast('/').substringAfterLast('\\').ifBlank { "本地规则集" }
+                            }
+                            Text(displaySource, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${rs.format.uppercase()} · ${formatRuleSetSourceLabel(rs.sourceType)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRuleSetAsset(rs.tag)) } }) {

@@ -65,6 +65,9 @@ fun ThroughputSparklineCard(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
+    val largeFont = fontScale >= 1.5f
     val rxLinePath = remember { Path() }
     val rxAreaPath = remember { Path() }
     val txLinePath = remember { Path() }
@@ -98,26 +101,48 @@ fun ThroughputSparklineCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "实时网络速率",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                StatusPill(
-                    text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
-                    containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
-                    contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
-                    mono = true,
-                )
+            if (largeFont) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "实时网络速率",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    StatusPill(
+                        text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
+                        containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
+                        contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
+                        mono = true,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "实时网络速率",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill(
+                        text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
+                        containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
+                        contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
+                        mono = true,
+                    )
+                }
             }
 
             Row(
@@ -131,22 +156,36 @@ fun ThroughputSparklineCard(
                     totalBytes = downloadTotalBytes,
                     accentColor = ext.telemetryDownload,
                     dashedLegend = false,
+                    largeFont = largeFont,
                     modifier = Modifier.weight(1f),
                 )
-                Box(modifier = Modifier.width(1.dp).height(38.dp).background(ext.hairline))
+                Box(modifier = Modifier.width(1.dp).height(if (largeFont) 52.dp else 38.dp).background(ext.hairline))
                 ChannelReadoutColumn(
                     label = "上行",
                     rateBps = if (running) uploadRateBps else 0L,
                     totalBytes = uploadTotalBytes,
                     accentColor = ext.telemetryUpload,
                     dashedLegend = true,
+                    largeFont = largeFont,
                     modifier = Modifier.weight(1f),
                 )
             }
 
-            val fontScale = LocalDensity.current.fontScale
             val chartHeight = if (fontScale > 1.3f) 110.dp else 98.dp
             val topReserveDp = (20f * fontScale.coerceIn(1f, 1.5f)).dp
+
+            val rxStrokePx = remember(density) { with(density) { 2.2.dp.toPx() } }
+            val rxStroke = remember(rxStrokePx) { Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+            val txStrokePx = remember(density) { with(density) { 1.7.dp.toPx() } }
+            val txStroke = remember(density, txStrokePx) {
+                val txDash = PathEffect.dashPathEffect(with(density) { floatArrayOf(5.dp.toPx(), 4.dp.toPx()) }, 0f)
+                Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = txDash)
+            }
+            val onsetDash = remember(density) {
+                PathEffect.dashPathEffect(with(density) { floatArrayOf(3.dp.toPx(), 3.dp.toPx()) }, 0f)
+            }
+            val idleStrokePx = remember(density) { with(density) { 1.6.dp.toPx() } }
+            val onsetStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
 
             // Borderless inner plot well (never a nested bordered card)
             Surface(
@@ -169,13 +208,6 @@ fun ThroughputSparklineCard(
                             val q1Y = padTop + (baselineY - padTop) * 0.25f
                             val midY = padTop + (baselineY - padTop) * 0.50f
                             val q3Y = padTop + (baselineY - padTop) * 0.75f
-
-                            val rxStrokePx = 2.2.dp.toPx()
-                            val rxStroke = Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            val txStrokePx = 1.7.dp.toPx()
-                            val txDash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()), 0f)
-                            val txStroke = Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = txDash)
-                            val onsetDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()), 0f)
 
                             val rxFillColor = ext.telemetryDownload.copy(alpha = if (ext.isDark) 0.20f else 0.12f)
                             val gridMinor = ext.hairline.copy(alpha = 0.70f)
@@ -207,8 +239,10 @@ fun ThroughputSparklineCard(
                                 areaPath = null,
                                 scratch = scratch,
                             )
-                            val onsetXs = activeOnsets.map { m ->
-                                onsetSampleX(m.sampleIndex, sampleCount, size.width, 0f)
+                            val onsetCount = activeOnsets.size
+                            scratch.ensureOnsetCapacity(onsetCount)
+                            for (i in 0 until onsetCount) {
+                                scratch.onsetXs[i] = onsetSampleX(activeOnsets[i].sampleIndex, sampleCount, size.width, 0f)
                             }
 
                             onDrawBehind {
@@ -227,18 +261,19 @@ fun ThroughputSparklineCard(
                                         color = ext.telemetryDownload.copy(alpha = 0.45f),
                                         start = Offset(0f, baselineY),
                                         end = Offset(size.width, baselineY),
-                                        strokeWidth = 1.6.dp.toPx(),
+                                        strokeWidth = idleStrokePx,
                                     )
                                 }
                                 if (hasTx) {
                                     drawPath(path = txLinePath, color = ext.telemetryUpload, style = txStroke)
                                 }
-                                onsetXs.forEach { x ->
+                                for (i in 0 until onsetCount) {
+                                    val x = scratch.onsetXs[i]
                                     drawLine(
                                         color = amber,
                                         start = Offset(x, 0f),
                                         end = Offset(x, baselineY),
-                                        strokeWidth = 1.dp.toPx(),
+                                        strokeWidth = onsetStrokePx,
                                         pathEffect = onsetDash,
                                     )
                                 }
@@ -301,6 +336,7 @@ private fun ChannelReadoutColumn(
     totalBytes: Long,
     accentColor: Color,
     dashedLegend: Boolean,
+    largeFont: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val (figureValue, figureUnit) = remember(rateBps) { splitTrafficRate(rateBps) }
@@ -354,14 +390,16 @@ private fun ChannelReadoutColumn(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = formatTrafficBytes(totalBytes),
-                style = NexusNumericStyles.monoBadge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-            )
+            if (!largeFont) {
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = formatTrafficBytes(totalBytes),
+                    style = NexusNumericStyles.monoBadge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         Text(
             text = figureText,
@@ -369,5 +407,15 @@ private fun ChannelReadoutColumn(
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+        if (largeFont) {
+            Text(
+                text = formatTrafficBytes(totalBytes),
+                style = NexusNumericStyles.monoBadge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
