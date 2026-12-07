@@ -9,9 +9,11 @@ default = "llvm@23.1.6"
 
 [target.x86_64-linux-gnu]
 sysroot = "glibc@system"
+requires = [{ layer = "mcpp:c++-abi=libstdc++", visibility = "private" }]
 
 [target.aarch64-linux-gnu]
 sysroot = "glibc@system"
+requires = [{ layer = "mcpp:c++-abi=libstdc++", visibility = "private" }]
 
 [target.x86_64-windows-msvc]
 sysroot = "msvc@system"
