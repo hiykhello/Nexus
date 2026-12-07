@@ -1,4 +1,4 @@
-import { css, html } from 'lit';
+import { css, html, nothing } from 'lit';
 import {
   classifyEndpoint,
   classifyMemberProtocol,
@@ -51,6 +51,9 @@ export const nodeCardStyles = css`
   .node-card.selected {
     border-color: var(--nx-accent-border);
     background: var(--nx-accent-soft);
+  }
+  .node-card.selected .lat-meter {
+    display: none;
   }
   .node-card.selected::before {
     content: '';
@@ -156,7 +159,7 @@ export function renderOutboundNodeCard(p: {
 
   return html`
     <div class="node-card ${p.selected ? 'selected' : ''} ${p.canSwitch ? 'switchable' : ''}">
-      ${meter > 0
+      ${!p.selected && meter > 0
         ? html`<span
             class="lat-meter"
             aria-hidden="true"
@@ -187,8 +190,8 @@ export function renderOutboundNodeCard(p: {
                 : t('outbounds.unprobed')}
         </span>
       </button>
-      <div class="row between">
-        <div class="row" style="gap:6px; min-width:0; flex:1">
+      <div class="row between nowrap">
+        <div class="row nowrap" style="gap:6px; min-width:0; flex:1">
           ${proto
             ? html`<span
                 class="badge proto-badge ${proto.isL3Endpoint ? 'accent' : ''}"
@@ -197,7 +200,11 @@ export function renderOutboundNodeCard(p: {
                 ${proto.badge}
               </span>`
             : ''}
-          <span class="muted truncate" style="font-size:11.5px">
+          <span
+            class="muted truncate"
+            style="font-size:11.5px"
+            title=${formatNodeState(st, Boolean(m.breaker_open))}
+          >
             ${formatNodeState(st, Boolean(m.breaker_open))}
           </span>
         </div>
@@ -235,7 +242,7 @@ export function renderEndpointCard(p: {
 
   return html`
     <div class="endpoint-card">
-      <div class="row between" style="gap:8px">
+      <div class="row between nowrap" style="gap:8px">
         <strong class="truncate" title=${label}>${label}</strong>
         <span class="badge accent proto-badge" title=${info.label}>${info.badge}</span>
       </div>
@@ -249,8 +256,12 @@ export function renderEndpointCard(p: {
         </span>
         ${modeLabel ? html`<span class="badge">${modeLabel}</span>` : ''}
       </div>
-      <div class="row between">
-        <span class="muted tabular truncate" style="font-size:11.5px">
+      <div class="row between nowrap">
+        <span
+          class="muted tabular truncate"
+          style="font-size:11.5px"
+          title=${`${ep.interface_name ?? info.label}${typeof ep.peers === 'number' ? ` · ${t('outbounds.endpoint.peers', { count: ep.peers })}` : ''}`}
+        >
           ${ep.interface_name ? html`<span class="mono">${ep.interface_name}</span>` : info.label}
           ${typeof ep.peers === 'number' ? ` · ${t('outbounds.endpoint.peers', { count: ep.peers })}` : ''}
         </span>
@@ -275,15 +286,21 @@ export function renderGroupRailItem(p: {
   const gLabel = groupLabel(g);
   const upCount = g.members.filter((m) => m.state === 'up').length;
   const gSpec = computeGroupSpectrum(g.members);
+  const selectedLabel = groupSelectedLabel(g);
   return html`
-    <button type="button" class="rail-item ${p.active ? 'active' : ''}" @click=${p.onSelect}>
-      <div class="row between" style="width:100%">
+    <button
+      type="button"
+      class="rail-item ${p.active ? 'active' : ''}"
+      aria-current=${p.active ? 'true' : nothing}
+      @click=${p.onSelect}
+    >
+      <div class="row between nowrap" style="width:100%">
         <strong class="truncate" title=${gLabel}>${gLabel}</strong>
-        <span class="muted" style="font-size:11px">${formatGroupMode(g.mode)}</span>
+        <span class="muted" style="font-size:11px;flex-shrink:0">${formatGroupMode(g.mode)}</span>
       </div>
-      <div class="row between muted" style="width:100%; font-size:11.5px">
-        <span class="truncate">${groupSelectedLabel(g)}</span>
-        <span class="tabular">${upCount}/${g.members.length}</span>
+      <div class="row between nowrap muted" style="width:100%; font-size:11.5px">
+        <span class="truncate" title=${selectedLabel}>${selectedLabel}</span>
+        <span class="tabular" style="flex-shrink:0">${upCount}/${g.members.length}</span>
       </div>
       ${renderLatencySpectrum(gSpec, { compact: true })}
     </button>
@@ -297,18 +314,24 @@ export function renderEndpointsRailItem(p: {
 }) {
   if (p.endpoints.length === 0) return html``;
   const badges = Array.from(new Set(p.endpoints.map((e) => classifyEndpoint(e).badge))).slice(0, 3);
+  const badgeText = badges.join(' · ');
   return html`
     <div class="row between" style="margin-top:8px; margin-bottom:2px">
-      <h3>${t('outbounds.endpoints')}</h3>
+      <h2>${t('outbounds.endpoints')}</h2>
       <span class="muted tabular">${p.endpoints.length}</span>
     </div>
-    <button type="button" class="rail-item ${p.active ? 'active' : ''}" @click=${p.onSelect}>
-      <div class="row between" style="width:100%">
-        <strong>${t('outbounds.endpoints')}</strong>
-        <span class="muted tabular" style="font-size:11.5px">${p.endpoints.length}</span>
+    <button
+      type="button"
+      class="rail-item ${p.active ? 'active' : ''}"
+      aria-current=${p.active ? 'true' : nothing}
+      @click=${p.onSelect}
+    >
+      <div class="row between nowrap" style="width:100%">
+        <strong class="truncate" title=${t('outbounds.endpoints')}>${t('outbounds.endpoints')}</strong>
+        <span class="muted tabular" style="font-size:11.5px;flex-shrink:0">${p.endpoints.length}</span>
       </div>
-      <div class="row between muted" style="width:100%; font-size:11.5px">
-        <span class="truncate">${badges.join(' · ')}</span>
+      <div class="row between nowrap muted" style="width:100%; font-size:11.5px">
+        <span class="truncate" title=${badgeText}>${badgeText}</span>
       </div>
     </button>
   `;

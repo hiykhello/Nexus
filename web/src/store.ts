@@ -9,11 +9,11 @@ import {
 import { RuntimeHealthTracker, runReloadWithPoll, type ReloadOutcome } from './runtime-state.ts';
 import type { ManagedStream } from './sse.ts';
 import {
-  THEME_META_COLORS,
-  parseThemePreference,
-  resolveTheme,
-  themeColorScheme,
-} from './theme.ts';
+  applyThemeToDocument,
+  loadThemePreference,
+  resolveSystemTheme,
+  saveThemePreference,
+} from './theme-dom.ts';
 import type {
   ConnectionItem,
   EndpointStatusItem,
@@ -37,7 +37,6 @@ import { ControlWsClient, type WsChannel } from './ws.ts';
 
 export type { ReloadOutcome } from './runtime-state.ts';
 
-const THEME_KEY = 'nexus_web_theme';
 const MAX_HISTORY = 45;
 const MAX_ONSETS = 12;
 
@@ -84,8 +83,8 @@ export class AppStore extends EventTarget {
 
   constructor() {
     super();
-    this.themePref = this.loadThemePref();
-    this.resolvedTheme = this.computeResolvedTheme();
+    this.themePref = loadThemePreference();
+    this.resolvedTheme = resolveSystemTheme(this.themePref);
   }
 
   get components(): RuntimeComponents | null {
@@ -341,14 +340,8 @@ export class AppStore extends EventTarget {
 
   setTheme(pref: ThemePreference): void {
     this.themePref = pref;
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem(THEME_KEY, pref);
-      } catch {
-        // ignore
-      }
-    }
-    this.resolvedTheme = this.computeResolvedTheme();
+    saveThemePreference(pref);
+    this.resolvedTheme = resolveSystemTheme(this.themePref);
     this.applyThemeDom();
     this.emit('change');
   }
@@ -452,43 +445,16 @@ export class AppStore extends EventTarget {
     this.emit('change');
   }
 
-  private loadThemePref(): ThemePreference {
-    if (typeof window === 'undefined') return 'obsidian';
-    try {
-      return parseThemePreference(window.localStorage.getItem(THEME_KEY));
-    } catch {
-      return 'system';
-    }
-  }
-
-  private computeResolvedTheme(): ResolvedTheme {
-    const prefersLight =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-color-scheme: light)').matches;
-    return resolveTheme(this.themePref, prefersLight);
-  }
-
   private handleMediaChange = (): void => {
     if (this.themePref === 'system') {
-      this.resolvedTheme = this.computeResolvedTheme();
+      this.resolvedTheme = resolveSystemTheme(this.themePref);
       this.applyThemeDom();
       this.emit('change');
     }
   };
 
   applyThemeDom(): void {
-    if (typeof document === 'undefined') return;
-    document.documentElement.dataset.theme = this.resolvedTheme;
-    document.documentElement.style.colorScheme = themeColorScheme(this.resolvedTheme);
-    const color = THEME_META_COLORS[this.resolvedTheme];
-    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!meta && document.head) {
-      meta = document.createElement('meta');
-      meta.name = 'theme-color';
-      document.head.appendChild(meta);
-    }
-    if (meta) meta.content = color;
+    applyThemeToDocument(this.resolvedTheme);
   }
 }
 

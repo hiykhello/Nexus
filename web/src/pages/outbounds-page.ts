@@ -49,7 +49,7 @@ export class NexusOutboundsPage extends LitElement {
     latencySpectrumStyles,
     nodeCardStyles,
     css`
-      .split { display: grid; grid-template-columns: 240px 1fr; gap: 14px; align-items: start; }
+      .split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }
       @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
       .rail { display: flex; flex-direction: column; gap: 6px; }
       .rail-item { position: relative; overflow: hidden; width: 100%; text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 10px 12px; border-radius: 8px; background: var(--nx-well); border: 1px solid transparent; transition: background 120ms ease-out, border-color 120ms ease-out, transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -268,7 +268,7 @@ export class NexusOutboundsPage extends LitElement {
     return html`
       <div class="page">
         <div class="page-head">
-          <h2>${t('outbounds.title')}</h2>
+          <h1>${t('outbounds.title')}</h1>
           <button type="button" class="sm" @click=${() => void this.refresh()} ?disabled=${this.busy}>
             ${icons.refresh()} ${t('common.refresh')}
           </button>
@@ -303,7 +303,7 @@ export class NexusOutboundsPage extends LitElement {
               <div class="split">
                 <div class="card rail">
                   <div class="row between" style="margin-bottom:4px">
-                    <h3>${t('outbounds.groups')}</h3>
+                    <h2>${t('outbounds.groups')}</h2>
                     <span class="muted tabular">${this.groups.length}</span>
                   </div>
                   ${this.groups.map((g) =>
@@ -340,8 +340,8 @@ export class NexusOutboundsPage extends LitElement {
                     ? html`
                       <div class="card">
                         <div class="row between" style="gap:10px">
-                          <div class="row">
-                            <strong style="font-size:16px">${groupLabel(group)}</strong>
+                          <div class="row" style="min-width:0">
+                            <strong class="truncate" style="font-size:16px" title=${groupLabel(group)}>${groupLabel(group)}</strong>
                             <span class="muted">${formatGroupMode(group.mode)}</span>
                             ${groupSelectedLabel(group)
                               ? html`<span class="badge ok">${t('outbounds.selected')}: ${groupSelectedLabel(group)}</span>`

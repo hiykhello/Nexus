@@ -71,6 +71,26 @@ export function formatLogPlainLines(entries: LogEntry[]): string {
     .join('\n');
 }
 
+export function mergeLogEntries(
+  existing: readonly LogEntry[],
+  incoming: readonly LogEntry[],
+  maxEntries: number,
+): LogEntry[] {
+  const seen = new Set<number>();
+  const merged: LogEntry[] = [];
+  for (const item of existing) {
+    if (seen.has(item.seq)) continue;
+    seen.add(item.seq);
+    merged.push(item);
+  }
+  for (const item of incoming) {
+    if (seen.has(item.seq)) continue;
+    seen.add(item.seq);
+    merged.push(item);
+  }
+  return merged.length > maxEntries ? merged.slice(-maxEntries) : merged;
+}
+
 export function downloadLogSnapshot(entries: LogEntry[]): void {
   const blob = new Blob([formatLogPlainLines(entries) + '\n'], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);

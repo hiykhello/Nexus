@@ -1,4 +1,4 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
   formatErrorMessage,
@@ -15,6 +15,7 @@ import {
   type RuleItem,
   type ThemePreference,
 } from '../api.ts';
+import { captureDeepActiveElement, restoreFocusSafe, trapShadowFocus } from '../focus-utils.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -23,8 +24,10 @@ import {
   buildPaletteCommands,
   filterPaletteItems,
   findProbeableGroup,
+  hasFakeIpAnswer,
   normalizeHostQuery,
   previewRuleMatch,
+  resolveDiagOutbound,
   type PaletteItem,
 } from './palette-logic.ts';
 
@@ -33,7 +36,7 @@ export class NexusCommandPalette extends LitElement {
   static styles = [
     sharedStyles,
     css`
-      .backdrop { position: fixed; inset: 0; background: var(--nx-scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; }
+      .backdrop { position: fixed; inset: 0; background: var(--nx-scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; overscroll-behavior: contain; }
       .panel { width: min(580px, 100%); max-height: 78dvh; background: var(--nx-overlay); border: 1px solid var(--nx-border-strong); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
       .input-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--nx-border); transition: border-color 120ms ease-out; }
       .input-row:focus-within { border-bottom: 2px solid var(--nx-accent); padding-bottom: 9px; }
@@ -62,7 +65,9 @@ export class NexusCommandPalette extends LitElement {
   @state() private dnsLoading = false;
   @state() private dnsResult: DnsQueryResponse | null = null;
   @state() private dnsError = '';
+  @state() private flushingFakeIp = false;
   @state() private statusMsg = '';
+  @state() private statusKind: 'ok' | 'err' = 'err';
 
   private prevFocus: HTMLElement | null = null;
   private dnsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,19 +87,14 @@ export class NexusCommandPalette extends LitElement {
     this.unsubLocale = null;
   }
 
-  private captureActiveElement(): HTMLElement | null {
-    let el: Element | null = document.activeElement;
-    while (el && el.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-    return el instanceof HTMLElement ? el : null;
-  }
-
   protected updated(changed: Map<string, unknown>): void {
     if (!changed.has('open')) return;
     if (this.open) {
-      this.prevFocus = this.captureActiveElement();
+      this.prevFocus = captureDeepActiveElement();
       this.query = this.initialQuery;
       this.activeIndex = 0;
       this.statusMsg = '';
+      this.statusKind = 'err';
       this.groups = appStore.latestGroups;
       this.rules = appStore.latestRules;
       void this.ensureData();
@@ -106,7 +106,7 @@ export class NexusCommandPalette extends LitElement {
       });
     } else {
       this.cancelDns();
-      this.prevFocus?.focus();
+      restoreFocusSafe(this.prevFocus);
       this.prevFocus = null;
     }
   }
@@ -140,7 +140,7 @@ export class NexusCommandPalette extends LitElement {
     this.dnsLoading = false;
   }
 
-  private scheduleDnsCheck(): void {
+  private scheduleDnsCheck(delayMs = 200): void {
     this.cancelDns();
     const host = normalizeHostQuery(this.query);
     if (!host) {
@@ -169,7 +169,23 @@ export class NexusCommandPalette extends LitElement {
           this.dnsError = t('palette.dnsFailed');
           this.dnsLoading = false;
         });
-    }, 200);
+    }, delayMs);
+  }
+
+  private async flushFakeIpInline(): Promise<void> {
+    if (this.flushingFakeIp) return;
+    this.flushingFakeIp = true;
+    try {
+      const res = await nexusApi.flushFakeIp();
+      this.statusMsg = t('overview.flushedFakeip', { count: res.flushed });
+      this.statusKind = 'ok';
+      this.scheduleDnsCheck(0);
+    } catch (err) {
+      this.statusMsg = formatErrorMessage(err);
+      this.statusKind = 'err';
+    } finally {
+      this.flushingFakeIp = false;
+    }
   }
 
   private close(): void {
@@ -191,6 +207,7 @@ export class NexusCommandPalette extends LitElement {
         this.close();
       } catch (err) {
         this.statusMsg = formatErrorMessage(err);
+        this.statusKind = 'err';
       }
       return;
     }
@@ -204,6 +221,7 @@ export class NexusCommandPalette extends LitElement {
         const target = findProbeableGroup(this.groups);
         if (!target) {
           this.statusMsg = t('palette.noProbeGroup');
+          this.statusKind = 'err';
           return;
         }
         await nexusApi.probeGroup(target.name);
@@ -223,6 +241,7 @@ export class NexusCommandPalette extends LitElement {
       this.close();
     } catch (err) {
       this.statusMsg = formatErrorMessage(err);
+      this.statusKind = 'err';
     }
   }
 
@@ -235,20 +254,22 @@ export class NexusCommandPalette extends LitElement {
   private handleKeydown(ev: KeyboardEvent, items: PaletteItem[], host: string): void {
     if (ev.key === 'Escape') {
       ev.preventDefault();
+      ev.stopPropagation();
       this.close();
-    } else if (ev.key === 'Tab') {
-      const nodes = Array.from(
-        this.shadowRoot?.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)') ?? [],
+      return;
+    }
+    if (ev.key === 'Tab') {
+      trapShadowFocus(
+        this.shadowRoot,
+        ev,
+        'input:not(:disabled), button:not(:disabled):not([role="option"])',
       );
-      if (nodes.length > 0) {
-        ev.preventDefault();
-        const cur = nodes.indexOf(this.shadowRoot?.activeElement as HTMLElement);
-        const next = ev.shiftKey
-          ? (cur <= 0 ? nodes.length - 1 : cur - 1)
-          : (cur + 1) % nodes.length;
-        nodes[next].focus();
-      }
-    } else if (ev.key === 'ArrowDown' && items.length > 0) {
+      return;
+    }
+    const onInput = this.shadowRoot?.activeElement?.id === 'nx-pal-input';
+    if (!onInput) return;
+
+    if (ev.key === 'ArrowDown' && items.length > 0) {
       ev.preventDefault();
       this.activeIndex = (this.activeIndex + 1) % items.length;
       this.scrollActiveIntoView();
@@ -277,7 +298,9 @@ export class NexusCommandPalette extends LitElement {
     const preview = host
       ? previewRuleMatch(host, this.rules, appStore.mode?.mode ?? 'rule', appStore.mode?.outbound ?? '', globalLabel)
       : null;
+    const resolvedExit = preview ? resolveDiagOutbound(preview, this.groups) : null;
     const firstAns = this.dnsResult?.answers?.[0];
+    const isFakeIp = hasFakeIpAnswer(this.dnsResult);
 
     return html`
       <div class="backdrop" @click=${(e: Event) => e.target === e.currentTarget && this.close()}>
@@ -295,8 +318,9 @@ export class NexusCommandPalette extends LitElement {
               type="text"
               role="combobox"
               aria-expanded="true"
+              aria-autocomplete="list"
               aria-controls="nx-pal-list"
-              aria-activedescendant=${activeId}
+              aria-activedescendant=${activeId || nothing}
               aria-label=${t('palette.inputLabel')}
               autocomplete="off"
               spellcheck="false"
@@ -317,27 +341,51 @@ export class NexusCommandPalette extends LitElement {
 
           ${host && preview
             ? html`
-                <div class="diag-card">
+                <div class="diag-card" aria-live="polite">
                   <div class="row between">
                     <span class="muted" style="font-size:11.5px;font-weight:600">
                       ${t('palette.section.diag')} · ${t('palette.rulePreview')}
                     </span>
-                    <button type="button" class="sm" @click=${() => { appStore.requestDnsQuery(host); this.close(); }}>
-                      ${t('palette.openDns')}
-                    </button>
+                    <div class="row" style="gap:6px">
+                      ${isFakeIp
+                        ? html`
+                            <button
+                              type="button"
+                              class="sm"
+                              ?disabled=${this.flushingFakeIp}
+                              @click=${() => void this.flushFakeIpInline()}
+                            >
+                              ${t('dns.flushFakeip')}
+                            </button>
+                          `
+                        : ''}
+                      <button type="button" class="sm" @click=${() => { appStore.requestDnsQuery(host); this.close(); }}>
+                        ${t('palette.openDns')}
+                      </button>
+                    </div>
                   </div>
                   <div class="diag-line">
                     <strong class="mono">${host}</strong>
-                    <span class="muted">→</span>
+                    <span class="muted" aria-hidden="true">→</span>
                     <span class="badge accent">
                       ${formatRuleAction(preview.action)} · ${formatTargetLabel(preview.target)}
                     </span>
-                    <span class="muted">→</span>
+                    ${resolvedExit
+                      ? html`
+                          <span class="muted" aria-hidden="true">→</span>
+                          <span class="mono">${resolvedExit.groupLabel} · ${resolvedExit.nodeLabel}</span>
+                          ${resolvedExit.rttMs !== undefined && resolvedExit.tier
+                            ? html`<span class="badge lat-${resolvedExit.tier}">${resolvedExit.rttMs} ms</span>`
+                            : ''}
+                        `
+                      : ''}
+                    <span class="muted" aria-hidden="true">→</span>
                     ${this.dnsLoading
                       ? html`<span class="muted">${t('palette.dnsPending')}</span>`
                       : this.dnsResult
                         ? html`
                             <span class="badge ${this.dnsResult.rcode === 0 ? 'ok' : 'warn'}">${this.dnsResult.rcode_name}</span>
+                            ${isFakeIp ? html`<span class="badge warn">${t('palette.fakeip')}</span>` : ''}
                             <span class="mono">${firstAns ? firstAns.data : t('dns.noAnswers')}</span>
                             <span class="muted mono tabular">TTL ${this.dnsResult.ttl}s · ${this.dnsResult.elapsed_ms}ms</span>
                           `
@@ -348,9 +396,11 @@ export class NexusCommandPalette extends LitElement {
               `
             : ''}
 
-          ${this.statusMsg ? html`<div class="toast err" style="margin:6px 10px 0">${this.statusMsg}</div>` : ''}
+          ${this.statusMsg
+            ? html`<div class="toast ${this.statusKind}" role="alert" aria-live="polite" style="margin:6px 10px 0">${this.statusMsg}</div>`
+            : ''}
 
-          <div id="nx-pal-list" class="list" role="listbox">
+          <div id="nx-pal-list" class="list" role="listbox" aria-label=${t('palette.resultsLabel')}>
             ${items.length === 0
               ? html`<div class="empty-state" style="padding:18px 12px">${t('palette.empty')}</div>`
               : items.map((item, idx) => {
@@ -361,30 +411,33 @@ export class NexusCommandPalette extends LitElement {
                         type="button"
                         id=${item.id}
                         role="option"
+                        tabindex="-1"
                         aria-selected=${isAct ? 'true' : 'false'}
                         class="item ${isAct ? 'active' : ''}"
                         @mouseenter=${() => (this.activeIndex = idx)}
                         @click=${() => void this.executeItem(item)}
                       >
-                        <span class="item-main truncate">${item.command.label}</span>
+                        <span class="item-main truncate" title=${item.command.label}>${item.command.label}</span>
                         ${item.command.hint ? html`<span class="muted" style="font-size:11px">${item.command.hint}</span>` : ''}
                       </button>
                     `;
                   }
+                  const label = memberLabel(item.member);
                   const tier = item.member.breaker_open ? 'down' : getLatencyTier(item.member.latency_ms, item.member.state);
                   return html`
                     <button
                       type="button"
                       id=${item.id}
                       role="option"
+                      tabindex="-1"
                       aria-selected=${isAct ? 'true' : 'false'}
                       class="item ${isAct ? 'active' : ''}"
                       @mouseenter=${() => (this.activeIndex = idx)}
                       @click=${() => void this.executeItem(item)}
                     >
                       <span class="item-main">
-                        <span class="muted" style="font-size:11px">${item.groupLabel}</span>
-                        <span class="truncate">${memberLabel(item.member)}</span>
+                        <span class="muted" style="font-size:11px;flex-shrink:0" title=${item.groupLabel}>${item.groupLabel}</span>
+                        <span class="truncate" title=${label}>${label}</span>
                         ${item.active ? html`<span class="badge ok">${t('outbounds.selected')}</span>` : ''}
                       </span>
                       <span class="badge lat-${tier}">

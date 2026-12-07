@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import {
   createLogsStream,
   formatErrorMessage,
@@ -21,6 +22,7 @@ import {
   formatLogPlainLines,
   levelBadgeClass,
   matchesLogFilters,
+  mergeLogEntries,
 } from './log-helpers.ts';
 
 const MAX_ENTRIES = 600;
@@ -31,13 +33,14 @@ export class NexusLogsPage extends LitElement {
   static styles = [
     sharedStyles,
     css`
+      .log-wrap { position: relative; }
       .log-box { max-height: 62dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; background: var(--nx-well); border-radius: 8px; padding: 8px; }
-      .log-line { display: grid; grid-template-columns: 62px 68px 64px 72px 1fr; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; border-left: 2px solid transparent; line-height: 1.45; }
+      .log-line { display: grid; grid-template-columns: 62px 68px 64px 72px 1fr; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; border-left: 2px solid transparent; line-height: 1.45; content-visibility: auto; contain-intrinsic-size: auto 28px; }
       .log-line.lvl-error, .log-line.lvl-fatal { border-left-color: var(--nx-err-fg); }
       .log-line.lvl-warn { border-left-color: var(--nx-warn-fg); }
       .log-line.lvl-info { border-left-color: var(--nx-accent-text); }
       .log-line.lvl-debug { border-left-color: var(--nx-ok-fg); }
-      .jump-bar { display: flex; justify-content: flex-end; padding-bottom: 8px; }
+      .jump-pill { position: absolute; right: 14px; bottom: 14px; z-index: 5; transition: none; }
       @media (hover: hover) and (pointer: fine) { .log-line:hover { background: var(--nx-row-hover); } }
       .msg { word-break: break-word; }
       @media (max-width: 720px) { .log-line { grid-template-columns: 56px 56px 1fr; } .hide-sm { display: none; } }
@@ -52,12 +55,14 @@ export class NexusLogsPage extends LitElement {
   @state() private coreLevels: Record<string, string> = {};
   @state() private paused = false;
   @state() private autoScroll = true;
+  @state() private pendingCount = 0;
   @state() private copied = false;
   @state() private toast = '';
   @state() private toastKind: 'ok' | 'err' = 'ok';
 
   private stream: ManagedStream<LogEntry> | null = null;
   private releaseLogsChannel: (() => void) | null = null;
+  private pendingEntries: LogEntry[] = [];
   private seenSeq = new Set<number>();
   private reloadToken = 0;
   private unsubs: (() => void)[] = [];
@@ -172,16 +177,13 @@ export class NexusLogsPage extends LitElement {
   }
 
   private replaceSnapshot(items: LogEntry[], latest: number): void {
-    const seen = new Set<number>();
-    const deduped: LogEntry[] = [];
     let maxSeq = latest;
     for (const item of items) {
-      if (seen.has(item.seq)) continue;
-      seen.add(item.seq);
       if (item.seq > maxSeq) maxSeq = item.seq;
-      deduped.push(item);
     }
-    const kept = deduped.slice(-MAX_ENTRIES);
+    const kept = mergeLogEntries([], items, MAX_ENTRIES);
+    this.pendingEntries = [];
+    this.pendingCount = 0;
     this.seenSeq = new Set(kept.map((e) => e.seq));
     this.latestSeq = maxSeq;
     this.entries = kept;
@@ -190,30 +192,49 @@ export class NexusLogsPage extends LitElement {
 
   private applySnapshot(items: LogEntry[], latest: number): void {
     this.latestSeq = Math.max(this.latestSeq, latest);
-    let added = false;
-    const next = [...this.entries];
+    const fresh: LogEntry[] = [];
     for (const item of items) {
       if (this.seenSeq.has(item.seq)) continue;
       this.seenSeq.add(item.seq);
       if (item.seq > this.latestSeq) this.latestSeq = item.seq;
-      next.push(item);
-      added = true;
+      fresh.push(item);
     }
-    if (added) {
-      const kept = next.slice(-MAX_ENTRIES);
-      this.pruneSeenSeq(kept);
-      this.entries = kept;
-      this.scrollToBottom();
+    if (fresh.length === 0) return;
+    if (!this.autoScroll) {
+      this.pendingEntries = mergeLogEntries(this.pendingEntries, fresh, MAX_ENTRIES);
+      this.pendingCount = this.pendingEntries.length;
+      return;
     }
+    const kept = mergeLogEntries(this.entries, fresh, MAX_ENTRIES);
+    this.pruneSeenSeq(kept);
+    this.entries = kept;
+    this.scrollToBottom();
   }
 
   private appendEntry(entry: LogEntry): void {
     if (this.seenSeq.has(entry.seq)) return;
     this.seenSeq.add(entry.seq);
     if (entry.seq > this.latestSeq) this.latestSeq = entry.seq;
-    const kept = [...this.entries.slice(-(MAX_ENTRIES - 1)), entry];
+    if (!this.autoScroll) {
+      this.pendingEntries = mergeLogEntries(this.pendingEntries, [entry], MAX_ENTRIES);
+      this.pendingCount = this.pendingEntries.length;
+      return;
+    }
+    const kept = mergeLogEntries(this.entries, [entry], MAX_ENTRIES);
     this.pruneSeenSeq(kept);
     this.entries = kept;
+    this.scrollToBottom();
+  }
+
+  private flushPendingAndScroll(): void {
+    this.autoScroll = true;
+    if (this.pendingEntries.length > 0) {
+      const kept = mergeLogEntries(this.entries, this.pendingEntries, MAX_ENTRIES);
+      this.pendingEntries = [];
+      this.pendingCount = 0;
+      this.seenSeq = new Set(kept.map((e) => e.seq));
+      this.entries = kept;
+    }
     this.scrollToBottom();
   }
 
@@ -281,8 +302,8 @@ export class NexusLogsPage extends LitElement {
       <div class="page">
         <div class="page-head">
           <div class="row">
-            <h2>${t('logs.title')}</h2>
-            <span class="muted tabular">${this.entries.length}</span>
+            <h1>${t('logs.title')}</h1>
+            <span class="muted tabular">${this.entries.length + this.pendingCount}</span>
           </div>
           <div class="row">
             <button type="button" class="sm" @click=${() => (this.paused = !this.paused)}>
@@ -294,8 +315,8 @@ export class NexusLogsPage extends LitElement {
               class="chip ${this.autoScroll ? 'active' : ''}"
               aria-pressed=${this.autoScroll ? 'true' : 'false'}
               @click=${() => {
-                this.autoScroll = !this.autoScroll;
-                if (this.autoScroll) this.scrollToBottom();
+                if (this.autoScroll) this.autoScroll = false;
+                else this.flushPendingAndScroll();
               }}
             >
               ${t('logs.autoscroll')}
@@ -402,50 +423,49 @@ export class NexusLogsPage extends LitElement {
         </div>
 
         <div class="card" style="padding:10px">
-          ${!this.autoScroll
-            ? html`
-                <div class="jump-bar">
+          <div class="log-wrap">
+            <div
+              class="log-box mono"
+              @scroll=${(ev: Event) => {
+                const el = ev.currentTarget as HTMLElement;
+                const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 36;
+                if (!atBottom && this.autoScroll) this.autoScroll = false;
+              }}
+            >
+              ${this.entries.length === 0
+                ? html`
+                    <div class="empty-state">
+                      <span>${t('logs.empty')}</span>
+                      ${hasFilter
+                        ? html`<button type="button" class="sm" @click=${() => { this.level = 'all'; this.domain = 'all'; this.search = ''; void this.reloadStream(); }}>${t('common.clearFilters')}</button>`
+                        : html`<button type="button" class="sm" @click=${() => void this.reloadStream()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                    </div>
+                  `
+                : repeat(
+                    this.entries,
+                    (e) => e.seq,
+                    (e) => html`
+                      <div class="log-line lvl-${e.level}">
+                        <span class="muted">#${e.seq}</span>
+                        <span class="muted hide-sm">${formatTimestampNs(e.timestamp_ns)}</span>
+                        <span class="badge ${levelBadgeClass(e.level)}">${e.level.toUpperCase()}</span>
+                        <span class="muted hide-sm">${formatLogDomain(e.domain)}</span>
+                        <span class="msg">${e.message}</span>
+                      </div>
+                    `,
+                  )}
+            </div>
+            ${!this.autoScroll
+              ? html`
                   <button
                     type="button"
-                    class="primary sm"
-                    @click=${() => {
-                      this.autoScroll = true;
-                      this.scrollToBottom();
-                    }}
+                    class="primary sm jump-pill"
+                    @click=${() => this.flushPendingAndScroll()}
                   >
-                    ${t('logs.jumpLatest')}
+                    ${t('logs.jumpLatest')}${this.pendingCount > 0 ? ` (+${this.pendingCount})` : ''}
                   </button>
-                </div>
-              `
-            : ''}
-          <div
-            class="log-box mono"
-            @scroll=${(ev: Event) => {
-              const el = ev.currentTarget as HTMLElement;
-              const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 36;
-              if (!atBottom && this.autoScroll) this.autoScroll = false;
-            }}
-          >
-            ${this.entries.length === 0
-              ? html`
-                  <div class="empty-state">
-                    <span>${t('logs.empty')}</span>
-                    ${hasFilter
-                      ? html`<button type="button" class="sm" @click=${() => { this.level = 'all'; this.domain = 'all'; this.search = ''; void this.reloadStream(); }}>${t('common.clearFilters')}</button>`
-                      : html`<button type="button" class="sm" @click=${() => void this.reloadStream()}>${icons.refresh()} ${t('common.refresh')}</button>`}
-                  </div>
                 `
-              : this.entries.map(
-                  (e) => html`
-                    <div class="log-line lvl-${e.level}">
-                      <span class="muted">#${e.seq}</span>
-                      <span class="muted hide-sm">${formatTimestampNs(e.timestamp_ns)}</span>
-                      <span class="badge ${levelBadgeClass(e.level)}">${e.level.toUpperCase()}</span>
-                      <span class="muted hide-sm">${formatLogDomain(e.domain)}</span>
-                      <span class="msg">${e.message}</span>
-                    </div>
-                  `,
-                )}
+              : ''}
           </div>
         </div>
       </div>

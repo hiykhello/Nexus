@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { ApiError, formatErrorMessage, getBearerToken, nexusApi, setBearerToken } from './api.ts';
+import { captureDeepActiveElement, restoreFocusSafe, trapShadowFocus } from './focus-utils.ts';
 import { icons } from './icons.ts';
 import { onLocaleChange, t } from './i18n.ts';
 import { appStore } from './store.ts';
@@ -20,7 +21,13 @@ export class NexusAuthModal extends LitElement {
         justify-content: center;
         padding: 16px;
         z-index: 100;
+        overscroll-behavior: contain;
         transition: opacity 160ms ease-out;
+      }
+      .modal-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--nx-text);
       }
       .modal {
         width: min(460px, 100%);
@@ -54,7 +61,10 @@ export class NexusAuthModal extends LitElement {
   @state() private tokenInput = '';
   @state() private feedback = '';
   @state() private feedbackKind: 'ok' | 'err' = 'ok';
+  @state() private saving = false;
 
+  private prevFocus: HTMLElement | null = null;
+  private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubLocale: (() => void) | null = null;
 
   connectedCallback(): void {
@@ -64,17 +74,31 @@ export class NexusAuthModal extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    if (this.closeTimer !== null) {
+      clearTimeout(this.closeTimer);
+      this.closeTimer = null;
+    }
     this.unsubLocale?.();
     this.unsubLocale = null;
   }
 
   protected updated(changed: Map<string, unknown>): void {
-    if (changed.has('open') && this.open) {
+    if (!changed.has('open')) return;
+    if (this.open) {
+      this.prevFocus = captureDeepActiveElement();
       this.tokenInput = getBearerToken();
       this.feedback = '';
+      this.saving = false;
       void this.updateComplete.then(() => {
         this.shadowRoot?.querySelector<HTMLInputElement>('input[type="password"]')?.focus();
       });
+    } else {
+      if (this.closeTimer !== null) {
+        clearTimeout(this.closeTimer);
+        this.closeTimer = null;
+      }
+      restoreFocusSafe(this.prevFocus);
+      this.prevFocus = null;
     }
   }
 
@@ -82,14 +106,32 @@ export class NexusAuthModal extends LitElement {
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
   }
 
+  private handleKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.close();
+      return;
+    }
+    if (ev.key === 'Tab') {
+      trapShadowFocus(this.shadowRoot, ev, 'input:not(:disabled), button:not(:disabled)');
+    }
+  }
+
   private async verifyAndSave(): Promise<void> {
-    setBearerToken(this.tokenInput);
+    if (this.saving) return;
+    const candidate = this.tokenInput;
+    this.saving = true;
+    this.feedback = '';
     try {
-      const h = await nexusApi.health();
+      const h = await nexusApi.health(candidate);
+      setBearerToken(candidate);
       appStore.ingestHealth(h);
       this.feedback = t('auth.verified', { instance: h.instance });
       this.feedbackKind = 'ok';
-      setTimeout(() => {
+      if (this.closeTimer !== null) clearTimeout(this.closeTimer);
+      this.closeTimer = setTimeout(() => {
+        this.closeTimer = null;
         if (this.open) this.close();
       }, 450);
     } catch (err) {
@@ -98,6 +140,8 @@ export class NexusAuthModal extends LitElement {
           ? t('auth.failed')
           : formatErrorMessage(err);
       this.feedbackKind = 'err';
+    } finally {
+      this.saving = false;
     }
   }
 
@@ -110,10 +154,16 @@ export class NexusAuthModal extends LitElement {
           if (e.target === e.currentTarget) this.close();
         }}
       >
-        <div class="modal" role="dialog" aria-modal="true" aria-label=${t('auth.title')}>
-          <div class="row between">
-            <strong style="font-size:16px">${t('auth.title')}</strong>
-            <button class="ghost sm" aria-label=${t('common.close')} @click=${() => this.close()}>
+        <div
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="nx-auth-title"
+          @keydown=${(e: KeyboardEvent) => this.handleKeydown(e)}
+        >
+          <div class="row between nowrap">
+            <h2 id="nx-auth-title" class="modal-title">${t('auth.title')}</h2>
+            <button type="button" class="ghost sm" aria-label=${t('common.close')} @click=${() => this.close()}>
               ${icons.close()}
             </button>
           </div>
@@ -129,14 +179,16 @@ export class NexusAuthModal extends LitElement {
             placeholder=${t('auth.placeholder')}
             .value=${this.tokenInput}
             @input=${(e: Event) => (this.tokenInput = (e.target as HTMLInputElement).value)}
-            @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && void this.verifyAndSave()}
+            @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && !this.saving && void this.verifyAndSave()}
           />
           ${this.feedback
             ? html`<div class="toast ${this.feedbackKind}" role="status" aria-live="polite">${this.feedback}</div>`
             : ''}
           <div class="row between">
             <button
+              type="button"
               class="sm"
+              ?disabled=${this.saving}
               @click=${() => {
                 this.tokenInput = '';
                 setBearerToken('');
@@ -147,9 +199,14 @@ export class NexusAuthModal extends LitElement {
               ${t('auth.clear')}
             </button>
             <div class="row">
-              <button class="sm" @click=${() => this.close()}>${t('auth.close')}</button>
-              <button class="primary sm" @click=${() => void this.verifyAndSave()}>
-                ${icons.lock()} ${t('auth.save')}
+              <button type="button" class="sm" @click=${() => this.close()}>${t('auth.close')}</button>
+              <button
+                type="button"
+                class="primary sm"
+                ?disabled=${this.saving}
+                @click=${() => void this.verifyAndSave()}
+              >
+                ${icons.lock()} ${this.saving ? t('auth.saving') : t('auth.save')}
               </button>
             </div>
           </div>

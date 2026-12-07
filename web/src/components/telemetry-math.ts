@@ -167,3 +167,15 @@ export function mapOnsetMarkersToX(
   }
   return mapped;
 }
+
+export function formatChartAriaSummary(
+  peakLabel: string,
+  markers: readonly Pick<MappedOnsetMarker, 'label'>[],
+  tr: (key: 'chart.aria', params: { peak: string; markers: string }) => string,
+): string {
+  const markerText =
+    markers.length === 0
+      ? '0'
+      : `${markers.length} (${markers.map((m) => m.label).join(', ')})`;
+  return tr('chart.aria', { peak: peakLabel, markers: markerText });
+}

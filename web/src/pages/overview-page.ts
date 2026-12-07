@@ -226,7 +226,7 @@ export class NexusOverviewPage extends LitElement {
     return html`
       <div class="page">
         <div class="page-head">
-          <h2>${t('overview.title')}</h2>
+          <h1>${t('overview.title')}</h1>
           <div class="row">
             <button type="button" class="sm" @click=${() => void this.handleRefresh()} ?disabled=${this.busy}>
               ${icons.refresh()} ${t('common.refresh')}
@@ -253,7 +253,11 @@ export class NexusOverviewPage extends LitElement {
         <div class="card hero">
           <div class="hero-title">
             <span class="badge ${st ? (degraded ? 'err' : 'ok') : 'err'}">
-              <span class="dot" style=${st && !degraded ? 'background:var(--nx-signal)' : ''}></span>
+              <span
+                class="dot"
+                aria-hidden="true"
+                style=${st && !degraded ? 'background:var(--nx-signal)' : ''}
+              ></span>
               ${st
                 ? degraded
                   ? t('overview.heroDegraded')
@@ -312,7 +316,7 @@ export class NexusOverviewPage extends LitElement {
 
         <div class="card">
           <div class="row between">
-            <h3>${t('overview.quickGroups')}</h3>
+            <h2>${t('overview.quickGroups')}</h2>
             <span class="muted tabular">${this.groups.length}</span>
           </div>
           ${this.groups.length === 0
@@ -334,7 +338,7 @@ export class NexusOverviewPage extends LitElement {
                     const canSwitch = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
                     return html`
                       <div class="group-tile">
-                        <div class="row between">
+                        <div class="row between nowrap">
                           <strong class="truncate" title=${gLabel}>${gLabel}</strong>
                           <span class="badge lat-${tier}">
                             ${active?.latency_ms !== undefined ? `${active.latency_ms} ms` : t('outbounds.unprobed')}
@@ -375,7 +379,7 @@ export class NexusOverviewPage extends LitElement {
           ? html`
               <div class="card">
                 <div class="row between">
-                  <h3>${t('overview.endpoints')}</h3>
+                  <h2>${t('overview.endpoints')}</h2>
                   <span class="muted tabular">${detectedEndpoints.length}</span>
                 </div>
                 <div class="group-grid">
@@ -385,14 +389,14 @@ export class NexusOverviewPage extends LitElement {
                     const ok = stateRaw === 'up' || stateRaw === 'running' || stateRaw === 'active';
                     return html`
                       <div class="group-tile">
-                        <div class="row between">
+                        <div class="row between nowrap">
                           <strong class="truncate" title=${endpointLabel(ep)}>${endpointLabel(ep)}</strong>
                           <span class="badge accent">${info.badge}</span>
                         </div>
-                        <div class="row between muted" style="font-size:11.5px">
+                        <div class="row between nowrap muted" style="font-size:11.5px">
                           ${ep.interface_name
-                            ? html`<span class="mono">${ep.interface_name}</span>`
-                            : html`<span>${info.label}</span>`}
+                            ? html`<span class="mono truncate" title=${ep.interface_name}>${ep.interface_name}</span>`
+                            : html`<span class="truncate" title=${info.label}>${info.label}</span>`}
                           <span class="badge ${ok ? 'ok' : ''}">
                             ${ep.latency_ms !== undefined ? `${ep.latency_ms} ms` : formatNodeState(stateRaw)}
                           </span>

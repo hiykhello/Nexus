@@ -153,7 +153,7 @@ export class NexusRulesServicesPage extends LitElement {
     return html`
       <div class="page">
         <div class="page-head">
-          <h2>${t('rules.title')}</h2>
+          <h1>${t('rules.title')}</h1>
           <button type="button" class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>
             ${icons.refresh()} ${t('common.refresh')}
           </button>
@@ -180,7 +180,7 @@ export class NexusRulesServicesPage extends LitElement {
         <div class="card col" style="gap:12px">
           <div class="row between">
             <div class="row">
-              <h3>${t('rules.tableTitle')}</h3>
+              <h2>${t('rules.tableTitle')}</h2>
               <span class="muted tabular">${list.length} / ${this.rules.length}</span>
             </div>
             <div class="row">
@@ -295,7 +295,7 @@ export class NexusRulesServicesPage extends LitElement {
           ? html`
               <div class="card col">
                 <div class="row between">
-                  <h3>${t('rules.ssmapi')}</h3>
+                  <h2>${t('rules.ssmapi')}</h2>
                   <span class="badge ok">
                     ${this.ssmStats?.userCount ?? this.ssmUsers.length} ${t('rules.users')}
                   </span>

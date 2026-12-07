@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import {
   connectionOutboundLabel,
   createConnectionsStream,
@@ -56,6 +57,7 @@ export class NexusConnectionsPage extends LitElement {
   @state() private toastKind: 'ok' | 'err' = 'ok';
 
   private stream: ManagedStream<ConnectionItem[]> | null = null;
+  private drawerOriginId = '';
   private unsubs: (() => void)[] = [];
 
   connectedCallback(): void {
@@ -73,15 +75,37 @@ export class NexusConnectionsPage extends LitElement {
       appStore.subscribe(() => void this.refreshOnce(), 'refresh'),
       onLocaleChange(() => this.requestUpdate()),
     );
+    window.addEventListener('keydown', this.handleWindowKeydown);
     this.syncTransport();
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener('keydown', this.handleWindowKeydown);
     this.stream?.stop();
     this.stream = null;
     for (const u of this.unsubs) u();
     this.unsubs = [];
+  }
+
+  private handleWindowKeydown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && !ev.defaultPrevented && this.detail) {
+      ev.preventDefault();
+      this.dismissDetail(true);
+    }
+  };
+
+  private dismissDetail(restoreFocus = false): void {
+    const originId = this.drawerOriginId;
+    this.detail = null;
+    this.drawerOriginId = '';
+    if (restoreFocus && originId) {
+      void this.updateComplete.then(() => {
+        const rows = this.shadowRoot?.querySelectorAll<HTMLElement>('tr[data-conn-id]');
+        const match = rows ? Array.from(rows).find((r) => r.dataset.connId === originId) : null;
+        match?.focus();
+      });
+    }
   }
 
   private syncTransport(): void {
@@ -124,6 +148,7 @@ export class NexusConnectionsPage extends LitElement {
   }
 
   private async inspect(id: string): Promise<void> {
+    this.drawerOriginId = id;
     try {
       this.detail = await nexusApi.connectionDetail(id);
     } catch (err) {
@@ -218,44 +243,45 @@ export class NexusConnectionsPage extends LitElement {
       <div class="page">
         <div class="page-head">
           <div class="row">
-            <h2>${t('connections.title')}</h2>
+            <h1>${t('connections.title')}</h1>
             <span class="muted tabular">${list.length} / ${this.connections.length}</span>
           </div>
           <div class="row">
-            <button class="sm" @click=${() => this.togglePause()}>
+            <button type="button" class="sm" @click=${() => this.togglePause()}>
               ${this.paused ? icons.play() : icons.pause()}
               ${this.paused ? t('common.resume') : t('common.pause')}
             </button>
-            <button class="sm" @click=${() => void this.refreshOnce()}>
+            <button type="button" class="sm" @click=${() => void this.refreshOnce()}>
               ${icons.refresh()} ${t('common.refresh')}
             </button>
             ${this.confirmMode === 'all'
               ? html`
-                  <button class="danger sm" @click=${() => void this.closeAll()}>
+                  <button type="button" class="danger sm" @click=${() => void this.closeAll()}>
                     ${t('connections.confirmAll', { count: this.connections.length })}
                   </button>
-                  <button class="sm" @click=${() => (this.confirmMode = 'none')}>
+                  <button type="button" class="sm" @click=${() => (this.confirmMode = 'none')}>
                     ${t('common.cancel')}
                   </button>
                 `
               : this.confirmMode === 'filtered'
                 ? html`
-                    <button class="danger sm" @click=${() => void this.closeFiltered(list)}>
+                    <button type="button" class="danger sm" @click=${() => void this.closeFiltered(list)}>
                       ${t('connections.confirmFiltered', { count: list.length })}
                     </button>
-                    <button class="sm" @click=${() => (this.confirmMode = 'none')}>
+                    <button type="button" class="sm" @click=${() => (this.confirmMode = 'none')}>
                       ${t('common.cancel')}
                     </button>
                   `
                 : html`
                     ${hasFilter && list.length > 0
                       ? html`
-                          <button class="danger sm" @click=${() => (this.confirmMode = 'filtered')}>
+                          <button type="button" class="danger sm" @click=${() => (this.confirmMode = 'filtered')}>
                             ${t('connections.closeFiltered', { count: list.length })}
                           </button>
                         `
                       : ''}
                     <button
+                      type="button"
                       class="danger sm"
                       ?disabled=${this.connections.length === 0}
                       @click=${() => (this.confirmMode = 'all')}
@@ -271,6 +297,7 @@ export class NexusConnectionsPage extends LitElement {
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
                 <span>${this.toast}</span>
                 <button
+                  type="button"
                   class="ghost sm"
                   aria-label=${t('common.dismiss')}
                   @click=${() => (this.toast = '')}
@@ -287,6 +314,7 @@ export class NexusConnectionsPage extends LitElement {
               data-search-input
               type="search"
               aria-label=${t('connections.search')}
+              autocomplete="off"
               spellcheck="false"
               autocapitalize="none"
               autocorrect="off"
@@ -333,7 +361,7 @@ export class NexusConnectionsPage extends LitElement {
 
         ${renderConnectionDrawer(this.detail, {
           onCloseConn: (id, ev) => void this.closeOne(id, ev),
-          onDismiss: () => (this.detail = null),
+          onDismiss: () => this.dismissDetail(true),
         })}
 
         <div class="card table-wrap" style="padding:8px 12px">
@@ -358,16 +386,20 @@ export class NexusConnectionsPage extends LitElement {
                         <div class="empty-state">
                           <span>${t('connections.empty')}</span>
                           ${hasFilter
-                            ? html`<button class="sm" @click=${() => { this.search = ''; this.protoFilter = 'all'; }}>${t('common.clearFilters')}</button>`
-                            : html`<button class="sm" @click=${() => void this.refreshOnce()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                            ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.protoFilter = 'all'; }}>${t('common.clearFilters')}</button>`
+                            : html`<button type="button" class="sm" @click=${() => void this.refreshOnce()}>${icons.refresh()} ${t('common.refresh')}</button>`}
                         </div>
                       </td>
                     </tr>
                   `
-                : list.map(
+                : repeat(
+                    list,
+                    (c) => c.id,
                     (c) => html`
                       <tr
+                        data-conn-id=${c.id}
                         class="clickable ${this.detail?.id === c.id ? 'selected' : ''}"
+                        aria-selected=${this.detail?.id === c.id ? 'true' : 'false'}
                         tabindex="0"
                         @click=${() => void this.inspect(c.id)}
                         @keydown=${(e: KeyboardEvent) => {
@@ -392,9 +424,9 @@ export class NexusConnectionsPage extends LitElement {
                         </td>
                         <td class="mono muted">${c.route_rule || '-'}</td>
                         <td class="mono num-col">
-                          <span style="color:var(--nx-up)">↑<span class="rate-slot">${formatBytes(c.upload_bytes)}</span></span>
+                          <span style="color:var(--nx-up)">↑<span class="byte-slot">${formatBytes(c.upload_bytes)}</span></span>
                           /
-                          <span style="color:var(--nx-down)">↓<span class="rate-slot">${formatBytes(c.download_bytes)}</span></span>
+                          <span style="color:var(--nx-down)">↓<span class="byte-slot">${formatBytes(c.download_bytes)}</span></span>
                           <div class="traffic-bar" aria-hidden="true">
                             <span
                               style="width:${((Number(c.upload_bytes || 0) / maxBytes) * 100).toFixed(1)}%;background:var(--nx-up)"
@@ -407,6 +439,7 @@ export class NexusConnectionsPage extends LitElement {
                         <td class="mono muted num-col">${formatDuration(c.duration_ms)}</td>
                         <td>
                           <button
+                            type="button"
                             class="danger sm"
                             ?disabled=${!c.can_close}
                             @click=${(e: Event) => void this.closeOne(c.id, e)}

@@ -160,15 +160,19 @@ export function buildLogsQuery(
   return `/v1/logs?${encodeQuery(pairs)}`;
 }
 
-async function requestRaw(path: string, init: RequestInit = {}): Promise<Response> {
+async function requestRaw(
+  path: string,
+  init: RequestInit = {},
+  opts?: { token?: string; suppressUnauthorized?: boolean },
+): Promise<Response> {
   const headers = new Headers(init.headers ?? {});
-  const token = getBearerToken();
+  const token = opts?.token !== undefined ? opts.token.trim() : getBearerToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const resp = await fetch(path, { ...init, headers, cache: 'no-store' });
-  if (resp.status === 401) notifyUnauthorized();
+  if (resp.status === 401 && !opts?.suppressUnauthorized) notifyUnauthorized();
   return resp;
 }
 
@@ -196,8 +200,12 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   return text ? (JSON.parse(text) as T) : ({} as T);
 }
 
-async function requestHealth(): Promise<HealthResponse> {
-  const resp = await requestRaw('/v1/health');
+async function requestHealth(tokenOverride?: string): Promise<HealthResponse> {
+  const resp = await requestRaw(
+    '/v1/health',
+    {},
+    tokenOverride !== undefined ? { token: tokenOverride, suppressUnauthorized: true } : undefined,
+  );
   const text = await resp.text();
   if (resp.ok) return text ? (JSON.parse(text) as HealthResponse) : ({ status: 'ok', instance: '' });
   if (resp.status === 503 && text) {
@@ -238,7 +246,7 @@ async function requestReload(): Promise<ReloadResponse> {
 }
 
 export const nexusApi = {
-  health: () => requestHealth(),
+  health: (tokenOverride?: string) => requestHealth(tokenOverride),
   status: () => requestJson<StatusResponse>('/v1/status'),
   operation: (id: number | string) =>
     requestJson<OperationResponse>(`/v1/operations/${encodeURIComponent(String(id))}`),

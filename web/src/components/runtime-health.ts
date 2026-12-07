@@ -155,12 +155,10 @@ export const runtimeHealthStyles = css`
     background: var(--nx-signal);
   }
   .comp-pill.off {
-    opacity: 0.72;
     color: var(--nx-muted);
   }
   .comp-pill.off .dot {
     background: var(--nx-muted);
-    opacity: 0.55;
   }
   .comp-pill.err {
     color: var(--nx-err-fg);
@@ -173,7 +171,6 @@ export const runtimeHealthStyles = css`
   }
   .comp-pill.err .comp-meta {
     color: inherit;
-    opacity: 0.92;
   }
   .restart-banner {
     display: flex;

@@ -169,7 +169,7 @@ export class NexusDiagnosticsPage extends LitElement {
       <div class="page">
         <div class="page-head">
           <div class="row">
-            <h2>${t('diag.title')}</h2>
+            <h1>${t('diag.title')}</h1>
             ${this.health
               ? html`<span class="badge ${healthOk ? 'ok' : 'err'}">
                   <span class="dot" aria-hidden="true"></span>
@@ -216,7 +216,7 @@ export class NexusDiagnosticsPage extends LitElement {
         ${this.diag
           ? html`
               <div class="card col">
-                <h3>${t('diag.summaryTitle')}</h3>
+                <h2>${t('diag.summaryTitle')}</h2>
                 <div class="table-wrap">
                   <table class="kv-table">
                     <tbody>
@@ -260,7 +260,7 @@ export class NexusDiagnosticsPage extends LitElement {
         <div class="bento-2">
           <div class="card col">
             <div class="row between">
-              <h3>${t('diag.events')}</h3>
+              <h2>${t('diag.events')}</h2>
               <span class="muted tabular">${this.events.length}</span>
             </div>
             ${this.events.length === 0
@@ -298,7 +298,7 @@ export class NexusDiagnosticsPage extends LitElement {
 
           <div class="card col">
             <div class="row between">
-              <h3>${t('diag.metrics')}</h3>
+              <h2>${t('diag.metrics')}</h2>
               ${this.metricsEnabled
                 ? html`
                     <button type="button" class="sm" @click=${() => (this.showRawMetrics = !this.showRawMetrics)}>

@@ -1,13 +1,21 @@
 import {
   displayNameOrTag,
+  getLatencyTier,
   groupLabel,
+  groupSelectedLabel,
   memberLabel,
   ruleTargetLabel,
+  type DnsQueryResponse,
+  type LatencyTier,
   type OutboundGroup,
   type OutboundMember,
   type RuleItem,
 } from '../api.ts';
 import type { I18nKey } from '../i18n.ts';
+
+export function isSwitchableGroup(group: OutboundGroup): boolean {
+  return group.mode === 'selector' || group.mode === 'select' || group.mode === 'url-test';
+}
 
 export function findProbeableGroup(groups: OutboundGroup[]): OutboundGroup | null {
   return groups.find((g) => g.mode !== 'select' && g.mode !== 'selector') ?? null;
@@ -57,8 +65,103 @@ export interface RulePreviewResult {
   ruleType: string;
   action: string;
   target: string;
+  targetTag: string;
   summary: string;
   opaqueHint: boolean;
+}
+
+export interface DiagOutboundInfo {
+  groupLabel: string;
+  nodeLabel: string;
+  rttMs?: number;
+  tier?: LatencyTier;
+}
+
+function isFakeIpv4(ip: string): boolean {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return false;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return false;
+    const n = Number(p);
+    if (n < 0 || n > 255) return false;
+    nums.push(n);
+  }
+  return nums[0] === 198 && (nums[1] === 18 || nums[1] === 19);
+}
+
+export function isFakeIpAddress(raw: string): boolean {
+  const cleaned = raw.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!cleaned) return false;
+  if (isFakeIpv4(cleaned)) return true;
+  if (!cleaned.includes(':') || !/^[0-9a-f:.]+$/.test(cleaned)) return false;
+  const v4Mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(cleaned);
+  if (v4Mapped) return isFakeIpv4(v4Mapped[1]);
+  if (cleaned.startsWith(':')) return false;
+  const firstHex = cleaned.split(':')[0] ?? '';
+  if (!/^[0-9a-f]{1,4}$/.test(firstHex)) return false;
+  const firstVal = Number.parseInt(firstHex, 16);
+  return (firstVal & 0xfe00) === 0xfc00;
+}
+
+export function hasFakeIpAnswer(
+  res: Pick<DnsQueryResponse, 'answers'> | null | undefined,
+): boolean {
+  return Boolean(res?.answers?.some((a) => isFakeIpAddress(a.data)));
+}
+
+export function resolveDiagOutbound(
+  preview: RulePreviewResult,
+  groups: readonly OutboundGroup[],
+): DiagOutboundInfo | null {
+  const action = preview.action.toLowerCase();
+  const tag = preview.targetTag.trim();
+  const tagLower = tag.toLowerCase();
+  if (
+    action === 'reject' ||
+    action === 'block' ||
+    action === 'direct' ||
+    tagLower === 'direct' ||
+    tagLower === 'bypass' ||
+    tagLower === 'reject' ||
+    tagLower === 'block'
+  ) {
+    return null;
+  }
+
+  const matchedGroup = groups.find(
+    (g) => (tag && g.name === tag) || (preview.target && groupLabel(g) === preview.target),
+  );
+  if (matchedGroup) {
+    const active = matchedGroup.members.find((m) => m.name === matchedGroup.selected);
+    const nodeLabel = groupSelectedLabel(matchedGroup);
+    if (!nodeLabel) return null;
+    return {
+      groupLabel: groupLabel(matchedGroup),
+      nodeLabel,
+      rttMs: active?.latency_ms,
+      tier: active
+        ? active.breaker_open
+          ? 'down'
+          : getLatencyTier(active.latency_ms, active.state)
+        : undefined,
+    };
+  }
+
+  for (const g of groups) {
+    const mem = g.members.find(
+      (m) => (tag && m.name === tag) || (preview.target && memberLabel(m) === preview.target),
+    );
+    if (mem) {
+      return {
+        groupLabel: groupLabel(g),
+        nodeLabel: memberLabel(mem),
+        rttMs: mem.latency_ms,
+        tier: mem.breaker_open ? 'down' : getLatencyTier(mem.latency_ms, mem.state),
+      };
+    }
+  }
+  return null;
 }
 
 export function normalizeHostQuery(raw: string): string {
@@ -111,6 +214,7 @@ export function previewRuleMatch(
       ruleType: 'mode',
       action: 'direct',
       target: 'direct',
+      targetTag: 'direct',
       summary: 'direct',
       opaqueHint: false,
     };
@@ -121,6 +225,7 @@ export function previewRuleMatch(
       ruleType: 'mode',
       action: 'route',
       target: displayNameOrTag(globalOutboundDisplayName, globalOutbound) || 'global',
+      targetTag: globalOutbound || 'global',
       summary: 'global',
       opaqueHint: false,
     };
@@ -148,6 +253,7 @@ export function previewRuleMatch(
           ruleType: r.type,
           action: r.action,
           target,
+          targetTag: r.target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -164,6 +270,7 @@ export function previewRuleMatch(
           ruleType: r.type,
           action: r.action,
           target,
+          targetTag: r.target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -175,6 +282,7 @@ export function previewRuleMatch(
           ruleType: r.type,
           action: r.action,
           target,
+          targetTag: r.target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -185,6 +293,7 @@ export function previewRuleMatch(
         ruleType: r.type || 'final',
         action: r.action,
         target,
+        targetTag: r.target,
         summary: r.summary || 'default',
         opaqueHint: opaqueSeen,
       };
@@ -196,6 +305,7 @@ export function previewRuleMatch(
     ruleType: 'default',
     action: 'route',
     target: 'default',
+    targetTag: 'default',
     summary: 'default',
     opaqueHint: opaqueSeen,
   };
@@ -218,7 +328,7 @@ export function filterPaletteItems(
     for (const c of commands) {
       if (c.pinned) items.push({ kind: 'command', id: `cmd:${c.id}`, command: c });
     }
-    const primary = groups[0];
+    const primary = groups.find(isSwitchableGroup) ?? null;
     if (primary) {
       const gLabel = groupLabel(primary);
       for (const m of primary.members.slice(0, 6)) {
@@ -244,8 +354,7 @@ export function filterPaletteItems(
 
   if (!cmdOnly) {
     for (const g of groups) {
-      const switchable = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
-      if (!switchable) continue;
+      if (!isSwitchableGroup(g)) continue;
       const gLabel = groupLabel(g);
       for (const m of g.members) {
         const hay = `${gLabel} ${g.name} ${memberLabel(m)} ${m.name} ${m.state}`.toLowerCase();

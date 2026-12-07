@@ -58,6 +58,27 @@ export const transitStripStyles = css`
     font-size: 11px;
     color: var(--nx-muted);
   }
+  .transit-stage .rate-slot {
+    text-align: left;
+  }
+  .transit-rate-main {
+    justify-content: flex-start;
+    gap: 4px;
+    color: var(--nx-down);
+  }
+  .transit-rate-sub {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+  }
+  .transit-rate-up {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    flex-shrink: 0;
+    color: var(--nx-up);
+  }
   .transit-sep {
     color: var(--nx-muted);
     font-size: 13px;
@@ -120,7 +141,9 @@ export function renderTransitStrip(p: TransitStripProps) {
       <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/diagnostics')}>
         <span class="transit-k">${t('transit.inbound')}</span>
         <span class="transit-v tabular">${p.status?.listeners ?? 0} ${t('overview.listeners')}</span>
-        <span class="transit-sub mono truncate">${p.status?.instance ?? 'nexus'}</span>
+        <span class="transit-sub mono truncate" title=${p.status?.instance ?? 'nexus'}>
+          ${p.status?.instance ?? 'nexus'}
+        </span>
       </button>
       <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">→</span>
       <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/services')}>
@@ -146,17 +169,19 @@ export function renderTransitStrip(p: TransitStripProps) {
             ? html`<span class="badge lat-${exit.tier}">${exit.rttMs} ms</span>`
             : ''}
         </span>
-        <span class="transit-sub truncate">${exit.subtitle}</span>
+        <span class="transit-sub truncate" title=${exit.subtitle}>${exit.subtitle}</span>
       </button>
       <span class="transit-sep ${live ? 'live' : ''}" aria-hidden="true">→</span>
       <button type="button" class="transit-stage" @click=${() => appStore.requestNavigate('/connections')}>
         <span class="transit-k">${t('transit.rate')}</span>
-        <span class="transit-v mono">
-          <span class="rate-slot" style="color:var(--nx-down)">↓ ${formatRate(p.downRate)}</span>
+        <span class="transit-v mono transit-rate-main">
+          <span aria-hidden="true">↓</span><span class="rate-slot">${formatRate(p.downRate)}</span>
         </span>
-        <span class="transit-sub tabular">
-          <span class="mono" style="color:var(--nx-up)">↑ ${formatRate(p.upRate)}</span> ·
-          ${t('transit.sessions', { count: p.status?.active_sessions ?? 0 })}
+        <span class="transit-sub tabular transit-rate-sub">
+          <span class="mono transit-rate-up">
+            <span aria-hidden="true">↑</span><span class="rate-slot">${formatRate(p.upRate)}</span>
+          </span>
+          <span class="truncate">· ${t('transit.sessions', { count: p.status?.active_sessions ?? 0 })}</span>
         </span>
       </button>
     </div>

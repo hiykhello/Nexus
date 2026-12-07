@@ -8,6 +8,22 @@ export const shellStyles = css`
     color: var(--nx-text);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
+  .skip-link {
+    position: fixed;
+    top: -100px;
+    left: 12px;
+    z-index: 200;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--nx-accent);
+    color: var(--nx-accent-fg);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .skip-link:focus-visible {
+    top: max(12px, env(safe-area-inset-top));
+  }
   .shell {
     display: grid;
     grid-template-columns: 224px 1fr;
@@ -16,13 +32,16 @@ export const shellStyles = css`
   aside {
     background: var(--nx-sidebar);
     border-right: 1px solid var(--nx-border);
-    padding: 16px 12px 14px;
+    padding: max(16px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
     display: flex;
     flex-direction: column;
     gap: 10px;
     position: sticky;
     top: 0;
     height: 100dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .brand-row {
     display: flex;
@@ -104,13 +123,18 @@ export const shellStyles = css`
   }
   .mini-rates {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+    flex-direction: column;
+    gap: 3px;
     padding: 8px 10px;
     border-radius: 8px;
     background: var(--nx-well);
     font-size: 11.5px;
+  }
+  .mini-rate-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
   .theme-swatches {
     display: grid;
@@ -161,11 +185,14 @@ export const shellStyles = css`
     font-size: 11.5px;
   }
   main {
-    padding: 20px 24px max(24px, env(safe-area-inset-bottom));
+    padding: 20px max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) 24px;
     max-width: 1280px;
     width: 100%;
     margin: 0 auto;
     min-width: 0;
+  }
+  main:focus:not(:focus-visible) {
+    outline: none;
   }
   .auth-banner {
     display: flex;
@@ -197,6 +224,10 @@ export const shellStyles = css`
     .mob-btn {
       min-height: 44px;
     }
+    .mob-btn,
+    .swatch-btn {
+      min-width: 44px;
+    }
   }
   @media (max-width: 860px) {
     .shell {
@@ -206,6 +237,7 @@ export const shellStyles = css`
       position: sticky;
       top: 0;
       height: auto;
+      overflow-y: visible;
       z-index: 30;
       border-right: none;
       border-bottom: 1px solid var(--nx-border);

@@ -60,23 +60,29 @@ export const sharedStyles = css`
   .between {
     justify-content: space-between;
   }
+  .nowrap {
+    flex-wrap: nowrap;
+  }
   .col {
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
-  h2 {
+  h1 {
     margin: 0;
     font-size: 19px;
     font-weight: 700;
     letter-spacing: -0.015em;
     text-wrap: balance;
+    scroll-margin-top: 16px;
   }
+  h2,
   h3 {
     margin: 0;
     font-size: 13px;
     font-weight: 600;
     color: var(--nx-text-secondary);
+    scroll-margin-top: 16px;
   }
   .metric {
     font-size: 24px;
@@ -90,9 +96,17 @@ export const sharedStyles = css`
   }
   .rate-slot {
     display: inline-block;
-    min-width: 9ch;
+    min-width: 12ch;
     text-align: right;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .byte-slot {
+    display: inline-block;
+    min-width: 10ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .num-col {
     text-align: right;
@@ -418,6 +432,11 @@ export const sharedStyles = css`
     button,
     .chip,
     .segmented button {
+      min-height: 44px;
+    }
+    button.ghost.sm,
+    button[aria-label] {
+      min-width: 44px;
       min-height: 44px;
     }
   }

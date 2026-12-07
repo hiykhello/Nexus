@@ -1,4 +1,4 @@
-import { LitElement, html } from 'lit';
+import { LitElement, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { formatRate, paletteShortcutLabel, type ThemePreference } from './api.ts';
 import './auth-modal.ts';
@@ -147,6 +147,13 @@ export class NexusApp extends LitElement {
   }
 
   private handleKeydown = (ev: KeyboardEvent): void => {
+    if (this.authModalOpen) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.authModalOpen = false;
+      }
+      return;
+    }
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
       this.paletteQuery = '';
@@ -154,10 +161,6 @@ export class NexusApp extends LitElement {
       return;
     }
     if (this.paletteOpen) return;
-    if (ev.key === 'Escape' && this.authModalOpen) {
-      this.authModalOpen = false;
-      return;
-    }
     if (ev.metaKey || ev.ctrlKey || ev.altKey || this.isTypingTarget(ev)) return;
 
     const match = NAV_ITEMS.find((n) => n.key === ev.key);
@@ -203,6 +206,16 @@ export class NexusApp extends LitElement {
     const activeSwatch = SWATCHES.find((s) => s.pref === appStore.resolvedTheme) ?? SWATCHES[0];
 
     return html`
+      <a
+        class="skip-link"
+        href="#main"
+        @click=${(e: MouseEvent) => {
+          e.preventDefault();
+          this.shadowRoot?.querySelector<HTMLElement>('#main')?.focus();
+        }}
+      >
+        ${t('nav.skipToMain')}
+      </a>
       <div class="shell">
         <aside>
           <div class="brand-row">
@@ -211,8 +224,12 @@ export class NexusApp extends LitElement {
               <span class="brand-text" translate="no">NEXUS</span>
             </div>
             <div class="row" style="gap:6px">
-              <span class="badge ${badgeCls}" title=${streamLabel}>
-                <span class="dot" style=${connected ? 'background:var(--nx-signal)' : ''}></span>
+              <span class="badge ${badgeCls}" role="status" aria-live="polite" title=${streamLabel}>
+                <span
+                  class="dot"
+                  aria-hidden="true"
+                  style=${connected ? 'background:var(--nx-signal)' : ''}
+                ></span>
                 ${streamLabel}
               </span>
               <div class="mob-controls">
@@ -274,7 +291,7 @@ export class NexusApp extends LitElement {
                 <a
                   href=${item.path}
                   class=${active ? 'active' : ''}
-                  aria-current=${active ? 'page' : 'false'}
+                  aria-current=${active ? 'page' : nothing}
                   title="${t(item.labelKey)} (${item.key})"
                   @click=${(e: MouseEvent) => this.navigate(item.path, e)}
                 >
@@ -286,8 +303,14 @@ export class NexusApp extends LitElement {
 
           <div class="sidebar-foot">
             <div class="mini-rates mono">
-              <span class="rate-slot" style="color:var(--nx-down)">↓ ${formatRate(appStore.downRate)}</span>
-              <span class="rate-slot" style="color:var(--nx-up)">↑ ${formatRate(appStore.upRate)}</span>
+              <span class="mini-rate-row" style="color:var(--nx-down)">
+                <span aria-hidden="true">↓</span>
+                <span class="rate-slot">${formatRate(appStore.downRate)}</span>
+              </span>
+              <span class="mini-rate-row" style="color:var(--nx-up)">
+                <span aria-hidden="true">↑</span>
+                <span class="rate-slot">${formatRate(appStore.upRate)}</span>
+              </span>
             </div>
 
             <div class="theme-swatches" role="group" aria-label=${t('theme.label')}>
@@ -334,7 +357,7 @@ export class NexusApp extends LitElement {
           </div>
         </aside>
 
-        <main>
+        <main id="main" tabindex="-1">
           ${appStore.authRequired
             ? html`
                 <div class="auth-banner" role="alert">

@@ -35,20 +35,20 @@ export const themeVarsCss = css`
     --nx-warn-fg: #fbbf24;
     --nx-warn-bg: rgba(245, 158, 11, 0.14);
     --nx-warn-border: rgba(245, 158, 11, 0.34);
-    --nx-err-fg: #f87171;
+    --nx-err-fg: #fca5a5;
     --nx-err-bg: rgba(239, 68, 68, 0.14);
     --nx-err-border: rgba(239, 68, 68, 0.36);
     --nx-lat-fast-fg: #34d399;
     --nx-lat-fast-bg: rgba(16, 185, 129, 0.14);
-    --nx-lat-good-fg: #60a5fa;
+    --nx-lat-good-fg: #93c5fd;
     --nx-lat-good-bg: rgba(59, 130, 246, 0.16);
     --nx-lat-mid-fg: #fbbf24;
     --nx-lat-mid-bg: rgba(245, 158, 11, 0.14);
     --nx-lat-slow-fg: #fb923c;
     --nx-lat-slow-bg: rgba(249, 115, 22, 0.15);
-    --nx-lat-down-fg: #f87171;
+    --nx-lat-down-fg: #fca5a5;
     --nx-lat-down-bg: rgba(239, 68, 68, 0.14);
-    --nx-meter-opacity: 0.065;
+    --nx-meter-opacity: 0.06;
   }
 
   :host,
@@ -69,7 +69,7 @@ export const themeVarsCss = css`
     --nx-accent: #2563eb;
     --nx-accent-text: #60a5fa;
     --nx-accent-hover: #1d4ed8;
-    --nx-accent-soft: rgba(59, 130, 246, 0.16);
+    --nx-accent-soft: rgba(59, 130, 246, 0.12);
     --nx-accent-border: rgba(59, 130, 246, 0.45);
     --nx-accent-fg: #ffffff;
     --nx-down: #60a5fa;
@@ -105,7 +105,7 @@ export const themeVarsCss = css`
     --nx-ok-fg: #047857;
     --nx-ok-bg: #ecfdf5;
     --nx-ok-border: rgba(4, 120, 87, 0.28);
-    --nx-warn-fg: #b45309;
+    --nx-warn-fg: #92400e;
     --nx-warn-bg: #fef3c7;
     --nx-warn-border: rgba(180, 83, 9, 0.28);
     --nx-err-fg: #b91c1c;
@@ -113,11 +113,11 @@ export const themeVarsCss = css`
     --nx-err-border: rgba(185, 28, 28, 0.28);
     --nx-lat-fast-fg: #047857;
     --nx-lat-fast-bg: #ecfdf5;
-    --nx-lat-good-fg: #2563eb;
+    --nx-lat-good-fg: #1d4ed8;
     --nx-lat-good-bg: #eff6ff;
     --nx-lat-mid-fg: #92400e;
     --nx-lat-mid-bg: #fef3c7;
-    --nx-lat-slow-fg: #c2410c;
+    --nx-lat-slow-fg: #9a3412;
     --nx-lat-slow-bg: #ffedd5;
     --nx-lat-down-fg: #b91c1c;
     --nx-lat-down-bg: #fee2e2;
@@ -143,7 +143,7 @@ export const themeVarsCss = css`
     --nx-accent: #f59e0b;
     --nx-accent-text: #fbbf24;
     --nx-accent-hover: #d97706;
-    --nx-accent-soft: rgba(245, 158, 11, 0.16);
+    --nx-accent-soft: rgba(245, 158, 11, 0.11);
     --nx-accent-border: rgba(245, 158, 11, 0.45);
     --nx-accent-fg: #14120f;
     --nx-down: #f59e0b;

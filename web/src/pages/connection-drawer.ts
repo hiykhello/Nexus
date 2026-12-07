@@ -42,7 +42,7 @@ export function renderConnectionDrawer(
   const outboundLabel = formatTargetLabel(connectionOutboundLabel(d));
 
   return html`
-    <div class="card">
+    <div class="card" role="region" aria-label=${t('connections.detail')}>
       <div class="row between">
         <div class="row">
           <strong>${t('connections.detail')}</strong>
@@ -76,7 +76,7 @@ export function renderConnectionDrawer(
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.outbound')}</span>
-          <span class="truncate">${outboundLabel || '-'}</span>
+          <span class="truncate" title=${outboundLabel || '-'}>${outboundLabel || '-'}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.detail.source')}</span>

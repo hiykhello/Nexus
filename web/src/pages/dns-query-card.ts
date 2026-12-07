@@ -35,13 +35,18 @@ export class NexusDnsQueryCard extends LitElement {
     css`
       .query-form {
         display: grid;
-        grid-template-columns: 1fr 110px 160px auto;
+        grid-template-columns: minmax(0, 1fr) 110px 160px auto;
         gap: 8px;
         margin-top: 10px;
       }
+      .query-form input,
+      .query-form select {
+        min-width: 0;
+        width: 100%;
+      }
       @media (max-width: 780px) {
         .query-form {
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
       .result-box {
@@ -177,7 +182,7 @@ export class NexusDnsQueryCard extends LitElement {
     return html`
       <div class="card">
         <div class="row between">
-          <h3>${t('dns.title')}</h3>
+          <h2>${t('dns.title')}</h2>
         </div>
 
         <form
@@ -231,6 +236,7 @@ export class NexusDnsQueryCard extends LitElement {
                 ${this.recent.map(
                   (item) => html`
                     <button
+                      type="button"
                       class="chip"
                       @click=${() => {
                         this.domain = item.name;
@@ -252,6 +258,7 @@ export class NexusDnsQueryCard extends LitElement {
               <div class="toast ${this.toastKind}" role="status" aria-live="polite" style="margin-top:10px">
                 <span>${this.toast}</span>
                 <button
+                  type="button"
                   class="ghost sm"
                   aria-label=${t('common.dismiss')}
                   @click=${() => (this.toast = '')}
@@ -264,7 +271,7 @@ export class NexusDnsQueryCard extends LitElement {
 
         ${r
           ? html`
-              <div class="result-box">
+              <div class="result-box" aria-live="polite">
                 <div class="row between" style="margin-bottom:8px">
                   <div class="row">
                     <strong class="mono">${r.name}</strong>
@@ -300,6 +307,7 @@ export class NexusDnsQueryCard extends LitElement {
                                   <td class="mono data-cell">${ans.data}</td>
                                   <td style="text-align:right">
                                     <button
+                                      type="button"
                                       class="ghost sm"
                                       @click=${() => void this.copyAnswer(ans.data, idx)}
                                     >
@@ -319,26 +327,26 @@ export class NexusDnsQueryCard extends LitElement {
           : ''}
 
         <div class="row cache-bar">
-          <button class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.flushFakeip()}>
+          <button type="button" class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.flushFakeip()}>
             ${t('dns.flushFakeip')}
           </button>
-          <button class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('dns')}>
+          <button type="button" class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('dns')}>
             ${t('dns.cacheDns')}
           </button>
-          <button class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('rulesets')}>
+          <button type="button" class="sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('rulesets')}>
             ${t('dns.cacheRules')}
           </button>
           ${this.confirmClearAll
             ? html`
-                <button class="danger sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('all')}>
+                <button type="button" class="danger sm" ?disabled=${this.cacheBusy} @click=${() => void this.clearCache('all')}>
                   ${t('dns.confirmClearAll')}
                 </button>
-                <button class="sm" @click=${() => (this.confirmClearAll = false)}>
+                <button type="button" class="sm" @click=${() => (this.confirmClearAll = false)}>
                   ${t('common.cancel')}
                 </button>
               `
             : html`
-                <button class="danger sm" ?disabled=${this.cacheBusy} @click=${() => (this.confirmClearAll = true)}>
+                <button type="button" class="danger sm" ?disabled=${this.cacheBusy} @click=${() => (this.confirmClearAll = true)}>
                   ${icons.trash()} ${t('dns.cacheAll')}
                 </button>
               `}
