@@ -1,15 +1,5 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/delay.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/timeout.hpp>
 module relay;
 import std;
 import containers.flat_hash_map;

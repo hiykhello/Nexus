@@ -1,13 +1,4 @@
 // Shared executor/detour/reconnect runner and address helpers for raw L3 system TUN endpoints.
-module;
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/delay.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-
 export module relay:raw_l3_runner;
 import std;
 import capy;

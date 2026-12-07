@@ -394,7 +394,7 @@ auto main() -> int {
 #ifndef _WIN32
         test_live_nexus_control_plane();
 #endif
-        std::println("nexus-desktop-tests: ALL PASSED (C++26 + CMake 4.5 import std)");
+        std::println("nexus-desktop-tests: ALL PASSED (C++26 + mcpp import std)");
         return 0;
     } catch (std::exception const& e) {
         std::println(std::cerr, "FAIL: {}", e.what());

@@ -28,7 +28,6 @@ export namespace wireguard::routing {
         return !part || (address[whole]>>(8-part))==(prefix.address[whole]>>(8-part));
     }
     struct PeerGeneration { bool live=false; std::uint64_t generation=0; };
-    struct OwnedPrefix { bool used=false; Prefix prefix{}; PeerHandle peer{}; };
     enum class RouteError { invalid_peer,stale_peer,invalid_prefix,full,not_owner };
     struct RouteStatus { std::size_t peers=0,prefixes=0; };
     namespace detail {

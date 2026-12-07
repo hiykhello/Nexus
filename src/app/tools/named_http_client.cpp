@@ -1,5 +1,4 @@
 module;
-#include <boost/corosio/io_context.hpp>
 #include <proxy/proxy_macros.h>
 module http.named_client;
 

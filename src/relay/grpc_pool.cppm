@@ -1,7 +1,4 @@
 // Borrowed-lease HTTP/2 gRPC multiplexed connection pool for proxy outbounds.
-module;
-#include <boost/capy/ex/run_async.hpp>
-
 module relay:grpc_pool;
 import std;
 import grpc.headers;

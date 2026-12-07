@@ -1,6 +1,4 @@
 // Cross-platform CONNECT-IP client system TUN host powered by EndpointSystemTunDevice.
-module;
-#include <boost/capy/ex/async_event.hpp>
 module cli.masque_tun;
 import std;
 import config;
@@ -382,8 +380,7 @@ namespace cli::tun_enabled {
         : options_(std::move(options)), outbound_(std::move(outbound)), lower_host_(std::move(lower_host)) {}
 
     MasqueTunHost::MasqueTunHost(config::MasqueClientEndpoint const& ep, std::optional<std::string> lower_host)
-        : lower_host_(std::move(lower_host)), on_demand_(ep.l3.on_demand),
-          on_demand_idle_timeout_(std::chrono::seconds(ep.l3.idle_timeout_s)) {
+        : lower_host_(std::move(lower_host)) {
         options_.interface_name = ep.l3.interface_name.empty() ? "masque0" : ep.l3.interface_name;
         options_.mtu = ep.l3.mtu;
         options_.route_includes = ep.advertise_routes;

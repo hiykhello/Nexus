@@ -1,6 +1,3 @@
-module;
-#include <boost/corosio/socket_option.hpp>
-
 module relay:reality_tcp_server;
 import std;
 import memory.budget;
@@ -86,7 +83,7 @@ namespace relay {
                 session.relaying = true; session.touched = Clock::now();
                 session.lifetime_deadline = session.started + std::chrono::minutes(10);
                 auto abortive = [](auto& socket) noexcept {
-                    (void)socket.set_option(::boost::corosio::socket_option::linger(true, 0));
+                    (void)socket.set_option(corosio::socket_option::linger(true, 0));
                 };
                 (void)co_await reality::fallback(session.client, session.target, probe->bytes(), suffix,
                     [&session] { session.touched = Clock::now(); }, abortive);

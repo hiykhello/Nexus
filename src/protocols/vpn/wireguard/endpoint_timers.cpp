@@ -6,12 +6,6 @@ import wireguard.crypto;
 import wireguard.session;
 
 namespace wireguard {
-    namespace {
-        auto failure(EndpointError code,std::optional<Error> protocol={}) -> std::unexpected<EndpointFailure> { return std::unexpected(EndpointFailure{code,protocol}); }
-        auto after(Clock::time_point now,Clock::duration delay) noexcept -> Clock::time_point {
-            return now.time_since_epoch()>Clock::duration::max()-delay ? Clock::time_point::max() : now+delay;
-        }
-    }
     auto Endpoint::poll(Clock::time_point now) -> std::expected<EndpointPoll,EndpointFailure> {
         auto checked=observe(now); if (!checked) return std::unexpected(checked.error());
         prune(now);

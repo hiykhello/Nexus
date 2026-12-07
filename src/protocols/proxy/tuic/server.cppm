@@ -35,7 +35,6 @@ export namespace tuic {
             Registry& registry;
             quic::SessionHandle owner;
             Hooks& app_hooks;
-            std::size_t session_slot = 0;
 
             auto changed() noexcept -> void { listener.notify(); }
             auto admit_authenticated(std::size_t user) noexcept -> bool
@@ -93,14 +92,14 @@ export namespace tuic {
             bool unauth_counted = false;
 #ifdef NEXUS_QUIC_RESUMPTION
             Bundle(Listener& parent,Registry& reg,quic::SessionHandle id,corosio::endpoint peer,std::unique_ptr<ServerTls> server_tls)
-                : tls(std::move(server_tls)), hooks{parent, reg, id, parent.hooks_, id.slot},
+                : tls(std::move(server_tls)), hooks{parent, reg, id, parent.hooks_},
                   memory(parent.options_.native_bytes), app(*tls, hooks, parent.users_, &parent.user_index_),
                   session(*tls,app,parent.local_),initial_peer(peer) {
                 app.set_issue_tickets(parent.options_.zero_rtt_handshake);
             }
 #else
             Bundle(Listener& parent,Registry& reg,quic::SessionHandle id,corosio::endpoint peer,std::optional<tls::ServerCredential>&& dynamic_credential)
-                : tls(std::move(dynamic_credential), parent.credential_, "h3", parent.ech_keys_), hooks{parent, reg, id, parent.hooks_, id.slot},
+                : tls(std::move(dynamic_credential), parent.credential_, "h3", parent.ech_keys_), hooks{parent, reg, id, parent.hooks_},
                   memory(parent.options_.native_bytes), app(tls, hooks, parent.users_, &parent.user_index_),
                   session(tls,app,parent.local_),initial_peer(peer) {}
 #endif

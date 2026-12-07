@@ -361,12 +361,6 @@ namespace cli {
         return st ? tailscale_outbound::cert_domains(st->endpoint_tag) : std::vector<std::string>{};
     }
 
-    auto tailscale_cert_provider_sync(ServiceHandle& handle, std::string_view sni) -> std::expected<bool, std::string> {
-        auto* st = static_cast<TailscaleCertProviderState*>(handle.state.get());
-        if (!st) return std::unexpected("Tailscale certificate-provider handle is empty");
-        return st->sync_now(sni, nullptr);
-    }
-
     auto tailscale_cert_provider_install_pem(
         ServiceHandle& handle, std::string_view domain, std::string_view cert_pem, std::string_view key_pem,
         std::int64_t not_before_epoch, std::int64_t not_after_epoch) -> std::expected<std::uint64_t, std::string> {

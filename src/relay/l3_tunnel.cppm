@@ -1,9 +1,3 @@
-module;
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/timeout.hpp>
-
 module relay:l3_tunnel;
 import std;
 import relay.l3_mux;

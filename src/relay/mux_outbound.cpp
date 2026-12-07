@@ -1,7 +1,6 @@
 // Outbound generic sing-mux / smux pool decorator wrapping any stream TunnelFactory.
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/ex/run_async.hpp>
 
 module relay;
 import std;

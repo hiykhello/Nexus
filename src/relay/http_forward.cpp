@@ -1,18 +1,11 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/backend.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/endpoint.hpp>
 
 module relay;
 import proxy.v4;
 import std;
+import capy;
+import corosio;
 import platform.socket_fast_io;
 import socks5;
 import rules;
@@ -75,13 +68,12 @@ namespace relay {
             co_return {error, n};
         }
         // Bounded high-throughput plain-TCP body copy using pooled 128 KiB buffers
-        // (and bounded zero-copy Linux splice on epoll for large Content-Length bodies).
+        // (and bounded zero-copy Linux splice for large Content-Length bodies).
         auto forward_fixed_plain(Session& session, io::tcp_socket& input, io::tcp_socket& output,
             bool upstream, std::uint64_t remaining, bool stop_on_drain = false) -> capy::task<bool> {
             auto stop = [&]() noexcept { return session.closed || (stop_on_drain && session.http_draining); };
             constexpr std::size_t kYieldBurstBytes = 512 * 1024;
-#if !BOOST_COROSIO_HAVE_LIBURING
-            if (remaining >= 64 * 1024 && session.splice_pipes && session.splice_pipe_pool) {
+            if (!session.meters_principal_bytes() && remaining >= 64 * 1024 && session.splice_pipes && session.splice_pipe_pool) {
                 if (auto lease = session.splice_pipes->try_acquire()) {
                     auto pipe = session.splice_pipe_pool->acquire();
                     if (pipe.valid()) {
@@ -139,7 +131,6 @@ namespace relay {
                     }
                 }
             }
-#endif
             DirectBufferPool::Lease pooled = (remaining >= 32 * 1024 && session.direct_buffers)
                 ? session.direct_buffers->try_acquire() : DirectBufferPool::Lease{};
             std::array<std::uint8_t, http::max_connect_header_bytes> small;

@@ -1,9 +1,4 @@
 // OpenVPN client cipher/filter helpers, endpoint utilities, remote ordering, and renegotiation state.
-module;
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-
 export module relay:openvpn_rekey;
 import std;
 import config;

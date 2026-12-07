@@ -225,3 +225,13 @@ export namespace wireguard {
         auto seed_initiation_timestamp(Timestamp const& ts) -> void { timestamps_.seed(ts); }
     };
 }
+
+namespace wireguard {
+    [[nodiscard]] inline auto failure(EndpointError code, std::optional<Error> protocol = {})
+        -> std::unexpected<EndpointFailure> {
+        return std::unexpected(EndpointFailure{code, protocol});
+    }
+    [[nodiscard]] inline auto after(Clock::time_point now, Clock::duration delay) noexcept -> Clock::time_point {
+        return now.time_since_epoch() > Clock::duration::max() - delay ? Clock::time_point::max() : now + delay;
+    }
+}

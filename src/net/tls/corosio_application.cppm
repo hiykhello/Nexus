@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <boost/corosio/wait_type.hpp>
 export module tls.corosio_application;
 import std;
 import tls.application_io;

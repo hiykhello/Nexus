@@ -1,8 +1,4 @@
 // OpenVPN client live soft-reset renegotiation state machine implementation.
-module;
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/task.hpp>
-
 module relay;
 import std;
 import crypto;

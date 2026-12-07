@@ -208,7 +208,6 @@ export namespace relay::udp_runtime {
             std::vector<std::pair<std::unique_ptr<Listener>,std::unique_ptr<Group>>> retired_dynamic;
             std::optional<detail::UdpDnsConfig> started_dns_config;
             dns::TlsQueryMaintenance dns_tls_maintenance;
-            std::vector<std::shared_ptr<void>> borrowed_owners;
         };
         static auto make_owned_generation() -> std::unique_ptr<Generation> {
             auto g = std::make_unique<Generation>();
@@ -331,9 +330,6 @@ export namespace relay::udp_runtime {
             }
         }
         [[nodiscard]] auto setup() noexcept -> Setup& { return gen_->setup; }
-        auto attach_owner(std::shared_ptr<void> owner) -> void {
-            if (gen_ && owner) gen_->borrowed_owners.push_back(std::move(owner));
-        }
         auto set_ingress(shadowsocks::detail::UdpListenerIngress& owner,std::uint64_t generation) noexcept -> void {
             gen_->ingress=&owner; gen_->generation=generation;
         }

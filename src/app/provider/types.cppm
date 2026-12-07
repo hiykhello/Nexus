@@ -21,6 +21,18 @@ export namespace provider {
         auto_detect, uri_list, base64_uri, clash_yaml, singbox_json, sip008_json, ovpn
     };
 
+    [[nodiscard]] inline auto parse_format(std::string_view fmt, bool allow_empty = false) noexcept
+        -> std::optional<ProviderFormat> {
+        if (fmt == "auto" || (allow_empty && fmt.empty())) return ProviderFormat::auto_detect;
+        if (fmt == "uri" || fmt == "uri-list") return ProviderFormat::uri_list;
+        if (fmt == "base64") return ProviderFormat::base64_uri;
+        if (fmt == "clash" || fmt == "clash-yaml") return ProviderFormat::clash_yaml;
+        if (fmt == "sing-box" || fmt == "singbox" || fmt == "singbox-json") return ProviderFormat::singbox_json;
+        if (fmt == "sip008") return ProviderFormat::sip008_json;
+        if (fmt == "ovpn" || fmt == "openvpn") return ProviderFormat::ovpn;
+        return std::nullopt;
+    }
+
     struct ParsedWireGuardPeer {
         std::string host;
         std::uint16_t port = 0;

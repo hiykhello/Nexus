@@ -30,7 +30,6 @@ export namespace endpoint {
         net::UdpEndpoint listen;
         packet::TunNetworkOptions network;
         platform::SocketBinding binding;
-        std::uint32_t startup_timeout_ms = 10000;
         std::size_t queue_packets = 64, queue_bytes = 1024 * 1024;
         bool require_cookie = false, default_route = false, auto_cookie = false;
         wireguard::Provider provider_profile = wireguard::Provider::standard;

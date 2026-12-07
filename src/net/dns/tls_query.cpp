@@ -327,7 +327,6 @@ namespace dns {
             explicit TlsPool(capy::execution_context&) {}
             auto stop() noexcept -> void { stopped_=true; for (auto const& c:connections_) c->close(Error::canceled); connections_.clear(); no_edns_.clear(); }
             auto resume() noexcept -> void {stopped_=false;}
-            auto reset() noexcept -> void { stop(); resume(); }
             auto supports_edns(std::shared_ptr<TlsProfile const> const& p,Endpoint ep) noexcept -> bool {
                 std::erase_if(no_edns_,[](auto const& e){return e.first.expired();});
                 return !std::ranges::any_of(no_edns_,[&](auto const& e){return e.second==ep && !e.first.owner_before(p) && !p.owner_before(e.first);});

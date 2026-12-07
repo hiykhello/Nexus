@@ -2,10 +2,6 @@ module;
 #include <csignal>
 #include <fcntl.h>
 #include <unistd.h>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module cli.watch_signal_arm;
 import std;

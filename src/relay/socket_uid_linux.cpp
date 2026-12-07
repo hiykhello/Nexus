@@ -9,15 +9,6 @@ module;
 #include <pwd.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module relay;
 import std;

@@ -7,9 +7,6 @@ import wireguard.cookie;
 import wireguard.crypto;
 
 namespace wireguard {
-    namespace {
-        auto failure(EndpointError code,std::optional<Error> protocol={}) -> std::unexpected<EndpointFailure> { return std::unexpected(EndpointFailure{code,protocol}); }
-    }
     auto Endpoint::clear_cookie_challenge() noexcept -> void {
         if (sending_ && sending_->kind==OutboundKind::cookie) sending_.reset();
         admission_.cancel();

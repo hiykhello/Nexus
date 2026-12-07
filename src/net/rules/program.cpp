@@ -276,7 +276,7 @@ namespace rules {
             while (j < program.instructions_.size() && run_eligible(program.instructions_[j]) &&
                    program.instructions_[j].domain_source == src) ++j;
             if (j - i >= 2) {
-                IndexedRun run{i, j, program.instructions_[i].first, program.instructions_[j - 1].last, j, j, src, 0};
+                IndexedRun run{j, program.instructions_[j - 1].last, j, j, src, 0};
                 auto run_id = static_cast<std::uint32_t>(program.runs_.size());
                 if (program.root_to_instr_.empty()) program.root_to_instr_.resize(m.roots_.size(), no_index);
                 for (std::size_t k = i; k < j; ++k) {

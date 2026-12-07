@@ -1,7 +1,4 @@
 // Generic inbound sing-mux/smux handler shared by VLESS, Trojan, and Shadowsocks-2022.
-module;
-#include <boost/capy/ex/run_async.hpp>
-
 export module relay:mux_inbound;
 import std;
 import capy;

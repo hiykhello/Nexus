@@ -16,8 +16,6 @@ export namespace cli::masque_enabled {
         std::atomic<std::uint64_t> packets_out{0};
         std::atomic<std::uint64_t> leases_acquired{0};
         std::atomic<std::uint64_t> leases_released{0};
-        std::vector<masque::AddressEntry> last_leased;
-        std::vector<masque::RouteEntry> last_routes;
     };
 
     auto make_ip_server_port(config::MasqueIpInbound const&, config::MasqueInbound const&,

@@ -51,7 +51,7 @@ export namespace dns_shared {
             Answer answer;
             std::optional<Negative> negative;
             std::uint64_t expires, discard, revision;
-            inline static std::atomic<std::size_t> live = 0, peak = 0;
+            inline static std::atomic<std::size_t> live = 0;
             Node(Budget::Lease lease_, Key key_, Answer answer_, std::optional<Negative> negative_, std::uint64_t expires_,
                  std::uint64_t discard_, std::uint64_t revision_);
             ~Node();
@@ -232,7 +232,6 @@ export namespace dns_shared {
 
         [[nodiscard]] auto reader(std::size_t index) -> Reader;
         [[nodiscard]] static auto live_nodes() noexcept -> std::size_t { return Node::live.load(std::memory_order_relaxed); }
-        [[nodiscard]] static auto peak_nodes() noexcept -> std::size_t { return Node::peak.load(std::memory_order_relaxed); }
         [[nodiscard]] auto fails_closed_on_allocation() const noexcept -> bool { return fail_closed_; }
         [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_.load(std::memory_order_acquire); }
         [[nodiscard]] auto supports_binding(std::size_t group, std::size_t first_reader, std::size_t readers) const noexcept -> bool {

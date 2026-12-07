@@ -1,6 +1,4 @@
 // Cross-platform CONNECT-IP system TUN route & packet filtering policy.
-module;
-#include <boost/capy/ex/async_event.hpp>
 export module cli.masque_tun_policy;
 import std;
 import capy;

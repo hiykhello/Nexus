@@ -1,10 +1,5 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/timeout.hpp>
 module relay;
 import std;
 import proxy.v4;

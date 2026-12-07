@@ -330,7 +330,6 @@ export namespace dns::doq_detail {
         explicit Pool(capy::execution_context&) {}
         auto stop() noexcept -> void { shutdown(); }
         auto resume() noexcept -> void { stopped_ = false; }
-        auto reset() noexcept -> void { stop(); resume(); }
         auto set_max_connections(std::size_t limit) noexcept -> void {
             max_connections_ = std::clamp<std::size_t>(limit, 1, max_connections_limit);
         }
@@ -480,8 +479,6 @@ export namespace dns::doq_detail {
     auto stop_quic_queries_with(corosio::io_context& c) noexcept -> void { if (auto* p = c.find_service<Pool<Policy>>()) p->stop(); }
     template<class Policy>
     auto resume_quic_queries_with(corosio::io_context& c) noexcept -> void { if (auto* p = c.find_service<Pool<Policy>>()) p->resume(); }
-    template<class Policy>
-    auto reset_quic_queries_with(corosio::io_context& c) noexcept -> void { if (auto* p = c.find_service<Pool<Policy>>()) p->reset(); }
     template<class Policy>
     auto make_quic_query_with(std::string_view server_name, std::string_view ca_file, platform::SocketBinding binding,
         std::chrono::milliseconds connect_timeout, bool early_data, QuicDnsDatagramFactory datagram)

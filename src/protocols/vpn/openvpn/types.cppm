@@ -221,15 +221,6 @@ export namespace openvpn {
         if (pushed.ping_restart_s) ping_restart_s = *pushed.ping_restart_s;
     }
 
-    struct Config {
-        std::string remote_host;
-        std::uint16_t remote_port = 1194;
-        Cipher cipher = Cipher::aes_256_gcm;
-        std::uint32_t peer_id = 0;
-        std::uint32_t replay_window = 64;
-        std::uint16_t mtu = 1400;
-    };
-
     struct ControlPacket {
         Opcode opcode = Opcode::control_v1;
         std::uint8_t key_id = 0;

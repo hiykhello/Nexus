@@ -268,32 +268,4 @@ namespace shadowsocks {
         if (!header) return std::unexpected(UdpCipherError::crypto);
         return open_udp_aes_body_into(psk,*header,packet.subspan(16),body_output);
     }
-
-    auto seal_udp(std::span<std::uint8_t const> psk,std::span<std::uint8_t const,16> header,
-                  std::span<std::uint8_t const> body,CipherMethod method,
-                  std::span<std::array<std::uint8_t,32> const> identities) -> std::expected<std::vector<std::uint8_t>,UdpCipherError> {
-        if (psk.size()!=32 && (psk.size()!=16 || method!=CipherMethod::aes))
-            return std::unexpected(UdpCipherError::invalid_key);
-        if (identities.size()>8 || (!identities.empty() && method!=CipherMethod::aes))
-            return std::unexpected(UdpCipherError::invalid_key);
-        auto const overhead=udp_cipher_overhead(method)+16*identities.size();
-        if (body.size()>max_packet-overhead) return std::unexpected(UdpCipherError::invalid_length);
-        std::vector<std::uint8_t> out(overhead+body.size());
-        auto sealed=seal_udp_into(psk,header,body,out,method,identities);
-        if (!sealed) return std::unexpected(sealed.error());
-        return out;
-    }
-
-    auto open_udp(std::span<std::uint8_t const> psk,std::span<std::uint8_t const> packet,CipherMethod method)
-        -> std::expected<UdpPlaintext,UdpCipherError> {
-        if (psk.size()!=32 && (psk.size()!=16 || method!=CipherMethod::aes))
-            return std::unexpected(UdpCipherError::invalid_key);
-        if (packet.size()<udp_cipher_overhead(method) || packet.size()>max_packet)
-            return std::unexpected(UdpCipherError::invalid_length);
-        auto const body_len=packet.size()-udp_cipher_overhead(method);
-        std::vector<std::uint8_t> body(body_len);
-        auto opened=open_udp_into(psk,packet,body,method);
-        if (!opened) return std::unexpected(opened.error());
-        return UdpPlaintext{opened->separate_header,std::move(body)};
-    }
 }

@@ -1,11 +1,4 @@
 // Thread-per-core SharedWorkerPool and Server pooled-worker lifecycle implementation.
-module;
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/delay.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/endpoint.hpp>
-
 module relay;
 import std;
 import capy;

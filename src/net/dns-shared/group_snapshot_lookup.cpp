@@ -9,9 +9,7 @@ namespace dns_shared {
         std::uint64_t expires_, std::uint64_t discard_, std::uint64_t revision_)
         : lease(std::move(lease_)), key(std::move(key_)), answer(std::move(answer_)), negative(negative_),
           expires(expires_), discard(discard_), revision(revision_) {
-        auto count = live.fetch_add(1, std::memory_order_relaxed) + 1;
-        auto previous = peak.load(std::memory_order_relaxed);
-        while (previous < count && !peak.compare_exchange_weak(previous, count, std::memory_order_relaxed)) {}
+        live.fetch_add(1, std::memory_order_relaxed);
     }
     GroupSnapshot::Node::~Node() { live.fetch_sub(1, std::memory_order_relaxed); }
 

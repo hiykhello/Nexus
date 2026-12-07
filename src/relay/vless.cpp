@@ -1,21 +1,11 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/ex/run.hpp>
-#include <boost/capy/ex/async_mutex.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/shutdown_type.hpp>
 
 module relay;
 import proxy.v4;
 import std;
+import capy;
+import corosio;
 import coro.quitter;
 import socks5;
 import rules;

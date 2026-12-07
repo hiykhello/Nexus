@@ -244,12 +244,7 @@ namespace cli::masque_enabled {
                     if (leased_.empty()) leased_ = pool_.acquire();
                     if (leased_.empty()) return false;
                     open_ = true;
-                    if (hooks_) {
-                        hooks_->leases_acquired.fetch_add(1, std::memory_order_relaxed);
-                        std::lock_guard lock(hooks_->mu);
-                        hooks_->last_leased = leased_;
-                        hooks_->last_routes = routes_;
-                    }
+                    if (hooks_) hooks_->leases_acquired.fetch_add(1, std::memory_order_relaxed);
                     return true;
                 } catch (...) {
                     return false;

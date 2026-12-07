@@ -80,10 +80,8 @@ namespace relay::reverse_tunnel {
         return Frame{.kind = FrameKind::open_stream, .stream_id = stream_id};
     }
 
-    auto TunnelSession::on_data(std::uint32_t stream_id, std::size_t bytes) -> std::expected<void, std::string> {
-        auto it = streams_.find(stream_id);
-        if (it == streams_.end()) return std::unexpected("unknown stream");
-        it->second.bytes_relayed += bytes;
+    auto TunnelSession::on_data(std::uint32_t stream_id, std::size_t) -> std::expected<void, std::string> {
+        if (!streams_.contains(stream_id)) return std::unexpected("unknown stream");
         return {};
     }
 

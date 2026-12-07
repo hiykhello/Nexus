@@ -1,7 +1,4 @@
 // Trojan inbound fallback target selection, zero-byte-loss header probe, and decoy relay.
-module;
-#include <boost/corosio/socket_option.hpp>
-
 module relay:trojan_fallback;
 import std;
 import capy;
@@ -209,7 +206,7 @@ namespace relay::trojan_in {
             }
         }
         auto abort_both = [&]() noexcept {
-            (void)session.target.set_option(::boost::corosio::socket_option::linger(true, 0));
+            (void)session.target.set_option(corosio::socket_option::linger(true, 0));
             tls_stream.cancel();
             session.target.close();
         };

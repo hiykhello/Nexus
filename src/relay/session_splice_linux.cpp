@@ -3,13 +3,11 @@ module;
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/tcp_socket.hpp>
 
 module relay;
 import std;
+import capy;
+import corosio;
 
 namespace relay {
     namespace {

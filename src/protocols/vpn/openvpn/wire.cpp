@@ -12,18 +12,6 @@ namespace openvpn {
         [[nodiscard]] auto read_be32(std::span<std::uint8_t const> s) noexcept -> std::uint32_t { return encoding::read_be32(s.first<4>()); }
         [[nodiscard]] auto read_be64(std::span<std::uint8_t const> s) noexcept -> std::uint64_t { return encoding::read_be64(s.first<8>()); }
 
-        [[nodiscard]] auto eq_icase_wire(std::string_view a, std::string_view b) noexcept -> bool {
-            if (a.size() != b.size()) return false;
-            for (std::size_t i = 0; i < a.size(); ++i) {
-                unsigned char ca = static_cast<unsigned char>(a[i]);
-                unsigned char cb = static_cast<unsigned char>(b[i]);
-                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
-                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
-                if (ca != cb) return false;
-            }
-            return true;
-        }
-
         [[nodiscard]] auto trim_ascii_wire(std::string_view s) noexcept -> std::string_view {
             while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
                 s.remove_prefix(1);

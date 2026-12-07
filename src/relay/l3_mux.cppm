@@ -1,10 +1,4 @@
 // Shared user-space L3 IP <-> active TCP / UDP-NAT multiplexer for WireGuard & CONNECT-IP outbounds.
-module;
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-
 export module relay.l3_mux;
 import std;
 import containers.ring_queue;

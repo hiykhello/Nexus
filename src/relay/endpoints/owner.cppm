@@ -183,7 +183,6 @@ export namespace endpoint {
         std::optional<Lease> lease_;
         [[no_unique_address]] DnsPolicy dns_;
         bool started_=false,stopped_=false,early_unverified_=false;
-        std::uint64_t input_drops_=0;
         static auto options(Wireguard const& config) -> wireguard::PortOptions {
             wireguard::PortOptions result; result.business_packets=config.queue_packets; result.business_bytes=config.queue_bytes; result.require_cookie=config.require_cookie;result.auto_cookie=config.auto_cookie;
             return result;
@@ -339,7 +338,6 @@ export namespace endpoint {
                 if (progress->device.input_error) {
                     auto error=std::get_if<wireguard::PortFailure>(&*progress->device.input_error);
                     if (!error || (error->code!=wireguard::PortError::no_route && error->code!=wireguard::PortError::configuration)) return std::unexpected("endpoint TUN input failed");
-                    ++input_drops_;
                 }
                 short network=static_cast<short>((progress->network.read_paused ? 0 : a::POLLIN)|(progress->network.write_blocked ? a::POLLOUT : 0));
                 short device=static_cast<short>((progress->device.input_backpressured ? 0 : a::POLLIN)|(progress->device.output_backpressured ? a::POLLOUT : 0));

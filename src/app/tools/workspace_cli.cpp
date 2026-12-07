@@ -68,17 +68,6 @@ namespace {
         return {};
     }
 
-    auto parse_format(std::string_view fmt) -> std::optional<provider::ProviderFormat> {
-        if (fmt.empty() || fmt == "auto") return provider::ProviderFormat::auto_detect;
-        if (fmt == "uri") return provider::ProviderFormat::uri_list;
-        if (fmt == "base64") return provider::ProviderFormat::base64_uri;
-        if (fmt == "clash") return provider::ProviderFormat::clash_yaml;
-        if (fmt == "sing-box" || fmt == "singbox") return provider::ProviderFormat::singbox_json;
-        if (fmt == "sip008") return provider::ProviderFormat::sip008_json;
-        if (fmt == "ovpn" || fmt == "openvpn") return provider::ProviderFormat::ovpn;
-        return std::nullopt;
-    }
-
     auto cmd_compose(int argc, char** argv) -> int {
         std::string ws_p, host_p, sec_d, active_id, emit_p, raw_kdl_p;
         std::vector<std::string> prev_secrets;
@@ -169,7 +158,7 @@ namespace {
             } else std::cerr << "workspace refresh-subscription: " << msg << '\n';
             return 1;
         };
-        auto fmt = parse_format(fmt_s);
+        auto fmt = provider::parse_format(fmt_s, true);
         if (!fmt) return emit_err("unsupported --format: " + fmt_s);
         std::int64_t now_ms = 0;
         if (!now_s.empty()) {

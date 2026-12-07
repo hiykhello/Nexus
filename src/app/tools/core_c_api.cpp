@@ -28,17 +28,6 @@ namespace {
         dst[n] = '\0';
     }
 
-    auto parse_provider_format(char const* format) -> std::optional<provider::ProviderFormat> {
-        std::string_view fmt = format ? std::string_view(format) : std::string_view("auto");
-        if (fmt == "auto" || fmt.empty()) return provider::ProviderFormat::auto_detect;
-        if (fmt == "clash" || fmt == "clash-yaml") return provider::ProviderFormat::clash_yaml;
-        if (fmt == "singbox" || fmt == "sing-box" || fmt == "singbox-json") return provider::ProviderFormat::singbox_json;
-        if (fmt == "uri" || fmt == "uri-list") return provider::ProviderFormat::uri_list;
-        if (fmt == "base64") return provider::ProviderFormat::base64_uri;
-        if (fmt == "sip008") return provider::ProviderFormat::sip008_json;
-        return std::nullopt;
-    }
-
     auto write_json_result(bool ok, std::vector<std::string> const& errors, std::string_view json,
         char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) noexcept -> int {
         if (!ok && !errors.empty()) write_c_buf(errors.front(), err_buf, err_cap);
@@ -261,7 +250,7 @@ extern "C" {
                 write_c_buf("input_text must not be null", err_buf, err_cap);
                 return -1;
             }
-            auto parsed_fmt = parse_provider_format(format);
+            auto parsed_fmt = provider::parse_format(format ? std::string_view(format) : std::string_view{}, true);
             if (!parsed_fmt) {
                 write_c_buf("unsupported config format", err_buf, err_cap);
                 return -1;
@@ -378,7 +367,7 @@ extern "C" {
                 write_c_buf("workspace_json, subscription_id, and payload_text must not be null", err_buf, err_cap);
                 return -1;
             }
-            auto parsed_fmt = parse_provider_format(format);
+            auto parsed_fmt = provider::parse_format(format ? std::string_view(format) : std::string_view{}, true);
             if (!parsed_fmt) { write_c_buf("unsupported config format", err_buf, err_cap); return -1; }
             provider::WorkspaceRefreshOptions opts{
                 .subscription_id = subscription_id,

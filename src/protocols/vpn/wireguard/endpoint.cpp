@@ -10,9 +10,6 @@ import wireguard.routing;
 import wireguard.session;
 
 namespace wireguard {
-    namespace {
-        auto failure(EndpointError code,std::optional<Error> protocol={}) -> std::unexpected<EndpointFailure> { return std::unexpected(EndpointFailure{code,protocol}); }
-    }
     auto Endpoint::valid_address(EndpointAddress const& peer) noexcept -> bool {
         return admission::valid_source(peer);
     }

@@ -223,8 +223,8 @@ export namespace rules {
             std::size_t source_index = 0;
         };
         struct IndexedRun {
-            std::size_t start_instr = 0, end_instr = 0;
-            std::size_t root_first = 0, root_last = 0;
+            std::size_t end_instr = 0;
+            std::size_t root_last = 0;
             std::size_t first_ip_instr = 0, first_domain_instr = 0;
             DomainSource domain_source = DomainSource::explicit_target;
             std::uint8_t flags = 0;

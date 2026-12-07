@@ -1,14 +1,5 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 
 module relay;
 import std;

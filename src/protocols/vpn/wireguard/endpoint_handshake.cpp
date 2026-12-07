@@ -11,12 +11,6 @@ import wireguard.routing;
 import wireguard.session;
 
 namespace wireguard {
-    namespace {
-        auto failure(EndpointError code,std::optional<Error> protocol={}) -> std::unexpected<EndpointFailure> { return std::unexpected(EndpointFailure{code,protocol}); }
-        auto after(Clock::time_point now,Clock::duration delay) noexcept -> Clock::time_point {
-            return now.time_since_epoch()>Clock::duration::max()-delay ? Clock::time_point::max() : now+delay;
-        }
-    }
     auto Endpoint::initiate(HandshakeRequest request,std::uint32_t seed,crypto::X25519Private ephemeral,Timestamp const& timestamp,
         std::chrono::milliseconds jitter,Clock::time_point now,IndexMode mode) -> std::expected<EndpointDatagram,EndpointFailure> {
         auto checked=observe(now); if (!checked) return std::unexpected(checked.error());

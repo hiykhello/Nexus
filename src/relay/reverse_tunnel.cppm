@@ -29,7 +29,6 @@ export namespace relay::reverse_tunnel {
         std::uint32_t id = 0;
         bool local_fin = false;
         bool remote_fin = false;
-        std::uint64_t bytes_relayed = 0;
     };
 
     [[nodiscard]] auto encode_frame(Frame const& f) -> std::expected<std::vector<std::uint8_t>, std::string>;

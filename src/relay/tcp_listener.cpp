@@ -1,24 +1,9 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/backend.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/endpoint.hpp>
-#ifdef NEXUS_TEST_ROOT_LAUNCH
-#include <boost/capy/ex/frame_allocator.hpp>
-#endif
-#include <boost/corosio/delay.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module relay;
 import std;
+import capy;
 import functional;
 import relay.dns_backend;
 import relay.dns_state;

@@ -1,13 +1,4 @@
 // Event-driven zero-poll OpenVPN UDP/TCP transport and live soft-reset implementation.
-module;
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
-
 module relay;
 import std;
 import crypto;

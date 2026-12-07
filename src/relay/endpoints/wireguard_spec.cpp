@@ -169,7 +169,6 @@ namespace endpoint {
         out.listen = net::UdpEndpoint{6, {}, cfg.listen_port};
         out.network.mtu = cfg.l3.mtu;
         out.binding = cfg.tcp_options.binding;
-        out.startup_timeout_ms = cfg.connect_timeout_ms;
         out.provider_profile = cfg.warp ? wireguard::Provider::warp : wireguard::Provider::standard;
         out.reserved = cfg.reserved;
         auto add_addr = [&](packet::TunAddress a) -> bool {

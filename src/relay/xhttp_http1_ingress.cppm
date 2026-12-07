@@ -1,6 +1,3 @@
-module;
-#include <boost/capy/ex/run.hpp>
-
 module relay:xhttp_http1_ingress;
 import std;
 import memory.budget;
@@ -95,7 +92,7 @@ namespace relay::vless_xhttp {
                     auto [error] = co_await corosio::timeout(split->paired.wait(), split->sides.deadline);
                     (void)error;
                 };
-                co_await boost::capy::run(session.stop.get_token())(wait());
+                co_await capy::run(session.stop.get_token())(wait());
             }
             if (close) co_return;
         }

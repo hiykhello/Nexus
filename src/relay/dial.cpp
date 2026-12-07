@@ -1,18 +1,5 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/cond.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 module relay;
 import proxy.v4;
 import std;
@@ -261,8 +248,6 @@ namespace relay {
                     error=std::make_error_code(std::errc::timed_out);
                     continue;
                 }
-                // Upstream leaves the last failed socket open; close it before
-                // starting a tunnel or leaving the candidate loop.
                 if (attempted && error!=std::errc::timed_out) error=connect_error;
                 if (policy_error) co_return 1;
                 if (route && route->outbound>=static_cast<std::size_t>(RouteAction::vless)) {

@@ -1,6 +1,3 @@
-module;
-#include <boost/capy/ex/run_async.hpp>
-
 module relay:naive_outbound_h2;
 import std;
 import crypto;

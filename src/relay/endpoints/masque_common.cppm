@@ -1,9 +1,5 @@
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
 
 module relay:masque_common;
 import std;

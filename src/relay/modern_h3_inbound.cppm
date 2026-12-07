@@ -1,6 +1,3 @@
-module;
-#include <boost/corosio/socket_option.hpp>
-
 module relay:modern_h3_inbound;
 import std;
 import functional;

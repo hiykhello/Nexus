@@ -56,17 +56,11 @@ namespace cli {
                 }
             } catch (...) {}
         };
-        shared->set_store_hooks(
-            [weak, report_error]() {
-                if (auto p = weak.lock()) {
-                    if (auto r = p->flush(); !r) report_error("flush", r.error());
-                }
-            },
-            [weak, report_error]() {
-                if (auto p = weak.lock()) {
-                    if (auto r = p->stop(); !r) report_error("stop", r.error());
-                }
-            });
+        shared->set_flush_hook([weak, report_error]() {
+            if (auto p = weak.lock()) {
+                if (auto r = p->flush(); !r) report_error("flush", r.error());
+            }
+        });
         if (!shared->add_pool(spec.first, spec.last, std::move(*pool)) || !shared->seal())
             return std::unexpected("cannot register durable FakeIP pool");
         return shared;

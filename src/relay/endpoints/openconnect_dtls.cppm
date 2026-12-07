@@ -1,15 +1,4 @@
 // Event-driven OpenConnect DTLS 1.2 UDP transport + automatic CSTP fallback helper.
-module;
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/async_event.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
-
 export module relay:openconnect_dtls;
 import std;
 import capy;

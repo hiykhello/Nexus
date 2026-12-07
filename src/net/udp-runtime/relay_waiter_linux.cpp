@@ -3,8 +3,6 @@ module;
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module ss_udp.relay_waiter;
 import std;

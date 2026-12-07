@@ -1,7 +1,4 @@
 // Exported Server class and TcpAdmission declarations for proxy runtime.
-module;
-#include <boost/corosio/backend.hpp>
-
 export module relay:server_interface;
 import std;
 import capy;

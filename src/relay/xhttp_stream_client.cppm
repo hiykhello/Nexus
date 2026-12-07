@@ -1,6 +1,3 @@
-module;
-#include <boost/capy/ex/run.hpp>
-
 module relay:xhttp_stream_client;
 import std;
 import crypto;
@@ -123,7 +120,7 @@ namespace relay::vless_xhttp {
         }
     public:
         auto start(Clock::time_point until) -> capy::task<bool> {
-            co_return co_await boost::capy::run(stop_.get_token())(start_impl(until));
+            co_return co_await capy::run(stop_.get_token())(start_impl(until));
         }
         auto last_http_status() const noexcept -> std::uint16_t { return last_http_status_; }
         auto read(std::span<std::uint8_t> output, Deadline until = {})
@@ -152,7 +149,7 @@ namespace relay::vless_xhttp {
         }
     public:
         auto send(std::span<std::uint8_t const> input, Deadline until = {}) -> capy::task<bool> {
-            co_return co_await boost::capy::run(stop_.get_token())(send_impl(input, until));
+            co_return co_await capy::run(stop_.get_token())(send_impl(input, until));
         }
         auto close_output(Deadline until = {}) -> capy::task<bool> {
             if (stopped_) co_return false;

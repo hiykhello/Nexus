@@ -1,6 +1,3 @@
-module;
-#include <boost/capy/ex/run_async.hpp>
-
 module relay:naive_outbound_h3;
 import std;
 import proxy.v4;

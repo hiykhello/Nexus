@@ -1,7 +1,3 @@
-module;
-#include <boost/capy/task.hpp>
-#include <boost/corosio/delay.hpp>
-
 module relay;
 import std;
 import dns.tls_query;

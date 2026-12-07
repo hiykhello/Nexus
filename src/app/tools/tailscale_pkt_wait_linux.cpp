@@ -3,8 +3,6 @@ module;
 #include <fcntl.h>
 #include <sys/epoll.h>
 #include <unistd.h>
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <boost/corosio/wait_type.hpp>
 
 module cli.tailscale_pkt_wait;
 import std;

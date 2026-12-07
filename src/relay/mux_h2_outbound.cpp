@@ -1,7 +1,6 @@
 // Outbound h2mux (HTTP/2 multiplex over nghttp2) pool decorator wrapping any stream TunnelFactory.
 module;
 #include <proxy/proxy_macros.h>
-#include <boost/capy/ex/run_async.hpp>
 
 module relay;
 import std;

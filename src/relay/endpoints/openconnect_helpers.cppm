@@ -1,9 +1,4 @@
 // OpenConnect TLS connector adapters and secret/credential loader.
-module;
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-
 export module relay:openconnect_helpers;
 import std;
 import config;

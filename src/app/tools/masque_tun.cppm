@@ -21,8 +21,6 @@ export namespace cli::tun_enabled {
         config::MasqueOutbound outbound_;
         std::optional<std::string> lower_host_;
         std::optional<std::string> config_error_;
-        bool on_demand_ = false;
-        std::chrono::seconds on_demand_idle_timeout_{0};
         std::vector<std::string> static_local_addresses_;
         std::vector<packet::TunCidr> static_addresses_;
         std::unique_ptr<masque::ClientProfile> profile_;

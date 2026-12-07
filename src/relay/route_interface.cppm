@@ -132,7 +132,6 @@ namespace relay {
     }
     export struct GroupTagMap {
         std::vector<std::string> selector_names;
-        std::vector<std::optional<std::size_t>> indexed_rule_groups;
         std::vector<std::optional<std::size_t>> ordered_rule_groups;
         std::optional<std::size_t> default_group;
         std::vector<std::optional<std::size_t>> unique_outbound_group;
@@ -140,8 +139,8 @@ namespace relay {
         [[nodiscard]] auto resolve(bool ordered, std::optional<std::size_t> rule, std::size_t outbound) const noexcept
             -> std::optional<std::size_t> {
             if (rule) {
-                auto const& vec = ordered ? ordered_rule_groups : indexed_rule_groups;
-                if (*rule < vec.size() && vec[*rule]) return vec[*rule];
+                if (ordered && *rule < ordered_rule_groups.size() && ordered_rule_groups[*rule])
+                    return ordered_rule_groups[*rule];
             } else if (default_group) {
                 return default_group;
             }

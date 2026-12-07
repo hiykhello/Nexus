@@ -8,10 +8,6 @@ export namespace rules {
     inline constexpr std::uint32_t nxmm_flag_ip_cidr_source = 1u;
 
     class MmapMatcher {
-        struct SpanRef { std::uint32_t off, len; };
-        struct V4Range { std::uint32_t first, last; };
-        struct V6Range { std::array<std::uint8_t, 16> first, last; };
-
         std::shared_ptr<void const> owner_;
         std::span<std::uint8_t const> buf_;
         std::uint32_t exact_count_ = 0, suffix_count_ = 0, v4_count_ = 0, v6_count_ = 0;
@@ -40,7 +36,6 @@ export namespace rules {
         [[nodiscard]] auto suffix_count() const noexcept -> std::uint32_t { return suffix_count_; }
         [[nodiscard]] auto v4_count() const noexcept -> std::uint32_t { return v4_count_; }
         [[nodiscard]] auto v6_count() const noexcept -> std::uint32_t { return v6_count_; }
-        [[nodiscard]] auto arena_bytes() const noexcept -> std::uint32_t { return arena_bytes_; }
         [[nodiscard]] auto tail_beve_bytes() const noexcept -> std::uint32_t { return tail_beve_bytes_; }
         [[nodiscard]] auto ip_cidr_match_source() const noexcept -> bool { return ip_cidr_match_source_; }
         [[nodiscard]] auto has_domain() const noexcept -> bool { return exact_count_ > 0 || suffix_count_ > 0; }

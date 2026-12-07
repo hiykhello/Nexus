@@ -277,7 +277,6 @@ export namespace dns::doh_detail {
             handshakes_.clear();
         }
         auto resume() noexcept -> void { stopped_ = false; }
-        auto reset() noexcept -> void { stop(); resume(); }
         [[nodiscard]] auto stopped() const noexcept -> bool { return stopped_; }
         auto reap(Clock::time_point now) noexcept -> void {
             std::erase_if(handshakes_, [](auto const& handshake) { return handshake->unused(); });
@@ -325,8 +324,4 @@ export namespace dns::doh_detail {
             return connection;
         }
     };
-
-    inline auto reset_pool(Io& context) noexcept -> void {
-        if (auto* pool = context.find_service<HttpsPool>()) pool->reset();
-    }
 }

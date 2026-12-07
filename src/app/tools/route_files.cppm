@@ -72,8 +72,6 @@ export namespace cli {
         std::string etag;
         bool unchanged = false;
         std::uint64_t fetched_at = 0;
-        std::uint64_t remaining_ms = 0;
-        bool from_fresh_cache = false;
     };
     struct FreshRulesetCacheHit {
         std::string body;

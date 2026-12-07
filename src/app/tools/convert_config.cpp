@@ -9,18 +9,6 @@ namespace {
         "[--inbound-type mixed|socks5|http] [--default-group <name>] [--ca-file <path>] "
         "[--include <regex>] [--exclude <regex>] [--tag-prefix <prefix>] "
         "[-o <output>] <input|->\n";
-
-    auto parse_format(std::string_view s) -> std::optional<provider::ProviderFormat> {
-        using F = provider::ProviderFormat;
-        if (s == "auto") return F::auto_detect;
-        if (s == "uri" || s == "uri-list") return F::uri_list;
-        if (s == "base64") return F::base64_uri;
-        if (s == "clash" || s == "clash-yaml") return F::clash_yaml;
-        if (s == "sing-box" || s == "singbox" || s == "singbox-json") return F::singbox_json;
-        if (s == "sip008") return F::sip008_json;
-        if (s == "ovpn" || s == "openvpn") return F::ovpn;
-        return std::nullopt;
-    }
 }
 
 auto nexus_convert_config(int argc, char** argv) -> int {
@@ -41,7 +29,7 @@ auto nexus_convert_config(int argc, char** argv) -> int {
         else if (arg == "--inline-placeholders") opts.inline_placeholders = true;
         else if (arg == "--from") {
             auto v = next(); if (!v) return v.error();
-            auto f = parse_format(*v);
+            auto f = provider::parse_format(*v);
             if (!f) { std::cerr << "unsupported --from format: " << *v << '\n'; return 2; }
             opts.format = *f;
         } else if (arg == "--secrets-dir") {

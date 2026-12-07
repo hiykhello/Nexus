@@ -1,6 +1,3 @@
-module;
-#include <boost/corosio/socket_option.hpp>
-
 module relay:xhttp_http3_listener;
 import std;
 import hysteria2.transport_options;
