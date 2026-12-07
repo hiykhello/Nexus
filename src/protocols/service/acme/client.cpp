@@ -58,6 +58,63 @@ namespace acme {
             return true;
         }
 
+        struct UrlOrigin {
+            bool tls = false;
+            std::string host_lower;
+            std::uint16_t port = 0;
+            auto operator==(UrlOrigin const&) const -> bool = default;
+        };
+
+        auto is_loopback_host(std::string_view host) noexcept -> bool {
+            return host == "127.0.0.1" || host == "::1" || host == "localhost";
+        }
+
+        auto parse_url_origin(std::string_view url) -> std::expected<UrlOrigin, std::string> {
+            if (url.empty() || std::ranges::any_of(url, [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }))
+                return std::unexpected("ACME invalid URL");
+            UrlOrigin out{};
+            if (url.starts_with("https://")) { out.tls = true; out.port = 443; url.remove_prefix(8); }
+            else if (url.starts_with("http://")) { out.tls = false; out.port = 80; url.remove_prefix(7); }
+            else return std::unexpected("ACME unsupported URL scheme");
+            auto slash = url.find_first_of("/?#");
+            auto auth = slash == std::string_view::npos ? url : url.substr(0, slash);
+            if (auth.empty() || auth.contains('@')) return std::unexpected("ACME invalid URL authority");
+            std::string_view host;
+            std::string_view port_sv;
+            if (auth.starts_with('[')) {
+                auto rb = auth.find(']');
+                if (rb == std::string_view::npos) return std::unexpected("ACME malformed IPv6 URL");
+                host = auth.substr(1, rb - 1);
+                if (rb + 1 < auth.size()) {
+                    if (auth[rb + 1] != ':') return std::unexpected("ACME malformed IPv6 URL");
+                    port_sv = auth.substr(rb + 2);
+                }
+            } else if (auto col = auth.rfind(':'); col != std::string_view::npos) {
+                host = auth.substr(0, col);
+                port_sv = auth.substr(col + 1);
+            } else host = auth;
+            if (host.empty()) return std::unexpected("ACME empty URL host");
+            if (!port_sv.empty()) {
+                unsigned p = 0;
+                auto [e, ec] = std::from_chars(port_sv.data(), port_sv.data() + port_sv.size(), p);
+                if (ec != std::errc{} || e != port_sv.data() + port_sv.size() || !p || p > 65535)
+                    return std::unexpected("ACME invalid URL port");
+                out.port = static_cast<std::uint16_t>(p);
+            }
+            out.host_lower.reserve(host.size());
+            for (char c : host) out.host_lower.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+            return out;
+        }
+
+        auto check_same_origin(UrlOrigin const& expected, std::string_view url, std::string_view label)
+            -> std::expected<void, std::string> {
+            auto parsed = parse_url_origin(url);
+            if (!parsed) return std::unexpected(std::format("ACME {}: {}", label, parsed.error()));
+            if (*parsed != expected)
+                return std::unexpected(std::format("ACME {} origin mismatch (SSRF/downgrade blocked)", label));
+            return {};
+        }
+
         auto post_jws(EcAccountKey const& key, std::string_view url, std::string_view payload,
                       std::string_view kid, AcmeDirectory const& dir, std::string& nonce, HttpExchangeFn http)
             -> std::expected<HttpResponse, std::string> {
@@ -76,12 +133,14 @@ namespace acme {
             return resp;
         }
 
-        auto prepare_challenges_with_dir(AcmeDirectory const& dir, AcmeOrder const& order, ChallengeType preferred,
-                                         EcAccountKey const& key, std::string_view kid, std::string& nonce,
-                                         HttpExchangeFn http)
+        auto prepare_challenges_with_dir(AcmeDirectory const& dir, UrlOrigin const& origin, AcmeOrder const& order,
+                                         ChallengeType preferred, EcAccountKey const& key, std::string_view kid,
+                                         std::string& nonce, HttpExchangeFn http)
             -> std::expected<std::vector<std::pair<std::string, AcmeChallenge>>, std::string> {
             std::vector<std::pair<std::string, AcmeChallenge>> out;
             for (auto const& authz_url : order.authorizations) {
+                if (auto ok = check_same_origin(origin, authz_url, "authorization URL"); !ok)
+                    return std::unexpected(ok.error());
                 auto resp = post_jws(key, authz_url, {}, kid, dir, nonce, http);
                 if (!resp) return std::unexpected(resp.error());
                 if (resp->status < 200 || resp->status >= 300)
@@ -92,24 +151,22 @@ namespace acme {
                 auto it = std::ranges::find_if(authz->challenges, [&](auto const& c) { return c.type == want; });
                 if (it == authz->challenges.end())
                     return std::unexpected(std::format("ACME authz {} lacks {}", authz->identifier.value, want));
+                if (auto ok = check_same_origin(origin, it->url, "challenge URL"); !ok)
+                    return std::unexpected(ok.error());
                 auto ka = key.key_authorization(it->token);
                 if (!ka) return std::unexpected(ka.error());
-                std::string record = authz->identifier.value;
-                if (preferred == ChallengeType::dns01) {
-                    auto txt = key.dns01_txt_value(it->token);
-                    if (!txt) return std::unexpected(txt.error());
-                    record = std::format("_acme-challenge.{}={}", authz->identifier.value, *txt);
-                } else if (preferred == ChallengeType::http01) {
-                    record = std::format("/.well-known/acme-challenge/{}", it->token);
-                }
                 out.emplace_back(authz->identifier.value,
-                    AcmeChallenge{preferred, it->url, it->token, it->status, std::move(*ka), std::move(record)});
+                    AcmeChallenge{preferred, it->url, it->token, it->status, std::move(*ka)});
             }
             return out;
         }
     }
 
     auto fetch_directory(std::string_view url, HttpExchangeFn http) -> std::expected<AcmeDirectory, std::string> {
+        auto origin = parse_url_origin(url);
+        if (!origin) return std::unexpected(origin.error());
+        if (!origin->tls && !is_loopback_host(origin->host_lower))
+            return std::unexpected("ACME directory URL must use https:// (http:// allowed only on loopback)");
         auto resp = http({"GET", url, {}, {}});
         if (!resp) return std::unexpected(resp.error());
         if (resp->status < 200 || resp->status >= 300)
@@ -118,6 +175,9 @@ namespace acme {
         if (!parsed) return std::unexpected(parsed.error());
         if (parsed->newNonce.empty() || parsed->newAccount.empty() || parsed->newOrder.empty())
             return std::unexpected("ACME directory missing required endpoints");
+        if (auto ok = check_same_origin(*origin, parsed->newNonce, "newNonce"); !ok) return std::unexpected(ok.error());
+        if (auto ok = check_same_origin(*origin, parsed->newAccount, "newAccount"); !ok) return std::unexpected(ok.error());
+        if (auto ok = check_same_origin(*origin, parsed->newOrder, "newOrder"); !ok) return std::unexpected(ok.error());
         return AcmeDirectory{std::move(parsed->newNonce), std::move(parsed->newAccount), std::move(parsed->newOrder)};
     }
 
@@ -166,7 +226,7 @@ namespace acme {
         auto wire = parse_json<OrderWire>(resp->body);
         if (!wire) return std::unexpected(wire.error());
         return AcmeOrder{resp->location, std::move(wire->status), std::move(wire->finalize),
-                         std::move(wire->certificate), std::move(wire->authorizations)};
+                         std::move(wire->authorizations)};
     }
 
     auto ensure_certificate(AcmeConfig const& cfg, CertificateStore& store, EcAccountKey const& key,
@@ -176,6 +236,11 @@ namespace acme {
         if (cfg.domains.empty() || cfg.directory_url.empty()) return std::unexpected("invalid ACME config");
         if (!store.needs_renewal(now_epoch, cfg.renew_before_seconds)) return false;
 
+        auto origin = parse_url_origin(cfg.directory_url);
+        if (!origin) return std::unexpected(origin.error());
+        if (!origin->tls && !is_loopback_host(origin->host_lower))
+            return std::unexpected("ACME directory URL must use https:// (http:// allowed only on loopback)");
+
         auto dir = fetch_directory(cfg.directory_url, http);
         if (!dir) return std::unexpected(dir.error());
         auto nonce_res = fetch_nonce(dir->new_nonce, http);
@@ -184,9 +249,15 @@ namespace acme {
 
         auto kid = register_account(*dir, key, cfg.email, nonce, http, cfg.eab ? &*cfg.eab : nullptr);
         if (!kid) return std::unexpected(kid.error());
+        if (auto ok = check_same_origin(*origin, *kid, "account URL"); !ok) return std::unexpected(ok.error());
         auto order = create_order(*dir, key, *kid, cfg.domains, nonce, http);
         if (!order) return std::unexpected(order.error());
-        auto challenges = prepare_challenges_with_dir(*dir, *order, cfg.challenge, key, *kid, nonce, http);
+        if (auto ok = check_same_origin(*origin, order->url, "order URL"); !ok) return std::unexpected(ok.error());
+        if (!order->finalize_url.empty()) {
+            if (auto ok = check_same_origin(*origin, order->finalize_url, "finalize URL"); !ok)
+                return std::unexpected(ok.error());
+        }
+        auto challenges = prepare_challenges_with_dir(*dir, *origin, *order, cfg.challenge, key, *kid, nonce, http);
         if (!challenges) return std::unexpected(challenges.error());
 
         struct Cleanup {
@@ -250,6 +321,8 @@ namespace acme {
                 if (!finalized) {
                     auto fin_url = cur.finalize.empty() ? order->finalize_url : cur.finalize;
                     if (fin_url.empty()) return std::unexpected("ACME order missing finalize URL");
+                    if (auto ok = check_same_origin(*origin, fin_url, "finalize URL"); !ok)
+                        return std::unexpected(ok.error());
                     auto fin = post_jws(key, fin_url, std::format("{{\"csr\":\"{}\"}}", csr->csr_der_base64url),
                                         *kid, *dir, nonce, http);
                     if (!fin || fin->status >= 300) return std::unexpected("ACME finalize failed");
@@ -283,6 +356,8 @@ namespace acme {
         }
         if (cur.status != "valid" || cur.certificate.empty())
             return std::unexpected(std::format("ACME order did not issue cert before deadline (status={})", cur.status));
+        if (auto ok = check_same_origin(*origin, cur.certificate, "certificate URL"); !ok)
+            return std::unexpected(ok.error());
 
         auto dl = post_jws(key, cur.certificate, {}, *kid, *dir, nonce, http);
         if (!dl || dl->status < 200 || dl->status >= 300) return std::unexpected("ACME certificate download failed");

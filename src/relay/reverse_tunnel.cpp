@@ -1,20 +1,24 @@
 module relay.reverse_tunnel;
 import std;
+import crypto;
 
 namespace relay::reverse_tunnel {
     namespace {
         [[nodiscard]] auto constant_time_equal(std::string_view a, std::string_view b) noexcept -> bool {
-            std::uint8_t diff = a.size() == b.size() ? 0 : 1;
-            std::size_t const n = std::min(a.size(), b.size());
-            for (std::size_t i = 0; i < n; ++i) {
-                diff |= static_cast<std::uint8_t>(a[i]) ^ static_cast<std::uint8_t>(b[i]);
-            }
-            return diff == 0 && !a.empty();
+            if (a.empty() || b.empty()) return false;
+            auto da = crypto::digest(crypto::Hash::sha256, {reinterpret_cast<std::uint8_t const*>(a.data()), a.size()});
+            auto db = crypto::digest(crypto::Hash::sha256, {reinterpret_cast<std::uint8_t const*>(b.data()), b.size()});
+            return da && db && crypto::constant_time_equal(*da, *db);
         }
 
         [[nodiscard]] auto valid_kind(std::uint8_t k) noexcept -> std::optional<FrameKind> {
             return (k >= 1 && k <= 8) ? std::optional{static_cast<FrameKind>(k)} : std::nullopt;
         }
+    }
+
+    TunnelSession::~TunnelSession() {
+        if (!expected_token_.empty())
+            crypto::cleanse({reinterpret_cast<std::uint8_t*>(expected_token_.data()), expected_token_.size()});
     }
 
     auto encode_frame(Frame const& f) -> std::expected<std::vector<std::uint8_t>, std::string> {

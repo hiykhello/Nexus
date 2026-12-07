@@ -46,6 +46,9 @@ export namespace relay::reverse_tunnel {
     public:
         explicit TunnelSession(std::string token, std::size_t max_streams = 0)
             : expected_token_(std::move(token)), max_streams_(max_streams) {}
+        ~TunnelSession();
+        TunnelSession(TunnelSession&&) noexcept = default;
+        auto operator=(TunnelSession&&) noexcept -> TunnelSession& = default;
 
         [[nodiscard]] auto handle_register(std::string_view presented_token, std::int64_t now_ms) -> Frame;
         [[nodiscard]] auto open_stream(std::uint32_t stream_id) -> std::expected<Frame, std::string>;

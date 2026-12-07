@@ -65,14 +65,12 @@ export namespace acme {
         std::string token;
         std::string status;
         std::string key_authorization;
-        std::string validation_record; // HTTP path, ALPN domain, or DNS TXT value
     };
 
     struct AcmeOrder {
         std::string url;
         std::string status;
         std::string finalize_url;
-        std::string certificate_url;
         std::vector<std::string> authorizations;
     };
 
@@ -82,6 +80,40 @@ export namespace acme {
         std::int64_t not_before_epoch = 0;
         std::int64_t not_after_epoch = 0;
         std::vector<std::string> domains;
+
+        CertificateBundle() = default;
+        CertificateBundle(std::string cert, std::string key, std::int64_t nb = 0, std::int64_t na = 0,
+                          std::vector<std::string> doms = {})
+            : cert_pem(std::move(cert)), key_pem(std::move(key)),
+              not_before_epoch(nb), not_after_epoch(na), domains(std::move(doms)) {}
+        CertificateBundle(CertificateBundle const&) = default;
+        auto operator=(CertificateBundle const& other) -> CertificateBundle& {
+            if (this != &other) {
+                cleanse();
+                cert_pem = other.cert_pem; key_pem = other.key_pem;
+                not_before_epoch = other.not_before_epoch; not_after_epoch = other.not_after_epoch;
+                domains = other.domains;
+            }
+            return *this;
+        }
+        CertificateBundle(CertificateBundle&& other) noexcept
+            : cert_pem(std::move(other.cert_pem)), key_pem(std::move(other.key_pem)),
+              not_before_epoch(other.not_before_epoch), not_after_epoch(other.not_after_epoch),
+              domains(std::move(other.domains)) {}
+        auto operator=(CertificateBundle&& other) noexcept -> CertificateBundle& {
+            if (this != &other) {
+                cleanse();
+                cert_pem = std::move(other.cert_pem); key_pem = std::move(other.key_pem);
+                not_before_epoch = other.not_before_epoch; not_after_epoch = other.not_after_epoch;
+                domains = std::move(other.domains);
+            }
+            return *this;
+        }
+        ~CertificateBundle() { cleanse(); }
+
+        auto cleanse() noexcept -> void {
+            if (!key_pem.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(key_pem.data()), key_pem.size()});
+        }
     };
 
     struct HttpRequest {

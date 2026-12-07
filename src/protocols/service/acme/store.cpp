@@ -2,6 +2,7 @@ module acme.store;
 import std;
 import crypto;
 import acme.jws;
+import platform.os_fs;
 import rulefile;
 
 namespace acme {
@@ -71,9 +72,8 @@ namespace acme {
         if (dir.empty()) return std::unexpected("ACME state_dir is empty");
         if (auto ok = verify_cert_key_pair(bundle.cert_pem, bundle.key_pem); !ok)
             return std::unexpected(ok.error());
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        if (ec) return std::unexpected("cannot create ACME state_dir: " + ec.message());
+        if (auto ok = platform::ensure_private_directory(dir); !ok)
+            return std::unexpected("cannot create ACME state_dir: " + ok.error());
         // Persist private key + fullchain atomically as a single paired 0600 file so a crash
         // or write failure can never leave a mixed generation of cert and key on disk.
         std::string paired;
@@ -99,11 +99,7 @@ namespace acme {
                 reinterpret_cast<std::uint8_t*>(split->second.data()), split->second.size()));
             return std::unexpected(validity.error());
         }
-        return CertificateBundle{
-            .cert_pem = std::move(split->first),
-            .key_pem = std::move(split->second),
-            .not_before_epoch = validity->not_before_epoch,
-            .not_after_epoch = validity->not_after_epoch,
-        };
+        return CertificateBundle(std::move(split->first), std::move(split->second),
+                                 validity->not_before_epoch, validity->not_after_epoch);
     }
 }

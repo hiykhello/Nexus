@@ -12,6 +12,7 @@ import acme.client;
 import acme.dns01_providers;
 import cli.svc_acme_dns01;
 import http.header;
+import platform.os_fs;
 import rulefile;
 import tls.profiles;
 import tls.server_credential;
@@ -43,6 +44,8 @@ namespace cli {
             tls::AtomicServerCredential alpn01_cred;
 
             std::atomic_bool stopping{false};
+            static constexpr std::size_t kMaxChallengeConns = 64;
+            std::atomic<std::size_t> active_challenge_conns{0};
             std::mutex cv_mu;
             std::condition_variable_any cv;
             std::mutex shutdown_mu;
@@ -96,6 +99,10 @@ namespace cli {
             }
 
             auto serve_http01(corosio::tcp_socket sock) -> capy::task<> {
+                struct SlotGuard {
+                    std::atomic<std::size_t>& cnt;
+                    ~SlotGuard() { cnt.fetch_sub(1, std::memory_order_release); }
+                } slot_guard{active_challenge_conns};
                 std::array<char, 2048> buf{};
                 auto dl = Clock::now() + 3s;
                 auto [ec, n] = co_await corosio::timeout(sock.read_some(capy::mutable_buffer(buf.data(), buf.size())), dl);
@@ -121,6 +128,10 @@ namespace cli {
             }
 
             auto serve_alpn01(corosio::tcp_socket sock) -> capy::task<> {
+                struct SlotGuard {
+                    std::atomic<std::size_t>& cnt;
+                    ~SlotGuard() { cnt.fetch_sub(1, std::memory_order_release); }
+                } slot_guard{active_challenge_conns};
                 auto cred = alpn01_cred.clone_current();
                 if (!cred) co_return;
                 auto hs = tls::make_server_handshake(*cred, now_ms(), now_ms() + 3000, {}, "acme-tls/1");
@@ -132,6 +143,11 @@ namespace cli {
                 while (!stopping.load(std::memory_order_acquire)) {
                     auto [ec, s] = co_await acc.accept();
                     if (ec) break;
+                    if (active_challenge_conns.fetch_add(1, std::memory_order_acq_rel) >= kMaxChallengeConns) {
+                        active_challenge_conns.fetch_sub(1, std::memory_order_release);
+                        s.close();
+                        continue;
+                    }
                     if (is_http01) capy::run_async(io.get_executor())(serve_http01(std::move(s)));
                     else capy::run_async(io.get_executor())(serve_alpn01(std::move(s)));
                 }
@@ -163,33 +179,8 @@ namespace cli {
 
             auto run_renewal_once(std::stop_token st) -> void {
                 auto http_fn = [this, st](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
-                    if (st.stop_requested() || stopping.load(std::memory_order_acquire))
-                        return std::unexpected("acme HTTP canceled");
-                    corosio::io_context cctx;
-                    std::expected<acme::HttpResponse, std::string> out = std::unexpected("acme HTTP did not complete");
-                    std::stop_source req_stop;
-                    std::stop_callback link_stop(st, [&]() noexcept { req_stop.request_stop(); });
-                    auto timed_http = [&]() -> capy::task<std::expected<acme::HttpResponse, std::string>> {
-                        capy::async_event done_ev;
-                        std::expected<acme::HttpResponse, std::string> res = std::unexpected("acme HTTP timed out");
-                        auto watchdog = [&]() -> capy::task<capy::results<>> {
-                            auto [ec] = co_await corosio::timeout(done_ev.wait(), Clock::now() + 6s);
-                            if (ec && capy::is_timeout(ec)) req_stop.request_stop();
-                            co_return capy::results<>{};
-                        };
-                        auto work = [&]() -> capy::task<capy::results<>> {
-                            struct Signal { capy::async_event& ev; ~Signal() { ev.set(); } } sig{done_ev};
-                            res = co_await http_exchange_coro(cctx, req, ca_file);
-                            co_return capy::results<>{};
-                        };
-                        (void)co_await capy::when_all(watchdog(), work());
-                        co_return res;
-                    };
-                    capy::run_async(cctx.get_executor(), req_stop.get_token(),
-                        [&](auto res) noexcept { out = std::move(res); },
-                        [](std::exception_ptr) noexcept {})(timed_http());
-                    cctx.run();
-                    return out;
+                    if (stopping.load(std::memory_order_acquire)) return std::unexpected("acme HTTP canceled");
+                    return run_acme_http_sync(req, ca_file, 6s, st, "acme HTTP");
                 };
                 std::vector<acme::Dns01RecordHandle> active_dns_handles;
                 auto pub_http = [this](std::string_view tok, std::string_view ka) -> bool {
@@ -264,9 +255,8 @@ namespace cli {
         auto dns_prov = Dns01ProviderRuntime::load(cfg);
         if (!dns_prov) return std::unexpected(dns_prov.error());
 
-        std::error_code fs_ec;
-        std::filesystem::create_directories(cfg.state_dir, fs_ec);
-        if (fs_ec) return std::unexpected("acme: cannot create state_dir: " + fs_ec.message());
+        if (auto ok = platform::ensure_private_directory(cfg.state_dir); !ok)
+            return std::unexpected("acme: cannot create state_dir: " + ok.error());
 
         auto key_path = (std::filesystem::path(cfg.state_dir) / "account.key").string();
         std::optional<acme::EcAccountKey> acct_key;
@@ -377,9 +367,8 @@ namespace cli {
         auto save_persisted_cert_bundle(std::string_view dir, IssuedCertBundle const& bundle)
             -> std::expected<void, std::string> {
             if (dir.empty()) return {};
-            std::error_code fs_ec;
-            std::filesystem::create_directories(std::filesystem::path(dir), fs_ec);
-            if (fs_ec) return std::unexpected("cannot create certificate cache dir: " + fs_ec.message());
+            if (auto ok = platform::ensure_private_directory(std::filesystem::path(dir)); !ok)
+                return std::unexpected("cannot create certificate cache dir: " + ok.error());
             acme::CertificateBundle out{bundle.cert_pem, bundle.key_pem,
                 bundle.not_before_epoch, bundle.not_after_epoch, bundle.domains};
             return acme::CertificateStore::save_to_dir(std::filesystem::path(dir), out);
@@ -395,9 +384,8 @@ namespace cli {
             std::optional<acme::EcAccountKey> acct_key;
             std::filesystem::path dir_path(state_dir);
             if (!state_dir.empty()) {
-                std::error_code fs_ec;
-                std::filesystem::create_directories(dir_path, fs_ec);
-                if (fs_ec) return std::unexpected("cannot create Tailscale cert state_dir: " + fs_ec.message());
+                if (auto ok = platform::ensure_private_directory(dir_path); !ok)
+                    return std::unexpected("cannot create Tailscale cert state_dir: " + ok.error());
                 auto key_path = (dir_path / "account.key").string();
                 if (auto existing = rulefile::read_private_file(key_path); existing) {
                     if (auto parsed = acme::EcAccountKey::from_pem({existing->bytes().data(), existing->bytes().size()}); parsed)
@@ -429,32 +417,7 @@ namespace cli {
             };
             std::string ca(ca_file);
             auto http_fn = [&ca, stop](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
-                if (stop.stop_requested()) return std::unexpected("Tailscale ACME HTTP canceled");
-                corosio::io_context cctx;
-                std::expected<acme::HttpResponse, std::string> out = std::unexpected("Tailscale ACME HTTP failed");
-                std::stop_source req_stop;
-                std::stop_callback link_stop(stop, [&]() noexcept { req_stop.request_stop(); });
-                auto timed = [&]() -> capy::task<std::expected<acme::HttpResponse, std::string>> {
-                    capy::async_event done_ev;
-                    std::expected<acme::HttpResponse, std::string> res = std::unexpected("Tailscale ACME HTTP timed out");
-                    auto wd = [&]() -> capy::task<capy::results<>> {
-                        auto [ec] = co_await corosio::timeout(done_ev.wait(), Clock::now() + 8s);
-                        if (ec && capy::is_timeout(ec)) req_stop.request_stop();
-                        co_return capy::results<>{};
-                    };
-                    auto wk = [&]() -> capy::task<capy::results<>> {
-                        struct Sig { capy::async_event& e; ~Sig() { e.set(); } } sig{done_ev};
-                        res = co_await http_exchange_coro(cctx, req, ca);
-                        co_return capy::results<>{};
-                    };
-                    (void)co_await capy::when_all(wd(), wk());
-                    co_return res;
-                };
-                capy::run_async(cctx.get_executor(), req_stop.get_token(),
-                    [&](auto res) noexcept { out = std::move(res); },
-                    [](std::exception_ptr) noexcept {})(timed());
-                cctx.run();
-                return out;
+                return run_acme_http_sync(req, ca, 8s, stop, "Tailscale ACME HTTP");
             };
             std::optional<IssuedCertBundle> issued;
             auto pub_cert = [&issued](acme::CertificateBundle const& bundle) -> std::expected<void, std::string> {

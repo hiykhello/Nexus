@@ -146,6 +146,7 @@ namespace cli {
             std::uint16_t bound_port = 0;
             std::uint64_t next_cid = 1;
             std::size_t max_pre_upgrade = 64;
+            std::size_t max_conns = 128;
             std::size_t active_pre_upgrade = 0;
             containers::FlatHashMap<corosio::tcp_socket*, std::uint8_t> pre_upgrade_socks;
             std::atomic_bool stopping{false};
@@ -224,7 +225,7 @@ namespace cli {
                     if (conn->tx_queue.empty()) {
                         if (conn->close_after_flush) break;
                         conn->tx_wake.clear();
-                        co_await conn->tx_wake.wait();
+                        (void)co_await conn->tx_wake.wait();
                         continue;
                     }
                     auto pkt = std::move(conn->tx_queue.front());
@@ -243,7 +244,9 @@ namespace cli {
                     std::size_t off = 0;
                     while (ws_buf.size() - off >= 2) {
                         auto b0 = ws_buf[off], b1 = ws_buf[off + 1];
+                        if ((b0 & 0x70u) != 0) return false; // RFC 6455 §5.2: RSV1-3 must be 0 without extensions
                         bool masked = (b1 & 0x80) != 0;
+                        if (!masked) return false; // RFC 6455 §5.1: client-to-server frames must be masked
                         std::uint64_t plen = b1 & 0x7f;
                         std::size_t hdr = 2;
                         if (plen == 126) {
@@ -364,6 +367,8 @@ namespace cli {
                         if (!upgrade_val.empty() && upgrade_val != v) { bad_req = true; break; }
                         upgrade_val = std::move(v);
                     } else if (k == "connection") has_conn_upgrade |= has_http_token_ci(it.field.value, "upgrade");
+                    else if (k == "transfer-encoding") { bad_req = true; break; }
+                    else if (k == "content-length" && it.field.value != "0") { bad_req = true; break; }
                     else if (k == "sec-websocket-key") { if (ws_key) { bad_req = true; break; } ws_key.emplace(it.field.value); }
                     else if (k == "sec-websocket-version") { if (ws_ver) { bad_req = true; break; } ws_ver.emplace(it.field.value); }
                 }
@@ -387,7 +392,7 @@ namespace cli {
                 conn->websocket = is_ws;
                 {
                     std::lock_guard lk(conns_mu);
-                    if (stopping.load(std::memory_order_acquire)) co_return;
+                    if (stopping.load(std::memory_order_acquire) || conns.size() >= max_conns) co_return;
                     conn->sock = &sock;
                     conns[cid] = conn;
                 }
@@ -452,6 +457,7 @@ namespace cli {
 
         auto st = std::make_unique<DerpServiceState>(std::move(*relay));
         st->max_pre_upgrade = std::clamp<std::size_t>(cfg.max_peers, 16, 256);
+        st->max_conns = std::max<std::size_t>(cfg.max_peers, 64u) * 2u;
         if (!cfg.cert_file.empty()) {
             auto cred = tls::load_server_credential(cfg.cert_file, cfg.key_file);
             if (!cred) return std::unexpected("derp-server TLS credential: " + cred.error());

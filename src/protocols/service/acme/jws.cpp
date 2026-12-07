@@ -60,6 +60,14 @@ namespace acme {
 
         auto key_to_pem(EVP_PKEY* pkey) -> std::expected<std::string, std::string> {
             SslPtr<BIO, BIO_free> bio(BIO_new(BIO_s_mem()));
+            struct WipeBio {
+                BIO* b;
+                ~WipeBio() {
+                    BUF_MEM* mem = nullptr;
+                    if (b && BIO_get_mem_ptr(b, &mem) && mem && mem->data && mem->length)
+                        crypto::cleanse({reinterpret_cast<std::uint8_t*>(mem->data), mem->length});
+                }
+            } wipe{bio.get()};
             if (!bio || !PEM_write_bio_PKCS8PrivateKey(bio.get(), pkey, nullptr, nullptr, 0, nullptr, nullptr))
                 return std::unexpected("failed to serialize EC private key");
             return bio_to_string(bio.get());
@@ -278,7 +286,7 @@ namespace acme {
         SslPtr<X509, X509_free> x(X509_new());
         if (!x) return std::unexpected("X509_new failed");
         X509_set_version(x.get(), 2);
-        ASN1_INTEGER_set(X509_get_serialNumber(x.get()), 1);
+        ASN1_INTEGER_set_uint64(X509_get_serialNumber(x.get()), 1);
         X509_gmtime_adj(X509_getm_notBefore(x.get()), 0);
         X509_gmtime_adj(X509_getm_notAfter(x.get()), 7 * 86400);
         X509_set_pubkey(x.get(), pkey.get());

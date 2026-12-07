@@ -53,6 +53,7 @@ namespace cli {
             std::deque<std::vector<std::uint8_t>> tx_queue;
             capy::async_event tx_wake;
             bool closed = false;
+            bool client_registered = false;
             explicit ControlChannel(corosio::io_context& io) : sock(io) {}
 
             auto send_frame(rt::Frame const& f) -> bool {
@@ -233,17 +234,22 @@ namespace cli {
                 case rt::FrameKind::register_req:
                     return false;
                 case rt::FrameKind::register_ack:
-                    return !is_server && !f.payload.empty() && f.payload[0] == 1;
+                    if (is_server || f.payload.empty() || f.payload[0] != 1) return false;
+                    ch->client_registered = true;
+                    return true;
                 case rt::FrameKind::ping:
+                    if (!is_server && !ch->client_registered) return false;
                     return ch->send_frame(session.on_heartbeat(now_ms()));
                 case rt::FrameKind::pong:
+                    if (!is_server && !ch->client_registered) return false;
                     (void)session.on_heartbeat(now_ms());
                     return true;
                 case rt::FrameKind::open_stream: {
+                    if (is_server || !ch->client_registered) return false;
                     std::shared_ptr<MuxStream> st;
                     {
                         std::lock_guard lk(state_mu);
-                        if (is_server || (cfg.max_streams > 0 && streams.size() >= cfg.max_streams) || streams.contains(f.stream_id)) {
+                        if ((cfg.max_streams > 0 && streams.size() >= cfg.max_streams) || streams.contains(f.stream_id)) {
                             (void)ch->send_frame({rt::FrameKind::reset_stream, f.stream_id, {}}); return true;
                         }
                         st = std::make_shared<MuxStream>(); st->id = f.stream_id; streams[f.stream_id] = st;
@@ -252,6 +258,7 @@ namespace cli {
                     return true;
                 }
                 case rt::FrameKind::stream_data: {
+                    if (!is_server && !ch->client_registered) return false;
                     std::shared_ptr<MuxStream> st;
                     { std::lock_guard lk(state_mu); if (auto it = streams.find(f.stream_id); it != streams.end()) st = it->second; }
                     if (st) { (void)session.on_data(f.stream_id, f.payload.size()); st->push(f.payload); }

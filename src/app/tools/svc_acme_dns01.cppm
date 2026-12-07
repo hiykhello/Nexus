@@ -141,11 +141,17 @@ export namespace cli::acme_detail {
         co_return eps;
     }
 
+    inline auto is_loopback_host(std::string_view host) noexcept -> bool {
+        return host == "127.0.0.1" || host == "::1" || host == "localhost";
+    }
+
     auto http_exchange_coro(corosio::io_context& io, acme::HttpRequest const& req, std::string_view ca_file)
         -> capy::task<std::expected<acme::HttpResponse, std::string>> {
         using namespace std::chrono_literals;
         auto u = parse_acme_url(req.url);
         if (!u) co_return std::unexpected(std::move(u.error()));
+        if (!u->tls && !is_loopback_host(lower_ascii(u->host)))
+            co_return std::unexpected("acme: plaintext HTTP is restricted to loopback hosts");
         auto dl = Clock::now() + 5s;
         auto eps = co_await resolve_acme_eps(io, u->host, u->port, dl);
         if (!eps) co_return std::unexpected(std::move(eps.error()));
@@ -229,6 +235,28 @@ export namespace cli::acme_detail {
             }
         }
         co_return parse_http_resp(raw, req.method == "HEAD");
+    }
+
+    inline auto run_acme_http_sync(acme::HttpRequest const& req, std::string_view ca_file,
+        std::chrono::seconds timeout_dur, std::stop_token st, std::string_view err_prefix)
+        -> std::expected<acme::HttpResponse, std::string> {
+        if (st.stop_requested()) return std::unexpected(std::string(err_prefix) + " canceled");
+        corosio::io_context cctx;
+        std::expected<acme::HttpResponse, std::string> out = std::unexpected(std::string(err_prefix) + " did not complete");
+        auto run = [&]() -> capy::task<std::expected<acme::HttpResponse, std::string>> {
+            auto inner = [&]() -> capy::task<capy::results<std::expected<acme::HttpResponse, std::string>>> {
+                co_return capy::results<std::expected<acme::HttpResponse, std::string>>{
+                    {}, co_await http_exchange_coro(cctx, req, ca_file)};
+            };
+            auto [ec, res] = co_await corosio::timeout(inner(), Clock::now() + timeout_dur);
+            if (ec) co_return std::unexpected(std::string(err_prefix) + (capy::is_timeout(ec) ? " timed out" : " canceled"));
+            co_return std::move(res);
+        };
+        capy::run_async(cctx.get_executor(), st,
+            [&](auto res) noexcept { out = std::move(res); },
+            [](std::exception_ptr) noexcept {})(run());
+        cctx.run();
+        return out;
     }
 
     auto read_secret_line(std::string_view path, std::string_view label) -> std::expected<std::string, std::string> {
