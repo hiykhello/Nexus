@@ -66,7 +66,7 @@
 
 ### 2.2 四端响应式拓扑与桌面零滚动高度预算
 
-- **Desktop（Slint）**：主视口在宽 `>= 920px` 下采用 [DESIGN.md](../../DESIGN.md) 定义的 2×2 旗舰卡片控制台（`DashboardTunnelCard`、`DashboardTrafficCard`、`DashboardServersCard`、`DashboardInboundCard`），无需额外 `Row 0` 独立横条与底栏；在 `< 920px`（最低 `780×560`）平滑折叠为单列滚动栈。
+- **Desktop（Slint）**：主视口在宽 `>= 920px` 下采用 2×2 旗舰卡片控制台（`DashboardTunnelCard`、`DashboardTrafficCard`、`DashboardServersCard`、`DashboardInboundCard`），无需额外 `Row 0` 独立横条与底栏；在 `< 920px`（最低 `780×560`）平滑折叠为单列滚动栈。
 - **Android（Compose）**：Compact 手机（`<600dp`）或 Medium 且字体缩放 `>= 1.5x` 时渲染为 `2×2` 网格（单格 `minHeight >= 54dp`）；`674dp` 折叠屏与 `>= 840dp` 平板以全宽跨列独占整行横向 4 段呈现，严禁挤压进双列半宽槽位。
 - **Apple（SwiftUI）**：macOS 与 iPad `.regular` 宽度横向 4 段；iPhone `.compact`（`375pt`）自动折为 `2×2` 网格（单格 `minHeight >= 52pt`）；macOS 菜单栏浮窗（`MenuBarPopover`）顶部同步提供单行压缩版 **`MiniTransitStrip`**（如 `:7890 › 规则 › HK-01 38ms`），实现 2 秒一眼扫读。
 - **Web（Lit 3）**：桌面宽度采用 `1fr auto 1fr auto 1fr auto 1fr` 单行横向布局；`<= 860px` 移动端折为 `2×2` 网格（隐藏箭标，单格热区 `>= 44px`）。

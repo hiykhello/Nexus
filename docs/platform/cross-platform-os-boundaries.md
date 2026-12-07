@@ -154,7 +154,7 @@ Path overrides are **strictly host-local** and MUST NEVER be serialized into por
 4. **Reset to Default**:
    - Clears `core_binary_path`, `data_dir`, `config_dir`, `cache_dir`, and `log_dir` back to `""`, restoring canonical OS defaults (applying the same safe DB presence check if an active database resides at a custom `data_dir`).
 5. **UI Isolation Boundary**:
-   - Path inspection, folder actions, and overrides live **exclusively** under `Settings → Storage` (and never appear in `Dashboard`, `Proxies`, `Subscriptions`, `Routing`, `DNS & Inbounds`, `Connections`, or `Logs`), consistent with [DESIGN.md](../../DESIGN.md#ux-copy-kdl-unawareness--workspace-v2-terminology) and [GUI 设计系统与交互工程原则](../design-principles/gui-design-system.md#1-产品边界裸核-cli-vs-gui-客户端).
+   - Path inspection, folder actions, and overrides live **exclusively** under `Settings → Storage` (and never appear in `Dashboard`, `Proxies`, `Subscriptions`, `Routing`, `DNS & Inbounds`, `Connections`, or `Logs`), consistent with [GUI 设计系统与交互工程原则](../design-principles/gui-design-system.md#1-产品边界裸核-cli-vs-gui-客户端).
 
 ### 4.3 Core CLI & KDL Directory Primitives (Zero-Side-Channel Reuse)
 

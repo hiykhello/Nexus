@@ -71,8 +71,8 @@ jobs:
           fi
           forbid_rg -n '\bnex::|namespace nex\b|nexus_(ngtcp2|nghttp3|boringssl)_abi' src/ 3rdparty/modules/ tests/ scripts/
           forbid_rg -n 'nexus\.compat|compat_callable' src/ 3rdparty/modules/ tests/ mcpp/ scripts/ mcpp.toml
-          forbid_rg -n '/home/yk' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md
-          forbid_rg -n 'file:///' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md --glob '!desktop/tests/workspace_sync_test.cpp'
+          forbid_rg -n '/home/yk' docs/ README.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md
+          forbid_rg -n 'file:///' docs/ README.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md --glob '!desktop/tests/workspace_sync_test.cpp'
           forbid_rg -n '/(home|work)/' mcpp.lock mcpp/*/mcpp.lock desktop/mcpp.lock
           forbid_rg -n '^\s*#\s*(if|ifdef|ifndef|elif).*\b(__linux__|_WIN32|WIN32|_WIN64|__APPLE__|__FreeBSD__|__ANDROID__|__unix__|__MACH__|TARGET_OS_)\b' src/ desktop/src/
           forbid_rg -n '^\s*(struct|class)\s+Impl\b' src/ desktop/src/

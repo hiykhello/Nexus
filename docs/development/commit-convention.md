@@ -36,7 +36,7 @@ Nexus 仓库采用统一、克制、机器易检索的子系统前缀提交规�
 | `web` | 通用 Web Dashboard 前端（Lit + Vite，`web/`） |
 | `packaging` | 多平台发行包脚本、Systemd 单元模板、安装器清单与发布产物构建（`packaging/`、`scripts/`） |
 | `ci` | CI 流水线、构建配置、工具链锁定与自动化检查（`.github/`、`mcpp.toml`） |
-| `docs` | 架构文档、独立内核参考文档、配置示例、设计规范与 README（`README.md`、`DESIGN.md`、`docs/`） |
+| `docs` | 架构文档、独立内核参考文档、配置示例、设计规范与 README（`README.md`、`docs/`） |
 | `tests` | 单元测试、集成测试、故障注入、互通与回归套件（`tests/`） |
 
 > 若修改集中在基础支撑库或 L3 端点运行时（如 `src/base/platform/`、`src/base/logging/`、`src/base/state/`、`src/base/encoding/`、`src/relay/endpoints/`），可按实际职责使用 `platform`、`logging`、`state`、`relay` 或归入对应的上层主子系统。

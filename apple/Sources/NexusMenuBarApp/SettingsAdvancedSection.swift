@@ -5,7 +5,7 @@ import NexusCoreBridge
 import NexusSharedUI
 
 /// Collapsed `Settings -> Advanced` section — the ONLY location in the app that exposes
-/// `Raw Config` (`原始配置`) and low-level runtime diagnostics (`DESIGN.md` KDL-Unawareness contract).
+/// `Raw Config` (`原始配置`) and low-level runtime diagnostics (KDL-Unawareness contract).
 struct SettingsAdvancedSection: View {
     @Bindable var model: NexusAppModel
     @State private var isExpanded: Bool = false
