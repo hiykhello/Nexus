@@ -68,8 +68,9 @@ export namespace trojan {
         [[nodiscard]] static auto create(std::vector<PasswordKey> users) -> std::expected<UserTable,std::string> {
             if (users.empty() || users.size() > 65535u) return std::unexpected("invalid Trojan users");
             UserTable out;
-            std::uint64_t seed = 0x517cc1b727220a95ULL;
-            (void)crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed), sizeof(seed)));
+            std::uint64_t seed = 0;
+            if (!crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed), sizeof(seed))))
+                return std::unexpected("Trojan user table RNG failure");
             std::size_t cap = 4;
             while (cap < users.size() * 2) cap <<= 1;
             out.seed_ = seed;

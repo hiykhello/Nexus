@@ -8,6 +8,7 @@ import anytls;
 import anytls.auth;
 import anytls.padding;
 import anytls.session;
+import anytls.streams;
 import anytls.writer;
 import httpupgrade;
 import httpupgrade.stream;
@@ -311,7 +312,9 @@ namespace relay {
             unsigned workers_n) -> capy::task<> {
             auto padding = anytls::PaddingScheme::parse(anytls::default_padding_scheme);
             if (!padding) co_return;
-            Protocol protocol(lower, *padding, false);
+            constexpr std::uint32_t kDefaultMaxAnytlsStreams = 256u;
+            unsigned const effective_workers = workers_n ? workers_n : kDefaultMaxAnytlsStreams;
+            Protocol protocol(lower, *padding, false, anytls::StreamLimits{.max_streams = effective_workers});
             auto accepted = co_await protocol.start_server(profile.users, deadline);
             if (!accepted || parent.closed || *accepted >= profile.users.size()) co_return;
             if (!profile.names.empty() && !parent.admit_principal(profile.names[*accepted])) co_return;
@@ -322,7 +325,7 @@ namespace relay {
             try {
                 (void)co_await capy::when_all(
                     run_protocol(parent, protocol, pool, close_parent),
-                    accept_streams(parent, context, policy, protocol, pool, workers_n));
+                    accept_streams(parent, context, policy, protocol, pool, effective_workers));
             } catch (...) {
                 err_ptr = std::current_exception();
             }

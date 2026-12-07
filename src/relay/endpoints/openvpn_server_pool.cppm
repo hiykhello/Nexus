@@ -312,14 +312,9 @@ export namespace relay::endpoints::ovpn_srv_detail {
         }
 
         [[nodiscard]] static auto constant_time_str_eq(std::string_view a, std::string_view b) noexcept -> bool {
-            std::size_t const max_n = std::max(a.size(), b.size());
-            std::uint8_t diff = static_cast<std::uint8_t>(a.size() != b.size());
-            for (std::size_t i = 0; i < max_n; ++i) {
-                std::uint8_t ca = i < a.size() ? static_cast<std::uint8_t>(a[i]) : 0u;
-                std::uint8_t cb = i < b.size() ? static_cast<std::uint8_t>(b[i]) : 0u;
-                diff |= static_cast<std::uint8_t>(ca ^ cb);
-            }
-            return diff == 0;
+            auto da = crypto::digest(crypto::Hash::sha256, {reinterpret_cast<std::uint8_t const*>(a.data()), a.size()});
+            auto db = crypto::digest(crypto::Hash::sha256, {reinterpret_cast<std::uint8_t const*>(b.data()), b.size()});
+            return da && db && crypto::constant_time_equal(*da, *db);
         }
 
         [[nodiscard]] auto verify_user_pass(std::string_view user, std::string_view pass) const noexcept -> bool {

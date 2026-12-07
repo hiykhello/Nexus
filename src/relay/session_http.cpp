@@ -1,12 +1,10 @@
 // HTTP/1.1 CONNECT admission and tunnel setup for session executor.
-module;
-#include <cstring>
-
 module relay;
 import :session_internal;
 import std;
 import capy;
 import corosio;
+import crypto;
 import encoding.base64;
 import http.connect;
 import http.header;
@@ -61,13 +59,16 @@ namespace relay::session_detail {
             if (separator == bytes.end()) return false;
             auto username = bytes.first(static_cast<std::size_t>(separator - bytes.begin()));
             auto password = bytes.subspan(username.size() + 1);
-            unsigned difference = static_cast<unsigned>((username.size() ^ credentials.username_size) |
-                (password.size() ^ credentials.password_size));
-            for (std::size_t i = 0; i < credentials.username.size(); ++i) {
-                difference |= (i < username.size() ? username[i] : 0) ^ credentials.username[i];
-                difference |= (i < password.size() ? password[i] : 0) ^ credentials.password[i];
-            }
-            return difference == 0;
+            struct Padded {
+                std::array<std::uint8_t, 255> user{}, pass{};
+                ~Padded() { utility::secure_zero(user.data(), user.size()); utility::secure_zero(pass.data(), pass.size()); }
+            } p;
+            if (username.size() > p.user.size() || password.size() > p.pass.size()) return false;
+            std::copy(username.begin(), username.end(), p.user.begin());
+            std::copy(password.begin(), password.end(), p.pass.begin());
+            bool const u_ok = crypto::constant_time_equal(p.user, credentials.username) && username.size() == credentials.username_size;
+            bool const p_ok = crypto::constant_time_equal(p.pass, credentials.password) && password.size() == credentials.password_size;
+            return u_ok && p_ok;
         }
 
         // Strip the verified field before either the CONNECT or forwarding parser

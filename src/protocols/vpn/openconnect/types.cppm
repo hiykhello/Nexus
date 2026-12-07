@@ -66,6 +66,8 @@ export namespace openconnect {
         ~AuthResult() {
             if (!cookie.empty())
                 crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(cookie.data()), cookie.size()));
+            if (!dtls_session_id.empty())
+                crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(dtls_session_id.data()), dtls_session_id.size()));
         }
     };
 

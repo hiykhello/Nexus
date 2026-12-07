@@ -177,8 +177,21 @@ export namespace http2::detail {
         auto available() const noexcept -> std::size_t {
             if constexpr (Accounting::shared) return memory_.available(); else return std::numeric_limits<std::size_t>::max();
         }
+        static auto is_sensitive_header(std::string_view name) noexcept -> bool {
+            auto ci = [](std::string_view a, std::string_view b) noexcept {
+                if (a.size() != b.size()) return false;
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    char ca = a[i]; if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+                    if (ca != b[i]) return false;
+                }
+                return true;
+            };
+            return ci(name, "authorization") || ci(name, "proxy-authorization") ||
+                   ci(name, "cookie") || ci(name, "set-cookie");
+        }
         static auto nv(std::string_view name,std::string_view value) noexcept -> h2::nghttp2_nv {
-            return {reinterpret_cast<std::uint8_t*>(const_cast<char*>(name.data())),reinterpret_cast<std::uint8_t*>(const_cast<char*>(value.data())),name.size(),value.size(),0};
+            std::uint8_t flags = is_sensitive_header(name) ? static_cast<std::uint8_t>(h2::NGHTTP2_NV_FLAG_NO_INDEX) : 0u;
+            return {reinterpret_cast<std::uint8_t*>(const_cast<char*>(name.data())),reinterpret_cast<std::uint8_t*>(const_cast<char*>(value.data())),name.size(),value.size(),flags};
         }
         auto provider(void* source=nullptr) noexcept -> h2::nghttp2_data_provider2 {
             h2::nghttp2_data_provider2 result{}; result.source.ptr=source; result.read_callback=provide; return result;

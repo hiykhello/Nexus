@@ -1,8 +1,6 @@
-module;
-#include <cstring>
-
 module relay;
 import :session_internal;
+import crypto;
 import proxy.v4;
 import std;
 import platform.socket_fast_io;
@@ -224,21 +222,23 @@ namespace relay {
 
         namespace {
         auto authenticate(Session& session, Credentials const& credentials, HandshakeReader& reader) -> capy::task<bool> {
-            std::array<std::uint8_t, 255> username{}, password{};
+            struct Secret {
+                std::array<std::uint8_t, 255> username{}, password{};
+                ~Secret() { crypto::cleanse(username); crypto::cleanse(password); }
+            } s;
             std::array<std::uint8_t, 2> header{};
             if (!co_await reader.read_exact(header)) co_return false;
             bool valid = header[0] == 1 && header[1] != 0;
             std::uint8_t user_size = header[1], password_size = 0;
             if (valid) {
-                if (!co_await reader.read_exact(std::span(username).first(user_size)) ||
+                if (!co_await reader.read_exact(std::span(s.username).first(user_size)) ||
                     !co_await reader.read_byte(password_size)) co_return false;
                 valid = password_size != 0;
-                if (valid && !co_await reader.read_exact(std::span(password).first(password_size))) co_return false;
+                if (valid && !co_await reader.read_exact(std::span(s.password).first(password_size))) co_return false;
             }
-            unsigned difference = (user_size ^ credentials.username_size) | (password_size ^ credentials.password_size);
-            for (std::size_t i = 0; i < username.size(); ++i)
-                difference |= (username[i] ^ credentials.username[i]) | (password[i] ^ credentials.password[i]);
-            valid = valid && difference == 0;
+            bool const user_ok = crypto::constant_time_equal(s.username, credentials.username) && user_size == credentials.username_size;
+            bool const pass_ok = crypto::constant_time_equal(s.password, credentials.password) && password_size == credentials.password_size;
+            valid = valid && user_ok && pass_ok;
             if (valid) valid=session.admit_principal(
                 std::string_view(reinterpret_cast<char const*>(credentials.username.data()),credentials.username_size));
             std::array<std::uint8_t, 2> response{1, static_cast<std::uint8_t>(valid ? 0 : 1)};

@@ -173,6 +173,7 @@ export namespace tuic {
     public:
         Application(Tls& tls, Hooks& hooks, std::array<std::uint8_t, 16> uuid, std::string password) : tls_(tls), hooks_(hooks), server_(false), client_uuid_(uuid), client_password_(std::move(password)) {}
         Application(Tls& tls, Hooks& hooks, std::span<UserCredential const> users, detail::UserIndex const* user_index = nullptr) : tls_(tls), hooks_(hooks), server_(true), server_users_(users), server_user_index_(user_index) {}
+        ~Application() { if (!client_password_.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(client_password_.data()), client_password_.size()}); crypto::cleanse(client_uuid_); }
         Application(Application const&) = delete; auto operator=(Application const&) -> Application& = delete;
 
         auto attach(Transport& t) noexcept -> void { transport_ = &t; }

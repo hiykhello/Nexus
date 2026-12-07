@@ -37,9 +37,19 @@ export namespace naive {
     inline constexpr std::size_t kH3MaxDatagramQueue = 256;
 
     inline auto h3_nv(std::string_view key, std::string_view value) noexcept -> h3::nghttp3_nv {
+        auto ci = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                char ca = a[i]; if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+                if (ca != b[i]) return false;
+            }
+            return true;
+        };
+        bool const sensitive = ci(key, "authorization") || ci(key, "proxy-authorization") ||
+                               ci(key, "cookie") || ci(key, "set-cookie");
         return {reinterpret_cast<std::uint8_t const*>(key.data()),
                 reinterpret_cast<std::uint8_t const*>(value.data()),
-                key.size(), value.size(), h3::nv_flag_none};
+                key.size(), value.size(), static_cast<std::uint8_t>(sensitive ? h3::nv_flag_never_index : h3::nv_flag_none)};
     }
 
     inline auto build_connect_udp_path(std::string_view host, std::uint16_t port) -> std::string {

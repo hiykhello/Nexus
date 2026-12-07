@@ -82,9 +82,20 @@ export namespace masque {
         std::optional<quic::SessionHandle> owner_;
         bool started_ = false;
 
+        static auto is_sensitive_header(std::string_view k) noexcept -> bool {
+            auto ci = [](std::string_view a, std::string_view b) noexcept {
+                if (a.size() != b.size()) return false;
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    char ca = a[i]; if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+                    if (ca != b[i]) return false;
+                }
+                return true;
+            };
+            return ci(k, "authorization") || ci(k, "proxy-authorization") || ci(k, "cookie") || ci(k, "set-cookie");
+        }
         static auto field(std::string_view k, std::string_view v) noexcept -> nghttp3::nghttp3_nv {
             return {reinterpret_cast<std::uint8_t const*>(k.data()), reinterpret_cast<std::uint8_t const*>(v.data()),
-                    k.size(), v.size(), nghttp3::nv_flag_none};
+                    k.size(), v.size(), static_cast<std::uint8_t>(is_sensitive_header(k) ? nghttp3::nv_flag_never_index : nghttp3::nv_flag_none)};
         }
 
     public:

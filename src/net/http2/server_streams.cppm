@@ -36,7 +36,7 @@ export namespace http2 {
                 if (frame.headers.cat!=h2::NGHTTP2_HCAT_REQUEST) return 0;
                 auto const max_s=this->limits.max_concurrent_streams.value_or(250u);
                 auto capacity=this->limits.stream_window;
-                if (this->local_draining || (max_s>0 && this->active_streams>=max_s) || capacity>core.available()) {
+                if (this->local_draining || (max_s>0 && this->live_slots>=max_s) || capacity>core.available()) {
                     auto rc=h2::nghttp2_submit_rst_stream(core.native(),0,frame.hd.stream_id,h2::NGHTTP2_REFUSED_STREAM);
                     return rc ? this->core_fail(CoreError::http2,rc) : h2::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
                 }

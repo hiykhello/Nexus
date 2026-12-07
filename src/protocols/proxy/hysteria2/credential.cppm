@@ -72,8 +72,14 @@ export namespace hysteria2 {
         PasswordIndex() = default;
         explicit PasswordIndex(std::span<Password const> users) {
             if (users.empty()) return;
-            seed_ = 0x517cc1b727220a95ULL;
-            (void)crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed_), sizeof(seed_)));
+            if (!crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed_), sizeof(seed_)))) {
+                static std::atomic<std::uint64_t> seq{0};
+                auto x = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())
+                    ^ reinterpret_cast<std::uintptr_t>(this) ^ seq.fetch_add(1, std::memory_order_relaxed);
+                x += 0x9e3779b97f4a7c15ULL;
+                x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+                seed_ = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+            }
             std::size_t cap = 4;
             while (cap < users.size() * 2) cap <<= 1;
             buckets_.assign(cap, kEmpty);

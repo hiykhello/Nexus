@@ -1,5 +1,6 @@
 module relay:http_modern_h1;
 import std;
+import crypto;
 import naive.padding;
 import naive.h2_connect;
 import naive.h2_server;
@@ -59,21 +60,55 @@ namespace relay::http_modern_detail {
                                    std::string_view authority, std::string_view path, Clock::time_point until) -> capy::task<> {
         std::string wire = std::format("{} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
                                        method, path.empty() ? "/" : path, authority);
+        std::optional<std::uint64_t> content_len;
         for (auto const& h : req_headers) {
             if (h.name.starts_with(':') || naive::header_ci_equal(h.name, "host") ||
                 naive::header_ci_equal(h.name, "connection") || naive::header_ci_equal(h.name, "proxy-connection") ||
                 naive::header_ci_equal(h.name, "proxy-authorization") || naive::header_ci_equal(h.name, "keep-alive") ||
-                naive::header_ci_equal(h.name, "transfer-encoding") || naive::header_ci_equal(h.name, "upgrade"))
+                naive::header_ci_equal(h.name, "transfer-encoding") || naive::header_ci_equal(h.name, "upgrade") ||
+                naive::header_ci_equal(h.name, "te") || naive::header_ci_equal(h.name, "trailer") ||
+                naive::header_ci_equal(h.name, "proxy-authenticate"))
                 continue;
+            if (naive::header_ci_equal(h.name, "content-length")) {
+                std::uint64_t parsed_cl = 0;
+                auto const sv = http::trim_header_ows(h.value);
+                auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), parsed_cl);
+                if (ec != std::errc{} || ptr != sv.data() + sv.size() || (content_len && *content_len != parsed_cl)) {
+                    std::array<http2::FieldView, 1> err{http2::FieldView{":status", "400"}};
+                    if (stream.respond(err, true)) (void)co_await stream.send_raw_chunk({}, true, until);
+                    co_return;
+                }
+                if (content_len) continue;
+                content_len = parsed_cl;
+            }
             wire.append(h.name).append(": ").append(h.value).append("\r\n");
         }
+        bool const use_chunked = !content_len && method != "GET" && method != "HEAD" && method != "DELETE";
+        if (use_chunked) wire.append("Transfer-Encoding: chunked\r\n");
         wire.append("\r\n");
         if (!co_await write_upstream(child, {reinterpret_cast<std::uint8_t const*>(wire.data()), wire.size()})) co_return;
         std::array<std::uint8_t, 8192> req_buf{};
+        std::uint64_t body_sent = 0;
         for (;;) {
             auto n = co_await stream.read(req_buf, Clock::now() + std::chrono::seconds(60));
             if (!n || !*n) break;
-            if (!co_await write_upstream(child, std::span(req_buf).first(*n))) co_return;
+            if (content_len && *n > *content_len - body_sent) co_return;
+            body_sent += *n;
+            if (use_chunked) {
+                std::string hdr = std::format("{:x}\r\n", *n);
+                if (!co_await write_upstream(child, {reinterpret_cast<std::uint8_t const*>(hdr.data()), hdr.size()})) co_return;
+                if (!co_await write_upstream(child, std::span(req_buf).first(*n))) co_return;
+                constexpr std::array<std::uint8_t, 2> crlf{'\r', '\n'};
+                if (!co_await write_upstream(child, crlf)) co_return;
+            } else {
+                if (!co_await write_upstream(child, std::span(req_buf).first(*n))) co_return;
+            }
+        }
+        if (use_chunked) {
+            constexpr std::array<std::uint8_t, 5> end_chunk{'0', '\r', '\n', '\r', '\n'};
+            if (!co_await write_upstream(child, end_chunk)) co_return;
+        } else if (content_len && body_sent != *content_len) {
+            co_return;
         }
         if (child.tunnel) (void)co_await child.tunnel->close_output();
         else (void)child.target.shutdown(corosio::shutdown_send);
@@ -232,19 +267,41 @@ namespace relay::http_modern_detail {
         }
         if (profile.creds) {
             std::string auth_val;
+            std::size_t auth_count = 0;
+            std::string cleaned_hdr;
             auto hdr_block = std::string_view(buf).substr(0, header_end + 4);
             if (auto nl = hdr_block.find("\r\n"); nl != std::string::npos) {
-                http::HeaderFieldCursor hf(hdr_block.substr(nl + 2));
-                for (auto step = hf.next(); step.status == http::HeaderFieldStatus::field; step = hf.next()) {
-                    if (naive::header_ci_equal(step.field.name, "proxy-authorization")) {
-                        auth_val.assign(http::trim_header_ows(step.field.value));
-                        break;
+                cleaned_hdr.reserve(hdr_block.size());
+                cleaned_hdr.append(hdr_block.substr(0, nl + 2));
+                auto rest = hdr_block.substr(nl + 2);
+                while (!rest.empty()) {
+                    auto line_end = rest.find("\r\n");
+                    if (line_end == std::string_view::npos) break;
+                    auto line = rest.substr(0, line_end);
+                    rest.remove_prefix(line_end + 2);
+                    if (line.empty()) break;
+                    auto colon = line.find(':');
+                    if (colon != std::string_view::npos &&
+                        naive::header_ci_equal(line.substr(0, colon), "proxy-authorization")) {
+                        ++auth_count;
+                        auth_val.assign(http::trim_header_ows(line.substr(colon + 1)));
+                        continue;
                     }
+                    cleaned_hdr.append(line).append("\r\n");
                 }
+                cleaned_hdr.append("\r\n");
             }
-            if (!naive_in_detail::match_basic_single(auth_val, *profile.creds)) {
+            bool const ok = (auth_count == 1) && naive_in_detail::match_basic_single(auth_val, *profile.creds);
+            if (!auth_val.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(auth_val.data()), auth_val.size()});
+            if (!ok) {
+                if (!buf.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(buf.data()), buf.size()});
                 co_await send_error(407, is_head);
                 co_return;
+            }
+            if (!cleaned_hdr.empty()) {
+                std::string tail_part = buf.substr(header_end + 4);
+                crypto::cleanse({reinterpret_cast<std::uint8_t*>(buf.data()), buf.size()});
+                buf = std::move(cleaned_hdr) + std::move(tail_part);
             }
             session.auth_user = std::string_view(reinterpret_cast<char const*>(profile.creds->username.data()), profile.creds->username_size);
             if (!session.admit_principal(*session.auth_user)) {

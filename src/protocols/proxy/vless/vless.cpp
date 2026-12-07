@@ -1,5 +1,6 @@
 module vless;
 import std;
+import crypto;
 
 namespace vless {
     auto parse_user_id(std::string_view text) -> std::optional<std::array<std::uint8_t,16>> {
@@ -193,19 +194,18 @@ namespace vless {
             return splitmix64(lo ^ seed) ^ splitmix64(hi ^ (seed * 0x9e3779b97f4a7c15ULL + 1u));
         }
         auto ct_equal_uuid(UserId const& a, UserId const& b) noexcept -> bool {
-            unsigned diff = 0;
-            for (std::size_t i = 0; i < 16; ++i) diff |= static_cast<unsigned>(a[i] ^ b[i]);
-            return diff == 0;
+            return crypto::constant_time_equal(a, b);
         }
         auto make_table_seed() noexcept -> std::uint64_t {
-            std::uint64_t seed = static_cast<std::uint64_t>(
-                std::chrono::steady_clock::now().time_since_epoch().count());
-            try {
-                std::random_device rd;
-                seed ^= (static_cast<std::uint64_t>(rd()) << 32) | static_cast<std::uint64_t>(rd());
-            } catch (...) {}
+            std::uint64_t seed = 0;
+            if (crypto::random_bytes(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(&seed), sizeof(seed))))
+                return seed;
+            seed = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
             return splitmix64(seed);
         }
+    }
+    UserTable::~UserTable() {
+        for (auto& u : users_) crypto::cleanse(u);
     }
     auto UserTable::create(std::span<UserId const> users)
         -> std::expected<std::shared_ptr<UserTable const>,std::string> {
@@ -241,6 +241,11 @@ namespace vless {
     }
     ServerHandshake::ServerHandshake(std::shared_ptr<UserTable const> users, bool vision) noexcept
         : users_(std::move(users)), vision_(vision) {}
+    ServerHandshake::~ServerHandshake() {
+        crypto::cleanse(header_);
+        if (request_) crypto::cleanse(request_->user);
+        if (mux_user_) crypto::cleanse(*mux_user_);
+    }
     auto ServerHandshake::create(std::span<UserId const> users) -> std::expected<ServerHandshake,std::string> {
         auto table = UserTable::create(users);
         if (!table) return std::unexpected(std::move(table.error()));

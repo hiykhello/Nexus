@@ -1,9 +1,6 @@
 module;
-#if defined(_MSC_VER)
-#include <BaseTsd.h>
-#ifndef ssize_t
-using ssize_t = SSIZE_T;
-#endif
+#ifndef NGHTTP2_NO_SSIZE_T
+#define NGHTTP2_NO_SSIZE_T
 #endif
 #ifndef NGHTTP2_STATICLIB
 #define NGHTTP2_STATICLIB
@@ -13,21 +10,18 @@ using ssize_t = SSIZE_T;
 export module nghttp2;
 
 export namespace nghttp2 {
-    using ::nghttp2_data_provider;
     using ::nghttp2_data_provider2;
     using ::nghttp2_ssize;
     using ::NGHTTP2_DATA_FLAG_EOF;
     using ::nghttp2_frame;
-    using ::nghttp2_headers_category;
     using ::nghttp2_nv;
+    using ::NGHTTP2_NV_FLAG_NO_INDEX;
     using ::nghttp2_option;
     using ::nghttp2_mem;
     using ::nghttp2_session;
     using ::nghttp2_session_callbacks;
-    using ::nghttp2_stream;
     using ::nghttp2_data_source;
     using ::nghttp2_settings_entry;
-    using ::nghttp2_error;
     using ::nghttp2_session_client_new;
     using ::nghttp2_session_client_new3;
     using ::nghttp2_session_server_new;
@@ -47,18 +41,14 @@ export namespace nghttp2 {
     using ::nghttp2_session_resume_data;
     using ::nghttp2_session_consume;
     using ::nghttp2_session_set_local_window_size;
-    using ::nghttp2_session_send;
     using ::nghttp2_submit_request2;
     using ::nghttp2_submit_response2;
-    using ::nghttp2_submit_data2;
     using ::nghttp2_submit_trailer;
     using ::nghttp2_session_callbacks_set_on_header_callback;
     using ::nghttp2_session_callbacks_set_on_begin_headers_callback;
     using ::NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
     using ::NGHTTP2_ERR_CALLBACK_FAILURE;
-    using ::NGHTTP2_ERR_PAUSE;
     using ::NGHTTP2_ERR_DEFERRED;
-    using ::NGHTTP2_ERR_STREAM_CLOSED;
     using ::NGHTTP2_DATA_FLAG_NO_END_STREAM;
     using ::NGHTTP2_HEADERS;
     using ::NGHTTP2_INTERNAL_ERROR;
@@ -75,13 +65,11 @@ export namespace nghttp2 {
     using ::NGHTTP2_DATA;
     using ::NGHTTP2_HCAT_REQUEST;
     using ::NGHTTP2_HCAT_RESPONSE;
-    using ::NGHTTP2_HCAT_HEADERS;
     using ::nghttp2_session_callbacks_set_on_frame_recv_callback;
     using ::nghttp2_session_callbacks_set_on_frame_send_callback;
     using ::NGHTTP2_WINDOW_UPDATE;
     using ::nghttp2_submit_settings;
     using ::nghttp2_submit_ping;
-    using ::NGHTTP2_ERR_FLOODED;
     using ::NGHTTP2_ERR_NOMEM;
     using ::nghttp2_is_fatal;
     using ::nghttp2_check_header_name;
@@ -93,30 +81,21 @@ export namespace nghttp2 {
     using ::NGHTTP2_NO_ERROR;
     using ::NGHTTP2_CANCEL;
     using ::NGHTTP2_GOAWAY;
-    using ::nghttp2_session_want_read;
     using ::nghttp2_session_want_write;
     using ::nghttp2_session_check_request_allowed;
     using ::nghttp2_session_get_remote_settings;
     using ::NGHTTP2_PUSH_PROMISE;
-    using ::NGHTTP2_ERR_CANCEL;
-    using ::NGHTTP2_ERR_STREAM_ID_NOT_AVAILABLE;
     using ::nghttp2_session_consume_connection;
     using ::nghttp2_session_callbacks_set_before_frame_send_callback;
     using ::nghttp2_session_callbacks_set_on_frame_not_send_callback;
-    using ::nghttp2_session_get_stream_user_data;
     using ::nghttp2_session_set_stream_user_data;
     using ::nghttp2_session_set_next_stream_id;
     using ::nghttp2_submit_headers;
     using ::nghttp2_submit_push_promise;
-    using ::nghttp2_session_get_local_window_size;
     using ::nghttp2_session_get_stream_local_window_size;
-    using ::nghttp2_session_get_effective_recv_data_length;
-    using ::nghttp2_session_get_stream_effective_recv_data_length;
-    using ::nghttp2_session_get_remote_window_size;
     using ::NGHTTP2_SETTINGS;
     using ::NGHTTP2_PING;
     using ::NGHTTP2_FLAG_ACK;
-    using ::NGHTTP2_FLAG_END_HEADERS;
     using ::nghttp2_check_method;
     using ::nghttp2_check_path;
     using ::nghttp2_check_authority;

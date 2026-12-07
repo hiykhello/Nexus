@@ -83,7 +83,7 @@ export namespace grpc {
                 return limits.max_concurrent_streams != 0 && live_slots >= limits.max_concurrent_streams;
             }
             auto server_at_limit() const noexcept -> bool {
-                return limits.max_concurrent_streams != 0 && open_streams >= limits.max_concurrent_streams;
+                return limits.max_concurrent_streams != 0 && live_slots >= limits.max_concurrent_streams;
             }
             auto add(std::int32_t id, RequestProfile const* request = nullptr) noexcept -> std::optional<RpcTicket>;
             auto bind_id(std::uint32_t idx, std::int32_t id) -> void {

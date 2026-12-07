@@ -47,6 +47,7 @@ export namespace vless {
         UserTable(std::vector<UserId> users, std::vector<std::uint32_t> buckets, std::uint64_t seed) noexcept
             : users_(std::move(users)), buckets_(std::move(buckets)), seed_(seed) {}
     public:
+        ~UserTable();
         [[nodiscard]] static auto create(std::span<UserId const> users)
             -> std::expected<std::shared_ptr<UserTable const>,std::string>;
         [[nodiscard]] auto find(UserId const& identity) const noexcept -> std::optional<std::size_t>;
@@ -67,6 +68,11 @@ export namespace vless {
         std::optional<UserId> mux_user_;
         explicit ServerHandshake(std::shared_ptr<UserTable const> users, bool vision) noexcept;
     public:
+        ~ServerHandshake();
+        ServerHandshake(ServerHandshake&&) noexcept = default;
+        auto operator=(ServerHandshake&&) noexcept -> ServerHandshake& = default;
+        ServerHandshake(ServerHandshake const&) = default;
+        auto operator=(ServerHandshake const&) -> ServerHandshake& = default;
         [[nodiscard]] static auto create(std::span<UserId const> users) -> std::expected<ServerHandshake,std::string>;
         [[nodiscard]] static auto create_shared(std::shared_ptr<UserTable const> users) -> std::expected<ServerHandshake,std::string>;
         // Opt in only when the caller implements Vision over an authenticated

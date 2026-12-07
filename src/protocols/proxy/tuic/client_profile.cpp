@@ -19,6 +19,7 @@ namespace tuic {
 
     ClientProfile::~ClientProfile() {
         crypto::cleanse(std::span(reinterpret_cast<std::uint8_t*>(password_.data()),password_.size()));
+        crypto::cleanse(uuid_);
     }
 
     auto ClientProfile::CertificatePolicy::operator()(std::span<std::span<std::uint8_t const> const> chain) const
