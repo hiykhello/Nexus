@@ -3,14 +3,15 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// WCAG 2.1 AA verified (`>= 4.5:1`) matte instrument color tokens for Apple macOS 14 / iOS 17
-/// Strictly `Sendable` with zero closures.
+/// WCAG 2.1 AA verified (`>= 4.5:1`) FlClash Material You / Continuous-Corner Bento tokens
+/// for Apple macOS 14+ / iOS 17+. Strictly `Sendable` with zero closures.
 public struct NexusThemeTokens: Sendable, Equatable {
     public let isDark: Bool
     public let chassisBackground: Color
     public let canvasBackground: Color
     public let cardSurface: Color
     public let wellSurface: Color
+    public let insetSurface: Color
     public let hoverSurface: Color
     public let hairlineBorder: Color
     public let strongBorder: Color
@@ -23,8 +24,11 @@ public struct NexusThemeTokens: Sendable, Equatable {
     public let warning: Color
     public let slowLatency: Color
     public let danger: Color
+    public let dangerFill: Color
     public let rxLine: Color
     public let txLine: Color
+    public let rxWave: Color
+    public let txWave: Color
     public let pillFillOpacity: Double
 
     public var meterOpacity: Double { isDark ? 0.075 : 0.055 }
@@ -39,6 +43,7 @@ public struct NexusThemeTokens: Sendable, Equatable {
         self.canvasBackground = Self.color(spec.canvasBackground)
         self.cardSurface = Self.color(spec.cardSurface)
         self.wellSurface = Self.color(spec.wellSurface)
+        self.insetSurface = Self.color(spec.insetSurface)
         self.hoverSurface = Self.color(spec.hoverSurface)
         self.hairlineBorder = Self.color(spec.hairlineBorder)
         self.strongBorder = Self.color(spec.strongBorder)
@@ -51,23 +56,24 @@ public struct NexusThemeTokens: Sendable, Equatable {
         self.warning = Self.color(spec.warning)
         self.slowLatency = Self.color(spec.slowLatency)
         self.danger = Self.color(spec.danger)
+        self.dangerFill = Self.color(spec.dangerFill)
         self.rxLine = Self.color(spec.rxLine)
         self.txLine = Self.color(spec.txLine)
+        self.rxWave = Self.color(spec.rxWave)
+        self.txWave = Self.color(spec.txWave)
         self.pillFillOpacity = spec.pillFillOpacity
     }
 
-    /// WCAG AA verified 5-tier RTT semantic tint aligned with `GroupLatencySummary`
-    /// (`< 80 ms` fast, `< 180 ms` good, `< 350 ms` mid, `>= 350 ms` slow/timeout).
+    /// FlClash delay color discipline: `< 600 ms` calm green (`signalEmerald`),
+    /// `>= 600 ms` amber (`warning`), timeout/error red (`danger`) — zero 4-color rainbow circus.
     public func rttColor(latencyMs: Int64?, state: String) -> Color {
         let lower = state.lowercased()
-        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
+        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" || lower == "unreachable" {
             return danger
         }
         guard let ms = latencyMs, ms >= 0 else { return secondaryInk }
-        if ms < 80 { return signalEmerald }
-        if ms < 180 { return rxLine }
-        if ms < 350 { return warning }
-        return danger
+        if ms < 600 { return signalEmerald }
+        return warning
     }
 
     /// WCAG AA verified log severity tint honoring the active instrument theme.
@@ -178,16 +184,16 @@ private struct NexusProminentButtonBody: View {
     #endif
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(theme.accentFillInk.opacity(isEnabled ? 1.0 : 0.72))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             #if os(iOS)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
             #else
-            .padding(.vertical, 6)
+            .padding(.vertical, 7)
             #endif
             .background(
                 theme.accentFill.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1.0) : 0.45),
@@ -203,11 +209,11 @@ private struct NexusProminentButtonBody: View {
     }
 }
 
-/// Tactile Reduce-Motion-aware button style for interactive matte cards and rows.
+/// Tactile Reduce-Motion-aware button style for interactive Bento cards and tiles.
 public struct NexusSurfaceButtonStyle: ButtonStyle {
     public let cornerRadius: CGFloat
 
-    public init(cornerRadius: CGFloat = 10) {
+    public init(cornerRadius: CGFloat = 16) {
         self.cornerRadius = cornerRadius
     }
 

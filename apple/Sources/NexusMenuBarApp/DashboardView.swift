@@ -227,23 +227,18 @@ private struct SidebarStatusFooter: View {
 
 struct OverviewPane: View {
     var model: NexusAppModel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                OverviewHeaderControls(
-                    activeProfileName: model.activeExitDisplayName,
-                    activeRttMs: model.activeGroupRttMs,
+            VStack(alignment: .leading, spacing: 16) {
+                OverviewNoticesStack(
                     isRunning: model.isRunning,
-                    uptimeSeconds: model.uptimeSeconds,
-                    outboundMode: model.outboundMode,
                     restartRequired: model.effectiveRestartRequired,
                     restartReasons: model.effectiveRestartReasons,
                     components: model.runtimeComponents,
                     cacheActionMessage: model.cacheActionMessage,
                     actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
-                    onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-                    onToggleRunning: { Task { await model.toggleRunning() } },
                     onDismissError: { model.clearActionError() },
                     onRetryError: {
                         Task {
@@ -252,12 +247,72 @@ struct OverviewPane: View {
                         }
                     }
                 )
-                Divider()
-                OverviewLiveMetricsLeaf(model: model)
+
+                // Row 1: CurrentOutboundCard + Dual Download/Upload SpeedCards
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 14) {
+                        OverviewHeroLeaf(model: model)
+                        OverviewLiveMetricsLeaf(model: model)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 16) {
+                        OverviewHeroLeaf(model: model)
+                            .frame(maxWidth: .infinity)
+                        OverviewLiveMetricsLeaf(model: model)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+
+                // Row 2: Concentric OutboundModeBar Bento Card
+                OutboundModeBar(
+                    outboundMode: model.outboundMode,
+                    compact: false,
+                    onSelectMode: { mode in Task { await model.setOutboundMode(mode) } }
+                )
+
+                // Row 3: Quick Nodes Bento Card (3-col FlClash ProxyCard grid)
+                QuickNodesCard(
+                    groups: model.effectiveGroups,
+                    isRunning: model.isRunning,
+                    compact: false,
+                    onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
+                    onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
+                    onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
+                    onOpenProxies: {
+                        model.proxiesSubtab = .groups
+                        model.selectedSection = .proxies
+                    }
+                )
             }
+            .frame(maxWidth: 1120)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
         }
+    }
+}
+
+private struct OverviewHeroLeaf: View {
+    var model: NexusAppModel
+
+    var body: some View {
+        let nonStorageError = model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage
+        CurrentOutboundCard(
+            activeProfileName: model.activeExitDisplayName,
+            activeRttMs: model.activeGroupRttMs,
+            isRunning: model.isRunning,
+            uptimeSeconds: model.uptimeSeconds,
+            outboundMode: model.outboundMode,
+            restartRequired: model.effectiveRestartRequired,
+            components: model.runtimeComponents,
+            hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
+            compact: false,
+            onToggleRunning: { Task { await model.toggleRunning() } },
+            onOpenProxies: {
+                model.proxiesSubtab = .groups
+                model.selectedSection = .proxies
+            }
+        )
     }
 }
 
@@ -303,6 +358,7 @@ private struct OverviewLiveMetricsLeaf: View {
             txHistory: model.txHistory,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
             txRateBytesPerSec: model.txRateBytesPerSec,
+            compact: false,
             onTapConnections: {
                 model.trafficSubtab = .connections
                 model.selectedSection = .traffic

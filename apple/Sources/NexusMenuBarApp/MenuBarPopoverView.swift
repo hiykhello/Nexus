@@ -5,27 +5,52 @@ import SwiftUI
 import NexusCoreBridge
 import NexusSharedUI
 
-/// Ultra-clean Apple-native macOS MenuBarExtra popover:
-/// status + switch toggle, segmented mode picker, active group node picker (zero `"Proxy"` noise),
-/// conditional active raw-config / error notice, and open window + quit footer.
+/// FlClash continuous-corner Bento macOS MenuBarExtra popover:
+/// - Soft tonal neutral canvas (`canvasBackground`) with `18pt` continuous Bento cards
+/// - Hero card with status capsule, active exit headline, RTT readout, and compact circular Start/Stop button
+/// - Concentric `OutboundModeBar` (`规则 | 全局 | 直连`)
+/// - Active group quick picker (normalizing canonical `proxy` -> `默认`, zero `"Proxy"` noise)
+/// - Clean footer actions (`打开主窗口` / `退出`)
 struct MenuBarPopoverView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
-    private var statusDotColor: Color {
-        if !model.isRunning { return theme.secondaryInk }
-        return model.runtimeComponents.allHealthy ? theme.signalEmerald : theme.danger
+    private var hasNonStorageError: Bool {
+        let nonStorage = model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage
+        return !model.isRunning && (nonStorage?.isEmpty == false)
+    }
+
+    private var isDirectActive: Bool {
+        model.isRunning && model.outboundMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "direct"
+    }
+
+    private var statusTint: Color {
+        if hasNonStorageError { return theme.danger }
+        if model.isRunning && !model.runtimeComponents.allHealthy { return theme.warning }
+        return model.isRunning ? theme.signalEmerald : theme.secondaryInk
     }
 
     private var statusLabel: String {
-        if !model.isRunning { return "已停止" }
-        return model.runtimeComponents.allHealthy ? "运行中" : "部分异常"
+        if hasNonStorageError { return "连接异常" }
+        if !model.isRunning { return "未连接" }
+        if !model.runtimeComponents.allHealthy { return "部分异常" }
+        if model.uptimeSeconds > 0 {
+            return "已连接 · \(NexusDisplayCopy.uptimeText(seconds: model.uptimeSeconds))"
+        }
+        return "已连接"
+    }
+
+    private var activeExitLabel: String {
+        if isDirectActive { return "直连" }
+        return NexusDisplayCopy.outboundTargetDisplayTitle(model.activeExitDisplayName)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            headerSection
+        VStack(alignment: .leading, spacing: 10) {
+            heroStatusCard
+
             if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
                 ActionErrorBanner(
                     message: storageErr,
@@ -53,19 +78,19 @@ struct MenuBarPopoverView: View {
                     onDismiss: { model.clearActionError() }
                 )
             }
-            Divider()
-            modePickerSection
-            Divider()
-            if let group = model.primaryGroup {
-                activeGroupSection(group)
-            } else {
-                emptyGroupHint
-            }
-            Divider()
+
+            OutboundModeBar(
+                outboundMode: model.outboundMode,
+                compact: true,
+                onSelectMode: { mode in Task { await model.setOutboundMode(mode) } }
+            )
+
+            activeGroupCard
+
             footerSection
         }
-        .padding(14)
-        .frame(minWidth: 280, idealWidth: 300, maxWidth: 340)
+        .padding(12)
+        .frame(minWidth: 300, idealWidth: 316, maxWidth: 348)
         .background(theme.canvasBackground)
         .task {
             await model.refreshStatus()
@@ -73,114 +98,185 @@ struct MenuBarPopoverView: View {
         }
     }
 
-    private var headerSection: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(statusDotColor)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Nexus")
-                    .font(.headline)
-                HStack(spacing: 6) {
+    private var heroStatusCard: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let increased = contrast == .increased
+        let statusBg: Color = (model.isRunning || hasNonStorageError)
+            ? statusTint.opacity(theme.pillFillOpacity)
+            : theme.wellSurface
+        let haloColor: Color = hasNonStorageError
+            ? theme.danger.opacity(0.18)
+            : model.isRunning
+                ? theme.accentFill.opacity(theme.isDark ? 0.22 : 0.14)
+                : theme.wellSurface
+
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusTint)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
                     Text(statusLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(theme.secondaryInk)
-                    if model.isRunning {
-                        Text(NexusDisplayCopy.uptimeText(seconds: model.uptimeSeconds))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(theme.secondaryInk)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(statusTint)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(statusBg, in: Capsule())
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(activeExitLabel)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if model.isRunning && !isDirectActive, let rtt = model.activeGroupRttMs, rtt >= 0 {
+                        Text("\(rtt) ms")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(theme.rttColor(latencyMs: rtt, state: "up"))
+                            .lineLimit(1)
                     }
                 }
             }
-            Spacer(minLength: 8)
-            Toggle(isOn: Binding(
-                get: { model.isRunning },
-                set: { next in
-                    guard next != model.isRunning else { return }
-                    Task { await model.setServiceRunning(next) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ZStack {
+                Circle()
+                    .fill(haloColor)
+                    .frame(width: 52, height: 52)
+                    .accessibilityHidden(true)
+
+                Button {
+                    Task { await model.toggleRunning() }
+                } label: {
+                    Image(systemName: hasNonStorageError ? "arrow.clockwise" : (model.isRunning ? "stop.fill" : "play.fill"))
+                        .font(.system(size: 16, weight: .bold))
+                        .offset(x: (!model.isRunning && !hasNonStorageError) ? 1.5 : 0)
+                        .foregroundStyle(
+                            hasNonStorageError
+                                ? Color.white
+                                : (model.isRunning ? theme.accentFillInk : theme.accentText)
+                        )
+                        .frame(width: 42, height: 42)
+                        .background(
+                            hasNonStorageError
+                                ? theme.dangerFill
+                                : (model.isRunning ? theme.accentFill : theme.cardSurface),
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle().strokeBorder(
+                                (!model.isRunning && !hasNonStorageError)
+                                    ? (increased ? theme.strongBorder : theme.hairlineBorder)
+                                    : Color.clear,
+                                lineWidth: increased ? 1.5 : 1
+                            )
+                        )
                 }
-            )) {
-                Text(model.isRunning ? "停止" : "启动")
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.isRunning ? "停止服务" : "启动服务")
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .labelsHidden()
-            .accessibilityLabel(model.isRunning ? "停止服务" : "启动服务")
         }
+        .padding(14)
+        .background(theme.cardSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 
-    private var modePickerSection: some View {
-        Picker("出站模式", selection: Binding(
-            get: { model.outboundMode },
-            set: { mode in Task { await model.setOutboundMode(mode) } }
-        )) {
-            Text("规则").tag("rule")
-            Text("全局").tag("global")
-            Text("直连").tag("direct")
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-    }
+    private var activeGroupCard: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let increased = contrast == .increased
 
-    private func activeGroupSection(_ group: OutboundGroupSnapshot) -> some View {
-        let isSoleCanonicalDefault = model.effectiveGroups.count <= 1
-            && NexusDisplayCopy.isCanonicalProxyGroup(tag: group.tag, displayName: group.displayName)
-        let sectionLabel = isSoleCanonicalDefault ? "节点" : NexusDisplayCopy.groupDisplayTitle(group)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(sectionLabel)
-                    .font(.caption.weight(.medium))
+        return Group {
+            if let group = model.primaryGroup {
+                let isSoleCanonicalDefault = model.effectiveGroups.count <= 1
+                    && NexusDisplayCopy.isCanonicalProxyGroup(tag: group.tag, displayName: group.displayName)
+                let sectionLabel = isSoleCanonicalDefault ? "节点" : NexusDisplayCopy.groupDisplayTitle(group)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(sectionLabel)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if let rtt = model.activeGroupRttMs, rtt >= 0 {
+                            Text("\(rtt) ms")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(theme.rttColor(latencyMs: rtt, state: model.isRunning ? "up" : "idle"))
+                                .accessibilityLabel("延迟 \(rtt) 毫秒")
+                        }
+                    }
+
+                    Picker("当前出站", selection: Binding(
+                        get: { group.active },
+                        set: { member in Task { await model.selectMember(group: group.tag, member: member) } }
+                    )) {
+                        ForEach(group.members) { member in
+                            let title = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
+                            let rtt = GroupLatencySummary.effectiveLatency(member)
+                            Text(rtt.map { "\(title) (\($0) ms)" } ?? title)
+                                .tag(member.name)
+                        }
+                    }
+                    .labelsHidden()
+                    .disabled(!group.supportsManualSelection)
+                }
+            } else {
+                Text(model.isRunning ? "暂无节点" : "未连接")
+                    .font(.caption)
                     .foregroundStyle(theme.secondaryInk)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
-                if let rtt = model.activeGroupRttMs, rtt >= 0 {
-                    Text("\(rtt) ms")
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(theme.rttColor(latencyMs: rtt, state: model.isRunning ? "up" : "idle"))
-                        .accessibilityLabel("延迟 \(rtt) 毫秒")
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Picker("当前出站", selection: Binding(
-                get: { group.active },
-                set: { member in Task { await model.selectMember(group: group.tag, member: member) } }
-            )) {
-                ForEach(group.members) { member in
-                    let title = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
-                    let rtt = GroupLatencySummary.effectiveLatency(member)
-                    Text(rtt.map { "\(title) (\($0) ms)" } ?? title)
-                        .tag(member.name)
-                }
-            }
-            .labelsHidden()
-            .disabled(!group.supportsManualSelection)
         }
-    }
-
-    private var emptyGroupHint: some View {
-        Text(model.isRunning ? "暂无节点" : "未连接")
-            .font(.caption)
-            .foregroundStyle(theme.secondaryInk)
-            .padding(.vertical, 2)
+        .padding(14)
+        .background(theme.cardSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 
     private var footerSection: some View {
-        HStack {
+        HStack(spacing: 8) {
             Button {
                 openWindow(id: "dashboard")
                 NSApp.activate()
             } label: {
                 Label("打开主窗口", systemImage: "macwindow")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(theme.cardSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.hairlineBorder, lineWidth: 0.75))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
+
             Spacer(minLength: 8)
-            Button("退出", role: .destructive) {
+
+            Button(role: .destructive) {
                 NSApp.terminate(nil)
+            } label: {
+                Text("退出")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.danger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
         }
-        .font(.subheadline)
+        .padding(.top, 2)
     }
 }
 #endif

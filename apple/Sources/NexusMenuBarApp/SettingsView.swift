@@ -14,16 +14,31 @@ struct SettingsView: View {
     var body: some View {
         Form {
             appearanceThemeSection
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
             #if os(macOS)
             localProxyAndLoginSection
             #endif
             tunAndElevationSection
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
             controlApiAndKeychainSection
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
             #if os(macOS)
             keyboardShortcutsSection
             #endif
             SettingsStorageSection(model: model)
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
             SettingsAdvancedSection(model: model)
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -68,7 +83,9 @@ struct SettingsView: View {
 
     private var saveFooterBar: some View {
         VStack(spacing: 0) {
-            Divider()
+            Rectangle()
+                .fill(theme.hairlineBorder)
+                .frame(height: 0.75)
             HStack(spacing: 10) {
                 if let err = model.storageErrorMessage ?? model.actionErrorMessage, !err.isEmpty {
                     Label(err, systemImage: "exclamationmark.triangle.fill")
@@ -78,7 +95,7 @@ struct SettingsView: View {
                 } else {
                     Text(model.statusSummary)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -98,7 +115,7 @@ struct SettingsView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
         }
-        .background(theme.chassisBackground)
+        .background(theme.cardSurface)
     }
 
     #if os(macOS)

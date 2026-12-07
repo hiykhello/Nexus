@@ -77,6 +77,7 @@ struct NexusMobileApp: App {
 private struct AdaptiveMobileRootView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
 
     private var sidebarSelection: Binding<AppSection?> {
@@ -199,21 +200,17 @@ private struct AdaptiveMobileRootView: View {
     private func mobileTabContent(_ tab: AppSection) -> some View {
         switch tab {
         case .overview:
+            let isCompact = sizeClass != .regular
+            let sideBySideTopRow = !isCompact && !dynamicTypeSize.isAccessibilitySize
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    OverviewHeaderControls(
-                        activeProfileName: model.activeExitDisplayName,
-                        activeRttMs: model.activeGroupRttMs,
+                VStack(alignment: .leading, spacing: 14) {
+                    OverviewNoticesStack(
                         isRunning: model.isRunning,
-                        uptimeSeconds: model.uptimeSeconds,
-                        outboundMode: model.outboundMode,
                         restartRequired: model.effectiveRestartRequired,
                         restartReasons: model.effectiveRestartReasons,
                         components: model.runtimeComponents,
                         cacheActionMessage: model.cacheActionMessage,
                         actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
-                        onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-                        onToggleRunning: { Task { await model.toggleRunning() } },
                         onDismissError: { model.clearActionError() },
                         onRetryError: {
                             Task {
@@ -222,8 +219,40 @@ private struct AdaptiveMobileRootView: View {
                             }
                         }
                     )
-                    Divider()
-                    MobileOverviewMetricsLeaf(model: model)
+
+                    // Row 1: CurrentOutboundCard + Dual Download/Upload SpeedCards
+                    if sideBySideTopRow {
+                        HStack(alignment: .top, spacing: 16) {
+                            MobileOverviewHeroLeaf(model: model, compact: false)
+                                .frame(maxWidth: .infinity)
+                            MobileOverviewMetricsLeaf(model: model, compact: false)
+                                .frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        MobileOverviewHeroLeaf(model: model, compact: isCompact)
+                        MobileOverviewMetricsLeaf(model: model, compact: isCompact)
+                    }
+
+                    // Row 2: Concentric OutboundModeBar Bento Card
+                    OutboundModeBar(
+                        outboundMode: model.outboundMode,
+                        compact: isCompact,
+                        onSelectMode: { mode in Task { await model.setOutboundMode(mode) } }
+                    )
+
+                    // Row 3: Quick Nodes Bento Card (2-col iPhone / 3-col iPad)
+                    QuickNodesCard(
+                        groups: model.effectiveGroups,
+                        isRunning: model.isRunning,
+                        compact: isCompact,
+                        onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
+                        onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
+                        onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
+                        onOpenProxies: {
+                            model.proxiesSubtab = .groups
+                            model.selectedSection = .proxies
+                        }
+                    )
                 }
                 .padding()
             }
@@ -338,8 +367,34 @@ private struct MobileTrafficLeaf: View {
     }
 }
 
+private struct MobileOverviewHeroLeaf: View {
+    var model: NexusAppModel
+    let compact: Bool
+
+    var body: some View {
+        let nonStorageError = model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage
+        CurrentOutboundCard(
+            activeProfileName: model.activeExitDisplayName,
+            activeRttMs: model.activeGroupRttMs,
+            isRunning: model.isRunning,
+            uptimeSeconds: model.uptimeSeconds,
+            outboundMode: model.outboundMode,
+            restartRequired: model.effectiveRestartRequired,
+            components: model.runtimeComponents,
+            hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
+            compact: compact,
+            onToggleRunning: { Task { await model.toggleRunning() } },
+            onOpenProxies: {
+                model.proxiesSubtab = .groups
+                model.selectedSection = .proxies
+            }
+        )
+    }
+}
+
 private struct MobileOverviewMetricsLeaf: View {
     var model: NexusAppModel
+    let compact: Bool
 
     var body: some View {
         OverviewMetricsSection(
@@ -349,6 +404,7 @@ private struct MobileOverviewMetricsLeaf: View {
             txHistory: model.txHistory,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
             txRateBytesPerSec: model.txRateBytesPerSec,
+            compact: compact,
             onTapConnections: {
                 model.trafficSubtab = .connections
                 model.selectedSection = .traffic

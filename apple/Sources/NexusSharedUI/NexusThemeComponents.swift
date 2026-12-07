@@ -8,6 +8,15 @@ import AppKit
 import UIKit
 #endif
 
+/// Unified FlClash continuous-corner radius scale shared across macOS & iOS Bento views.
+public enum NexusCornerRadius {
+    public static let bento: CGFloat = 26
+    public static let modeBar: CGFloat = 22
+    public static let tile: CGFloat = 18
+    public static let proxyCard: CGFloat = 16
+    public static let control: CGFloat = 12
+}
+
 /// Pure byte and transfer-rate formatters (zero formatter object allocations in SwiftUI `body`).
 public enum NexusByteFormat {
     public static func bytes(_ count: UInt64) -> String {
@@ -22,12 +31,17 @@ public enum NexusByteFormat {
     }
 
     public static func rate(_ bytesPerSecond: Double) -> String {
+        let parts = splitRate(bytesPerSecond)
+        return "\(parts.value) \(parts.unit)"
+    }
+
+    public static func splitRate(_ bytesPerSecond: Double) -> (value: String, unit: String) {
         let clamped = max(0, bytesPerSecond)
         let kb = 1024.0
         let mb = kb * 1024.0
-        if clamped >= mb { return String(format: "%.2f MiB/s", clamped / mb) }
-        if clamped >= kb { return String(format: "%.1f KiB/s", clamped / kb) }
-        return String(format: "%.0f B/s", clamped)
+        if clamped >= mb { return (String(format: "%.2f", clamped / mb), "MiB/s") }
+        if clamped >= kb { return (String(format: "%.1f", clamped / kb), "KiB/s") }
+        return (String(format: "%.0f", clamped), "B/s")
     }
 
     @MainActor
@@ -40,23 +54,34 @@ public enum NexusByteFormat {
         UIPasteboard.general.string = text
         #endif
     }
-}
 
-/// Non-color SF Symbol mapping for RTT tiers (paired with `NexusThemeTokens.rttColor` for WCAG AA accessibility).
-public enum NexusPalette {
-    public static func rttSymbol(latencyMs: Int64?, state: String) -> String {
-        let lower = state.lowercased()
-        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
-            return "xmark.circle.fill"
-        }
-        guard let ms = latencyMs, ms >= 0 else { return "minus.circle" }
-        if ms < 180 { return "checkmark.circle.fill" }
-        if ms < 350 { return "exclamationmark.triangle.fill" }
-        return "xmark.octagon.fill"
+    @MainActor
+    public static func readClipboardString() -> String? {
+        #if os(macOS)
+        return NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        #elseif canImport(UIKit)
+        return UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        #else
+        return nil
+        #endif
     }
 }
 
-/// Matte flat card modifier with instrument theme tokens, Increased Contrast support,
+/// Non-color SF Symbol mapping for RTT tiers (paired with `NexusThemeTokens.rttColor`
+/// under FlClash delay discipline: `< 600 ms` healthy, `>= 600 ms` warn, timeout/error danger).
+public enum NexusPalette {
+    public static func rttSymbol(latencyMs: Int64?, state: String) -> String {
+        let lower = state.lowercased()
+        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" || lower == "unreachable" {
+            return "xmark.circle.fill"
+        }
+        guard let ms = latencyMs, ms >= 0 else { return "minus.circle" }
+        if ms < 600 { return "checkmark.circle.fill" }
+        return "exclamationmark.triangle.fill"
+    }
+}
+
+/// Continuous-corner Bento card modifier with neutral tonal theme tokens, Increased Contrast support,
 /// and zero `.compositingGroup()` overhead.
 public struct BentoCardModifier: ViewModifier {
     private let padding: CGFloat
@@ -64,7 +89,7 @@ public struct BentoCardModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
-    public init(padding: CGFloat = 12, cornerRadius: CGFloat = 12) {
+    public init(padding: CGFloat = 12, cornerRadius: CGFloat = NexusCornerRadius.tile) {
         self.padding = padding
         self.cornerRadius = cornerRadius
     }
@@ -78,14 +103,14 @@ public struct BentoCardModifier: ViewModifier {
             .overlay(
                 shape.strokeBorder(
                     increased ? theme.strongBorder : theme.hairlineBorder,
-                    lineWidth: increased ? 1.5 : 1
+                    lineWidth: increased ? 1.5 : 0.75
                 )
             )
     }
 }
 
 public extension View {
-    func bentoCard(padding: CGFloat = 12, cornerRadius: CGFloat = 12) -> some View {
+    func bentoCard(padding: CGFloat = 12, cornerRadius: CGFloat = NexusCornerRadius.tile) -> some View {
         modifier(BentoCardModifier(padding: padding, cornerRadius: cornerRadius))
     }
 

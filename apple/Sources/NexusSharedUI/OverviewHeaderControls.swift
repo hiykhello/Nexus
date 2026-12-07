@@ -3,24 +3,25 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Calm, single-focal-point Apple HIG Overview header shared between macOS and iOS:
-/// left side shows live status dot + uptime + prominent active exit title + quiet inline RTT;
-/// right side shows native `规则 | 全局 | 直连` segmented picker + compact native start/stop control.
-public struct OverviewHeaderControls: View {
+/// FlClash-inspired `CurrentOutboundCard` (`26pt` continuous Bento card):
+/// soft top-right circular backdrop motif, calm green status capsule (`已连接 · uptime`),
+/// bold active exit headline + green RTT capsule, and FlClash's iconic circular Start/Stop
+/// hero button (`72–76pt` circle inside a soft concentric halo ring).
+public struct CurrentOutboundCard: View {
     public let activeProfileName: String
     public let activeRttMs: Int64?
     public let isRunning: Bool
     public let uptimeSeconds: UInt64
     public let outboundMode: String
     public let restartRequired: Bool
-    public let restartReasons: [String]
     public let components: RuntimeComponentsSnapshot
-    public let cacheActionMessage: String?
-    public let actionErrorMessage: String?
-    public let onSelectMode: (String) -> Void
+    public let hasError: Bool
+    public let compact: Bool
     public let onToggleRunning: (() -> Void)?
-    public let onDismissError: () -> Void
-    public let onRetryError: (() -> Void)?
+    public let onOpenProxies: (() -> Void)?
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -28,16 +29,13 @@ public struct OverviewHeaderControls: View {
         activeRttMs: Int64? = nil,
         isRunning: Bool,
         uptimeSeconds: UInt64 = 0,
-        outboundMode: String,
+        outboundMode: String = "rule",
         restartRequired: Bool = false,
-        restartReasons: [String] = [],
         components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
-        cacheActionMessage: String? = nil,
-        actionErrorMessage: String? = nil,
-        onSelectMode: @escaping (String) -> Void,
+        hasError: Bool = false,
+        compact: Bool = false,
         onToggleRunning: (() -> Void)? = nil,
-        onDismissError: @escaping () -> Void = {},
-        onRetryError: (() -> Void)? = nil
+        onOpenProxies: (() -> Void)? = nil
     ) {
         self.activeProfileName = activeProfileName
         self.activeRttMs = activeRttMs
@@ -45,146 +43,361 @@ public struct OverviewHeaderControls: View {
         self.uptimeSeconds = uptimeSeconds
         self.outboundMode = outboundMode
         self.restartRequired = restartRequired
+        self.components = components
+        self.hasError = hasError
+        self.compact = compact
+        self.onToggleRunning = onToggleRunning
+        self.onOpenProxies = onOpenProxies
+    }
+
+    private var isDirectActive: Bool {
+        isRunning && outboundMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "direct"
+    }
+
+    private var isDegraded: Bool {
+        isRunning && !components.allHealthy
+    }
+
+    private var focalTitle: String {
+        if isDirectActive { return "直连" }
+        return NexusDisplayCopy.outboundTargetDisplayTitle(activeProfileName)
+    }
+
+    private var statusTint: Color {
+        if hasError { return theme.danger }
+        if isDegraded || (isRunning && restartRequired) { return theme.warning }
+        if isRunning { return theme.signalEmerald }
+        return theme.secondaryInk
+    }
+
+    private var statusPillBackground: Color {
+        if hasError || isDegraded || (isRunning && restartRequired) || isRunning {
+            return statusTint.opacity(theme.pillFillOpacity)
+        }
+        return theme.wellSurface
+    }
+
+    private var statusLabel: String {
+        if hasError { return "连接异常" }
+        if isDegraded { return "部分异常" }
+        if isRunning {
+            if uptimeSeconds > 0 {
+                return "已连接 · \(NexusDisplayCopy.uptimeText(seconds: uptimeSeconds))"
+            }
+            return "已连接"
+        }
+        return "未连接"
+    }
+
+    private var backdropMotifColor: Color {
+        if hasError {
+            return theme.danger.opacity(theme.isDark ? 0.14 : 0.09)
+        }
+        if isRunning {
+            return theme.accentFill.opacity(theme.isDark ? 0.13 : 0.08)
+        }
+        return theme.wellSurface.opacity(0.9)
+    }
+
+    private var heroButtonDiameter: CGFloat {
+        compact ? 72 : 76
+    }
+
+    private var heroHaloDiameter: CGFloat {
+        heroButtonDiameter + 14
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.bento, style: .continuous)
+        let increased = contrast == .increased
+        let stackVertically = dynamicTypeSize.isAccessibilitySize
+
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(backdropMotifColor)
+                .frame(width: compact ? 182 : 204, height: compact ? 182 : 204)
+                .offset(x: compact ? 44 : 48, y: compact ? -38 : -44)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            Group {
+                if stackVertically {
+                    VStack(alignment: .leading, spacing: 14) {
+                        statusCapsule
+                        focalHeadlineBlock(maxLines: 2)
+                        if onToggleRunning != nil {
+                            HStack {
+                                Spacer(minLength: 0)
+                                circularHeroButton
+                            }
+                        }
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            statusCapsule
+                            Spacer(minLength: 2)
+                            focalHeadlineBlock(maxLines: 1)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if onToggleRunning != nil {
+                            circularHeroButton
+                        }
+                    }
+                }
+            }
+            .padding(compact ? 18 : 22)
+        }
+        .frame(maxWidth: .infinity, minHeight: stackVertically ? nil : (compact ? 156 : 188), alignment: .leading)
+        .background(theme.cardSurface, in: shape)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
+    }
+
+    private var statusCapsule: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(statusTint)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(statusLabel)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(statusTint)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(statusPillBackground, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func focalHeadlineBlock(maxLines: Int) -> some View {
+        let content = VStack(alignment: .leading, spacing: 6) {
+            Text(focalTitle)
+                .font((compact ? Font.title2 : Font.title).weight(.bold))
+                .foregroundStyle(Color.primary)
+                .lineLimit(maxLines)
+                .truncationMode(.middle)
+                .nexusTooltip(focalTitle)
+
+            if isRunning && !isDirectActive, let rtt = activeRttMs, rtt >= 0 {
+                let rttTint = theme.rttColor(latencyMs: rtt, state: "up")
+                HStack(spacing: 4) {
+                    Image(systemName: NexusPalette.rttSymbol(latencyMs: rtt, state: "up"))
+                        .font(.caption2)
+                        .accessibilityHidden(true)
+                    Text("\(rtt) ms")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                }
+                .foregroundStyle(rttTint)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(rttTint.opacity(theme.pillFillOpacity), in: Capsule())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("当前节点延迟 \(rtt) 毫秒")
+            }
+        }
+
+        if let onOpenProxies, !isDirectActive {
+            Button(action: onOpenProxies) {
+                content
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("轻点查看或切换节点")
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var circularHeroButton: some View {
+        if let onToggleRunning {
+            let haloColor: Color = hasError
+                ? theme.danger.opacity(0.18)
+                : isRunning
+                    ? theme.accentFill.opacity(theme.isDark ? 0.22 : 0.14)
+                    : theme.wellSurface
+
+            ZStack {
+                Circle()
+                    .fill(haloColor)
+                    .frame(width: heroHaloDiameter, height: heroHaloDiameter)
+                    .accessibilityHidden(true)
+
+                Button(action: onToggleRunning) {
+                    Image(systemName: hasError ? "arrow.clockwise" : (isRunning ? "stop.fill" : "play.fill"))
+                        .font(.system(size: compact ? 24 : 26, weight: .bold))
+                        .offset(x: (!isRunning && !hasError) ? 2 : 0)
+                        .frame(width: heroButtonDiameter, height: heroButtonDiameter)
+                }
+                .buttonStyle(
+                    FlClashHeroPowerButtonStyle(
+                        isRunning: isRunning,
+                        hasError: hasError,
+                        diameter: heroButtonDiameter
+                    )
+                )
+                .accessibilityLabel(hasError ? "重试连接" : (isRunning ? "停止服务" : "启动服务"))
+                #if os(iOS)
+                .sensoryFeedback(.impact(weight: .medium), trigger: isRunning)
+                #endif
+            }
+        }
+    }
+}
+
+private struct FlClashHeroPowerButtonStyle: ButtonStyle {
+    let isRunning: Bool
+    let hasError: Bool
+    let diameter: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        FlClashHeroPowerButtonBody(
+            configuration: configuration,
+            isRunning: isRunning,
+            hasError: hasError,
+            diameter: diameter
+        )
+    }
+}
+
+private struct FlClashHeroPowerButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isRunning: Bool
+    let hasError: Bool
+    let diameter: CGFloat
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusTheme) private var theme
+    #if os(macOS)
+    @State private var isHovered = false
+    #endif
+
+    private var fillColor: Color {
+        if hasError { return theme.dangerFill }
+        if isRunning { return theme.accentFill }
+        #if os(macOS)
+        return isHovered ? theme.insetSurface : theme.cardSurface
+        #else
+        return theme.cardSurface
+        #endif
+    }
+
+    private var inkColor: Color {
+        if hasError { return Color.white }
+        if isRunning { return theme.accentFillInk }
+        return theme.accentText
+    }
+
+    private var scaleFactor: CGFloat {
+        if reduceMotion { return 1.0 }
+        if configuration.isPressed { return 0.93 }
+        #if os(macOS)
+        if isHovered { return 1.03 }
+        #endif
+        return 1.0
+    }
+
+    var body: some View {
+        let increased = contrast == .increased
+        configuration.label
+            .foregroundStyle(inkColor)
+            .frame(width: diameter, height: diameter)
+            .background(fillColor, in: Circle())
+            .overlay(
+                Circle().strokeBorder(
+                    (!isRunning && !hasError)
+                        ? (increased ? theme.strongBorder : theme.hairlineBorder)
+                        : Color.clear,
+                    lineWidth: increased ? 1.5 : 1
+                )
+            )
+            .contentShape(Circle())
+            #if os(macOS)
+            .onHover { isHovered = $0 }
+            #endif
+            .scaleEffect(scaleFactor)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            #if os(macOS)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+            #endif
+    }
+}
+
+/// Conditional runtime-health, error, and cache status banners shown ONLY when active.
+public struct OverviewNoticesStack: View {
+    public let isRunning: Bool
+    public let restartRequired: Bool
+    public let restartReasons: [String]
+    public let components: RuntimeComponentsSnapshot
+    public let cacheActionMessage: String?
+    public let actionErrorMessage: String?
+    public let onDismissError: () -> Void
+    public let onRetryError: (() -> Void)?
+    @Environment(\.nexusTheme) private var theme
+
+    public init(
+        isRunning: Bool,
+        restartRequired: Bool = false,
+        restartReasons: [String] = [],
+        components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
+        cacheActionMessage: String? = nil,
+        actionErrorMessage: String? = nil,
+        onDismissError: @escaping () -> Void = {},
+        onRetryError: (() -> Void)? = nil
+    ) {
+        self.isRunning = isRunning
+        self.restartRequired = restartRequired
         self.restartReasons = restartReasons
         self.components = components
         self.cacheActionMessage = cacheActionMessage
         self.actionErrorMessage = actionErrorMessage
-        self.onSelectMode = onSelectMode
-        self.onToggleRunning = onToggleRunning
         self.onDismissError = onDismissError
         self.onRetryError = onRetryError
     }
 
-    private var normalizedExitName: String {
-        NexusDisplayCopy.outboundTargetDisplayTitle(activeProfileName)
-    }
-
-    private var statusDotColor: Color {
-        if !isRunning { return theme.secondaryInk }
-        return components.allHealthy ? theme.signalEmerald : theme.danger
-    }
-
-    private var statusLabel: String {
-        if !isRunning { return "已停止" }
-        return components.allHealthy ? "运行中" : "部分异常"
+    private var hasAnyNotice: Bool {
+        (isRunning && (restartRequired || !components.allHealthy))
+            || (actionErrorMessage?.isEmpty == false)
+            || (cacheActionMessage?.isEmpty == false)
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    focalTitleBlock
-                    Spacer(minLength: 12)
-                    HStack(spacing: 10) {
-                        modePicker
-                            .frame(minWidth: 168, idealWidth: 192, maxWidth: 216)
-                        startStopButton
-                    }
+        if hasAnyNotice {
+            VStack(alignment: .leading, spacing: 10) {
+                if isRunning && (restartRequired || !components.allHealthy) {
+                    RuntimeHealthNoticeBanner(
+                        restartRequired: restartRequired,
+                        restartReasons: restartReasons,
+                        components: components
+                    )
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    focalTitleBlock
-                    HStack(spacing: 10) {
-                        modePicker
-                        startStopButton
-                    }
+
+                if let err = actionErrorMessage, !err.isEmpty {
+                    ActionErrorBanner(
+                        message: err,
+                        flush: false,
+                        onRetry: onRetryError,
+                        onDismiss: onDismissError
+                    )
                 }
-            }
 
-            if isRunning && (restartRequired || !components.allHealthy) {
-                RuntimeHealthNoticeBanner(
-                    restartRequired: restartRequired,
-                    restartReasons: restartReasons,
-                    components: components
-                )
-            }
-
-            if let err = actionErrorMessage, !err.isEmpty {
-                ActionErrorBanner(
-                    message: err,
-                    flush: false,
-                    onRetry: onRetryError,
-                    onDismiss: onDismissError
-                )
-            }
-
-            if let msg = cacheActionMessage, !msg.isEmpty {
-                Text(msg)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(theme.secondaryInk)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private var focalTitleBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 7, height: 7)
-                    .accessibilityHidden(true)
-                Text(statusLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.secondaryInk)
-                if isRunning {
-                    Text(NexusDisplayCopy.uptimeText(seconds: uptimeSeconds))
+                if let msg = cacheActionMessage, !msg.isEmpty {
+                    Text(msg)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(theme.secondaryInk)
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(normalizedExitName)
-                    .font(.title.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .nexusTooltip(normalizedExitName)
-                if let rtt = activeRttMs, rtt >= 0 {
-                    Text("\(rtt) ms")
-                        .font(.subheadline.weight(.medium).monospacedDigit())
-                        .foregroundStyle(theme.rttColor(latencyMs: rtt, state: isRunning ? "up" : "idle"))
                         .lineLimit(1)
-                        .accessibilityLabel("延迟 \(rtt) 毫秒")
                 }
-            }
-        }
-    }
-
-    private var modePicker: some View {
-        Picker("出站模式", selection: Binding(
-            get: { outboundMode },
-            set: { onSelectMode($0) }
-        )) {
-            Text("规则").tag("rule")
-            Text("全局").tag("global")
-            Text("直连").tag("direct")
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        #if os(iOS)
-        .sensoryFeedback(.selection, trigger: outboundMode)
-        #endif
-    }
-
-    @ViewBuilder
-    private var startStopButton: some View {
-        if let onToggleRunning {
-            if isRunning {
-                Button(action: onToggleRunning) {
-                    Label("停止", systemImage: "stop.fill")
-                }
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-                .accessibilityLabel("停止服务")
-            } else {
-                Button(action: onToggleRunning) {
-                    Label("启动", systemImage: "play.fill")
-                }
-                .buttonStyle(NexusProminentButtonStyle())
-                .accessibilityLabel("启动服务")
             }
         }
     }
@@ -225,13 +438,13 @@ private struct RuntimeHealthNoticeBanner: View {
                 .accessibilityHidden(true)
             Text(summaryText)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .lineLimit(2)
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(accent.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(accent.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

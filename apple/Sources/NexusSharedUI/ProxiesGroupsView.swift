@@ -45,6 +45,7 @@ public struct ProxiesGroupsView: View {
     @State private var showNewGroupSheet: Bool = false
     @FocusState private var isSearchFocused: Bool
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -127,9 +128,15 @@ public struct ProxiesGroupsView: View {
         return list
     }
 
-    private let nodeColumns = [
-        GridItem(.adaptive(minimum: 220, maximum: 320), spacing: 10),
-    ]
+    private var nodeColumns: [GridItem] {
+        if dynamicTypeSize.isAccessibilitySize {
+            return [GridItem(.flexible(), spacing: 10)]
+        }
+        if isCompactLayout {
+            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+        }
+        return [GridItem(.adaptive(minimum: 210, maximum: 300), spacing: 12)]
+    }
 
     public var body: some View {
         let resolvedGroups = computeEffectiveGroups()
@@ -238,15 +245,14 @@ public struct ProxiesGroupsView: View {
                     }
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: nodeColumns, spacing: 10) {
+                        LazyVGrid(columns: nodeColumns, spacing: isCompactLayout ? 10 : 12) {
                             ForEach(members) { member in
-                                let ratio = groupSummary.relativeRatio(for: GroupLatencySummary.effectiveLatency(member))
                                 ProxyNodeCard(
                                     member: member,
                                     isActive: member.name == group.active,
                                     canSelect: group.supportsManualSelection,
                                     isProbing: probingOutbounds.contains(member.name),
-                                    relativeLatencyRatio: ratio,
+                                    nestedInBento: false,
                                     onSelect: { onSelectMember(group.tag, member.name) },
                                     onProbe: { onProbeOutbound(member.name) }
                                 )
@@ -341,34 +347,40 @@ public struct ProxiesGroupsView: View {
                 ForEach(resolvedGroups) { group in
                     let isSelected = activeTag == group.tag
                     let miniSummary = GroupLatencySummary.compute(members: group.members)
+                    let pillShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                     Button {
                         selectedGroupTag = group.tag
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(NexusDisplayCopy.groupDisplayTitle(group))
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                                    .foregroundStyle(isSelected ? theme.accentText : Color.primary)
                                 Text(NexusDisplayCopy.groupModeTitle(group.mode))
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.secondaryInk)
                             }
                             LatencySpectrumBar(summary: miniSummary, barHeight: 2)
                                 .frame(minWidth: 56)
                         }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 7)
                         .background(
-                            isSelected ? theme.accentFill.opacity(0.16) : theme.wellSurface,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            ZStack {
+                                pillShape.fill(theme.cardSurface)
+                                if isSelected {
+                                    pillShape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                                }
+                            }
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
+                            pillShape.strokeBorder(
                                 isSelected ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
-                                lineWidth: (isSelected || increased) ? 1.5 : 1
+                                lineWidth: (isSelected || increased) ? 1.5 : 0.75
                             )
                         )
                     }
-                    .buttonStyle(NexusPillButtonStyle())
+                    .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 14))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
@@ -377,7 +389,7 @@ public struct ProxiesGroupsView: View {
     }
 
     private func activeGroupToolbar(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     groupTitleBlock(group, summary: summary)
@@ -391,7 +403,7 @@ public struct ProxiesGroupsView: View {
             }
             LatencySpectrumBar(summary: summary, barHeight: 3)
         }
-        .bentoCard(padding: 12)
+        .bentoCard(padding: 14, cornerRadius: NexusCornerRadius.modeBar)
     }
 
     private func groupTitleBlock(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {

@@ -58,104 +58,233 @@ public enum StandbyGroupsProjection {
     }
 }
 
-/// Tactile single-node card rendered inside `ProxiesGroupsView` with relative latency meter.
-internal struct ProxyNodeCard: View {
-    let member: OutboundMemberSnapshot
-    let isActive: Bool
-    let canSelect: Bool
-    let isProbing: Bool
-    let relativeLatencyRatio: Double?
-    let onSelect: () -> Void
-    let onProbe: () -> Void
+/// FlClash-inspired `ProxyNodeCard` (`16pt` continuous tile):
+/// - Clean tonal tile (`wellSurface` inside Overview Bento card, `cardSurface` on Proxies canvas)
+/// - Selected state: primary tint fill + `1.5pt` primary stroke + top-right circular `checkmark.circle.fill` badge
+/// - FlClash delay color discipline: `< 600ms` calm green, `>= 600ms` amber, timeout/error red
+/// - ZERO half-width background latency bars
+public struct ProxyNodeCard: View {
+    public let member: OutboundMemberSnapshot
+    public let isActive: Bool
+    public let canSelect: Bool
+    public let isProbing: Bool
+    public let nestedInBento: Bool
+    public let subtitle: String
+    public let onSelect: () -> Void
+    public let onProbe: (() -> Void)?
+
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
+    public init(
+        member: OutboundMemberSnapshot,
+        isActive: Bool,
+        canSelect: Bool,
+        isProbing: Bool = false,
+        nestedInBento: Bool = false,
+        subtitle: String = "",
+        onSelect: @escaping () -> Void,
+        onProbe: (() -> Void)? = nil
+    ) {
+        self.member = member
+        self.isActive = isActive
+        self.canSelect = canSelect
+        self.isProbing = isProbing
+        self.nestedInBento = nestedInBento
+        self.subtitle = subtitle
+        self.onSelect = onSelect
+        self.onProbe = onProbe
+    }
+
+    private var effectiveState: String {
+        member.breakerOpen ? "error" : member.state
+    }
+
     private var displayLatency: Int64? {
-        GroupLatencySummary.effectiveLatency(member)
+        member.breakerOpen ? nil : GroupLatencySummary.effectiveLatency(member)
+    }
+
+    private var latencyText: String {
+        if let ms = displayLatency, ms >= 0 { return "\(ms) ms" }
+        switch effectiveState.lowercased() {
+        case "down", "failed", "error", "timeout", "unreachable":
+            return "超时"
+        default:
+            return "—"
+        }
+    }
+
+    private var resolvedSubtitle: String {
+        if !subtitle.isEmpty { return subtitle }
+        return canSelect ? "" : "自动"
+    }
+
+    public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+        let increased = contrast == .increased
+        let rttTint = theme.rttColor(latencyMs: displayLatency, state: effectiveState)
+        let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
+        let baseFill: Color = nestedInBento ? theme.wellSurface : theme.cardSurface
+        let borderColor: Color = isActive
+            ? theme.accentFill
+            : (increased ? theme.strongBorder : (nestedInBento ? Color.clear : theme.hairlineBorder))
+        let borderWidth: CGFloat = (isActive || increased) ? 1.5 : 0.75
+
+        Button {
+            if canSelect && !isActive {
+                onSelect()
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(memberTitle)
+                        .font(.subheadline.weight(isActive ? .bold : .semibold))
+                        .foregroundStyle(isActive ? theme.accentText : Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .nexusTooltip(memberTitle)
+
+                    if member.breakerOpen {
+                        Image(systemName: "exclamationmark.octagon.fill")
+                            .font(.caption2)
+                            .foregroundStyle(theme.danger)
+                            .nexusTooltip("熔断")
+                            .accessibilityLabel("熔断")
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isActive {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.accentText)
+                            .accessibilityLabel("已选")
+                    }
+                }
+
+                HStack(alignment: .center, spacing: 6) {
+                    if onProbe != nil {
+                        Color.clear
+                            #if os(iOS)
+                            .frame(width: 36, height: 20)
+                            #else
+                            .frame(width: 28, height: 18)
+                            #endif
+                            .accessibilityHidden(true)
+                    } else if !resolvedSubtitle.isEmpty {
+                        Text(resolvedSubtitle)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(theme.secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(latencyText)
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(rttTint)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
+            .background(
+                ZStack {
+                    shape.fill(isActive ? theme.cardSurface : baseFill)
+                    if isActive {
+                        shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                    }
+                }
+            )
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+            .contentShape(shape)
+        }
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.proxyCard))
+        .overlay(alignment: .bottomLeading) {
+            if let onProbe {
+                ProxyCardProbeButton(
+                    isProbing: isProbing,
+                    onProbe: onProbe
+                )
+                #if os(iOS)
+                .padding(.leading, 2)
+                .padding(.bottom, 0)
+                #else
+                .padding(.leading, 8)
+                .padding(.bottom, 6)
+                #endif
+            }
+        }
+        .contextMenu {
+            if canSelect && !isActive {
+                Button {
+                    onSelect()
+                } label: {
+                    Label("切换至此节点", systemImage: "checkmark.circle")
+                }
+            }
+            if let onProbe {
+                Button {
+                    onProbe()
+                } label: {
+                    Label("单节点测速", systemImage: "bolt.horizontal")
+                }
+                .disabled(isProbing)
+            }
+        }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityLabel("\(memberTitle)，延迟 \(latencyText)")
+    }
+}
+
+private struct ProxyCardProbeButton: View {
+    let isProbing: Bool
+    let onProbe: () -> Void
+
+    @Environment(\.nexusTheme) private var theme
+    #if os(macOS)
+    @State private var isHovered = false
+    #endif
+
+    private var hovered: Bool {
+        #if os(macOS)
+        return isHovered
+        #else
+        return false
+        #endif
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let increased = contrast == .increased
-        let rttTint = theme.rttColor(latencyMs: displayLatency, state: member.state)
-        let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Circle()
-                    .fill(isActive ? theme.signalEmerald : rttTint.opacity(0.75))
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-                Text(memberTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .nexusTooltip(memberTitle)
-                if member.breakerOpen {
-                    Image(systemName: "exclamationmark.octagon.fill")
-                        .font(.caption2)
-                        .foregroundStyle(theme.danger)
-                        .nexusTooltip("熔断")
-                        .accessibilityLabel("熔断")
+        Button(action: onProbe) {
+            Group {
+                if isProbing {
+                    DeferredSpinnerView(isActive: isProbing)
+                } else {
+                    Image(systemName: "bolt.horizontal")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(hovered ? theme.accentText : theme.secondaryInk)
                 }
-                Spacer(minLength: 4)
-                RttPillView(latencyMs: displayLatency, state: member.state)
             }
-
-            HStack(spacing: 8) {
-                Button(action: onSelect) {
-                    Label(
-                        isActive ? "已选" : (canSelect ? "切换" : "自动"),
-                        systemImage: isActive ? "checkmark.circle.fill" : (canSelect ? "circle" : "lock.circle")
-                    )
-                    .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .disabled(isActive || !canSelect)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-
-                Spacer()
-
-                Button(action: onProbe) {
-                    if isProbing {
-                        DeferredSpinnerView(isActive: isProbing)
-                    } else {
-                        Label("测速", systemImage: "speedometer")
-                            .font(.caption)
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(isProbing)
-                .accessibilityLabel(isProbing ? "测速中" : "测速")
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
-            }
-        }
-        .padding(12)
-        .background(
-            ZStack {
-                shape.fill(isActive ? theme.signalEmeraldFill.opacity(0.08) : theme.cardSurface)
-                RelativeLatencyMeterBackground(ratio: relativeLatencyRatio, tint: rttTint)
-            }
-        )
-        .overlay(alignment: .leading) {
-            if isActive {
-                Rectangle()
-                    .fill(theme.signalEmeraldFill)
-                    .frame(width: 3)
-                    .accessibilityHidden(true)
-            }
-        }
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                isActive ? theme.signalEmeraldFill.opacity(0.6) : (increased ? theme.strongBorder : theme.hairlineBorder),
-                lineWidth: (isActive || increased) ? 1.5 : 1
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            #else
+            .frame(width: 26, height: 22)
+            #endif
+            .background(
+                hovered ? theme.insetSurface : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
-        )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isProbing)
+        #if os(macOS)
+        .onHover { isHovered = $0 }
+        #endif
+        .nexusTooltip("单节点测速")
+        .accessibilityLabel(isProbing ? "测速中" : "单节点测速")
     }
 }
 #endif

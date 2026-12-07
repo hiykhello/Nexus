@@ -3,8 +3,8 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Proportional 5-tier latency spectrum capsule bar (`3pt` standard / `2pt` mini) rendered with
-/// `Canvas` at `0ms` update latency.
+/// Restrained FlClash latency spectrum capsule bar (`3pt` standard / `2pt` mini) rendered with
+/// `Canvas` at `0ms` update latency (healthy green, slow amber, timeout red, unprobed muted).
 public struct LatencySpectrumBar: View {
     public let summary: GroupLatencySummary
     public let barHeight: CGFloat
@@ -18,11 +18,10 @@ public struct LatencySpectrumBar: View {
     public var body: some View {
         Canvas { context, size in
             let total = max(1, summary.totalCount)
+            let calmHealthyCount = summary.fastCount + summary.goodCount + summary.midCount
             let segments: [(Int, Color)] = [
-                (summary.fastCount, theme.signalEmeraldFill),
-                (summary.goodCount, theme.rxLine),
-                (summary.midCount, theme.warning),
-                (summary.slowCount, theme.slowLatency),
+                (calmHealthyCount, theme.signalEmeraldFill),
+                (summary.slowCount, theme.warning),
                 (summary.timeoutCount, theme.danger),
                 (summary.unprobedCount, theme.hairlineBorder),
             ]
