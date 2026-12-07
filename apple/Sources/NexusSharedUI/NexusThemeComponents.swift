@@ -68,7 +68,7 @@ public enum NexusByteFormat {
 }
 
 /// Non-color SF Symbol mapping for RTT tiers (paired with `NexusThemeTokens.rttColor`
-/// under FlClash delay discipline: `< 600 ms` healthy, `>= 600 ms` warn, timeout/error danger).
+/// under Nexus native 4-tier latency thresholds: `< 180 ms` ok, `< 350 ms` warn, `>= 350 ms` slow, timeout/error danger).
 public enum NexusPalette {
     public static func rttSymbol(latencyMs: Int64?, state: String) -> String {
         let lower = state.lowercased()
@@ -76,8 +76,9 @@ public enum NexusPalette {
             return "xmark.circle.fill"
         }
         guard let ms = latencyMs, ms >= 0 else { return "minus.circle" }
-        if ms < 600 { return "checkmark.circle.fill" }
-        return "exclamationmark.triangle.fill"
+        if ms < 180 { return "checkmark.circle.fill" }
+        if ms < 350 { return "exclamationmark.triangle.fill" }
+        return "xmark.octagon.fill"
     }
 }
 

@@ -64,16 +64,18 @@ public struct NexusThemeTokens: Sendable, Equatable {
         self.pillFillOpacity = spec.pillFillOpacity
     }
 
-    /// FlClash delay color discipline: `< 600 ms` calm green (`signalEmerald`),
-    /// `>= 600 ms` amber (`warning`), timeout/error red (`danger`) — zero 4-color rainbow circus.
+    /// Nexus native 4-tier latency classification (`< 80 ms` fast emerald, `< 180 ms` good cobalt,
+    /// `< 350 ms` mid amber, `>= 350 ms` slow orange, timeout/error red).
     public func rttColor(latencyMs: Int64?, state: String) -> Color {
         let lower = state.lowercased()
         if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" || lower == "unreachable" {
             return danger
         }
         guard let ms = latencyMs, ms >= 0 else { return secondaryInk }
-        if ms < 600 { return signalEmerald }
-        return warning
+        if ms < 80 { return signalEmerald }
+        if ms < 180 { return rxLine }
+        if ms < 350 { return warning }
+        return slowLatency
     }
 
     /// WCAG AA verified log severity tint honoring the active instrument theme.

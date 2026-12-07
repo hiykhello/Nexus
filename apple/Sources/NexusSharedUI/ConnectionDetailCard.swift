@@ -4,71 +4,30 @@ import SwiftUI
 import NexusCoreBridge
 
 /// FlClash `26pt` continuous-corner Bento detail card for a selected active connection,
-/// featuring an `18pt` `wellSurface` metadata group, capsule badges, `2pt` dual-tone traffic
-/// share micro-bar, and a calm concentric capsule rule selector (`直连` / `代理` / `拦截`).
+/// featuring an `18pt` `wellSurface` metadata group, capsule badges, and a `2pt` dual-tone
+/// traffic share micro-bar.
 public struct ConnectionDetailCard: View {
     public let detail: ActiveConnectionSnapshot
     public let maxTotalBytes: UInt64
     public let onDiagnoseDomain: ((String) -> Void)?
-    public let onQuickRule: ((String, String) -> Void)?
     public let onClose: (() -> Void)?
     public let onDismiss: (() -> Void)?
 
-    @State private var selectedRuleChoice: QuickRuleChoice
-    @State private var appliedRuleNotice: String?
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusTheme) private var theme
-
-    private enum QuickRuleChoice: String, CaseIterable, Identifiable {
-        case direct = "direct"
-        case proxy = "grp_proxy"
-        case block = "block"
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .direct: return "直连"
-            case .proxy: return "代理"
-            case .block: return "拦截"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .direct: return "arrow.up.right"
-            case .proxy: return "network"
-            case .block: return "hand.raised"
-            }
-        }
-
-        static func initial(for detail: ActiveConnectionSnapshot) -> QuickRuleChoice {
-            let lowerOut = detail.outbound.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let lowerPath = detail.path.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if lowerOut == "direct" || lowerPath == "direct" { return .direct }
-            if lowerOut == "block" || lowerOut == "reject" || lowerPath == "block" || lowerPath == "reject" {
-                return .block
-            }
-            return .proxy
-        }
-    }
 
     public init(
         detail: ActiveConnectionSnapshot,
         maxTotalBytes: UInt64 = 1,
         onDiagnoseDomain: ((String) -> Void)? = nil,
-        onQuickRule: ((String, String) -> Void)? = nil,
         onClose: (() -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
         self.detail = detail
         self.maxTotalBytes = max(1, maxTotalBytes)
         self.onDiagnoseDomain = onDiagnoseDomain
-        self.onQuickRule = onQuickRule
         self.onClose = onClose
         self.onDismiss = onDismiss
-        self._selectedRuleChoice = State(initialValue: QuickRuleChoice.initial(for: detail))
     }
 
     private var outboundLabel: String {
@@ -78,10 +37,6 @@ public struct ConnectionDetailCard: View {
 
     private var targetLabel: String {
         detail.target.isEmpty ? ":\(detail.destinationPort)" : detail.target
-    }
-
-    private var normalizedRuleHost: String {
-        DomainRouteExplainer.normalizeHost(detail.target)
     }
 
     private var routeSummary: String {
@@ -109,22 +64,9 @@ public struct ConnectionDetailCard: View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
             metadataWellGroup
-            if !normalizedRuleHost.isEmpty {
-                concentricRuleSelector
-            }
             footerActions
         }
         .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
-        .onChange(of: detail.id) { _, _ in
-            selectedRuleChoice = QuickRuleChoice.initial(for: detail)
-            appliedRuleNotice = nil
-        }
-        .task(id: appliedRuleNotice) {
-            guard appliedRuleNotice != nil else { return }
-            try? await Task.sleep(for: .milliseconds(1800))
-            guard !Task.isCancelled else { return }
-            appliedRuleNotice = nil
-        }
     }
 
     private var headerSection: some View {
@@ -251,84 +193,6 @@ public struct ConnectionDetailCard: View {
         Rectangle()
             .fill(theme.hairlineBorder)
             .frame(height: 0.75)
-    }
-
-    private var concentricRuleSelector: some View {
-        let increased = contrast == .increased
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("分流规则")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.secondaryInk)
-                Spacer(minLength: 4)
-                if let notice = appliedRuleNotice {
-                    Text(notice)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.accentText)
-                } else {
-                    Text(normalizedRuleHost)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-
-            HStack(spacing: 4) {
-                ForEach(QuickRuleChoice.allCases) { choice in
-                    let isSelected = selectedRuleChoice == choice
-                    let activeTint = ruleChoiceTint(choice)
-                    Button {
-                        selectedRuleChoice = choice
-                        if let onQuickRule {
-                            onQuickRule(normalizedRuleHost, choice.rawValue)
-                            appliedRuleNotice = "已设为\(choice.title)"
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: choice.systemImage)
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text(choice.title)
-                                .font(.caption.weight(isSelected ? .bold : .semibold))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isSelected ? activeTint : theme.secondaryInk)
-                        .frame(maxWidth: .infinity)
-                        #if os(iOS)
-                        .frame(minHeight: 40)
-                        #else
-                        .frame(minHeight: 32)
-                        #endif
-                        .background(
-                            isSelected ? theme.cardSurface : Color.clear,
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isSelected ? (increased ? theme.strongBorder : theme.hairlineBorder) : Color.clear,
-                                lineWidth: increased ? 1.5 : 0.75
-                            )
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(NexusPillButtonStyle())
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityLabel("设为\(choice.title)")
-                }
-            }
-            .padding(4)
-            .background(theme.wellSurface, in: Capsule())
-        }
-    }
-
-    private func ruleChoiceTint(_ choice: QuickRuleChoice) -> Color {
-        switch choice {
-        case .direct: return theme.signalEmerald
-        case .proxy: return theme.accentText
-        case .block: return theme.danger
-        }
     }
 
     @ViewBuilder

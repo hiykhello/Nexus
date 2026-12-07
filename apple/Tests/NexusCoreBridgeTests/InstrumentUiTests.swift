@@ -77,6 +77,7 @@ final class InstrumentUiTests: XCTestCase {
                 ("accentText", spec.accentText),
                 ("signalEmerald", spec.signalEmerald),
                 ("warning", spec.warning),
+                ("slowLatency", spec.slowLatency),
                 ("danger", spec.danger),
                 ("rxLine", spec.rxLine),
                 ("txLine", spec.txLine),

@@ -28,7 +28,6 @@ public struct TrafficContainerView: View {
     public let onInspectConnection: (String) -> Void
     public let onDismissConnectionDetail: () -> Void
     public let onDiagnoseDomain: ((String) -> Void)?
-    public let onQuickRule: ((String, String) -> Void)?
     public let onCloseConnection: (String) -> Void
     public let onCloseAllConnections: () -> Void
     public let onApplyLogLevel: (String) -> Void
@@ -58,7 +57,6 @@ public struct TrafficContainerView: View {
         onInspectConnection: @escaping (String) -> Void,
         onDismissConnectionDetail: @escaping () -> Void = {},
         onDiagnoseDomain: ((String) -> Void)? = nil,
-        onQuickRule: ((String, String) -> Void)? = nil,
         onCloseConnection: @escaping (String) -> Void,
         onCloseAllConnections: @escaping () -> Void,
         onApplyLogLevel: @escaping (String) -> Void,
@@ -83,7 +81,6 @@ public struct TrafficContainerView: View {
         self.onInspectConnection = onInspectConnection
         self.onDismissConnectionDetail = onDismissConnectionDetail
         self.onDiagnoseDomain = onDiagnoseDomain
-        self.onQuickRule = onQuickRule
         self.onCloseConnection = onCloseConnection
         self.onCloseAllConnections = onCloseAllConnections
         self.onApplyLogLevel = onApplyLogLevel
@@ -110,7 +107,6 @@ public struct TrafficContainerView: View {
                     onInspect: onInspectConnection,
                     onDismissDetail: onDismissConnectionDetail,
                     onDiagnoseDomain: onDiagnoseDomain,
-                    onQuickRule: onQuickRule,
                     onClose: onCloseConnection,
                     onCloseAll: onCloseAllConnections
                 )

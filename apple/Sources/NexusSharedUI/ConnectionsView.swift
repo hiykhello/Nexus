@@ -18,7 +18,6 @@ public struct ConnectionsView: View {
     public let onInspect: (String) -> Void
     public let onDismissDetail: () -> Void
     public let onDiagnoseDomain: ((String) -> Void)?
-    public let onQuickRule: ((String, String) -> Void)?
     public let onClose: (String) -> Void
     public let onCloseAll: () -> Void
 
@@ -59,7 +58,6 @@ public struct ConnectionsView: View {
         onInspect: @escaping (String) -> Void,
         onDismissDetail: @escaping () -> Void = {},
         onDiagnoseDomain: ((String) -> Void)? = nil,
-        onQuickRule: ((String, String) -> Void)? = nil,
         onClose: @escaping (String) -> Void,
         onCloseAll: @escaping () -> Void
     ) {
@@ -72,7 +70,6 @@ public struct ConnectionsView: View {
         self.onInspect = onInspect
         self.onDismissDetail = onDismissDetail
         self.onDiagnoseDomain = onDiagnoseDomain
-        self.onQuickRule = onQuickRule
         self.onClose = onClose
         self.onCloseAll = onCloseAll
     }
@@ -167,7 +164,6 @@ public struct ConnectionsView: View {
                         detail: detail,
                         maxTotalBytes: aggregates.maxTotalBytes,
                         onDiagnoseDomain: onDiagnoseDomain,
-                        onQuickRule: onQuickRule,
                         onClose: {
                             onClose(detail.id)
                             selectedRowID = nil
@@ -193,7 +189,6 @@ public struct ConnectionsView: View {
                             detail: detail,
                             maxTotalBytes: aggregates.maxTotalBytes,
                             onDiagnoseDomain: onDiagnoseDomain,
-                            onQuickRule: onQuickRule,
                             onClose: {
                                 onClose(detail.id)
                                 selectedRowID = nil
@@ -461,16 +456,6 @@ public struct ConnectionsView: View {
                             Button("查看详情") { triggerInspect(conn.id) }
                             if let onDiagnoseDomain, !conn.target.isEmpty {
                                 Button("诊断域名") { onDiagnoseDomain(conn.target) }
-                            }
-                            if let onQuickRule, !conn.target.isEmpty {
-                                let host = DomainRouteExplainer.normalizeHost(conn.target)
-                                if !host.isEmpty {
-                                    Menu("添加规则") {
-                                        Button("直连") { onQuickRule(host, "direct") }
-                                        Button("代理") { onQuickRule(host, WorkspaceDocument.canonicalProxyGroupId) }
-                                        Button("拦截") { onQuickRule(host, "block") }
-                                    }
-                                }
                             }
                             Divider()
                             Button("断开", role: .destructive) { onClose(conn.id) }
