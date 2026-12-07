@@ -4,7 +4,7 @@ version = "3.0.0"
 standard = "c++26"
 c_standard = "c11"
 import_std = false
-mcpp = ">=2026.12.6.1"
+mcpp = ">=2026.12.7.1"
 
 [build]
 include_dirs = ["../../3rdparty/vendor/sqlite3"]
