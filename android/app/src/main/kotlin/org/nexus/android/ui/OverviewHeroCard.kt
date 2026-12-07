@@ -104,15 +104,13 @@ internal fun FiveStateHeroCard(
     val buttonTitle = when (heroState) {
         HeroConnectionState.STARTING -> "连接中…"
         HeroConnectionState.ERROR -> errorDetail.ifEmpty { "连接失败" }
-        HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED ->
-            if (runMode == AndroidRunMode.VPN) "TUN 运行中" else "代理运行中"
+        HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> "断开"
         HeroConnectionState.STANDBY -> "启动"
     }
 
-    val buttonActionLabel = when {
-        isStarting || heroState == HeroConnectionState.STANDBY -> ""
-        heroState == HeroConnectionState.ERROR -> "重试"
-        else -> "断开"
+    val buttonActionLabel = when (heroState) {
+        HeroConnectionState.ERROR -> "重试"
+        else -> ""
     }
 
     val buttonBg = when {
@@ -155,13 +153,15 @@ internal fun FiveStateHeroCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = if (isLive && uptimeMs > 0L) formatDurationClock(uptimeMs) else "00:00:00",
-                    style = NexusNumericStyles.monoBadge,
-                    color = if (isLive) ext.success else ext.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                if (isLive && uptimeMs > 0L) {
+                    Text(
+                        text = formatDurationClock(uptimeMs),
+                        style = NexusNumericStyles.monoBadge,
+                        color = ext.success,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
 
             val pwrInteraction = remember { MutableInteractionSource() }
@@ -182,7 +182,11 @@ internal fun FiveStateHeroCard(
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = if (buttonActionLabel.isEmpty()) {
+                        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(10.dp)
+                    },
                 ) {
                     if (isStarting) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.2.dp, color = Color.White)
@@ -207,7 +211,7 @@ internal fun FiveStateHeroCard(
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = if (buttonActionLabel.isEmpty()) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
                     )
                     if (buttonActionLabel.isNotEmpty()) {
                         Text(

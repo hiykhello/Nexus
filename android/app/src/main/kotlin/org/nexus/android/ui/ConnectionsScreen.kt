@@ -254,7 +254,7 @@ fun ConnectionsScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索连接...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 shape = RoundedCornerShape(999.dp),
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 trailingIcon = {

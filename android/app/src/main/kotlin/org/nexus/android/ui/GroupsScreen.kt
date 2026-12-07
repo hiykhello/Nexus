@@ -236,7 +236,7 @@ fun GroupsScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("搜索节点", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(999.dp),
                         leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                         trailingIcon = {

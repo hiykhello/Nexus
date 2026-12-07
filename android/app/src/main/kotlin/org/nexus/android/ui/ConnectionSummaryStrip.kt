@@ -57,9 +57,7 @@ internal fun ConnectionsKpiStrip(
 ) {
     val ext = NexusTheme.colors
     val hasLiveRate = downloadRateBps >= 0L && uploadRateBps >= 0L
-    val dlLabel = if (hasLiveRate) "实时下行" else "累计下行"
     val dlPrimary = if (hasLiveRate) formatTrafficRate(downloadRateBps) else formatTrafficBytes(totalDownload)
-    val ulLabel = if (hasLiveRate) "实时上行" else "累计上行"
     val ulPrimary = if (hasLiveRate) formatTrafficRate(uploadRateBps) else formatTrafficBytes(totalUpload)
     val proxyLabel = if (activeCount > 0) "$proxyPercent%" else "--"
 
@@ -73,7 +71,7 @@ internal fun ConnectionsKpiStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LedgerMetricColumn(
-                label = "活跃连接",
+                label = "连接",
                 value = "$activeCount",
                 sub = "TCP $tcpCount · UDP $udpCount",
                 valueColor = MaterialTheme.colorScheme.onSurface,
@@ -82,7 +80,7 @@ internal fun ConnectionsKpiStrip(
             )
             Box(Modifier.width(1.dp).fillMaxHeight().background(ext.hairline))
             LedgerMetricColumn(
-                label = dlLabel,
+                label = "下载",
                 value = dlPrimary,
                 sub = formatTrafficBytes(totalDownload),
                 valueColor = ext.telemetryDownload,
@@ -91,7 +89,7 @@ internal fun ConnectionsKpiStrip(
             )
             Box(Modifier.width(1.dp).fillMaxHeight().background(ext.hairline))
             LedgerMetricColumn(
-                label = ulLabel,
+                label = "上传",
                 value = ulPrimary,
                 sub = formatTrafficBytes(totalUpload),
                 valueColor = ext.telemetryUpload,
@@ -101,7 +99,7 @@ internal fun ConnectionsKpiStrip(
             if (!compact) {
                 Box(Modifier.width(1.dp).fillMaxHeight().background(ext.hairline))
                 LedgerMetricColumn(
-                    label = "代理分流",
+                    label = "代理",
                     value = proxyLabel,
                     sub = if (activeCount > 0) "直连 ${100 - proxyPercent}%" else "空闲",
                     valueColor = ext.success,

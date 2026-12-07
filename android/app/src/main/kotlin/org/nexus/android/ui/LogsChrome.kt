@@ -140,7 +140,7 @@ internal fun CoreLogLevelDropdownPill(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         ) {
             Text(
-                text = "级别: ${currentLevel.uppercase()} ▾",
+                text = "${currentLevel.uppercase()} ▾",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -160,7 +160,7 @@ internal fun CoreLogLevelDropdownPill(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = "级别: ${lvl.uppercase()}",
+                            text = lvl.uppercase(),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -225,7 +225,7 @@ internal fun LogLevelDropdownPill(
                     "debug" -> ext.muted
                     else -> MaterialTheme.colorScheme.primary
                 }
-                val itemLabel = if (lvl == "trace") "筛选: 全部" else "筛选: ${lvl.uppercase()}"
+                val itemLabel = if (lvl == "trace") "全部" else lvl.uppercase()
                 DropdownMenuItem(
                     text = {
                         Row(

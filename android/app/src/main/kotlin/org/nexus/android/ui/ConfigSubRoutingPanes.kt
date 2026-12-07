@@ -50,15 +50,15 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 private val DOMAIN_STRATEGIES = listOf(
-    "as-is" to "保持域名",
-    "ip-if-non-match" to "未命中时解析 IP",
-    "ip-on-demand" to "按需解析 IP",
+    "as-is" to "保持",
+    "ip-if-non-match" to "未命中解析",
+    "ip-on-demand" to "按需解析",
 )
 
 private fun formatRuleScopeLabel(scope: String): String = when (scope.trim().lowercase()) {
     "routing_only" -> "仅路由"
     "dns_only" -> "仅 DNS"
-    else -> "路由与 DNS"
+    else -> "路由+DNS"
 }
 
 private fun formatRuleSetSourceLabel(sourceType: String): String = when (sourceType.trim().lowercase()) {
@@ -178,7 +178,6 @@ internal fun RoutingSchemesPane(
 
         OpticalCard(cornerRadius = 12.dp) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("当前方案设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 PickerTriggerRow(
                     label = "默认出站",
                     valueText = doc.resolveTargetName(active.defaultTarget),

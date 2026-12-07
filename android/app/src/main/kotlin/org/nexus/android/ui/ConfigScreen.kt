@@ -177,7 +177,7 @@ fun ConfigScreen(
                         ) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("规则与 DNS 诊断")
+                            Text("规则诊断")
                         }
                     }
                 }
@@ -244,7 +244,7 @@ fun ConfigScreen(
                     ) {
                         Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("规则与 DNS 诊断")
+                        Text("规则诊断")
                     }
                 }
             }

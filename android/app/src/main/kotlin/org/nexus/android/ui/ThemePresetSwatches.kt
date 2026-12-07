@@ -125,12 +125,6 @@ internal fun ThemePresetSwatches(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "外观",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (compact) {
             THEME_SWATCHES.chunked(2).forEach { pair ->
                 Row(

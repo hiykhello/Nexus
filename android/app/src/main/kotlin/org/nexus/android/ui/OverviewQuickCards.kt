@@ -207,7 +207,6 @@ internal fun QuickNodesCarouselCard(
         }
     }
     val stats = remember(filteredNodes) { computeGroupLatencyStats(filteredNodes) }
-    val groupBadge = groupDisplayName.ifBlank { groupTag }
 
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(
@@ -219,7 +218,7 @@ internal fun QuickNodesCarouselCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("快速选点", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                Text("节点", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -279,13 +278,13 @@ internal fun QuickNodesCarouselCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         StatusPill(
-                            text = "P50 ${stats.p50Ms} ms",
+                            text = "P50 ${stats.p50Ms}ms",
                             containerColor = ext.wellSurface,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             mono = true,
                         )
                         StatusPill(
-                            text = "${stats.healthyCount}/${stats.total} 可用",
+                            text = "${stats.healthyCount}/${stats.total}",
                             containerColor = if (stats.healthyCount > 0) ext.successContainer else ext.mutedContainer,
                             contentColor = if (stats.healthyCount > 0) ext.success else ext.muted,
                             mono = true,
@@ -302,8 +301,6 @@ internal fun QuickNodesCarouselCard(
                                 rowItems.forEach { node ->
                                     BentoQuickNodeTile(
                                         name = node.label,
-                                        badge = groupBadge,
-                                        subtitle = if (node.overridden) "手动" else if (node.selected) "活动" else "",
                                         latencyMs = node.latencyMs,
                                         state = node.state,
                                         active = node.selected,
@@ -329,8 +326,7 @@ internal fun QuickNodesCarouselCard(
                                 val active = ob.id == activeSelectedTargetId
                                 BentoQuickNodeTile(
                                     name = ob.displayName,
-                                    badge = shortOutboundBadge(ob),
-                                    subtitle = shortOutboundEndpoint(ob),
+                                    trailingBadge = shortOutboundBadge(ob),
                                     latencyMs = -1L,
                                     state = "unknown",
                                     active = active,
@@ -357,13 +353,12 @@ internal fun QuickNodesCarouselCard(
 @Composable
 private fun BentoQuickNodeTile(
     name: String,
-    badge: String,
-    subtitle: String,
     latencyMs: Long,
     state: String,
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    trailingBadge: String = "",
 ) {
     val ext = NexusTheme.colors
     val primary = MaterialTheme.colorScheme.primary
@@ -385,23 +380,34 @@ private fun BentoQuickNodeTile(
         shape = RoundedCornerShape(8.dp),
         color = tileBg,
         border = if (active) BorderStroke(1.2.dp, borderCol) else null,
-        modifier = modifier.heightIn(min = 58.dp).tactilePress(interaction, pressedScale = 0.97f),
+        modifier = modifier.heightIn(min = 48.dp).tactilePress(interaction, pressedScale = 0.97f),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(modifier = Modifier.size(7.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.55f), CircleShape))
-                Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, color = if (active) primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (latencyMs >= 0L || isLatencyFailed(latencyMs, state)) LatencyReadoutText(latencyMs = latencyMs, state = state)
-            }
-            if (badge.isNotBlank() || subtitle.isNotBlank()) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (badge.isNotBlank()) {
-                        Text(badge, style = NexusNumericStyles.monoBadge, fontWeight = FontWeight.Bold, color = if (active) primary else ext.muted, maxLines = 1)
-                    }
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    }
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(modifier = Modifier.size(7.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.55f), CircleShape))
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (active) primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (latencyMs >= 0L || isLatencyFailed(latencyMs, state)) {
+                LatencyReadoutText(latencyMs = latencyMs, state = state)
+            } else if (trailingBadge.isNotBlank()) {
+                Text(
+                    text = trailingBadge,
+                    style = NexusNumericStyles.monoBadge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) primary else ext.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }

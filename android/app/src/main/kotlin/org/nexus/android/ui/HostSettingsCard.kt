@@ -143,8 +143,7 @@ internal fun HostSettingsCard(
                         Spacer(Modifier.width(6.dp))
                         val modeText = when (a.perAppMode) {
                             AndroidPerAppMode.OFF -> "应用列表"
-                            AndroidPerAppMode.EXCLUDE -> "排除应用 (${a.perAppPackages.size})"
-                            AndroidPerAppMode.INCLUDE -> "代理应用 (${a.perAppPackages.size})"
+                            AndroidPerAppMode.EXCLUDE, AndroidPerAppMode.INCLUDE -> "分应用 (${a.perAppPackages.size})"
                         }
                         Text(modeText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -209,10 +208,7 @@ internal fun HostSettingsCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("TUN MTU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text(AndroidHostConfig.formatActiveInboundsSummary(a), style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text("TUN MTU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     MTU_PRESETS.forEach { preset ->
                         val active = a.tunMtu == preset

@@ -72,11 +72,14 @@ internal fun TrafficSplitCard(
     val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
     val reducedMotion = isReducedMotionEnabled()
-    val scopeSummary = if (hostSection.allowLan) "允许局域网" else "仅本机"
-    val perAppSummary = when (perAppMode) {
-        AndroidPerAppMode.OFF -> "全局应用"
-        AndroidPerAppMode.EXCLUDE -> if (excludedCount > 0) "绕过 $excludedCount 应用" else "全部应用"
-        AndroidPerAppMode.INCLUDE -> "仅代理 $excludedCount 应用"
+    val summaryText = buildString {
+        if (hostSection.allowLan) append("LAN · ")
+        append("MTU $tunMtu")
+        when (perAppMode) {
+            AndroidPerAppMode.EXCLUDE -> if (excludedCount > 0) append(" · 绕过 $excludedCount")
+            AndroidPerAppMode.INCLUDE -> append(" · 仅代理 $excludedCount")
+            AndroidPerAppMode.OFF -> Unit
+        }
     }
     val mixedPort = AndroidHostConfig.parseHostPort(hostSection.localListen)?.second ?: 10808
     val httpPort = AndroidHostConfig.parseHostPort(hostSection.httpListen)?.second ?: 10809
@@ -162,7 +165,7 @@ internal fun TrafficSplitCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "$scopeSummary · MTU $tunMtu · $perAppSummary",
+                        text = summaryText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -308,7 +311,7 @@ internal fun AndroidInboundProtoTile(
                 )
             }
             Text(
-                text = if (active) ":$port" else "已关闭",
+                text = if (active) ":$port" else "—",
                 style = NexusNumericStyles.monoBadge,
                 fontWeight = FontWeight.Bold,
                 color = if (!active) ext.muted else if (live) ext.success else primary,

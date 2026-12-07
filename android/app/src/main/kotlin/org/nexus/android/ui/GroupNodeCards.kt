@@ -50,7 +50,7 @@ internal fun GroupSummaryStrip(
     val modeLabel = when {
         group.manualOverride -> "手动"
         group.mode == "selector" -> "手动"
-        else -> "自动优选"
+        else -> "自动"
     }
     val (modeBg, modeFg) = when {
         group.manualOverride -> ext.warningContainer to ext.warning
@@ -109,7 +109,7 @@ internal fun GroupSummaryStrip(
                     ) {
                         if (stats.p50Ms != null) {
                             StatusPill(
-                                text = "P50 ${stats.p50Ms} ms",
+                                text = "P50 ${stats.p50Ms}ms",
                                 containerColor = ext.wellSurface,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 mono = true,
@@ -120,7 +120,7 @@ internal fun GroupSummaryStrip(
                         }
                     }
                     StatusPill(
-                        text = "${stats.healthyCount}/${stats.total} 可用",
+                        text = "${stats.healthyCount}/${stats.total}",
                         containerColor = if (stats.healthyCount > 0) ext.successContainer else ext.mutedContainer,
                         contentColor = if (stats.healthyCount > 0) ext.success else ext.muted,
                         mono = true,

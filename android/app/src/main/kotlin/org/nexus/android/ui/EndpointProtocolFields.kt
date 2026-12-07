@@ -74,7 +74,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.extra.wgPresharedKey,
                     { onChange(node.copy(extra = node.extra.copy(wgPresharedKey = it))) },
-                    label = { Text("预共享密钥 (可选)") },
+                    label = { Text("预共享密钥") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.6f),
@@ -120,7 +120,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.extra.tsExitNode,
                     { onChange(node.copy(extra = node.extra.copy(tsExitNode = it))) },
-                    label = { Text("出口节点 (可选)") },
+                    label = { Text("出口节点") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.5f),
@@ -129,7 +129,7 @@ internal fun EndpointProtocolFields(
             OutlinedTextField(
                 node.extra.tsAdvertiseRoutes.joinToString(", "),
                 { raw -> onChange(node.copy(extra = node.extra.copy(tsAdvertiseRoutes = splitCsvList(raw)))) },
-                label = { Text("宣告子网 CIDR (可选)") },
+                label = { Text("宣告子网 CIDR") },
                 shape = RoundedCornerShape(8.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -172,7 +172,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.username,
                     { onChange(node.copy(username = it)) },
-                    label = { Text("用户名 (可选)") },
+                    label = { Text("用户名") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -180,7 +180,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.password,
                     { onChange(node.copy(password = it)) },
-                    label = { Text("密码 (可选)") },
+                    label = { Text("密码") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -306,7 +306,7 @@ internal fun EndpointProtocolFields(
                     OutlinedTextField(
                         node.extra.masqueAuthority,
                         { onChange(node.copy(extra = node.extra.copy(masqueAuthority = it))) },
-                        label = { Text("Authority (可选)") },
+                        label = { Text("Authority") },
                         shape = RoundedCornerShape(8.dp),
                         singleLine = true,
                         modifier = Modifier.weight(0.65f),
@@ -331,7 +331,7 @@ internal fun EndpointProtocolFields(
                 OutlinedTextField(
                     node.extra.masqueRemotePublicKey,
                     { onChange(node.copy(extra = node.extra.copy(masqueRemotePublicKey = it))) },
-                    label = { Text("服务端公钥 (可选)") },
+                    label = { Text("服务端公钥") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -354,7 +354,7 @@ internal fun EndpointProtocolFields(
                     OutlinedTextField(
                         node.extra.endpointInterfaceName,
                         { onChange(node.copy(extra = node.extra.copy(endpointInterfaceName = it))) },
-                        label = { Text("接口名称 (可选)") },
+                        label = { Text("接口名称") },
                         shape = RoundedCornerShape(8.dp),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),

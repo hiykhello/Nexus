@@ -266,7 +266,7 @@ private fun NodesToolbarCard(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("搜索节点", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),

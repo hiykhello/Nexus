@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -28,16 +30,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostSection
-import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
-internal fun shouldUseCompactTransitGrid(
+internal fun shouldWrapTransitFlow(
     windowSizeClass: NexusWindowSizeClass,
     fontScale: Float,
-): Boolean = windowSizeClass == NexusWindowSizeClass.COMPACT ||
-    (windowSizeClass == NexusWindowSizeClass.MEDIUM && fontScale >= 1.5f)
+): Boolean = (windowSizeClass == NexusWindowSizeClass.COMPACT && fontScale >= 1.5f) ||
+    (windowSizeClass == NexusWindowSizeClass.MEDIUM && fontScale >= 1.75f)
 
 internal fun formatTransitInboundPrimary(
     runMode: AndroidRunMode,
@@ -50,78 +51,54 @@ internal fun formatTransitInboundPrimary(
         else -> null
     }
     return when (runMode) {
-        AndroidRunMode.VPN -> if (firstPort != null) "TUN · :$firstPort" else "TUN"
-        AndroidRunMode.PROXY_ONLY -> if (firstPort != null) "代理 :$firstPort" else "仅代理"
+        AndroidRunMode.VPN -> if (firstPort != null) "TUN :$firstPort" else "TUN"
+        AndroidRunMode.PROXY_ONLY -> if (firstPort != null) "仅代理 :$firstPort" else "仅代理"
     }
 }
 
-internal fun formatTransitInboundSub(
-    perAppMode: AndroidPerAppMode,
-    excludedCount: Int,
-    bypassLan: Boolean,
-    allowLan: Boolean,
-): String = when {
-    perAppMode == AndroidPerAppMode.INCLUDE -> "仅代理 $excludedCount 应用"
-    perAppMode == AndroidPerAppMode.EXCLUDE && excludedCount > 0 -> "绕过 $excludedCount 应用"
-    allowLan -> "允许局域网"
-    bypassLan -> "绕过局域网"
-    else -> "仅本机"
-}
-
-internal fun formatTransitRouteMode(outboundMode: String): String = when (outboundMode.trim().lowercase()) {
+internal fun formatTransitRouteSegment(
+    outboundMode: String,
+    ruleCount: Int,
+): String = when (outboundMode.trim().lowercase()) {
     "global" -> "全局"
     "direct" -> "直连"
-    else -> "规则"
+    else -> if (ruleCount > 0) "规则 · $ruleCount" else "规则"
 }
 
 /**
- * Signature Move #1 — Live Route Transit Strip (`12dp` single flat-matte card, zero nested borders):
- * - 4 clickable live stages: `入口` -> `路由引擎` -> `当前出口` -> `实时速率`
- * - Static Signal Emerald `›` chevrons when live (`0ms` state switch, zero infinite animations)
- * - `2×2` grid (`minHeight >= 54dp`) on Compact or Medium with `fontScale >= 1.5f`;
- *   full-width horizontal 4-stage bar on Medium (`< 1.5f`) and Expanded tablets
+ * Razor-slim single-row clickable transit flow bar (`12dp` `OpticalCard`, `minHeight >= 48dp`):
+ * `TUN :10808 › 规则 · 1 › ● HK-01 香港 42ms`
+ * Wraps cleanly via `FlowRow` only at large accessibility font scales (`>= 150%` on Compact).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteTransitStrip(
     running: Boolean,
     runMode: AndroidRunMode,
     hostSection: AndroidHostSection,
-    perAppMode: AndroidPerAppMode,
-    excludedCount: Int,
-    bypassLan: Boolean,
     outboundMode: String,
     ruleCount: Int,
     fakeIpEnabled: Boolean,
     activeTargetTitle: String,
     activeExit: ActiveExitSummary,
-    downloadRateBps: Long,
-    uploadRateBps: Long,
-    activeSessions: Long,
     windowSizeClass: NexusWindowSizeClass,
     onOpenInbound: () -> Unit,
     onOpenRouting: () -> Unit,
     onOpenExit: () -> Unit,
-    onOpenTraffic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
     val fontScale = LocalDensity.current.fontScale
-    val compactGrid = shouldUseCompactTransitGrid(windowSizeClass, fontScale)
-    val singleColumnStack = windowSizeClass == NexusWindowSizeClass.COMPACT && fontScale >= 1.75f
+    val wrapFlow = shouldWrapTransitFlow(windowSizeClass, fontScale)
+    val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
 
-    val inboundPrimary = formatTransitInboundPrimary(runMode, hostSection)
-    val inboundSub = formatTransitInboundSub(perAppMode, excludedCount, bypassLan, hostSection.allowLan)
-
-    val modeLabel = formatTransitRouteMode(outboundMode)
+    val inboundLabel = formatTransitInboundPrimary(runMode, hostSection)
+    val routeLabel = formatTransitRouteSegment(outboundMode, ruleCount)
     val modeColor = when (outboundMode.trim().lowercase()) {
         "direct" -> ext.success
         "global" -> ext.warning
         else -> MaterialTheme.colorScheme.primary
-    }
-    val routeSub = buildString {
-        append("$ruleCount 条")
-        if (fakeIpEnabled) append(" · FakeIP")
     }
 
     val isDirect = running && outboundMode.equals("direct", ignoreCase = true)
@@ -132,8 +109,13 @@ internal fun RouteTransitStrip(
         else -> "未选择"
     }
     val showLatency = running && !isDirect && (activeExit.latencyMs >= 0L || isLatencyFailed(activeExit.latencyMs, activeExit.state))
-    val rateDown = formatTrafficRate(if (running) downloadRateBps else 0L)
-    val rateUp = formatTrafficRate(if (running) uploadRateBps else 0L)
+    val latencyTier = classifyLatencyTier(activeExit.latencyMs, activeExit.state)
+    val latencyText = when {
+        !showLatency -> ""
+        latencyTier == LatencyTier.FAILED -> "超时"
+        latencyTier == LatencyTier.UNPROBED -> ""
+        else -> "${activeExit.latencyMs}ms"
+    }
     val chevronColor = if (running) ext.success else ext.muted
 
     fun trigger(action: () -> Unit) {
@@ -141,61 +123,56 @@ internal fun RouteTransitStrip(
         action()
     }
 
-    val stageInbound: @Composable (Modifier) -> Unit = { mod ->
-        TransitStageCell(
-            stageLabel = "入口",
+    val segInbound: @Composable (Modifier) -> Unit = { mod ->
+        TransitFlowSegment(
             onClick = { trigger(onOpenInbound) },
+            centered = isExpanded && !wrapFlow,
             modifier = mod,
         ) {
             Text(
-                text = inboundPrimary,
+                text = inboundLabel,
                 style = NexusNumericStyles.monoBadge,
                 fontWeight = FontWeight.Bold,
                 color = if (running) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = inboundSub,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
 
-    val stageRoute: @Composable (Modifier) -> Unit = { mod ->
-        TransitStageCell(
-            stageLabel = "路由引擎",
+    val segRoute: @Composable (Modifier) -> Unit = { mod ->
+        TransitFlowSegment(
             onClick = { trigger(onOpenRouting) },
+            centered = isExpanded && !wrapFlow,
             modifier = mod,
         ) {
             Text(
-                text = modeLabel,
-                style = MaterialTheme.typography.labelLarge,
+                text = routeLabel,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = modeColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = routeSub,
-                style = NexusNumericStyles.monoBadge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (fakeIpEnabled) {
+                Box(modifier = Modifier.size(5.dp).background(ext.telemetryDownload, CircleShape))
+            }
         }
     }
 
-    val stageExit: @Composable (Modifier) -> Unit = { mod ->
-        TransitStageCell(
-            stageLabel = "当前出口",
-            leadingDotColor = if (running) ext.success else ext.muted,
+    val segExit: @Composable (Modifier) -> Unit = { mod ->
+        TransitFlowSegment(
             onClick = { trigger(onOpenExit) },
+            centered = isExpanded && !wrapFlow,
             modifier = mod,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(if (running) ext.success else ext.muted, CircleShape),
+            )
             Text(
                 text = exitPrimary,
                 style = MaterialTheme.typography.labelLarge,
@@ -203,96 +180,68 @@ internal fun RouteTransitStrip(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = if (wrapFlow) Modifier else Modifier.weight(1f, fill = false),
             )
-            if (showLatency) {
-                LatencyReadoutText(latencyMs = activeExit.latencyMs, state = activeExit.state)
-            } else {
+            if (latencyText.isNotEmpty()) {
                 Text(
-                    text = if (isDirect) "直连出站" else "待机",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isDirect) ext.success else ext.muted,
+                    text = latencyText,
+                    style = if (latencyTier == LatencyTier.FAILED) MaterialTheme.typography.labelSmall else NexusNumericStyles.monoBadge,
+                    fontWeight = FontWeight.Bold,
+                    color = latencyTierContentColor(latencyTier, ext),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
                 )
             }
         }
     }
 
-    val stageRate: @Composable (Modifier) -> Unit = { mod ->
-        TransitStageCell(
-            stageLabel = if (running && activeSessions > 0L) "实时速率 · $activeSessions" else "实时速率",
-            onClick = { trigger(onOpenTraffic) },
-            modifier = mod,
-        ) {
-            Text(
-                text = "↓ $rateDown",
-                style = NexusNumericStyles.monoBadge,
-                fontWeight = FontWeight.Bold,
-                color = ext.telemetryDownload,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "↑ $rateUp",
-                style = NexusNumericStyles.monoBadge,
-                fontWeight = FontWeight.Bold,
-                color = ext.telemetryUpload,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
-        if (singleColumnStack) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        if (wrapFlow) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                stageInbound(Modifier.fillMaxWidth())
-                stageRoute(Modifier.fillMaxWidth())
-                stageExit(Modifier.fillMaxWidth())
-                stageRate(Modifier.fillMaxWidth())
+                segInbound(Modifier)
+                TransitFlowChevron(color = chevronColor)
+                segRoute(Modifier)
+                TransitFlowChevron(color = chevronColor)
+                segExit(Modifier)
             }
-        } else if (compactGrid) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        } else if (isExpanded) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    stageInbound(Modifier.weight(1f))
-                    stageRoute(Modifier.weight(1f))
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    stageExit(Modifier.weight(1f))
-                    stageRate(Modifier.weight(1f))
-                }
+                segInbound(Modifier.weight(1f))
+                TransitFlowChevron(color = chevronColor)
+                segRoute(Modifier.weight(1f))
+                TransitFlowChevron(color = chevronColor)
+                segExit(Modifier.weight(1.25f))
             }
         } else {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                stageInbound(Modifier.weight(1f))
-                TransitStageChevron(color = chevronColor)
-                stageRoute(Modifier.weight(1f))
-                TransitStageChevron(color = chevronColor)
-                stageExit(Modifier.weight(1.15f))
-                TransitStageChevron(color = chevronColor)
-                stageRate(Modifier.weight(1.05f))
+                segInbound(Modifier)
+                TransitFlowChevron(color = chevronColor)
+                segRoute(Modifier)
+                TransitFlowChevron(color = chevronColor)
+                segExit(Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun TransitStageChevron(color: Color) {
+private fun TransitFlowChevron(color: Color) {
     Text(
         text = "›",
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold,
         color = color,
         maxLines = 1,
@@ -301,42 +250,29 @@ private fun TransitStageChevron(color: Color) {
 }
 
 @Composable
-private fun TransitStageCell(
-    stageLabel: String,
+private fun TransitFlowSegment(
     onClick: () -> Unit,
+    centered: Boolean,
     modifier: Modifier = Modifier,
-    leadingDotColor: Color? = null,
-    content: @Composable () -> Unit,
+    content: @Composable RowScope.() -> Unit,
 ) {
-    val ext = NexusTheme.colors
     val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         interactionSource = interaction,
         shape = RoundedCornerShape(8.dp),
-        color = ext.wellSurface,
-        modifier = modifier.heightIn(min = 56.dp).tactilePress(interaction, pressedScale = 0.98f),
+        color = Color.Transparent,
+        modifier = modifier.heightIn(min = 48.dp).tactilePress(interaction, pressedScale = 0.97f),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                if (leadingDotColor != null) {
-                    Box(modifier = Modifier.size(6.dp).background(leadingDotColor, CircleShape))
-                }
-                Text(
-                    text = stageLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            content()
-        }
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (centered) {
+                Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.spacedBy(5.dp)
+            },
+            content = content,
+        )
     }
 }

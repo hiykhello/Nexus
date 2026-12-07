@@ -154,22 +154,15 @@ fun OverviewScreen(
             running = running,
             runMode = runMode,
             hostSection = workspaceState.host.android,
-            perAppMode = perAppMode,
-            excludedCount = excludedCount,
-            bypassLan = bypassLan,
             outboundMode = outboundMode,
             ruleCount = activeScheme.rules.size,
             fakeIpEnabled = fakeIpEnabled,
             activeTargetTitle = activeTargetTitle,
             activeExit = activeExit,
-            downloadRateBps = downloadRateBps,
-            uploadRateBps = uploadRateBps,
-            activeSessions = metrics.activeSessions,
             windowSizeClass = windowSizeClass,
             onOpenInbound = onOpenSplitTunnel,
             onOpenRouting = onOpenRouting,
             onOpenExit = onOpenProxies,
-            onOpenTraffic = onOpenTraffic,
         )
     }
 

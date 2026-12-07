@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,7 +87,12 @@ fun ThroughputSparklineCard(
         "下载 ${formatTrafficRate(downloadRateBps)}，上传 ${formatTrafficRate(uploadRateBps)}，量程 $ceilingText" +
             (latestOnset?.let { "，最近切换 ${it.label}" }.orEmpty())
     } else {
-        "实时网络速率待机"
+        "速率待机"
+    }
+    val headerPillText = when {
+        !running -> null
+        activeSessions > 0L -> "$activeSessions 连接"
+        else -> "峰值 $ceilingText"
     }
 
     OpticalCard(
@@ -107,19 +111,21 @@ fun ThroughputSparklineCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "实时网络速率",
+                        text = "速率",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    StatusPill(
-                        text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
-                        containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
-                        contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
-                        mono = true,
-                    )
+                    if (headerPillText != null) {
+                        StatusPill(
+                            text = headerPillText,
+                            containerColor = ext.telemetryDownloadContainer,
+                            contentColor = ext.telemetryDownload,
+                            mono = true,
+                        )
+                    }
                 }
             } else {
                 Row(
@@ -128,7 +134,7 @@ fun ThroughputSparklineCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "实时网络速率",
+                        text = "速率",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -136,12 +142,14 @@ fun ThroughputSparklineCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    StatusPill(
-                        text = if (running && activeSessions > 0L) "$activeSessions 连接 · $ceilingText" else "峰值 $ceilingText",
-                        containerColor = if (running) ext.telemetryDownloadContainer else ext.wellSurface,
-                        contentColor = if (running) ext.telemetryDownload else MaterialTheme.colorScheme.onSurfaceVariant,
-                        mono = true,
-                    )
+                    if (headerPillText != null) {
+                        StatusPill(
+                            text = headerPillText,
+                            containerColor = ext.telemetryDownloadContainer,
+                            contentColor = ext.telemetryDownload,
+                            mono = true,
+                        )
+                    }
                 }
             }
 
@@ -151,7 +159,7 @@ fun ThroughputSparklineCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ChannelReadoutColumn(
-                    label = "下行",
+                    arrow = "↓",
                     rateBps = if (running) downloadRateBps else 0L,
                     totalBytes = downloadTotalBytes,
                     accentColor = ext.telemetryDownload,
@@ -159,9 +167,9 @@ fun ThroughputSparklineCard(
                     largeFont = largeFont,
                     modifier = Modifier.weight(1f),
                 )
-                Box(modifier = Modifier.width(1.dp).height(if (largeFont) 52.dp else 38.dp).background(ext.hairline))
+                Box(modifier = Modifier.width(1.dp).height(if (largeFont) 46.dp else 38.dp).background(ext.hairline))
                 ChannelReadoutColumn(
-                    label = "上行",
+                    arrow = "↑",
                     rateBps = if (running) uploadRateBps else 0L,
                     totalBytes = uploadTotalBytes,
                     accentColor = ext.telemetryUpload,
@@ -280,40 +288,21 @@ fun ThroughputSparklineCard(
                             }
                         },
                 ) {
-                    if (!running) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "未连接",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else if (latestOnset != null) {
+                    if (running && latestOnset != null) {
                         Surface(
                             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                             shape = RoundedCornerShape(6.dp),
                             color = ext.warningContainer,
                         ) {
-                            Row(
+                            Text(
+                                text = latestOnset.label,
+                                style = NexusNumericStyles.monoBadge,
+                                fontWeight = FontWeight.Bold,
+                                color = ext.warning,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = "切换",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ext.warning,
-                                )
-                                Text(
-                                    text = latestOnset.label,
-                                    style = NexusNumericStyles.monoBadge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ext.warning,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -331,7 +320,7 @@ fun ThroughputSparklineCard(
 
 @Composable
 private fun ChannelReadoutColumn(
-    label: String,
+    arrow: String,
     rateBps: Long,
     totalBytes: Long,
     accentColor: Color,
@@ -341,14 +330,28 @@ private fun ChannelReadoutColumn(
 ) {
     val (figureValue, figureUnit) = remember(rateBps) { splitTrafficRate(rateBps) }
     val unitColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val figureText = remember(figureValue, figureUnit, unitColor, accentColor) {
+    val figureSize = if (largeFont) 13.sp else 19.sp
+    val arrowSize = if (largeFont) 11.sp else 14.sp
+    val unitSize = if (largeFont) 9.sp else 11.sp
+    val figureText = remember(arrow, figureValue, figureUnit, unitColor, accentColor, largeFont) {
         buildAnnotatedString {
             withStyle(
                 SpanStyle(
                     color = accentColor,
                     fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = arrowSize,
+                ),
+            ) {
+                append(arrow)
+                if (!largeFont) append(" ")
+            }
+            withStyle(
+                SpanStyle(
+                    color = accentColor,
+                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 19.sp,
+                    fontSize = figureSize,
                     letterSpacing = (-0.3).sp,
                     fontFeatureSettings = "tnum",
                 ),
@@ -360,7 +363,7 @@ private fun ChannelReadoutColumn(
                     color = unitColor,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
+                    fontSize = unitSize,
                     fontFeatureSettings = "tnum",
                 ),
             ) {
@@ -371,9 +374,15 @@ private fun ChannelReadoutColumn(
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = figureText,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (dashedLegend) {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -383,31 +392,6 @@ private fun ChannelReadoutColumn(
             } else {
                 Box(Modifier.width(10.dp).height(2.5.dp).background(accentColor))
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            if (!largeFont) {
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = formatTrafficBytes(totalBytes),
-                    style = NexusNumericStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-        Text(
-            text = figureText,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (largeFont) {
             Text(
                 text = formatTrafficBytes(totalBytes),
                 style = NexusNumericStyles.monoBadge,

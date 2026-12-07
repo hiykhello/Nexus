@@ -9,7 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.ipc.LiveRuleSnapshot
 import org.nexus.android.bridge.workspace.AndroidHostSection
-import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.bridge.workspace.RoutingRuleItem
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
@@ -124,27 +123,25 @@ class Round2GuiPolishTest {
 
     @Test
     fun routeTransitStripResponsiveRulesAndLabels() {
-        assertTrue(shouldUseCompactTransitGrid(NexusWindowSizeClass.COMPACT, 1.0f))
-        assertTrue(shouldUseCompactTransitGrid(NexusWindowSizeClass.COMPACT, 2.0f))
-        assertFalse(shouldUseCompactTransitGrid(NexusWindowSizeClass.MEDIUM, 1.0f))
-        assertFalse(shouldUseCompactTransitGrid(NexusWindowSizeClass.MEDIUM, 1.3f))
-        assertTrue(shouldUseCompactTransitGrid(NexusWindowSizeClass.MEDIUM, 1.5f))
-        assertTrue(shouldUseCompactTransitGrid(NexusWindowSizeClass.MEDIUM, 2.0f))
-        assertFalse(shouldUseCompactTransitGrid(NexusWindowSizeClass.EXPANDED, 1.0f))
-        assertFalse(shouldUseCompactTransitGrid(NexusWindowSizeClass.EXPANDED, 2.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.3f))
+        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.5f))
+        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 2.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 1.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 1.5f))
+        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 2.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.EXPANDED, 1.0f))
+        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.EXPANDED, 2.0f))
 
         val vpnHost = AndroidHostSection(enableLocalProxy = true, localListen = "127.0.0.1:7890")
-        assertEquals("TUN · :7890", formatTransitInboundPrimary(AndroidRunMode.VPN, vpnHost))
-        assertEquals("代理 :7890", formatTransitInboundPrimary(AndroidRunMode.PROXY_ONLY, vpnHost))
+        assertEquals("TUN :7890", formatTransitInboundPrimary(AndroidRunMode.VPN, vpnHost))
+        assertEquals("仅代理 :7890", formatTransitInboundPrimary(AndroidRunMode.PROXY_ONLY, vpnHost))
         assertEquals("TUN", formatTransitInboundPrimary(AndroidRunMode.VPN, AndroidHostSection(enableLocalProxy = false)))
 
-        assertEquals("仅代理 3 应用", formatTransitInboundSub(AndroidPerAppMode.INCLUDE, 3, bypassLan = true, allowLan = false))
-        assertEquals("绕过 2 应用", formatTransitInboundSub(AndroidPerAppMode.EXCLUDE, 2, bypassLan = true, allowLan = false))
-        assertEquals("允许局域网", formatTransitInboundSub(AndroidPerAppMode.OFF, 0, bypassLan = true, allowLan = true))
-        assertEquals("绕过局域网", formatTransitInboundSub(AndroidPerAppMode.OFF, 0, bypassLan = true, allowLan = false))
-        assertEquals("规则", formatTransitRouteMode("rule"))
-        assertEquals("全局", formatTransitRouteMode("global"))
-        assertEquals("直连", formatTransitRouteMode("direct"))
+        assertEquals("规则 · 1", formatTransitRouteSegment("rule", 1))
+        assertEquals("规则", formatTransitRouteSegment("rule", 0))
+        assertEquals("全局", formatTransitRouteSegment("global", 5))
+        assertEquals("直连", formatTransitRouteSegment("direct", 5))
     }
 
     @Test

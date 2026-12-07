@@ -141,7 +141,7 @@ fun LogsScreen(
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
-                placeholder = { Text("搜索日志...") },
+                placeholder = { Text("搜索…") },
                 leadingIcon = {
                     Icon(
                         painter = painterResource(R.drawable.ic_search),
