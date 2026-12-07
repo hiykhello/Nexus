@@ -40,7 +40,7 @@ export global Theme {
         : preference == ThemePreference.paper ? false
         : system-dark;
 
-    // Restrained Signal Emerald (connected status & <600ms delay per FlClash delay_color discipline)
+    // Signal Emerald (connected status & fast latency < 80ms)
     out property <color> live-emerald: dark ? #34d399 : #15803d;
     out property <color> live-emerald-soft: dark ? #10b98122 : #dcfce7;
     out property <color> live-emerald-border: dark ? #34d39952 : #86efac;
@@ -127,15 +127,15 @@ export global Theme {
     out property <color> telemetry-up: dark ? #a5b4fc : #6366f1;
     out property <color> telemetry-up-soft: telemetry-up.with-alpha(dark ? 0.16 : 0.11);
 
-    // Restrained FlClash Delay Palette (<600ms green, >=600ms amber, timeout red)
+    // Nexus Native 4-Tier Latency Palette (<80ms fast / <180ms good / <350ms mid / >=350ms slow)
     out property <color> lat-fast-fg: live-emerald;
     out property <color> lat-fast-bg: live-emerald-soft;
-    out property <color> lat-good-fg: live-emerald;
-    out property <color> lat-good-bg: live-emerald-soft;
+    out property <color> lat-good-fg: dark ? #60a5fa : #1d4ed8;
+    out property <color> lat-good-bg: dark ? #3b82f624 : #dbeafe;
     out property <color> lat-mid-fg: warn-fg;
     out property <color> lat-mid-bg: warn-bg;
-    out property <color> lat-slow-fg: rule-vermilion;
-    out property <color> lat-slow-bg: rule-vermilion-soft;
+    out property <color> lat-slow-fg: dark ? #fb923c : #c2410c;
+    out property <color> lat-slow-bg: dark ? #fb923c24 : #ffedd5;
 
     // Protocol Badges
     out property <color> proto-quic-fg: dark ? #fbbf24 : #b45309;
@@ -185,14 +185,16 @@ export global Theme {
     out property <color> error-border: dark ? #f8717148 : #fecaca;
     out property <color> offline-fg: is-amber ? #8a8277 : dark ? #646d80 : #8c94a6;
 
-    // FlClash delay color discipline: < 600ms healthy green, >= 600ms amber, timeout red
+    // Nexus native 4-tier latency classification (<80ms fast, <180ms good, <350ms mid, >=350ms slow, timeout red)
     public pure function latency-fg(ms: int, state: string) -> color {
         if (ms <= 0) {
             return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed")
                 ? error-fg : offline-fg;
         }
-        if (ms < 600) { return live-emerald; }
-        return warn-fg;
+        if (ms < 80) { return lat-fast-fg; }
+        if (ms < 180) { return lat-good-fg; }
+        if (ms < 350) { return lat-mid-fg; }
+        return lat-slow-fg;
     }
 
     public pure function latency-bg(ms: int, state: string) -> color {
@@ -200,15 +202,17 @@ export global Theme {
             return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed")
                 ? (dark ? #f8717120 : #fee2e2) : inset-bg;
         }
-        if (ms < 600) { return live-emerald-soft; }
-        return warn-bg;
+        if (ms < 80) { return lat-fast-bg; }
+        if (ms < 180) { return lat-good-bg; }
+        if (ms < 350) { return lat-mid-bg; }
+        return lat-slow-bg;
     }
 
     public pure function latency-bars(ms: int) -> int {
         if (ms <= 0) { return 0; }
-        if (ms < 120) { return 4; }
-        if (ms < 280) { return 3; }
-        if (ms < 600) { return 2; }
+        if (ms < 80) { return 4; }
+        if (ms < 180) { return 3; }
+        if (ms < 350) { return 2; }
         return 1;
     }
 

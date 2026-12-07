@@ -1,0 +1,263 @@
+import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
+import { Theme } from "../theme.slint";
+import { IconActionButton } from "icon_button.slint";
+
+export component BentoRailItem inherits Rectangle {
+    in property <string> label;
+    in property <string> badge: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    forward-focus: fs;
+    height: 36px;
+    border-radius: 12px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    background: root.active
+        ? Theme.accent-soft
+        : ta.pressed ? Theme.control-fill-pressed
+        : ta.has-hover ? Theme.well-bg
+        : transparent;
+    animate background { duration: Motion.fast; }
+
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 600;
+            color: root.active ? Theme.accent : (ta.has-hover ? Theme.text-primary : Theme.text-secondary);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.badge != "" : Rectangle {
+            horizontal-stretch: 0;
+            width: bd-row.preferred-width;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: root.active ? Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.14) : Theme.well-bg;
+            bd-row := HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                Text {
+                    text: root.badge;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    font-family: Theme.mono-font;
+                    color: root.active ? Theme.accent : Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component ProxyGridCard inherits Rectangle {
+    in property <string> name;
+    in property <string> subtitle: "";
+    in property <int> latency-ms: -1;
+    in property <string> state: "healthy";
+    in property <bool> breaker-open: false;
+    in property <bool> selected: false;
+    in property <bool> pinned: false;
+    in property <bool> show-pin: true;
+    callback clicked();
+    callback pin-clicked();
+
+    property <bool> is-timeout: root.breaker-open
+        || root.state == "timeout" || root.state == "unreachable"
+        || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
+
+    forward-focus: fs;
+    height: 82px;
+    border-radius: 16px;
+    border-width: fs.has-focus ? 2px : root.selected ? 1.5px : 0px;
+    border-color: fs.has-focus ? Theme.accent : root.selected ? Theme.accent : transparent;
+    background: root.selected
+        ? Theme.accent-soft
+        : ta.pressed ? Theme.control-fill-pressed
+        : ta.has-hover ? Theme.inset-bg
+        : Theme.well-bg;
+    transform-scale: ta.pressed ? 0.98 : 1.0;
+    animate background { duration: Motion.fast; }
+    animate border-color { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 11px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.name;
+                font-size: 13.5px;
+                font-weight: root.selected ? 700 : 600;
+                color: root.selected ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.show-pin && (root.pinned || ta.has-hover) : Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.pinned ? Theme.accent.with-alpha(0.16) : pin-ta.has-hover ? Theme.row-hover-bg : transparent;
+                pin-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pin-clicked(); } }
+                Image {
+                    x: 5px; y: 5px; width: 12px; height: 12px;
+                    source: @image-url("../icons/pin.svg");
+                    colorize: root.pinned ? Theme.accent : Theme.text-muted;
+                }
+            }
+            if root.selected : Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: Theme.accent;
+                Image {
+                    x: 4px; y: 4px; width: 10px; height: 10px;
+                    source: @image-url("../icons/check.svg");
+                    colorize: Theme.pill-active-fg;
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.subtitle;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
+                    : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
+                font-size: 12px;
+                font-weight: 700;
+                font-family: Theme.mono-font;
+                color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                    : root.is-timeout ? Theme.error-fg : Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component OutboundGridCard inherits Rectangle {
+    in property <string> name;
+    in property <string> proto-badge;
+    in property <string> endpoint;
+    in property <string> detour-name;
+    in property <bool> detour-broken: false;
+    in property <int> delay-ms: -1;
+    in property <bool> active: false;
+    callback clicked();
+    callback edit-clicked();
+    callback share-clicked();
+    callback delete-clicked();
+
+    height: 92px;
+    border-radius: 16px;
+    border-width: root.active ? 1.5px : 0px;
+    border-color: root.active ? Theme.accent : transparent;
+    background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.inset-bg : Theme.well-bg;
+    animate background { duration: Motion.fast; }
+
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        padding-top: 11px;
+        padding-bottom: 10px;
+        spacing: 5px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1; min-width: 0px; text: root.name;
+                font-size: 13.5px; font-weight: root.active ? 700 : 600;
+                color: root.active ? Theme.accent : Theme.text-primary;
+                vertical-alignment: center; overflow: elide;
+            }
+            Rectangle {
+                horizontal-stretch: 0; width: pb.preferred-width; height: 20px;
+                border-radius: 10px; background: Theme.card-bg-solid;
+                pb := HorizontalLayout {
+                    padding-left: 7px; padding-right: 7px;
+                    Text {
+                        text: root.proto-badge; font-size: 10px; font-weight: 700;
+                        font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: root.detour-broken ? I18n.t("前置已失效", "Detour broken")
+                : root.detour-name != "" ? (root.endpoint + " · → " + root.detour-name) : root.endpoint;
+            font-size: 11px; font-family: Theme.mono-font;
+            color: root.detour-broken ? Theme.error-fg : Theme.text-muted;
+            overflow: elide;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.delay-ms > 0 ? "\{root.delay-ms} ms" : "--";
+                font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
+                color: root.delay-ms > 0 ? Theme.latency-fg(root.delay-ms, "healthy") : Theme.text-muted;
+                vertical-alignment: center;
+            }
+            IconActionButton { size: 24px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit"); clicked => { root.edit-clicked(); } }
+            IconActionButton { size: 24px; icon: @image-url("../icons/copy.svg"); label: I18n.t("分享", "Share"); clicked => { root.share-clicked(); } }
+            IconActionButton { size: 24px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true; clicked => { root.delete-clicked(); } }
+        }
+    }
+}
