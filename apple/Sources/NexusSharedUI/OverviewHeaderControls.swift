@@ -19,6 +19,7 @@ public struct CurrentOutboundCard: View {
     public let compact: Bool
     public let onToggleRunning: (() -> Void)?
     public let onOpenProxies: (() -> Void)?
+    public let onOpenInbounds: (() -> Void)?
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -35,7 +36,8 @@ public struct CurrentOutboundCard: View {
         hasError: Bool = false,
         compact: Bool = false,
         onToggleRunning: (() -> Void)? = nil,
-        onOpenProxies: (() -> Void)? = nil
+        onOpenProxies: (() -> Void)? = nil,
+        onOpenInbounds: (() -> Void)? = nil
     ) {
         self.activeProfileName = activeProfileName
         self.activeRttMs = activeRttMs
@@ -48,6 +50,7 @@ public struct CurrentOutboundCard: View {
         self.compact = compact
         self.onToggleRunning = onToggleRunning
         self.onOpenProxies = onOpenProxies
+        self.onOpenInbounds = onOpenInbounds
     }
 
     private var isDirectActive: Bool {
@@ -125,6 +128,7 @@ public struct CurrentOutboundCard: View {
                     VStack(alignment: .leading, spacing: 14) {
                         statusCapsule
                         focalHeadlineBlock(maxLines: 2)
+                        inboundsQuickButton
                         if onToggleRunning != nil {
                             HStack {
                                 Spacer(minLength: 0)
@@ -138,6 +142,7 @@ public struct CurrentOutboundCard: View {
                             statusCapsule
                             Spacer(minLength: 2)
                             focalHeadlineBlock(maxLines: 1)
+                            inboundsQuickButton
                             Spacer(minLength: 0)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,6 +220,22 @@ public struct CurrentOutboundCard: View {
             .accessibilityHint("轻点查看或切换节点")
         } else {
             content
+        }
+    }
+
+    @ViewBuilder
+    private var inboundsQuickButton: some View {
+        if let onOpenInbounds {
+            Button(action: onOpenInbounds) {
+                Label("入站与 TUN", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryInk)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(theme.wellSurface, in: Capsule())
+            }
+            .buttonStyle(NexusPillButtonStyle())
+            .accessibilityLabel("调整入站与 TUN 设置")
         }
     }
 

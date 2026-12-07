@@ -311,6 +311,9 @@ private struct OverviewHeroLeaf: View {
             onOpenProxies: {
                 model.proxiesSubtab = .groups
                 model.selectedSection = .proxies
+            },
+            onOpenInbounds: {
+                model.selectedSection = .settings
             }
         )
     }
