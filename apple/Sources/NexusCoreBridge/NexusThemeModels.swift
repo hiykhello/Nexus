@@ -1,7 +1,7 @@
 import Foundation
 
 /// Four curated instrument appearance presets shared across Nexus clients
-/// (`gui-flagship-spec.md` §1). Persisted strictly in local `NexusClientDatabase` `host_kv` (never synced, zero `UserDefaults`).
+/// Persisted strictly in local `NexusClientDatabase` `host_kv` (never synced, zero `UserDefaults`).
 public enum NexusThemePreset: String, Codable, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
     case system = "system"
     case obsidian = "obsidian"
@@ -58,7 +58,7 @@ public enum ThemePreferenceStore {
     }
 }
 
-/// Five-tier latency spectrum & P50 median statistics for an outbound policy group (`gui-flagship-spec.md` §4.2).
+/// Five-tier latency spectrum & P50 median statistics for an outbound policy group.
 public struct GroupLatencySummary: Sendable, Equatable {
     public let totalCount: Int
     public let healthyCount: Int

@@ -20,7 +20,7 @@ public struct CommandPaletteAction: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Signature Move #2: Global `⌘K` Command & Inline Domain Diagnostic Palette (`gui-flagship-spec.md` §3).
+/// Global `⌘K` Command & Inline Domain Diagnostic Palette.
 /// 0ms instant open/filter, fuzzy node switch, `>` quick commands, and cancellation-safe inline
 /// `DomainRouteExplainer` + live DNS probe.
 public struct CommandPaletteView: View {

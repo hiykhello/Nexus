@@ -70,7 +70,7 @@ NEXUS_CORE_BIN=./nexus ./scripts/build-desktop.sh
 
 完整文档索引见 **[docs/README.md](docs/README.md)**：
 
-- **GUI 设计与文案规范**：[GUI 设计系统原则](docs/design-principles/gui-design-system.md) · [GUI 旗舰逐界面规范](docs/design-principles/gui-flagship-spec.md)
+- **GUI 工程边界与红线**：[GUI 工程边界与硬性红线](docs/design-principles/gui-design-system.md)
 - **跨平台路径与运维部署**：[跨平台 OS 边界矩阵](docs/platform/cross-platform-os-boundaries.md) · [发行打包与运维](packaging/README.md) · [Linux Systemd 部署指南](docs/operations/linux-service.md) · [配置示例](docs/configuration/examples/README.md)
 - **源码构建与架构设计**：[mcpp 工作区构建](docs/build/mcpp-workspace.md) · [总体架构](docs/architecture/overview.md) · [控制面架构](docs/architecture/control-api.md) · [代理内核支持矩阵](docs/planning/proxy-kernel-support-matrix.md)
 - **开发与提交规范**：[Git 提交信息规范](docs/development/commit-convention.md) · [C++ 编码规范](docs/development/cpp-guidelines.md) · [文件行数规范](docs/development/file-sizes.md)

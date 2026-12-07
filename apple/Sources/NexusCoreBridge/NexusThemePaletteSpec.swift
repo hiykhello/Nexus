@@ -1,7 +1,7 @@
 import Foundation
 
 /// Pure sRGB color triple used as the single source of truth for Apple matte instrument themes
-/// and WCAG 2.1 AA contrast verification in SwiftPM unit tests (`gui-flagship-spec.md` §1.2).
+/// and WCAG 2.1 AA contrast verification in SwiftPM unit tests.
 public struct NexusThemeRGB: Sendable, Equatable, Hashable {
     public let red: UInt8
     public let green: UInt8

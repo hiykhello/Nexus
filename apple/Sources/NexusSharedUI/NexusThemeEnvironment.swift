@@ -4,7 +4,7 @@ import SwiftUI
 import NexusCoreBridge
 
 /// WCAG 2.1 AA verified (`>= 4.5:1`) matte instrument color tokens for Apple macOS 14 / iOS 17
-/// (`gui-flagship-spec.md` §1.2). Strictly `Sendable` with zero closures.
+/// Strictly `Sendable` with zero closures.
 public struct NexusThemeTokens: Sendable, Equatable {
     public let isDark: Bool
     public let chassisBackground: Color

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Pure local route explanation result used by the Command & Inline Domain Diagnostic Palette
-/// and Rules & DNS Inspector (`gui-flagship-spec.md` §3.2).
+/// and Rules & DNS Inspector.
 public struct DomainRouteExplanation: Sendable, Equatable {
     public let domain: String
     public let matchedRuleIndex: Int?

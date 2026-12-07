@@ -4,7 +4,7 @@ import SwiftUI
 import NexusCoreBridge
 
 /// Proportional 5-tier latency spectrum capsule bar (`3pt` standard / `2pt` mini) rendered with
-/// `Canvas` at `0ms` update latency (`gui-flagship-spec.md` §4.2).
+/// `Canvas` at `0ms` update latency.
 public struct LatencySpectrumBar: View {
     public let summary: GroupLatencySummary
     public let barHeight: CGFloat
@@ -78,7 +78,7 @@ public struct RelativeLatencyMeterBackground: View {
 }
 
 /// `2pt` dual-tone relative traffic share micro-bar (download Indigo/RX + upload Signal Emerald)
-/// scaled against the heaviest active connection (`gui-flagship-spec.md` §5).
+/// scaled against the heaviest active connection.
 public struct TrafficShareMicroBar: View {
     public let uploadBytes: UInt64
     public let downloadBytes: UInt64

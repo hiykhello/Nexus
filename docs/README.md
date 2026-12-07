@@ -35,8 +35,7 @@
 | [路由、DNS 与状态原则](design-principles/routing-dns-and-state.md) | 首命中与三态逻辑、多维 DNS 缓存键与乐观刷新、原子落盘与 FakeIP 段预留 |
 | [协议与出站策略组原则](design-principles/protocols-and-groups.md) | 协议线规边界、HTTP 连接池租约、EWMA/断路器/滞后选路状态机 |
 | [多平台集成与运维原则](design-principles/platform-and-operations.md) | Linux nftables/systemd、Android 免 Root VPN、macOS 验签、Windows 代理/防火墙与 OpenWrt |
-| [GUI 设计系统与交互原则](design-principles/gui-design-system.md) | CLI/GUI 产品边界、桌面零滚动 4 行 Bento 控制台、哑光视觉与 GPU/内存红线、四端统一基线 |
-| [GUI 旗舰设计与逐界面规范](design-principles/gui-flagship-spec.md) | 四档仪器主题与 WCAG AA 基准、实时链路拓扑仪、全局命令与内联域名诊断、遥测微可视化与四端逐界面验收 |
+| [GUI 工程边界与硬性红线](design-principles/gui-design-system.md) | CLI/GUI 产品边界、KDL 无感与文案纪律、GPU/内存红线与四端能力基线 |
 
 ---
 
@@ -105,5 +104,4 @@
 | 文档 | 内容 |
 | --- | --- |
 | [协议与内核演进蓝图](planning/protocol-and-kernel-roadmap.md) | 协议矩阵演进、十二项内核增强能力与跨端融合路线 |
-| [现代协议完善、`endpoints` 重构与能力对齐规划](planning/protocol-parity-and-singbox-plan.md) | TLS mTLS、主配置 7 类 `endpoints` 断代重构、OpenVPN/OpenConnect/Tailscale/MASQUE/Snell v6 补齐、废弃字段清理与四端贯通 |
 | [验证体系与验收准则](planning/validation.md) | 网络/TLS、DNS/状态、Linux 集成验收准则与双后端性能验证方法 |
