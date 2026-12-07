@@ -13,17 +13,9 @@ export component OvpnImportTab inherits VerticalLayout {
     alignment: start;
     spacing: Theme.space-md;
 
-    Text {
-        text: I18n.t("导入 OpenVPN (.ovpn)", "Import OpenVPN (.ovpn)");
-        font-size: 13px;
-        font-weight: 700;
-        color: Theme.text-primary;
-        overflow: elide;
-    }
-
     HorizontalLayout {
         spacing: 8px;
-        Text { width: 68px; text: I18n.t("文件路径", "File Path"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text { width: 58px; text: I18n.t("路径", "File"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput {
             horizontal-stretch: 1;
             mono: true;
@@ -33,7 +25,7 @@ export component OvpnImportTab inherits VerticalLayout {
         NexusButton {
             primary: WorkspaceState.ovpn-import-path != "";
             enabled: !WorkspaceState.ovpn-importing && WorkspaceState.ovpn-import-path != "";
-            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入文件", "Import File");
+            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入", "Import");
             clicked => { WorkspaceState.import-ovpn-file(WorkspaceState.ovpn-import-path); }
         }
     }
@@ -78,14 +70,14 @@ export component OvpnImportTab inherits VerticalLayout {
         NexusButton {
             btn-height: 30px;
             enabled: !WorkspaceState.ovpn-importing;
-            label: I18n.t("剪贴板导入", "From Clipboard");
+            label: I18n.t("剪贴板", "Clipboard");
             clicked => { WorkspaceState.import-clipboard-uris(); }
         }
         NexusButton {
             btn-height: 30px;
             primary: true;
             enabled: !WorkspaceState.ovpn-importing && WorkspaceState.ovpn-import-text != "";
-            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入配置", "Import Text");
+            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入", "Import");
             clicked => { WorkspaceState.import-ovpn-text(WorkspaceState.ovpn-import-text); }
         }
     }

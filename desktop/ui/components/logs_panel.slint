@@ -101,15 +101,14 @@ export component LogsPanel inherits VerticalLayout {
             min-width: 140px;
             search-icon: true;
             text <=> root.search-text;
-            placeholder-text: I18n.t("搜索日志…", "Search logs…");
+            placeholder-text: I18n.t("搜索…", "Search…");
             edited(q) => { root.search-changed(q); }
             accepted => { root.refresh-logs(); }
         }
 
         NexusSelect {
-            width: 112px;
+            width: 78px;
             mono: false;
-            prefix: I18n.t("筛选", "Filter");
             all-label: I18n.t("全部", "All");
             options: ["all", "ERR", "WRN", "INF", "DBG"];
             current-value <=> root.sev-choice;
@@ -120,17 +119,17 @@ export component LogsPanel inherits VerticalLayout {
         }
 
         NexusSelect {
-            width: 138px;
-            prefix: I18n.t("核心级别", "Core Level");
+            width: 84px;
             options: ["error", "warn", "info", "debug", "trace"];
             current-value <=> root.log-level;
             selected(lvl) => { root.apply-log-level(lvl); }
         }
 
         NexusSelect {
-            width: 124px;
-            prefix: I18n.t("模块", "Domain");
+            width: 90px;
+            mono: root.domain-filter != "all";
             all-label: I18n.t("全部", "All");
+            display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
             options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
             current-value <=> root.domain-filter;
             selected(d) => { root.refresh-logs(); }
@@ -139,7 +138,7 @@ export component LogsPanel inherits VerticalLayout {
         LiveStreamToggle {}
 
         IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
-        IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出快照", "Export"); clicked => { root.export-logs(); } }
+        IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
         IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
     }
 
@@ -155,13 +154,13 @@ export component LogsPanel inherits VerticalLayout {
                 min-width: 160px;
                 search-icon: true;
                 text <=> root.search-text;
-                placeholder-text: I18n.t("搜索日志…", "Search logs…");
+                placeholder-text: I18n.t("搜索…", "Search…");
                 edited(q) => { root.search-changed(q); }
                 accepted => { root.refresh-logs(); }
             }
             LiveStreamToggle {}
             IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
-            IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出快照", "Export"); clicked => { root.export-logs(); } }
+            IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
             IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
         }
 
@@ -170,7 +169,6 @@ export component LogsPanel inherits VerticalLayout {
             NexusSelect {
                 horizontal-stretch: 1;
                 mono: false;
-                prefix: I18n.t("筛选", "Filter");
                 all-label: I18n.t("全部", "All");
                 options: ["all", "ERR", "WRN", "INF", "DBG"];
                 current-value <=> root.sev-choice;
@@ -181,15 +179,15 @@ export component LogsPanel inherits VerticalLayout {
             }
             NexusSelect {
                 horizontal-stretch: 1;
-                prefix: I18n.t("核心级别", "Core Level");
                 options: ["error", "warn", "info", "debug", "trace"];
                 current-value <=> root.log-level;
                 selected(lvl) => { root.apply-log-level(lvl); }
             }
             NexusSelect {
                 horizontal-stretch: 1;
-                prefix: I18n.t("模块", "Domain");
+                mono: root.domain-filter != "all";
                 all-label: I18n.t("全部", "All");
+                display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
                 options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
                 current-value <=> root.domain-filter;
                 selected(d) => { root.refresh-logs(); }
@@ -303,11 +301,11 @@ export component LogsPanel inherits VerticalLayout {
                         ContextMenuArea {
                             Menu {
                                 MenuItem {
-                                    title: I18n.t("复制此日志", "Copy Log Line");
+                                    title: I18n.t("复制", "Copy");
                                     activated => {
                                         let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
                                         root.copy-text(line);
-                                        ToastState.push(I18n.t("已复制日志行", "Copied log line"), "success");
+                                        ToastState.push(I18n.t("已复制", "Copied"), "success");
                                     }
                                 }
                             }
@@ -380,7 +378,7 @@ export component LogsPanel inherits VerticalLayout {
                     y: parent.height - self.preferred-height - 14px;
                     btn-height: 28px;
                     primary: true;
-                    label: I18n.t("跳至最新", "Jump to Latest");
+                    label: I18n.t("最新", "Latest");
                     clicked => {
                         root.stick-to-bottom = true;
                         lv.content-y = min(0px, -(lv.content-height - lv.visible-height));

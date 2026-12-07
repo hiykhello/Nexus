@@ -33,7 +33,7 @@ export component AdvancedRawConfigCard inherits VerticalLayout {
                 if WorkspaceState.raw-config-active : NexusButton {
                     btn-height: 28px;
                     warn: true;
-                    label: I18n.t("退出原始模式", "Exit Raw");
+                    label: I18n.t("退出", "Exit");
                     clicked => { WorkspaceState.deactivate-raw-config(); }
                 }
                 NexusButton {
@@ -94,7 +94,7 @@ export component AdvancedRawConfigCard inherits VerticalLayout {
                 NexusInput {
                     horizontal-stretch: 1;
                     text <=> WorkspaceState.raw-edit-name;
-                    placeholder-text: I18n.t("配置名称", "Config name");
+                    placeholder-text: I18n.t("名称", "Name");
                 }
                 NexusSwitch {
                     text: I18n.t("覆盖 DNS", "Override DNS");

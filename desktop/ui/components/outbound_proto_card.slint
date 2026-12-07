@@ -134,7 +134,7 @@ export component OutboundProtoCard inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("密码", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { min-width: 96px; horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("输入节点密码", "Enter password"); }
+            NexusInput { min-width: 96px; horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("密码", "Password"); }
         }
         if root.proto == "shadowtls" : HorizontalLayout {
             spacing: 8px;
@@ -155,15 +155,15 @@ export component OutboundProtoCard inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: "Salamander"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { min-width: 56px; horizontal-stretch: 1; mono: true; password: true; text <=> root.hy2-salamander; placeholder-text: I18n.t("混淆密码(可选)", "Optional obfs"); }
+            NexusInput { min-width: 56px; horizontal-stretch: 1; mono: true; password: true; text <=> root.hy2-salamander; placeholder-text: I18n.t("混淆密码", "Obfs password"); }
             Text { text: I18n.t("跳跃间隔", "Hop (ms)"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 64px; mono: true; text <=> root.hy2-hop-interval; placeholder-text: "30000"; }
         }
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("带宽 Mbps", "Bandwidth"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.hy2-up-mbps; placeholder-text: I18n.t("上行 Mbps (如 100)", "Up Mbps"); }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.hy2-down-mbps; placeholder-text: I18n.t("下行 Mbps (如 300)", "Down Mbps"); }
+            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.hy2-up-mbps; placeholder-text: I18n.t("上行 Mbps", "Up Mbps"); }
+            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.hy2-down-mbps; placeholder-text: I18n.t("下行 Mbps", "Down Mbps"); }
         }
     }
 
@@ -248,7 +248,7 @@ export component OutboundProtoCard inherits VerticalLayout {
                 selected(v) => { root.ep.snell-mode = v; }
             }
             Text { text: "UserKey"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.snell-userkey; placeholder-text: I18n.t("可选 v6 密钥", "Optional userkey"); edited(v) => { root.ep.snell-userkey = v; } }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.snell-userkey; placeholder-text: I18n.t("v6 密钥", "UserKey"); edited(v) => { root.ep.snell-userkey = v; } }
         }
     }
 
@@ -281,6 +281,6 @@ export component OutboundProtoCard inherits VerticalLayout {
     if root.proto == "ssh" : HorizontalLayout {
         spacing: 6px;
         Text { width: 62px; text: I18n.t("主机指纹", "Host Key"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ssh-host-sha; placeholder-text: I18n.t("必填 SHA-256 指纹", "Required SHA-256"); }
+        NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ssh-host-sha; placeholder-text: I18n.t("SHA-256 指纹", "SHA-256"); }
     }
 }

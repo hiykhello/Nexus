@@ -106,15 +106,15 @@ export component ConnectionsKpiStrip inherits VerticalLayout {
 
         BentoKpiTile {
             compact: root.compact;
-            label: I18n.t("活跃连接", "Active Flows");
+            label: I18n.t("连接", "Flows");
             value: "\{root.total-count}";
-            sub-text: root.total-count > 0 ? "TCP \{root.tcp-count} · UDP \{root.udp-count}" : I18n.t("待命", "Idle");
+            sub-text: root.total-count > 0 ? "TCP \{root.tcp-count} · UDP \{root.udp-count}" : "";
             value-color: Theme.text-primary;
         }
 
         BentoKpiTile {
             compact: root.compact;
-            label: I18n.t("实时下载", "Download");
+            label: I18n.t("下载", "Download");
             value: root.download-rate;
             sub-text: root.download-total;
             value-color: Theme.telemetry-down;
@@ -122,14 +122,14 @@ export component ConnectionsKpiStrip inherits VerticalLayout {
 
         BentoKpiTile {
             compact: root.compact;
-            label: I18n.t("实时上传", "Upload");
+            label: I18n.t("上传", "Upload");
             value: root.upload-rate;
             sub-text: root.upload-total;
             value-color: Theme.telemetry-up;
         }
 
         if !root.compact : BentoKpiTile {
-            label: I18n.t("代理分流占比", "Proxy Share");
+            label: I18n.t("代理", "Proxy");
             value: root.total-count > 0 ? "\{root.proxy-pct}%" : "--";
             sub-text: root.total-count > 0 ? I18n.t("直连 ", "Direct ") + "\{root.direct-pct}%" : "";
             value-color: root.total-count > 0 ? Theme.success-fg : Theme.text-muted;

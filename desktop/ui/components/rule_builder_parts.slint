@@ -40,15 +40,15 @@ export component ConditionRow inherits HorizontalLayout {
         mono: true;
         text <=> root.value;
         placeholder-text:
-            root.kind == "ip-cidr" ? I18n.t("如 10.0.0.0/8 或 2001:db8::/32", "e.g. 10.0.0.0/8 or 2001:db8::/32")
-            : root.kind == "port" ? I18n.t("如 443", "e.g. 443")
-            : root.kind == "port-range" ? I18n.t("如 8000-9000", "e.g. 8000-9000")
-            : root.kind == "network" ? I18n.t("tcp 或 udp", "tcp or udp")
-            : root.kind == "protocol" ? "tls / http / quic / dns / ssh / stun"
-            : root.kind == "ip-is-private" ? I18n.t("私网地址 (private)", "private")
-            : root.kind == "process-name" ? I18n.t("如 curl", "e.g. curl")
-            : root.kind == "process-path" ? I18n.t("如 /usr/bin/curl", "e.g. /usr/bin/curl")
-            : I18n.t("输入匹配值 (如 example.com)", "Match value (e.g. example.com)");
+            root.kind == "ip-cidr" ? "10.0.0.0/8"
+            : root.kind == "port" ? "443"
+            : root.kind == "port-range" ? "8000-9000"
+            : root.kind == "network" ? "tcp / udp"
+            : root.kind == "protocol" ? "tls / http / quic / dns"
+            : root.kind == "ip-is-private" ? "private"
+            : root.kind == "process-name" ? "curl"
+            : root.kind == "process-path" ? "/usr/bin/curl"
+            : "example.com";
     }
 
     IconActionButton {

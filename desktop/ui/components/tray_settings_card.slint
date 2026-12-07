@@ -80,7 +80,7 @@ component TrayWindowCard inherits Rectangle {
                         background: root.tray-native-active ? Theme.success-fg : Theme.text-muted;
                     }
                     Text {
-                        text: root.tray-native-active ? I18n.t("系统托盘就绪", "Tray Ready") : I18n.t("托盘未就绪", "Tray Inactive");
+                        text: root.tray-native-active ? I18n.t("就绪", "Ready") : I18n.t("未就绪", "Inactive");
                         font-size: 10px; font-weight: 700;
                         color: root.tray-native-active ? Theme.success-fg : Theme.text-muted;
                         vertical-alignment: center;
@@ -129,7 +129,7 @@ component TrayMenuCard inherits Rectangle {
         }
 
         TraySwitchRow {
-            title: I18n.t("托盘快捷节点", "Tray Nodes");
+            title: I18n.t("快捷节点", "Quick Nodes");
             checked <=> root.tray-show-nodes;
             toggled => { root.prefs-changed(); }
         }
@@ -137,7 +137,7 @@ component TrayMenuCard inherits Rectangle {
         Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
         TraySwitchRow {
-            title: I18n.t("托盘实时网速", "Tray Speed");
+            title: I18n.t("实时网速", "Live Speed");
             checked <=> root.tray-show-speed;
             toggled => { root.prefs-changed(); }
         }
@@ -147,7 +147,7 @@ component TrayMenuCard inherits Rectangle {
         VerticalLayout {
             spacing: 8px;
             Text {
-                text: I18n.t("托盘点击", "Tray Click");
+                text: I18n.t("点击", "Click");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text-primary;

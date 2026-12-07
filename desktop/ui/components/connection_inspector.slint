@@ -22,7 +22,7 @@ component MetaKeyValueRow inherits VerticalLayout {
 
         Text {
             horizontal-stretch: 0;
-            width: 68px;
+            width: 56px;
             text: root.label;
             font-size: 11px;
             font-weight: 600;
@@ -176,12 +176,8 @@ export component ConnectionInspectorCard inherits Rectangle {
                 }
             }
             Text {
-                text: I18n.t("连接详情", "Connection Details");
+                text: I18n.t("详情", "Details");
                 font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center;
-            }
-            Text {
-                text: I18n.t("选择连接", "Select connection");
-                font-size: 12px; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap;
             }
         }
 
@@ -237,11 +233,11 @@ export component ConnectionInspectorCard inherits Rectangle {
         // Flat hairline-separated metadata rows (no redundant truncated pipeline or nested tiles)
         if root.has-selection : VerticalLayout {
             vertical-stretch: 0;
-            MetaKeyValueRow { label: I18n.t("目标地址", "Target"); value: root.display-target; copyable: true; copy-clicked(v) => { root.copy-text(v); } }
+            MetaKeyValueRow { label: I18n.t("目标", "Target"); value: root.display-target; copyable: true; copy-clicked(v) => { root.copy-text(v); } }
             MetaKeyValueRow { label: I18n.t("出站", "Outbound"); value: root.outbound; accent-value: true; }
-            MetaKeyValueRow { label: I18n.t("规则命中", "Rule Match"); value: root.route-rule != "" ? root.route-rule : I18n.t("默认路由", "Default"); copyable: root.route-rule != ""; copy-clicked(v) => { root.copy-text(v); } }
-            MetaKeyValueRow { label: I18n.t("本地来源", "Source"); value: root.source-addr; }
-            MetaKeyValueRow { label: I18n.t("所属进程", "Process"); value: root.process-path; show-divider: false; }
+            MetaKeyValueRow { label: I18n.t("规则", "Rule"); value: root.route-rule != "" ? root.route-rule : I18n.t("默认", "Default"); copyable: root.route-rule != ""; copy-clicked(v) => { root.copy-text(v); } }
+            MetaKeyValueRow { label: I18n.t("来源", "Source"); value: root.source-addr; }
+            MetaKeyValueRow { label: I18n.t("进程", "Process"); value: root.process-path; show-divider: false; }
         }
 
         if root.has-selection : Rectangle { height: 1px; background: Theme.hairline-subtle; }
@@ -254,7 +250,6 @@ export component ConnectionInspectorCard inherits Rectangle {
             HorizontalLayout {
                 spacing: 6px;
                 Text { text: "↓ " + root.download-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-down; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
-                Text { text: I18n.t("流量分布", "Traffic Split"); font-size: 11px; font-weight: 600; color: Theme.text-muted; horizontal-alignment: center; }
                 Text { text: "↑ " + root.upload-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-up; horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; overflow: elide; }
             }
 
@@ -272,13 +267,6 @@ export component ConnectionInspectorCard inherits Rectangle {
         if root.has-selection : VerticalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-sm;
-
-            Text {
-                text: I18n.t("快速分流", "Quick Rule");
-                font-size: 12px;
-                font-weight: 700;
-                color: Theme.text-secondary;
-            }
 
             Rectangle {
                 height: 32px;
@@ -301,7 +289,7 @@ export component ConnectionInspectorCard inherits Rectangle {
                     horizontal-stretch: 1;
                     has-icon: true;
                     icon: @image-url("../icons/wand.svg");
-                    label: I18n.t("添加分流规则", "Add Rule");
+                    label: I18n.t("建规则", "Add Rule");
                     primary: true;
                     clicked => {
                         root.create-rule-from-connection(root.display-target, root.dest-port, root.protocol, root.outbound, root.eff-rule-action);
@@ -309,7 +297,7 @@ export component ConnectionInspectorCard inherits Rectangle {
                 }
 
                 if root.display-target != "" : NexusButton {
-                    label: I18n.t("诊断域名", "Diagnose");
+                    label: I18n.t("诊断", "Diagnose");
                     clicked => { root.diagnose-target(root.display-target); }
                 }
 

@@ -71,10 +71,10 @@ component AboutIdentityCard inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
-                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
-                Text { text: "Nexus"; font-size: 20px; font-weight: 800; letter-spacing: 0.2px; color: Theme.text-primary; }
-                Text { text: I18n.t("跨平台代理客户端", "Cross-platform proxy"); font-size: 12px; color: Theme.text-secondary; overflow: elide; }
+            Text {
+                horizontal-stretch: 1; min-width: 0px;
+                text: "Nexus"; font-size: 20px; font-weight: 800; letter-spacing: 0.2px;
+                color: Theme.text-primary; vertical-alignment: center;
             }
         }
 
@@ -106,35 +106,35 @@ component AboutRuntimeCard inherits Rectangle {
         spacing: Theme.space-xs;
 
         Text {
-            text: I18n.t("运行环境", "Runtime");
+            text: I18n.t("运行", "Runtime");
             font-size: 14px; font-weight: 700; color: Theme.text-primary;
         }
 
         Rectangle { height: 4px; }
 
         SpecRow {
-            label: I18n.t("运行状态", "Status");
+            label: I18n.t("状态", "Status");
             value: root.core-running
                 ? (root.tun-enabled ? I18n.t("运行中 · TUN", "Running · TUN") : I18n.t("运行中", "Running"))
                 : I18n.t("未连接", "Standby");
             value-color: root.core-running ? Theme.success-fg : Theme.text-secondary;
         }
         SpecRow {
-            label: I18n.t("运行健康", "Health");
-            value: !root.core-running ? I18n.t("未连接", "Standby")
+            label: I18n.t("健康", "Health");
+            value: !root.core-running ? "—"
                 : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
                 : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy)
-                    ? I18n.t("存在异常", "Issue")
+                    ? I18n.t("异常", "Issue")
                     : I18n.t("正常", "Healthy");
             value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
                 : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
                 : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
         }
         SpecRow {
-            label: I18n.t("配置状态", "Configuration");
+            label: I18n.t("配置", "Config");
             value: (root.core-running && ControlInspectState.restart-required)
-                ? I18n.t("需重启生效", "Restart required")
-                : I18n.t("已就绪", "Ready");
+                ? I18n.t("需重启", "Restart needed")
+                : I18n.t("就绪", "Ready");
             value-color: (root.core-running && ControlInspectState.restart-required) ? Theme.warn-fg : Theme.text-secondary;
             show-divider: false;
         }

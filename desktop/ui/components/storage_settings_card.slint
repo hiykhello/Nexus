@@ -18,7 +18,7 @@ component PathRow inherits VerticalLayout {
         spacing: 8px;
 
         Text {
-            width: 82px;
+            width: 56px;
             text: root.label;
             font-size: 12px;
             font-weight: 600;
@@ -50,7 +50,7 @@ component PathRow inherits VerticalLayout {
 
         if root.folder-key != "" : NexusButton {
             btn-height: 24px;
-            label: I18n.t("打开目录", "Open");
+            label: I18n.t("打开", "Open");
             clicked => { WorkspaceState.open-storage-folder(root.folder-key); }
         }
     }
@@ -90,13 +90,13 @@ export component StorageSettingsCard inherits VerticalLayout {
 
             Rectangle { height: 4px; }
 
-            PathRow { label: I18n.t("数据目录", "Data Dir"); value: WorkspaceState.path-data-dir; folder-key: "data"; }
-            PathRow { label: I18n.t("配置目录", "Config Dir"); value: WorkspaceState.path-config-dir; folder-key: "config"; }
-            PathRow { label: I18n.t("缓存目录", "Cache Dir"); value: WorkspaceState.path-cache-dir; folder-key: "cache"; }
-            PathRow { label: I18n.t("日志目录", "Log Dir"); value: WorkspaceState.path-log-dir; folder-key: "logs"; }
-            PathRow { label: I18n.t("运行目录", "Runtime Dir"); value: WorkspaceState.path-runtime-dir; }
+            PathRow { label: I18n.t("数据", "Data"); value: WorkspaceState.path-data-dir; folder-key: "data"; }
+            PathRow { label: I18n.t("配置", "Config"); value: WorkspaceState.path-config-dir; folder-key: "config"; }
+            PathRow { label: I18n.t("缓存", "Cache"); value: WorkspaceState.path-cache-dir; folder-key: "cache"; }
+            PathRow { label: I18n.t("日志", "Logs"); value: WorkspaceState.path-log-dir; folder-key: "logs"; }
+            PathRow { label: I18n.t("运行", "Runtime"); value: WorkspaceState.path-runtime-dir; }
             PathRow {
-                label: I18n.t("核心路径", "Core Path");
+                label: I18n.t("核心", "Core");
                 value: WorkspaceState.path-core-binary;
                 badge: WorkspaceState.path-core-source;
                 show-divider: false;
@@ -118,12 +118,12 @@ export component StorageSettingsCard inherits VerticalLayout {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
-                    text: I18n.t("自定义覆盖", "Path Overrides");
+                    text: I18n.t("路径覆盖", "Overrides");
                     font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
                 }
                 NexusButton {
                     btn-height: 28px;
-                    label: I18n.t("恢复默认", "Reset Default");
+                    label: I18n.t("重置", "Reset");
                     clicked => { WorkspaceState.reset-storage-defaults(); }
                 }
                 NexusButton {
@@ -136,27 +136,27 @@ export component StorageSettingsCard inherits VerticalLayout {
 
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 82px; text: I18n.t("核心路径", "Core Path"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-core-binary; placeholder-text: I18n.t("默认自动查找", "Auto"); }
+                Text { width: 56px; text: I18n.t("核心", "Core"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-core-binary; placeholder-text: I18n.t("自动", "Auto"); }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 82px; text: I18n.t("配置目录", "Config Dir"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 56px; text: I18n.t("配置", "Config"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-config-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 82px; text: I18n.t("数据目录", "Data Dir"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 56px; text: I18n.t("数据", "Data"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-data-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 82px; text: I18n.t("缓存目录", "Cache Dir"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 56px; text: I18n.t("缓存", "Cache"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-cache-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 82px; text: I18n.t("日志目录", "Log Dir"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 56px; text: I18n.t("日志", "Logs"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-log-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
 
@@ -185,7 +185,7 @@ export component StorageSettingsCard inherits VerticalLayout {
                 Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    text: I18n.t("配置备份", "Config Backup");
+                    text: I18n.t("备份", "Backup");
                     font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
                 }
                 NexusButton {

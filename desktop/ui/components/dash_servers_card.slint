@@ -8,16 +8,19 @@ import { IconActionButton } from "icon_button.slint";
 import { NexusButton, NexusChip } from "nexus_buttons.slint";
 
 component BentoNodeTile inherits Rectangle {
-    in property <string> badge;
     in property <string> name;
-    in property <string> subtitle;
     in property <int> latency-ms: -1;
     in property <string> state: "healthy";
+    in property <bool> breaker-open: false;
     in property <bool> active: false;
     callback clicked();
 
+    property <bool> is-timeout: root.breaker-open
+        || root.state == "timeout" || root.state == "unreachable"
+        || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
+
     forward-focus: tile-fs;
-    height: 58px;
+    height: 38px;
     border-radius: Theme.radius-md;
     border-width: tile-fs.has-focus ? 2px : root.active ? 1.5px : tile-ta.has-hover ? 1px : 0px;
     border-color: tile-fs.has-focus ? Theme.accent : root.active ? Theme.selected-border : tile-ta.has-hover ? Theme.hairline-strong : transparent;
@@ -43,64 +46,40 @@ component BentoNodeTile inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    VerticalLayout {
-        padding-left: 11px;
-        padding-right: 11px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        alignment: space-between;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
 
-        HorizontalLayout {
-            spacing: 6px;
-            Rectangle {
-                width: 7px;
-                height: 7px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 3.5px;
-                background: root.active ? Theme.live-emerald
-                    : root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
-                    : Theme.offline-fg;
-            }
-            Text {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                text: root.name;
-                font-size: 12.5px;
-                font-weight: root.active ? 800 : 600;
-                color: root.active ? Theme.nav-active-fg : Theme.text-primary;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Text {
-                text: root.latency-ms > 0 ? "\{root.latency-ms} ms" : "--";
-                font-size: 11px;
-                font-weight: 700;
-                font-family: Theme.mono-font;
-                color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state) : Theme.text-muted;
-                vertical-alignment: center;
-            }
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3.5px;
+            background: root.active ? Theme.live-emerald
+                : root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                : root.is-timeout ? Theme.error-fg
+                : Theme.offline-fg;
         }
-
-        HorizontalLayout {
-            spacing: 6px;
-            if root.badge != "" : Text {
-                text: root.badge;
-                font-size: 10px;
-                font-weight: 800;
-                font-family: Theme.mono-font;
-                color: root.active ? Theme.nav-active-fg : Theme.text-muted;
-                vertical-alignment: center;
-            }
-            Text {
-                horizontal-stretch: 1;
-                min-width: 0px;
-                text: root.subtitle;
-                font-size: 10.5px;
-                font-family: Theme.mono-font;
-                color: Theme.text-secondary;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.name;
+            font-size: 12.5px;
+            font-weight: root.active ? 800 : 600;
+            color: root.active ? Theme.nav-active-fg : Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
+                : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
+            font-size: 11px;
+            font-weight: 700;
+            font-family: Theme.mono-font;
+            color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                : root.is-timeout ? Theme.error-fg : Theme.text-muted;
+            vertical-alignment: center;
         }
     }
 }
@@ -127,17 +106,6 @@ export component DashboardServersCard inherits Rectangle {
     property <int> node-cols: root.grid-inner-w >= 860px ? 4 : root.grid-inner-w >= 580px ? 3 : root.grid-inner-w >= 340px ? 2 : 1;
     property <length> node-tile-w: 1px * Math.floor(((root.grid-inner-w - (root.node-cols - 1) * 8px) / root.node-cols) / 1px);
 
-    pure function member-status-text(m: OutboundMemberItem) -> string {
-        if (m.breaker-open) { return I18n.t("暂不可用", "Unavailable"); }
-        if (m.state == "timeout" || m.state == "unreachable" || m.state == "unhealthy" || m.state == "error" || m.state == "failed") {
-            return I18n.t("超时", "Timeout");
-        }
-        if (m.state == "degraded") { return I18n.t("波动", "Slow"); }
-        if (m.selected) { return I18n.t("当前节点", "Active"); }
-        if (m.latency-ms > 0) { return I18n.t("可用", "Healthy"); }
-        I18n.t("未测速", "Untested")
-    }
-
     border-radius: Theme.radius-card;
     border-width: 1px;
     border-color: Theme.card-border;
@@ -154,7 +122,7 @@ export component DashboardServersCard inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                text: I18n.t("快速选点", "Quick Nodes");
+                text: I18n.t("节点", "Nodes");
                 font-size: 16px;
                 font-weight: 800;
                 color: Theme.text-primary;
@@ -171,7 +139,7 @@ export component DashboardServersCard inherits Rectangle {
             if root.compact-hdr : IconActionButton {
                 size: 28px;
                 icon: @image-url("../icons/download.svg");
-                label: I18n.t("剪贴板导入", "Import Clipboard");
+                label: I18n.t("导入", "Import");
                 clicked => { root.import-clipboard(); }
             }
             if root.core-running && root.selected-group != "" : NexusButton {
@@ -272,7 +240,7 @@ export component DashboardServersCard inherits Rectangle {
                         primary: true;
                         has-icon: true;
                         icon: @image-url("../icons/download.svg");
-                        label: I18n.t("剪贴板导入", "Import");
+                        label: I18n.t("导入", "Import");
                         clicked => { root.import-clipboard(); }
                     }
                     NexusButton {
@@ -306,9 +274,9 @@ export component DashboardServersCard inherits Rectangle {
                         for m in root.members : BentoNodeTile {
                             width: root.node-tile-w;
                             name: m.display-name != "" ? m.display-name : m.name;
-                            subtitle: root.member-status-text(m);
                             latency-ms: m.latency-ms;
                             state: m.state;
+                            breaker-open: m.breaker-open;
                             active: m.selected;
                             clicked => {
                                 if (!m.selected && root.selected-group != "") {
@@ -337,9 +305,7 @@ export component DashboardServersCard inherits Rectangle {
                         spacing: 8px;
                         for p in WorkspaceState.dash-outbounds : BentoNodeTile {
                             width: root.node-tile-w;
-                            badge: p.proto-badge;
                             name: p.name != "" ? p.name : p.id;
-                            subtitle: p.endpoint;
                             latency-ms: p.delay-ms;
                             active: p.active;
                             clicked => { WorkspaceState.select-outbound(p.id); }

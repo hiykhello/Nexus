@@ -229,7 +229,7 @@ export component ThemeStudioCard inherits Rectangle {
 
             NexusButton {
                 btn-height: 28px;
-                label: I18n.t("恢复默认", "Reset");
+                label: I18n.t("重置", "Reset");
                 clicked => {
                     Theme.apply-preference(ThemePreference.system);
                     Theme.accent-preset = AccentPreset.ocean;
@@ -242,48 +242,44 @@ export component ThemeStudioCard inherits Rectangle {
         }
 
         // 4 Live Instrument Swatch Cards (0ms instant apply)
-        VerticalLayout {
+        HorizontalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-sm;
-            Text { text: I18n.t("主题预设", "Theme Preset"); font-size: 12px; font-weight: 600; color: Theme.text-secondary; }
-            HorizontalLayout {
-                spacing: Theme.space-sm;
-                ThemeSwatchCard {
-                    label: I18n.t("跟随系统", "System");
-                    split-system: true;
-                    rail-bg: #ffffff; canvas-bg: #f4f6f9; mini-card-bg: #ffffff; mini-border: #e2e8f0;
-                    swatch-accent: #2563eb; swatch-emerald: #10b981;
-                    selected: Theme.preference == ThemePreference.system;
-                    chosen => { Theme.apply-preference(ThemePreference.system); root.prefs-changed(); }
-                }
-                ThemeSwatchCard {
-                    label: I18n.t("浅色", "Light");
-                    rail-bg: #ffffff; canvas-bg: #f4f6f9; mini-card-bg: #ffffff; mini-border: #e2e8f0;
-                    swatch-accent: #2563eb; swatch-emerald: #059669;
-                    selected: Theme.preference == ThemePreference.paper;
-                    chosen => { Theme.apply-preference(ThemePreference.paper); root.prefs-changed(); }
-                }
-                ThemeSwatchCard {
-                    label: I18n.t("深色", "Dark");
-                    rail-bg: #131923; canvas-bg: #0f141c; mini-card-bg: #171e29; mini-border: #263142;
-                    swatch-accent: #60a5fa; swatch-emerald: #10b981;
-                    selected: Theme.preference == ThemePreference.obsidian;
-                    chosen => { Theme.apply-preference(ThemePreference.obsidian); root.prefs-changed(); }
-                }
-                ThemeSwatchCard {
-                    label: I18n.t("琥珀", "Amber");
-                    rail-bg: #161411; canvas-bg: #12100e; mini-card-bg: #1b1815; mini-border: #2f2a23;
-                    swatch-accent: #f59e0b; swatch-emerald: #10b981;
-                    selected: Theme.preference == ThemePreference.amber;
-                    chosen => { Theme.apply-preference(ThemePreference.amber); root.prefs-changed(); }
-                }
+            ThemeSwatchCard {
+                label: I18n.t("跟随系统", "System");
+                split-system: true;
+                rail-bg: #ffffff; canvas-bg: #f4f6f9; mini-card-bg: #ffffff; mini-border: #e2e8f0;
+                swatch-accent: #2563eb; swatch-emerald: #10b981;
+                selected: Theme.preference == ThemePreference.system;
+                chosen => { Theme.apply-preference(ThemePreference.system); root.prefs-changed(); }
+            }
+            ThemeSwatchCard {
+                label: I18n.t("浅色", "Light");
+                rail-bg: #ffffff; canvas-bg: #f4f6f9; mini-card-bg: #ffffff; mini-border: #e2e8f0;
+                swatch-accent: #2563eb; swatch-emerald: #059669;
+                selected: Theme.preference == ThemePreference.paper;
+                chosen => { Theme.apply-preference(ThemePreference.paper); root.prefs-changed(); }
+            }
+            ThemeSwatchCard {
+                label: I18n.t("深色", "Dark");
+                rail-bg: #131923; canvas-bg: #0f141c; mini-card-bg: #171e29; mini-border: #263142;
+                swatch-accent: #60a5fa; swatch-emerald: #10b981;
+                selected: Theme.preference == ThemePreference.obsidian;
+                chosen => { Theme.apply-preference(ThemePreference.obsidian); root.prefs-changed(); }
+            }
+            ThemeSwatchCard {
+                label: I18n.t("琥珀", "Amber");
+                rail-bg: #161411; canvas-bg: #12100e; mini-card-bg: #1b1815; mini-border: #2f2a23;
+                swatch-accent: #f59e0b; swatch-emerald: #10b981;
+                selected: Theme.preference == ThemePreference.amber;
+                chosen => { Theme.apply-preference(ThemePreference.amber); root.prefs-changed(); }
             }
         }
 
         HorizontalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-md;
-            Text { width: 72px; text: I18n.t("界面语言", "Language"); font-size: 13px; font-weight: 500; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 58px; text: I18n.t("语言", "Language"); font-size: 13px; font-weight: 500; color: Theme.text-secondary; vertical-alignment: center; }
             SlidingSegmentBar {
                 horizontal-stretch: 1;
                 max-width: 360px;
@@ -301,7 +297,7 @@ export component ThemeStudioCard inherits Rectangle {
         HorizontalLayout {
             vertical-stretch: 0;
             spacing: Theme.space-md;
-            Text { width: 72px; text: I18n.t("强调色", "Accent"); font-size: 13px; font-weight: 500; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 58px; text: I18n.t("强调色", "Accent"); font-size: 13px; font-weight: 500; color: Theme.text-secondary; vertical-alignment: center; }
             FlexboxLayout {
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
@@ -326,7 +322,7 @@ export component ThemeStudioCard inherits Rectangle {
                 Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    text: I18n.t("窗口透明度", "Window Opacity");
+                    text: I18n.t("透明度", "Opacity");
                     font-size: 13px;
                     font-weight: 600;
                     color: Theme.text-primary;

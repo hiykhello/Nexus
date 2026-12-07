@@ -120,12 +120,12 @@ export global Shortcuts {
     public function start-recording(action: string) {
         if (recording-action == action) {
             recording-action = "";
-            status-hint = I18n.t("已取消录制", "Recording cancelled");
+            status-hint = I18n.t("已取消", "Cancelled");
         } else {
             recording-action = action;
             status-hint = I18n.t(
-                "按下组合键 · Esc 取消 · Backspace 清除",
-                "Press shortcut · Esc cancel · Backspace clear"
+                "按键录制 · Esc 取消",
+                "Recording · Esc cancel"
             );
         }
     }
@@ -151,7 +151,7 @@ export global Shortcuts {
         if (recording-action == action) {
             recording-action = "";
         }
-        status-hint = I18n.t("已清除快捷键", "Shortcut cleared");
+        status-hint = I18n.t("已清除", "Cleared");
         shortcuts-changed();
     }
 
@@ -159,7 +159,7 @@ export global Shortcuts {
         if (recording-action == "") { return false; }
         if (ev.text == Key.Escape) {
             recording-action = "";
-            status-hint = I18n.t("已取消录制", "Recording cancelled");
+            status-hint = I18n.t("已取消", "Cancelled");
             return true;
         }
         if (ev.text == Key.Backspace || ev.text == Key.Delete) {
@@ -216,7 +216,7 @@ export global Shortcuts {
         tab-logs = { ctrl: true, alt: false, shift: false, key: "7" };
         tab-settings = { ctrl: true, alt: false, shift: false, key: "8" };
         recording-action = "";
-        status-hint = I18n.t("已恢复默认快捷键", "Defaults restored");
+        status-hint = I18n.t("已重置", "Defaults restored");
         shortcuts-changed();
     }
 }

@@ -59,26 +59,27 @@ namespace desktop_ui_helpers {
             std::string const nav_tag = en ? "NAV" : "页面";
             std::string const thm_tag = en ? "THEME" : "主题";
 
-            consider_action("mode:rule", "action", cmd_tag, tr(en, "模式：规则", "Mode: Rule"), "rule", tr(en, "规则", "Rule"), "accent", cur_mode == "rule", "mode rule 规则 分流", 40);
-            consider_action("mode:global", "action", cmd_tag, tr(en, "模式：全局", "Mode: Global"), "global", tr(en, "全局", "Global"), "accent", cur_mode == "global", "mode global 全局 代理", 38);
-            consider_action("mode:direct", "action", cmd_tag, tr(en, "模式：直连", "Mode: Direct"), "direct", tr(en, "直连", "Direct"), "emerald", cur_mode == "direct", "mode direct 直连", 36);
+            consider_action("mode:rule", "action", cmd_tag, tr(en, "规则模式", "Rule Mode"), "", "", "accent", cur_mode == "rule", "mode rule 规则 分流", 40);
+            consider_action("mode:global", "action", cmd_tag, tr(en, "全局模式", "Global Mode"), "", "", "accent", cur_mode == "global", "mode global 全局 代理", 38);
+            consider_action("mode:direct", "action", cmd_tag, tr(en, "直连模式", "Direct Mode"), "", "", "emerald", cur_mode == "direct", "mode direct 直连", 36);
             consider_action("toggle:tun", "action", cmd_tag, ui.get_tun_enabled() ? tr(en, "关闭 TUN", "Disable TUN") : tr(en, "开启 TUN", "Enable TUN"),
-                            "tun", ui.get_tun_enabled() ? "ON" : "OFF", ui.get_tun_enabled() ? "emerald" : "muted", ui.get_tun_enabled(), "tun 接管", 34);
+                            "", ui.get_tun_enabled() ? "ON" : "OFF", ui.get_tun_enabled() ? "emerald" : "muted", ui.get_tun_enabled(), "tun 接管", 34);
             consider_action("toggle:sysproxy", "action", cmd_tag, ui.get_system_proxy_enabled() ? tr(en, "关闭系统代理", "Disable Proxy") : tr(en, "开启系统代理", "Enable Proxy"),
-                            "proxy", ui.get_system_proxy_enabled() ? "ON" : "OFF", ui.get_system_proxy_enabled() ? "emerald" : "muted", ui.get_system_proxy_enabled(), "system proxy 系统代理", 32);
-            consider_action("probe:group", "action", cmd_tag, tr(en, "测速当前组", "Probe Group"), cur_grp_lbl, tr(en, "测速", "Probe"), "accent", false, "probe latency 测速", 30);
-            consider_action("flush:fakeip", "action", cmd_tag, tr(en, "刷新 FakeIP", "Flush FakeIP"), "dns", "FakeIP", "muted", false, "flush fakeip", 28);
-            consider_action("flush:dns", "action", cmd_tag, tr(en, "清空 DNS 缓存", "Clear DNS Cache"), "dns", "DNS", "muted", false, "clear dns cache", 26);
-            consider_action("reload", "action", cmd_tag, tr(en, "重载配置", "Reload Config"), "Ctrl+R", tr(en, "重载", "Reload"), "muted", false, "reload 重载", 24);
-            consider_action("restart", "action", cmd_tag, tr(en, "重启服务", "Restart"), "", tr(en, "重启", "Restart"),
+                            "", ui.get_system_proxy_enabled() ? "ON" : "OFF", ui.get_system_proxy_enabled() ? "emerald" : "muted", ui.get_system_proxy_enabled(), "system proxy 系统代理", 32);
+            consider_action("probe:group", "action", cmd_tag, tr(en, "测速", "Probe"), cur_grp_lbl, "", "accent", false, "probe latency 测速", 30);
+            consider_action("flush:fakeip", "action", cmd_tag, tr(en, "刷新 FakeIP", "Flush FakeIP"), "", "", "muted", false, "flush fakeip", 28);
+            consider_action("flush:dns", "action", cmd_tag, tr(en, "清空 DNS 缓存", "Clear DNS Cache"), "", "", "muted", false, "clear dns cache", 26);
+            consider_action("reload", "action", cmd_tag, tr(en, "重载配置", "Reload Config"), "", "Ctrl+R", "muted", false, "reload 重载", 24);
+            consider_action("restart", "action", cmd_tag, tr(en, "重启服务", "Restart"), "",
+                            ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? tr(en, "需重启", "Pending") : "",
                             ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? "mid" : "muted", false, "restart 重启", 23);
-            consider_action("open:rules", "action", cmd_tag, tr(en, "规则诊断", "Rule Test"), "Ctrl+Shift+R", "DNS", "muted", false, "rules explain 诊断", 22);
-            consider_action("open:outbound", "action", cmd_tag, tr(en, "新建节点", "New Outbound"), "", "+ Node", "accent", false, "add outbound node 新建", 20);
+            consider_action("open:rules", "action", cmd_tag, tr(en, "规则诊断", "Rule Test"), "", "Ctrl+Shift+R", "muted", false, "rules explain 诊断", 22);
+            consider_action("open:outbound", "action", cmd_tag, tr(en, "新建节点", "New Outbound"), "", "", "accent", false, "add outbound node 新建", 20);
 
-            consider_action("theme:obsidian", "theme", thm_tag, tr(en, "主题：深色", "Theme: Dark"), "", tr(en, "深色", "Dark"), "muted", cur_theme == nexus_ui::ThemePreference::Obsidian, "theme dark 深色", 10);
-            consider_action("theme:paper", "theme", thm_tag, tr(en, "主题：浅色", "Theme: Light"), "", tr(en, "浅色", "Light"), "muted", cur_theme == nexus_ui::ThemePreference::Paper, "theme light 浅色", 9);
-            consider_action("theme:amber", "theme", thm_tag, tr(en, "主题：琥珀", "Theme: Amber"), "", tr(en, "琥珀", "Amber"), "mid", cur_theme == nexus_ui::ThemePreference::Amber, "theme amber 琥珀", 8);
-            consider_action("theme:system", "theme", thm_tag, tr(en, "主题：跟随系统", "Theme: System"), "", tr(en, "跟随系统", "System"), "muted", cur_theme == nexus_ui::ThemePreference::System, "theme system 跟随系统", 7);
+            consider_action("theme:obsidian", "theme", thm_tag, tr(en, "深色", "Dark"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::Obsidian, "theme dark 深色", 10);
+            consider_action("theme:paper", "theme", thm_tag, tr(en, "浅色", "Light"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::Paper, "theme light 浅色", 9);
+            consider_action("theme:amber", "theme", thm_tag, tr(en, "琥珀", "Amber"), "", "", "mid", cur_theme == nexus_ui::ThemePreference::Amber, "theme amber 琥珀", 8);
+            consider_action("theme:system", "theme", thm_tag, tr(en, "跟随系统", "System"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::System, "theme system 跟随系统", 7);
 
             consider_action("tab:0", "nav", nav_tag, tr(en, "仪表盘", "Dashboard"), "", "Ctrl+1", "muted", ui.get_active_tab() == 0, "dashboard 仪表盘", 5);
             consider_action("tab:1", "nav", nav_tag, tr(en, "代理", "Proxies"), "", "Ctrl+2", "muted", ui.get_active_tab() == 1, "proxies groups nodes 代理 节点 策略组", 5);
@@ -111,7 +112,7 @@ namespace desktop_ui_helpers {
                             slint::SharedString("node"),
                             slint::SharedString(g_lbl),
                             slint::SharedString(m_lbl),
-                            slint::SharedString(m.selected ? tr(en, "当前", "Active") : ""),
+                            slint::SharedString(""),
                             slint::SharedString(badge),
                             slint::SharedString(latency_tone(ms, m.state)),
                             m.selected,

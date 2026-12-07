@@ -79,7 +79,7 @@ component ShortcutRow inherits VerticalLayout {
                     Text {
                         width: 100%;
                         height: 100%;
-                        text: is-recording ? I18n.t("按下按键...", "Press keys...") : Shortcuts.format-full(root.binding);
+                        text: is-recording ? I18n.t("按键…", "Press…") : Shortcuts.format-full(root.binding);
                         font-size: 11px;
                         font-weight: 700;
                         font-family: Theme.mono-font;
@@ -172,13 +172,13 @@ export component ShortcutsCard inherits VerticalLayout {
 
                 if Shortcuts.recording-action == "" && Shortcuts.status-hint == "" : Text {
                     horizontal-stretch: 1; min-width: 0px;
-                    text: I18n.t("快捷键绑定", "Keyboard Shortcuts");
+                    text: I18n.t("快捷键", "Shortcuts");
                     font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
                 }
 
                 NexusButton {
                     btn-height: 28px;
-                    label: I18n.t("恢复默认", "Reset");
+                    label: I18n.t("重置", "Reset");
                     clicked => { Shortcuts.reset-defaults(); }
                 }
             }

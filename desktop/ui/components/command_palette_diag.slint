@@ -60,7 +60,7 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                 NexusButton {
                     btn-height: 24px;
                     primary: true;
-                    label: I18n.t("创建规则", "Add Rule");
+                    label: I18n.t("建规则", "Add Rule");
                     clicked => { CommandPaletteState.create-rule-for-domain(CommandPaletteState.diag-domain); }
                 }
             }
@@ -80,8 +80,8 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                         padding-left: 7px; padding-right: 7px;
                         Text {
                             min-width: 0px;
-                            text: CommandPaletteState.diag-busy ? I18n.t("匹配中...", "Matching...")
-                                : (CommandPaletteState.diag-rule != "" ? CommandPaletteState.diag-rule : I18n.t("默认路由", "Default"));
+                            text: CommandPaletteState.diag-busy ? I18n.t("匹配中…", "Matching…")
+                                : (CommandPaletteState.diag-rule != "" ? CommandPaletteState.diag-rule : I18n.t("默认", "Default"));
                             font-size: 11px; font-weight: 600; font-family: Theme.mono-font;
                             color: Theme.text-secondary; vertical-alignment: center; overflow: elide;
                         }

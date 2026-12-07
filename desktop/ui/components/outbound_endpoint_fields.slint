@@ -51,7 +51,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: "PSK"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.wg-psk; placeholder-text: I18n.t("预共享密钥(可选)", "Optional PSK"); }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.wg-psk; placeholder-text: I18n.t("预共享密钥", "PSK"); }
             Text { text: I18n.t("保留位", "Reserved"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 84px; mono: true; text <=> root.wg-reserved; placeholder-text: "0,0,0"; }
         }
@@ -109,7 +109,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
             Text { width: 62px; text: I18n.t("用户名", "User"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 96px; mono: true; text <=> root.username; placeholder-text: I18n.t("可选", "Optional"); }
             Text { text: I18n.t("密码", "Pass"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("可选密码", "Optional pass"); }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("密码", "Password"); }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -142,7 +142,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("认证组", "Group"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.oc-group; placeholder-text: I18n.t("可选认证组", "Auth group"); edited(v) => { root.ep.oc-group = v; } }
+            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.oc-group; placeholder-text: I18n.t("认证组", "Auth group"); edited(v) => { root.ep.oc-group = v; } }
             Text { text: "MTU"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { width: 64px; mono: true; text: root.ep.oc-mtu; placeholder-text: "1406"; edited(v) => { root.ep.oc-mtu = v; } }
         }
@@ -155,7 +155,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
                 current-value: root.ep.oc-token-mode != "" ? root.ep.oc-token-mode : "none";
                 selected(v) => { root.ep.oc-token-mode = v == "none" ? "" : v; }
             }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.oc-token-secret; placeholder-text: I18n.t("可选 OTP / Cookie", "OTP secret"); edited(v) => { root.ep.oc-token-secret = v; } }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.oc-token-secret; placeholder-text: "OTP / Cookie"; edited(v) => { root.ep.oc-token-secret = v; } }
             NexusSwitch { auto-toggle: false; text: "DTLS"; checked: root.ep.oc-dtls; toggled => { root.ep.oc-dtls = !root.ep.oc-dtls; } }
         }
     }
@@ -186,7 +186,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
         if root.proto == "masque-client" : HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("对端公钥", "Peer Key"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.masque-remote-public-key; placeholder-text: I18n.t("可选服务端公钥", "Remote public key"); edited(v) => { root.ep.masque-remote-public-key = v; } }
+            NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.masque-remote-public-key; placeholder-text: I18n.t("服务端公钥", "Remote public key"); edited(v) => { root.ep.masque-remote-public-key = v; } }
         }
     }
 

@@ -71,8 +71,8 @@ export component ProxiesPanel inherits HorizontalLayout {
     property <bool> compact: root.window-width < 900px;
     property <bool> compact-toolbar: root.window-width < 1080px;
     property <string> mode-label:
-        root.selected-group-mode == "selector" ? I18n.t("手动选择", "Manual")
-        : root.selected-group-mode == "url-test" ? I18n.t("自动测速", "Auto")
+        root.selected-group-mode == "selector" ? I18n.t("手动", "Manual")
+        : root.selected-group-mode == "url-test" ? I18n.t("自动", "Auto")
         : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
         : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
         : root.selected-group-mode;
@@ -168,12 +168,12 @@ export component ProxiesPanel inherits HorizontalLayout {
             NexusInput {
                 horizontal-stretch: 1; min-width: 96px; search-icon: true;
                 text <=> root.member-filter;
-                placeholder-text: I18n.t("搜索成员…", "Search members…");
+                placeholder-text: I18n.t("搜索…", "Search…");
                 edited(q) => { root.filter-members(q); }
             }
             NexusChip {
-                label: root.member-sort == "latency" ? I18n.t("按延迟", "By RTT")
-                    : root.member-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
+                label: root.member-sort == "latency" ? I18n.t("按延迟", "RTT")
+                    : root.member-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
                 active: root.member-sort != "default";
                 clicked => {
                     let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
@@ -245,12 +245,12 @@ export component ProxiesPanel inherits HorizontalLayout {
                 NexusInput {
                     horizontal-stretch: 1; min-width: 80px; search-icon: true;
                     text <=> root.member-filter;
-                    placeholder-text: I18n.t("搜索成员…", "Search members…");
+                    placeholder-text: I18n.t("搜索…", "Search…");
                     edited(q) => { root.filter-members(q); }
                 }
                 NexusChip {
-                    label: root.member-sort == "latency" ? I18n.t("按延迟", "By RTT")
-                        : root.member-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
+                    label: root.member-sort == "latency" ? I18n.t("按延迟", "RTT")
+                        : root.member-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
                     active: root.member-sort != "default";
                     clicked => {
                         let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
@@ -269,12 +269,12 @@ export component ProxiesPanel inherits HorizontalLayout {
             NexusInput {
                 horizontal-stretch: 1; min-width: 120px; search-icon: true;
                 text <=> WorkspaceState.outbound-search;
-                placeholder-text: I18n.t("搜索名称、地址或协议…", "Search name, host, proto…");
+                placeholder-text: I18n.t("搜索…", "Search…");
                 edited(q) => { WorkspaceState.set-outbound-search(q); }
             }
             NexusChip {
-                label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "By RTT")
-                    : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
+                label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "RTT")
+                    : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "Name") : I18n.t("排序", "Sort");
                 active: WorkspaceState.outbound-sort != "default";
                 clicked => { WorkspaceState.cycle-outbound-sort(); }
             }
@@ -285,7 +285,7 @@ export component ProxiesPanel inherits HorizontalLayout {
             }
             NexusButton {
                 btn-height: 28px; has-icon: true; icon: @image-url("../icons/plus.svg"); primary: true;
-                label: I18n.t("新建节点", "New Outbound");
+                label: I18n.t("新建", "New");
                 clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
             }
         }
@@ -306,7 +306,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                     HorizontalLayout {
                         alignment: center; spacing: 8px;
                         NexusButton { label: I18n.t("导入", "Import"); clicked => { WorkspaceState.import-clipboard-uris(); } }
-                        NexusButton { primary: true; label: I18n.t("新建节点", "New Outbound"); clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); } }
+                        NexusButton { primary: true; label: I18n.t("新建", "New"); clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); } }
                     }
                 }
                 if root.members.length > 0 : mlv := ListView {

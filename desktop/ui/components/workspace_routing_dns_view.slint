@@ -36,7 +36,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 spacing: 8px;
 
                 Text {
-                    text: I18n.t("路由方案", "Routing Scheme");
+                    text: I18n.t("方案", "Scheme");
                     font-size: 13px;
                     font-weight: 800;
                     color: Theme.text-primary;
@@ -94,7 +94,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: I18n.t("路由方案", "Routing Scheme");
+                        text: I18n.t("方案", "Scheme");
                         font-size: 13px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                     }
                     FlexboxLayout {
@@ -142,7 +142,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 spacing: 10px;
 
                 Text {
-                    text: I18n.t("默认出站", "Default Outbound");
+                    text: I18n.t("默认", "Default");
                     font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                 }
                 NexusButton {
@@ -153,7 +153,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 }
 
                 Text {
-                    text: I18n.t("域名策略", "Domain Strategy");
+                    text: I18n.t("域名", "Domain");
                     font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                 }
                 NexusSelect {
@@ -184,7 +184,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     btn-height: 28px;
                     has-icon: true;
                     icon: @image-url("../icons/bolt.svg");
-                    label: I18n.t("规则诊断", "Rule Test");
+                    label: I18n.t("诊断", "Test");
                     clicked => { root.open-rule-simulator(); }
                 }
             }
@@ -194,7 +194,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
-                        text: I18n.t("默认出站", "Default Outbound");
+                        text: I18n.t("默认", "Default");
                         font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                     }
                     NexusButton {
@@ -204,7 +204,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                         clicked => { WorkspaceState.open-picker("scheme-default"); }
                     }
                     Text {
-                        text: I18n.t("域名策略", "Domain Strategy");
+                        text: I18n.t("域名", "Domain");
                         font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
                     }
                     NexusSelect {
@@ -232,7 +232,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     Rectangle { horizontal-stretch: 1; }
                     NexusButton {
                         btn-height: 28px; has-icon: true; icon: @image-url("../icons/bolt.svg");
-                        label: I18n.t("规则诊断", "Rule Test");
+                        label: I18n.t("诊断", "Test");
                         clicked => { root.open-rule-simulator(); }
                     }
                 }
@@ -279,7 +279,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 NexusInput {
                     horizontal-stretch: 1; min-width: 120px; mono: true;
                     text <=> WorkspaceState.rule-match-input;
-                    placeholder-text: I18n.t("域名、CIDR 或规则集", "Domain, CIDR, or rule-set");
+                    placeholder-text: I18n.t("域名 / CIDR / 规则集", "Domain / CIDR / Rule-set");
                     accepted => { WorkspaceState.add-routing-rule(); }
                 }
 
@@ -314,7 +314,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
 
             if WorkspaceState.routing-rules.length == 0 : VerticalLayout {
                 alignment: center;
-                Text { text: I18n.t("暂无分流规则", "No rules"); font-size: 13px; color: Theme.text-muted; horizontal-alignment: center; }
+                Text { text: I18n.t("暂无规则", "No rules"); font-size: 13px; color: Theme.text-muted; horizontal-alignment: center; }
             }
 
             if WorkspaceState.routing-rules.length > 0 : rlv := ListView {
@@ -369,7 +369,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                         }
 
                         if rule.probe-domain != "" : IconActionButton {
-                            size: 24px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断域名", "Probe DNS");
+                            size: 24px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断", "Probe DNS");
                             clicked => { CommandPaletteState.open-with-query(rule.probe-domain); }
                         }
 
@@ -410,7 +410,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     current-value <=> WorkspaceState.rs-source;
                 }
                 NexusSelect { width: 106px; options: ["nxmm", "srs", "domain-list", "ipcidr-list"]; current-value <=> WorkspaceState.rs-format; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.rs-locator; placeholder-text: I18n.t("URL 或本地路径", "URL or path"); }
+                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.rs-locator; placeholder-text: I18n.t("URL / 路径", "URL / Path"); }
                 NexusInput { width: 72px; mono: true; text <=> WorkspaceState.rs-update-min; placeholder-text: "1440"; }
                 NexusButton { btn-height: 30px; primary: true; label: I18n.t("添加", "Add"); clicked => { WorkspaceState.add-rule-set(); } }
             }

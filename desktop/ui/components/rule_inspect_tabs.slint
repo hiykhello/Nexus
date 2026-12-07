@@ -16,14 +16,14 @@ export component LiveRulesTab inherits VerticalLayout {
         NexusInput {
             horizontal-stretch: 1; min-width: 120px; search-icon: true;
             text <=> ControlInspectState.rules-filter;
-            placeholder-text: I18n.t("搜索规则…", "Filter rules…");
+            placeholder-text: I18n.t("搜索…", "Search…");
             edited(q) => { ControlInspectState.filter-live-rules(q); }
             accepted => { ControlInspectState.filter-live-rules(ControlInspectState.rules-filter); }
         }
         NexusButton {
             has-icon: true;
             icon: ControlInspectState.rules-loading ? @image-url("../icons/loader.svg") : @image-url("../icons/refresh.svg");
-            label: ControlInspectState.rules-loading ? I18n.t("读取中...", "Loading...") : I18n.t("刷新运行规则", "Refresh Rules");
+            label: ControlInspectState.rules-loading ? I18n.t("读取中…", "Loading…") : I18n.t("刷新", "Refresh");
             primary: true;
             enabled: !ControlInspectState.rules-loading;
             clicked => { ControlInspectState.refresh-live-rules(); }
@@ -97,7 +97,7 @@ export component LiveRulesTab inherits VerticalLayout {
                         if is-domain-rule : VerticalLayout {
                             alignment: center;
                             IconActionButton {
-                                size: 22px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断域名", "Probe DNS");
+                                size: 22px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断", "Diagnose");
                                 clicked => { CommandPaletteState.open-with-query(r.summary); }
                             }
                         }
@@ -116,7 +116,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusInput {
             horizontal-stretch: 1; min-width: 140px; mono: true;
             text <=> ControlInspectState.dns-query-name;
-            placeholder-text: I18n.t("查询域名…", "Domain…");
+            placeholder-text: I18n.t("域名…", "Domain…");
             accepted => {
                 if (!ControlInspectState.dns-query-busy && ControlInspectState.dns-query-name != "") {
                     ControlInspectState.run-dns-query();
@@ -131,7 +131,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusInput {
             width: 126px; mono: true;
             text <=> ControlInspectState.dns-query-server;
-            placeholder-text: I18n.t("上游 (可选)", "Upstream (opt)");
+            placeholder-text: I18n.t("上游", "Upstream");
             accepted => {
                 if (!ControlInspectState.dns-query-busy && ControlInspectState.dns-query-name != "") {
                     ControlInspectState.run-dns-query();
@@ -141,7 +141,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusButton {
             has-icon: true;
             icon: ControlInspectState.dns-query-busy ? @image-url("../icons/loader.svg") : @image-url("../icons/bolt.svg");
-            label: ControlInspectState.dns-query-busy ? I18n.t("解析中...", "Querying...") : I18n.t("立即解析", "Query");
+            label: ControlInspectState.dns-query-busy ? I18n.t("解析中…", "Querying…") : I18n.t("解析", "Query");
             primary: true;
             enabled: !ControlInspectState.dns-query-busy && ControlInspectState.dns-query-name != "";
             clicked => { ControlInspectState.run-dns-query(); }
@@ -228,8 +228,8 @@ export component LiveDnsQueryTab inherits VerticalLayout {
                 vertical-stretch: 1; alignment: center; padding: 14px;
                 Text {
                     text: ControlInspectState.dns-query-rcode != ""
-                        ? I18n.t("无应答记录", "No records")
-                        : I18n.t("输入域名查询", "Enter domain");
+                        ? I18n.t("无记录", "No records")
+                        : "—";
                     font-size: 11px; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap;
                 }
             }

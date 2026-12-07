@@ -58,8 +58,8 @@ export component RuleDnsTab inherits VerticalLayout {
                 mono: true;
                 text <=> root.match-value;
                 placeholder-text: root.match-kind == "rule-set"
-                    ? I18n.t("规则集名称", "Rule-set name")
-                    : I18n.t("域名 / 后缀 (如 internal.corp)", "Domain / Suffix");
+                    ? I18n.t("规则集", "Rule-set")
+                    : "internal.corp";
             }
         }
     }
@@ -99,7 +99,7 @@ export component RuleDnsTab inherits VerticalLayout {
     Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
     RuleActionBar {
-        button-text: I18n.t("添加 DNS 规则", "Add DNS Rule");
+        button-text: I18n.t("添加", "Add");
         status-text: root.status-text;
         status-ok: root.status-ok;
         commit => { root.add-dns-rule(root.current-draft()); }

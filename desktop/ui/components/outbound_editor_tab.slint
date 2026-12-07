@@ -63,7 +63,7 @@ component OutboundTransportCard inherits VerticalLayout {
     if root.has-tls : HorizontalLayout {
         spacing: 6px;
         Text { width: 64px; text: "SNI"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusInput { min-width: 72px; horizontal-stretch: 1; mono: true; text <=> root.sni; placeholder-text: I18n.t("默认同服务器地址", "Defaults to server"); }
+        NexusInput { min-width: 72px; horizontal-stretch: 1; mono: true; text <=> root.sni; placeholder-text: I18n.t("同服务器", "Same as server"); }
         Text { text: "uTLS"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusSelect { width: 94px; options: ["default", "chrome", "firefox", "safari", "ios", "edge", "random"]; current-value <=> root.fingerprint; }
     }
@@ -86,7 +86,7 @@ component OutboundTransportCard inherits VerticalLayout {
         spacing: 6px;
         Text { width: 64px; text: "ECH"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ech-query-sni; placeholder-text: I18n.t("ECH 查询域名", "ECH query SNI"); }
-        NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ech-config; placeholder-text: I18n.t("可选 ECH Config Base64", "Optional ECHList"); }
+        NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ech-config; placeholder-text: "ECH Config Base64"; }
     }
 
     if root.has-tls && root.has-transport && root.use-reality : HorizontalLayout {
@@ -130,7 +130,7 @@ component OutboundTransportCard inherits VerticalLayout {
 
     if root.has-transport && root.transport == "grpc" : HorizontalLayout {
         spacing: 8px;
-        NexusSwitch { text: I18n.t("gRPC 空闲保活 (Permit Without Stream)", "gRPC Permit Without Stream"); checked <=> root.grpc-permit-without-stream; }
+        NexusSwitch { text: I18n.t("空闲保活", "Permit Without Stream"); checked <=> root.grpc-permit-without-stream; }
         Rectangle { horizontal-stretch: 1; }
     }
 
@@ -143,13 +143,13 @@ component OutboundTransportCard inherits VerticalLayout {
     }
 
     if root.has-tls : CollapsibleSection {
-        title: I18n.t("证书 SHA-256 指纹固定", "Certificate SHA-256 Pinning");
+        title: I18n.t("证书指纹", "Cert Pinning");
         expanded <=> root.advanced-open;
 
         HorizontalLayout {
             spacing: 6px;
             Text { width: 64px; text: "SHA-256"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.cert-sha256; placeholder-text: I18n.t("可选服务端证书 SHA-256 指纹", "Optional cert SHA-256 pin"); }
+            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.cert-sha256; placeholder-text: I18n.t("SHA-256 指纹", "SHA-256 fingerprint"); }
         }
     }
 }
@@ -343,7 +343,7 @@ export component OutboundEditorTab inherits VerticalLayout {
     Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
     RuleActionBar {
-        button-text: root.edit-id != "" ? I18n.t("保存", "Save") : I18n.t("添加节点", "Add Outbound");
+        button-text: root.edit-id != "" ? I18n.t("保存", "Save") : I18n.t("添加", "Add");
         status-text: root.status-text;
         status-ok: root.status-ok;
         commit => { root.add-outbound-node(root.current-draft()); }

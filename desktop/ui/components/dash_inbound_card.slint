@@ -74,7 +74,7 @@ component InboundProtoTile inherits Rectangle {
         }
 
         Text {
-            text: !root.active ? I18n.t("未启用", "Off") : (":" + root.port);
+            text: !root.active ? "—" : (":" + root.port);
             font-size: 11.5px;
             font-weight: 700;
             font-family: Theme.mono-font;
@@ -167,7 +167,7 @@ export component DashboardInboundCard inherits Rectangle {
     property <string> tun-summary:
         root.tun-enabled
             ? ((WorkspaceState.host-tun-name != "" ? WorkspaceState.host-tun-name : "tun") + " · MTU " + WorkspaceState.host-tun-mtu)
-            : I18n.t("未开启", "Off");
+            : "—";
     property <string> dns-summary:
         (WorkspaceState.dns-fakeip ? "FakeIP" : "DoH")
         + " · "
@@ -209,7 +209,7 @@ export component DashboardInboundCard inherits Rectangle {
             IconActionButton {
                 size: 28px;
                 icon: @image-url("../icons/settings.svg");
-                label: I18n.t("入站设置", "Inbound Settings");
+                label: I18n.t("设置", "Settings");
                 clicked => { root.open-dns-host(); }
             }
         }
@@ -251,7 +251,7 @@ export component DashboardInboundCard inherits Rectangle {
             spacing: 8px;
             InboundSummaryWell {
                 horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
-                label: I18n.t("监听地址", "Listen");
+                label: I18n.t("监听", "Listen");
                 value: root.listen-summary;
                 value-color: root.lan-share-enabled ? Theme.nav-active-fg : Theme.text-primary;
                 clicked => { root.open-dns-host(); }

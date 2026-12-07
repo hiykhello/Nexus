@@ -155,14 +155,14 @@ export component DashboardTunnelCard inherits Rectangle {
                 horizontal-stretch: 1; min-width: 0px; text: I18n.t("状态", "Status");
                 font-size: 16px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
             }
-            Text {
-                text: root.core-running ? (root.core-uptime != "" ? root.core-uptime : I18n.t("已连接", "Connected")) : I18n.t("未连接", "Disconnected");
+            if root.core-running && root.core-uptime != "" : Text {
+                text: root.core-uptime;
                 font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
-                color: root.core-running ? Theme.live-emerald : Theme.text-muted; vertical-alignment: center;
+                color: Theme.live-emerald; vertical-alignment: center;
             }
             IconActionButton {
                 size: 28px; icon: @image-url("../icons/copy.svg");
-                label: I18n.t("复制终端代理命令", "Copy Shell Proxy Env");
+                label: I18n.t("复制代理命令", "Copy Proxy Env");
                 clicked => { root.copy-proxy-env(); }
             }
             IconActionButton {
@@ -317,7 +317,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     padding-left: 2px;
                     padding-right: 4px;
                     Text {
-                        text: I18n.t("路由方案", "Scheme");
+                        text: I18n.t("方案", "Scheme");
                         font-size: 11px;
                         font-weight: 700;
                         color: rs-ta.has-hover ? Theme.nav-active-fg : Theme.text-muted;
@@ -348,7 +348,7 @@ export component DashboardTunnelCard inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1; min-width: 0px;
-                    text: I18n.t("需重启生效", "Restart required")
+                    text: I18n.t("需重启", "Restart needed")
                         + (ControlInspectState.restart-reasons-text != "" ? (" · " + ControlInspectState.restart-reasons-text) : "");
                     font-size: 11.5px; font-weight: 700; color: Theme.warn-fg;
                     vertical-alignment: center; overflow: elide;
@@ -365,7 +365,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     }
                     HorizontalLayout {
                         padding-left: 8px; padding-right: 8px;
-                        Text { text: I18n.t("立即重启", "Restart"); font-size: 11px; font-weight: 800; color: Theme.warn-fg; vertical-alignment: center; }
+                        Text { text: I18n.t("重启", "Restart"); font-size: 11px; font-weight: 800; color: Theme.warn-fg; vertical-alignment: center; }
                     }
                 }
             }
@@ -430,7 +430,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     Text {
                         text: WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-text != ""
                             ? WorkspaceState.subscriptions[0].quota-text
-                            : I18n.t("\{WorkspaceState.outbounds.length} 个节点", "\{WorkspaceState.outbounds.length} nodes");
+                            : I18n.t("\{WorkspaceState.outbounds.length} 节点", "\{WorkspaceState.outbounds.length} nodes");
                         font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
                     }
                 }
@@ -444,7 +444,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     Text { text: I18n.t("内存", "Memory"); font-size: 11px; font-weight: 600; color: Theme.text-secondary; overflow: elide; }
                     Text {
                         text: root.core-running
-                            ? (I18n.t("服务 ", "Svc ") + root.core-memory-text + " · " + I18n.t("界面 ", "UI ") + root.app-memory-text)
+                            ? (root.core-memory-text + " / " + root.app-memory-text)
                             : root.app-memory-text;
                         font-size: 13px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; overflow: elide;
                     }

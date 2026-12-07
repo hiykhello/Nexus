@@ -364,7 +364,7 @@ export component Sidebar inherits Rectangle {
 
         RailUtilityButton {
             icon: Theme.dark ? @image-url("../icons/sun.svg") : @image-url("../icons/moon.svg");
-            label: Theme.dark ? I18n.t("浅色模式", "Light Mode") : I18n.t("深色模式", "Dark Mode");
+            label: Theme.dark ? I18n.t("浅色", "Light") : I18n.t("深色", "Dark");
             collapsed: root.eff-collapsed;
             clicked => {
                 Theme.toggle-light-dark();
@@ -375,8 +375,8 @@ export component Sidebar inherits Rectangle {
         RailUtilityButton {
             icon: @image-url("../icons/chevron-left.svg");
             icon-rotation: root.eff-collapsed ? 180deg : 0deg;
-            label: root.eff-collapsed ? I18n.t("展开导航", "Expand") : I18n.t("收起导航", "Collapse");
-            tip-text: (root.eff-collapsed ? I18n.t("展开导航", "Expand Sidebar") : I18n.t("收起导航", "Collapse Sidebar"))
+            label: root.eff-collapsed ? I18n.t("展开", "Expand") : I18n.t("收起", "Collapse");
+            tip-text: (root.eff-collapsed ? I18n.t("展开", "Expand") : I18n.t("收起", "Collapse"))
                 + " (" + Shortcuts.format-full(Shortcuts.toggle-sidebar) + ")";
             collapsed: root.eff-collapsed;
             clicked => { root.toggle-sidebar-requested(); }

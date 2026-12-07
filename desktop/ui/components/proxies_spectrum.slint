@@ -1,5 +1,4 @@
 import { TelemetryWaveState } from "../command_palette_state.slint";
-import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 
 // 3px 5-tier latency spectrum distribution bar + P50 median + healthy/total readout
@@ -70,8 +69,8 @@ export component GroupSpectrumHeader inherits Rectangle {
 
         Text {
             text: root.total-count > 0
-                ? "\{root.healthy-count}/\{root.total-count} " + I18n.t("可用", "OK")
-                : I18n.t("未测速", "Untested");
+                ? "\{root.healthy-count}/\{root.total-count}"
+                : "—";
             font-size: 11px;
             font-weight: 700;
             font-family: Theme.mono-font;

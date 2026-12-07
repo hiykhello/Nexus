@@ -38,11 +38,11 @@ export component ConnectionRow inherits Rectangle {
     ContextMenuArea {
         Menu {
             MenuItem {
-                title: I18n.t("连接详情", "Inspect");
+                title: I18n.t("详情", "Inspect");
                 activated => { root.inspect-row(root.proto-label, root.display-host); }
             }
             MenuItem {
-                title: I18n.t("诊断域名", "Diagnose");
+                title: I18n.t("诊断", "Diagnose");
                 activated => { CommandPaletteState.open-with-query(root.conn.target != "" ? root.conn.target : root.display-host); }
             }
             MenuItem {
@@ -54,7 +54,7 @@ export component ConnectionRow inherits Rectangle {
                 activated => { root.create-rule(root.display-host, root.conn.destination-port, root.proto-label, "direct", "direct"); }
             }
             MenuItem {
-                title: I18n.t("断开连接", "Close");
+                title: I18n.t("断开", "Close");
                 activated => { root.close-row(); }
             }
         }

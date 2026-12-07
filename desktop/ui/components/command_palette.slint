@@ -9,7 +9,7 @@ import { NexusVScrollBar } from "nexus_primitives.slint";
 export component CommandPaletteModal inherits Rectangle {
     private property <bool> diag-armed: false;
     private property <length> list-scroll-y: 0px;
-    private property <length> max-list-h: max(80px, min(312px, root.height - 96px - (CommandPaletteState.diag-active ? 188px : 84px)));
+    private property <length> max-list-h: max(80px, min(312px, root.height - 96px - (CommandPaletteState.diag-active ? 156px : 52px)));
 
     function ensure-selected-visible(idx: int) {
         let count = CommandPaletteState.items.length;
@@ -129,7 +129,7 @@ export component CommandPaletteModal inherits Rectangle {
                         if CommandPaletteState.query == "" : Text {
                             width: parent.width;
                             height: parent.height;
-                            text: I18n.t("搜索节点、> 命令或域名…", "Search nodes, > commands, domain…");
+                            text: I18n.t("搜索或输入域名…", "Search or domain…");
                             font-size: 13px;
                             color: Theme.text-muted;
                             vertical-alignment: center;
@@ -329,24 +329,6 @@ export component CommandPaletteModal inherits Rectangle {
                             content-size: pal-sv.content-height;
                             scroll-pos <=> pal-sv.content-y;
                         }
-                    }
-                }
-
-                Rectangle { height: 1px; background: Theme.hairline-subtle; }
-
-                // Compact Keyboard Protocol Footer
-                HorizontalLayout {
-                    vertical-stretch: 0;
-                    height: 30px;
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 12px;
-                    Text {
-                        text: I18n.t("↑↓ 选择 · ↵ 执行 · > 命令 · Esc 关闭", "↑↓ Select · ↵ Run · > Cmd · Esc");
-                        font-size: 10px;
-                        color: Theme.text-muted;
-                        vertical-alignment: center;
-                        overflow: elide;
                     }
                 }
             }

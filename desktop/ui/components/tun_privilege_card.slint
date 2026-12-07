@@ -19,8 +19,8 @@ export component TunPrivilegeCard inherits Rectangle {
     property <bool> is-session-mode: !root.is-ready && !root.is-unavail && !root.tun-elevate-persistent;
 
     property <string> badge-text:
-        root.tun-privilege-status == "ready_root" ? I18n.t("已具备权限", "Privileged")
-        : root.tun-privilege-status == "ready_persistent" ? I18n.t("持久授权生效", "Persistent Active")
+        root.tun-privilege-status == "ready_root" ? I18n.t("已授权", "Privileged")
+        : root.tun-privilege-status == "ready_persistent" ? I18n.t("持久授权", "Persistent")
         : root.is-unavail ? I18n.t("不可用", "Unavailable")
         : root.is-session-mode ? I18n.t("每次授权", "Ask Each Time")
         : I18n.t("需授权", "Needs Auth");
@@ -73,7 +73,7 @@ export component TunPrivilegeCard inherits Rectangle {
                 alignment: center;
                 NexusButton {
                     btn-height: 28px;
-                    label: I18n.t("撤销持久授权", "Revoke Persistent");
+                    label: I18n.t("撤销", "Revoke");
                     danger: true;
                     enabled: !root.tun-privilege-busy;
                     clicked => { root.revoke-tun-privilege(); }
@@ -84,7 +84,7 @@ export component TunPrivilegeCard inherits Rectangle {
                 alignment: center;
                 NexusButton {
                     btn-height: 28px;
-                    label: I18n.t("预先授权", "Authorize Now");
+                    label: I18n.t("授权", "Authorize");
                     active: true;
                     enabled: !root.tun-privilege-busy;
                     clicked => { root.grant-tun-privilege(); }
@@ -126,30 +126,18 @@ export component TunPrivilegeCard inherits Rectangle {
 
         HorizontalLayout {
             vertical-stretch: 0;
+            height: 30px;
             spacing: Theme.space-md;
 
-            VerticalLayout {
+            Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                alignment: center;
-                spacing: 2px;
-
-                Text {
-                    text: I18n.t("持久授权", "Persistent Auth");
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: Theme.text-primary;
-                    overflow: elide;
-                }
-
-                Text {
-                    text: root.tun-elevate-persistent
-                        ? I18n.t("持久授权", "One-time auth")
-                        : I18n.t("每次授权", "Ask each time");
-                    font-size: 11px;
-                    color: Theme.text-muted;
-                    overflow: elide;
-                }
+                text: I18n.t("持久授权", "Persistent Auth");
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
             }
 
             VerticalLayout {

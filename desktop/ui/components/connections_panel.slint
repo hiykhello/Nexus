@@ -90,7 +90,7 @@ export component ConnectionsPanel inherits VerticalLayout {
             min-width: 120px;
             search-icon: true;
             text <=> root.filter-text;
-            placeholder-text: I18n.t("搜索主机或规则…", "Search host, rule…");
+            placeholder-text: I18n.t("搜索…", "Search…");
             edited(q) => { root.filter-changed(q); }
             accepted => { root.filter-changed(root.filter-text); }
         }
@@ -141,7 +141,7 @@ export component ConnectionsPanel inherits VerticalLayout {
 
         IconActionButton {
             icon: @image-url("../icons/refresh.svg");
-            label: I18n.t("刷新连接", "Refresh");
+            label: I18n.t("刷新", "Refresh");
             clicked => { root.refresh-connections(); }
         }
     }
@@ -212,7 +212,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                             spacing: 8px;
 
                             Text { width: 52px; text: I18n.t("协议", "PROTO"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                            Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("目标主机", "TARGET HOST"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("目标", "TARGET"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
                             if root.show-rule-col : Text { width: 94px; text: I18n.t("规则", "RULE"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                             Text { width: 84px; text: I18n.t("出站", "OUTBOUND"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
                             Text { width: 82px; text: I18n.t("流量", "TRAFFIC"); font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
@@ -236,7 +236,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                                 Image { x: 12px; y: 12px; width: 20px; height: 20px; source: @image-url("../icons/connections.svg"); colorize: Theme.accent; }
                             }
                         }
-                        Text { text: I18n.t("暂无活跃连接", "No connections"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
+                        Text { text: I18n.t("暂无连接", "No connections"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
                     }
 
                     if root.connections.length > 0 : lv := ListView {

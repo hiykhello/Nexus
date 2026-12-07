@@ -38,7 +38,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
             btn-height: 30px;
             has-icon: true;
             icon: @image-url("../icons/plus.svg");
-            label: I18n.t("添加订阅", "New");
+            label: I18n.t("添加", "New");
             primary: true;
             clicked => { WorkspaceState.start-new-subscription(); }
         }
@@ -102,7 +102,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
                 NexusInput {
                     width: 112px; mono: true;
                     text <=> WorkspaceState.sub-auto-min;
-                    placeholder-text: I18n.t("更新间隔 (分)", "Interval (m)");
+                    placeholder-text: I18n.t("间隔 (分)", "Interval (m)");
                 }
                 NexusInput {
                     horizontal-stretch: 1; mono: true;
@@ -151,7 +151,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
             Text { text: I18n.t("暂无订阅", "No subscriptions"); font-size: 13.5px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
             HorizontalLayout {
                 alignment: center;
-                NexusButton { primary: true; label: I18n.t("添加订阅", "Add Subscription"); clicked => { WorkspaceState.start-new-subscription(); } }
+                NexusButton { primary: true; label: I18n.t("添加", "Add"); clicked => { WorkspaceState.start-new-subscription(); } }
             }
         }
 
@@ -177,17 +177,17 @@ export component SubscriptionsPanel inherits VerticalLayout {
                             vertical-alignment: center; overflow: elide;
                         }
 
-                        // Kind Badge: Nodes | Full
-                        Rectangle {
+                        // Kind Badge (only shown for full_config; node count pill already denotes nodes)
+                        if sub.kind == "full_config" : Rectangle {
                             height: 20px; y: (parent.height - self.height) / 2;
                             border-radius: Theme.radius-xs;
-                            background: sub.kind == "full_config" ? Theme.accent-soft : Theme.well-bg;
+                            background: Theme.accent-soft;
                             HorizontalLayout {
                                 padding-left: 7px; padding-right: 7px;
                                 Text {
-                                    text: sub.kind == "full_config" ? I18n.t("完整", "Full") : I18n.t("节点", "Nodes");
+                                    text: I18n.t("完整", "Full");
                                     font-size: 10px; font-weight: 700;
-                                    color: sub.kind == "full_config" ? Theme.nav-active-fg : Theme.text-secondary;
+                                    color: Theme.nav-active-fg;
                                     vertical-alignment: center;
                                 }
                             }

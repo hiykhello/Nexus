@@ -41,7 +41,7 @@ export component RuleExplainPanel inherits VerticalLayout {
                     width: root.embed-mode ? 124px : 148px;
                     mono: true;
                     text <=> root.inbound-name;
-                    placeholder-text: I18n.t("入站 (自动)", "Inbound (auto)");
+                    placeholder-text: I18n.t("入站", "Inbound");
                 }
                 NexusSelect {
                     width: 82px;
@@ -63,7 +63,7 @@ export component RuleExplainPanel inherits VerticalLayout {
                     horizontal-stretch: 1;
                     mono: true;
                     text <=> root.extra-options;
-                    placeholder-text: I18n.t("附加参数 (可选)", "Extra options (optional)");
+                    placeholder-text: I18n.t("附加参数", "Extra options");
                     accepted => { root.run-explain(root.inbound-name, root.network-kind, root.target-authority, root.extra-options); }
                 }
                 IconActionButton {
@@ -95,7 +95,7 @@ export component RuleExplainPanel inherits VerticalLayout {
                             height: 20px; border-radius: Theme.radius-xs; background: Theme.row-bg; border-width: 1px; border-color: Theme.hairline-subtle;
                             HorizontalLayout {
                                 padding-left: 7px; padding-right: 7px;
-                                Text { text: "1. " + (root.inbound-name != "" ? root.inbound-name : I18n.t("默认入站", "Auto")); font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
+                                Text { text: root.inbound-name != "" ? root.inbound-name : I18n.t("默认", "Auto"); font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
                             }
                         }
                         Text { text: "→"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; }
@@ -105,7 +105,7 @@ export component RuleExplainPanel inherits VerticalLayout {
                             HorizontalLayout {
                                 padding-left: 7px; padding-right: 7px;
                                 Text {
-                                    text: "2. " + (root.network-kind == "udp" ? "UDP" : "TCP") + " · " + root.target-authority;
+                                    text: (root.network-kind == "udp" ? "UDP" : "TCP") + " · " + root.target-authority;
                                     font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
                                     color: root.network-kind == "udp" ? Theme.proto-quic-fg : Theme.proto-tls-fg;
                                     vertical-alignment: center; overflow: elide;
@@ -119,8 +119,8 @@ export component RuleExplainPanel inherits VerticalLayout {
                             HorizontalLayout {
                                 padding-left: 7px; padding-right: 7px;
                                 Text {
-                                    text: root.explain-result == "" ? I18n.t("3. 等待测试", "3. Pending")
-                                        : (root.explain-ok ? I18n.t("3. ✓ 命中", "3. ✓ Matched") : I18n.t("3. ✗ 失败", "3. ✗ Failed"));
+                                    text: root.explain-result == "" ? "—"
+                                        : (root.explain-ok ? I18n.t("✓ 命中", "✓ Matched") : I18n.t("✗ 失败", "✗ Failed"));
                                     font-size: 10px; font-weight: 700;
                                     color: root.explain-result == "" ? Theme.text-muted : (root.explain-ok ? Theme.success-fg : Theme.error-fg);
                                     vertical-alignment: center;
@@ -134,13 +134,6 @@ export component RuleExplainPanel inherits VerticalLayout {
                         font-size: 12px;
                         font-family: Theme.mono-font;
                         color: Theme.text-primary;
-                        wrap: word-wrap;
-                    }
-
-                    if root.explain-result == "" : Text {
-                        text: I18n.t("运行以测试", "Run to test");
-                        font-size: 11px;
-                        color: Theme.text-muted;
                         wrap: word-wrap;
                     }
                 }
