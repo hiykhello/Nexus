@@ -312,6 +312,10 @@ namespace provider {
                 }
                 auto ws_tmp = glaze::write_json(bundle.workspace);
                 if (!ws_tmp) { res.errors.push_back("failed to validate bundled workspace.json"); return res; }
+                struct StrCleaner {
+                    std::string& s;
+                    ~StrCleaner() { if (!s.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.data()), s.size()}); }
+                } clean_ws_tmp{*ws_tmp};
                 auto loaded = load_workspace_v2(*ws_tmp);
                 if (!loaded) {
                     res.errors.push_back("decrypted bundle workspace is not valid Workspace v2 JSON: " + loaded.error());

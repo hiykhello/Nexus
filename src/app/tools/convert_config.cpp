@@ -95,11 +95,10 @@ auto nexus_convert_config(int argc, char** argv) -> int {
     if (output_path.empty() || output_path == "-") {
         std::cout << res->first;
     } else {
-        std::ofstream out(output_path, std::ios::out | std::ios::trunc);
-        if (!out) { std::cerr << "convert-config: cannot write " << output_path << '\n'; return 1; }
-        out << res->first;
-        out.close();
-        if (!out) { std::cerr << "convert-config: write failed for " << output_path << '\n'; return 1; }
+        if (auto saved = ::rulefile::replace_file(output_path, res->first); !saved) {
+            std::cerr << "convert-config: cannot write " << output_path << ": " << saved.error() << '\n';
+            return 1;
+        }
     }
     return 0;
 }

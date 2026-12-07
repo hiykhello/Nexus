@@ -347,6 +347,12 @@ namespace provider {
             if (o.id.empty() || o.id == "direct" || o.id == "block" || !all_ids.insert(o.id).second) {
                 res.errors.push_back("v2 share bundle has missing or duplicate outbound id"); return res;
             }
+            if (o.kind == "custom_kdl" || !o.custom_kdl.empty()) {
+                if (auto ok = validate_untrusted_raw_kdl(o.custom_kdl); !ok) {
+                    res.errors.push_back("v2 share bundle outbound '" + o.id + "': " + ok.error());
+                    return res;
+                }
+            }
             ob_by_id.emplace(o.id, &o);
         }
         for (auto const& g : b2.groups) {

@@ -3,6 +3,7 @@ import std;
 import blake3;
 import cli.route_files;
 import config;
+import crypto;
 import logging;
 import logging.cli;
 import platform.os_fs;
@@ -150,14 +151,30 @@ namespace cli {
     }
 
     auto ProxyProviderManager::flush_secrets(std::vector<PendingSecret>& secrets) -> std::expected<void, std::string> {
+        struct WipeSecrets {
+            std::vector<PendingSecret>& items;
+            ~WipeSecrets() {
+                for (auto& s : items)
+                    if (!s.content.empty())
+                        crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.content.data()), s.content.size()});
+            }
+        } wipe{secrets};
         std::set<std::filesystem::path> ensured;
         for (auto const& s : secrets) {
             if (ensured.insert(s.dir).second) {
                 if (auto ok = ensure_dir_0700(s.dir); !ok) return std::unexpected(std::move(ok.error()));
             }
-            if (auto cur = ::rulefile::read_regular_file(s.path.string()); cur && *cur == s.content) continue;
+            if (auto cur = ::rulefile::read_private_file(s.path.string()); cur) {
+                auto cb = cur->bytes();
+                auto want = std::span(reinterpret_cast<std::uint8_t const*>(s.content.data()), s.content.size());
+                auto have = std::span(reinterpret_cast<std::uint8_t const*>(cb.data()), cb.size());
+                if (crypto::constant_time_equal(have, want)) continue;
+            }
             if (auto ok = write_file_0600(s.path, s.content); !ok) return std::unexpected(std::move(ok.error()));
         }
+        for (auto& s : secrets)
+            if (!s.content.empty())
+                crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.content.data()), s.content.size()});
         secrets.clear();
         return {};
     }

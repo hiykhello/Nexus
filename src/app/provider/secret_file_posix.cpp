@@ -157,8 +157,12 @@ namespace provider {
             struct stat st{};
             if (::fstat(cur.fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid())
                 return std::unexpected("unsafe secrets-dir ownership: " + dir.string());
-            if (create_missing && ::fchmod(cur.fd, 0700) != 0)
-                return std::unexpected("cannot enforce 0700 permissions on secrets-dir: " + dir.string());
+            if (create_missing) {
+                if (::fchmod(cur.fd, 0700) != 0)
+                    return std::unexpected("cannot enforce 0700 permissions on secrets-dir: " + dir.string());
+            } else if ((st.st_mode & 077) != 0) {
+                return std::unexpected("unsafe secrets-dir permissions (expected 0700): " + dir.string());
+            }
             return cur;
         }
 
@@ -226,13 +230,19 @@ namespace provider {
                 (st.st_mode & 0777) != 0600 || static_cast<std::size_t>(st.st_size) != content.size())
                 return false;
             std::string existing(content.size(), '\0');
+            struct WipeStr {
+                std::string& s;
+                ~WipeStr() { if (!s.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.data()), s.size()}); }
+            } wipe_existing{existing};
             for (std::size_t off = 0; off < existing.size();) {
                 auto n = ::read(fd.fd, existing.data() + off, existing.size() - off);
                 if (n < 0) { if (errno == EINTR) continue; return false; }
                 if (n == 0) return false;
                 off += static_cast<std::size_t>(n);
             }
-            if (existing != content) return false;
+            if (!crypto::constant_time_equal(
+                    {reinterpret_cast<std::uint8_t const*>(existing.data()), existing.size()},
+                    {reinterpret_cast<std::uint8_t const*>(content.data()), content.size()})) return false;
             if (id_out) *id_out = stat_to_identity(st);
             return true;
         }
@@ -426,7 +436,8 @@ namespace provider {
             if (next < 0) return std::unexpected("cannot open secret subdirectory safely");
             FdGuard next_g(next);
             struct stat dst{};
-            if (::fstat(next_g.fd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid())
+            if (::fstat(next_g.fd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid() ||
+                (dst.st_mode & 077) != 0)
                 return std::unexpected("unsafe secret subdirectory");
             cur = std::move(next_g);
         }
@@ -435,22 +446,30 @@ namespace provider {
         if (raw_fd < 0) return std::unexpected("cannot open managed secret file safely");
         FdGuard fd(raw_fd);
         struct stat st{};
-        if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid())
-            return std::unexpected("managed secret file is not an owned regular file");
+        if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() ||
+            (st.st_mode & 077) != 0)
+            return std::unexpected("managed secret file is not an owned private regular file");
         if (st.st_size < 0 || static_cast<std::uint64_t>(st.st_size) > max_bytes)
             return std::unexpected("managed secret file exceeds maximum size");
         std::string data;
         data.reserve(static_cast<std::size_t>(st.st_size));
         std::array<char, 8192> buf{};
+        struct WipeBuf {
+            std::array<char, 8192>& b;
+            ~WipeBuf() { crypto::cleanse({reinterpret_cast<std::uint8_t*>(b.data()), b.size()}); }
+        } wipe_buf{buf};
         for (;;) {
             auto n = ::read(fd.fd, buf.data(), buf.size());
             if (n < 0) {
                 if (errno == EINTR) continue;
+                if (!data.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(data.data()), data.size()});
                 return std::unexpected("failed reading managed secret file");
             }
             if (n == 0) break;
-            if (data.size() + static_cast<std::size_t>(n) > max_bytes)
+            if (data.size() + static_cast<std::size_t>(n) > max_bytes) {
+                if (!data.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(data.data()), data.size()});
                 return std::unexpected("managed secret file grew beyond maximum size");
+            }
             data.append(buf.data(), static_cast<std::size_t>(n));
         }
         return data;

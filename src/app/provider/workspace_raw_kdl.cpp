@@ -5,6 +5,7 @@ import config;
 import crypto;
 import encoding.base64;
 import encoding.hex;
+import functional;
 import glaze;
 import platform.ip_address;
 import provider.secret_file;
@@ -13,22 +14,24 @@ import :detail;
 namespace provider::ws_detail {
     namespace {
         auto is_forbidden_local_file_key(std::string_view key) noexcept -> bool {
-            constexpr std::array<std::string_view, 30> kForbidden{
-                "key-file", "private-key-file", "peer-public-key-file", "preshared-key-file",
-                "password-file", "uuid-file", "psk-file", "bearer-file",
-                "salamander-password-file", "ech-config-file", "ech-key-file",
-                "cert-file", "certificate-file", "endpoint-file", "auth-file",
-                "token-file", "bearer-token-file", "identity-key-file", "user-file",
-                "ca-file", "probe-ca-file", "protect-path",
-                "static-key-file", "client-cert-file", "client-key-file", "client-ca-file",
-                "cookie-file", "token-secret-file", "auth-key-file", "state-dir"
-            };
-            return std::ranges::contains(kForbidden, key);
+            return key.ends_with("-file") || key.ends_with("-dir") || key.ends_with("-directory") ||
+                   key.ends_with("-root") || key.ends_with("-path") || key == "netns";
         }
 
-        auto check_untrusted_node(glaze::KdlNode const& node, std::string_view parent_ctx)
+        struct UntrustedCtx {
+            bool in_ruleset = false;
+            bool in_log = false;
+            bool in_control = false;
+            bool in_state = false;
+            bool in_servers = false;
+            bool in_proxy_providers = false;
+        };
+
+        auto check_untrusted_node(glaze::KdlNode const& node, UntrustedCtx ctx)
             -> std::expected<void, std::string> {
             auto const& nm = node.name;
+            if (nm == "services" || nm == "certificate-providers")
+                return std::unexpected("sandbox rejected untrusted privileged block: " + nm);
             if (is_forbidden_local_file_key(nm))
                 return std::unexpected("sandbox rejected untrusted local host path directive: " + nm);
             for (auto const& [k, _] : node.properties) {
@@ -36,9 +39,17 @@ namespace provider::ws_detail {
                     return std::unexpected("sandbox rejected untrusted local host path property: " + k);
             }
 
-            // rule-set / rulesets local path rejection
-            bool in_ruleset = (parent_ctx == "rulesets" || nm == "rule-set" || parent_ctx == "rule-set");
-            if (in_ruleset) {
+            UntrustedCtx next = ctx;
+            if (nm == "rulesets" || nm == "rule-sets" || nm == "rule-set") next.in_ruleset = true;
+            if (nm == "log") next.in_log = true;
+            if (nm == "control") next.in_control = true;
+            if (nm == "state") next.in_state = true;
+            if (nm == "servers") next.in_servers = true;
+            if (nm == "proxy-providers") next.in_proxy_providers = true;
+
+            if (next.in_ruleset) {
+                if (nm == "path")
+                    return std::unexpected("sandbox rejected untrusted rule-set path directive");
                 for (auto const& [k, v] : node.properties) {
                     if (k == "path")
                         return std::unexpected("sandbox rejected untrusted rule-set path= directive");
@@ -47,36 +58,38 @@ namespace provider::ws_detail {
                             return std::unexpected("sandbox rejected untrusted local rule-set type=\"local\"");
                     }
                 }
-                if (nm == "path")
-                    return std::unexpected("sandbox rejected untrusted rule-set path directive");
+                if (nm == "type" && !node.arguments.empty()) {
+                    if (auto* s = std::get_if<std::string>(&node.arguments.front().data); s && lower_ascii(*s) == "local")
+                        return std::unexpected("sandbox rejected untrusted local rule-set type \"local\"");
+                }
             }
 
-            // log file= / sink "file" / path= rejection
-            if (nm == "log" || parent_ctx == "log") {
+            if (next.in_log) {
+                if (nm == "file" || nm == "path")
+                    return std::unexpected("sandbox rejected untrusted log " + nm + " directive");
                 for (auto const& [k, _] : node.properties) {
                     if (k == "file" || k == "path")
                         return std::unexpected("sandbox rejected untrusted log " + k + "= directive");
                 }
-                if (nm == "file" || nm == "path")
-                    return std::unexpected("sandbox rejected untrusted log " + nm + " directive");
                 if (nm == "sink" && !node.arguments.empty()) {
                     if (auto* s = std::get_if<std::string>(&node.arguments.front().data); s && lower_ascii(*s) == "file")
                         return std::unexpected("sandbox rejected untrusted log sink \"file\" directive");
                 }
             }
 
-            // control socket= rejection
-            if (nm == "control" || parent_ctx == "control") {
+            if (next.in_control) {
+                constexpr std::array<std::string_view, 5> kBadCtrl{
+                    "socket", "http-listen", "dashboard-root", "selector-state-directory", "cors-allow-origin"
+                };
+                if (std::ranges::contains(kBadCtrl, nm))
+                    return std::unexpected("sandbox rejected untrusted control " + nm + " directive");
                 for (auto const& [k, _] : node.properties) {
-                    if (k == "socket")
-                        return std::unexpected("sandbox rejected untrusted control socket= directive");
+                    if (std::ranges::contains(kBadCtrl, k))
+                        return std::unexpected("sandbox rejected untrusted control " + k + "= directive");
                 }
-                if (nm == "socket")
-                    return std::unexpected("sandbox rejected untrusted control socket directive");
             }
 
-            // state directory / cache-directory rejection
-            if (nm == "state" || parent_ctx == "state") {
+            if (next.in_state) {
                 if (nm == "directory" || nm == "cache-directory")
                     return std::unexpected("sandbox rejected untrusted state " + nm + " directive");
                 for (auto const& [k, _] : node.properties) {
@@ -85,33 +98,34 @@ namespace provider::ws_detail {
                 }
             }
 
-            // DNS hosts file= rejection
-            if (parent_ctx == "servers" || nm == "server" || nm == "hosts") {
+            if (next.in_servers || nm == "server" || nm == "hosts") {
+                if (nm == "file")
+                    return std::unexpected("sandbox rejected untrusted hosts file directive");
                 for (auto const& [k, _] : node.properties) {
                     if (k == "file")
                         return std::unexpected("sandbox rejected untrusted hosts file= directive");
                 }
             }
 
-            // proxy-providers local file / path / cache-dir rejection
-            if (nm == "proxy-providers" || parent_ctx == "proxy-providers") {
+            if (next.in_proxy_providers) {
                 if (nm == "file" || nm == "path" || nm == "cache-dir")
                     return std::unexpected("sandbox rejected untrusted proxy-providers " + nm + " directive");
                 for (auto const& [k, v] : node.properties) {
-                    if (k == "path" || k == "cache-dir")
+                    if (k == "path" || k == "cache-dir" || k == "file")
                         return std::unexpected("sandbox rejected untrusted proxy-providers " + k + "= directive");
                     if (k == "type") {
                         if (auto* s = std::get_if<std::string>(&v.data); s && lower_ascii(*s) == "file")
                             return std::unexpected("sandbox rejected untrusted local file proxy-provider");
                     }
                 }
+                if (nm == "type" && !node.arguments.empty()) {
+                    if (auto* s = std::get_if<std::string>(&node.arguments.front().data); s && lower_ascii(*s) == "file")
+                        return std::unexpected("sandbox rejected untrusted local file proxy-provider");
+                }
             }
 
-            std::string_view next_ctx = (nm == "rulesets" || nm == "rule-set" || nm == "log" || nm == "control" ||
-                                         nm == "state" || nm == "servers" || nm == "proxy-providers")
-                ? std::string_view(nm) : parent_ctx;
             for (auto const& ch : node.children) {
-                if (auto ok = check_untrusted_node(ch, next_ctx); !ok) return ok;
+                if (auto ok = check_untrusted_node(ch, next); !ok) return ok;
             }
             return {};
         }
@@ -140,6 +154,10 @@ namespace provider::ws_detail {
             for (auto const& node : *base_doc) {
                 if (auto ok = check_untrusted_node(node, {}); !ok) return std::unexpected(ok.error());
             }
+            std::erase_if(*base_doc, [](auto const& n) {
+                return n.name == "services" || n.name == "certificate-providers" ||
+                       n.name == "control" || n.name == "state" || n.name == "log";
+            });
         }
 
         auto upsert = [&](std::string_view kdl_snippet, std::string_view name) {
@@ -302,7 +320,7 @@ namespace provider::ws_detail {
         }
 
         auto walk_kdl_file_refs(glaze::KdlNode& node,
-            std::function<std::expected<bool, std::string>(std::string&)> const& visit)
+            functional::function_ref<std::expected<bool, std::string>(std::string&)> visit)
             -> std::expected<bool, std::string> {
             bool mod = false;
             if (node.name.ends_with("-file") && !node.arguments.empty())
