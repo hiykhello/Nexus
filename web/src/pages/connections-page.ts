@@ -1,13 +1,9 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import {
-  connectionOutboundLabel,
   createConnectionsStream,
-  formatBytes,
-  formatDuration,
   formatErrorMessage,
-  formatTargetLabel,
   matchesConnectionFilter,
   nexusApi,
   type ConnectionItem,
@@ -17,34 +13,19 @@ import { onLocaleChange, t } from '../i18n.ts';
 import type { ManagedStream } from '../sse.ts';
 import { appStore } from '../store.ts';
 import { sharedStyles } from '../styles.ts';
-import { connectionDrawerStyles, renderConnectionDrawer } from './connection-drawer.ts';
+import {
+  connectionDrawerStyles,
+  renderConnectionDrawer,
+  renderConnectionKpis,
+  renderConnectionRow,
+  resolveConnectionRuleAction,
+} from './connection-drawer.ts';
 
 type ConnSort = 'bytes' | 'down' | 'up' | 'duration' | 'newest';
 
 @customElement('nexus-connections-page')
 export class NexusConnectionsPage extends LitElement {
-  static styles = [
-    sharedStyles,
-    connectionDrawerStyles,
-    css`
-      .target-cell {
-        max-width: 260px;
-      }
-      .traffic-bar {
-        display: flex;
-        height: 2px;
-        width: 100%;
-        margin-top: 3px;
-        border-radius: 1px;
-        background: var(--nx-inset);
-        overflow: hidden;
-      }
-      .traffic-bar span {
-        height: 100%;
-        flex-shrink: 0;
-      }
-    `,
-  ];
+  static styles = [sharedStyles, connectionDrawerStyles];
 
   @state() private connections: ConnectionItem[] = [];
   @state() private detail: ConnectionItem | null = null;
@@ -101,7 +82,7 @@ export class NexusConnectionsPage extends LitElement {
     this.drawerOriginId = '';
     if (restoreFocus && originId) {
       void this.updateComplete.then(() => {
-        const rows = this.shadowRoot?.querySelectorAll<HTMLElement>('tr[data-conn-id]');
+        const rows = this.shadowRoot?.querySelectorAll<HTMLElement>('[data-conn-id]');
         const match = rows ? Array.from(rows).find((r) => r.dataset.connId === originId) : null;
         match?.focus();
       });
@@ -203,13 +184,6 @@ export class NexusConnectionsPage extends LitElement {
     await this.refreshOnce();
   }
 
-  private outboundBadgeClass(outbound: string): string {
-    const o = outbound.toLowerCase();
-    if (o === 'reject' || o === 'block') return 'err';
-    if (o === 'direct') return 'ok';
-    return 'accent';
-  }
-
   private filteredList(): ConnectionItem[] {
     const list = this.connections.filter((c) => {
       if (this.protoFilter !== 'all' && c.protocol.toLowerCase() !== this.protoFilter) return false;
@@ -230,10 +204,27 @@ export class NexusConnectionsPage extends LitElement {
 
   render() {
     const list = this.filteredList();
-    const maxBytes = Math.max(
-      1,
-      ...list.map((c) => Number(c.upload_bytes || 0) + Number(c.download_bytes || 0)),
-    );
+    let totalDown = 0;
+    let totalUp = 0;
+    let tcpCount = 0;
+    let udpCount = 0;
+    let directCount = 0;
+    let routeCount = 0;
+    let maxBytes = 1;
+    for (const c of list) {
+      const up = Number(c.upload_bytes || 0);
+      const down = Number(c.download_bytes || 0);
+      totalUp += up;
+      totalDown += down;
+      if (up + down > maxBytes) maxBytes = up + down;
+      const proto = c.protocol.toLowerCase();
+      if (proto === 'tcp') tcpCount++;
+      else if (proto === 'udp') udpCount++;
+      const act = resolveConnectionRuleAction(c);
+      if (act === 'direct') directCount++;
+      else if (act === 'route') routeCount++;
+    }
+
     const protos = Array.from(
       new Set(['tcp', 'udp', ...this.connections.map((c) => c.protocol.toLowerCase())]),
     );
@@ -244,7 +235,7 @@ export class NexusConnectionsPage extends LitElement {
         <div class="page-head">
           <div class="row">
             <h1>${t('connections.title')}</h1>
-            <span class="muted tabular">${list.length} / ${this.connections.length}</span>
+            <span class="badge tabular">${list.length} / ${this.connections.length}</span>
           </div>
           <div class="row">
             <button type="button" class="sm" @click=${() => this.togglePause()}>
@@ -292,6 +283,18 @@ export class NexusConnectionsPage extends LitElement {
           </div>
         </div>
 
+        ${renderConnectionKpis({
+          count: list.length,
+          tcpCount,
+          udpCount,
+          totalDown,
+          totalUp,
+          downRate: appStore.downRate,
+          upRate: appStore.upRate,
+          routeCount,
+          directCount,
+        })}
+
         ${this.toast
           ? html`
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
@@ -308,7 +311,7 @@ export class NexusConnectionsPage extends LitElement {
             `
           : ''}
 
-        <div class="card col" style="gap:10px">
+        <div class="bento-bar col" style="gap:10px">
           <div class="row">
             <input
               data-search-input
@@ -318,7 +321,7 @@ export class NexusConnectionsPage extends LitElement {
               spellcheck="false"
               autocapitalize="none"
               autocorrect="off"
-              style="flex:1; min-width:220px"
+              style="flex:1; min-width:200px"
               placeholder=${t('connections.search')}
               .value=${this.search}
               @input=${(e: Event) => (this.search = (e.target as HTMLInputElement).value)}
@@ -364,95 +367,33 @@ export class NexusConnectionsPage extends LitElement {
           onDismiss: () => this.dismissDetail(true),
         })}
 
-        <div class="card table-wrap" style="padding:8px 12px">
-          <table>
-            <thead>
-              <tr>
-                <th>${t('connections.col.id')}</th>
-                <th>${t('connections.col.inbound')}</th>
-                <th>${t('connections.col.target')}</th>
-                <th>${t('connections.col.outbound')}</th>
-                <th>${t('connections.col.rule')}</th>
-                <th class="num-col">${t('connections.col.traffic')}</th>
-                <th class="num-col">${t('connections.col.duration')}</th>
-                <th>${t('connections.col.action')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${list.length === 0
-                ? html`
-                    <tr>
-                      <td colspan="8">
-                        <div class="empty-state">
-                          <span>${t('connections.empty')}</span>
-                          ${hasFilter
-                            ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.protoFilter = 'all'; }}>${t('common.clearFilters')}</button>`
-                            : html`<button type="button" class="sm" @click=${() => void this.refreshOnce()}>${icons.refresh()} ${t('common.refresh')}</button>`}
-                        </div>
-                      </td>
-                    </tr>
-                  `
-                : repeat(
+        <section class="bento-panel">
+          ${list.length === 0
+            ? html`
+                <div class="empty-state">
+                  <span>${t('connections.empty')}</span>
+                  ${hasFilter
+                    ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.protoFilter = 'all'; }}>${t('common.clearFilters')}</button>`
+                    : html`<button type="button" class="sm" @click=${() => void this.refreshOnce()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                </div>
+              `
+            : html`
+                <div class="conn-list" role="list" aria-label=${t('connections.title')}>
+                  ${repeat(
                     list,
                     (c) => c.id,
-                    (c) => html`
-                      <tr
-                        data-conn-id=${c.id}
-                        class="clickable ${this.detail?.id === c.id ? 'selected' : ''}"
-                        aria-selected=${this.detail?.id === c.id ? 'true' : 'false'}
-                        tabindex="0"
-                        @click=${() => void this.inspect(c.id)}
-                        @keydown=${(e: KeyboardEvent) => {
-                          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                            e.preventDefault();
-                            void this.inspect(c.id);
-                          }
-                        }}
-                      >
-                        <td class="mono muted">#${c.id}</td>
-                        <td>
-                          <span>${c.inbound || '-'}</span>
-                          <span class="badge">${c.protocol.toUpperCase()}</span>
-                        </td>
-                        <td class="mono target-cell truncate" title=${c.target || `:${c.destination_port}`}>
-                          ${c.target || `:${c.destination_port}`}
-                        </td>
-                        <td>
-                          <span class="badge ${this.outboundBadgeClass(c.outbound || c.path)}">
-                            ${formatTargetLabel(connectionOutboundLabel(c))}
-                          </span>
-                        </td>
-                        <td class="mono muted">${c.route_rule || '-'}</td>
-                        <td class="mono num-col">
-                          <span style="color:var(--nx-up)">↑<span class="byte-slot">${formatBytes(c.upload_bytes)}</span></span>
-                          /
-                          <span style="color:var(--nx-down)">↓<span class="byte-slot">${formatBytes(c.download_bytes)}</span></span>
-                          <div class="traffic-bar" aria-hidden="true">
-                            <span
-                              style="width:${((Number(c.upload_bytes || 0) / maxBytes) * 100).toFixed(1)}%;background:var(--nx-up)"
-                            ></span>
-                            <span
-                              style="width:${((Number(c.download_bytes || 0) / maxBytes) * 100).toFixed(1)}%;background:var(--nx-down)"
-                            ></span>
-                          </div>
-                        </td>
-                        <td class="mono muted num-col">${formatDuration(c.duration_ms)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            class="danger sm"
-                            ?disabled=${!c.can_close}
-                            @click=${(e: Event) => void this.closeOne(c.id, e)}
-                          >
-                            ${t('connections.closeOne')}
-                          </button>
-                        </td>
-                      </tr>
-                    `,
+                    (c) =>
+                      renderConnectionRow({
+                        conn: c,
+                        maxBytes,
+                        selected: this.detail?.id === c.id,
+                        onInspect: (id) => void this.inspect(id),
+                        onClose: (id, ev) => void this.closeOne(id, ev),
+                      }),
                   )}
-            </tbody>
-          </table>
-        </div>
+                </div>
+              `}
+        </section>
       </div>
     `;
   }

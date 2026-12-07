@@ -62,6 +62,16 @@ export function levelBadgeClass(lvl: string): string {
   return '';
 }
 
+export function formatLevelPill(lvl: string): string {
+  const k = lvl.trim().toLowerCase();
+  if (k === 'error' || k === 'fatal') return 'ERR';
+  if (k === 'warn' || k === 'warning') return 'WRN';
+  if (k === 'info') return 'INF';
+  if (k === 'debug') return 'DBG';
+  if (k === 'trace') return 'TRC';
+  return k.slice(0, 3).toUpperCase() || 'LOG';
+}
+
 export function formatLogPlainLines(entries: LogEntry[]): string {
   return entries
     .map(

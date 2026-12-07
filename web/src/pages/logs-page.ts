@@ -19,6 +19,7 @@ import {
   LOG_LEVELS,
   countLogSeverities,
   downloadLogSnapshot,
+  formatLevelPill,
   formatLogPlainLines,
   levelBadgeClass,
   matchesLogFilters,
@@ -34,16 +35,26 @@ export class NexusLogsPage extends LitElement {
     sharedStyles,
     css`
       .log-wrap { position: relative; }
-      .log-box { max-height: 62dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; background: var(--tone); border-radius: 16px; padding: 10px; }
-      .log-line { display: grid; grid-template-columns: 62px 68px 64px 72px 1fr; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; border-left: 2px solid transparent; line-height: 1.45; content-visibility: auto; contain-intrinsic-size: auto 28px; }
-      .log-line.lvl-error, .log-line.lvl-fatal { border-left-color: var(--nx-err-fg); }
-      .log-line.lvl-warn { border-left-color: var(--nx-warn-fg); }
-      .log-line.lvl-info { border-left-color: var(--nx-accent-text); }
-      .log-line.lvl-debug { border-left-color: var(--nx-ok-fg); }
-      .jump-pill { position: absolute; right: 14px; bottom: 14px; z-index: 5; transition: none; }
-      @media (hover: hover) and (pointer: fine) { .log-line:hover { background: var(--nx-row-hover); } }
-      .msg { word-break: break-word; }
-      @media (max-width: 720px) { .log-line { grid-template-columns: 56px 56px 1fr; } .hide-sm { display: none; } }
+      .log-box {
+        max-height: 64dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain;
+        display: flex; flex-direction: column; gap: 6px; padding: 2px;
+      }
+      .log-row {
+        display: grid; grid-template-columns: 54px 66px 48px 72px minmax(0, 1fr); gap: 8px;
+        align-items: center; padding: 8px 12px; border-radius: 14px;
+        background: var(--tone); border: 1px solid transparent; line-height: 1.45;
+        content-visibility: auto; contain-intrinsic-size: auto 38px;
+        transition: background 140ms ease-out;
+      }
+      .sev-pill { justify-content: center; min-width: 44px; padding: 3px 7px; letter-spacing: 0.03em; }
+      .log-domain {
+        font-size: 11px; font-weight: 600; color: var(--text-secondary);
+        background: var(--card); border-radius: 999px; padding: 2px 8px; text-align: center;
+      }
+      .jump-pill { position: absolute; right: 12px; bottom: 12px; z-index: 5; transition: none; }
+      @media (hover: hover) and (pointer: fine) { .log-row:hover { background: var(--inset); } }
+      .msg { color: var(--text); word-break: break-word; }
+      @media (max-width: 720px) { .log-row { grid-template-columns: 48px 46px minmax(0, 1fr); } .hide-sm { display: none; } }
     `,
   ];
 
@@ -303,7 +314,7 @@ export class NexusLogsPage extends LitElement {
         <div class="page-head">
           <div class="row">
             <h1>${t('logs.title')}</h1>
-            <span class="muted tabular">${this.entries.length + this.pendingCount}</span>
+            <span class="badge tabular">${this.entries.length + this.pendingCount}</span>
           </div>
           <div class="row">
             <button type="button" class="sm" @click=${() => (this.paused = !this.paused)}>
@@ -349,7 +360,7 @@ export class NexusLogsPage extends LitElement {
             `
           : ''}
 
-        <div class="card col" style="gap:10px">
+        <div class="bento-bar col" style="gap:10px">
           <div class="row">
             <input
               data-search-input
@@ -422,10 +433,12 @@ export class NexusLogsPage extends LitElement {
           </div>
         </div>
 
-        <div class="card" style="padding:10px">
+        <section class="bento-panel" style="padding:14px">
           <div class="log-wrap">
             <div
               class="log-box mono"
+              role="log"
+              aria-live="off"
               @scroll=${(ev: Event) => {
                 const el = ev.currentTarget as HTMLElement;
                 const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 36;
@@ -445,11 +458,15 @@ export class NexusLogsPage extends LitElement {
                     this.entries,
                     (e) => e.seq,
                     (e) => html`
-                      <div class="log-line lvl-${e.level}">
-                        <span class="muted">#${e.seq}</span>
-                        <span class="muted hide-sm">${formatTimestampNs(e.timestamp_ns)}</span>
-                        <span class="badge ${levelBadgeClass(e.level)}">${e.level.toUpperCase()}</span>
-                        <span class="muted hide-sm">${formatLogDomain(e.domain)}</span>
+                      <div class="log-row">
+                        <span class="muted tabular">#${e.seq}</span>
+                        <span class="muted hide-sm tabular">${formatTimestampNs(e.timestamp_ns)}</span>
+                        <span class="badge sev-pill ${levelBadgeClass(e.level)}" title=${e.level.toUpperCase()}>
+                          ${formatLevelPill(e.level)}
+                        </span>
+                        <span class="log-domain hide-sm truncate" title=${formatLogDomain(e.domain)}>
+                          ${formatLogDomain(e.domain)}
+                        </span>
                         <span class="msg">${e.message}</span>
                       </div>
                     `,
@@ -467,7 +484,7 @@ export class NexusLogsPage extends LitElement {
                 `
               : ''}
           </div>
-        </div>
+        </section>
       </div>
     `;
   }

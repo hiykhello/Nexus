@@ -132,7 +132,7 @@ export const shellStyles = css`
     flex-direction: column;
     gap: 4px;
     padding: 10px 12px;
-    border-radius: 16px;
+    border-radius: 18px;
     background: var(--card);
     border: 1px solid var(--hairline);
     font-size: 11.5px;
@@ -199,7 +199,7 @@ export const shellStyles = css`
     gap: 10px;
     margin-bottom: 16px;
     padding: 12px 16px;
-    border-radius: 20px;
+    border-radius: 22px;
     background: var(--warn-soft);
     border: 1px solid var(--warn-border);
     color: var(--warn);

@@ -134,39 +134,38 @@ export const runtimeHealthStyles = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    margin-top: 2px;
+    gap: 8px;
   }
   .comp-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
+    gap: 6px;
+    padding: 5px 11px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    border: 1px solid var(--nx-border);
-    background: var(--nx-well);
-    color: var(--nx-text-secondary);
+    border: 1px solid var(--hairline);
+    background: var(--card);
+    color: var(--text-secondary);
     white-space: nowrap;
   }
   .comp-pill.ok .dot {
-    background: var(--nx-signal);
+    background: var(--success);
   }
   .comp-pill.off {
-    color: var(--nx-muted);
+    color: var(--text-muted);
   }
   .comp-pill.off .dot {
-    background: var(--nx-muted);
+    background: var(--text-muted);
   }
   .comp-pill.err {
-    color: var(--nx-err-fg);
-    background: var(--nx-err-bg);
-    border-color: var(--nx-err-border);
+    color: var(--error);
+    background: var(--error-soft);
+    border-color: var(--error-border);
   }
   .comp-meta {
-    color: var(--nx-muted);
+    color: var(--text-muted);
     font-weight: 500;
   }
   .comp-pill.err .comp-meta {
@@ -179,7 +178,7 @@ export const runtimeHealthStyles = css`
     justify-content: space-between;
     gap: 10px 14px;
     padding: 12px 16px;
-    border-radius: 20px;
+    border-radius: 22px;
     background: var(--warn-soft);
     border: 1px solid var(--warn-border);
     color: var(--warn);

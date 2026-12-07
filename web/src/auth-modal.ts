@@ -15,7 +15,7 @@ export class NexusAuthModal extends LitElement {
       .backdrop {
         position: fixed;
         inset: 0;
-        background: var(--nx-scrim);
+        background: var(--scrim);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -24,10 +24,28 @@ export class NexusAuthModal extends LitElement {
         overscroll-behavior: contain;
         transition: opacity 160ms ease-out;
       }
+      .modal-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .modal-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        background: var(--primary-soft);
+        color: var(--primary-text);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
       .modal-title {
-        font-size: 16px;
-        font-weight: 700;
-        color: var(--nx-text);
+        font-size: 17px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: var(--text);
       }
       .modal {
         width: min(460px, 100%);
@@ -36,14 +54,25 @@ export class NexusAuthModal extends LitElement {
         overscroll-behavior: contain;
         background: var(--overlay);
         border: 1px solid var(--hairline);
-        border-radius: 24px;
-        padding: 20px 22px;
+        border-radius: 26px;
+        padding: 22px 24px;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 14px;
         transition:
           opacity 180ms cubic-bezier(0.23, 1, 0.32, 1),
           transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .token-input {
+        width: 100%;
+        border-radius: 16px;
+        background: var(--tone);
+        border: 1px solid var(--hairline);
+        padding: 11px 14px;
+        font-size: 13.5px;
+      }
+      .token-input:focus {
+        border-color: var(--primary-border);
       }
       @starting-style {
         .backdrop {
@@ -162,13 +191,17 @@ export class NexusAuthModal extends LitElement {
           @keydown=${(e: KeyboardEvent) => this.handleKeydown(e)}
         >
           <div class="row between nowrap">
-            <h2 id="nx-auth-title" class="modal-title">${t('auth.title')}</h2>
+            <div class="modal-head">
+              <span class="modal-icon" aria-hidden="true">${icons.lock()}</span>
+              <h2 id="nx-auth-title" class="modal-title">${t('auth.title')}</h2>
+            </div>
             <button type="button" class="ghost sm" aria-label=${t('common.close')} @click=${() => this.close()}>
               ${icons.close()}
             </button>
           </div>
           <p class="muted" style="margin:0">${t('auth.desc')}</p>
           <input
+            class="token-input"
             type="password"
             name="access-key"
             aria-label=${t('auth.tokenLabel')}

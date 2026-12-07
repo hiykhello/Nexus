@@ -8,6 +8,7 @@ import {
   type DnsQueryResponse,
   type DnsRecordType,
 } from '../api.ts';
+import { getFlDelayTone } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -37,7 +38,7 @@ export class NexusDnsQueryCard extends LitElement {
         display: grid;
         grid-template-columns: minmax(0, 1fr) 110px 160px auto;
         gap: 8px;
-        margin-top: 10px;
+        margin-top: 12px;
       }
       .query-form input,
       .query-form select {
@@ -50,18 +51,55 @@ export class NexusDnsQueryCard extends LitElement {
         }
       }
       .result-box {
-        margin-top: 12px;
+        margin-top: 14px;
         background: var(--tone);
+        border: 1px solid var(--hairline);
         border-radius: 16px;
-        padding: 14px;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
       }
-      .data-cell {
+      .answer-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .answer-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: var(--card);
+        border: 1px solid var(--hairline);
+      }
+      .answer-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .answer-data {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
         word-break: break-all;
       }
+      .answer-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
       .cache-bar {
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--nx-border);
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px solid var(--hairline);
       }
     `,
   ];
@@ -178,9 +216,10 @@ export class NexusDnsQueryCard extends LitElement {
     const r = this.result;
     const answers = r?.answers ?? [];
     const rcodeClass = !r ? '' : r.rcode === 0 ? 'ok' : r.rcode === 3 ? 'warn' : 'err';
+    const elapsedTone = r ? getFlDelayTone(r.elapsed_ms, 'up') : 'muted';
 
     return html`
-      <div class="card">
+      <section class="bento-panel" aria-label=${t('dns.title')}>
         <div class="row between">
           <h2>${t('dns.title')}</h2>
         </div>
@@ -231,7 +270,7 @@ export class NexusDnsQueryCard extends LitElement {
 
         ${this.recent.length > 0
           ? html`
-              <div class="row" style="margin-top:8px">
+              <div class="row" style="margin-top:10px">
                 <span class="muted" style="font-size:11.5px">${t('dns.recent')}</span>
                 ${this.recent.map(
                   (item) => html`
@@ -255,7 +294,7 @@ export class NexusDnsQueryCard extends LitElement {
 
         ${this.toast
           ? html`
-              <div class="toast ${this.toastKind}" role="status" aria-live="polite" style="margin-top:10px">
+              <div class="toast ${this.toastKind}" role="status" aria-live="polite" style="margin-top:12px">
                 <span>${this.toast}</span>
                 <button
                   type="button"
@@ -272,7 +311,7 @@ export class NexusDnsQueryCard extends LitElement {
         ${r
           ? html`
               <div class="result-box" aria-live="polite">
-                <div class="row between" style="margin-bottom:8px">
+                <div class="row between">
                   <div class="row">
                     <strong class="mono">${r.name}</strong>
                     <span class="badge accent">${r.type}</span>
@@ -280,46 +319,36 @@ export class NexusDnsQueryCard extends LitElement {
                   </div>
                   <div class="row mono">
                     <span class="muted tabular">${t('dns.col.ttl')} ${r.ttl}s</span>
-                    <span class="badge ok">${r.elapsed_ms}ms</span>
+                    <span class="badge delay-${elapsedTone}">${r.elapsed_ms} ms</span>
                   </div>
                 </div>
                 ${answers.length === 0
                   ? html`<div class="muted">${t('dns.noAnswers')}</div>`
                   : html`
-                      <div class="table-wrap">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>${t('dns.col.name')}</th>
-                              <th>${t('dns.col.type')}</th>
-                              <th>${t('dns.col.ttl')}</th>
-                              <th>${t('dns.col.data')}</th>
-                              <th></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            ${answers.map(
-                              (ans, idx) => html`
-                                <tr>
-                                  <td class="mono">${ans.name}</td>
-                                  <td><span class="badge">${ans.type}</span></td>
-                                  <td class="mono muted">${ans.ttl}s</td>
-                                  <td class="mono data-cell">${ans.data}</td>
-                                  <td style="text-align:right">
-                                    <button
-                                      type="button"
-                                      class="ghost sm"
-                                      @click=${() => void this.copyAnswer(ans.data, idx)}
-                                    >
-                                      ${icons.copy()}
-                                      ${this.copiedIdx === idx ? t('common.copied') : t('common.copy')}
-                                    </button>
-                                  </td>
-                                </tr>
-                              `,
-                            )}
-                          </tbody>
-                        </table>
+                      <div class="answer-list" role="list">
+                        ${answers.map(
+                          (ans, idx) => html`
+                            <div class="answer-row" role="listitem">
+                              <div class="answer-main">
+                                <span class="answer-data mono">${ans.data}</span>
+                                <div class="answer-meta mono">
+                                  <span class="badge">${ans.type}</span>
+                                  <span class="truncate" title=${ans.name}>${ans.name}</span>
+                                  <span>·</span>
+                                  <span class="tabular">${t('dns.col.ttl')} ${ans.ttl}s</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                class="sm"
+                                @click=${() => void this.copyAnswer(ans.data, idx)}
+                              >
+                                ${icons.copy()}
+                                ${this.copiedIdx === idx ? t('common.copied') : t('common.copy')}
+                              </button>
+                            </div>
+                          `,
+                        )}
                       </div>
                     `}
               </div>
@@ -351,7 +380,7 @@ export class NexusDnsQueryCard extends LitElement {
                 </button>
               `}
         </div>
-      </div>
+      </section>
     `;
   }
 }

@@ -127,8 +127,14 @@ export function resolveDiagOutbound(
     return null;
   }
 
+  const targetLower = preview.target.trim().toLowerCase();
   const matchedGroup = groups.find(
-    (g) => (tag && g.name === tag) || (preview.target && groupLabel(g) === preview.target),
+    (g) =>
+      (tag && g.name === tag) ||
+      (tagLower && g.name.toLowerCase() === tagLower) ||
+      (preview.target &&
+        (groupLabel(g) === preview.target ||
+          (g.display_name ?? '').trim().toLowerCase() === targetLower)),
   );
   if (matchedGroup) {
     const active = matchedGroup.members.find((m) => m.name === matchedGroup.selected);
@@ -355,7 +361,7 @@ export function filterPaletteItems(
       if (!isSwitchableGroup(g)) continue;
       const gLabel = groupLabel(g);
       for (const m of g.members) {
-        const hay = `${gLabel} ${g.name} ${memberLabel(m)} ${m.name} ${m.state}`.toLowerCase();
+        const hay = `${gLabel} ${g.name} ${g.display_name ?? ''} ${memberLabel(m)} ${m.name} ${m.state}`.toLowerCase();
         if (matchesAll(hay)) {
           items.push({
             kind: 'node',

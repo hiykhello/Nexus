@@ -24,29 +24,62 @@ export class NexusDiagnosticsPage extends LitElement {
     sharedStyles,
     runtimeHealthStyles,
     css`
-      .metrics-pre {
-        margin: 8px 0 0;
-        padding: 14px;
+      .diag-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+      }
+      .diag-tile {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 12px 14px;
         border-radius: 16px;
         background: var(--tone);
-        max-height: 260px;
+        border: 1px solid var(--hairline);
+        min-width: 0;
+      }
+      .diag-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+      .diag-val {
+        font-size: 16px;
+        font-weight: 800;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .diag-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 360px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      .diag-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 14px;
+        background: var(--tone);
+      }
+      .metrics-pre {
+        margin: 0;
+        padding: 14px 16px;
+        border-radius: 16px;
+        background: var(--tone);
+        border: 1px solid var(--hairline);
+        max-height: 300px;
         overflow: auto;
         overscroll-behavior: contain;
         white-space: pre-wrap;
         word-break: break-all;
         font-size: 11.5px;
-        line-height: 1.45;
-      }
-      .kv-table td {
-        padding: 7px 10px;
-      }
-      .kv-table td:first-child {
-        color: var(--nx-muted);
-        width: 48%;
-      }
-      .kv-table td:last-child {
-        text-align: right;
-        font-weight: 600;
+        line-height: 1.5;
       }
     `,
   ];
@@ -215,53 +248,62 @@ export class NexusDiagnosticsPage extends LitElement {
 
         ${this.diag
           ? html`
-              <div class="card col">
+              <section class="bento-panel col" style="gap:12px" aria-label=${t('diag.summaryTitle')}>
                 <h2>${t('diag.summaryTitle')}</h2>
-                <div class="table-wrap">
-                  <table class="kv-table">
-                    <tbody>
-                      <tr>
-                        <td>${t('diag.instance')}</td>
-                        <td class="mono">${this.diag.instance}</td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.listeners')}</td>
-                        <td class="mono">${this.diag.listeners}</td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.activeConns')}</td>
-                        <td class="mono">${this.diag.active_connections}</td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.authorized')}</td>
-                        <td class="mono" style="color:var(--nx-ok-fg)">${this.diag.authorized_requests}</td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.unauthorized')}</td>
-                        <td class="mono" style="color:${this.diag.unauthorized_requests > 0 ? 'var(--nx-err-fg)' : 'inherit'}">
-                          ${this.diag.unauthorized_requests}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.timeouts')}</td>
-                        <td class="mono">${this.diag.expired_requests}</td>
-                      </tr>
-                      <tr>
-                        <td>${t('diag.replyFailed')}</td>
-                        <td class="mono">${this.diag.reply_failed}</td>
-                      </tr>
-                    </tbody>
-                  </table>
+                <div class="diag-grid">
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.instance')}</span>
+                    <span class="diag-val mono truncate" title=${this.diag.instance}>${this.diag.instance}</span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.listeners')}</span>
+                    <span class="diag-val mono">${this.diag.listeners}</span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.activeConns')}</span>
+                    <span class="diag-val mono">${this.diag.active_connections}</span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.authorized')}</span>
+                    <span class="diag-val mono" style="color:var(--success)">${this.diag.authorized_requests}</span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.unauthorized')}</span>
+                    <span
+                      class="diag-val mono"
+                      style="color:${this.diag.unauthorized_requests > 0 ? 'var(--error)' : 'var(--text)'}"
+                    >
+                      ${this.diag.unauthorized_requests}
+                    </span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.timeouts')}</span>
+                    <span
+                      class="diag-val mono"
+                      style="color:${this.diag.expired_requests > 0 ? 'var(--warn)' : 'var(--text)'}"
+                    >
+                      ${this.diag.expired_requests}
+                    </span>
+                  </div>
+                  <div class="diag-tile">
+                    <span class="diag-label">${t('diag.replyFailed')}</span>
+                    <span
+                      class="diag-val mono"
+                      style="color:${this.diag.reply_failed > 0 ? 'var(--error)' : 'var(--text)'}"
+                    >
+                      ${this.diag.reply_failed}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              </section>
             `
           : ''}
 
         <div class="bento-2">
-          <div class="card col">
+          <section class="bento-panel col" style="gap:12px" aria-label=${t('diag.events')}>
             <div class="row between">
               <h2>${t('diag.events')}</h2>
-              <span class="muted tabular">${this.events.length}</span>
+              <span class="badge tabular">${this.events.length}</span>
             </div>
             ${this.events.length === 0
               ? html`
@@ -273,30 +315,20 @@ export class NexusDiagnosticsPage extends LitElement {
                   </div>
                 `
               : html`
-                  <div class="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>${t('diag.col.id')}</th>
-                          <th>${t('diag.col.event')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${this.events.slice(0, 15).map(
-                          (ev) => html`
-                            <tr>
-                              <td class="mono muted">#${ev.id}</td>
-                              <td><span class="badge accent">${formatControlEvent(ev.event)}</span></td>
-                            </tr>
-                          `,
-                        )}
-                      </tbody>
-                    </table>
+                  <div class="diag-list" role="list">
+                    ${this.events.slice(0, 15).map(
+                      (ev) => html`
+                        <div class="diag-row" role="listitem">
+                          <span class="mono muted tabular">#${ev.id}</span>
+                          <span class="badge accent">${formatControlEvent(ev.event)}</span>
+                        </div>
+                      `,
+                    )}
                   </div>
                 `}
-          </div>
+          </section>
 
-          <div class="card col">
+          <section class="bento-panel col" style="gap:12px" aria-label=${t('diag.metrics')}>
             <div class="row between">
               <h2>${t('diag.metrics')}</h2>
               ${this.metricsEnabled
@@ -312,28 +344,18 @@ export class NexusDiagnosticsPage extends LitElement {
               : this.showRawMetrics
                 ? html`<pre class="metrics-pre mono">${this.metricsText}</pre>`
                 : html`
-                    <div class="table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>${t('diag.col.metric')}</th>
-                            <th class="num-col">${t('diag.col.value')}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          ${metricLines.map(
-                            (m) => html`
-                              <tr>
-                                <td class="mono muted" style="word-break:break-all">${m.name}</td>
-                                <td class="mono num-col" style="font-weight:600">${m.value}</td>
-                              </tr>
-                            `,
-                          )}
-                        </tbody>
-                      </table>
+                    <div class="diag-list" role="list">
+                      ${metricLines.map(
+                        (m) => html`
+                          <div class="diag-row" role="listitem">
+                            <span class="mono muted" style="word-break:break-all">${m.name}</span>
+                            <span class="mono tabular" style="font-weight:700;flex-shrink:0">${m.value}</span>
+                          </div>
+                        `,
+                      )}
                     </div>
                   `}
-          </div>
+          </section>
         </div>
       </div>
     `;

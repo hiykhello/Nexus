@@ -26,24 +26,96 @@ export class NexusRulesServicesPage extends LitElement {
   static styles = [
     sharedStyles,
     css`
-      .summary-cell {
-        word-break: break-word;
-        max-width: 440px;
+      .rule-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
       }
-      .user-row {
+      .rule-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 14px;
+        border-radius: 16px;
+        background: var(--tone);
+        border: 1.5px solid transparent;
+        transition:
+          background 140ms ease-out,
+          border-color 140ms ease-out;
+      }
+      .rule-card.clickable {
+        cursor: pointer;
+      }
+      .rule-card.rule-hit {
+        background: var(--primary-soft);
+        border-color: var(--primary-border);
+      }
+      .rule-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .rule-idx {
+        min-width: 34px;
+        font-size: 11.5px;
+        color: var(--text-muted);
+        flex-shrink: 0;
+      }
+      .rule-type-pill {
+        background: var(--card);
+        color: var(--text-secondary);
+        flex-shrink: 0;
+      }
+      .rule-summary {
+        flex: 1;
+        min-width: 0;
+        word-break: break-word;
+        color: var(--text);
+        font-weight: 600;
+      }
+      .rule-card.rule-hit .rule-summary {
+        color: var(--primary-text);
+      }
+      .rule-badges {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .service-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .user-card {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 9px 12px;
-        border-radius: 14px;
+        padding: 12px 14px;
+        border-radius: 16px;
         background: var(--tone);
+        border: 1px solid transparent;
       }
-      tbody tr td:first-child {
-        border-left: 2px solid transparent;
+      @media (hover: hover) and (pointer: fine) {
+        .rule-card.clickable:hover:not(.rule-hit) {
+          background: var(--inset);
+        }
       }
-      tbody tr.rule-hit td:first-child {
-        border-left-color: var(--nx-accent);
+      @media (max-width: 720px) {
+        .rule-card {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 8px;
+        }
+        .rule-badges {
+          justify-content: flex-start;
+        }
       }
     `,
   ];
@@ -115,11 +187,18 @@ export class NexusRulesServicesPage extends LitElement {
 
   private actionBadge(action: string): string {
     const a = action.toLowerCase();
-    if (a === 'route') return 'ok';
-    if (a === 'bypass' || a === 'direct') return 'accent';
+    if (a === 'route') return 'accent';
+    if (a === 'bypass' || a === 'direct') return 'ok';
     if (a === 'reject' || a === 'block') return 'err';
     if (a === 'sniff' || a === 'hijack-dns' || a === 'resolve') return 'accent';
     return 'warn';
+  }
+
+  private targetBadge(raw: string): string {
+    const tLower = raw.trim().toLowerCase();
+    if (tLower === 'direct' || tLower === 'bypass') return 'ok';
+    if (tLower === 'reject' || tLower === 'block') return 'err';
+    return 'accent';
   }
 
   private filteredRules(): RuleItem[] {
@@ -177,15 +256,15 @@ export class NexusRulesServicesPage extends LitElement {
             `
           : ''}
 
-        <div class="card col" style="gap:12px">
+        <section class="bento-panel col" style="gap:14px" aria-label=${t('rules.tableTitle')}>
           <div class="row between">
             <div class="row">
               <h2>${t('rules.tableTitle')}</h2>
-              <span class="muted tabular">${list.length} / ${this.rules.length}</span>
+              <span class="badge tabular">${list.length} / ${this.rules.length}</span>
             </div>
             <div class="row">
-              <span class="badge ok">${t('rules.dist.route', { count: routeCount })}</span>
-              <span class="badge accent">${t('rules.dist.direct', { count: directCount })}</span>
+              <span class="badge accent">${t('rules.dist.route', { count: routeCount })}</span>
+              <span class="badge ok">${t('rules.dist.direct', { count: directCount })}</span>
               <span class="badge err">${t('rules.dist.reject', { count: rejectCount })}</span>
             </div>
           </div>
@@ -233,84 +312,73 @@ export class NexusRulesServicesPage extends LitElement {
               `
             : ''}
 
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>${t('rules.col.index')}</th>
-                  <th>${t('rules.col.type')}</th>
-                  <th>${t('rules.col.action')}</th>
-                  <th>${t('rules.col.target')}</th>
-                  <th>${t('rules.col.summary')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${list.length === 0
-                  ? html`
-                      <tr>
-                        <td colspan="5">
-                          <div class="empty-state">
-                            <span>${t('rules.empty')}</span>
-                            ${hasFilter
-                              ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.actionFilter = 'all'; }}>${t('common.clearFilters')}</button>`
-                              : html`<button type="button" class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>${icons.refresh()} ${t('common.refresh')}</button>`}
-                          </div>
-                        </td>
-                      </tr>
-                    `
-                  : list.map((r) => {
-                      const domain = extractDomainFromRule(r);
-                      const targetText = formatTargetLabel(ruleTargetLabel(r));
-                      return html`
-                        <tr
-                          class="${domain ? 'clickable' : ''} ${this.selectedRuleIndex === r.index ? 'rule-hit' : ''}"
-                          tabindex=${domain ? '0' : nothing}
-                          title=${domain ? `${t('dns.query')}: ${domain}` : ''}
-                          @click=${() => domain && this.handleRuleClick(r)}
-                          @keydown=${(e: KeyboardEvent) => {
-                            if (domain && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                              e.preventDefault();
-                              this.handleRuleClick(r);
-                            }
-                          }}
-                        >
-                          <td class="mono muted">#${r.index}</td>
-                          <td><span class="badge">${formatRuleType(r.type)}</span></td>
-                          <td><span class="badge ${this.actionBadge(r.action)}">${formatRuleAction(r.action)}</span></td>
-                          <td>
-                            ${targetText
-                              ? html`<span class="badge accent">${targetText}</span>`
-                              : html`<span class="muted">-</span>`}
-                          </td>
-                          <td class="mono summary-cell">${r.summary || '-'}</td>
-                        </tr>
-                      `;
-                    })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          ${list.length === 0
+            ? html`
+                <div class="empty-state">
+                  <span>${t('rules.empty')}</span>
+                  ${hasFilter
+                    ? html`<button type="button" class="sm" @click=${() => { this.search = ''; this.actionFilter = 'all'; }}>${t('common.clearFilters')}</button>`
+                    : html`<button type="button" class="sm" ?disabled=${this.loading} @click=${() => void this.refresh()}>${icons.refresh()} ${t('common.refresh')}</button>`}
+                </div>
+              `
+            : html`
+                <div class="rule-list" role="list">
+                  ${list.map((r) => {
+                    const domain = extractDomainFromRule(r);
+                    const targetText = formatTargetLabel(ruleTargetLabel(r));
+                    const hit = this.selectedRuleIndex === r.index;
+                    return html`
+                      <div
+                        role="listitem"
+                        class="rule-card ${domain ? 'clickable' : ''} ${hit ? 'rule-hit' : ''}"
+                        tabindex=${domain ? '0' : nothing}
+                        title=${domain ? `${t('dns.query')}: ${domain}` : ''}
+                        @click=${() => domain && this.handleRuleClick(r)}
+                        @keydown=${(e: KeyboardEvent) => {
+                          if (domain && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            this.handleRuleClick(r);
+                          }
+                        }}
+                      >
+                        <div class="rule-main">
+                          <span class="rule-idx mono tabular">#${r.index}</span>
+                          <span class="badge rule-type-pill">${formatRuleType(r.type)}</span>
+                          <span class="rule-summary mono">${r.summary || '-'}</span>
+                        </div>
+                        <div class="rule-badges">
+                          <span class="badge ${this.actionBadge(r.action)}">${formatRuleAction(r.action)}</span>
+                          ${targetText
+                            ? html`<span class="badge ${this.targetBadge(r.target)}">${targetText}</span>`
+                            : ''}
+                        </div>
+                      </div>
+                    `;
+                  })}
+                </div>
+              `}
+        </section>
 
         ${this.ssmAvailable
           ? html`
-              <div class="card col">
+              <section class="bento-panel col" style="gap:12px" aria-label=${t('rules.ssmapi')}>
                 <div class="row between">
                   <h2>${t('rules.ssmapi')}</h2>
                   <span class="badge ok">
                     ${this.ssmStats?.userCount ?? this.ssmUsers.length} ${t('rules.users')}
                   </span>
                 </div>
-                <div class="row muted mono">
-                  <span>↑ ${formatBytes(this.ssmStats?.uplinkBytes ?? 0)}</span>
+                <div class="tonal-inset row mono muted" style="gap:10px">
+                  <span style="color:var(--upload)">↑ ${formatBytes(this.ssmStats?.uplinkBytes ?? 0)}</span>
                   <span>·</span>
-                  <span>↓ ${formatBytes(this.ssmStats?.downlinkBytes ?? 0)}</span>
+                  <span style="color:var(--primary)">↓ ${formatBytes(this.ssmStats?.downlinkBytes ?? 0)}</span>
                   <span>·</span>
                   <span>TCP ${this.ssmStats?.tcpSessions ?? 0} / UDP ${this.ssmStats?.udpSessions ?? 0}</span>
                 </div>
-                <div class="col" style="gap:6px">
+                <div class="service-list" role="list">
                   ${this.ssmUsers.slice(0, 12).map(
                     (u) => html`
-                      <div class="user-row">
+                      <div class="user-card" role="listitem">
                         <div class="row">
                           <strong class="mono">${u.username}</strong>
                           <span class="badge ${u.enabled ? 'ok' : 'err'}">
@@ -324,7 +392,7 @@ export class NexusRulesServicesPage extends LitElement {
                     `,
                   )}
                 </div>
-              </div>
+              </section>
             `
           : ''}
       </div>
