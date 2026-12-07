@@ -276,32 +276,56 @@ public struct NodeEndpointEditorSheet: View {
             Form {
                 if !errors.isEmpty {
                     Section {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(errors.prefix(3)), id: \.self) { err in
                                 Label(err.localizedDescription, systemImage: "exclamationmark.triangle.fill")
-                                    .font(.caption)
+                                    .font(.caption.weight(.medium))
                                     .foregroundStyle(theme.danger)
                             }
                         }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            theme.danger.opacity(theme.pillFillOpacity),
+                            in: RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+                        )
                     }
+                    #if os(iOS)
+                    .listRowBackground(Color.clear)
+                    #endif
                 }
 
-                Section("协议") {
-                    Picker("类别", selection: Binding(
-                        get: { draft.category },
-                        set: { nextCat in
-                            guard nextCat != draft.category else { return }
-                            draft.category = nextCat
-                            let nextProto: WorkspaceNodeProtocol = nextCat == .l3Endpoint ? .wireguard : .vless
-                            draft.switchProtocol(to: nextProto)
+                Section {
+                    if editingOutbound == nil {
+                        HStack(spacing: 4) {
+                            ForEach(WorkspaceNodeCategory.allCases) { cat in
+                                let selected = draft.category == cat
+                                Button {
+                                    guard cat != draft.category else { return }
+                                    draft.category = cat
+                                    let nextProto: WorkspaceNodeProtocol = cat == .l3Endpoint ? .wireguard : .vless
+                                    draft.switchProtocol(to: nextProto)
+                                } label: {
+                                    Text(cat.displayTitle)
+                                        .font(.caption.weight(selected ? .bold : .semibold))
+                                        .foregroundStyle(selected ? theme.accentFillInk : theme.secondaryInk)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(selected ? theme.accentFill : Color.clear, in: Capsule())
+                                }
+                                .buttonStyle(NexusPillButtonStyle())
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
                         }
-                    )) {
-                        ForEach(WorkspaceNodeCategory.allCases) { cat in
-                            Text(cat.displayTitle).tag(cat)
+                        .padding(3)
+                        .background(theme.wellSurface, in: Capsule())
+                    } else {
+                        HStack {
+                            Text("类别")
+                            Spacer()
+                            NexusCapsuleBadge(draft.category.displayTitle, tint: theme.secondaryInk, fill: theme.wellSurface)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .disabled(editingOutbound != nil)
 
                     Picker("协议", selection: Binding(
                         get: { draft.proto },
@@ -318,10 +342,23 @@ public struct NodeEndpointEditorSheet: View {
                             showOvpnImporter = true
                         } label: {
                             Label("导入 .ovpn…", systemImage: "doc.badge.plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.accentText)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(NexusPillButtonStyle())
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Text("协议")
+                        NexusCapsuleBadge(draft.proto.displayTitle, tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
                     }
                 }
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
 
                 Section("基础") {
                     TextField("名称", text: $draft.name)
@@ -338,6 +375,9 @@ public struct NodeEndpointEditorSheet: View {
                         }
                     }
                 }
+                #if os(iOS)
+                .listRowBackground(theme.cardSurface)
+                #endif
 
                 if draft.proto != .tor {
                     NodeEndpointProtocolFieldsSection(draft: $draft)
@@ -357,6 +397,8 @@ public struct NodeEndpointEditorSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(theme.canvasBackground)
             .navigationTitle(editingOutbound == nil ? "新建节点" : "编辑节点")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -11,8 +11,8 @@ public enum RoutingSubtab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Cross-platform `Routing` (`路由`) screen hosting `Schemes | Rules | DNS`.
-/// Renders `targetDisplayTitle` everywhere and exposes Core-1:1 SimpleDNS settings (zero 3 dead toggles).
+/// FlClash Material You Bento `Routing` (`路由`) screen hosting `Schemes | Rules | DNS`.
+/// Renders normalized target titles everywhere and exposes Core-1:1 SimpleDNS settings.
 public struct RulesDnsView: View {
     @Binding public var subtab: RoutingSubtab
     public let workspace: WorkspaceDocument
@@ -50,15 +50,12 @@ public struct RulesDnsView: View {
     @State private var directDnsText: String
     @State private var remoteDnsText: String
     @FocusState private var isRuleSearchFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusTheme) private var theme
-    @ScaledMetric(relativeTo: .body) private var recordPickerWidth: CGFloat = 92
-    @ScaledMetric(relativeTo: .body) private var serverFieldWidth: CGFloat = 170
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
-
-    private let recordTypes = ["A", "AAAA", "CNAME", "HTTPS", "SVCB", "TXT", "MX", "NS", "SRV"]
-    private let dnsStrategies = ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"]
 
     public init(
         subtab: Binding<RoutingSubtab> = .constant(.schemes),
@@ -121,10 +118,12 @@ public struct RulesDnsView: View {
         let q = ruleSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return rules }
         return rules.filter {
-            $0.type.lowercased().contains(q)
+            let normTarget = NexusDisplayCopy.outboundTargetDisplayTitle($0.targetDisplayTitle, fallbackTag: $0.target).lowercased()
+            return $0.type.lowercased().contains(q)
                 || $0.action.lowercased().contains(q)
                 || $0.target.lowercased().contains(q)
                 || $0.targetDisplayTitle.lowercased().contains(q)
+                || normTarget.contains(q)
                 || $0.summary.lowercased().contains(q)
                 || String($0.index).contains(q)
         }
@@ -132,13 +131,7 @@ public struct RulesDnsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("路由视图", selection: $subtab) {
-                ForEach(RoutingSubtab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            routingSubtabBar
 
             switch subtab {
             case .schemes:
@@ -156,11 +149,28 @@ public struct RulesDnsView: View {
                 rulesSection
             case .dns:
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        simpleDnsConfigCard
-                        dnsInspectorCard
+                    VStack(alignment: .leading, spacing: 14) {
+                        SimpleDnsConfigCard(
+                            workspace: workspace,
+                            draftDns: $draftDns,
+                            directDnsText: $directDnsText,
+                            remoteDnsText: $remoteDnsText,
+                            onPickRemoteDetour: { showRemoteDetourPicker = true },
+                            onSave: onUpdateSimpleDns
+                        )
+                        DnsInspectorCard(
+                            domainInput: $domainInput,
+                            recordType: $recordType,
+                            serverInput: $serverInput,
+                            isCompactLayout: isCompactLayout,
+                            isQueryingDns: isQueryingDns,
+                            dnsError: dnsError,
+                            dnsResponse: dnsResponse,
+                            onQuery: { triggerDnsQuery() }
+                        )
                         cacheControlsBar
                     }
+                    .padding(.bottom, 8)
                 }
             }
         }
@@ -190,6 +200,75 @@ public struct RulesDnsView: View {
             Button("清空缓存", role: .destructive, action: onClearAllCache)
             Button("取消", role: .cancel) {}
         }
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: subtab)
+        #endif
+    }
+
+    private var routingSubtabBar: some View {
+        let outerShape = RoundedRectangle(cornerRadius: NexusCornerRadius.modeBar, style: .continuous)
+        let trackShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let increased = contrast == .increased
+
+        return HStack(spacing: 4) {
+            ForEach(RoutingSubtab.allCases) { tab in
+                let isSelected = subtab == tab
+                Button {
+                    subtab = tab
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: subtabIcon(tab))
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(tab.rawValue)
+                            .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                        if tab == .rules && !rules.isEmpty {
+                            Text("\(rules.count)")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(
+                                    isSelected ? theme.accentFillInk.opacity(0.18) : theme.insetSurface,
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    .foregroundStyle(isSelected ? theme.accentFillInk : theme.secondaryInk)
+                    .frame(maxWidth: .infinity)
+                    #if os(iOS)
+                    .frame(minHeight: 40)
+                    #else
+                    .frame(minHeight: 34)
+                    #endif
+                    .background(
+                        isSelected ? theme.accentFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(theme.wellSurface, in: trackShape)
+        .padding(6)
+        .background(theme.cardSurface, in: outerShape)
+        .overlay(
+            outerShape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
+    }
+
+    private func subtabIcon(_ tab: RoutingSubtab) -> String {
+        switch tab {
+        case .schemes: return "point.3.connected.trianglepath.dotted"
+        case .rules: return "list.bullet.rectangle"
+        case .dns: return "globe"
+        }
     }
 
     private func consumePendingSearchFocusIfNeeded() {
@@ -208,249 +287,112 @@ public struct RulesDnsView: View {
         #endif
     }
 
-    private var fakeIpv6Valid: Bool {
-        draftDns.fakeIpV6Pool.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || WorkspaceSimpleDnsConfig.isValidFakeIpv6Pool(draftDns.fakeIpV6Pool)
-    }
-
-    private var simpleDnsConfigCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("DNS")
-                    .font(.headline)
-                Spacer()
-                Button("保存") {
-                    var updated = draftDns
-                    updated.directDns = directDnsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                    updated.remoteDns = remoteDnsText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                    onUpdateSimpleDns(updated)
-                }
-                .buttonStyle(NexusProminentButtonStyle())
-                .disabled(!fakeIpv6Valid)
-            }
-
-            HStack(spacing: 8) {
-                Text("直连 DNS").font(.caption).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
-                TextField("local, 223.5.5.5", text: $directDnsText).textFieldStyle(.roundedBorder)
-            }
-            HStack(spacing: 8) {
-                Text("远端 DNS").font(.caption).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
-                TextField("https://1.1.1.1/dns-query", text: $remoteDnsText).textFieldStyle(.roundedBorder)
-            }
-            HStack(spacing: 8) {
-                Text("远端前置").font(.caption).foregroundStyle(.secondary).frame(width: 72, alignment: .leading)
-                Button(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: draftDns.remoteDetourTarget), fallbackTag: draftDns.remoteDetourTarget)) {
-                    showRemoteDetourPicker = true
-                }
-                .buttonStyle(.bordered)
-                Spacer()
-                Picker("解析策略", selection: $draftDns.strategy) {
-                    ForEach(dnsStrategies, id: \.self) { s in Text(NexusDisplayCopy.dnsStrategyTitle(s)).tag(s) }
-                }
-                .labelsHidden()
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    dnsOptionToggles
-                }
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), alignment: .leading),
-                        GridItem(.flexible(), alignment: .leading),
-                    ],
-                    alignment: .leading,
-                    spacing: 8
-                ) {
-                    dnsOptionToggles
-                }
-            }
-            .font(.caption)
-            if draftDns.fakeIpEnabled {
-                HStack(spacing: 8) {
-                    TextField("IPv4 池", text: $draftDns.fakeIpV4Pool).textFieldStyle(.roundedBorder)
-                    TextField("IPv6 池", text: $draftDns.fakeIpV6Pool).textFieldStyle(.roundedBorder)
-                }
-                if !fakeIpv6Valid {
-                    Text("IPv6 池无效")
-                        .font(.caption2)
-                        .foregroundStyle(theme.danger)
-                }
-            }
-        }
-        .bentoCard(padding: 12)
-    }
-
-    @ViewBuilder
-    private var dnsOptionToggles: some View {
-        Toggle("FakeIP", isOn: $draftDns.fakeIpEnabled)
-        Toggle("屏蔽 AAAA", isOn: $draftDns.blockAaaa)
-        Toggle("屏蔽 HTTPS", isOn: $draftDns.blockSvcbHttps)
-        Toggle("系统 Hosts", isOn: $draftDns.useSystemHosts)
-    }
-
-    private var dnsInspectorCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("DNS 查询", systemImage: "magnifyingglass.circle")
-                    .font(.headline)
-                Spacer()
-                DeferredSpinnerView(isActive: isQueryingDns)
-            }
-            if isCompactLayout {
-                VStack(alignment: .leading, spacing: 8) {
-                    domainField
-                    HStack(spacing: 8) {
-                        recordTypePicker
-                        serverField
-                        queryButton
-                    }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    domainField.frame(minWidth: 140)
-                    recordTypePicker.frame(minWidth: recordPickerWidth, maxWidth: recordPickerWidth + 24)
-                    serverField.frame(minWidth: 120, idealWidth: serverFieldWidth, maxWidth: 220)
-                    queryButton
-                }
-            }
-            if let err = dnsError, !err.isEmpty {
-                Text("查询失败：\(err)").font(.caption).foregroundStyle(theme.danger)
-            }
-            if let resp = dnsResponse {
-                Divider()
-                DnsResponseSummarySection(response: resp)
-            }
-        }
-        .bentoCard(padding: 12)
-    }
-
-    private var domainField: some View {
-        TextField("域名", text: $domainInput)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { triggerDnsQuery() }
-            .accessibilityLabel("域名")
-    }
-
-    private var recordTypePicker: some View {
-        Picker("类型", selection: $recordType) {
-            ForEach(recordTypes, id: \.self) { t in Text(t).tag(t) }
-        }
-        .labelsHidden()
-    }
-
-    private var serverField: some View {
-        TextField("服务器", text: $serverInput)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { triggerDnsQuery() }
-    }
-
-    private var queryButton: some View {
-        Button("查询", action: triggerDnsQuery)
-            .buttonStyle(NexusProminentButtonStyle())
-            .disabled(isQueryingDns || domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
-
     private var cacheControlsBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     cacheActionButtons
                     Spacer(minLength: 4)
                     if let msg = cacheActionMessage, !msg.isEmpty {
-                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryInk)
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) { cacheActionButtons }
                     if let msg = cacheActionMessage, !msg.isEmpty {
-                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(msg).font(.caption.monospacedDigit()).foregroundStyle(theme.secondaryInk)
                     }
                 }
             }
         }
+        .bentoCard(padding: 14, cornerRadius: NexusCornerRadius.modeBar)
     }
 
     @ViewBuilder
     private var cacheActionButtons: some View {
-        Button(action: onFlushFakeIp) { Label("刷新 FakeIP", systemImage: "sparkles") }
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-        Button(action: onClearDnsCache) { Label("清 DNS", systemImage: "trash") }
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-        Button { showClearAllConfirm = true } label: { Label("清空缓存", systemImage: "xmark.bin") }
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
+        cachePillButton("刷新 FakeIP", systemImage: "sparkles", tint: theme.accentText, action: onFlushFakeIp)
+        cachePillButton("清 DNS", systemImage: "trash", tint: theme.secondaryInk, action: onClearDnsCache)
+        cachePillButton("清空缓存", systemImage: "xmark.bin", tint: theme.danger) {
+            showClearAllConfirm = true
+        }
+    }
+
+    private func cachePillButton(_ title: String, systemImage: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    tint == theme.danger ? theme.danger.opacity(theme.pillFillOpacity) : theme.wellSurface,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(NexusPillButtonStyle())
     }
 
     private var rulesSection: some View {
         let filtered = filteredRules
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("规则 (\(filtered.count)/\(rules.count))")
-                    .font(.headline)
-                Spacer(minLength: 8)
-                TextField("搜索…", text: $ruleSearch)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isRuleSearchFocused)
-                    .frame(maxWidth: 260)
-                Button {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                NexusBentoSearchField("搜索生效规则…", text: $ruleSearch, accessibilityLabel: "搜索规则", focus: $isRuleSearchFocused)
+                NexusCapsuleBadge("\(filtered.count)/\(rules.count)", tint: theme.secondaryInk, fill: theme.wellSurface)
+                NexusCircleIconButton(systemImage: "arrow.clockwise", tint: theme.secondaryInk, fill: theme.wellSurface, tooltip: "刷新规则") {
                     Task { await onRefreshRules() }
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
                 }
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
             }
+            .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.modeBar)
 
             if rules.isEmpty {
                 ContentUnavailableView {
                     Label("暂无规则", systemImage: "list.bullet.rectangle")
                 } actions: {
-                    Button("刷新") {
-                        Task { await onRefreshRules() }
-                    }
-                    .buttonStyle(NexusProminentButtonStyle())
+                    Button("刷新") { Task { await onRefreshRules() } }
+                        .buttonStyle(NexusProminentButtonStyle())
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else if filtered.isEmpty {
                 ContentUnavailableView {
                     Label("未找到“\(ruleSearch)”", systemImage: "magnifyingglass")
                 } actions: {
                     Button("重置") { ruleSearch = "" }.buttonStyle(.bordered)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else {
                 let activeIndex = matchedRuleIndex
-                List(filtered) { rule in
-                    let queryable = DomainRouteExplainer.firstQueryableDomain(in: rule.summary)
-                    RuleListRow(
-                        rule: rule,
-                        isMatched: activeIndex == rule.index,
-                        queryableDomain: queryable,
-                        onQueryDomain: { host in
-                            domainInput = host
-                            subtab = .dns
-                            triggerDnsQuery()
-                        }
-                    )
-                    .contextMenu {
-                        if let queryable {
-                            Button("查询域名") {
-                                domainInput = queryable
-                                subtab = .dns
-                                triggerDnsQuery()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(filtered) { rule in
+                            let queryable = DomainRouteExplainer.firstQueryableDomain(in: rule.summary)
+                            RuleListRow(
+                                rule: rule,
+                                isMatched: activeIndex == rule.index,
+                                queryableDomain: queryable,
+                                onQueryDomain: { host in
+                                    domainInput = host
+                                    subtab = .dns
+                                    triggerDnsQuery()
+                                }
+                            )
+                            .contextMenu {
+                                if let queryable {
+                                    Button("查询域名") {
+                                        domainInput = queryable
+                                        subtab = .dns
+                                        triggerDnsQuery()
+                                    }
+                                }
+                                Button("复制条件") { NexusByteFormat.copyToClipboard(rule.summary) }
                             }
                         }
-                        Button("复制条件") { NexusByteFormat.copyToClipboard(rule.summary) }
                     }
+                    .padding(.vertical, 2)
                 }
-                .scrollContentBackground(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.bento)
             }
         }
     }

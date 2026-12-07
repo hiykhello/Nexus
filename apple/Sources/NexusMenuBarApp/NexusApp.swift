@@ -357,6 +357,7 @@ private struct MobileTrafficLeaf: View {
             onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
             onDismissConnectionDetail: { model.dismissConnectionDetail() },
             onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
+            onQuickRule: { host, target in Task { await model.addQuickConnectionRule(host: host, target: target) } },
             onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
             onCloseAllConnections: { Task { await model.closeAllConnections() } },
             onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },

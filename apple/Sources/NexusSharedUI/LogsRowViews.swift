@@ -1,0 +1,88 @@
+#if canImport(SwiftUI)
+import Foundation
+import SwiftUI
+import NexusCoreBridge
+
+/// Severity formatting helper shared between `LogsPane` and `LogRowCard`.
+internal enum LogSeverityFormatting {
+    static func matchesFilter(_ rawLevel: String, filter: String) -> Bool {
+        let lower = rawLevel.lowercased()
+        switch filter {
+        case "error": return lower == "error" || lower == "fatal"
+        case "warn": return lower == "warn" || lower == "warning"
+        default: return lower == filter
+        }
+    }
+
+    static func shortBadge(_ rawLevel: String) -> String {
+        switch rawLevel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "all": return "全部"
+        case "error", "fatal": return "ERR"
+        case "warn", "warning": return "WRN"
+        case "info": return "INF"
+        case "debug": return "DBG"
+        case "trace": return "TRC"
+        default: return String(rawLevel.uppercased().prefix(3))
+        }
+    }
+}
+
+/// FlClash `14pt` tonal log row card with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge
+/// and zero left edge vertical bars.
+internal struct LogRowCard: View {
+    let entry: LogRingEntry
+    @Environment(\.nexusTheme) private var theme
+
+    private var isErrorSeverity: Bool {
+        let lower = entry.level.lowercased()
+        return lower == "error" || lower == "fatal"
+    }
+
+    var body: some View {
+        let tint = theme.logLevelColor(entry.level)
+        let badge = LogSeverityFormatting.shortBadge(entry.level)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        HStack(alignment: .top, spacing: 8) {
+            Text(badge)
+                .font(.caption2.weight(.bold).monospaced())
+                .foregroundStyle(tint)
+                .frame(minWidth: 30)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(tint.opacity(theme.pillFillOpacity), in: Capsule())
+
+            Text(entry.domain)
+                .font(.caption2.weight(.semibold).monospaced())
+                .foregroundStyle(theme.secondaryInk)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(theme.insetSurface, in: Capsule())
+                .lineLimit(1)
+
+            Text(entry.message)
+                .font(.caption.monospaced())
+                .foregroundStyle(Color.primary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
+
+            Text("#\(entry.seq)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
+                .padding(.top, 2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            ZStack {
+                shape.fill(theme.wellSurface)
+                if isErrorSeverity {
+                    shape.fill(theme.danger.opacity(theme.isDark ? 0.10 : 0.06))
+                }
+            }
+        )
+        .clipShape(shape)
+    }
+}
+#endif

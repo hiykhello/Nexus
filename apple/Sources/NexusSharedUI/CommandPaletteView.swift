@@ -20,9 +20,11 @@ public struct CommandPaletteAction: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Global `⌘K` Command & Inline Domain Diagnostic Palette.
-/// 0ms instant open/filter, fuzzy node switch, `>` quick commands, and cancellation-safe inline
-/// `DomainRouteExplainer` + live DNS probe.
+/// FlClash Material You Bento `⌘K` Command & Inline Domain Diagnostic Palette:
+/// - `26pt` Bento sheet card over `canvasBackground`
+/// - `18pt` tonal diagnostic card with capsule pills
+/// - `14pt` tonal result rows (zero sharp left accent bar)
+/// - Normalizes canonical `proxy` / `"Proxy"` group labels to `"默认"`
 public struct CommandPaletteView: View {
     public let initialQuery: String
     public let isRunning: Bool
@@ -163,8 +165,15 @@ public struct CommandPaletteView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                searchHeader
+            VStack(alignment: .leading, spacing: 12) {
+                NexusBentoSearchField(
+                    "搜索节点、命令或输入域名诊断…",
+                    text: $query,
+                    accessibilityLabel: "命令搜索",
+                    focus: $isQueryFocused,
+                    onSubmit: { executePrimaryAction() }
+                )
+
                 if let explanation = domainExplanation {
                     CommandPaletteDiagnosticCard(
                         explanation: explanation,
@@ -180,8 +189,11 @@ public struct CommandPaletteView: View {
                         onCreateRule: onCreateRule
                     )
                 }
+
                 resultsList
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .bentoCard(padding: 16, cornerRadius: NexusCornerRadius.bento)
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvasBackground)
@@ -192,9 +204,7 @@ public struct CommandPaletteView: View {
                         .keyboardShortcut(.cancelAction)
                 }
             }
-            .onAppear {
-                isQueryFocused = true
-            }
+            .onAppear { isQueryFocused = true }
             .onChange(of: trimmedQuery) { _, _ in
                 highlightedIndex = 0
                 if normalizedDomain == nil {
@@ -240,43 +250,8 @@ public struct CommandPaletteView: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 540, idealWidth: 600, minHeight: 420, idealHeight: 480)
+        .frame(minWidth: 560, idealWidth: 620, minHeight: 440, idealHeight: 500)
         #endif
-    }
-
-    private var searchHeader: some View {
-        let increased = contrast == .increased
-        return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("搜索…", text: $query)
-                .textFieldStyle(.plain)
-                .focused($isQueryFocused)
-                .onSubmit { executePrimaryAction() }
-                .accessibilityLabel("命令搜索")
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                        #endif
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("清空输入")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(increased ? theme.strongBorder : theme.hairlineBorder, lineWidth: increased ? 1.5 : 1)
-        )
     }
 
     private struct IndexedPaletteEntry: Identifiable {
@@ -290,35 +265,30 @@ public struct CommandPaletteView: View {
         let entries = filteredEntries
         if entries.isEmpty && domainExplanation == nil {
             ContentUnavailableView {
-                Label("无匹配", systemImage: "magnifyingglass")
+                Label("无匹配项", systemImage: "magnifyingglass")
             } actions: {
                 Button("重置") { query = "" }
                     .buttonStyle(.bordered)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let rows = entries.enumerated().map { IndexedPaletteEntry(index: $0.offset, entry: $0.element) }
             ScrollViewReader { proxy in
-                List(rows) { row in
-                    let isHighlighted = row.index == highlightedIndex
-                    Button {
-                        triggerEntry(row.entry)
-                    } label: {
-                        entryRow(row.entry, isHighlighted: isHighlighted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            #if os(iOS)
-                            .frame(minHeight: 44)
-                            #endif
-                            .contentShape(Rectangle())
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(rows) { row in
+                            let isHighlighted = row.index == highlightedIndex
+                            Button {
+                                triggerEntry(row.entry)
+                            } label: {
+                                entryRowCard(row.entry, isHighlighted: isHighlighted)
+                            }
+                            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 14))
+                            .id(row.id)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .id(row.id)
-                    .listRowBackground(
-                        isHighlighted
-                            ? theme.accentFill.opacity(0.14)
-                            : Color.clear
-                    )
+                    .padding(.vertical, 2)
                 }
-                .scrollContentBackground(.hidden)
                 .onChange(of: highlightedIndex) { _, nextIdx in
                     guard nextIdx >= 0, nextIdx < rows.count else { return }
                     proxy.scrollTo(rows[nextIdx].id)
@@ -327,59 +297,104 @@ public struct CommandPaletteView: View {
         }
     }
 
-    @ViewBuilder
-    private func entryRow(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
-        switch entry {
-        case .node(let groupTag, let groupTitle, let member, let isActive, let canSelect):
-            let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
-            let hideDefaultGroup = groups.count <= 1
-                && NexusDisplayCopy.isCanonicalProxyGroup(tag: groupTag, displayName: groupTitle)
-            let subtitle: String = hideDefaultGroup
-                ? (canSelect ? "" : "自动")
-                : (canSelect ? groupTitle : "\(groupTitle) · 自动")
-            HStack(spacing: 8) {
-                Image(systemName: isActive ? "checkmark.circle.fill" : "arrow.triangle.branch")
-                    .foregroundStyle(isActive ? theme.signalEmerald : .secondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(memberTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+    private func entryRowCard(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let increased = contrast == .increased
+        let borderColor: Color = isHighlighted
+            ? theme.accentFill
+            : (increased ? theme.strongBorder : Color.clear)
+
+        return Group {
+            switch entry {
+            case .node(let groupTag, let groupTitle, let member, let isActive, let canSelect):
+                let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
+                let normalizedGroup = NexusDisplayCopy.groupDisplayTitle(tag: groupTag, displayName: groupTitle)
+                let hideDefaultGroup = groups.count <= 1
+                    && NexusDisplayCopy.isCanonicalProxyGroup(tag: groupTag, displayName: normalizedGroup)
+                let subtitle: String = hideDefaultGroup
+                    ? (canSelect ? "" : "自动")
+                    : (canSelect ? normalizedGroup : "\(normalizedGroup) · 自动")
+                HStack(spacing: 10) {
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "arrow.triangle.branch")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isActive ? theme.signalEmerald : theme.secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            isActive ? theme.signalEmerald.opacity(theme.pillFillOpacity) : theme.insetSurface,
+                            in: Circle()
+                        )
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(memberTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(theme.secondaryInk)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    RttPillView(latencyMs: GroupLatencySummary.effectiveLatency(member), state: member.state)
+                }
+            case .action(let action):
+                HStack(spacing: 10) {
+                    Image(systemName: action.systemImage)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isHighlighted ? theme.accentText : theme.secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            isHighlighted ? theme.accentFill.opacity(theme.pillFillOpacity) : theme.insetSurface,
+                            in: Circle()
+                        )
+                        .accessibilityHidden(true)
+
+                    HStack(spacing: 6) {
+                        Text(action.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
+                        if !action.subtitle.isEmpty {
+                            NexusCapsuleBadge(action.subtitle, tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if !action.shortcutHint.isEmpty {
+                        Text(action.shortcutHint)
+                            .font(.caption2.weight(.semibold).monospaced())
+                            .foregroundStyle(theme.secondaryInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(theme.insetSurface, in: Capsule())
                     }
                 }
-                Spacer(minLength: 4)
-                RttPillView(latencyMs: GroupLatencySummary.effectiveLatency(member), state: member.state)
             }
-            .padding(.vertical, 2)
-        case .action(let action):
-            HStack(spacing: 8) {
-                Image(systemName: action.systemImage)
-                    .foregroundStyle(isHighlighted ? theme.accentText : .secondary)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(action.title)
-                        .font(.subheadline.weight(.medium))
-                    if !action.subtitle.isEmpty {
-                        Text(action.subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 4)
-                if !action.shortcutHint.isEmpty {
-                    Text(action.shortcutHint)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 2)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+        .background(
+            ZStack {
+                shape.fill(isHighlighted ? theme.cardSurface : theme.wellSurface)
+                if isHighlighted {
+                    shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                }
+            }
+        )
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(borderColor, lineWidth: (isHighlighted || increased) ? 1.5 : 0.75))
+        .contentShape(shape)
     }
 
     private func moveHighlight(by delta: Int) {

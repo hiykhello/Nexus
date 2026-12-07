@@ -3,9 +3,10 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Named Routing Schemes (`路由方案`) editor subtab under `Routing` (`Schemes | Rules | DNS`).
-/// Allows switching, creating, duplicating, deleting, setting `Default Target` via virtualized picker,
-/// editing `domain_strategy`, and inspecting/toggling scheme rules.
+/// FlClash Material You Bento Routing Schemes (`路由方案`) editor subtab under `Routing`:
+/// - `22pt` scheme switcher bar with capsule pills + prominent create button
+/// - `26pt` active scheme Bento card with `18pt` `wellSurface` inset settings & concentric strategy selector
+/// - `26pt` scheme rules Bento card hosting `16pt` tonal rule cards with capsule target badges
 public struct RoutingSchemesPane: View {
     public let workspace: WorkspaceDocument
     public let pendingRuleDraftDomain: String?
@@ -58,13 +59,19 @@ public struct RoutingSchemesPane: View {
             schemeRulesCard
         }
         .sheet(isPresented: $showNewSchemeSheet) {
-            newSchemeSheet
+            NewRoutingSchemeSheet(
+                schemeName: $newSchemeName,
+                onCreate: { name in
+                    onCreateScheme(name)
+                    showNewSchemeSheet = false
+                },
+                onCancel: { showNewSchemeSheet = false }
+            )
         }
         .sheet(isPresented: $showDefaultTargetPicker) {
-            let options = TargetPickerOption.allTargets(from: workspace)
             VirtualizedTargetPickerSheet(
                 title: "默认出站",
-                options: options,
+                options: TargetPickerOption.allTargets(from: workspace),
                 selectedIds: [activeScheme.defaultTarget],
                 allowsMultiple: false,
                 onConfirm: { selected in
@@ -109,9 +116,7 @@ public struct RoutingSchemesPane: View {
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
-                if let target = pendingDeleteScheme {
-                    onDeleteScheme(target.id)
-                }
+                if let target = pendingDeleteScheme { onDeleteScheme(target.id) }
                 pendingDeleteScheme = nil
             }
             Button("取消", role: .cancel) { pendingDeleteScheme = nil }
@@ -126,8 +131,7 @@ public struct RoutingSchemesPane: View {
     }
 
     private var schemeRailBar: some View {
-        let increased = contrast == .increased
-        return HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(workspace.routingSchemes) { scheme in
@@ -135,26 +139,23 @@ public struct RoutingSchemesPane: View {
                         Button {
                             onSelectScheme(scheme.id)
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
                                 Text(scheme.name)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(selected ? .bold : .semibold))
+                                    .lineLimit(1)
                                 Text("\(scheme.rules.count)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                selected ? theme.accentFill.opacity(0.16) : theme.wellSurface,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(
-                                        selected ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
-                                        lineWidth: (selected || increased) ? 1.5 : 1
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        selected ? theme.accentFillInk.opacity(0.20) : theme.insetSurface,
+                                        in: Capsule()
                                     )
-                            )
+                            }
+                            .foregroundStyle(selected ? theme.accentFillInk : theme.secondaryInk)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(selected ? theme.accentFill : theme.wellSurface, in: Capsule())
                         }
                         .buttonStyle(NexusPillButtonStyle())
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -162,6 +163,7 @@ public struct RoutingSchemesPane: View {
                 }
             }
             .scrollIndicators(.hidden)
+
             Button {
                 newSchemeName = ""
                 showNewSchemeSheet = true
@@ -170,113 +172,183 @@ public struct RoutingSchemesPane: View {
             }
             .buttonStyle(NexusProminentButtonStyle())
         }
+        .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.modeBar)
     }
 
     private var activeSchemeCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let increased = contrast == .increased
+        let defaultTargetLabel = NexusDisplayCopy.outboundTargetDisplayTitle(
+            workspace.targetDisplayName(for: activeScheme.defaultTarget),
+            fallbackTag: activeScheme.defaultTarget
+        )
+        let defaultTint = targetTint(activeScheme.defaultTarget)
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text(activeScheme.name)
-                    .font(.headline)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
+                NexusCapsuleBadge("\(activeScheme.rules.count) 条规则", tint: theme.secondaryInk, fill: theme.wellSurface)
                 Spacer(minLength: 4)
-                Button("复制") {
-                    onDuplicateScheme(activeScheme.id)
-                }
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-                if workspace.routingSchemes.count > 1 {
-                    Button("删除", role: .destructive) {
-                        pendingDeleteScheme = activeScheme
-                    }
-                    .buttonStyle(.bordered)
-                    #if os(iOS)
-                    .frame(minHeight: 44)
-                    #endif
-                }
-            }
-
-            HStack(spacing: 10) {
-                Text("默认出站")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
                 Button {
-                    showDefaultTargetPicker = true
+                    onDuplicateScheme(activeScheme.id)
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: activeScheme.defaultTarget), fallbackTag: activeScheme.defaultTarget))
-                            .font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    Label("复制", systemImage: "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(theme.wellSurface, in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
+                .buttonStyle(NexusPillButtonStyle())
+                if workspace.routingSchemes.count > 1 {
+                    Button(role: .destructive) {
+                        pendingDeleteScheme = activeScheme
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.danger)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
+                    }
+                    .buttonStyle(NexusPillButtonStyle())
+                }
             }
 
-            HStack(spacing: 10) {
-                Text("域名策略")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Picker("域名策略", selection: Binding(
-                    get: { activeScheme.domainStrategy },
-                    set: { next in
-                        var updated = activeScheme
-                        updated.domainStrategy = next
-                        onUpdateScheme(updated)
+            NexusBentoInsetGroup {
+                HStack(spacing: 10) {
+                    Text("默认出站")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.secondaryInk)
+                    Spacer(minLength: 8)
+                    Button {
+                        showDefaultTargetPicker = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(defaultTargetLabel)
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(defaultTint)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(theme.cardSurface, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                increased ? theme.strongBorder : theme.hairlineBorder,
+                                lineWidth: increased ? 1.5 : 0.75
+                            )
+                        )
                     }
-                )) {
-                    ForEach(domainStrategies, id: \.self) { strat in
-                        Text(NexusDisplayCopy.domainStrategyTitle(strat)).tag(strat)
+                    .buttonStyle(NexusPillButtonStyle())
+                }
+
+                Rectangle().fill(theme.hairlineBorder).frame(height: 0.75)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Text("域名策略")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.secondaryInk)
+                        Spacer(minLength: 8)
+                        domainStrategySelector
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("域名策略")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.secondaryInk)
+                        domainStrategySelector
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 320)
             }
         }
-        .bentoCard(padding: 12)
+        .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
+    }
+
+    private var domainStrategySelector: some View {
+        let increased = contrast == .increased
+        return HStack(spacing: 3) {
+            ForEach(domainStrategies, id: \.self) { strat in
+                let isSelected = activeScheme.domainStrategy == strat
+                Button {
+                    var updated = activeScheme
+                    updated.domainStrategy = strat
+                    onUpdateScheme(updated)
+                } label: {
+                    Text(NexusDisplayCopy.domainStrategyTitle(strat))
+                        .font(.caption.weight(isSelected ? .bold : .semibold))
+                        .foregroundStyle(isSelected ? Color.primary : theme.secondaryInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(isSelected ? theme.cardSurface : Color.clear, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isSelected ? (increased ? theme.strongBorder : theme.hairlineBorder) : Color.clear,
+                                lineWidth: increased ? 1.5 : 0.75
+                            )
+                        )
+                }
+                .buttonStyle(NexusPillButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(theme.insetSurface, in: Capsule())
     }
 
     private var schemeRulesCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("规则 (\(activeScheme.rules.count))")
-                    .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("方案规则")
+                    .font(.headline.weight(.bold))
+                NexusCapsuleBadge("\(activeScheme.rules.count)", tint: theme.secondaryInk, fill: theme.wellSurface)
                 Spacer()
                 Button {
                     initialRuleDomain = ""
                     showAddRuleSheet = true
                 } label: {
-                    Label("添加", systemImage: "plus")
+                    Label("添加规则", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accentText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
                 }
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
+                .buttonStyle(NexusPillButtonStyle())
             }
 
             if activeScheme.rules.isEmpty {
                 ContentUnavailableView("暂无规则", systemImage: "list.bullet.rectangle")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(activeScheme.rules) { rule in
-                        schemeRuleRow(rule)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(activeScheme.rules) { rule in
+                            schemeRuleRow(rule)
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .scrollContentBackground(.hidden)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
     }
 
     private func schemeRuleRow(_ rule: WorkspaceRoutingRule) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
         let condition = ruleConditionSummary(rule)
+        let targetTitle = NexusDisplayCopy.outboundTargetDisplayTitle(
+            workspace.targetDisplayName(for: rule.target),
+            fallbackTag: rule.target
+        )
+        let tint = targetTint(rule.target)
+
         return HStack(spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { rule.enabled },
@@ -289,52 +361,49 @@ public struct RoutingSchemesPane: View {
                 }
             ))
             .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
             .accessibilityLabel("启用规则")
             .disabled(rule.locked)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(condition)
-                        .font(.caption.monospaced())
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if rule.locked {
-                        Image(systemName: "lock.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    if rule.targetMissing {
-                        Text("目标缺失")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(theme.danger)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
-                    }
+            HStack(spacing: 6) {
+                Text(condition)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(rule.enabled ? Color.primary : theme.secondaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if rule.locked {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryInk)
+                }
+                if rule.targetMissing {
+                    NexusCapsuleBadge("目标缺失", tint: theme.danger, fill: theme.danger.opacity(theme.pillFillOpacity))
                 }
             }
+
             Spacer(minLength: 4)
-            Text(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: rule.target), fallbackTag: rule.target))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(targetTint(rule.target))
-                .lineLimit(1)
+
+            NexusCapsuleBadge(targetTitle, tint: tint, fill: tint.opacity(theme.pillFillOpacity))
+
             if !rule.locked {
-                Button(role: .destructive) {
+                NexusCircleIconButton(
+                    systemImage: "trash",
+                    tint: theme.danger,
+                    fill: theme.danger.opacity(theme.pillFillOpacity),
+                    tooltip: "删除规则",
+                    role: .destructive
+                ) {
                     var updated = activeScheme
                     updated.rules.removeAll { $0.id == rule.id }
                     onUpdateScheme(updated)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption)
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                        #endif
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("删除规则")
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(theme.wellSurface, in: shape)
+        .opacity(rule.enabled ? 1.0 : 0.68)
     }
 
     private func ruleConditionSummary(_ rule: WorkspaceRoutingRule) -> String {
@@ -353,121 +422,6 @@ public struct RoutingSchemesPane: View {
         case "block", "reject": return theme.danger
         default: return theme.accentText
         }
-    }
-
-    private var newSchemeSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextField("名称", text: $newSchemeName)
-                    .textFieldStyle(.roundedBorder)
-                Spacer(minLength: 0)
-            }
-            .padding()
-            .navigationTitle("新建方案")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showNewSchemeSheet = false }
-                        .keyboardShortcut(.cancelAction)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        let name = newSchemeName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !name.isEmpty {
-                            onCreateScheme(name)
-                            showNewSchemeSheet = false
-                        }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(newSchemeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 340, minHeight: 150)
-        #endif
-    }
-}
-
-private struct AddSchemeRuleSheet: View {
-    let workspace: WorkspaceDocument
-    let onAdd: (WorkspaceRoutingRule) -> Void
-    let onCancel: () -> Void
-
-    @State private var domainInput: String
-    @State private var ipInput: String = ""
-    @State private var selectedTarget: String = WorkspaceDocument.canonicalProxyGroupId
-    @State private var showTargetPicker: Bool = false
-
-    init(
-        workspace: WorkspaceDocument,
-        initialDomain: String = "",
-        onAdd: @escaping (WorkspaceRoutingRule) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.workspace = workspace
-        self.onAdd = onAdd
-        self.onCancel = onCancel
-        self._domainInput = State(initialValue: initialDomain)
-    }
-
-    private var isValid: Bool {
-        !domainInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !ipInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("域名", text: $domainInput)
-                TextField("IP / CIDR", text: $ipInput)
-                HStack {
-                    Text("目标")
-                    Spacer()
-                    Button(NexusDisplayCopy.outboundTargetDisplayTitle(workspace.targetDisplayName(for: selectedTarget), fallbackTag: selectedTarget)) {
-                        showTargetPicker = true
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("添加规则")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
-                        let domains = domainInput.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                        let ips = ipInput.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                        let rule = WorkspaceRoutingRule(
-                            id: WorkspaceTagGenerator.makeFreshV2ID(prefix: "rule_"),
-                            enabled: true,
-                            target: selectedTarget,
-                            domains: domains,
-                            ips: ips
-                        )
-                        onAdd(rule)
-                    }
-                    .disabled(!isValid)
-                }
-            }
-            .sheet(isPresented: $showTargetPicker) {
-                VirtualizedTargetPickerSheet(
-                    title: "选择目标",
-                    options: TargetPickerOption.allTargets(from: workspace),
-                    selectedIds: [selectedTarget],
-                    allowsMultiple: false,
-                    onConfirm: { ids in
-                        if let first = ids.first { selectedTarget = first }
-                        showTargetPicker = false
-                    },
-                    onCancel: { showTargetPicker = false }
-                )
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 400, minHeight: 240)
-        #endif
     }
 }
 #endif

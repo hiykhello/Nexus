@@ -3,12 +3,13 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Protocol-specific credential & parameter sections rendered inside `NodeEndpointEditorSheet`.
+/// FlClash Bento-harmonized protocol-specific credential & parameter sections rendered inside `NodeEndpointEditorSheet`.
 internal struct NodeEndpointProtocolFieldsSection: View {
     @Binding var draft: NodeEndpointDraft
+    @Environment(\.nexusTheme) private var theme
 
     var body: some View {
-        Section(draft.proto.displayTitle) {
+        Section {
             switch draft.proto {
             case .vless:
                 SecureField("UUID", text: $draft.password)
@@ -181,19 +182,32 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                 TextField("通告路由 (CIDR)", text: $draft.masqueAdvertiseRoutesText)
                 TextField("远端公钥", text: $draft.extra.masqueRemotePublicKey)
             }
+        } header: {
+            HStack(spacing: 6) {
+                Text(draft.proto.displayTitle)
+                NexusCapsuleBadge("协议参数", tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
+            }
         }
+        #if os(iOS)
+        .listRowBackground(theme.cardSurface)
+        #endif
     }
 }
 
 internal struct NodeEndpointTlsSection: View {
     @Binding var draft: NodeEndpointDraft
+    @Environment(\.nexusTheme) private var theme
+
+    private var tlsActive: Bool {
+        draft.tls.enabled || (draft.proto != .http && draft.proto != .vless)
+    }
 
     var body: some View {
-        Section("TLS") {
+        Section {
             if draft.proto == .http || draft.proto == .vless {
                 Toggle("TLS", isOn: $draft.tls.enabled)
             }
-            if draft.tls.enabled || (draft.proto != .http && draft.proto != .vless) {
+            if tlsActive {
                 TextField("SNI", text: $draft.tls.sni)
                 TextField("TLS 指纹", text: $draft.tls.fingerprint)
                 TextField("ALPN", text: $draft.alpnText)
@@ -205,24 +219,34 @@ internal struct NodeEndpointTlsSection: View {
                     }
                 }
                 if draft.proto == .openvpnClient || draft.proto == .openconnect {
-                    TextField("CA 证书", text: $draft.tls.caPem, axis: .vertical)
-                        .lineLimit(2...4)
-                    TextField("客户端证书", text: $draft.tls.clientCertPem, axis: .vertical)
-                        .lineLimit(2...4)
-                    TextField("客户端私钥", text: $draft.tls.clientKeyPem, axis: .vertical)
-                        .lineLimit(2...4)
+                    TextField("CA 证书", text: $draft.tls.caPem, axis: .vertical).lineLimit(2...4)
+                    TextField("客户端证书", text: $draft.tls.clientCertPem, axis: .vertical).lineLimit(2...4)
+                    TextField("客户端私钥", text: $draft.tls.clientKeyPem, axis: .vertical).lineLimit(2...4)
                 }
                 Toggle("TLS 分片", isOn: $draft.tls.fragment)
             }
+        } header: {
+            HStack(spacing: 6) {
+                Text("TLS")
+                if !draft.tls.realityPublicKey.isEmpty {
+                    NexusCapsuleBadge("REALITY", tint: theme.signalEmerald, fill: theme.signalEmerald.opacity(theme.pillFillOpacity))
+                } else if tlsActive {
+                    NexusCapsuleBadge("已启用", tint: theme.signalEmerald, fill: theme.signalEmerald.opacity(theme.pillFillOpacity))
+                }
+            }
         }
+        #if os(iOS)
+        .listRowBackground(theme.cardSurface)
+        #endif
     }
 }
 
 internal struct NodeEndpointTransportSection: View {
     @Binding var draft: NodeEndpointDraft
+    @Environment(\.nexusTheme) private var theme
 
     var body: some View {
-        Section("传输层") {
+        Section {
             Picker("传输协议", selection: $draft.transport.type) {
                 Text("直连 TCP").tag("")
                 Text("WebSocket").tag("websocket")
@@ -241,15 +265,26 @@ internal struct NodeEndpointTransportSection: View {
                     TextField("Path", text: $draft.transport.path)
                 }
             }
+        } header: {
+            HStack(spacing: 6) {
+                Text("传输层")
+                if !draft.transport.type.isEmpty {
+                    NexusCapsuleBadge(draft.transport.type.uppercased(), tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
+                }
+            }
         }
+        #if os(iOS)
+        .listRowBackground(theme.cardSurface)
+        #endif
     }
 }
 
 internal struct NodeEndpointMultiplexSection: View {
     @Binding var draft: NodeEndpointDraft
+    @Environment(\.nexusTheme) private var theme
 
     var body: some View {
-        Section("多路复用") {
+        Section {
             Toggle("多路复用", isOn: $draft.multiplex.enabled)
             if draft.multiplex.enabled {
                 Picker("协议", selection: $draft.multiplex.protocolName) {
@@ -259,15 +294,26 @@ internal struct NodeEndpointMultiplexSection: View {
                 .pickerStyle(.segmented)
                 Toggle("填充混淆", isOn: $draft.multiplex.padding)
             }
+        } header: {
+            HStack(spacing: 6) {
+                Text("多路复用")
+                if draft.multiplex.enabled {
+                    NexusCapsuleBadge(draft.multiplex.protocolName, tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
+                }
+            }
         }
+        #if os(iOS)
+        .listRowBackground(theme.cardSurface)
+        #endif
     }
 }
 
 internal struct NodeEndpointL3OptionsSection: View {
     @Binding var draft: NodeEndpointDraft
+    @Environment(\.nexusTheme) private var theme
 
     var body: some View {
-        Section("选项") {
+        Section {
             if draft.proto != .tailscale {
                 TextField("MTU", text: $draft.mtuText)
             }
@@ -282,7 +328,15 @@ internal struct NodeEndpointL3OptionsSection: View {
                 TextField("接口", text: $draft.extra.endpointInterfaceName)
             }
             Toggle("按需连接", isOn: $draft.extra.endpointOnDemand)
+        } header: {
+            HStack(spacing: 6) {
+                Text("网络选项")
+                NexusCapsuleBadge("L3", tint: theme.secondaryInk, fill: theme.wellSurface)
+            }
         }
+        #if os(iOS)
+        .listRowBackground(theme.cardSurface)
+        #endif
     }
 }
 #endif

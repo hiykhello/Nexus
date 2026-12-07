@@ -95,5 +95,46 @@ extension NexusAppModel {
     func consumePendingRuleDraftDomain() {
         pendingRuleDraftDomain = nil
     }
+
+    func addQuickConnectionRule(host: String, target: String) async {
+        let clean = DomainRouteExplainer.normalizeHost(host)
+        guard !clean.isEmpty else { return }
+        let normalizedTarget = WorkspaceTagGenerator.normalizeTargetRef(target)
+        var scheme = workspace.activeRoutingScheme()
+        let isIp = clean.contains(":") || clean.allSatisfy { $0.isNumber || $0 == "." }
+        if isIp {
+            let cidr = clean.contains(":") ? "\(clean)/128" : "\(clean)/32"
+            if let idx = scheme.rules.firstIndex(where: { !$0.locked && $0.ips == [cidr] && $0.domains.isEmpty }) {
+                scheme.rules[idx].target = normalizedTarget
+                scheme.rules[idx].enabled = true
+            } else {
+                scheme.rules.insert(
+                    WorkspaceRoutingRule(
+                        id: WorkspaceTagGenerator.makeFreshV2ID(prefix: "rule_"),
+                        enabled: true,
+                        target: normalizedTarget,
+                        ips: [cidr]
+                    ),
+                    at: 0
+                )
+            }
+        } else {
+            if let idx = scheme.rules.firstIndex(where: { !$0.locked && $0.domains == [clean] && $0.ips.isEmpty }) {
+                scheme.rules[idx].target = normalizedTarget
+                scheme.rules[idx].enabled = true
+            } else {
+                scheme.rules.insert(
+                    WorkspaceRoutingRule(
+                        id: WorkspaceTagGenerator.makeFreshV2ID(prefix: "rule_"),
+                        enabled: true,
+                        target: normalizedTarget,
+                        domains: [clean]
+                    ),
+                    at: 0
+                )
+            }
+        }
+        await updateRoutingScheme(scheme)
+    }
 }
 #endif

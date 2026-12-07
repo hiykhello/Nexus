@@ -10,7 +10,7 @@ public enum TrafficSubtab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Unified `Traffic` (`流量`) container switching cleanly between active `Connections` and live `Logs`.
+/// Unified FlClash Bento `Traffic` (`流量`) container switching cleanly between active `Connections` and live `Logs`.
 public struct TrafficContainerView: View {
     @Binding public var subtab: TrafficSubtab
     public let connections: [ActiveConnectionSnapshot]
@@ -28,6 +28,7 @@ public struct TrafficContainerView: View {
     public let onInspectConnection: (String) -> Void
     public let onDismissConnectionDetail: () -> Void
     public let onDiagnoseDomain: ((String) -> Void)?
+    public let onQuickRule: ((String, String) -> Void)?
     public let onCloseConnection: (String) -> Void
     public let onCloseAllConnections: () -> Void
     public let onApplyLogLevel: (String) -> Void
@@ -35,6 +36,10 @@ public struct TrafficContainerView: View {
     public let onClearLogs: () -> Void
     public let onToggleLogPause: (() -> Void)?
     public let onExportLogs: ((String) -> Void)?
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusTheme) private var theme
 
     public init(
         subtab: Binding<TrafficSubtab>,
@@ -53,6 +58,7 @@ public struct TrafficContainerView: View {
         onInspectConnection: @escaping (String) -> Void,
         onDismissConnectionDetail: @escaping () -> Void = {},
         onDiagnoseDomain: ((String) -> Void)? = nil,
+        onQuickRule: ((String, String) -> Void)? = nil,
         onCloseConnection: @escaping (String) -> Void,
         onCloseAllConnections: @escaping () -> Void,
         onApplyLogLevel: @escaping (String) -> Void,
@@ -77,6 +83,7 @@ public struct TrafficContainerView: View {
         self.onInspectConnection = onInspectConnection
         self.onDismissConnectionDetail = onDismissConnectionDetail
         self.onDiagnoseDomain = onDiagnoseDomain
+        self.onQuickRule = onQuickRule
         self.onCloseConnection = onCloseConnection
         self.onCloseAllConnections = onCloseAllConnections
         self.onApplyLogLevel = onApplyLogLevel
@@ -88,14 +95,8 @@ public struct TrafficContainerView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker("流量视图", selection: $subtab) {
-                ForEach(TrafficSubtab.allCases) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top])
+            subtabBentoBar
+                .padding([.horizontal, .top])
 
             switch subtab {
             case .connections:
@@ -109,6 +110,7 @@ public struct TrafficContainerView: View {
                     onInspect: onInspectConnection,
                     onDismissDetail: onDismissConnectionDetail,
                     onDiagnoseDomain: onDiagnoseDomain,
+                    onQuickRule: onQuickRule,
                     onClose: onCloseConnection,
                     onCloseAll: onCloseAllConnections
                 )
@@ -131,6 +133,74 @@ public struct TrafficContainerView: View {
                 )
             }
         }
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: subtab)
+        #endif
+    }
+
+    private var subtabBentoBar: some View {
+        let outerShape = RoundedRectangle(cornerRadius: NexusCornerRadius.modeBar, style: .continuous)
+        let trackShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let increased = contrast == .increased
+
+        return HStack(spacing: 4) {
+            ForEach(TrafficSubtab.allCases) { tab in
+                let isSelected = subtab == tab
+                Button {
+                    subtab = tab
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab == .connections ? "network" : "text.alignleft")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(tab.rawValue)
+                            .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                        if tab == .connections {
+                            Text("\(connections.count)")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(
+                                    isSelected
+                                        ? theme.accentFillInk.opacity(0.18)
+                                        : theme.insetSurface,
+                                    in: Capsule()
+                                )
+                        } else if isStreamingLogs {
+                            Circle()
+                                .fill(isLogsPaused ? theme.warning : (isSelected ? theme.accentFillInk : theme.signalEmerald))
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .foregroundStyle(isSelected ? theme.accentFillInk : theme.secondaryInk)
+                    .frame(maxWidth: .infinity)
+                    #if os(iOS)
+                    .frame(minHeight: 40)
+                    #else
+                    .frame(minHeight: 34)
+                    #endif
+                    .background(
+                        isSelected ? theme.accentFill : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(theme.wellSurface, in: trackShape)
+        .padding(6)
+        .background(theme.cardSurface, in: outerShape)
+        .overlay(
+            outerShape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 }
 #endif

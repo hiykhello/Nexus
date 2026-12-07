@@ -3,7 +3,10 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Subscriptions (`订阅`) subtab under `Proxies` (`Groups | Nodes | Subs`). Never labeled "Groups".
+/// FlClash Material You Bento Subscriptions (`订阅`) subtab under `Proxies` (`Groups | Nodes | Subs`):
+/// - `22pt` Bento header bar with count capsule & prominent add CTA
+/// - `26pt` continuous-corner FlClash Subscription Bento cards with node-count pill, circular icon
+///   actions, clean rounded `8pt` quota bar, usage/expiry metadata, and URL readout
 public struct ProxiesSubscriptionsPane: View {
     public let workspace: WorkspaceDocument
     public let onAddSubscription: (String, String, WorkspaceSubscriptionKind) -> Void
@@ -30,10 +33,11 @@ public struct ProxiesSubscriptionsPane: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("订阅 (\(workspace.subscriptions.count))")
-                    .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("订阅")
+                    .font(.headline.weight(.bold))
+                NexusCapsuleBadge("\(workspace.subscriptions.count)", tint: theme.secondaryInk, fill: theme.wellSurface)
                 Spacer()
                 Button {
                     draftName = ""
@@ -45,58 +49,41 @@ public struct ProxiesSubscriptionsPane: View {
                 }
                 .buttonStyle(NexusProminentButtonStyle())
             }
+            .bentoCard(padding: 14, cornerRadius: NexusCornerRadius.modeBar)
 
             if workspace.subscriptions.isEmpty {
                 ContentUnavailableView {
                     Label("暂无订阅", systemImage: "antenna.radiowaves.left.and.right")
                 } actions: {
-                    Button("添加") { showAddSheet = true }
-                        .buttonStyle(NexusProminentButtonStyle())
+                    Button("添加订阅") {
+                        draftName = ""
+                        draftURL = ""
+                        draftKind = .nodeList
+                        showAddSheet = true
+                    }
+                    .buttonStyle(NexusProminentButtonStyle())
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else {
-                List(workspace.subscriptions) { sub in
-                    subscriptionRow(sub)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("删除", role: .destructive) { pendingDeleteSub = sub }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(workspace.subscriptions) { sub in
+                            let nodeCount = workspace.outbounds.filter { $0.subscriptionId == sub.id }.count
+                            SubscriptionBentoCard(
+                                subscription: sub,
+                                nodeCount: nodeCount,
+                                onRefresh: { onRefreshSubscription(sub.id) },
+                                onDelete: { pendingDeleteSub = sub }
+                            )
                         }
+                    }
+                    .padding(.bottom, 8)
                 }
-                .scrollContentBackground(.hidden)
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            NavigationStack {
-                Form {
-                    TextField("名称", text: $draftName)
-                    TextField("订阅链接", text: $draftURL)
-                    Picker("类型", selection: $draftKind) {
-                        ForEach(WorkspaceSubscriptionKind.allCases, id: \.self) { kind in
-                            Text(kind.badgeTitle).tag(kind)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .formStyle(.grouped)
-                .navigationTitle("添加订阅")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { showAddSheet = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("添加") {
-                            let url = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !url.isEmpty {
-                                onAddSubscription(name.isEmpty ? "订阅" : name, url, draftKind)
-                                showAddSheet = false
-                            }
-                        }
-                        .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            #if os(macOS)
-            .frame(minWidth: 400, minHeight: 220)
-            #endif
+            addSubscriptionSheet
         }
         .confirmationDialog(
             "删除订阅“\(pendingDeleteSub?.displayName ?? "")”？",
@@ -114,163 +101,251 @@ public struct ProxiesSubscriptionsPane: View {
         }
     }
 
-    private func subscriptionRow(_ sub: WorkspaceSubscriptionItem) -> some View {
-        let nodeCount = workspace.outbounds.filter { $0.subscriptionId == sub.id }.count
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(sub.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(sub.kind.badgeTitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(theme.wellSurface, in: Capsule())
-                Text("\(nodeCount) 节点")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                if sub.defaultDetourBroken {
-                    Text("前置缺失")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.danger)
-                }
-                Spacer()
-                Button("更新") { onRefreshSubscription(sub.id) }
-                    .buttonStyle(.bordered)
-                    #if os(iOS)
-                    .frame(minHeight: 44)
-                    #else
-                    .controlSize(.small)
-                    #endif
-                Button(role: .destructive) { pendingDeleteSub = sub } label: {
-                    Image(systemName: "trash")
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                        #endif
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("删除订阅")
-            }
-            if !sub.url.isEmpty {
-                let displayURL = WorkspaceSecretVault.hasAnyKeychainScheme(sub.url)
-                    ? "钥匙串凭据"
-                    : sub.url
-                Text(displayURL)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            if sub.usage.hasQuota {
-                let used = UInt64(max(0, sub.usage.usedBytes))
-                let total = UInt64(max(1, sub.usage.totalBytes))
-                let fraction = min(1.0, Double(used) / Double(total))
-                ProgressView(value: fraction)
-                    .tint(fraction >= 0.90 ? theme.danger : (fraction >= 0.75 ? theme.warning : theme.signalEmeraldFill))
-                Text("\(NexusByteFormat.bytes(used)) / \(NexusByteFormat.bytes(total))")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-/// Modal editor for creating a Policy Group (`策略组`) with virtualized member selection.
-internal struct GroupEditorSheet: View {
-    let workspace: WorkspaceDocument
-    let onSave: (WorkspaceGroup) -> Void
-    let onCancel: () -> Void
-
-    @State private var name: String = ""
-    @State private var mode: String = "selector"
-    @State private var subscriptionFilter: String = "*"
-    @State private var includeRegex: String = ""
-    @State private var excludeRegex: String = ""
-    @State private var staticMembers: [String] = []
-    @State private var showMemberPicker: Bool = false
-
-    private let modes = ["selector", "url-test", "fallback", "load-balance"]
-
-    var body: some View {
+    private var addSubscriptionSheet: some View {
         NavigationStack {
-            Form {
-                TextField("名称", text: $name)
-                Picker("模式", selection: $mode) {
-                    ForEach(modes, id: \.self) { m in Text(NexusDisplayCopy.groupModeTitle(m)).tag(m) }
-                }
-                Picker("订阅", selection: $subscriptionFilter) {
-                    Text("全部订阅").tag("*")
-                    Text("无").tag("")
-                    ForEach(workspace.subscriptions) { sub in
-                        Text(sub.displayName).tag(sub.id)
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    NexusBentoInsetGroup {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("名称")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                            TextField("例如：主力订阅", text: $draftName)
+                                .textFieldStyle(.plain)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("订阅链接")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                            TextField("https://…", text: $draftURL)
+                                .textFieldStyle(.plain)
+                                .font(.caption.monospaced())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("订阅类型")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                            HStack(spacing: 4) {
+                                ForEach(WorkspaceSubscriptionKind.allCases, id: \.self) { kind in
+                                    let selected = draftKind == kind
+                                    Button {
+                                        draftKind = kind
+                                    } label: {
+                                        Text(kind.badgeTitle)
+                                            .font(.caption.weight(selected ? .bold : .semibold))
+                                            .foregroundStyle(selected ? theme.accentFillInk : theme.secondaryInk)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 7)
+                                            .background(selected ? theme.accentFill : Color.clear, in: Capsule())
+                                    }
+                                    .buttonStyle(NexusPillButtonStyle())
+                                    .accessibilityAddTraits(selected ? .isSelected : [])
+                                }
+                            }
+                            .padding(3)
+                            .background(theme.cardSurface, in: Capsule())
+                        }
                     }
                 }
-                TextField("包含正则", text: $includeRegex)
-                TextField("排除正则", text: $excludeRegex)
-                HStack {
-                    Text("静态成员")
-                    Spacer()
-                    Button("已选 \(staticMembers.count) 项") { showMemberPicker = true }
-                        .buttonStyle(.bordered)
-                        #if os(iOS)
-                        .frame(minHeight: 44)
-                        #endif
-                }
+                .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
+                Spacer(minLength: 0)
             }
-            .formStyle(.grouped)
-            .navigationTitle("新建策略组")
+            .padding()
+            .background(theme.canvasBackground)
+            .navigationTitle("添加订阅")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: onCancel)
+                    Button("取消") { showAddSheet = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("创建") {
-                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let id = WorkspaceTagGenerator.makeFreshV2ID(
-                            prefix: "grp_",
-                            existing: Set(workspace.groups.map(\.id))
-                        )
-                        var filters: [WorkspaceGroupFilter] = []
-                        if !subscriptionFilter.isEmpty {
-                            filters.append(WorkspaceGroupFilter(
-                                subscriptionId: subscriptionFilter,
-                                includeRegex: includeRegex.trimmingCharacters(in: .whitespacesAndNewlines),
-                                excludeRegex: excludeRegex.trimmingCharacters(in: .whitespacesAndNewlines)
-                            ))
+                    Button("添加") {
+                        let url = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !url.isEmpty {
+                            onAddSubscription(name.isEmpty ? "订阅" : name, url, draftKind)
+                            showAddSheet = false
                         }
-                        let grp = WorkspaceGroup(
-                            id: id,
-                            name: cleanName.isEmpty ? "策略组" : cleanName,
-                            mode: mode,
-                            staticMembers: staticMembers,
-                            filters: filters,
-                            sortOrder: workspace.groups.count
-                        )
-                        onSave(grp)
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }
-            .sheet(isPresented: $showMemberPicker) {
-                VirtualizedTargetPickerSheet(
-                    title: "选择成员",
-                    options: TargetPickerOption.allTargets(from: workspace),
-                    selectedIds: staticMembers,
-                    allowsMultiple: true,
-                    onConfirm: { ids in
-                        staticMembers = ids
-                        showMemberPicker = false
-                    },
-                    onCancel: { showMemberPicker = false }
-                )
             }
         }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 300)
         #endif
+    }
+}
+
+private struct SubscriptionBentoCard: View {
+    let subscription: WorkspaceSubscriptionItem
+    let nodeCount: Int
+    let onRefresh: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.nexusTheme) private var theme
+
+    private var displayURL: String? {
+        guard !subscription.url.isEmpty else { return nil }
+        return WorkspaceSecretVault.hasAnyKeychainScheme(subscription.url)
+            ? "钥匙串凭据"
+            : subscription.url
+    }
+
+    private var expiryInfo: (text: String, isExpired: Bool)? {
+        guard subscription.usage.expireUnixSec > 0 else { return nil }
+        let expireDate = Date(timeIntervalSince1970: TimeInterval(subscription.usage.expireUnixSec))
+        let cal = Calendar(identifier: .gregorian)
+        let comps = cal.dateComponents([.year, .month, .day], from: expireDate)
+        let y = comps.year ?? 1970
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        let formatted = String(format: "%04d-%02d-%02d", y, m, d)
+        let expired = expireDate < Date()
+        return (expired ? "已过期 \(formatted)" : "到期 \(formatted)", expired)
+    }
+
+    var body: some View {
+        let used = UInt64(max(0, subscription.usage.usedBytes))
+        let total = UInt64(max(1, subscription.usage.totalBytes))
+        let fraction = subscription.usage.hasQuota ? min(1.0, Double(used) / Double(total)) : 0
+        let barTint: Color = fraction >= 0.90
+            ? theme.danger
+            : (fraction >= 0.75 ? theme.warning : theme.signalEmeraldFill)
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(subscription.displayName)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    HStack(spacing: 6) {
+                        NexusCapsuleBadge(
+                            "\(nodeCount) 节点",
+                            tint: theme.accentText,
+                            fill: theme.accentFill.opacity(theme.pillFillOpacity)
+                        )
+                        NexusCapsuleBadge(
+                            subscription.kind.badgeTitle,
+                            tint: theme.secondaryInk,
+                            fill: theme.wellSurface
+                        )
+                        if subscription.defaultDetourBroken {
+                            NexusCapsuleBadge(
+                                "前置缺失",
+                                tint: theme.danger,
+                                fill: theme.danger.opacity(theme.pillFillOpacity)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 8) {
+                    NexusCircleIconButton(
+                        systemImage: "arrow.clockwise",
+                        tint: theme.accentText,
+                        fill: theme.accentFill.opacity(theme.pillFillOpacity),
+                        tooltip: "更新订阅",
+                        action: onRefresh
+                    )
+                    NexusCircleIconButton(
+                        systemImage: "trash",
+                        tint: theme.danger,
+                        fill: theme.danger.opacity(theme.pillFillOpacity),
+                        tooltip: "删除订阅",
+                        role: .destructive,
+                        action: onDelete
+                    )
+                }
+            }
+
+            if displayURL != nil || subscription.usage.hasQuota || expiryInfo != nil {
+                NexusBentoInsetGroup(padding: 12) {
+                    if let url = displayURL {
+                        HStack(spacing: 6) {
+                            Image(systemName: "link")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                                .accessibilityHidden(true)
+                            Text(url)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(theme.secondaryInk)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+
+                    if subscription.usage.hasQuota {
+                        SubscriptionQuotaBar(fraction: fraction, tint: barTint)
+                    }
+
+                    if subscription.usage.hasQuota || expiryInfo != nil {
+                        HStack(spacing: 8) {
+                            if subscription.usage.hasQuota {
+                                Text("\(NexusByteFormat.bytes(used)) / \(NexusByteFormat.bytes(total))")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(Color.primary)
+                                Text(String(format: "%.0f%%", fraction * 100))
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(barTint)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(barTint.opacity(theme.pillFillOpacity), in: Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            if let expiry = expiryInfo {
+                                Text(expiry.text)
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(expiry.isExpired ? theme.danger : theme.secondaryInk)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        expiry.isExpired ? theme.danger.opacity(theme.pillFillOpacity) : theme.cardSurface,
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
+    }
+}
+
+/// Clean rounded `8pt` quota bar rendered with Canvas for crisp FlClash Bento aesthetics.
+private struct SubscriptionQuotaBar: View {
+    let fraction: Double
+    let tint: Color
+    @Environment(\.nexusTheme) private var theme
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let trackRect = CGRect(origin: .zero, size: size)
+            context.fill(Path(roundedRect: trackRect, cornerRadius: 4), with: .color(theme.insetSurface))
+            let clamped = min(1.0, max(0.0, fraction))
+            if clamped > 0 {
+                let width = min(size.width, max(8.0, size.width * CGFloat(clamped)))
+                let fillRect = CGRect(x: 0, y: 0, width: width, height: size.height)
+                context.fill(Path(roundedRect: fillRect, cornerRadius: 4), with: .color(tint))
+            }
+        }
+        .frame(height: 8)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 #endif

@@ -3,8 +3,9 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Inline domain diagnostic card rendered inside `CommandPaletteView`, combining local ordered-rule
-/// estimation, live DNS resolution with FakeIP pool hit badge, FakeIP flush, and 1-click rule creation.
+/// FlClash `18pt` tonal inline domain diagnostic card rendered inside `CommandPaletteView`,
+/// combining local ordered-rule estimation, live DNS resolution with FakeIP pool hit badge,
+/// FakeIP flush, and 1-click rule creation using capsule pills.
 internal struct CommandPaletteDiagnosticCard: View {
     let explanation: DomainRouteExplanation
     let groups: [OutboundGroupSnapshot]
@@ -18,55 +19,74 @@ internal struct CommandPaletteDiagnosticCard: View {
     let onFlushFakeIp: () -> Void
     let onCreateRule: ((String) -> Void)?
 
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
+    private var targetTint: Color {
+        let lower = explanation.targetTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "direct" { return theme.signalEmerald }
+        if lower == "block" || lower == "reject" { return theme.danger }
+        return theme.accentText
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let increased = contrast == .increased
+
+        VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     domainHeaderTitle
                     Spacer(minLength: 4)
                     headerActions
                 }
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     domainHeaderTitle
-                    HStack(spacing: 8) {
-                        headerActions
-                    }
+                    HStack(spacing: 8) { headerActions }
                 }
             }
 
             routeSummaryRow
 
             if !isRunning {
-                Text("待机")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                NexusCapsuleBadge("核心待机", tint: theme.secondaryInk, fill: theme.cardSurface)
             } else if let err = liveDnsError, !err.isEmpty {
-                Text("查询失败：\(err)")
-                    .font(.caption2)
+                Label("查询失败：\(err)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.danger)
             } else if let resp = liveDnsResult {
-                Divider()
+                Rectangle()
+                    .fill(theme.hairlineBorder)
+                    .frame(height: 0.75)
                 dnsResultRow(resp)
             }
         }
-        .bentoCard(padding: 10, cornerRadius: 12)
+        .padding(14)
+        .background(theme.wellSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 
     private var domainHeaderTitle: some View {
         HStack(spacing: 8) {
             Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                .font(.caption.weight(.bold))
                 .foregroundStyle(theme.accentText)
+                .frame(width: 26, height: 26)
+                .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Circle())
                 .accessibilityHidden(true)
+
             Text(explanation.domain)
-                .font(.subheadline.weight(.semibold).monospaced())
+                .font(.subheadline.weight(.bold).monospaced())
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text(explanation.estimateNote)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+
+            NexusCapsuleBadge(explanation.estimateNote, tint: theme.secondaryInk, fill: theme.cardSurface)
         }
     }
 
@@ -74,24 +94,28 @@ internal struct CommandPaletteDiagnosticCard: View {
     private var headerActions: some View {
         DeferredSpinnerView(isActive: isQueryingDns)
         if let onCreateRule {
-            Button("创建规则") {
+            Button {
                 onCreateRule(explanation.domain)
+            } label: {
+                Label("创建规则", systemImage: "plus")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.accentText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
             }
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #else
-            .controlSize(.small)
-            #endif
+            .buttonStyle(NexusPillButtonStyle())
         }
-        Button("DNS 查询", action: onProbeDns)
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #else
-            .controlSize(.small)
-            #endif
-            .disabled(!isRunning || isQueryingDns)
+        Button(action: onProbeDns) {
+            Label("DNS 查询", systemImage: "magnifyingglass")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle((!isRunning || isQueryingDns) ? theme.secondaryInk : Color.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(theme.cardSurface, in: Capsule())
+        }
+        .buttonStyle(NexusPillButtonStyle())
+        .disabled(!isRunning || isQueryingDns)
     }
 
     private var routeSummaryRow: some View {
@@ -99,30 +123,39 @@ internal struct CommandPaletteDiagnosticCard: View {
             "#\($0) · \(explanation.matchedRuleSummary)"
         } ?? explanation.matchedRuleSummary
         let targetLabel = resolvedTargetDisplayTitle(for: explanation.targetTag)
-        let resolvedLabel = NexusDisplayCopy.outboundTargetDisplayTitle(explanation.resolvedOutbound, fallbackTag: explanation.targetTag)
+        let resolvedLabel = NexusDisplayCopy.outboundTargetDisplayTitle(
+            explanation.resolvedOutbound,
+            fallbackTag: explanation.targetTag
+        )
         let targetSummary = targetLabel.caseInsensitiveCompare(resolvedLabel) == .orderedSame
             ? resolvedLabel
             : "\(targetLabel) → \(resolvedLabel)"
 
         return HStack(spacing: 6) {
             Text(ruleLabel)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.medium).monospaced())
+                .foregroundStyle(theme.secondaryInk)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(theme.cardSurface, in: Capsule())
                 .lineLimit(1)
                 .truncationMode(.middle)
+
             Image(systemName: "arrow.right")
-                .font(.caption2)
-                .foregroundStyle(theme.signalEmerald)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(targetTint)
                 .accessibilityHidden(true)
-            Text(targetSummary)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.signalEmerald)
-                .lineLimit(1)
-                .truncationMode(.middle)
+
+            NexusCapsuleBadge(targetSummary, tint: targetTint, fill: targetTint.opacity(theme.pillFillOpacity))
+
             if let rtt = explanation.activeLatencyMs {
+                let rttTint = theme.rttColor(latencyMs: rtt, state: "up")
                 Text("\(rtt) ms")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(rttTint)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(rttTint.opacity(theme.pillFillOpacity), in: Capsule())
             }
         }
     }
@@ -134,35 +167,39 @@ internal struct CommandPaletteDiagnosticCard: View {
             v6Pool: fakeIpV6Pool
         )
         let ansText = resp.answers.prefix(2).map(\.data).joined(separator: ", ")
+        let rcodeTint = resp.rcode == 0 ? theme.signalEmerald : theme.warning
 
         return HStack(spacing: 8) {
-            Text(resp.rcodeName.isEmpty ? "RCODE \(resp.rcode)" : resp.rcodeName)
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(resp.rcode == 0 ? theme.signalEmerald : theme.warning)
+            NexusCapsuleBadge(
+                resp.rcodeName.isEmpty ? "RCODE \(resp.rcode)" : resp.rcodeName,
+                tint: rcodeTint,
+                fill: rcodeTint.opacity(theme.pillFillOpacity)
+            )
             if isFakeIp {
-                Text("FakeIP")
-                    .font(.caption2.weight(.semibold).monospaced())
-                    .foregroundStyle(theme.accentText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
+                NexusCapsuleBadge("FakeIP", tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
             }
             Text(ansText.isEmpty ? "无记录" : ansText)
                 .font(.caption.monospaced())
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
             Spacer(minLength: 4)
             Text("TTL \(resp.ttl)s · \(resp.elapsedMs) ms")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Button("刷新 FakeIP", action: onFlushFakeIp)
-                .buttonStyle(.borderless)
-                .font(.caption2.weight(.medium))
-                #if os(iOS)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(theme.cardSurface, in: Capsule())
+            Button(action: onFlushFakeIp) {
+                Text("刷新 FakeIP")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.accentText)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
+            }
+            .buttonStyle(NexusPillButtonStyle())
         }
     }
 

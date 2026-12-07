@@ -6,7 +6,8 @@ import NexusCoreBridge
 import UniformTypeIdentifiers
 #endif
 
-/// Cross-platform `.ovpn` text & file import modal (macOS 14 + iOS 17, zero AppKit leaks).
+/// FlClash Bento cross-platform `.ovpn` text & file import modal (`26pt` Bento sheet,
+/// `18pt` `wellSurface` inset editor, capsule credential preview badges).
 public struct OvpnImportSheet: View {
     public let onImport: (String, String?) -> Void
     public let onCancel: () -> Void
@@ -18,7 +19,6 @@ public struct OvpnImportSheet: View {
     @State private var fileReadGeneration: UInt64 = 0
     @State private var fileReadTask: Task<Void, Never>?
     @State private var fileReadError: String?
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -53,71 +53,57 @@ public struct OvpnImportSheet: View {
             if case .success = previewResult { return true }
             return false
         }()
-        let increased = contrast == .increased
 
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    TextField("名称", text: $nameInput)
-                        .textFieldStyle(.roundedBorder)
-                    #if canImport(UniformTypeIdentifiers)
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label(isReadingFile ? "读取中…" : "选择文件", systemImage: "folder")
-                    }
-                    .buttonStyle(.bordered)
-                    #if os(iOS)
-                    .frame(minHeight: 44)
-                    #endif
-                    .disabled(isReadingFile)
-                    #endif
-                }
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        TextField("配置名称（可选）", text: $nameInput)
+                            .textFieldStyle(.plain)
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.wellSurface, in: Capsule())
 
-                TextEditor(text: $rawText)
-                    .font(.caption.monospaced())
-                    .frame(minHeight: 180)
-                    .padding(6)
-                    .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                increased ? theme.strongBorder : theme.hairlineBorder,
-                                lineWidth: increased ? 1.5 : 1
-                            )
-                    )
-
-                if let fileReadError {
-                    Label(fileReadError, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(theme.danger)
-                }
-
-                if let previewResult {
-                    switch previewResult {
-                    case .success(let res):
-                        let ob = res.outbound
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label(
-                                "\(ob.node.server):\(ob.node.port) · \(ob.node.extra.ovpnTransport.uppercased()) · \(ob.node.extra.ovpnCipher)",
-                                systemImage: "checkmark.circle.fill"
-                            )
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(theme.signalEmerald)
-                            if res.hasInlineCa || res.hasInlineClientCert || res.tlsAuthMode != "none" {
-                                Text("内联凭据：\(res.hasInlineCa ? "CA " : "")\(res.hasInlineClientCert ? "mTLS " : "")\(res.tlsAuthMode != "none" ? res.tlsAuthMode : "")")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
+                        #if canImport(UniformTypeIdentifiers)
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Label(isReadingFile ? "读取中…" : "选择文件", systemImage: "folder")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.accentText)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
                         }
-                    case .failure(let err):
-                        Label(err.localizedDescription, systemImage: "xmark.octagon.fill")
-                            .font(.caption)
-                            .foregroundStyle(theme.danger)
+                        .buttonStyle(NexusPillButtonStyle())
+                        .disabled(isReadingFile)
+                        #endif
+                    }
+
+                    NexusBentoInsetGroup(padding: 10) {
+                        Text("粘贴 .ovpn 配置文件内容")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.secondaryInk)
+                        TextEditor(text: $rawText)
+                            .font(.caption.monospaced())
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 180)
+                    }
+
+                    if let fileReadError {
+                        statusBanner(message: fileReadError, isError: true)
+                    }
+
+                    if let previewResult {
+                        previewCard(previewResult)
                     }
                 }
+                .bentoCard(padding: 18, cornerRadius: NexusCornerRadius.bento)
+                Spacer(minLength: 0)
             }
             .padding()
+            .background(theme.canvasBackground)
             .navigationTitle("导入 .ovpn")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -152,8 +138,61 @@ public struct OvpnImportSheet: View {
             #endif
         }
         #if os(macOS)
-        .frame(minWidth: 500, minHeight: 380)
+        .frame(minWidth: 520, minHeight: 420)
         #endif
+    }
+
+    @ViewBuilder
+    private func previewCard(_ result: Result<OvpnImportResult, Error>) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+        switch result {
+        case .success(let res):
+            let ob = res.outbound
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(theme.signalEmerald)
+                    Text("\(ob.node.server):\(ob.node.port)")
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(Color.primary)
+                    Spacer(minLength: 4)
+                    NexusCapsuleBadge(ob.node.extra.ovpnTransport.uppercased(), tint: theme.signalEmerald, fill: theme.cardSurface)
+                    NexusCapsuleBadge(ob.node.extra.ovpnCipher, tint: theme.secondaryInk, fill: theme.cardSurface)
+                }
+                if res.hasInlineCa || res.hasInlineClientCert || res.tlsAuthMode != "none" {
+                    HStack(spacing: 6) {
+                        Text("内联凭据")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.secondaryInk)
+                        if res.hasInlineCa {
+                            NexusCapsuleBadge("CA", tint: theme.accentText, fill: theme.cardSurface)
+                        }
+                        if res.hasInlineClientCert {
+                            NexusCapsuleBadge("mTLS", tint: theme.accentText, fill: theme.cardSurface)
+                        }
+                        if res.tlsAuthMode != "none" {
+                            NexusCapsuleBadge(res.tlsAuthMode, tint: theme.accentText, fill: theme.cardSurface)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.signalEmerald.opacity(theme.pillFillOpacity), in: shape)
+        case .failure(let err):
+            statusBanner(message: err.localizedDescription, isError: true)
+        }
+    }
+
+    private func statusBanner(message: String, isError: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+        let tint = isError ? theme.danger : theme.signalEmerald
+        return Label(message, systemImage: isError ? "xmark.octagon.fill" : "checkmark.circle.fill")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(tint)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint.opacity(theme.pillFillOpacity), in: shape)
     }
 
     @MainActor

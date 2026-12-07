@@ -3,9 +3,10 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Virtualized Nodes (`节点`) subtab under `Proxies` (`Groups | Nodes | Subs`).
-/// Displays leaf proxy nodes & L3 endpoints with scope chips (`全部` / `手动` / `L3 端点` / subscription),
-/// full manual create/edit, `.ovpn` + share-link import, leaf-only `Detour` picker, pin toggle, and delete.
+/// FlClash Material You Bento Nodes (`节点`) subtab under `Proxies` (`Groups | Nodes | Subs`):
+/// - `22pt` Bento toolbar (search pill, prominent create, import menu) + capsule scope chips
+/// - `26pt` Bento container hosting `16pt` tonal node/endpoint cards with capsule protocol/detour badges
+///   and circular icon actions (edit, detour, pin, delete)
 public struct ProxiesNodesPane: View {
     public let workspace: WorkspaceDocument
     public let focusSearchTrigger: Int
@@ -29,6 +30,7 @@ public struct ProxiesNodesPane: View {
     @State private var pendingDeleteOutbound: WorkspaceOutbound?
     @State private var detourPickerOutbound: WorkspaceOutbound?
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -77,79 +79,36 @@ public struct ProxiesNodesPane: View {
 
     public var body: some View {
         let filtered = filteredOutbounds
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                TextField("搜索…", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isSearchFocused)
-                Button {
-                    newNodeInitialCategory = scopeFilter == "__endpoints__" ? .l3Endpoint : .proxy
-                    showNewNodeSheet = true
-                } label: {
-                    Label("新建", systemImage: "plus")
-                }
-                .buttonStyle(NexusProminentButtonStyle())
-                Menu {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    NexusBentoSearchField("搜索节点、协议、地址…", text: $searchText, accessibilityLabel: "搜索节点", focus: $isSearchFocused)
                     Button {
-                        showImportSheet = true
+                        newNodeInitialCategory = scopeFilter == "__endpoints__" ? .l3Endpoint : .proxy
+                        showNewNodeSheet = true
                     } label: {
-                        Label("粘贴链接…", systemImage: "link.badge.plus")
+                        Label("新建", systemImage: "plus")
                     }
-                    Button {
-                        showOvpnImportSheet = true
-                    } label: {
-                        Label("导入 .ovpn…", systemImage: "doc.badge.plus")
-                    }
-                } label: {
-                    Label("导入", systemImage: "square.and.arrow.down")
-                }
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-            }
+                    .buttonStyle(NexusProminentButtonStyle())
 
-            scopeChips
-
-            if workspace.outbounds.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无节点", systemImage: "tray")
-                } actions: {
                     Menu {
-                        Button {
-                            newNodeInitialCategory = .proxy
-                            showNewNodeSheet = true
-                        } label: {
-                            Label("新建", systemImage: "plus")
+                        Button { showImportSheet = true } label: {
+                            Label("粘贴链接…", systemImage: "link.badge.plus")
                         }
-                        Button {
-                            showImportSheet = true
-                        } label: {
-                            Label("导入链接", systemImage: "link.badge.plus")
-                        }
-                        Button {
-                            showOvpnImportSheet = true
-                        } label: {
-                            Label("导入 .ovpn", systemImage: "doc.badge.plus")
+                        Button { showOvpnImportSheet = true } label: {
+                            Label("导入 .ovpn…", systemImage: "doc.badge.plus")
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Label("添加", systemImage: "plus")
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.accentFillInk)
-                        .padding(.horizontal, 14)
-                        #if os(iOS)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 44)
-                        #else
-                        .padding(.vertical, 6)
-                        #endif
-                        .background(theme.accentFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Label("导入", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.accentText)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
+                            #if os(iOS)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            #endif
                     }
                     #if os(macOS)
                     .menuStyle(.borderlessButton)
@@ -157,31 +116,79 @@ public struct ProxiesNodesPane: View {
                     .fixedSize()
                     #endif
                 }
+
+                scopeChips
+            }
+            .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.modeBar)
+
+            if workspace.outbounds.isEmpty {
+                ContentUnavailableView {
+                    Label("暂无节点", systemImage: "tray")
+                } actions: {
+                    HStack(spacing: 10) {
+                        Button {
+                            newNodeInitialCategory = .proxy
+                            showNewNodeSheet = true
+                        } label: {
+                            Label("新建节点", systemImage: "plus")
+                        }
+                        .buttonStyle(NexusProminentButtonStyle())
+
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("导入链接", systemImage: "link.badge.plus")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else if filtered.isEmpty {
                 ContentUnavailableView {
-                    Label("无匹配", systemImage: "magnifyingglass")
+                    Label("无匹配节点", systemImage: "magnifyingglass")
                 } actions: {
-                    Button("重置") {
+                    Button("重置筛选") {
                         searchText = ""
                         scopeFilter = "__all__"
                     }
                     .buttonStyle(.bordered)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else {
-                List(filtered) { ob in
-                    OutboundNodeRow(
-                        outbound: ob,
-                        detourLabel: ob.detourTarget.isEmpty ? nil : workspace.targetDisplayName(for: ob.detourTarget),
-                        onEdit: { editingOutbound = ob },
-                        onPickDetour: { detourPickerOutbound = ob },
-                        onTogglePin: { onTogglePinOutbound(ob.id) },
-                        onDelete: { pendingDeleteOutbound = ob }
-                    )
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("删除", role: .destructive) { pendingDeleteOutbound = ob }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(filtered) { ob in
+                            let detour = ob.detourTarget.isEmpty
+                                ? nil
+                                : NexusDisplayCopy.outboundTargetDisplayTitle(
+                                    workspace.targetDisplayName(for: ob.detourTarget),
+                                    fallbackTag: ob.detourTarget
+                                )
+                            OutboundNodeRow(
+                                outbound: ob,
+                                detourLabel: detour,
+                                onEdit: { editingOutbound = ob },
+                                onPickDetour: { detourPickerOutbound = ob },
+                                onTogglePin: { onTogglePinOutbound(ob.id) },
+                                onDelete: { pendingDeleteOutbound = ob }
+                            )
+                            .contextMenu {
+                                if ob.kind == .protocol {
+                                    Button("编辑节点") { editingOutbound = ob }
+                                }
+                                Button("设置前置") { detourPickerOutbound = ob }
+                                Button(ob.pinned ? "取消置顶" : "置顶节点") { onTogglePinOutbound(ob.id) }
+                                Divider()
+                                Button("删除节点", role: .destructive) { pendingDeleteOutbound = ob }
+                            }
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .scrollContentBackground(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.bento)
             }
         }
         .sheet(isPresented: $showNewNodeSheet) {
@@ -239,11 +246,11 @@ public struct ProxiesNodesPane: View {
                 excludingIds: disallowed
             )
             VirtualizedTargetPickerSheet(
-                title: "→ \(ob.displayName)",
+                title: "前置 → \(ob.displayName)",
                 options: options,
                 selectedIds: ob.detourTarget.isEmpty ? [] : [ob.detourTarget],
                 allowsMultiple: false,
-                clearTitle: "无",
+                clearTitle: "无前置",
                 onConfirm: { selected in
                     onSetOutboundDetour(ob.id, selected.first ?? "")
                     detourPickerOutbound = nil
@@ -292,17 +299,25 @@ public struct ProxiesNodesPane: View {
 
     private func scopeChip(id: String, title: String) -> some View {
         let active = scopeFilter == id
+        let increased = contrast == .increased
         return Button {
             scopeFilter = id
         } label: {
             Text(title)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(active ? theme.accentFill.opacity(0.16) : theme.wellSurface, in: Capsule())
-                .foregroundStyle(active ? theme.accentText : .secondary)
+                .font(.caption.weight(active ? .bold : .semibold))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(active ? theme.accentFill : theme.wellSurface, in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(
+                        increased && !active ? theme.strongBorder : Color.clear,
+                        lineWidth: 1
+                    )
+                )
+                .foregroundStyle(active ? theme.accentFillInk : theme.secondaryInk)
         }
         .buttonStyle(NexusPillButtonStyle())
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -319,25 +334,31 @@ private struct OutboundNodeRow: View {
         WorkspaceNodeProtocol.fromWire(outbound.node.protocolName)
     }
 
-    private var endpointText: String {
+    private var protocolBadge: String {
         let proto = resolvedProtocol?.displayTitle ?? outbound.node.protocolName.uppercased()
+        if !outbound.node.tls.realityPublicKey.isEmpty { return "\(proto) · REALITY" }
+        if outbound.node.tls.enabled { return "\(proto) · TLS" }
+        return proto
+    }
+
+    private var addressSubtitle: String {
         if resolvedProtocol == .tailscale {
             let host = outbound.node.extra.tsHostname.isEmpty ? outbound.node.extra.tsControlUrl : outbound.node.extra.tsHostname
-            return host.isEmpty ? "\(proto) · 自动登录" : "\(proto) · \(host)"
+            return host.isEmpty ? "自动登录" : host
         }
         guard !outbound.node.server.isEmpty else { return outbound.kind.badgeTitle }
-        let sec = !outbound.node.tls.realityPublicKey.isEmpty ? " · REALITY" : (outbound.node.tls.enabled ? " · TLS" : "")
-        return "\(proto)\(sec) · \(outbound.node.server):\(outbound.node.port)"
+        return "\(outbound.node.server):\(outbound.node.port)"
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 nodeMetadata
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 nodeActions
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 nodeMetadata
                 HStack(spacing: 8) {
                     nodeActions
@@ -345,40 +366,34 @@ private struct OutboundNodeRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(theme.wellSurface, in: shape)
     }
 
     private var nodeMetadata: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 if outbound.pinned {
                     Image(systemName: "pin.fill")
-                        .font(.caption2)
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(theme.accentText)
                 }
                 Text(outbound.displayName)
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                NexusCapsuleBadge(protocolBadge, tint: theme.secondaryInk, fill: theme.insetSurface)
                 if outbound.detourBroken {
-                    Text("前置缺失")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(theme.danger)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
+                    NexusCapsuleBadge("前置缺失", tint: theme.danger, fill: theme.danger.opacity(theme.pillFillOpacity))
                 } else if let detourLabel {
-                    Text("→ \(detourLabel)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(theme.wellSurface, in: Capsule())
+                    NexusCapsuleBadge("→ \(detourLabel)", tint: theme.accentText, fill: theme.accentFill.opacity(theme.pillFillOpacity))
                 }
             }
-            Text(endpointText)
+            Text(addressSubtitle)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondaryInk)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -387,39 +402,36 @@ private struct OutboundNodeRow: View {
     @ViewBuilder
     private var nodeActions: some View {
         if outbound.kind == .protocol {
-            Button("编辑", action: onEdit)
-                .buttonStyle(.bordered)
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #else
-                .controlSize(.small)
-                #endif
+            NexusCircleIconButton(
+                systemImage: "pencil",
+                tint: theme.secondaryInk,
+                fill: theme.cardSurface,
+                tooltip: "编辑节点",
+                action: onEdit
+            )
         }
-        Button("前置", action: onPickDetour)
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #else
-            .controlSize(.small)
-            #endif
-        Button(action: onTogglePin) {
-            Image(systemName: outbound.pinned ? "pin.slash" : "pin")
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(outbound.pinned ? "取消置顶" : "置顶")
-        Button(role: .destructive, action: onDelete) {
-            Image(systemName: "trash")
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("删除节点")
+        NexusCircleIconButton(
+            systemImage: "arrow.triangle.branch",
+            tint: detourLabel != nil ? theme.accentText : theme.secondaryInk,
+            fill: detourLabel != nil ? theme.accentFill.opacity(theme.pillFillOpacity) : theme.cardSurface,
+            tooltip: "设置前置",
+            action: onPickDetour
+        )
+        NexusCircleIconButton(
+            systemImage: outbound.pinned ? "pin.slash" : "pin",
+            tint: outbound.pinned ? theme.accentText : theme.secondaryInk,
+            fill: outbound.pinned ? theme.accentFill.opacity(theme.pillFillOpacity) : theme.cardSurface,
+            tooltip: outbound.pinned ? "取消置顶" : "置顶",
+            action: onTogglePin
+        )
+        NexusCircleIconButton(
+            systemImage: "trash",
+            tint: theme.danger,
+            fill: theme.danger.opacity(theme.pillFillOpacity),
+            tooltip: "删除节点",
+            role: .destructive,
+            action: onDelete
+        )
     }
 }
 #endif

@@ -63,7 +63,8 @@ public struct TargetPickerOption: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Searchable virtualized `LazyVStack` modal picker for 500–2000+ targets (groups, leaf detours, scheme targets).
+/// FlClash Bento searchable virtualized `LazyVStack` modal picker for 500–2000+ targets
+/// (`26pt` Bento container with `16pt` tonal option tiles and semantic capsule badges).
 public struct VirtualizedTargetPickerSheet: View {
     public let title: String
     public let options: [TargetPickerOption]
@@ -76,6 +77,7 @@ public struct VirtualizedTargetPickerSheet: View {
     @State private var searchText: String = ""
     @State private var draftSelection: [String]
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -110,42 +112,31 @@ public struct VirtualizedTargetPickerSheet: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("搜索…", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isSearchFocused)
+            VStack(alignment: .leading, spacing: 12) {
+                NexusBentoSearchField("搜索目标…", text: $searchText, accessibilityLabel: "搜索目标", focus: $isSearchFocused)
+
                 if let clearTitle, !allowsMultiple {
-                    Button {
-                        onConfirm([])
-                    } label: {
-                        HStack {
-                            Text(clearTitle)
-                                .font(.subheadline)
-                            Spacer()
-                            if draftSelection.isEmpty {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(theme.accentText)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                    clearOptionRow(clearTitle)
                 }
+
                 if filteredOptions.isEmpty {
                     ContentUnavailableView("无匹配项", systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
+                        LazyVStack(alignment: .leading, spacing: 6) {
                             ForEach(filteredOptions) { opt in
                                 optionRow(opt)
                             }
                         }
+                        .padding(.vertical, 2)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .bentoCard(padding: 16, cornerRadius: NexusCornerRadius.bento)
             .padding()
+            .background(theme.canvasBackground)
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -164,12 +155,51 @@ public struct VirtualizedTargetPickerSheet: View {
             .onAppear { isSearchFocused = true }
         }
         #if os(macOS)
-        .frame(minWidth: 420, idealWidth: 480, minHeight: 380, idealHeight: 460)
+        .frame(minWidth: 440, idealWidth: 500, minHeight: 400, idealHeight: 480)
         #endif
+    }
+
+    private func clearOptionRow(_ label: String) -> some View {
+        let isCleared = draftSelection.isEmpty
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+        return Button {
+            onConfirm([])
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: isCleared ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isCleared ? theme.accentText : theme.secondaryInk)
+                Text(label)
+                    .font(.subheadline.weight(isCleared ? .semibold : .medium))
+                    .foregroundStyle(isCleared ? theme.accentText : Color.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
+            .background(
+                ZStack {
+                    shape.fill(isCleared ? theme.cardSurface : theme.wellSurface)
+                    if isCleared {
+                        shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                    }
+                }
+            )
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(isCleared ? theme.accentFill : Color.clear, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.proxyCard))
     }
 
     private func optionRow(_ opt: TargetPickerOption) -> some View {
         let isSelected = draftSelection.contains(opt.id)
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
+        let increased = contrast == .increased
+        let badgeStyle = badgeColors(for: opt)
+
         return Button {
             if allowsMultiple {
                 if let idx = draftSelection.firstIndex(of: opt.id) {
@@ -181,42 +211,65 @@ public struct VirtualizedTargetPickerSheet: View {
                 onConfirm([opt.id])
             }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? theme.accentText : .secondary)
+                    .foregroundStyle(isSelected ? theme.accentText : theme.secondaryInk)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(opt.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                        .foregroundStyle(isSelected ? theme.accentText : Color.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if !opt.subtitle.isEmpty {
                         Text(opt.subtitle)
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 4)
                 if !opt.badge.isEmpty {
-                    Text(opt.badge)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(theme.wellSurface, in: Capsule())
+                    NexusCapsuleBadge(opt.badge, tint: badgeStyle.tint, fill: badgeStyle.fill)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            .frame(minHeight: 44)
+            #endif
             .background(
-                isSelected ? theme.accentFill.opacity(0.12) : theme.cardSurface,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                ZStack {
+                    shape.fill(isSelected ? theme.cardSurface : theme.wellSurface)
+                    if isSelected {
+                        shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                    }
+                }
             )
-            .contentShape(Rectangle())
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    isSelected ? theme.accentFill : (increased ? theme.strongBorder : Color.clear),
+                    lineWidth: (isSelected || increased) ? 1.5 : 0.75
+                )
+            )
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.proxyCard))
+    }
+
+    private func badgeColors(for opt: TargetPickerOption) -> (tint: Color, fill: Color) {
+        if opt.id == "direct" {
+            return (theme.signalEmerald, theme.signalEmerald.opacity(theme.pillFillOpacity))
+        }
+        if opt.id == "block" {
+            return (theme.danger, theme.danger.opacity(theme.pillFillOpacity))
+        }
+        if opt.badge == "策略组" {
+            return (theme.accentText, theme.accentFill.opacity(theme.pillFillOpacity))
+        }
+        return (theme.secondaryInk, theme.insetSurface)
     }
 }
 #endif

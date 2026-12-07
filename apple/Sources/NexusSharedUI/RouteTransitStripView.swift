@@ -3,8 +3,8 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Compact 1-line clickable breadcrumb strip (`TUN › 规则 › ● HK-01 42 ms › 18 连接`)
-/// rendered inside a single flat matte `bentoCard`.
+/// FlClash Bento 1-line clickable breadcrumb strip (`TUN › 规则 › ● HK-01 42 ms › 18 连接`)
+/// rendered inside a `22pt` continuous Bento bar with tonal capsule chips.
 public struct RouteTransitStripView: View {
     public let isRunning: Bool
     public let inboundLabel: String
@@ -79,7 +79,7 @@ public struct RouteTransitStripView: View {
             }
             .scrollIndicators(.hidden)
         }
-        .bentoCard(padding: 6, cornerRadius: 10)
+        .bentoCard(padding: 8, cornerRadius: NexusCornerRadius.modeBar)
     }
 
     private var breadcrumbRow: some View {
@@ -104,26 +104,22 @@ public struct RouteTransitStripView: View {
 
     private var inboundChip: some View {
         Button(action: onTapInbound) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.caption2.weight(.semibold))
                     .imageScale(.small)
-                    .foregroundStyle(isRunning ? theme.accentText : .secondary)
+                    .foregroundStyle(isRunning ? theme.accentText : theme.secondaryInk)
                     .accessibilityHidden(true)
                 Text(inboundLabel)
                     .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-            .contentShape(Rectangle())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(theme.wellSurface, in: Capsule())
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .buttonStyle(NexusPillButtonStyle())
         .nexusTooltip(inboundDetail.isEmpty ? inboundLabel : "\(inboundLabel) · \(inboundDetail)")
     }
 
@@ -140,15 +136,11 @@ public struct RouteTransitStripView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.accentText)
                 .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-                .contentShape(Rectangle())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(theme.accentFill.opacity(theme.pillFillOpacity), in: Capsule())
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .buttonStyle(NexusPillButtonStyle())
         .nexusTooltip(tipParts.joined(separator: " · "))
     }
 
@@ -160,6 +152,7 @@ public struct RouteTransitStripView: View {
                 ? "—"
                 : NexusDisplayCopy.outboundTargetDisplayTitle(group.activeDisplayTitle, fallbackTag: group.active)
             let rttText = activeRttMs.map { "\($0) ms" }
+            let rttColor = theme.rttColor(latencyMs: activeRttMs, state: isRunning ? "up" : "idle")
             Menu {
                 if group.supportsManualSelection {
                     ForEach(group.members) { member in
@@ -182,31 +175,31 @@ public struct RouteTransitStripView: View {
             } label: {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(isRunning ? theme.signalEmerald : Color.secondary)
+                        .fill(isRunning ? theme.signalEmerald : theme.secondaryInk)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
                     Text(activeName)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let rttText {
                         Text(rttText)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(rttColor)
                             .lineLimit(1)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
                 .background(
                     isExitMenuHighlighted ? theme.hoverSurface : theme.wellSurface,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    in: Capsule()
                 )
                 #if os(iOS)
                 .frame(minHeight: 44)
-                #endif
                 .contentShape(Rectangle())
+                #endif
             }
             .buttonStyle(.plain)
             #if os(macOS)
@@ -221,23 +214,19 @@ public struct RouteTransitStripView: View {
             Button(action: onTapProxies) {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(Color.secondary)
+                        .fill(theme.secondaryInk)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
                     Text(isRunning ? "默认" : "—")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryInk)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-                .contentShape(Rectangle())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(theme.wellSurface, in: Capsule())
             }
-            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+            .buttonStyle(NexusPillButtonStyle())
         }
     }
 
@@ -252,23 +241,19 @@ public struct RouteTransitStripView: View {
     private var sessionsChip: some View {
         Button(action: onTapTraffic) {
             Text("\(activeSessions) 连接")
-                .font(.caption.weight(.medium).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
                 .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-                .contentShape(Rectangle())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(theme.wellSurface, in: Capsule())
         }
-        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+        .buttonStyle(NexusPillButtonStyle())
         .accessibilityLabel("\(activeSessions) 连接")
     }
 }
 
-/// Compact 1-line transit summary for `MenuBarPopoverView` (`:7890 › 规则 › HK-01 38 ms`).
+/// Compact 1-line FlClash capsule transit summary (`:7890 › 规则 › HK-01 38 ms`).
 public struct MiniTransitStrip: View {
     public let isRunning: Bool
     public let inboundLabel: String
@@ -293,49 +278,52 @@ public struct MiniTransitStrip: View {
 
     public var body: some View {
         let modeTitle = NexusDisplayCopy.outboundModeTitle(outboundMode)
+        let exitTitle = NexusDisplayCopy.outboundTargetDisplayTitle(activeExit)
         let rttLabel = activeRttMs.map { "\($0) ms" }
-        let fullSummary = rttLabel.map { "\(inboundLabel) › \(modeTitle) › \(activeExit) (\($0))" }
-            ?? "\(inboundLabel) › \(modeTitle) › \(activeExit)"
+        let rttTint = theme.rttColor(latencyMs: activeRttMs, state: isRunning ? "up" : "idle")
+        let fullSummary = rttLabel.map { "\(inboundLabel) › \(modeTitle) › \(exitTitle) (\($0))" }
+            ?? "\(inboundLabel) › \(modeTitle) › \(exitTitle)"
         HStack(spacing: 5) {
             Circle()
-                .fill(isRunning ? theme.signalEmerald : Color.secondary)
+                .fill(isRunning ? theme.signalEmerald : theme.secondaryInk)
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             Text(inboundLabel)
                 .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.secondaryInk)
                 .lineLimit(1)
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.bold))
                 .imageScale(.small)
-                .foregroundStyle(isRunning ? theme.signalEmerald : .secondary)
+                .foregroundStyle(isRunning ? theme.signalEmerald : theme.secondaryInk)
                 .accessibilityHidden(true)
             Text(modeTitle)
-                .font(.caption2.weight(.medium))
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(theme.accentText)
                 .lineLimit(1)
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.bold))
                 .imageScale(.small)
-                .foregroundStyle(isRunning ? theme.signalEmerald : .secondary)
+                .foregroundStyle(isRunning ? theme.signalEmerald : theme.secondaryInk)
                 .accessibilityHidden(true)
-            Text(activeExit)
+            Text(exitTitle)
                 .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let rttLabel {
                 Spacer(minLength: 4)
                 Text(rttLabel)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(rttTint)
                     .lineLimit(1)
             } else {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(theme.wellSurface, in: Capsule())
         .nexusTooltip(fullSummary)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(fullSummary)
