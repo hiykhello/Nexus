@@ -37,9 +37,16 @@ namespace desktop_ui_helpers {
             auto cur_theme = ui.global<nexus_ui::Theme>().get_preference();
             std::string cur_grp(ui.get_selected_group());
             if (cur_grp.empty() && !cached_groups.empty()) cur_grp = cached_groups.front().tag;
-            std::string cur_grp_lbl = cur_grp.empty() ? std::string{} : desktop::resolve_display_name(ws_ctx.doc, cur_grp, en);
+            auto display_group_label = [en](std::string_view tag, std::string_view lbl) -> std::string {
+                if (tag == "proxy" || lbl == "Proxy" || lbl == "proxy") {
+                    return tr(en, "默认", "Default");
+                }
+                return std::string(lbl);
+            };
+            std::string cur_grp_lbl = cur_grp.empty() ? std::string{}
+                : display_group_label(cur_grp, desktop::resolve_display_name(ws_ctx.doc, cur_grp, en));
             for (auto const& g : cached_groups) {
-                if (g.tag == cur_grp) { cur_grp_lbl = std::string(g.label()); break; }
+                if (g.tag == cur_grp) { cur_grp_lbl = display_group_label(g.tag, g.label()); break; }
             }
 
             auto consider_action = [&](std::string id, std::string kind, std::string grp, std::string title,
@@ -93,7 +100,7 @@ namespace desktop_ui_helpers {
             if (!cmd_only) {
                 for (auto const& g : cached_groups) {
                     bool const is_cur_grp = (g.tag == cur_grp);
-                    std::string g_lbl(g.label());
+                    std::string g_lbl = display_group_label(g.tag, g.label());
                     int shown_in_empty = 0;
                     for (auto const& m : g.members) {
                         if (filter_q.empty()) {
@@ -185,6 +192,9 @@ namespace desktop_ui_helpers {
                 auto summary = explain.ok ? parse_explain_summary(explain.message) : ExplainSummary{};
                 if (!summary.outbound.empty()) {
                     summary.outbound = desktop::resolve_display_name(doc_snap, summary.outbound, en);
+                    if (summary.outbound == "Proxy" || summary.outbound == "proxy") {
+                        summary.outbound = tr(en, "默认", "Default");
+                    }
                 }
                 std::string dns_ip, dns_rcode;
                 bool dns_fakeip = false;

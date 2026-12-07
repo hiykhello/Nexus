@@ -140,7 +140,7 @@ export component NexusInput inherits Rectangle {
     vertical-stretch: 0;
     height: root.input-height;
     min-width: root.borderless ? 44px : 56px;
-    border-radius: root.search-icon ? root.input-height / 2 : Theme.radius-sm;
+    border-radius: root.search-icon ? root.input-height / 2 : 12px;
     border-width: ti.has-focus ? 1.5px : 0px;
     border-color: ti.has-focus ? Theme.accent : transparent;
     background:
@@ -247,7 +247,7 @@ export component EmptyStateCard inherits Rectangle {
     callback secondary-action-clicked();
 
     vertical-stretch: 1;
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
@@ -260,11 +260,9 @@ export component EmptyStateCard inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 22px;
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.32);
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
                 background: Theme.accent-soft;
 
                 Image {

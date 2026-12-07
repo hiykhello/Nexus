@@ -53,15 +53,11 @@ export component NexusSelect inherits Rectangle {
     vertical-stretch: 0;
     height: root.control-height;
     min-width: 72px;
-    border-radius: Theme.radius-md;
-    border-width: sel-focus.has-focus ? 2px : 1px;
-    border-color:
-        sel-focus.has-focus ? Theme.accent
-        : !root.enabled ? Theme.well-border
-        : sel-ta.has-hover ? Theme.control-border-hover-brush
-        : Theme.control-border-brush;
+    border-radius: root.control-height / 2;
+    border-width: sel-focus.has-focus ? 2px : 0px;
+    border-color: sel-focus.has-focus ? Theme.accent : transparent;
     background:
-        !root.enabled ? Theme.surface-bg
+        !root.enabled ? Theme.well-bg
         : sel-ta.pressed ? Theme.control-fill-pressed
         : sel-ta.has-hover ? Theme.control-fill-hover
         : Theme.control-fill;
@@ -94,8 +90,8 @@ export component NexusSelect inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 9px;
-        padding-right: 7px;
+        padding-left: 12px;
+        padding-right: 10px;
         spacing: 5px;
 
         if root.prefix != "" : Text {
@@ -185,7 +181,7 @@ export component NexusSelect inherits Rectangle {
             }
 
             Rectangle {
-                border-radius: Theme.radius-card;
+                border-radius: Theme.radius-block;
                 border-width: 1px;
                 border-color: Theme.popup-border;
                 background: Theme.overlay-bg;
@@ -198,28 +194,18 @@ export component NexusSelect inherits Rectangle {
 
                     list-col := VerticalLayout {
                         width: parent.width;
-                        padding: 4px;
+                        padding: 6px;
                         spacing: 2px;
 
                         for opt[idx] in root.options : Rectangle {
                             property <bool> is-current: opt == root.current-value;
                             property <bool> is-highlighted: idx == root.highlight-idx && popup-focus.has-focus;
-                            height: 28px;
-                            border-radius: Theme.radius-md;
+                            height: 30px;
+                            border-radius: 12px;
                             background:
                                 is-current ? Theme.nav-active-bg
                                 : (item-ta.has-hover || is-highlighted) ? Theme.nav-hover-bg
                                 : transparent;
-
-                            // Fluent 2 left selection indicator pill
-                            if is-current : Rectangle {
-                                x: 2px;
-                                y: (parent.height - 14px) / 2;
-                                width: 3px;
-                                height: 14px;
-                                border-radius: 1.5px;
-                                background: Theme.accent;
-                            }
 
                             item-ta := TouchArea {
                                 mouse-cursor: pointer;
@@ -233,8 +219,8 @@ export component NexusSelect inherits Rectangle {
                             }
 
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 8px;
+                                padding-left: 12px;
+                                padding-right: 10px;
                                 spacing: 6px;
 
                                 Text {
@@ -244,7 +230,7 @@ export component NexusSelect inherits Rectangle {
                                     font-size: 12px;
                                     font-weight: is-current ? 700 : 500;
                                     font-family: root.mono ? Theme.mono-font : "";
-                                    color: Theme.text-primary;
+                                    color: is-current ? Theme.accent : Theme.text-primary;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
@@ -272,14 +258,10 @@ export component CollapsibleSection inherits Rectangle {
 
     forward-focus: hdr-fs;
     vertical-stretch: 0;
-    border-radius: Theme.radius-md;
-    border-width: hdr-fs.has-focus ? 2px : 1px;
-    border-color:
-        hdr-fs.has-focus ? Theme.accent
-        : root.expanded ? Theme.hairline-strong
-        : Theme.well-border;
+    border-radius: Theme.radius-block;
+    border-width: hdr-fs.has-focus ? 2px : 0px;
+    border-color: hdr-fs.has-focus ? Theme.accent : transparent;
     background: Theme.well-bg;
-    animate border-color { duration: Motion.fast; }
 
     VerticalLayout {
         padding-left: Theme.space-md;

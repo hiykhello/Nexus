@@ -14,13 +14,13 @@ component PathRow inherits VerticalLayout {
     vertical-stretch: 0;
 
     HorizontalLayout {
-        height: 36px;
-        spacing: 8px;
+        height: 40px;
+        spacing: 10px;
 
         Text {
             width: 56px;
             text: root.label;
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 600;
             color: Theme.text-secondary;
             vertical-alignment: center;
@@ -30,7 +30,7 @@ component PathRow inherits VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.value != "" ? root.value : "-";
-            font-size: 11.5px;
+            font-size: 12px;
             font-family: Theme.mono-font;
             color: Theme.text-primary;
             vertical-alignment: center;
@@ -38,96 +38,110 @@ component PathRow inherits VerticalLayout {
         }
 
         if root.badge != "" : Rectangle {
-            height: 20px;
+            height: 22px;
             y: (parent.height - self.height) / 2;
-            border-radius: Theme.radius-xs;
-            background: Theme.well-bg;
+            border-radius: 11px;
+            background: Theme.card-bg;
             HorizontalLayout {
-                padding-left: 6px; padding-right: 6px;
-                Text { text: root.badge; font-size: 10px; font-weight: 700; color: Theme.nav-active-fg; vertical-alignment: center; }
+                padding-left: 8px; padding-right: 8px;
+                Text { text: root.badge; font-size: 10px; font-weight: 700; color: Theme.accent; vertical-alignment: center; }
             }
         }
 
-        if root.folder-key != "" : NexusButton {
-            btn-height: 24px;
-            label: I18n.t("打开", "Open");
-            clicked => { WorkspaceState.open-storage-folder(root.folder-key); }
+        if root.folder-key != "" : VerticalLayout {
+            alignment: center;
+            NexusButton {
+                btn-height: 26px;
+                elevated: true;
+                label: I18n.t("打开", "Open");
+                clicked => { WorkspaceState.open-storage-folder(root.folder-key); }
+            }
         }
     }
 
     if root.show-divider : Rectangle { height: 1px; background: Theme.hairline-subtle; }
 }
 
-// Settings -> Storage: GUI-isolated resolved paths, Open Folder, overrides & Reset to Default.
+// Settings -> Storage: GUI-isolated resolved paths, Open Folder, overrides & Backup (FlClash Bento).
 export component StorageSettingsCard inherits VerticalLayout {
-    spacing: Theme.space-md;
+    spacing: 14px;
 
     Rectangle {
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
         background: Theme.card-surface;
 
         VerticalLayout {
-            padding: Theme.space-lg;
-            spacing: Theme.space-xs;
+            padding: 20px;
+            spacing: 12px;
 
             HorizontalLayout {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
                     text: I18n.t("存储路径", "Storage Paths");
-                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+                    font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                 }
                 if WorkspaceState.path-portable : Rectangle {
-                    height: 22px; border-radius: Theme.radius-xs; background: Theme.accent-soft;
+                    height: 24px; border-radius: 12px; background: Theme.accent-soft;
                     HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px;
-                        Text { text: I18n.t("便携模式", "Portable"); font-size: 10px; font-weight: 700; color: Theme.nav-active-fg; vertical-alignment: center; }
+                        padding-left: 10px; padding-right: 10px;
+                        Text { text: I18n.t("便携模式", "Portable"); font-size: 10.5px; font-weight: 700; color: Theme.accent; vertical-alignment: center; }
                     }
                 }
             }
 
-            Rectangle { height: 4px; }
+            Rectangle {
+                border-radius: Theme.radius-block;
+                background: Theme.well-bg;
 
-            PathRow { label: I18n.t("数据", "Data"); value: WorkspaceState.path-data-dir; folder-key: "data"; }
-            PathRow { label: I18n.t("配置", "Config"); value: WorkspaceState.path-config-dir; folder-key: "config"; }
-            PathRow { label: I18n.t("缓存", "Cache"); value: WorkspaceState.path-cache-dir; folder-key: "cache"; }
-            PathRow { label: I18n.t("日志", "Logs"); value: WorkspaceState.path-log-dir; folder-key: "logs"; }
-            PathRow { label: I18n.t("运行", "Runtime"); value: WorkspaceState.path-runtime-dir; }
-            PathRow {
-                label: I18n.t("核心", "Core");
-                value: WorkspaceState.path-core-binary;
-                badge: WorkspaceState.path-core-source;
-                show-divider: false;
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+
+                    PathRow { label: I18n.t("数据", "Data"); value: WorkspaceState.path-data-dir; folder-key: "data"; }
+                    PathRow { label: I18n.t("配置", "Config"); value: WorkspaceState.path-config-dir; folder-key: "config"; }
+                    PathRow { label: I18n.t("缓存", "Cache"); value: WorkspaceState.path-cache-dir; folder-key: "cache"; }
+                    PathRow { label: I18n.t("日志", "Logs"); value: WorkspaceState.path-log-dir; folder-key: "logs"; }
+                    PathRow { label: I18n.t("运行", "Runtime"); value: WorkspaceState.path-runtime-dir; }
+                    PathRow {
+                        label: I18n.t("核心", "Core");
+                        value: WorkspaceState.path-core-binary;
+                        badge: WorkspaceState.path-core-source;
+                        show-divider: false;
+                    }
+                }
             }
         }
     }
 
     Rectangle {
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
         background: Theme.card-surface;
 
         VerticalLayout {
-            padding: Theme.space-lg;
-            spacing: Theme.space-sm;
+            padding: 20px;
+            spacing: 12px;
 
             HorizontalLayout {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
                     text: I18n.t("路径覆盖", "Overrides");
-                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+                    font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                 }
                 NexusButton {
-                    btn-height: 28px;
+                    btn-height: 30px;
                     label: I18n.t("重置", "Reset");
                     clicked => { WorkspaceState.reset-storage-defaults(); }
                 }
                 NexusButton {
-                    btn-height: 28px;
+                    btn-height: 30px;
                     primary: true;
                     label: I18n.t("应用", "Apply");
                     clicked => { WorkspaceState.save-storage-overrides(); }
@@ -135,29 +149,29 @@ export component StorageSettingsCard inherits VerticalLayout {
             }
 
             HorizontalLayout {
-                spacing: 8px;
-                Text { width: 56px; text: I18n.t("核心", "Core"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-core-binary; placeholder-text: I18n.t("自动", "Auto"); }
+                spacing: 10px;
+                Text { width: 56px; text: I18n.t("核心", "Core"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.override-core-binary; placeholder-text: I18n.t("自动", "Auto"); }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { width: 56px; text: I18n.t("配置", "Config"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-config-dir; placeholder-text: I18n.t("默认", "Default"); }
+                spacing: 10px;
+                Text { width: 56px; text: I18n.t("配置", "Config"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.override-config-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { width: 56px; text: I18n.t("数据", "Data"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-data-dir; placeholder-text: I18n.t("默认", "Default"); }
+                spacing: 10px;
+                Text { width: 56px; text: I18n.t("数据", "Data"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.override-data-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { width: 56px; text: I18n.t("缓存", "Cache"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-cache-dir; placeholder-text: I18n.t("默认", "Default"); }
+                spacing: 10px;
+                Text { width: 56px; text: I18n.t("缓存", "Cache"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.override-cache-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { width: 56px; text: I18n.t("日志", "Logs"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.override-log-dir; placeholder-text: I18n.t("默认", "Default"); }
+                spacing: 10px;
+                Text { width: 56px; text: I18n.t("日志", "Logs"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.override-log-dir; placeholder-text: I18n.t("默认", "Default"); }
             }
 
             if WorkspaceState.storage-status != "" : Text {
@@ -171,30 +185,28 @@ export component StorageSettingsCard inherits VerticalLayout {
 
     // Config Backup (Export / Import strictly under Settings -> Storage)
     Rectangle {
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
         background: Theme.card-surface;
 
         VerticalLayout {
-            padding: Theme.space-lg;
-            spacing: Theme.space-sm;
+            padding: 20px;
+            spacing: 10px;
 
             HorizontalLayout {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    text: I18n.t("备份", "Backup");
-                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                    text: I18n.t("配置备份", "Backup");
+                    font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
                 }
                 NexusButton {
-                    btn-height: 28px;
                     label: I18n.t("导出", "Export");
                     clicked => { WorkspaceState.export-portable-workspace(); }
                 }
                 NexusButton {
-                    btn-height: 28px;
                     label: I18n.t("导入", "Import");
                     clicked => { WorkspaceState.import-portable-workspace(); }
                 }

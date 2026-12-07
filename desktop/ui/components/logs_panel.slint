@@ -14,14 +14,12 @@ component LiveStreamToggle inherits Rectangle {
     forward-focus: fs;
     horizontal-stretch: 0;
     height: 32px;
-    border-radius: Theme.radius-md;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color:
-        fs.has-focus ? Theme.accent
-        : !ControlInspectState.logs-stream-enabled ? Theme.card-border
-        : ControlInspectState.logs-stream-connected ? Theme.live-emerald-border
-        : Theme.selected-border;
-    background: !ControlInspectState.logs-stream-enabled ? Theme.row-bg : ControlInspectState.logs-stream-connected ? Theme.live-emerald-soft : Theme.selected-bg;
+    border-radius: 16px;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: fs.has-focus ? Theme.accent : transparent;
+    background: !ControlInspectState.logs-stream-enabled ? Theme.well-bg
+        : ControlInspectState.logs-stream-connected ? Theme.live-emerald-soft
+        : Theme.accent-soft;
     transform-scale: stream-ta.pressed ? 0.97 : 1.0;
     animate background { duration: Motion.fast; }
     animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
@@ -53,16 +51,29 @@ component LiveStreamToggle inherits Rectangle {
             ControlInspectState.toggle-logs-stream(next);
         }
     }
+
     HorizontalLayout {
-        padding-left: 10px; padding-right: 10px; spacing: 6px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
         Rectangle {
-            width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
-            background: !ControlInspectState.logs-stream-enabled ? Theme.offline-fg : ControlInspectState.logs-stream-connected ? Theme.live-emerald : Theme.accent;
+            width: 7px;
+            height: 7px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3.5px;
+            background: !ControlInspectState.logs-stream-enabled ? Theme.offline-fg
+                : ControlInspectState.logs-stream-connected ? Theme.live-emerald
+                : Theme.accent;
         }
         Text {
-            text: !ControlInspectState.logs-stream-enabled ? I18n.t("暂停", "Paused") : ControlInspectState.logs-stream-connected ? I18n.t("实时", "Live") : I18n.t("连接中", "Connecting");
-            font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
-            color: !ControlInspectState.logs-stream-enabled ? Theme.text-muted : ControlInspectState.logs-stream-connected ? Theme.live-emerald : Theme.nav-active-fg;
+            text: !ControlInspectState.logs-stream-enabled ? I18n.t("暂停", "Paused")
+                : ControlInspectState.logs-stream-connected ? I18n.t("实时", "Live")
+                : I18n.t("连接中", "Connecting");
+            font-size: 11.5px;
+            font-weight: 700;
+            color: !ControlInspectState.logs-stream-enabled ? Theme.text-muted
+                : ControlInspectState.logs-stream-connected ? Theme.live-emerald
+                : Theme.accent;
             vertical-alignment: center;
         }
     }
@@ -89,132 +100,140 @@ export component LogsPanel inherits VerticalLayout {
     property <bool> compact-bar: root.window-width < 900px;
     private property <bool> stick-to-bottom: true;
 
-    spacing: Theme.space-md;
+    spacing: 14px;
 
-    // Wide (>=900px): Single compact toolbar
-    if !root.compact-bar : HorizontalLayout {
+    // 1. FlClash Bento Filter Toolbar Card
+    Rectangle {
         vertical-stretch: 0;
-        spacing: Theme.space-sm;
+        border-radius: Theme.radius-card;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
 
-        NexusInput {
-            horizontal-stretch: 1;
-            min-width: 140px;
-            search-icon: true;
-            text <=> root.search-text;
-            placeholder-text: I18n.t("搜索…", "Search…");
-            edited(q) => { root.search-changed(q); }
-            accepted => { root.refresh-logs(); }
-        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
 
-        NexusSelect {
-            width: 78px;
-            mono: false;
-            all-label: I18n.t("全部", "All");
-            options: ["all", "ERR", "WRN", "INF", "DBG"];
-            current-value <=> root.sev-choice;
-            selected(v) => {
-                let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
-                root.sev-filter-changed(norm);
-            }
-        }
+            if !root.compact-bar : HorizontalLayout {
+                spacing: 8px;
 
-        NexusSelect {
-            width: 84px;
-            options: ["error", "warn", "info", "debug", "trace"];
-            current-value <=> root.log-level;
-            selected(lvl) => { root.apply-log-level(lvl); }
-        }
-
-        NexusSelect {
-            width: 90px;
-            mono: root.domain-filter != "all";
-            all-label: I18n.t("全部", "All");
-            display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
-            options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
-            current-value <=> root.domain-filter;
-            selected(d) => { root.refresh-logs(); }
-        }
-
-        LiveStreamToggle {}
-
-        IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
-        IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
-        IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
-    }
-
-    // Compact (<900px, e.g. 780x560): 2 tidy rows so search input never squeezes to 140px
-    if root.compact-bar : VerticalLayout {
-        vertical-stretch: 0;
-        spacing: Theme.space-sm;
-
-        HorizontalLayout {
-            spacing: Theme.space-sm;
-            NexusInput {
-                horizontal-stretch: 1;
-                min-width: 160px;
-                search-icon: true;
-                text <=> root.search-text;
-                placeholder-text: I18n.t("搜索…", "Search…");
-                edited(q) => { root.search-changed(q); }
-                accepted => { root.refresh-logs(); }
-            }
-            LiveStreamToggle {}
-            IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
-            IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
-            IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
-        }
-
-        HorizontalLayout {
-            spacing: Theme.space-sm;
-            NexusSelect {
-                horizontal-stretch: 1;
-                mono: false;
-                all-label: I18n.t("全部", "All");
-                options: ["all", "ERR", "WRN", "INF", "DBG"];
-                current-value <=> root.sev-choice;
-                selected(v) => {
-                    let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
-                    root.sev-filter-changed(norm);
+                NexusInput {
+                    horizontal-stretch: 1;
+                    min-width: 140px;
+                    search-icon: true;
+                    text <=> root.search-text;
+                    placeholder-text: I18n.t("搜索日志…", "Search logs…");
+                    edited(q) => { root.search-changed(q); }
+                    accepted => { root.refresh-logs(); }
                 }
+
+                NexusSelect {
+                    width: 82px;
+                    mono: false;
+                    all-label: I18n.t("全部", "All");
+                    options: ["all", "ERR", "WRN", "INF", "DBG"];
+                    current-value <=> root.sev-choice;
+                    selected(v) => {
+                        let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
+                        root.sev-filter-changed(norm);
+                    }
+                }
+
+                NexusSelect {
+                    width: 86px;
+                    options: ["error", "warn", "info", "debug", "trace"];
+                    current-value <=> root.log-level;
+                    selected(lvl) => { root.apply-log-level(lvl); }
+                }
+
+                NexusSelect {
+                    width: 96px;
+                    mono: root.domain-filter != "all";
+                    all-label: I18n.t("全部", "All");
+                    display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
+                    options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
+                    current-value <=> root.domain-filter;
+                    selected(d) => { root.refresh-logs(); }
+                }
+
+                LiveStreamToggle {}
+
+                IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
+                IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
+                IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
             }
-            NexusSelect {
-                horizontal-stretch: 1;
-                options: ["error", "warn", "info", "debug", "trace"];
-                current-value <=> root.log-level;
-                selected(lvl) => { root.apply-log-level(lvl); }
-            }
-            NexusSelect {
-                horizontal-stretch: 1;
-                mono: root.domain-filter != "all";
-                all-label: I18n.t("全部", "All");
-                display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
-                options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
-                current-value <=> root.domain-filter;
-                selected(d) => { root.refresh-logs(); }
+
+            if root.compact-bar : VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    NexusInput {
+                        horizontal-stretch: 1;
+                        min-width: 160px;
+                        search-icon: true;
+                        text <=> root.search-text;
+                        placeholder-text: I18n.t("搜索日志…", "Search logs…");
+                        edited(q) => { root.search-changed(q); }
+                        accepted => { root.refresh-logs(); }
+                    }
+                    LiveStreamToggle {}
+                    IconActionButton { icon: @image-url("../icons/refresh.svg"); label: I18n.t("刷新", "Refresh"); clicked => { root.refresh-logs(); } }
+                    IconActionButton { icon: @image-url("../icons/download.svg"); label: I18n.t("导出", "Export"); clicked => { root.export-logs(); } }
+                    IconActionButton { icon: @image-url("../icons/trash.svg"); label: I18n.t("清空", "Clear"); danger: true; clicked => { root.clear-logs(); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    NexusSelect {
+                        horizontal-stretch: 1;
+                        mono: false;
+                        all-label: I18n.t("全部", "All");
+                        options: ["all", "ERR", "WRN", "INF", "DBG"];
+                        current-value <=> root.sev-choice;
+                        selected(v) => {
+                            let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
+                            root.sev-filter-changed(norm);
+                        }
+                    }
+                    NexusSelect {
+                        horizontal-stretch: 1;
+                        options: ["error", "warn", "info", "debug", "trace"];
+                        current-value <=> root.log-level;
+                        selected(lvl) => { root.apply-log-level(lvl); }
+                    }
+                    NexusSelect {
+                        horizontal-stretch: 1;
+                        mono: root.domain-filter != "all";
+                        all-label: I18n.t("全部", "All");
+                        display-text: root.domain-filter == "all" ? I18n.t("模块", "Module") : root.domain-filter;
+                        options: ["all", "core", "proxy", "route", "dns", "tun", "quic", "tls", "net", "state", "control"];
+                        current-value <=> root.domain-filter;
+                        selected(d) => { root.refresh-logs(); }
+                    }
+                }
             }
         }
     }
 
     if root.export-status != "" : Rectangle {
         vertical-stretch: 0;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: root.export-ok ? Theme.success-border : Theme.error-border;
+        border-radius: 16px;
         background: root.export-ok ? Theme.success-bg : Theme.error-bg;
         HorizontalLayout {
-            padding-left: Theme.space-md; padding-right: Theme.space-md; padding-top: Theme.space-sm; padding-bottom: Theme.space-sm;
+            padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
             Text {
                 horizontal-stretch: 1; min-width: 0px;
-                text: root.export-status; font-size: 12px;
+                text: root.export-status; font-size: 12px; font-weight: 600;
                 color: root.export-ok ? Theme.success-fg : Theme.error-fg; overflow: elide;
             }
         }
     }
 
-    // Full-Height Fluent 2 Single-Level Log Console Card
+    // 2. Full-Height FlClash Bento Log Console Card
     Rectangle {
         vertical-stretch: 1;
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
         background: Theme.card-surface;
@@ -224,26 +243,41 @@ export component LogsPanel inherits VerticalLayout {
             width: 100%;
             height: 100%;
 
-            if root.logs.length > 0 : Rectangle {
+            if root.logs.length > 0 : HorizontalLayout {
                 vertical-stretch: 0;
-                height: 36px;
-                background: Theme.well-bg;
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: Theme.space-sm;
-                    Text { width: 46px; text: I18n.t("级别", "LVL"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                    Text { width: 70px; text: I18n.t("模块", "DOMAIN"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                    Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("消息", "MESSAGE"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
-                    Rectangle {
-                        height: 20px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm; background: Theme.inset-bg;
-                        HorizontalLayout {
-                            padding-left: 8px; padding-right: 8px;
-                            Text { text: "\{root.logs.length}"; font-size: 10.5px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                padding-bottom: 8px;
+                spacing: 8px;
+
+                Text {
+                    text: I18n.t("运行日志", "Runtime Logs");
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                Rectangle {
+                    height: 22px;
+                    border-radius: 11px;
+                    background: Theme.well-bg;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text {
+                            text: "\{root.logs.length}";
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            font-family: Theme.mono-font;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
                         }
                     }
                 }
-                Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.card-border; }
             }
 
             if root.logs.length == 0 : VerticalLayout {
@@ -255,9 +289,9 @@ export component LogsPanel inherits VerticalLayout {
                 HorizontalLayout {
                     alignment: center;
                     Rectangle {
-                        width: 44px; height: 44px; border-radius: 22px;
-                        border-width: 1px; border-color: Theme.well-border; background: Theme.well-bg;
-                        Image { x: 12px; y: 12px; width: 20px; height: 20px; source: @image-url("../icons/logs.svg"); colorize: Theme.accent; }
+                        width: 48px; height: 48px; border-radius: 24px;
+                        background: Theme.accent-soft;
+                        Image { x: 14px; y: 14px; width: 20px; height: 20px; source: @image-url("../icons/logs.svg"); colorize: Theme.accent; }
                     }
                 }
                 Text { text: I18n.t("暂无日志", "No logs"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
@@ -281,91 +315,93 @@ export component LogsPanel inherits VerticalLayout {
                     }
                     for entry[idx] in root.logs : Rectangle {
                         width: lv.visible-width;
-                        height: row-body.preferred-height;
-                        clip: true;
-                        background: Math.mod(idx, 2) == 0 ? transparent : Theme.row-alt-bg;
+                        height: row-card.preferred-height + 6px;
 
-                        Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            width: 2px;
-                            height: 100%;
-                            background:
-                                entry.level == "error" ? Theme.error-fg
-                                : entry.level == "warn" ? Theme.warn-fg
-                                : entry.level == "info" ? Theme.telemetry-down
-                                : entry.level == "trace" ? Theme.telemetry-up
-                                : Theme.text-muted.with-alpha(0.45);
-                        }
+                        row-card := Rectangle {
+                            x: 14px;
+                            y: 3px;
+                            width: max(0px, parent.width - 28px);
+                            border-radius: 14px;
+                            background: entry.level == "error" ? Theme.error-bg
+                                : entry.level == "warn" ? Theme.warn-bg
+                                : Theme.well-bg;
+                            clip: true;
 
-                        ContextMenuArea {
-                            Menu {
-                                MenuItem {
-                                    title: I18n.t("复制", "Copy");
-                                    activated => {
-                                        let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
-                                        root.copy-text(line);
-                                        ToastState.push(I18n.t("已复制", "Copied"), "success");
-                                    }
-                                }
-                            }
-
-                            row-body := HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-                                padding-top: 7px;
-                                padding-bottom: 7px;
-                                spacing: Theme.space-sm;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 46px;
-                                        height: 20px;
-                                        border-radius: Theme.radius-xs;
-                                        border-width: 1px;
-                                        border-color:
-                                            entry.level == "error" ? Theme.error-border
-                                            : entry.level == "warn" ? Theme.warn-border
-                                            : entry.level == "info" ? Theme.telemetry-down.with-alpha(0.40)
-                                            : entry.level == "trace" ? Theme.telemetry-up.with-alpha(0.35)
-                                            : Theme.well-border;
-                                        background:
-                                            entry.level == "error" ? Theme.error-bg
-                                            : entry.level == "warn" ? Theme.warn-bg
-                                            : entry.level == "info" ? Theme.proto-tls-bg
-                                            : entry.level == "trace" ? Theme.telemetry-up-soft
-                                            : Theme.inset-bg;
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text:
-                                                entry.level == "error" ? "ERR"
-                                                : entry.level == "warn" ? "WRN"
-                                                : entry.level == "info" ? "INF"
-                                                : entry.level == "debug" ? "DBG"
-                                                : entry.level == "trace" ? "TRC"
-                                                : entry.level;
-                                            font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                            color:
-                                                entry.level == "error" ? Theme.error-fg
-                                                : entry.level == "warn" ? Theme.warn-fg
-                                                : entry.level == "info" ? Theme.telemetry-down
-                                                : entry.level == "trace" ? Theme.telemetry-up
-                                                : Theme.text-secondary;
+                            ContextMenuArea {
+                                Menu {
+                                    MenuItem {
+                                        title: I18n.t("复制", "Copy");
+                                        activated => {
+                                            let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
+                                            root.copy-text(line);
+                                            ToastState.push(I18n.t("已复制", "Copied"), "success");
                                         }
                                     }
                                 }
 
-                                Text {
-                                    text: entry.domain; font-size: 12px; font-weight: 600; font-family: Theme.mono-font;
-                                    color: Theme.text-secondary; width: 70px; vertical-alignment: center; overflow: elide;
-                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    spacing: 10px;
 
-                                Text {
-                                    text: entry.message; font-size: 12px; font-family: Theme.mono-font;
-                                    color: Theme.text-primary; horizontal-stretch: 1; min-width: 0px;
-                                    wrap: word-wrap; vertical-alignment: center;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 44px;
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background:
+                                                entry.level == "error" ? Theme.error-fg.with-alpha(Theme.dark ? 0.24 : 0.16)
+                                                : entry.level == "warn" ? Theme.warn-fg.with-alpha(Theme.dark ? 0.24 : 0.16)
+                                                : entry.level == "info" ? Theme.proto-tls-bg
+                                                : entry.level == "trace" ? Theme.telemetry-up-soft
+                                                : Theme.inset-bg;
+                                            Text {
+                                                width: 100%; height: 100%;
+                                                text:
+                                                    entry.level == "error" ? "ERR"
+                                                    : entry.level == "warn" ? "WRN"
+                                                    : entry.level == "info" ? "INF"
+                                                    : entry.level == "debug" ? "DBG"
+                                                    : entry.level == "trace" ? "TRC"
+                                                    : entry.level;
+                                                font-size: 9.5px; font-weight: 800; font-family: Theme.mono-font;
+                                                horizontal-alignment: center; vertical-alignment: center;
+                                                color:
+                                                    entry.level == "error" ? Theme.error-fg
+                                                    : entry.level == "warn" ? Theme.warn-fg
+                                                    : entry.level == "info" ? Theme.telemetry-down
+                                                    : entry.level == "trace" ? Theme.telemetry-up
+                                                    : Theme.text-secondary;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 64px;
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background: Theme.card-bg;
+                                            Text {
+                                                width: 100%; height: 100%;
+                                                text: entry.domain;
+                                                font-size: 10.5px; font-weight: 700; font-family: Theme.mono-font;
+                                                color: Theme.text-secondary;
+                                                horizontal-alignment: center; vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: entry.message; font-size: 12px; font-family: Theme.mono-font;
+                                        color: Theme.text-primary; horizontal-stretch: 1; min-width: 0px;
+                                        wrap: word-wrap; vertical-alignment: center;
+                                    }
                                 }
                             }
                         }
@@ -374,9 +410,9 @@ export component LogsPanel inherits VerticalLayout {
 
                 if !ControlInspectState.logs-stream-enabled
                     || (lv.content-height > lv.visible-height && !root.stick-to-bottom) : NexusButton {
-                    x: parent.width - self.preferred-width - 14px;
-                    y: parent.height - self.preferred-height - 14px;
-                    btn-height: 28px;
+                    x: parent.width - self.preferred-width - 18px;
+                    y: parent.height - self.preferred-height - 16px;
+                    btn-height: 30px;
                     primary: true;
                     label: I18n.t("最新", "Latest");
                     clicked => {
@@ -390,6 +426,8 @@ export component LogsPanel inherits VerticalLayout {
                     }
                 }
             }
+
+            if root.logs.length > 0 : Rectangle { vertical-stretch: 0; height: 10px; }
         }
     }
 }

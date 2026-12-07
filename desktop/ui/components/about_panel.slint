@@ -20,13 +20,13 @@ component SpecRow inherits VerticalLayout {
     vertical-stretch: 0;
 
     HorizontalLayout {
-        height: 38px;
+        height: 40px;
         spacing: Theme.space-sm;
 
         Text {
             horizontal-stretch: 0;
             text: root.label;
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 600;
             color: Theme.text-secondary;
             vertical-alignment: center;
@@ -35,8 +35,8 @@ component SpecRow inherits VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.value;
-            font-size: 12px;
-            font-weight: 600;
+            font-size: 12.5px;
+            font-weight: 700;
             color: root.value-color;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -48,22 +48,21 @@ component SpecRow inherits VerticalLayout {
 }
 
 component AboutIdentityCard inherits Rectangle {
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
 
     VerticalLayout {
-        padding: Theme.space-lg;
-        spacing: Theme.space-md;
+        padding: 20px;
+        spacing: 14px;
 
         HorizontalLayout {
             vertical-stretch: 0;
-            spacing: Theme.space-md;
+            spacing: 14px;
 
             Rectangle {
-                width: 48px; height: 48px; border-radius: Theme.radius-md;
-                border-width: 1px; border-color: Theme.accent.with-alpha(Theme.dark ? 0.42 : 0.28);
+                width: 52px; height: 52px; border-radius: 18px;
                 background: Theme.accent-soft;
                 Image {
                     x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
@@ -73,20 +72,24 @@ component AboutIdentityCard inherits Rectangle {
 
             Text {
                 horizontal-stretch: 1; min-width: 0px;
-                text: "Nexus"; font-size: 20px; font-weight: 800; letter-spacing: 0.2px;
+                text: "Nexus"; font-size: 22px; font-weight: 800; letter-spacing: 0.2px;
                 color: Theme.text-primary; vertical-alignment: center;
             }
         }
 
-        Rectangle { height: 1px; background: Theme.hairline-subtle; }
-
         // Required attribution badge under Slint's Royalty-Free Desktop License
-        VerticalLayout {
+        Rectangle {
             vertical-stretch: 1;
-            alignment: center;
-            AboutSlint {
-                vertical-stretch: 0;
-                height: 96px;
+            border-radius: Theme.radius-block;
+            background: Theme.well-bg;
+
+            VerticalLayout {
+                padding: 12px;
+                alignment: center;
+                AboutSlint {
+                    vertical-stretch: 0;
+                    height: 92px;
+                }
             }
         }
     }
@@ -96,47 +99,57 @@ component AboutRuntimeCard inherits Rectangle {
     in property <bool> core-running: false;
     in property <bool> tun-enabled: false;
 
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
 
     VerticalLayout {
-        padding: Theme.space-lg;
-        spacing: Theme.space-xs;
+        padding: 20px;
+        spacing: 14px;
 
         Text {
-            text: I18n.t("运行", "Runtime");
-            font-size: 14px; font-weight: 700; color: Theme.text-primary;
+            text: I18n.t("运行状态", "Runtime");
+            font-size: 15px; font-weight: 800; color: Theme.text-primary;
         }
 
-        Rectangle { height: 4px; }
+        Rectangle {
+            border-radius: Theme.radius-block;
+            background: Theme.well-bg;
 
-        SpecRow {
-            label: I18n.t("状态", "Status");
-            value: root.core-running
-                ? (root.tun-enabled ? I18n.t("运行中 · TUN", "Running · TUN") : I18n.t("运行中", "Running"))
-                : I18n.t("未连接", "Standby");
-            value-color: root.core-running ? Theme.success-fg : Theme.text-secondary;
-        }
-        SpecRow {
-            label: I18n.t("健康", "Health");
-            value: !root.core-running ? "—"
-                : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
-                : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy)
-                    ? I18n.t("异常", "Issue")
-                    : I18n.t("正常", "Healthy");
-            value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
-                : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
-                : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
-        }
-        SpecRow {
-            label: I18n.t("配置", "Config");
-            value: (root.core-running && ControlInspectState.restart-required)
-                ? I18n.t("需重启", "Restart needed")
-                : I18n.t("就绪", "Ready");
-            value-color: (root.core-running && ControlInspectState.restart-required) ? Theme.warn-fg : Theme.text-secondary;
-            show-divider: false;
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+
+                SpecRow {
+                    label: I18n.t("状态", "Status");
+                    value: root.core-running
+                        ? (root.tun-enabled ? I18n.t("运行中 · TUN", "Running · TUN") : I18n.t("运行中", "Running"))
+                        : I18n.t("未连接", "Standby");
+                    value-color: root.core-running ? Theme.success-fg : Theme.text-secondary;
+                }
+                SpecRow {
+                    label: I18n.t("健康", "Health");
+                    value: !root.core-running ? "—"
+                        : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
+                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy)
+                            ? I18n.t("异常", "Issue")
+                            : I18n.t("正常", "Healthy");
+                    value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
+                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
+                        : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
+                }
+                SpecRow {
+                    label: I18n.t("配置", "Config");
+                    value: (root.core-running && ControlInspectState.restart-required)
+                        ? I18n.t("需重启", "Restart needed")
+                        : I18n.t("就绪", "Ready");
+                    value-color: (root.core-running && ControlInspectState.restart-required) ? Theme.warn-fg : Theme.text-secondary;
+                    show-divider: false;
+                }
+            }
         }
     }
 }
@@ -171,7 +184,7 @@ export component AboutPanel inherits VerticalLayout {
     property <bool> is-compact: LayoutMetrics.is-compact-w(root.window-width);
     property <bool> about-two-col: root.window-width >= 840px;
 
-    spacing: Theme.space-md;
+    spacing: 14px;
 
     HorizontalLayout {
         vertical-stretch: 0;
@@ -179,9 +192,8 @@ export component AboutPanel inherits VerticalLayout {
 
         SlidingSegmentBar {
             horizontal-stretch: root.is-compact ? 1 : 0;
-            preferred-width: 480px;
-            max-width: root.is-compact ? 9999px : 520px;
-            bar-height: 32px;
+            preferred-width: 488px;
+            max-width: root.is-compact ? 9999px : 528px;
             options: [
                 I18n.t("外观", "Appearance"),
                 I18n.t("系统", "System"),
@@ -216,8 +228,8 @@ export component AboutPanel inherits VerticalLayout {
                 x: 0px;
                 y: 0px;
                 width: max(0px, sv.visible-width - 14px);
-                padding-bottom: 14px;
-                spacing: Theme.space-md;
+                padding-bottom: 18px;
+                spacing: 14px;
                 alignment: start;
 
                 if root.active-subtab == 0 : ThemeStudioCard {
@@ -257,7 +269,7 @@ export component AboutPanel inherits VerticalLayout {
 
                 if root.active-subtab == 5 && root.about-two-col : HorizontalLayout {
                     vertical-stretch: 0;
-                    spacing: Theme.space-md;
+                    spacing: 14px;
                     AboutIdentityCard { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; }
                     AboutRuntimeCard {
                         horizontal-stretch: 1; preferred-width: 0px; min-width: 0px;
@@ -267,7 +279,7 @@ export component AboutPanel inherits VerticalLayout {
 
                 if root.active-subtab == 5 && !root.about-two-col : VerticalLayout {
                     vertical-stretch: 0;
-                    spacing: Theme.space-md;
+                    spacing: 14px;
                     AboutIdentityCard {}
                     AboutRuntimeCard {
                         core-running: root.core-running; tun-enabled: root.tun-enabled;

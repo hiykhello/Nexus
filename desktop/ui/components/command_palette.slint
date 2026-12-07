@@ -17,21 +17,21 @@ export component CommandPaletteModal inherits Rectangle {
             root.list-scroll-y = 0px;
             return;
         }
-        let view-h = min(root.max-list-h, count * 40px + 12px);
-        let content-h = count * 40px + 12px;
+        let view-h = min(root.max-list-h, count * 46px + 16px);
+        let content-h = count * 46px + 16px;
         let max-scroll = max(0px, content-h - view-h);
         if (max-scroll <= 0px) {
             root.list-scroll-y = 0px;
             return;
         }
-        let row-top = 6px + idx * 40px;
-        let row-bot = row-top + 40px;
+        let row-top = 8px + idx * 46px;
+        let row-bot = row-top + 46px;
         let cur-top = -root.list-scroll-y;
         let cur-bot = cur-top + view-h;
         if (row-top < cur-top) {
-            root.list-scroll-y = -clamp(row-top - 6px, 0px, max-scroll);
+            root.list-scroll-y = -clamp(row-top - 8px, 0px, max-scroll);
         } else if (row-bot > cur-bot) {
-            root.list-scroll-y = -clamp(row-bot + 6px - view-h, 0px, max-scroll);
+            root.list-scroll-y = -clamp(row-bot + 8px - view-h, 0px, max-scroll);
         }
     }
 
@@ -54,12 +54,12 @@ export component CommandPaletteModal inherits Rectangle {
     }
 
     sheet := Rectangle {
-        width: max(360px, min(parent.width - 56px, 640px));
+        width: max(360px, min(parent.width - 56px, 650px));
         height: min(max(240px, parent.height - 96px), sheet-body.preferred-height);
         x: (parent.width - self.width) / 2;
-        y: max(40px, (parent.height - self.height) * 0.22);
-        border-radius: Theme.radius-card;
-        border-width: 1.5px;
+        y: max(40px, (parent.height - self.height) * 0.20);
+        border-radius: Theme.radius-bento;
+        border-width: 1px;
         border-color: Theme.modal-border;
         background: Theme.overlay-bg;
         clip: true;
@@ -109,9 +109,9 @@ export component CommandPaletteModal inherits Rectangle {
                 // Top Single-Input Omnibar
                 HorizontalLayout {
                     vertical-stretch: 0;
-                    height: 48px;
-                    padding-left: 14px;
-                    padding-right: 12px;
+                    height: 54px;
+                    padding-left: 18px;
+                    padding-right: 14px;
                     spacing: 10px;
 
                     Image {
@@ -184,14 +184,12 @@ export component CommandPaletteModal inherits Rectangle {
 
                     Rectangle {
                         horizontal-stretch: 0;
-                        height: 22px;
+                        height: 24px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: Theme.radius-xs;
-                        border-width: 1px;
-                        border-color: Theme.well-border;
+                        border-radius: 12px;
                         background: Theme.well-bg;
                         HorizontalLayout {
-                            padding-left: 6px; padding-right: 6px;
+                            padding-left: 8px; padding-right: 8px;
                             Text { text: "ESC"; font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-muted; vertical-alignment: center; }
                         }
                     }
@@ -205,7 +203,7 @@ export component CommandPaletteModal inherits Rectangle {
                 // Results List (0ms selection & scroll)
                 Rectangle {
                     vertical-stretch: 0;
-                    height: CommandPaletteState.items.length == 0 ? 72px : min(root.max-list-h, CommandPaletteState.items.length * 40px + 12px);
+                    height: CommandPaletteState.items.length == 0 ? 72px : min(root.max-list-h, CommandPaletteState.items.length * 46px + 16px);
                     clip: true;
 
                     if CommandPaletteState.items.length == 0 : VerticalLayout {
@@ -229,18 +227,14 @@ export component CommandPaletteModal inherits Rectangle {
                             pal-col := VerticalLayout {
                                 x: 0px; y: 0px;
                                 width: pal-sv.visible-width;
-                                padding-left: 8px; padding-right: 12px; padding-top: 6px; padding-bottom: 6px;
+                                padding-left: 12px; padding-right: 14px; padding-top: 6px; padding-bottom: 10px;
+                                spacing: 4px;
 
                                 for item[idx] in CommandPaletteState.items : Rectangle {
                                     property <bool> is-sel: idx == CommandPaletteState.selected-index;
-                                    height: 40px;
-                                    border-radius: Theme.radius-sm;
-                                    background: is-sel ? Theme.selected-bg : row-ta.has-hover ? Theme.row-hover-bg : transparent;
-
-                                    if is-sel : Rectangle {
-                                        x: 0px; y: 8px; width: 2.5px; height: 24px;
-                                        border-radius: 1.25px; background: Theme.accent;
-                                    }
+                                    height: 42px;
+                                    border-radius: 14px;
+                                    background: is-sel ? Theme.accent-soft : row-ta.has-hover ? Theme.well-bg : transparent;
 
                                     row-ta := TouchArea {
                                         mouse-cursor: pointer;
@@ -249,18 +243,18 @@ export component CommandPaletteModal inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                        padding-left: 12px; padding-right: 12px; spacing: 10px;
 
                                         Rectangle {
-                                            horizontal-stretch: 0; height: 18px; y: (parent.height - self.height) / 2;
-                                            border-radius: Theme.radius-xs;
+                                            horizontal-stretch: 0; height: 22px; y: (parent.height - self.height) / 2;
+                                            border-radius: 11px;
                                             background: item.kind == "node" ? Theme.well-bg : item.kind == "theme" ? Theme.warn-bg : Theme.accent-soft;
                                             HorizontalLayout {
-                                                padding-left: 6px; padding-right: 6px;
+                                                padding-left: 8px; padding-right: 8px;
                                                 Text {
-                                                    text: item.group;
-                                                    font-size: 9px; font-weight: 700; font-family: Theme.mono-font;
-                                                    color: item.kind == "node" ? Theme.text-secondary : item.kind == "theme" ? Theme.warn-fg : Theme.nav-active-fg;
+                                                    text: (item.group == "Proxy" || item.group == "proxy") ? I18n.t("默认", "Default") : item.group;
+                                                    font-size: 9.5px; font-weight: 700; font-family: Theme.mono-font;
+                                                    color: item.kind == "node" ? Theme.text-secondary : item.kind == "theme" ? Theme.warn-fg : Theme.accent;
                                                     vertical-alignment: center;
                                                 }
                                             }
@@ -270,7 +264,7 @@ export component CommandPaletteModal inherits Rectangle {
                                             horizontal-stretch: 1; min-width: 0px;
                                             text: item.title;
                                             font-size: 13px; font-weight: is-sel || item.active ? 700 : 500;
-                                            color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                                            color: is-sel ? Theme.accent : Theme.text-primary; vertical-alignment: center; overflow: elide;
                                         }
 
                                         if item.subtitle != "" : Text {
@@ -289,8 +283,8 @@ export component CommandPaletteModal inherits Rectangle {
                                         }
 
                                         if item.badge != "" : Rectangle {
-                                            horizontal-stretch: 0; height: 20px; y: (parent.height - self.height) / 2;
-                                            border-radius: Theme.radius-xs;
+                                            horizontal-stretch: 0; height: 22px; y: (parent.height - self.height) / 2;
+                                            border-radius: 11px;
                                             background:
                                                 item.badge-tone == "fast" ? Theme.lat-fast-bg
                                                 : item.badge-tone == "good" ? Theme.lat-good-bg
@@ -300,7 +294,7 @@ export component CommandPaletteModal inherits Rectangle {
                                                 : item.badge-tone == "emerald" ? Theme.live-emerald-soft
                                                 : Theme.well-bg;
                                             HorizontalLayout {
-                                                padding-left: 6px; padding-right: 6px;
+                                                padding-left: 8px; padding-right: 8px;
                                                 Text {
                                                     text: item.badge;
                                                     font-size: 10px; font-weight: 700; font-family: Theme.mono-font;

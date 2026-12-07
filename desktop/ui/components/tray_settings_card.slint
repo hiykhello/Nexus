@@ -4,37 +4,43 @@ import { SlidingSegmentBar } from "nexus_primitives.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { TunPrivilegeCard } from "tun_privilege_card.slint";
 
-component TraySwitchRow inherits HorizontalLayout {
+component TraySwitchRow inherits VerticalLayout {
     in property <string> title;
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     in property <bool> auto-toggle: true;
+    in property <bool> show-divider: true;
     callback toggled();
 
     vertical-stretch: 0;
-    height: 30px;
-    spacing: Theme.space-md;
 
-    Text {
-        horizontal-stretch: 1;
-        min-width: 0px;
-        text: root.title;
-        font-size: 13px;
-        font-weight: 600;
-        color: root.enabled ? Theme.text-primary : Theme.text-muted;
-        vertical-alignment: center;
-        overflow: elide;
-    }
+    HorizontalLayout {
+        height: 40px;
+        spacing: Theme.space-md;
 
-    VerticalLayout {
-        alignment: center;
-        NexusSwitch {
-            checked <=> root.checked;
-            enabled: root.enabled;
-            auto-toggle: root.auto-toggle;
-            toggled => { root.toggled(); }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.title;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.enabled ? Theme.text-primary : Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            NexusSwitch {
+                checked <=> root.checked;
+                enabled: root.enabled;
+                auto-toggle: root.auto-toggle;
+                toggled => { root.toggled(); }
+            }
         }
     }
+
+    if root.show-divider : Rectangle { height: 1px; background: Theme.hairline-subtle; }
 }
 
 component SystemTakeoverCard inherits Rectangle {
@@ -45,39 +51,50 @@ component SystemTakeoverCard inherits Rectangle {
     callback toggle-system-proxy(bool);
     callback toggle-tun(bool);
 
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
 
     VerticalLayout {
         alignment: start;
-        padding: Theme.space-lg;
-        spacing: Theme.space-md;
+        padding: 20px;
+        spacing: 12px;
 
         Text {
             text: I18n.t("网络接管", "Traffic Takeover");
-            font-size: 14px;
-            font-weight: 700;
+            font-size: 15px;
+            font-weight: 800;
             color: Theme.text-primary;
         }
 
-        TraySwitchRow {
-            title: I18n.t("系统代理", "System Proxy");
-            checked: root.system-proxy-enabled;
-            enabled: root.system-proxy-supported;
-            auto-toggle: false;
-            toggled => { root.toggle-system-proxy(!root.system-proxy-enabled); }
-        }
+        Rectangle {
+            border-radius: Theme.radius-block;
+            background: Theme.well-bg;
 
-        Rectangle { height: 1px; background: Theme.hairline-subtle; }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 4px;
+                padding-bottom: 4px;
 
-        TraySwitchRow {
-            title: "TUN";
-            checked: root.tun-enabled;
-            enabled: !root.tun-busy;
-            auto-toggle: false;
-            toggled => { root.toggle-tun(!root.tun-enabled); }
+                TraySwitchRow {
+                    title: I18n.t("系统代理", "System Proxy");
+                    checked: root.system-proxy-enabled;
+                    enabled: root.system-proxy-supported;
+                    auto-toggle: false;
+                    toggled => { root.toggle-system-proxy(!root.system-proxy-enabled); }
+                }
+
+                TraySwitchRow {
+                    title: "TUN";
+                    checked: root.tun-enabled;
+                    enabled: !root.tun-busy;
+                    auto-toggle: false;
+                    show-divider: false;
+                    toggled => { root.toggle-tun(!root.tun-enabled); }
+                }
+            }
         }
     }
 }
@@ -88,15 +105,15 @@ component TrayWindowCard inherits Rectangle {
     in property <bool> tray-native-active: true;
     callback prefs-changed();
 
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
 
     VerticalLayout {
         alignment: start;
-        padding: Theme.space-lg;
-        spacing: Theme.space-md;
+        padding: 20px;
+        spacing: 12px;
 
         HorizontalLayout {
             vertical-stretch: 0;
@@ -106,8 +123,8 @@ component TrayWindowCard inherits Rectangle {
                 horizontal-stretch: 1;
                 min-width: 0px;
                 text: I18n.t("窗口与托盘", "Window & Tray");
-                font-size: 14px;
-                font-weight: 700;
+                font-size: 15px;
+                font-weight: 800;
                 color: Theme.text-primary;
                 vertical-alignment: center;
                 overflow: elide;
@@ -117,20 +134,18 @@ component TrayWindowCard inherits Rectangle {
                 horizontal-stretch: 0;
                 height: 24px;
                 y: (parent.height - self.height) / 2;
-                border-radius: Theme.radius-sm;
-                border-width: 1px;
-                border-color: root.tray-native-active ? Theme.success-border : Theme.well-border;
+                border-radius: 12px;
                 background: root.tray-native-active ? Theme.success-bg : Theme.well-bg;
 
                 HorizontalLayout {
-                    padding-left: 8px; padding-right: 9px; spacing: 5px;
+                    padding-left: 9px; padding-right: 10px; spacing: 5px;
                     Rectangle {
                         width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
                         background: root.tray-native-active ? Theme.success-fg : Theme.text-muted;
                     }
                     Text {
                         text: root.tray-native-active ? I18n.t("就绪", "Ready") : I18n.t("未就绪", "Inactive");
-                        font-size: 10px; font-weight: 700;
+                        font-size: 10.5px; font-weight: 700;
                         color: root.tray-native-active ? Theme.success-fg : Theme.text-muted;
                         vertical-alignment: center;
                     }
@@ -138,18 +153,29 @@ component TrayWindowCard inherits Rectangle {
             }
         }
 
-        TraySwitchRow {
-            title: I18n.t("关闭到托盘", "Close to Tray");
-            checked <=> root.close-to-tray;
-            toggled => { root.prefs-changed(); }
-        }
+        Rectangle {
+            border-radius: Theme.radius-block;
+            background: Theme.well-bg;
 
-        Rectangle { height: 1px; background: Theme.hairline-subtle; }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 4px;
+                padding-bottom: 4px;
 
-        TraySwitchRow {
-            title: I18n.t("静默启动", "Start Minimized");
-            checked <=> root.start-minimized;
-            toggled => { root.prefs-changed(); }
+                TraySwitchRow {
+                    title: I18n.t("关闭到托盘", "Close to Tray");
+                    checked <=> root.close-to-tray;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                TraySwitchRow {
+                    title: I18n.t("静默启动", "Start Minimized");
+                    checked <=> root.start-minimized;
+                    show-divider: false;
+                    toggled => { root.prefs-changed(); }
+                }
+            }
         }
     }
 }
@@ -160,46 +186,55 @@ component TrayMenuCard inherits Rectangle {
     in-out property <string> tray-click-action: "toggle";
     callback prefs-changed();
 
-    border-radius: Theme.radius-card;
+    border-radius: Theme.radius-bento;
     border-width: 1px;
     border-color: Theme.card-border;
     background: Theme.card-surface;
 
     VerticalLayout {
         alignment: start;
-        padding: Theme.space-lg;
-        spacing: Theme.space-md;
+        padding: 20px;
+        spacing: 12px;
 
         Text {
             text: I18n.t("菜单与交互", "Menu & Interaction");
-            font-size: 14px;
-            font-weight: 700;
+            font-size: 15px;
+            font-weight: 800;
             color: Theme.text-primary;
         }
 
-        TraySwitchRow {
-            title: I18n.t("快捷节点", "Quick Nodes");
-            checked <=> root.tray-show-nodes;
-            toggled => { root.prefs-changed(); }
+        Rectangle {
+            border-radius: Theme.radius-block;
+            background: Theme.well-bg;
+
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+
+                TraySwitchRow {
+                    title: I18n.t("快捷节点", "Quick Nodes");
+                    checked <=> root.tray-show-nodes;
+                    toggled => { root.prefs-changed(); }
+                }
+
+                TraySwitchRow {
+                    title: I18n.t("实时网速", "Live Speed");
+                    checked <=> root.tray-show-speed;
+                    show-divider: false;
+                    toggled => { root.prefs-changed(); }
+                }
+            }
         }
-
-        Rectangle { height: 1px; background: Theme.hairline-subtle; }
-
-        TraySwitchRow {
-            title: I18n.t("实时网速", "Live Speed");
-            checked <=> root.tray-show-speed;
-            toggled => { root.prefs-changed(); }
-        }
-
-        Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
         VerticalLayout {
             spacing: 8px;
             Text {
-                text: I18n.t("点击", "Click");
-                font-size: 13px;
+                text: I18n.t("点击图标", "Tray Click");
+                font-size: 12.5px;
                 font-weight: 600;
-                color: Theme.text-primary;
+                color: Theme.text-secondary;
             }
             SlidingSegmentBar {
                 options: [I18n.t("显示 / 隐藏", "Toggle"), I18n.t("显示窗口", "Show"), I18n.t("开关代理", "Proxy")];
@@ -239,10 +274,10 @@ export component TraySettingsCard inherits VerticalLayout {
     property <bool> two-col: root.window-width >= 900px;
 
     vertical-stretch: 0;
-    spacing: Theme.space-md;
+    spacing: 14px;
 
     if root.two-col : HorizontalLayout {
-        spacing: Theme.space-md;
+        spacing: 14px;
 
         SystemTakeoverCard {
             horizontal-stretch: 1;
@@ -272,7 +307,7 @@ export component TraySettingsCard inherits VerticalLayout {
     }
 
     if !root.two-col : VerticalLayout {
-        spacing: Theme.space-md;
+        spacing: 14px;
 
         SystemTakeoverCard {
             system-proxy-supported: root.system-proxy-supported;
@@ -296,7 +331,7 @@ export component TraySettingsCard inherits VerticalLayout {
     }
 
     if root.two-col : HorizontalLayout {
-        spacing: Theme.space-md;
+        spacing: 14px;
 
         TrayWindowCard {
             horizontal-stretch: 1;
@@ -320,7 +355,7 @@ export component TraySettingsCard inherits VerticalLayout {
     }
 
     if !root.two-col : VerticalLayout {
-        spacing: Theme.space-md;
+        spacing: 14px;
 
         TrayWindowCard {
             close-to-tray <=> root.close-to-tray;

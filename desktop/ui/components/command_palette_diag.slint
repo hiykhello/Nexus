@@ -3,30 +3,28 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { NexusButton } from "nexus_buttons.slint";
 
-// Inline Live Domain Route + DNS Diagnostic Strip for CommandPaletteModal
+// Inline Live Domain Route + DNS Diagnostic Strip for CommandPaletteModal (FlClash Bento)
 export component CommandPaletteDiagStrip inherits VerticalLayout {
     vertical-stretch: 0;
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 10px;
+    padding-left: 14px;
+    padding-right: 14px;
+    padding-top: 12px;
     padding-bottom: 10px;
 
     Rectangle {
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: CommandPaletteState.diag-error != "" ? Theme.error-border : Theme.selected-border;
-        background: Theme.well-bg;
+        border-radius: Theme.radius-block;
+        background: CommandPaletteState.diag-error != "" ? Theme.error-bg : Theme.well-bg;
 
         VerticalLayout {
-            padding: 10px;
-            spacing: 8px;
+            padding: 14px;
+            spacing: 10px;
 
             HorizontalLayout {
                 spacing: 8px;
 
                 Rectangle {
-                    width: 6px; height: 6px; y: (parent.height - self.height) / 2;
-                    border-radius: 3px;
+                    width: 8px; height: 8px; y: (parent.height - self.height) / 2;
+                    border-radius: 4px;
                     background:
                         CommandPaletteState.diag-error != "" ? Theme.error-fg
                         : CommandPaletteState.diag-busy ? Theme.warn-fg
@@ -38,27 +36,28 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                     min-width: 0px;
                     max-width: 240px;
                     text: CommandPaletteState.diag-domain;
-                    font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
+                    font-size: 13px; font-weight: 700; font-family: Theme.mono-font;
                     color: Theme.text-primary; vertical-alignment: center; overflow: elide;
                 }
 
                 if CommandPaletteState.diag-note != "" : Text {
                     horizontal-stretch: 1; min-width: 0px;
                     text: CommandPaletteState.diag-note;
-                    font-size: 10px; font-weight: 600; color: Theme.warn-fg;
+                    font-size: 10.5px; font-weight: 600; color: Theme.warn-fg;
                     vertical-alignment: center; overflow: elide;
                 }
 
                 if CommandPaletteState.diag-note == "" : Rectangle { horizontal-stretch: 1; }
 
                 if CommandPaletteState.diag-dns-fakeip : NexusButton {
-                    btn-height: 24px;
+                    btn-height: 26px;
+                    elevated: true;
                     label: I18n.t("刷新 FakeIP", "Flush FakeIP");
                     clicked => { CommandPaletteState.flush-fakeip-requested(); }
                 }
 
                 NexusButton {
-                    btn-height: 24px;
+                    btn-height: 26px;
                     primary: true;
                     label: I18n.t("建规则", "Add Rule");
                     clicked => { CommandPaletteState.create-rule-for-domain(CommandPaletteState.diag-domain); }
@@ -67,17 +66,17 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
 
             if CommandPaletteState.diag-error != "" : Text {
                 text: CommandPaletteState.diag-error;
-                font-size: 11px; font-weight: 600; color: Theme.error-fg; wrap: word-wrap;
+                font-size: 11.5px; font-weight: 600; color: Theme.error-fg; wrap: word-wrap;
             }
 
             if CommandPaletteState.diag-error == "" : HorizontalLayout {
                 spacing: 6px;
 
                 Rectangle {
-                    horizontal-stretch: 0; max-width: 148px; height: 22px; border-radius: Theme.radius-sm;
-                    background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
+                    horizontal-stretch: 0; max-width: 154px; height: 24px; border-radius: 12px;
+                    background: Theme.card-bg;
                     HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px;
+                        padding-left: 9px; padding-right: 9px;
                         Text {
                             min-width: 0px;
                             text: CommandPaletteState.diag-busy ? I18n.t("匹配中…", "Matching…")
@@ -91,19 +90,21 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                 Image { width: 11px; height: 11px; y: (parent.height - self.height) / 2; source: @image-url("../icons/chevron-right.svg"); colorize: Theme.live-emerald; }
 
                 Rectangle {
-                    horizontal-stretch: 0; max-width: 132px; height: 22px; border-radius: Theme.radius-sm;
+                    horizontal-stretch: 0; max-width: 150px; height: 24px; border-radius: 12px;
                     background: CommandPaletteState.diag-outbound == "direct" ? Theme.live-emerald-soft
                         : (CommandPaletteState.diag-outbound == "reject" || CommandPaletteState.diag-outbound == "block") ? Theme.error-bg
                         : Theme.accent-soft;
                     HorizontalLayout {
-                        padding-left: 7px; padding-right: 7px;
+                        padding-left: 9px; padding-right: 9px;
                         Text {
                             min-width: 0px;
-                            text: CommandPaletteState.diag-outbound != "" ? CommandPaletteState.diag-outbound : "--";
+                            text: (CommandPaletteState.diag-outbound == "Proxy" || CommandPaletteState.diag-outbound == "proxy")
+                                ? I18n.t("默认", "Default")
+                                : (CommandPaletteState.diag-outbound != "" ? CommandPaletteState.diag-outbound : "--");
                             font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
                             color: CommandPaletteState.diag-outbound == "direct" ? Theme.live-emerald
                                 : (CommandPaletteState.diag-outbound == "reject" || CommandPaletteState.diag-outbound == "block") ? Theme.error-fg
-                                : Theme.nav-active-fg;
+                                : Theme.accent;
                             vertical-alignment: center; overflow: elide;
                         }
                     }
@@ -112,11 +113,11 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                 Image { width: 11px; height: 11px; y: (parent.height - self.height) / 2; source: @image-url("../icons/chevron-right.svg"); colorize: Theme.text-muted; }
 
                 if CommandPaletteState.diag-dns-rcode != "" : Rectangle {
-                    horizontal-stretch: 0; height: 20px; y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm;
+                    horizontal-stretch: 0; height: 22px; y: (parent.height - self.height) / 2;
+                    border-radius: 11px;
                     background: CommandPaletteState.diag-dns-rcode == "NOERROR" ? Theme.success-bg : Theme.warn-bg;
                     HorizontalLayout {
-                        padding-left: 5px; padding-right: 5px;
+                        padding-left: 7px; padding-right: 7px;
                         Text {
                             text: CommandPaletteState.diag-dns-rcode;
                             font-size: 9.5px; font-weight: 700; font-family: Theme.mono-font;
@@ -139,11 +140,11 @@ export component CommandPaletteDiagStrip inherits VerticalLayout {
                 }
 
                 if CommandPaletteState.diag-dns-fakeip : Rectangle {
-                    horizontal-stretch: 0; height: 18px; y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm; background: Theme.warn-bg;
+                    horizontal-stretch: 0; height: 20px; y: (parent.height - self.height) / 2;
+                    border-radius: 10px; background: Theme.warn-bg;
                     HorizontalLayout {
-                        padding-left: 5px; padding-right: 5px;
-                        Text { text: "FakeIP"; font-size: 9px; font-weight: 700; font-family: Theme.mono-font; color: Theme.warn-fg; vertical-alignment: center; }
+                        padding-left: 7px; padding-right: 7px;
+                        Text { text: "FakeIP"; font-size: 9.5px; font-weight: 700; font-family: Theme.mono-font; color: Theme.warn-fg; vertical-alignment: center; }
                     }
                 }
             }

@@ -2,7 +2,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { ActiveConnectionItem } from "../types.slint";
 
-component KpiSummaryColumn inherits Rectangle {
+component KpiBentoCard inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> sub-text: "";
@@ -12,20 +12,26 @@ component KpiSummaryColumn inherits Rectangle {
     horizontal-stretch: 1;
     preferred-width: 0px;
     min-width: 0px;
-    height: root.compact ? 52px : 58px;
+    height: root.compact ? 74px : 82px;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
 
     VerticalLayout {
-        padding-top: 2px;
-        padding-bottom: 2px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
         alignment: center;
-        spacing: 4px;
+        spacing: 5px;
 
         HorizontalLayout {
             spacing: 8px;
             Text {
                 horizontal-stretch: 0;
                 text: root.label;
-                font-size: 11.5px;
+                font-size: 12px;
                 font-weight: 600;
                 color: Theme.text-secondary;
                 vertical-alignment: center;
@@ -37,6 +43,7 @@ component KpiSummaryColumn inherits Rectangle {
                 font-size: 11px;
                 font-family: Theme.mono-font;
                 color: Theme.text-muted;
+                horizontal-alignment: right;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -44,30 +51,18 @@ component KpiSummaryColumn inherits Rectangle {
 
         Text {
             text: root.value;
-            font-size: root.compact ? 20px : 23px;
-            font-weight: 700;
+            font-size: root.compact ? 19px : 22px;
+            font-weight: 800;
             font-family: Theme.mono-font;
-            letter-spacing: -0.5px;
+            letter-spacing: -0.4px;
             color: root.value-color;
             overflow: elide;
         }
     }
 }
 
-component KpiDivider inherits Rectangle {
-    width: 1px;
-
-    Rectangle {
-        x: 0px;
-        y: (parent.height - self.height) / 2;
-        width: 1px;
-        height: 34px;
-        background: Theme.hairline-subtle;
-    }
-}
-
-// Calm Fluent 2 horizontal typographic summary strip (zero 4-box SaaS card soup)
-export component ConnectionsKpiStrip inherits VerticalLayout {
+// FlClash 4-Tile Bento Stat Strip for Live Connections
+export component ConnectionsKpiStrip inherits HorizontalLayout {
     in property <[ActiveConnectionItem]> connections: [];
     in property <string> download-rate: "0.0 KB/s";
     in property <string> upload-rate: "0.0 KB/s";
@@ -106,53 +101,35 @@ export component ConnectionsKpiStrip inherits VerticalLayout {
     property <int> proxy-pct: root.sample-len > 0 ? max(0, 100 - root.direct-pct) : 0;
 
     vertical-stretch: 0;
-    spacing: 8px;
+    spacing: 12px;
 
-    HorizontalLayout {
-        padding-left: 2px;
-        padding-right: 2px;
-        spacing: root.compact ? 14px : 20px;
-
-        KpiSummaryColumn {
-            compact: root.compact;
-            label: I18n.t("连接", "Flows");
-            value: "\{root.total-count}";
-            sub-text: root.total-count > 0 ? "TCP \{root.tcp-count}  UDP \{root.udp-count}" : "";
-            value-color: Theme.text-primary;
-        }
-
-        KpiDivider {}
-
-        KpiSummaryColumn {
-            compact: root.compact;
-            label: I18n.t("下载", "Download");
-            value: root.download-rate;
-            sub-text: root.download-total;
-            value-color: Theme.telemetry-down;
-        }
-
-        KpiDivider {}
-
-        KpiSummaryColumn {
-            compact: root.compact;
-            label: I18n.t("上传", "Upload");
-            value: root.upload-rate;
-            sub-text: root.upload-total;
-            value-color: Theme.telemetry-up;
-        }
-
-        if !root.compact : KpiDivider {}
-
-        if !root.compact : KpiSummaryColumn {
-            label: I18n.t("代理", "Proxy");
-            value: root.total-count > 0 ? "\{root.proxy-pct}%" : "--";
-            sub-text: root.total-count > 0 ? I18n.t("直连 ", "Direct ") + "\{root.direct-pct}%" : "";
-            value-color: root.total-count > 0 ? Theme.success-fg : Theme.text-muted;
-        }
+    KpiBentoCard {
+        compact: root.compact;
+        label: I18n.t("活跃连接", "Flows");
+        value: "\{root.total-count}";
+        sub-text: root.total-count > 0 ? "TCP \{root.tcp-count} · UDP \{root.udp-count}" : "";
     }
 
-    Rectangle {
-        height: 1px;
-        background: Theme.hairline-subtle;
+    KpiBentoCard {
+        compact: root.compact;
+        label: I18n.t("下载速率", "Download");
+        value: root.download-rate;
+        sub-text: root.download-total;
+        value-color: Theme.telemetry-down;
+    }
+
+    KpiBentoCard {
+        compact: root.compact;
+        label: I18n.t("上传速率", "Upload");
+        value: root.upload-rate;
+        sub-text: root.upload-total;
+        value-color: Theme.telemetry-up;
+    }
+
+    if !root.compact : KpiBentoCard {
+        label: I18n.t("代理占比", "Proxied");
+        value: root.total-count > 0 ? "\{root.proxy-pct}%" : "--";
+        sub-text: root.total-count > 0 ? I18n.t("直连 ", "Direct ") + "\{root.direct-pct}%" : "";
+        value-color: root.total-count > 0 ? Theme.live-emerald : Theme.text-muted;
     }
 }

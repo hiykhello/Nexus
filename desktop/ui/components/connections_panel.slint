@@ -187,10 +187,10 @@ export component ConnectionsPanel inherits VerticalLayout {
             min-width: 0px;
             spacing: Theme.space-sm;
 
-            // Full-Height Fluent 2 Single-Level Connections Table Card
+            // Full-Height FlClash Bento Connections Container
             Rectangle {
                 vertical-stretch: 1;
-                border-radius: Theme.radius-card;
+                border-radius: Theme.radius-bento;
                 border-width: 1px;
                 border-color: Theme.card-border;
                 background: Theme.card-surface;
@@ -200,26 +200,9 @@ export component ConnectionsPanel inherits VerticalLayout {
                     width: 100%;
                     height: 100%;
 
-                    // Table Column Header Bar (only shown when rows exist)
                     if root.connections.length > 0 : Rectangle {
                         vertical-stretch: 0;
-                        height: 36px;
-                        background: Theme.well-bg;
-
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            spacing: 8px;
-
-                            Text { width: 52px; text: I18n.t("协议", "PROTO"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                            Text { horizontal-stretch: 1; min-width: 0px; text: I18n.t("目标", "TARGET"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
-                            if root.show-rule-col : Text { width: 94px; text: I18n.t("规则", "RULE"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                            Text { width: 84px; text: I18n.t("出站", "OUTBOUND"); font-size: 11px; font-weight: 700; color: Theme.text-muted; vertical-alignment: center; }
-                            Text { width: 82px; text: I18n.t("流量", "TRAFFIC"); font-size: 11px; font-weight: 700; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center; }
-                            Rectangle { width: 22px; }
-                        }
-
-                        Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.card-border; }
+                        height: 10px;
                     }
 
                     if root.connections.length == 0 : VerticalLayout {
@@ -231,9 +214,9 @@ export component ConnectionsPanel inherits VerticalLayout {
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 44px; height: 44px; border-radius: 22px;
-                                border-width: 1px; border-color: Theme.well-border; background: Theme.well-bg;
-                                Image { x: 12px; y: 12px; width: 20px; height: 20px; source: @image-url("../icons/connections.svg"); colorize: Theme.accent; }
+                                width: 48px; height: 48px; border-radius: 24px;
+                                background: Theme.accent-soft;
+                                Image { x: 14px; y: 14px; width: 20px; height: 20px; source: @image-url("../icons/connections.svg"); colorize: Theme.accent; }
                             }
                         }
                         Text { text: I18n.t("暂无连接", "No connections"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
@@ -262,6 +245,11 @@ export component ConnectionsPanel inherits VerticalLayout {
                             }
                             create-rule(h, p, pr, ob, act) => { root.create-rule-from-connection(h, p, pr, ob, act); }
                         }
+                    }
+
+                    if root.connections.length > 0 : Rectangle {
+                        vertical-stretch: 0;
+                        height: 10px;
                     }
                 }
             }

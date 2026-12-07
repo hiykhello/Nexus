@@ -1,23 +1,218 @@
-import { ListView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { IconActionButton } from "icon_button.slint";
 import { NexusButton, NexusChip } from "nexus_buttons.slint";
-import { NexusInput } from "nexus_primitives.slint";
+import { EmptyStateCard, NexusInput, NexusVScrollBar } from "nexus_primitives.slint";
+
+component SubscriptionBentoCard inherits Rectangle {
+    in property <string> name;
+    in property <string> kind: "node_list";
+    in property <string> url: "";
+    in property <int> node-count: 0;
+    in property <string> quota-text: "";
+    in property <float> quota-ratio: 0.0;
+    in property <string> expire-text: "";
+    in property <string> detour-name: "";
+    in property <bool> detour-broken: false;
+    in property <bool> updating: false;
+
+    callback refresh-clicked();
+    callback edit-clicked();
+    callback delete-clicked();
+
+    property <color> quota-color:
+        root.quota-ratio >= 0.90 ? Theme.error-fg
+        : root.quota-ratio >= 0.75 ? Theme.warn-fg
+        : Theme.accent;
+
+    border-radius: Theme.radius-bento;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        // Top row: Name + circular action buttons
+        HorizontalLayout {
+            spacing: 8px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 6px;
+
+                Text {
+                    text: root.name;
+                    font-size: 16px;
+                    font-weight: 800;
+                    color: Theme.text-primary;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.well-bg;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            Text {
+                                text: "\{root.node-count} " + I18n.t("节点", "nodes");
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                font-family: Theme.mono-font;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.kind == "full_config" : Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.accent-soft;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            Text {
+                                text: I18n.t("完整配置", "Full");
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                color: Theme.accent;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.detour-name != "" || root.detour-broken : Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: root.detour-broken ? Theme.error-bg : Theme.well-bg;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            Text {
+                                text: root.detour-broken ? I18n.t("前置失效", "Broken")
+                                    : I18n.t("前置 ", "Via ") + root.detour-name;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                                color: root.detour-broken ? Theme.error-fg : Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+
+            IconActionButton {
+                icon: root.updating ? @image-url("../icons/loader.svg") : @image-url("../icons/refresh.svg");
+                label: I18n.t("更新", "Update");
+                enabled: !root.updating;
+                clicked => { root.refresh-clicked(); }
+            }
+            IconActionButton {
+                icon: @image-url("../icons/edit.svg");
+                label: I18n.t("编辑", "Edit");
+                clicked => { root.edit-clicked(); }
+            }
+            IconActionButton {
+                icon: @image-url("../icons/trash.svg");
+                label: I18n.t("删除", "Delete");
+                danger: true;
+                clicked => { root.delete-clicked(); }
+            }
+        }
+
+        // Quota & progress inset block
+        Rectangle {
+            border-radius: 16px;
+            background: Theme.well-bg;
+
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.quota-text != "" ? root.quota-text : I18n.t("未上报流量", "No quota info");
+                        font-size: 12px;
+                        font-weight: 700;
+                        font-family: Theme.mono-font;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.expire-text != "" : Text {
+                        text: root.expire-text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        font-family: Theme.mono-font;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.inset-bg;
+                    clip: true;
+
+                    if root.quota-ratio > 0.0 : Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        height: 8px;
+                        width: max(8px, parent.width * clamp(root.quota-ratio, 0.0, 1.0));
+                        border-radius: 4px;
+                        background: root.quota-color;
+                        animate width { duration: Motion.fluid; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+                    }
+                }
+            }
+        }
+
+        // Subtle URL footer
+        Text {
+            text: root.url;
+            font-size: 11.5px;
+            font-family: Theme.mono-font;
+            color: Theme.text-muted;
+            overflow: elide;
+        }
+    }
+}
 
 export component SubscriptionsPanel inherits VerticalLayout {
     in property <length> window-width: 1040px;
 
-    spacing: Theme.space-md;
+    property <length> grid-w: max(260px, cards-host.width - 14px);
+    property <int> card-cols: root.grid-w >= 1080px ? 3 : root.grid-w >= 620px ? 2 : 1;
+    property <length> card-w: 1px * Math.floor(((root.grid-w - (root.card-cols - 1) * 14px) / root.card-cols) / 1px);
 
-    // Toolbar
+    spacing: 14px;
+
+    // Top Action Bar
     HorizontalLayout {
         vertical-stretch: 0;
-        spacing: Theme.space-sm;
+        spacing: 8px;
 
         Text {
-            horizontal-stretch: 1;
             text: I18n.t("订阅", "Subscriptions");
             font-size: 16px;
             font-weight: 800;
@@ -25,8 +220,29 @@ export component SubscriptionsPanel inherits VerticalLayout {
             vertical-alignment: center;
         }
 
+        if WorkspaceState.subscriptions.length > 0 : Rectangle {
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 11px;
+            background: Theme.inset-bg;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: "\{WorkspaceState.subscriptions.length}";
+                    font-size: 11px;
+                    font-weight: 700;
+                    font-family: Theme.mono-font;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
         NexusButton {
-            btn-height: 30px;
+            btn-height: 34px;
             has-icon: true;
             icon: WorkspaceState.sub-updating ? @image-url("../icons/loader.svg") : @image-url("../icons/refresh.svg");
             label: WorkspaceState.sub-updating ? I18n.t("更新中", "Updating") : I18n.t("全部更新", "Update All");
@@ -35,7 +251,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
         }
 
         NexusButton {
-            btn-height: 30px;
+            btn-height: 34px;
             has-icon: true;
             icon: @image-url("../icons/plus.svg");
             label: I18n.t("添加", "New");
@@ -44,32 +260,32 @@ export component SubscriptionsPanel inherits VerticalLayout {
         }
     }
 
-    // Collapsible Add / Edit Subscription Card
+    // Collapsible Add / Edit Subscription Bento Card
     if WorkspaceState.sub-editor-open : Rectangle {
         vertical-stretch: 0;
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.selected-border;
         background: Theme.card-surface;
 
         VerticalLayout {
-            padding: Theme.space-md;
-            spacing: Theme.space-sm;
+            padding: 20px;
+            spacing: 12px;
 
             HorizontalLayout {
                 spacing: 8px;
                 Text {
                     horizontal-stretch: 1;
                     text: WorkspaceState.edit-sub-id == "" ? I18n.t("添加订阅", "Add Subscription") : I18n.t("编辑订阅", "Edit Subscription");
-                    font-size: 13.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+                    font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                 }
                 NexusChip {
-                    chip-height: 24px; label: I18n.t("节点列表", "Nodes");
+                    label: I18n.t("节点列表", "Nodes");
                     active: WorkspaceState.sub-kind != "full_config";
                     clicked => { WorkspaceState.sub-kind = "node_list"; }
                 }
                 NexusChip {
-                    chip-height: 24px; label: I18n.t("完整配置", "Full");
+                    label: I18n.t("完整配置", "Full");
                     active: WorkspaceState.sub-kind == "full_config";
                     clicked => {
                         WorkspaceState.sub-kind = "full_config";
@@ -79,55 +295,59 @@ export component SubscriptionsPanel inherits VerticalLayout {
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 NexusInput {
-                    width: 170px;
+                    width: 180px;
+                    input-height: 34px;
                     text <=> WorkspaceState.sub-name;
                     placeholder-text: I18n.t("名称", "Name");
                 }
                 NexusInput {
                     horizontal-stretch: 1; mono: true;
+                    input-height: 34px;
                     text <=> WorkspaceState.sub-url;
                     placeholder-text: "https://…";
                 }
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 NexusButton {
-                    btn-height: 30px;
+                    btn-height: 34px;
                     label: I18n.t("默认前置: ", "Detour: ") + (WorkspaceState.sub-detour-name != "" ? WorkspaceState.sub-detour-name : I18n.t("无", "None"));
                     clicked => { WorkspaceState.open-picker("sub-detour"); }
                 }
                 NexusInput {
-                    width: 112px; mono: true;
+                    width: 118px; mono: true; input-height: 34px;
                     text <=> WorkspaceState.sub-auto-min;
                     placeholder-text: I18n.t("间隔 (分)", "Interval (m)");
                 }
                 NexusInput {
-                    horizontal-stretch: 1; mono: true;
+                    horizontal-stretch: 1; mono: true; input-height: 34px;
                     text <=> WorkspaceState.sub-include-regex;
                     placeholder-text: I18n.t("包含正则", "Include regex");
                 }
                 NexusInput {
-                    horizontal-stretch: 1; mono: true;
+                    horizontal-stretch: 1; mono: true; input-height: 34px;
                     text <=> WorkspaceState.sub-exclude-regex;
                     placeholder-text: I18n.t("排除正则", "Exclude regex");
                 }
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 NexusInput {
-                    horizontal-stretch: 1; mono: true;
+                    horizontal-stretch: 1; mono: true; input-height: 34px;
                     text <=> WorkspaceState.sub-user-agent;
                     placeholder-text: "User-Agent";
                 }
                 NexusButton {
+                    btn-height: 34px;
                     label: I18n.t("取消", "Cancel");
                     clicked => { WorkspaceState.sub-editor-open = false; }
                 }
                 NexusButton {
+                    btn-height: 34px;
                     primary: true;
                     label: I18n.t("保存", "Save");
                     clicked => { WorkspaceState.save-subscription(); }
@@ -136,144 +356,63 @@ export component SubscriptionsPanel inherits VerticalLayout {
         }
     }
 
-    // Virtualized Subscriptions List
-    Rectangle {
+    // FlClash Subscription Bento Card Grid directly on page canvas
+    cards-host := Rectangle {
         vertical-stretch: 1;
-        border-radius: Theme.radius-card;
-        border-width: 1px;
-        border-color: Theme.card-border;
-        background: Theme.card-surface;
         clip: true;
 
-        if WorkspaceState.subscriptions.length == 0 : VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-            Text { text: I18n.t("暂无订阅", "No subscriptions"); font-size: 13.5px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
-            HorizontalLayout {
-                alignment: center;
-                NexusButton { primary: true; label: I18n.t("添加", "Add"); clicked => { WorkspaceState.start-new-subscription(); } }
-            }
+        if WorkspaceState.subscriptions.length == 0 : EmptyStateCard {
+            icon: @image-url("../icons/download.svg");
+            title: I18n.t("暂无订阅", "No subscriptions");
+            action-label: I18n.t("添加订阅", "Add Subscription");
+            action-clicked => { WorkspaceState.start-new-subscription(); }
         }
 
-        if WorkspaceState.subscriptions.length > 0 : slv := ListView {
-            width: 100%;
-            height: 100%;
-            for sub[idx] in WorkspaceState.subscriptions : Rectangle {
-                width: slv.visible-width;
-                height: 78px;
-                background: Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+        if WorkspaceState.subscriptions.length > 0 : Rectangle {
+            sv := ScrollView {
+                width: 100%;
+                height: 100%;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, grid-wrap.preferred-height + 16px);
 
-                VerticalLayout {
-                    padding-left: 16px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
-                    spacing: 6px;
+                grid-wrap := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: root.grid-w;
+                    padding-bottom: 14px;
+                    alignment: start;
 
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        Text {
-                            horizontal-stretch: 1; min-width: 0px;
-                            text: sub.name;
-                            font-size: 13.5px; font-weight: 700; color: Theme.text-primary;
-                            vertical-alignment: center; overflow: elide;
-                        }
-
-                        // Kind Badge (only shown for full_config; node count pill already denotes nodes)
-                        if sub.kind == "full_config" : Rectangle {
-                            height: 20px; y: (parent.height - self.height) / 2;
-                            border-radius: Theme.radius-xs;
-                            background: Theme.accent-soft;
-                            HorizontalLayout {
-                                padding-left: 7px; padding-right: 7px;
-                                Text {
-                                    text: I18n.t("完整", "Full");
-                                    font-size: 10px; font-weight: 700;
-                                    color: Theme.nav-active-fg;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            height: 20px; y: (parent.height - self.height) / 2;
-                            border-radius: Theme.radius-xs; background: Theme.well-bg;
-                            HorizontalLayout {
-                                padding-left: 7px; padding-right: 7px;
-                                Text {
-                                    text: "\{sub.node-count} " + I18n.t("节点", "nodes");
-                                    font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                    color: Theme.text-secondary; vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        if sub.default-detour-name != "" || sub.default-detour-broken : Rectangle {
-                            height: 20px; y: (parent.height - self.height) / 2;
-                            border-radius: Theme.radius-xs;
-                            background: sub.default-detour-broken ? Theme.error-bg : Theme.well-bg;
-                            HorizontalLayout {
-                                padding-left: 7px; padding-right: 7px;
-                                Text {
-                                    text: sub.default-detour-broken ? I18n.t("前置失效", "Detour Broken")
-                                        : I18n.t("前置: ", "Detour: ") + sub.default-detour-name;
-                                    font-size: 10px; font-weight: 700;
-                                    color: sub.default-detour-broken ? Theme.error-fg : Theme.text-secondary;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        NexusButton {
-                            btn-height: 26px;
-                            has-icon: true;
-                            icon: @image-url("../icons/refresh.svg");
-                            label: I18n.t("更新", "Update");
-                            enabled: !WorkspaceState.sub-updating;
-                            clicked => { WorkspaceState.refresh-subscription(sub.id); }
-                        }
-                        IconActionButton {
-                            size: 26px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit");
-                            clicked => { WorkspaceState.start-edit-subscription(sub.id); }
-                        }
-                        IconActionButton {
-                            size: 26px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true;
-                            clicked => { WorkspaceState.delete-subscription(sub.id); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 10px;
-
-                        // Quota Progress Bar
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            height: 6px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 3px;
-                            background: Theme.inset-bg;
-                            clip: true;
-                            if sub.quota-ratio > 0.0 : Rectangle {
-                                x: 0px; y: 0px; height: 6px;
-                                width: parent.width * clamp(sub.quota-ratio, 0.0, 1.0);
-                                background: sub.quota-ratio >= 0.90 ? Theme.error-fg : sub.quota-ratio >= 0.75 ? Theme.warn-fg : Theme.live-emerald;
-                            }
-                        }
-
-                        Text {
-                            text: sub.quota-text != "" ? sub.quota-text : sub.url;
-                            font-size: 11px; font-family: Theme.mono-font;
-                            color: Theme.text-muted; vertical-alignment: center; overflow: elide;
-                            max-width: 280px;
-                        }
-
-                        if sub.expire-text != "" : Text {
-                            text: sub.expire-text;
-                            font-size: 11px; font-family: Theme.mono-font;
-                            color: Theme.text-secondary; vertical-alignment: center;
+                    FlexboxLayout {
+                        spacing: 14px;
+                        for sub in WorkspaceState.subscriptions : SubscriptionBentoCard {
+                            width: root.card-w;
+                            name: sub.name;
+                            kind: sub.kind;
+                            url: sub.url;
+                            node-count: sub.node-count;
+                            quota-text: sub.quota-text;
+                            quota-ratio: sub.quota-ratio;
+                            expire-text: sub.expire-text;
+                            detour-name: sub.default-detour-name;
+                            detour-broken: sub.default-detour-broken;
+                            updating: WorkspaceState.sub-updating;
+                            refresh-clicked => { WorkspaceState.refresh-subscription(sub.id); }
+                            edit-clicked => { WorkspaceState.start-edit-subscription(sub.id); }
+                            delete-clicked => { WorkspaceState.delete-subscription(sub.id); }
                         }
                     }
                 }
+            }
 
-                Rectangle { x: 0px; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.hairline-subtle; }
+            NexusVScrollBar {
+                x: parent.width - self.width - 2px;
+                y: 4px;
+                height: max(0px, parent.height - 8px);
+                viewport-size: sv.visible-height;
+                content-size: sv.content-height;
+                scroll-pos <=> sv.content-y;
             }
         }
     }

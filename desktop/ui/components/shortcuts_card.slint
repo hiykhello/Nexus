@@ -17,17 +17,17 @@ component ShortcutRow inherits VerticalLayout {
     vertical-stretch: 0;
 
     HorizontalLayout {
-        height: 40px;
-        spacing: Theme.space-xs;
+        height: 44px;
+        spacing: 6px;
 
         Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
-            border-radius: Theme.radius-sm;
+            border-radius: 12px;
             border-width: row-fs.has-focus ? 2px : 0px;
             border-color: row-fs.has-focus ? Theme.accent : transparent;
             background:
-                is-recording ? Theme.selected-bg
+                is-recording ? Theme.accent-soft
                 : row-ta.has-hover ? Theme.row-hover-bg
                 : transparent;
             animate background { duration: Motion.fast; }
@@ -52,14 +52,14 @@ component ShortcutRow inherits VerticalLayout {
             }
 
             HorizontalLayout {
-                padding-left: Theme.space-sm;
-                padding-right: Theme.space-xs;
+                padding-left: 8px;
+                padding-right: 6px;
                 spacing: Theme.space-sm;
 
                 Text {
                     text: root.label;
                     font-size: 13px;
-                    font-weight: 500;
+                    font-weight: 600;
                     color: Theme.text-primary;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -68,13 +68,13 @@ component ShortcutRow inherits VerticalLayout {
                 }
 
                 Rectangle {
-                    width: 112px;
+                    width: 116px;
                     height: 26px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm;
-                    border-width: 1px;
-                    border-color: is-recording ? Theme.accent : Theme.well-border;
-                    background: is-recording ? Theme.accent-soft : Theme.well-bg;
+                    border-radius: 13px;
+                    border-width: is-recording ? 1.5px : 0px;
+                    border-color: is-recording ? Theme.accent : transparent;
+                    background: is-recording ? Theme.accent-soft : Theme.card-bg;
 
                     Text {
                         width: 100%;
@@ -110,23 +110,41 @@ component ShortcutRow inherits VerticalLayout {
     if root.show-divider : Rectangle { height: 1px; background: Theme.hairline-subtle; }
 }
 
-component ShortcutsGroupA inherits VerticalLayout {
-    ShortcutRow { label: I18n.t("命令面板", "Command Palette"); action-id: "command-palette"; binding: Shortcuts.command-palette; }
-    ShortcutRow { label: I18n.t("侧边栏", "Sidebar"); action-id: "toggle-sidebar"; binding: Shortcuts.toggle-sidebar; }
-    ShortcutRow { label: I18n.t("重载配置", "Reload"); action-id: "reload-config"; binding: Shortcuts.reload-config; }
-    ShortcutRow { label: I18n.t("规则诊断", "Rule Test"); action-id: "open-rules"; binding: Shortcuts.open-rules; }
-    ShortcutRow { label: I18n.t("退出", "Quit"); action-id: "quit-app"; binding: Shortcuts.quit-app; }
-    ShortcutRow { label: I18n.t("仪表盘", "Dashboard"); action-id: "tab-overview"; binding: Shortcuts.tab-overview; }
-    ShortcutRow { label: I18n.t("代理", "Proxies"); action-id: "tab-profiles"; binding: Shortcuts.tab-profiles; show-divider: false; }
+component ShortcutsGroupA inherits Rectangle {
+    border-radius: Theme.radius-block;
+    background: Theme.well-bg;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        ShortcutRow { label: I18n.t("命令面板", "Command Palette"); action-id: "command-palette"; binding: Shortcuts.command-palette; }
+        ShortcutRow { label: I18n.t("侧边栏", "Sidebar"); action-id: "toggle-sidebar"; binding: Shortcuts.toggle-sidebar; }
+        ShortcutRow { label: I18n.t("重载配置", "Reload"); action-id: "reload-config"; binding: Shortcuts.reload-config; }
+        ShortcutRow { label: I18n.t("规则诊断", "Rule Test"); action-id: "open-rules"; binding: Shortcuts.open-rules; }
+        ShortcutRow { label: I18n.t("退出", "Quit"); action-id: "quit-app"; binding: Shortcuts.quit-app; }
+        ShortcutRow { label: I18n.t("仪表盘", "Dashboard"); action-id: "tab-overview"; binding: Shortcuts.tab-overview; }
+        ShortcutRow { label: I18n.t("代理", "Proxies"); action-id: "tab-profiles"; binding: Shortcuts.tab-profiles; show-divider: false; }
+    }
 }
 
-component ShortcutsGroupB inherits VerticalLayout {
-    ShortcutRow { label: I18n.t("订阅", "Subscriptions"); action-id: "tab-groups"; binding: Shortcuts.tab-groups; }
-    ShortcutRow { label: I18n.t("路由", "Routing"); action-id: "tab-routing"; binding: Shortcuts.tab-routing; }
-    ShortcutRow { label: I18n.t("DNS 与入站", "DNS & Inbounds"); action-id: "tab-dns-host"; binding: Shortcuts.tab-dns-host; }
-    ShortcutRow { label: I18n.t("连接", "Connections"); action-id: "tab-connections"; binding: Shortcuts.tab-connections; }
-    ShortcutRow { label: I18n.t("日志", "Logs"); action-id: "tab-logs"; binding: Shortcuts.tab-logs; }
-    ShortcutRow { label: I18n.t("设置", "Settings"); action-id: "tab-settings"; binding: Shortcuts.tab-settings; show-divider: false; }
+component ShortcutsGroupB inherits Rectangle {
+    border-radius: Theme.radius-block;
+    background: Theme.well-bg;
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        ShortcutRow { label: I18n.t("订阅", "Subscriptions"); action-id: "tab-groups"; binding: Shortcuts.tab-groups; }
+        ShortcutRow { label: I18n.t("路由", "Routing"); action-id: "tab-routing"; binding: Shortcuts.tab-routing; }
+        ShortcutRow { label: I18n.t("DNS 与入站", "DNS & Inbounds"); action-id: "tab-dns-host"; binding: Shortcuts.tab-dns-host; }
+        ShortcutRow { label: I18n.t("连接", "Connections"); action-id: "tab-connections"; binding: Shortcuts.tab-connections; }
+        ShortcutRow { label: I18n.t("日志", "Logs"); action-id: "tab-logs"; binding: Shortcuts.tab-logs; }
+        ShortcutRow { label: I18n.t("设置", "Settings"); action-id: "tab-settings"; binding: Shortcuts.tab-settings; show-divider: false; }
+    }
 }
 
 export component ShortcutsCard inherits VerticalLayout {
@@ -136,19 +154,19 @@ export component ShortcutsCard inherits VerticalLayout {
 
     vertical-stretch: 0;
     alignment: start;
-    spacing: Theme.space-md;
+    spacing: 14px;
 
     Rectangle {
         vertical-stretch: 0;
-        border-radius: Theme.radius-card;
+        border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
         background: Theme.card-surface;
 
         VerticalLayout {
             alignment: start;
-            padding: Theme.space-lg;
-            spacing: Theme.space-md;
+            padding: 20px;
+            spacing: 14px;
 
             HorizontalLayout {
                 vertical-stretch: 0;
@@ -156,16 +174,14 @@ export component ShortcutsCard inherits VerticalLayout {
 
                 if Shortcuts.recording-action != "" || Shortcuts.status-hint != "" : Rectangle {
                     horizontal-stretch: 1;
-                    border-radius: Theme.radius-sm;
-                    border-width: 1px;
-                    border-color: Shortcuts.recording-action != "" ? Theme.accent : Theme.success-border;
+                    border-radius: 14px;
                     background: Shortcuts.recording-action != "" ? Theme.accent-soft : Theme.success-bg;
                     HorizontalLayout {
-                        padding-left: Theme.space-sm; padding-right: Theme.space-sm; padding-top: Theme.space-xs; padding-bottom: Theme.space-xs;
+                        padding-left: 12px; padding-right: 12px; padding-top: 6px; padding-bottom: 6px;
                         Text {
                             horizontal-stretch: 1; min-width: 0px;
-                            text: Shortcuts.status-hint; font-size: 12px;
-                            color: Shortcuts.recording-action != "" ? Theme.nav-active-fg : Theme.success-fg; overflow: elide;
+                            text: Shortcuts.status-hint; font-size: 12px; font-weight: 600;
+                            color: Shortcuts.recording-action != "" ? Theme.accent : Theme.success-fg; overflow: elide;
                         }
                     }
                 }
@@ -173,24 +189,24 @@ export component ShortcutsCard inherits VerticalLayout {
                 if Shortcuts.recording-action == "" && Shortcuts.status-hint == "" : Text {
                     horizontal-stretch: 1; min-width: 0px;
                     text: I18n.t("快捷键", "Shortcuts");
-                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                    font-size: 15px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
                 }
 
                 NexusButton {
-                    btn-height: 28px;
+                    btn-height: 30px;
                     label: I18n.t("重置", "Reset");
                     clicked => { Shortcuts.reset-defaults(); }
                 }
             }
 
             if root.two-col : HorizontalLayout {
-                spacing: Theme.space-lg;
+                spacing: 14px;
                 ShortcutsGroupA { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; }
                 ShortcutsGroupB { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; }
             }
 
             if !root.two-col : VerticalLayout {
-                spacing: Theme.space-md;
+                spacing: 12px;
                 ShortcutsGroupA {}
                 ShortcutsGroupB {}
             }

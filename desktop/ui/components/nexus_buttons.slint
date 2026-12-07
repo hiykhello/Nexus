@@ -13,6 +13,7 @@ export component NexusButton inherits Rectangle {
     in property <bool> active: false;
     in property <bool> subtle: false;
     in property <bool> warn: false;
+    in property <bool> elevated: false;
     in property <bool> enabled: true;
     in property <length> btn-height: 32px;
     callback clicked();
@@ -38,6 +39,7 @@ export component NexusButton inherits Rectangle {
                 : Theme.accent-soft)
         : ta.pressed ? Theme.control-fill-pressed
         : ta.has-hover ? Theme.control-fill-hover
+        : root.elevated ? Theme.card-bg
         : Theme.control-fill;
     opacity: root.enabled ? 1.0 : 0.48;
     transform-scale: (ta.pressed && root.enabled) ? 0.98 : 1.0;
@@ -131,7 +133,7 @@ export component NexusButton inherits Rectangle {
     }
 }
 
-// Unified flat-matte selectable chip (8px radius, keyboard focus ring, 0.97 press feedback).
+// Unified FlClash Material You capsule chip (pill radius, tonal fill, keyboard focus ring).
 export component NexusChip inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
@@ -143,21 +145,18 @@ export component NexusChip inherits Rectangle {
     forward-focus: fs;
     horizontal-stretch: 0;
     height: root.chip-height;
-    border-radius: Theme.radius-sm;
-    border-width: fs.has-focus ? 2px : 1px;
+    border-radius: root.chip-height / 2;
+    border-width: fs.has-focus ? 2px : 0px;
     border-color:
         fs.has-focus ? (root.active && !root.warn-accent ? Theme.text-primary : Theme.accent)
-        : root.active ? (root.warn-accent ? Theme.warn-fg : Theme.pill-active-bot)
-        : (ta.has-hover && root.enabled) ? Theme.hairline-strong
-        : Theme.card-border;
+        : transparent;
     background:
         root.active ? (root.warn-accent ? Theme.warn-bg : Theme.pill-active-bot)
-        : (ta.has-hover && root.enabled) ? Theme.row-hover-bg
-        : transparent;
+        : (ta.has-hover && root.enabled) ? Theme.control-fill-hover
+        : Theme.well-bg;
     opacity: root.enabled ? 1.0 : 0.45;
     transform-scale: (ta.pressed && root.enabled) ? 0.97 : 1.0;
     animate background { duration: Motion.fast; }
-    animate border-color { duration: Motion.fast; }
     animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
     accessible-role: button;
@@ -186,14 +185,14 @@ export component NexusChip inherits Rectangle {
         y: 2px;
         width: max(0px, parent.width - 4px);
         height: max(0px, parent.height - 4px);
-        border-radius: max(1px, Theme.radius-sm - 2px);
+        border-radius: max(1px, root.chip-height / 2 - 2px);
         border-width: 1px;
         border-color: Theme.pill-active-fg;
     }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
         Text {
             min-width: 0px;
             text: root.label;
