@@ -1,5 +1,3 @@
-module;
-#include <cstring>
 export module tls.corosio_application_io;
 import std;
 export import tls.application_io;

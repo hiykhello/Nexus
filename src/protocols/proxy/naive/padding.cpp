@@ -1,6 +1,3 @@
-module;
-#include <string.h>
-
 module naive.padding;
 import std;
 import crypto;

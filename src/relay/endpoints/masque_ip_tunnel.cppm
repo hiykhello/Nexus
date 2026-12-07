@@ -1,7 +1,4 @@
 // Private MASQUE CONNECT-IP outbound L3 adapter.
-module;
-#include <proxy/proxy_macros.h>
-
 module relay:masque_ip_tunnel;
 import std;
 import proxy.v4;

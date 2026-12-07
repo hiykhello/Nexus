@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module relay;
 import std;
 import containers.flat_hash_map;
@@ -16,7 +14,6 @@ import net.datagram_frame;
 import net.packet_stream_socket;
 import net.stream_relay;
 import platform.ip_address;
-import platform.linux_random;
 import platform.socket_options;
 import wireguard;
 import wireguard.crypto;

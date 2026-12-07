@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module relay;
 import std;
 import proxy.v4;
@@ -18,7 +16,6 @@ import net.stream_relay;
 import packet;
 import tcp.send;
 import tcp.receive;
-import platform.linux_random;
 import capy;
 import corosio;
 import relay.l3_mux;

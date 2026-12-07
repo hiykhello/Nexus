@@ -3,7 +3,6 @@ module;
 #define _GNU_SOURCE
 #endif
 #include <cerrno>
-#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sched.h>

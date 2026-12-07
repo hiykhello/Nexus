@@ -6,7 +6,6 @@ module;
 #include <sys/stat.h>
 #include <unistd.h>
 #include <cerrno>
-#include <cstring>
 
 module relay;
 import std;

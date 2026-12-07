@@ -8,7 +8,6 @@ import dns.address_race_program;
 import dns.response_race_walk;
 import dns.response_query;
 import dns.local_response;
-import dns.predefined;
 import dns.shared_coordinator;
 import platform.socket_options;
 import relay.dns_backend;

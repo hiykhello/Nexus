@@ -1,8 +1,6 @@
 module;
 #include <cerrno>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>

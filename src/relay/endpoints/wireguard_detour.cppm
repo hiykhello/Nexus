@@ -1,6 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
-
 module relay:wireguard_detour;
 import std;
 import containers.ring_queue;

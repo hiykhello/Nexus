@@ -23,7 +23,6 @@ import corosio;
 import state.fakeip;
 import rulefile;
 import state.dns_cache;
-import state.serde;
 import cli.dns_cache_unified;
 import cli.dns_live_query;
 import cli.vpn_dns_bridge;

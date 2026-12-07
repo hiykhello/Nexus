@@ -6,7 +6,6 @@ module;
 #define NOMINMAX
 #endif
 #include <cstddef>
-#include <cstring>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>

@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <sys/uio.h>
 #include <unistd.h>

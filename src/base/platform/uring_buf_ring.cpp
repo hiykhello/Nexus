@@ -1,7 +1,5 @@
 module;
 #include <cerrno>
-#include <cstdint>
-#include <cstring>
 #include <liburing.h>
 #include <sys/socket.h>
 #include <time.h>

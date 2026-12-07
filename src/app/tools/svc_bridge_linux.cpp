@@ -1,7 +1,6 @@
 module;
 #include <arpa/inet.h>
 #include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <net/if.h>
 #include <linux/if_ether.h>

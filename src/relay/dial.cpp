@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module relay;
 import proxy.v4;
 import std;

@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module http.named_client;
 
 import std;

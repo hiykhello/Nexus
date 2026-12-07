@@ -1,6 +1,3 @@
-module;
-#include <string.h>
-
 module relay;
 import std;
 import proxy.v4;

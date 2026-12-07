@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <cstring>
 #include <linux/netlink.h>
 #include <poll.h>
 #include <sys/socket.h>

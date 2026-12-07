@@ -1,7 +1,6 @@
 module;
 #include <cerrno>
 #include <csignal>
-#include <cstring>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>

@@ -4,8 +4,6 @@ module;
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <cerrno>
-#include <cstring>
-#include <proxy/proxy_macros.h>
 
 module relay;
 import proxy.v4;

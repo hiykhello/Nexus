@@ -14,7 +14,6 @@ import dns.message_race_program;
 export import dns.message_synthetic;
 import dns.message_cache;
 import dns.response_query;
-import dns.local_config;
 import dns.predefined;
 import dns.corosio_resolver;
 import dns.corosio_query;

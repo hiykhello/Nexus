@@ -1,11 +1,9 @@
-#include <csignal>
 
 import std;
 import state.ruleset_cache;
 import state.file;
 import state.core;
 import config;
-import cli.dns_transports;
 import cli.route_files;
 import cli.rule_fetch_response;
 import crypto;

@@ -5,7 +5,6 @@ module;
 #include <linux/netfilter/nf_tables.h>
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netlink.h>
-#include <cstring>
 module platform.nftables;
 import std;
 import platform.socket_options;

@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module relay:shadowsocks_native;
 import std;
 import proxy.v4;

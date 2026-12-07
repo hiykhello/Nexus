@@ -1,12 +1,8 @@
-module;
-#include <csignal>
-
 export module cli.proxy_run;
 import std;
 import utility;
 import functional;
 import corosio;
-import rulefile;
 import state.core;
 import state.file;
 import logging;
@@ -22,7 +18,6 @@ import rules.rule_input;
 import state.dns_cache;
 import state.ruleset_cache;
 import state.maintenance;
-import platform.ip_address;
 import config;
 import cli.dns_transports;
 import dns.corosio_query;

@@ -1,5 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
 module relay;
 import std;
 import corosio;

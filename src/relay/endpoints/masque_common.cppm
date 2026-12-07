@@ -1,6 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
-
 module relay:masque_common;
 import std;
 import containers.flat_hash_map;

@@ -1,7 +1,6 @@
 module;
 #include <cerrno>
 #include <cstddef>
-#include <cstring>
 #include <netinet/in.h>
 #include <sys/socket.h>
 
