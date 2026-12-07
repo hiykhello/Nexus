@@ -332,7 +332,7 @@ private fun OverviewPhoneLightStandbyPreview() = SampleRootPreview(dark = false,
 private fun SettingsPhoneDarkPreview() {
     PreviewFrame(dark = true) {
         ConfigScreen(
-            diagnostic = "已生效",
+            diagnostic = "",
             onDiagnosticChange = {},
             windowSizeClass = NexusWindowSizeClass.COMPACT,
             contentPadding = PaddingValues(16.dp),

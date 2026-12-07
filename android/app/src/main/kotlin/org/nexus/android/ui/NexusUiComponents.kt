@@ -58,9 +58,9 @@ import org.nexus.android.ui.theme.NexusTheme
 @Composable
 fun OpticalCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 24.dp,
     borderColor: Color = NexusTheme.colors.hairline,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = 0.5.dp,
     accentTint: Color = Color.Transparent,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -114,17 +114,16 @@ fun OpticalSegmentedControl(
     val reducedMotion = isReducedMotionEnabled()
     val count = options.size.coerceAtLeast(1)
     val selectedIdx = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
-    val pillShape = RoundedCornerShape(8.dp)
-    val slotShape = RoundedCornerShape(6.dp)
-    val primary = MaterialTheme.colorScheme.primary
-    val activeFill = if (ext.isDark) MaterialTheme.colorScheme.primaryContainer else Color.White
-    val activeInk = if (ext.isDark) MaterialTheme.colorScheme.onPrimaryContainer else primary
+    val pillShape = RoundedCornerShape(999.dp)
+    val slotShape = RoundedCornerShape(999.dp)
+    val activeFill = MaterialTheme.colorScheme.primary
+    val activeInk = MaterialTheme.colorScheme.onPrimary
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
     val animatedIndexState = animateFloatAsState(
         targetValue = selectedIdx.toFloat(),
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 140,
+            durationMillis = if (reducedMotion) 0 else 150,
             easing = FastOutSlowInEasing,
         ),
         label = "segIndex",
@@ -138,16 +137,11 @@ fun OpticalSegmentedControl(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp)
+                .padding(4.dp)
                 .drawWithCache {
                     val slotW = size.width / count.toFloat()
                     val h = size.height
-                    val cr = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                    val strokePx = 1.dp.toPx()
-                    val halfStroke = strokePx * 0.5f
-                    val innerCr = CornerRadius((6.dp.toPx() - halfStroke).coerceAtLeast(0f))
-                    val rimStroke = Stroke(width = strokePx)
-                    val rimColor = primary.copy(alpha = if (ext.isDark) 0.42f else 0.24f)
+                    val cr = CornerRadius(h * 0.5f, h * 0.5f)
                     onDrawBehind {
                         val idx = animatedIndexState.value.coerceIn(0f, (count - 1).toFloat())
                         val left = slotW * idx
@@ -156,13 +150,6 @@ fun OpticalSegmentedControl(
                             topLeft = Offset(left, 0f),
                             size = Size(slotW, h),
                             cornerRadius = cr,
-                        )
-                        drawRoundRect(
-                            color = rimColor,
-                            topLeft = Offset(left + halfStroke, halfStroke),
-                            size = Size((slotW - strokePx).coerceAtLeast(0f), (h - strokePx).coerceAtLeast(0f)),
-                            cornerRadius = innerCr,
-                            style = rimStroke,
                         )
                     }
                 },
@@ -231,7 +218,7 @@ fun StatusPill(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(999.dp),
         color = containerColor,
     ) {
         Text(

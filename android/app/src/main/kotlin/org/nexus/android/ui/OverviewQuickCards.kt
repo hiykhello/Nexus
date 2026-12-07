@@ -3,6 +3,7 @@ package org.nexus.android.ui
 import android.content.ClipboardManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,19 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.nexus.android.R
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.workspace.NodeConfig
 import org.nexus.android.bridge.workspace.OutboundKind
@@ -173,6 +175,7 @@ internal fun QuickNodesCarouselCard(
     maxVisibleNodes: Int = 6,
     modifier: Modifier = Modifier,
 ) {
+    val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -180,11 +183,11 @@ internal fun QuickNodesCarouselCard(
 
     val actionsRow: @Composable () -> Unit = {
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            QuietHeaderTextAction(
+            TonalPillAction(
                 label = "导入",
                 color = scheme.onSurfaceVariant,
                 onClick = {
@@ -195,7 +198,7 @@ internal fun QuickNodesCarouselCard(
                 },
             )
             if (running && groupTag.isNotEmpty()) {
-                QuietHeaderTextAction(
+                TonalPillAction(
                     label = if (isProbing) "测速中" else "测速",
                     color = scheme.onSurfaceVariant,
                     loading = isProbing,
@@ -206,7 +209,7 @@ internal fun QuickNodesCarouselCard(
                     },
                 )
             }
-            QuietHeaderTextAction(
+            TonalPillAction(
                 label = "全部",
                 color = scheme.primary,
                 onClick = onOpenProxies,
@@ -214,76 +217,145 @@ internal fun QuickNodesCarouselCard(
         }
     }
 
-    Column(
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = ext.cardSurface,
+        border = BorderStroke(0.5.dp, ext.hairline),
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (largeFont) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "节点",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-                actionsRow()
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "节点",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                actionsRow()
-            }
-        }
-
-        if (running && nodes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                nodes.take(maxVisibleNodes).forEach { node ->
-                    OverviewNodeRow(
-                        name = node.label,
-                        latencyMs = node.latencyMs,
-                        state = node.state,
-                        active = node.selected,
-                        onClick = {
-                            if (!node.selected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectNode(node)
-                            }
-                        },
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (largeFont) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "节点",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
                     )
+                    actionsRow()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "节点",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    actionsRow()
                 }
             }
-        } else if (workspaceOutbounds.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                workspaceOutbounds.take(maxVisibleNodes).forEach { ob ->
-                    val active = ob.id == activeSelectedTargetId
-                    OverviewNodeRow(
-                        name = ob.displayName,
-                        trailingBadge = shortOutboundBadge(ob),
-                        latencyMs = -1L,
-                        state = "unknown",
-                        active = active,
-                        onClick = {
-                            if (!active) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectWorkspaceOutbound(ob.id)
+
+            if (running && nodes.isNotEmpty()) {
+                val visible = nodes.take(maxVisibleNodes)
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        visible.forEach { node ->
+                            FlMobileProxyTile(
+                                name = node.label,
+                                subtitle = if (node.overridden) "手动" else "",
+                                latencyMs = node.latencyMs,
+                                state = node.state,
+                                active = node.selected,
+                                onClick = {
+                                    if (!node.selected) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectNode(node)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        visible.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { node ->
+                                    FlMobileProxyTile(
+                                        name = node.label,
+                                        subtitle = if (node.overridden) "手动" else "",
+                                        latencyMs = node.latencyMs,
+                                        state = node.state,
+                                        active = node.selected,
+                                        onClick = {
+                                            if (!node.selected) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectNode(node)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
-                        },
-                    )
+                        }
+                    }
+                }
+            } else if (workspaceOutbounds.isNotEmpty()) {
+                val visible = workspaceOutbounds.take(maxVisibleNodes)
+                if (largeFont) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        visible.forEach { ob ->
+                            val active = ob.id == activeSelectedTargetId
+                            FlMobileProxyTile(
+                                name = ob.displayName,
+                                subtitle = shortOutboundBadge(ob),
+                                latencyMs = -1L,
+                                state = "unknown",
+                                active = active,
+                                onClick = {
+                                    if (!active) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectWorkspaceOutbound(ob.id)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        visible.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEach { ob ->
+                                    val active = ob.id == activeSelectedTargetId
+                                    FlMobileProxyTile(
+                                        name = ob.displayName,
+                                        subtitle = shortOutboundBadge(ob),
+                                        latencyMs = -1L,
+                                        state = "unknown",
+                                        active = active,
+                                        onClick = {
+                                            if (!active) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectWorkspaceOutbound(ob.id)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -291,56 +363,67 @@ internal fun QuickNodesCarouselCard(
 }
 
 @Composable
-private fun QuietHeaderTextAction(
+private fun TonalPillAction(
     label: String,
     color: Color,
     loading: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Row(
+    val ext = NexusTheme.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = ext.wellSurface,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.8.dp,
-                color = MaterialTheme.colorScheme.primary,
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.8.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
             )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 
 @Composable
-private fun OverviewNodeRow(
+private fun FlMobileProxyTile(
     name: String,
+    subtitle: String,
     latencyMs: Long,
     state: String,
     active: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    trailingBadge: String = "",
 ) {
     val ext = NexusTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val reducedMotion = isReducedMotionEnabled()
-    val activeSurface = if (ext.isDark) ext.wellSurface else ext.cardSurface
-    val rowBg = animateColorAsState(
-        targetValue = if (active) activeSurface else Color.Transparent,
+    val targetBg = if (active) {
+        scheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f).compositeOver(ext.cardSurface)
+    } else {
+        ext.wellSurface
+    }
+    val tileBg = animateColorAsState(
+        targetValue = targetBg,
         animationSpec = tween(if (reducedMotion) 0 else 140, easing = NexusStrongEaseOut),
         label = "overviewNodeBg",
     ).value
@@ -348,57 +431,62 @@ private fun OverviewNodeRow(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(10.dp),
-        color = rowBg,
+        shape = RoundedCornerShape(18.dp),
+        color = tileBg,
+        border = if (active) BorderStroke(1.5.dp, scheme.primary) else null,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .tactilePress(interaction, pressedScale = 0.985f),
+            .heightIn(min = 74.dp)
+            .tactilePress(interaction, pressedScale = 0.98f),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    if (active) {
-                        val barW = 3.dp.toPx()
-                        val insetY = 10.dp.toPx().coerceAtMost(size.height * 0.25f)
-                        drawRoundRect(
-                            color = ext.success,
-                            topLeft = Offset(3.dp.toPx(), insetY),
-                            size = Size(barW, (size.height - insetY * 2f).coerceAtLeast(barW)),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (active) scheme.primary else scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (active) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .background(scheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = "已选",
+                            tint = scheme.onPrimary,
+                            modifier = Modifier.size(11.dp),
                         )
                     }
                 }
-                .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(if (active) ext.success else ext.muted.copy(alpha = 0.42f), CircleShape),
-            )
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (latencyMs >= 0L || isLatencyFailed(latencyMs, state)) {
-                LatencyReadoutText(latencyMs = latencyMs, state = state)
-            } else if (trailingBadge.isNotBlank()) {
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
-                    text = trailingBadge,
-                    style = NexusNumericStyles.monoBadge,
-                    fontWeight = FontWeight.Medium,
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
                     color = ext.muted,
                     maxLines = 1,
-                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                LatencyReadoutText(latencyMs = latencyMs, state = state)
             }
         }
     }

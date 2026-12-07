@@ -190,7 +190,7 @@ fun LogsPhoneLightScreenshot() {
 fun SettingsPhoneDarkScreenshot() {
     PreviewFrame(dark = true) {
         ConfigScreen(
-            diagnostic = "已生效",
+            diagnostic = "",
             onDiagnosticChange = {},
             windowSizeClass = NexusWindowSizeClass.COMPACT,
             contentPadding = PaddingValues(16.dp),

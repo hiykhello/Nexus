@@ -83,10 +83,10 @@ internal fun HostSettingsCard(
         onUpdateHost(host.copy(common = transform(host.common)))
     }
 
-    OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
+    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 text = "外观与网络",
@@ -238,7 +238,7 @@ internal fun HostSettingsCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = ext.wellSurface,
                 modifier = Modifier.fillMaxWidth(),
             ) {

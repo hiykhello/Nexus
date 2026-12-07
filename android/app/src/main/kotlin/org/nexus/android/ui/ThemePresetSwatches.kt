@@ -129,7 +129,7 @@ internal fun ThemePresetSwatches(
         }
 
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(18.dp),
             color = ext.wellSurface,
             modifier = Modifier.fillMaxWidth(),
         ) {

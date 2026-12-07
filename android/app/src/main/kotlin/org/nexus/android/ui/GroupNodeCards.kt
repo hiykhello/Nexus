@@ -237,61 +237,39 @@ internal fun GroupMemberCard(
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 12.dp,
-        borderColor = if (selected) primary.copy(alpha = 0.80f) else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 1.dp,
-        accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.14f else 0.07f) else Color.Transparent,
+        cornerRadius = 18.dp,
+        borderColor = if (selected) primary else ext.hairline,
+        borderWidth = if (selected) 1.5.dp else 0.5.dp,
+        accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (selected) {
-                        val railInset = 8.dp.toPx().coerceAtMost(size.height * 0.25f)
-                        val railW = 3.dp.toPx()
-                        drawRoundRect(
-                            color = ext.success,
-                            topLeft = Offset(2.dp.toPx(), railInset),
-                            size = Size(railW, (size.height - railInset * 2f).coerceAtLeast(railW)),
-                            cornerRadius = CornerRadius(railW / 2f, railW / 2f),
-                        )
-                    } else if (meterFraction > 0f) {
-                        drawRect(
-                            color = meterColor.copy(alpha = meterAlpha),
-                            topLeft = Offset.Zero,
-                            size = Size(size.width * meterFraction, size.height),
-                        )
-                    }
-                }
                 .padding(end = if (onProbe != null) 4.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = !selected, onClick = onSelect)
-                    .padding(start = 14.dp, end = if (onProbe != null) 6.dp else 13.dp, top = 11.dp, bottom = 11.dp),
+                    .padding(start = 14.dp, end = if (onProbe != null) 6.dp else 14.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier.size(20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (selected) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .background(primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_check),
                             contentDescription = "当前节点",
-                            tint = ext.success,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(ext.muted.copy(alpha = 0.42f), CircleShape),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp),
                         )
                     }
                 }
@@ -304,7 +282,7 @@ internal fun GroupMemberCard(
                         text = member.label,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -312,8 +290,8 @@ internal fun GroupMemberCard(
                     if (member.overridden) {
                         StatusPill(
                             text = "手动",
-                            containerColor = ext.ruleVermilionContainer,
-                            contentColor = ext.ruleVermilion,
+                            containerColor = ext.wellSurface,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

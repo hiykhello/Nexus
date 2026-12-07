@@ -156,14 +156,11 @@ fun OverviewScreen(
         state = listState,
         modifier = modifier.fillMaxSize().consumeWindowInsets(contentPadding),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (!hasAnyOutbound) {
             item(key = "onboarding", contentType = "onboarding") {
-                QuickOnboardingCard(
-                    onPasteClipboard = onQuickPasteImport,
-                    modifier = Modifier.padding(bottom = 16.dp),
-                )
+                QuickOnboardingCard(onPasteClipboard = onQuickPasteImport)
             }
         }
         if (running && runtimeHealth.needsAttention) {
@@ -171,26 +168,21 @@ fun OverviewScreen(
                 RuntimeHealthNoticeCard(
                     health = runtimeHealth,
                     onRestartCore = onRestartCore,
-                    modifier = Modifier.padding(bottom = 16.dp),
                 )
             }
         }
-        item(key = "diagnostic_notice", contentType = "diagnostic") {
-            AnimatedVisibility(
-                visible = diagnostic.isNotEmpty(),
-                enter = expandVertically(tween(if (reducedMotion) 0 else 150, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 140)),
-                exit = shrinkVertically(tween(if (reducedMotion) 0 else 120, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110)),
-            ) {
+        if (diagnostic.isNotEmpty()) {
+            item(key = "diagnostic_notice", contentType = "diagnostic") {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = ext.wellSurface,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = diagnostic,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -199,36 +191,29 @@ fun OverviewScreen(
         if (isExpanded) {
             item(key = "expanded_overview", contentType = "expanded_overview") {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Column(modifier = Modifier.weight(1.08f)) {
+                    Column(
+                        modifier = Modifier.weight(1.06f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
                         heroSection(Modifier.fillMaxWidth())
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 22.dp),
-                            color = ext.hairline,
-                        )
                         trafficSection(Modifier.fillMaxWidth())
                     }
-                    nodesSection(Modifier.weight(0.92f))
+                    nodesSection(Modifier.weight(0.94f))
                 }
             }
         } else {
             item(key = "section_hero", contentType = "section_hero") {
-                heroSection(Modifier.fillMaxWidth().padding(bottom = 18.dp))
-            }
-            item(key = "divider_hero_traffic", contentType = "divider") {
-                HorizontalDivider(color = ext.hairline)
+                heroSection(Modifier.fillMaxWidth())
             }
             item(key = "section_traffic", contentType = "section_traffic") {
-                trafficSection(Modifier.fillMaxWidth().padding(vertical = 18.dp))
-            }
-            item(key = "divider_traffic_nodes", contentType = "divider") {
-                HorizontalDivider(color = ext.hairline)
+                trafficSection(Modifier.fillMaxWidth())
             }
             item(key = "section_nodes", contentType = "section_nodes") {
-                nodesSection(Modifier.fillMaxWidth().padding(top = 18.dp))
+                nodesSection(Modifier.fillMaxWidth())
             }
         }
     }

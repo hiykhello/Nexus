@@ -81,19 +81,15 @@ fun classifyLatencyTier(latencyMs: Long, state: String): LatencyTier = when {
 }
 
 internal fun latencyTierContentColor(tier: LatencyTier, ext: NexusExtendedColors): Color = when (tier) {
-    LatencyTier.FAST -> ext.success
-    LatencyTier.GOOD -> ext.protocolTls
-    LatencyTier.MEDIUM -> ext.warning
-    LatencyTier.SLOW -> ext.slow
+    LatencyTier.FAST, LatencyTier.GOOD, LatencyTier.MEDIUM -> ext.success
+    LatencyTier.SLOW -> ext.warning
     LatencyTier.FAILED -> ext.danger
     LatencyTier.UNPROBED -> ext.muted
 }
 
 internal fun latencyTierContainerColor(tier: LatencyTier, ext: NexusExtendedColors): Color = when (tier) {
-    LatencyTier.FAST -> ext.successContainer
-    LatencyTier.GOOD -> ext.protocolTlsContainer
-    LatencyTier.MEDIUM -> ext.warningContainer
-    LatencyTier.SLOW -> ext.slowContainer
+    LatencyTier.FAST, LatencyTier.GOOD, LatencyTier.MEDIUM -> ext.successContainer
+    LatencyTier.SLOW -> ext.warningContainer
     LatencyTier.FAILED -> ext.dangerContainer
     LatencyTier.UNPROBED -> ext.mutedContainer
 }

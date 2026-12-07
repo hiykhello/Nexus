@@ -177,34 +177,27 @@ internal fun CompactBottomChrome(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
 ) {
-    val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
-    val scrimBase = MaterialTheme.colorScheme.background
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(
-            modifier = Modifier.background(scrimBase),
-            color = ext.hairline,
-        )
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ) {
-            tabs.forEachIndexed { idx, tab ->
-                NavigationBarItem(
-                    selected = selectedTab == idx,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSelectTab(idx)
-                    },
-                    icon = {
-                        Icon(
-                            painter = painterResource(tab.iconRes),
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                    label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
+    ) {
+        tabs.forEachIndexed { idx, tab ->
+            NavigationBarItem(
+                selected = selectedTab == idx,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectTab(idx)
+                },
+                icon = {
+                    Icon(
+                        painter = painterResource(tab.iconRes),
+                        contentDescription = tab.label,
+                        modifier = Modifier.size(22.dp),
+                    )
+                },
+                label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
         }
     }
 }
