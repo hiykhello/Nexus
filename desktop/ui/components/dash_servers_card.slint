@@ -305,7 +305,6 @@ export component DashboardServersCard inherits Rectangle {
                         spacing: 8px;
                         for m in root.members : BentoNodeTile {
                             width: root.node-tile-w;
-                            badge: "";
                             name: m.display-name != "" ? m.display-name : m.name;
                             subtitle: root.member-status-text(m);
                             latency-ms: m.latency-ms;

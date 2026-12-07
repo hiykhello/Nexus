@@ -31,7 +31,7 @@ export component NexusSwitch inherits HorizontalLayout {
         border-radius: 10px;
         border-width: fs.has-focus ? 2px : 1px;
         border-color:
-            fs.has-focus ? Theme.accent
+            fs.has-focus ? (root.checked ? Theme.text-primary : Theme.accent)
             : root.checked ? Theme.pill-active-top
             : (track-ta.has-hover && root.enabled && root.interactive ? Theme.hairline-strong : Theme.input-bottom-rest);
         background: root.checked
@@ -68,8 +68,8 @@ export component NexusSwitch inherits HorizontalLayout {
             width: self.thumb-w;
             height: self.thumb-h;
             border-radius: self.thumb-h / 2;
-            background: root.checked ? Theme.control-knob-bg : Theme.text-secondary;
-            animate x { duration: 150ms; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
+            background: root.checked ? Theme.pill-active-fg : Theme.text-secondary;
+            animate x { duration: Motion.fast; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
             animate width { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
             animate height { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
         }

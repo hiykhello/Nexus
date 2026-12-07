@@ -159,6 +159,7 @@ namespace desktop_ui_helpers {
             ps.set_diag_domain(slint::SharedString(domain));
             ps.set_diag_rule(slint::SharedString("")); ps.set_diag_outbound(slint::SharedString(""));
             ps.set_diag_dns_ip(slint::SharedString("")); ps.set_diag_dns_rcode(slint::SharedString(""));
+            ps.set_diag_dns_ttl(-1);
             ps.set_diag_dns_fakeip(false); ps.set_diag_latency_ms(-1);
             ps.set_diag_note(slint::SharedString(core_up ? "" : tr(en, "静态匹配", "Static match")));
             ps.set_diag_error(slint::SharedString(""));
@@ -187,22 +188,28 @@ namespace desktop_ui_helpers {
                 std::string dns_ip, dns_rcode;
                 bool dns_fakeip = false;
                 int dns_ms = -1;
+                int dns_ttl = -1;
                 if (core_up) {
                     if (diag_seq.load(std::memory_order_acquire) != seq) return;
                     if (auto rep = http_ctrl.dns_query(domain, "A", ""); rep.ok) {
                         if (auto parsed = desktop::parse_dns_query_json(rep.body); parsed.ok) {
                             dns_rcode = parsed.rcode_name.empty() ? std::to_string(parsed.rcode) : parsed.rcode_name;
                             dns_ms = static_cast<int>(parsed.elapsed_ms);
+                            if (parsed.ttl > 0) dns_ttl = static_cast<int>(parsed.ttl);
                             if (!parsed.answers.empty()) {
                                 dns_ip = parsed.answers.front().data;
+                                if (dns_ttl < 0 && parsed.answers.front().ttl > 0) {
+                                    dns_ttl = static_cast<int>(parsed.answers.front().ttl);
+                                }
                                 dns_fakeip = is_fakeip_address(dns_ip);
                             }
                         }
                     }
                 }
                 std::string err = (!explain.ok && dns_ip.empty() && dns_rcode.empty()) ? explain.message : std::string{};
-                on_ui_thread(weak_ui, [this, seq, summary = std::move(summary), dns_ip = std::move(dns_ip),
-                                       dns_rcode = std::move(dns_rcode), dns_fakeip, dns_ms, err = std::move(err)](auto& s) {
+                on_ui_thread(weak_ui, [this, seq, explain_ok = explain.ok, summary = std::move(summary),
+                                       dns_ip = std::move(dns_ip), dns_rcode = std::move(dns_rcode),
+                                       dns_fakeip, dns_ms, dns_ttl, err = std::move(err)](auto& s) {
                     if (diag_seq.load(std::memory_order_acquire) != seq) return;
                     auto const& st = s->template global<nexus_ui::CommandPaletteState>();
                     st.set_diag_busy(false);
@@ -210,9 +217,15 @@ namespace desktop_ui_helpers {
                     st.set_diag_outbound(slint::SharedString(summary.outbound));
                     st.set_diag_dns_ip(slint::SharedString(dns_ip));
                     st.set_diag_dns_rcode(slint::SharedString(dns_rcode));
+                    st.set_diag_dns_ttl(dns_ttl);
                     st.set_diag_dns_fakeip(dns_fakeip);
                     st.set_diag_latency_ms(dns_ms);
                     st.set_diag_error(slint::SharedString(err));
+                    if (explain_ok) {
+                        auto const& cs = s->template global<nexus_ui::ControlInspectState>();
+                        cs.set_matched_rule_index(summary.rule_index);
+                        cs.set_matched_rule_summary(slint::SharedString(summary.rule));
+                    }
                 });
             });
             if (!posted) ps.set_diag_busy(false);

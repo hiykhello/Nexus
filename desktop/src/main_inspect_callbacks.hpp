@@ -39,6 +39,7 @@ namespace desktop_ui_helpers {
         std::atomic<std::uint64_t> last_endpoint_gen{0};
         std::atomic<std::uint64_t> last_ctrl_gen{0};
         std::atomic<bool> logs_stream_enabled{true};
+        std::atomic<std::uint64_t> dns_seq{0};
 
         ~LiveInspectController() { stop_log_stream(); }
 
@@ -191,7 +192,10 @@ namespace desktop_ui_helpers {
                             } else if (ev.type == "connections") {
                                 auto parsed = desktop::parse_connections_json(ev.data_json);
                                 on_ui_thread(weak_ui, [this, parsed = std::move(parsed)](auto& s) mutable {
-                                    if (!s->get_connections_paused()) conn_models.replace(std::move(parsed));
+                                    if (!s->get_connections_paused()) {
+                                        conn_models.replace(std::move(parsed));
+                                        conn_models.sync_selected_to_ui(*s);
+                                    }
                                 });
                             } else if (ev.type == "metrics") {
                                 if (auto m = desktop::parse_status_metrics_json(ev.data_json)) {
@@ -298,13 +302,16 @@ namespace desktop_ui_helpers {
                     cs.set_dns_query_error(slint::SharedString(tr(en, "未连接", "Disconnected")));
                     return;
                 }
+                auto seq = dns_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
                 cs.set_dns_query_busy(true);
                 cs.set_dns_query_error(slint::SharedString(""));
-                bool posted = probe_worker.post([this, en, name = std::move(name), qtype = std::move(qtype), server = std::move(server)] {
+                bool posted = probe_worker.post([this, seq, en, name = std::move(name), qtype = std::move(qtype), server = std::move(server)] {
+                    if (dns_seq.load(std::memory_order_acquire) != seq) return;
                     auto rep = http_ctrl.dns_query(name, qtype.empty() ? "A" : qtype, server);
                     auto res = desktop::parse_dns_query_json(rep.body);
                     if (!rep.ok && res.error.empty()) res.error = sanitize_http_error(rep.status_code, rep.body, en);
-                    on_ui_thread(weak_ui, [this, en, ok = rep.ok && res.ok, res = std::move(res)](auto& s) mutable {
+                    on_ui_thread(weak_ui, [this, seq, en, ok = rep.ok && res.ok, res = std::move(res)](auto& s) mutable {
+                        if (dns_seq.load(std::memory_order_acquire) != seq) return;
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_dns_query_busy(false);
                         if (!ok) {
@@ -326,7 +333,7 @@ namespace desktop_ui_helpers {
                         sync_vector_model(*dns_answers_model, rows);
                     });
                 });
-                if (!posted) cs.set_dns_query_busy(false);
+                if (!posted && dns_seq.load(std::memory_order_acquire) == seq) cs.set_dns_query_busy(false);
             });
 
             g.on_flush_fakeip([this] {

@@ -2,8 +2,8 @@ import { ScrollView } from "std-widgets.slint";
 import { CommandPaletteState, PaletteItem } from "../command_palette_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
+import { CommandPaletteDiagStrip } from "command_palette_diag.slint";
 import { NexusVScrollBar } from "nexus_primitives.slint";
-import { NexusButton } from "nexus_buttons.slint";
 
 // 0ms Instant Global Command & Inline Route/DNS Diagnostic Palette (Ctrl+K)
 export component CommandPaletteModal inherits Rectangle {
@@ -96,6 +96,10 @@ export component CommandPaletteModal inherits Rectangle {
                     }
                     return accept;
                 }
+                if (ev.text == Key.Tab) {
+                    search-input.focus();
+                    return accept;
+                }
                 reject
             }
 
@@ -123,8 +127,6 @@ export component CommandPaletteModal inherits Rectangle {
                         min-width: 0px;
 
                         if CommandPaletteState.query == "" : Text {
-                            x: 0px;
-                            y: 0px;
                             width: parent.width;
                             height: parent.height;
                             text: I18n.t("搜索节点、> 命令或域名…", "Search nodes, > commands, domain…");
@@ -135,8 +137,6 @@ export component CommandPaletteModal inherits Rectangle {
                         }
 
                         search-input := TextInput {
-                            x: 0px;
-                            y: 0px;
                             width: parent.width;
                             height: parent.height;
                             text <=> CommandPaletteState.query;
@@ -200,125 +200,7 @@ export component CommandPaletteModal inherits Rectangle {
                 Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
                 // Inline Live Domain Route + DNS Diagnostic Strip
-                if CommandPaletteState.diag-active : VerticalLayout {
-                    vertical-stretch: 0;
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-
-                    Rectangle {
-                        border-radius: Theme.radius-md;
-                        border-width: 1px;
-                        border-color: CommandPaletteState.diag-error != "" ? Theme.error-border : Theme.selected-border;
-                        background: Theme.well-bg;
-
-                        VerticalLayout {
-                            padding: 10px;
-                            spacing: 8px;
-
-                            HorizontalLayout {
-                                spacing: 8px;
-
-                                Rectangle {
-                                    width: 6px; height: 6px; y: (parent.height - self.height) / 2;
-                                    border-radius: 3px;
-                                    background:
-                                        CommandPaletteState.diag-error != "" ? Theme.error-fg
-                                        : CommandPaletteState.diag-busy ? Theme.warn-fg
-                                        : Theme.live-emerald;
-                                }
-
-                                Text {
-                                    horizontal-stretch: 0;
-                                    text: CommandPaletteState.diag-domain;
-                                    font-size: 12px; font-weight: 700; font-family: Theme.mono-font;
-                                    color: Theme.text-primary; vertical-alignment: center;
-                                }
-
-                                if CommandPaletteState.diag-note != "" : Text {
-                                    horizontal-stretch: 1; min-width: 0px;
-                                    text: CommandPaletteState.diag-note;
-                                    font-size: 10px; font-weight: 600; color: Theme.warn-fg;
-                                    vertical-alignment: center; overflow: elide;
-                                }
-
-                                if CommandPaletteState.diag-note == "" : Rectangle { horizontal-stretch: 1; }
-
-                                if CommandPaletteState.diag-dns-fakeip : NexusButton {
-                                    btn-height: 24px;
-                                    label: I18n.t("刷新 FakeIP", "Flush FakeIP");
-                                    clicked => { CommandPaletteState.flush-fakeip-requested(); }
-                                }
-
-                                NexusButton {
-                                    btn-height: 24px;
-                                    primary: true;
-                                    label: I18n.t("创建规则", "Add Rule");
-                                    clicked => { CommandPaletteState.create-rule-for-domain(CommandPaletteState.diag-domain); }
-                                }
-                            }
-
-                            if CommandPaletteState.diag-error != "" : Text {
-                                text: CommandPaletteState.diag-error;
-                                font-size: 11px; font-weight: 600; color: Theme.error-fg; wrap: word-wrap;
-                            }
-
-                            if CommandPaletteState.diag-error == "" : HorizontalLayout {
-                                spacing: 6px;
-
-                                Rectangle {
-                                    horizontal-stretch: 0; height: 22px; border-radius: Theme.radius-xs;
-                                    background: Theme.card-bg; border-width: 1px; border-color: Theme.card-border;
-                                    HorizontalLayout {
-                                        padding-left: 7px; padding-right: 7px;
-                                        Text {
-                                            text: CommandPaletteState.diag-busy ? I18n.t("匹配中...", "Matching...") : (CommandPaletteState.diag-rule != "" ? CommandPaletteState.diag-rule : I18n.t("默认路由", "Default"));
-                                            font-size: 11px; font-weight: 600; font-family: Theme.mono-font;
-                                            color: Theme.text-secondary; vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                Image { width: 11px; height: 11px; y: (parent.height - self.height) / 2; source: @image-url("../icons/chevron-right.svg"); colorize: Theme.live-emerald; }
-
-                                Rectangle {
-                                    horizontal-stretch: 0; height: 22px; border-radius: Theme.radius-xs;
-                                    background: CommandPaletteState.diag-outbound == "direct" ? Theme.live-emerald-soft : CommandPaletteState.diag-outbound == "reject" || CommandPaletteState.diag-outbound == "block" ? Theme.error-bg : Theme.accent-soft;
-                                    HorizontalLayout {
-                                        padding-left: 7px; padding-right: 7px;
-                                        Text {
-                                            text: CommandPaletteState.diag-outbound != "" ? CommandPaletteState.diag-outbound : "--";
-                                            font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
-                                            color: CommandPaletteState.diag-outbound == "direct" ? Theme.live-emerald : CommandPaletteState.diag-outbound == "reject" || CommandPaletteState.diag-outbound == "block" ? Theme.error-fg : Theme.nav-active-fg;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                Image { width: 11px; height: 11px; y: (parent.height - self.height) / 2; source: @image-url("../icons/chevron-right.svg"); colorize: Theme.text-muted; }
-
-                                Text {
-                                    horizontal-stretch: 1; min-width: 0px;
-                                    text: CommandPaletteState.diag-dns-ip != ""
-                                        ? (CommandPaletteState.diag-dns-ip + (CommandPaletteState.diag-latency-ms >= 0 ? " · \{CommandPaletteState.diag-latency-ms} ms" : ""))
-                                        : (CommandPaletteState.diag-busy ? "DNS..." : (CommandPaletteState.diag-dns-rcode != "" ? CommandPaletteState.diag-dns-rcode : "--"));
-                                    font-size: 11px; font-weight: 600; font-family: Theme.mono-font;
-                                    color: Theme.text-primary; vertical-alignment: center; overflow: elide;
-                                }
-
-                                if CommandPaletteState.diag-dns-fakeip : Rectangle {
-                                    horizontal-stretch: 0; height: 18px; y: (parent.height - self.height) / 2;
-                                    border-radius: Theme.radius-xs; background: Theme.warn-bg;
-                                    HorizontalLayout {
-                                        padding-left: 5px; padding-right: 5px;
-                                        Text { text: "FakeIP"; font-size: 9px; font-weight: 700; font-family: Theme.mono-font; color: Theme.warn-fg; vertical-alignment: center; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                if CommandPaletteState.diag-active : CommandPaletteDiagStrip {}
 
                 // Results List (0ms selection & scroll)
                 Rectangle {
@@ -393,8 +275,11 @@ export component CommandPaletteModal inherits Rectangle {
 
                                         if item.subtitle != "" : Text {
                                             horizontal-stretch: 0;
+                                            min-width: 0px;
+                                            max-width: 140px;
                                             text: item.subtitle;
                                             font-size: 11px; color: Theme.text-muted; vertical-alignment: center;
+                                            overflow: elide;
                                         }
 
                                         if item.active : Image {

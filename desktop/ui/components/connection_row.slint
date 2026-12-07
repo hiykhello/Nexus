@@ -1,0 +1,193 @@
+import { CommandPaletteState } from "../command_palette_state.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { ActiveConnectionItem } from "../types.slint";
+import { IconActionButton } from "icon_button.slint";
+
+export component ConnectionRow inherits Rectangle {
+    in property <ActiveConnectionItem> conn;
+    in property <int> row-index: 0;
+    in property <bool> is-selected: false;
+    in property <bool> show-rule-col: true;
+
+    callback toggle-select(string, string);
+    callback inspect-row(string, string);
+    callback close-row();
+    callback create-rule(string, int, string, string, string);
+
+    property <bool> is-direct: root.conn.outbound == "direct" || root.conn.outbound == "DIRECT" || root.conn.path == "direct";
+    property <bool> is-udp: root.conn.protocol == "udp/quic" || root.conn.protocol == "udp";
+    property <bool> is-tls: root.conn.protocol == "tcp/tls";
+    property <string> proto-label:
+        root.conn.protocol == "udp/quic" ? "QUIC"
+        : root.conn.protocol == "udp" ? "UDP"
+        : root.conn.protocol == "tcp/tls" ? "TLS"
+        : root.conn.protocol == "tcp" ? "TCP"
+        : root.conn.protocol;
+    property <string> display-host:
+        root.conn.target != "" ? root.conn.target
+        : root.conn.destination-port > 0 ? "\{root.conn.path}:\{root.conn.destination-port}" : root.conn.path;
+
+    height: 52px;
+    clip: true;
+    background:
+        root.is-selected ? Theme.selected-bg
+        : conn-ta.has-hover ? Theme.row-hover-bg
+        : Math.mod(root.row-index, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: I18n.t("连接详情", "Inspect");
+                activated => { root.inspect-row(root.proto-label, root.display-host); }
+            }
+            MenuItem {
+                title: I18n.t("诊断域名", "Diagnose");
+                activated => { CommandPaletteState.open-with-query(root.conn.target != "" ? root.conn.target : root.display-host); }
+            }
+            MenuItem {
+                title: I18n.t("代理规则", "Rule: Proxy");
+                activated => { root.create-rule(root.display-host, root.conn.destination-port, root.proto-label, root.conn.outbound, "proxy"); }
+            }
+            MenuItem {
+                title: I18n.t("直连规则", "Rule: Direct");
+                activated => { root.create-rule(root.display-host, root.conn.destination-port, root.proto-label, "direct", "direct"); }
+            }
+            MenuItem {
+                title: I18n.t("断开连接", "Close");
+                activated => { root.close-row(); }
+            }
+        }
+
+        conn-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggle-select(root.proto-label, root.display-host); }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+
+            // Col 1: Protocol Badge
+            Rectangle {
+                width: 52px;
+                Rectangle {
+                    x: 0px; y: (parent.height - self.height) / 2;
+                    width: 44px; height: 22px; border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: root.is-udp ? Theme.warn-border : root.is-tls ? Theme.selected-border : Theme.card-border;
+                    background: root.is-udp ? Theme.proto-quic-bg : root.is-tls ? Theme.proto-tls-bg : Theme.well-bg;
+                    Text {
+                        width: 100%; height: 100%;
+                        text: root.proto-label; font-size: 10px; font-weight: 800; font-family: Theme.mono-font;
+                        color: root.is-udp ? Theme.proto-quic-fg : root.is-tls ? Theme.proto-tls-fg : Theme.text-primary;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Col 2: Target host + subtle #id / process caption
+            VerticalLayout {
+                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
+                Text {
+                    text: root.display-host; font-size: 13px; font-weight: root.is-selected ? 700 : 600;
+                    font-family: Theme.mono-font;
+                    color: Theme.text-primary; overflow: elide;
+                }
+                Text {
+                    text: "#" + root.conn.id
+                        + (root.conn.process-path != "" ? " · " + root.conn.process-path : "")
+                        + (root.conn.duration-text != "" ? " · " + root.conn.duration-text : "");
+                    font-size: 10px; font-family: Theme.mono-font;
+                    color: Theme.text-muted; overflow: elide;
+                }
+            }
+
+            // Col 3: Rule Pill
+            if root.show-rule-col : Rectangle {
+                width: 94px;
+                if root.conn.route-rule != "" : Rectangle {
+                    x: 0px; y: (parent.height - self.height) / 2;
+                    width: min(parent.width, rule-lbl.preferred-width + 12px);
+                    height: 22px; border-radius: Theme.radius-sm;
+                    background: root.is-direct ? Theme.live-emerald-soft : Theme.well-bg;
+                    rule-lbl := Text {
+                        x: 6px; width: max(0px, parent.width - 12px); height: 100%;
+                        text: root.conn.route-rule; font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                        color: root.is-direct ? Theme.live-emerald : Theme.nav-active-fg;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                }
+                if root.conn.route-rule == "" : Text {
+                    width: 100%; height: 100%; text: "-"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center;
+                }
+            }
+
+            // Col 4: Outbound Pill
+            Rectangle {
+                property <bool> is-reject: root.conn.outbound == "reject" || root.conn.outbound == "REJECT"
+                    || root.conn.outbound == "block" || root.conn.outbound == "BLOCK"
+                    || root.conn.path == "block" || root.conn.path == "reject";
+                property <string> ob-text: root.conn.outbound-display != "" ? root.conn.outbound-display
+                    : (root.conn.outbound != "" ? root.conn.outbound : root.conn.path);
+                width: 84px;
+                Rectangle {
+                    x: 0px; y: (parent.height - self.height) / 2;
+                    width: min(parent.width, ob-lbl.preferred-width + 12px);
+                    height: 22px; border-radius: Theme.radius-sm;
+                    background: root.is-direct ? Theme.live-emerald-soft : is-reject ? Theme.error-bg : Theme.well-bg;
+                    ob-lbl := Text {
+                        x: 6px; width: max(0px, parent.width - 12px); height: 100%;
+                        text: ob-text;
+                        font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                        color: root.is-direct ? Theme.live-emerald : is-reject ? Theme.error-fg : Theme.text-primary;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                }
+            }
+
+            // Col 5: Right-aligned DL / UL traffic + 2px relative-scaled Cobalt/Emerald RX/TX bar
+            VerticalLayout {
+                width: 82px; alignment: center; spacing: 2px;
+                Text { text: "↓ " + root.conn.download-text; font-size: 11px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-down; horizontal-alignment: right; overflow: elide; }
+                Text { text: "↑ " + root.conn.upload-text; font-size: 10px; font-weight: 600; font-family: Theme.mono-font; color: Theme.telemetry-up; horizontal-alignment: right; overflow: elide; }
+                if root.conn.has-traffic : Rectangle {
+                    property <length> scaled-w: max(4px, self.width * clamp(root.conn.traffic-scale, 0.0, 1.0));
+                    property <float> clamped-up: clamp(root.conn.up-ratio, 0.0, 1.0);
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.inset-bg;
+                    clip: true;
+                    Rectangle {
+                        x: 0px; y: 0px; height: 2px;
+                        width: parent.scaled-w * (1.0 - parent.clamped-up);
+                        background: Theme.telemetry-down;
+                    }
+                    Rectangle {
+                        x: parent.scaled-w * (1.0 - parent.clamped-up); y: 0px; height: 2px;
+                        width: parent.scaled-w * parent.clamped-up;
+                        background: Theme.telemetry-up;
+                    }
+                }
+            }
+
+            // Col 6: Close action
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon: @image-url("../icons/x.svg");
+                    label: I18n.t("断开", "Close");
+                    danger: true;
+                    size: 22px;
+                    clicked => { root.close-row(); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0px; y: parent.height - 1px; width: 100%; height: 1px;
+        background: Theme.hairline-subtle;
+    }
+}

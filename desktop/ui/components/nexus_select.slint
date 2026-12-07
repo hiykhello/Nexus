@@ -15,9 +15,29 @@ export component NexusSelect inherits Rectangle {
 
     private property <int> highlight-idx: 0;
 
+    pure function find-current-index() -> int {
+        if (root.options.length > 0 && root.options[0] == root.current-value) { return 0; }
+        if (root.options.length > 1 && root.options[1] == root.current-value) { return 1; }
+        if (root.options.length > 2 && root.options[2] == root.current-value) { return 2; }
+        if (root.options.length > 3 && root.options[3] == root.current-value) { return 3; }
+        if (root.options.length > 4 && root.options[4] == root.current-value) { return 4; }
+        if (root.options.length > 5 && root.options[5] == root.current-value) { return 5; }
+        if (root.options.length > 6 && root.options[6] == root.current-value) { return 6; }
+        if (root.options.length > 7 && root.options[7] == root.current-value) { return 7; }
+        if (root.options.length > 8 && root.options[8] == root.current-value) { return 8; }
+        if (root.options.length > 9 && root.options[9] == root.current-value) { return 9; }
+        if (root.options.length > 10 && root.options[10] == root.current-value) { return 10; }
+        if (root.options.length > 11 && root.options[11] == root.current-value) { return 11; }
+        if (root.options.length > 12 && root.options[12] == root.current-value) { return 12; }
+        if (root.options.length > 13 && root.options[13] == root.current-value) { return 13; }
+        if (root.options.length > 14 && root.options[14] == root.current-value) { return 14; }
+        if (root.options.length > 15 && root.options[15] == root.current-value) { return 15; }
+        0
+    }
+
     function open-popup() {
         if (!root.enabled || root.options.length == 0) { return; }
-        root.highlight-idx = 0;
+        root.highlight-idx = root.find-current-index();
         popup.show();
     }
 
@@ -118,18 +138,39 @@ export component NexusSelect inherits Rectangle {
         popup-focus := FocusScope {
             width: 100%;
             height: min(260px, list-col.preferred-height);
-            init => { self.focus(); }
+            function scroll-highlighted-into-view(idx: int) {
+                let row-top = 4px + idx * 30px;
+                let row-bot = row-top + 28px;
+                let max-sc = max(0px, pop-flick.content-height - pop-flick.height);
+                if (max-sc <= 0px) {
+                    pop-flick.content-y = 0px;
+                    return;
+                }
+                let cur-top = -pop-flick.content-y;
+                if (row-top < cur-top) {
+                    pop-flick.content-y = -clamp(row-top - 4px, 0px, max-sc);
+                } else if (row-bot > cur-top + pop-flick.height) {
+                    pop-flick.content-y = -clamp(row-bot + 4px - pop-flick.height, 0px, max-sc);
+                }
+            }
+            init => {
+                self.focus();
+                self.scroll-highlighted-into-view(root.highlight-idx);
+            }
             key-pressed(ev) => {
                 if (ev.text == Key.Escape) {
                     popup.close();
+                    sel-focus.focus();
                     return accept;
                 }
                 if (ev.text == Key.DownArrow && root.options.length > 0) {
                     root.highlight-idx = Math.mod(root.highlight-idx + 1, root.options.length);
+                    self.scroll-highlighted-into-view(root.highlight-idx);
                     return accept;
                 }
                 if (ev.text == Key.UpArrow && root.options.length > 0) {
                     root.highlight-idx = Math.mod(root.highlight-idx - 1 + root.options.length, root.options.length);
+                    self.scroll-highlighted-into-view(root.highlight-idx);
                     return accept;
                 }
                 if ((ev.text == Key.Return || ev.text == " ") && root.highlight-idx >= 0 && root.highlight-idx < root.options.length) {
@@ -137,19 +178,20 @@ export component NexusSelect inherits Rectangle {
                     root.current-value = chosen;
                     root.selected(chosen);
                     popup.close();
+                    sel-focus.focus();
                     return accept;
                 }
                 reject
             }
 
             Rectangle {
-                border-radius: Theme.radius-md;
+                border-radius: Theme.radius-card;
                 border-width: 1px;
                 border-color: Theme.popup-border;
                 background: Theme.overlay-bg;
                 clip: true;
 
-                Flickable {
+                pop-flick := Flickable {
                     width: 100%;
                     height: 100%;
                     content-height: list-col.preferred-height;
@@ -163,7 +205,7 @@ export component NexusSelect inherits Rectangle {
                             property <bool> is-current: opt == root.current-value;
                             property <bool> is-highlighted: idx == root.highlight-idx && popup-focus.has-focus;
                             height: 28px;
-                            border-radius: Theme.radius-sm;
+                            border-radius: Theme.radius-md;
                             background:
                                 is-current ? Theme.nav-active-bg
                                 : (item-ta.has-hover || is-highlighted) ? Theme.nav-hover-bg
@@ -186,6 +228,7 @@ export component NexusSelect inherits Rectangle {
                                     root.current-value = opt;
                                     root.selected(opt);
                                     popup.close();
+                                    sel-focus.focus();
                                 }
                             }
 

@@ -24,6 +24,8 @@ export component OutboundModalDialog inherits Rectangle {
 
     background: Theme.modal-backdrop;
 
+    init => { modal-fs.focus(); }
+
     TouchArea { clicked => { root.close-requested(); } }
 
     Rectangle {
@@ -39,6 +41,15 @@ export component OutboundModalDialog inherits Rectangle {
         clip: true;
 
         TouchArea {}
+
+        modal-fs := FocusScope {
+            capture-key-pressed(ev) => {
+                if (ev.text == Key.Escape) {
+                    root.close-requested();
+                    return accept;
+                }
+                reject
+            }
 
         VerticalLayout {
             HorizontalLayout {
@@ -130,6 +141,7 @@ export component OutboundModalDialog inherits Rectangle {
                     scroll-pos <=> modal-sv.content-y;
                 }
             }
+        }
         }
     }
 }

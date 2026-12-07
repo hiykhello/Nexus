@@ -39,6 +39,7 @@ export component DashboardTrafficCard inherits Rectangle {
                 overflow: elide;
             }
             Rectangle {
+                min-width: 72px;
                 height: 28px;
                 border-radius: Theme.radius-sm;
                 background: conn-ta.has-hover ? Theme.row-hover-bg : Theme.well-bg;
@@ -75,6 +76,7 @@ export component DashboardTrafficCard inherits Rectangle {
 
             VerticalLayout {
                 horizontal-stretch: 1;
+                preferred-width: 0px;
                 min-width: 0px;
                 spacing: 3px;
                 Text {
@@ -96,6 +98,7 @@ export component DashboardTrafficCard inherits Rectangle {
 
             VerticalLayout {
                 horizontal-stretch: 1;
+                preferred-width: 0px;
                 min-width: 0px;
                 spacing: 3px;
                 Text {
@@ -117,6 +120,7 @@ export component DashboardTrafficCard inherits Rectangle {
 
             if !root.compact : VerticalLayout {
                 horizontal-stretch: 0.7;
+                preferred-width: 0px;
                 min-width: 0px;
                 spacing: 3px;
                 alignment: end;
@@ -223,6 +227,49 @@ export component DashboardTrafficCard inherits Rectangle {
                     font-weight: 700;
                     color: Theme.dark ? #fbbf24 : #92400e;
                     vertical-alignment: center;
+                }
+            }
+
+            // Compact RX/TX Legend (+ Peak Scale Ceiling in compact mode where KPI Peak column hides)
+            Rectangle {
+                x: max(8px, parent.width - self.width - 8px);
+                y: 8px;
+                width: legend-row.preferred-width;
+                height: legend-row.preferred-height;
+                border-radius: Theme.radius-xs;
+                background: Theme.well-bg.with-alpha(0.86);
+
+                legend-row := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            width: 6px; height: 6px; y: (parent.height - self.height) / 2;
+                            border-radius: 3px; background: Theme.telemetry-down;
+                        }
+                        Text {
+                            text: "RX";
+                            font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                            color: Theme.telemetry-down; vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: "-- TX";
+                        font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                        color: Theme.telemetry-up; vertical-alignment: center;
+                    }
+
+                    if root.compact : Text {
+                        text: I18n.t("峰值 ", "Peak ") + TelemetryWaveState.scale-peak-text;
+                        font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
+                        color: Theme.text-muted; vertical-alignment: center;
+                    }
                 }
             }
         }

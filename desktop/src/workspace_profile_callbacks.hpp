@@ -3,11 +3,13 @@
 
 #include "workspace_profile_ops.hpp"
 #include "workspace_ovpn_ops.hpp"
+#include "workspace_routing_callbacks.hpp"
 
 namespace desktop_ui_helpers {
     inline auto bind_profile_callbacks(WorkspaceUiContext& ctx) -> void {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
         bind_ovpn_import_callbacks(ctx);
+        bind_routing_callbacks(ctx);
 
         ws.on_select_proxy_rail([&ctx](slint::SharedString kind_s, slint::SharedString id_s) {
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
@@ -44,50 +46,94 @@ namespace desktop_ui_helpers {
             sync_workspace_to_ui(ctx);
         });
 
-        // 1ms live PUT /v1/groups/{tag} hot-switch on BOTH TUN and Non-TUN!
+        // 1ms live PUT /v1/groups/{tag} hot-switch on BOTH TUN and Non-TUN (optimistic UI + rollback on HTTP failure)!
         ws.on_select_outbound([&ctx](slint::SharedString id_s) {
             bool const en = is_en_ui(ctx.ui);
             if (!require_writable_db(ctx)) return;
             std::string const id(id_s);
             auto const* ob = desktop::find_outbound(ctx.doc, id);
             if (!ob) return;
-            if (!ctx.db->update_group_selected_target("grp_proxy", ob->id).has_value()) {
+            std::string const prev_target = active_proxy_selected_id(ctx.doc);
+            std::string const prev_active_profile_id = ctx.telemetry.active_profile_id;
+            std::string const prev_profile_label(ctx.ui.get_active_profile());
+            std::string const ob_id = ob->id;
+            std::string const label = ob->name.empty() ? ob->id : ob->name;
+            auto prev_groups = ctx.cached_groups ? *ctx.cached_groups : std::vector<desktop::OutboundGroupSnapshot>{};
+            if (!ctx.db->update_group_selected_target("grp_proxy", ob_id).has_value()) {
                 auto msg = storage_error_text(ctx);
                 ctx.ui.set_diagnostic_ok(false); ctx.ui.set_diagnostic_message(slint::SharedString(msg));
                 push_toast(ctx.ui, msg, "error");
                 return;
             }
-            set_canonical_proxy_selected(ctx.doc, ob->id);
-            ctx.telemetry.active_profile_id = ob->id;
-            ctx.ui.set_active_profile(slint::SharedString(ob->name.empty() ? ob->id : ob->name));
+            set_canonical_proxy_selected(ctx.doc, ob_id);
+            ctx.telemetry.active_profile_id = ob_id;
+            ctx.ui.set_active_profile(slint::SharedString(label));
             sync_workspace_to_ui(ctx);
             if (ctx.sync_tray) ctx.sync_tray();
 
-            auto live_tag = desktop::resolve_live_switch_tag(ctx.doc, ob->id);
+            auto live_tag = desktop::resolve_live_switch_tag(ctx.doc, ob_id);
             auto decision = desktop::decide_live_group_switch(
                 ctx.supervisor.running(), ctx.running_selector_tag, ctx.running_selector_members, live_tag);
             if (decision.can_live_switch) {
-                ctx.rate_tracker.mark_onset(ob->name.empty() ? ob->id : ob->name);
-                ctx.worker.post([&ctx, decision, label = ob->name.empty() ? ob->id : ob->name, en] {
-                    bool ok = ctx.http_ctrl.select_group(decision.selector_tag, decision.target_tag).ok;
-                    std::optional<std::vector<desktop::OutboundGroupSnapshot>> fresh;
-                    if (ok) {
-                        if (auto gr = ctx.http_ctrl.groups(); gr.ok) fresh = desktop::parse_outbounds_json(gr.body);
+                ctx.rate_tracker.mark_onset(label);
+                if (ctx.cached_groups && ctx.member_models) {
+                    auto optimistic = *ctx.cached_groups;
+                    for (auto& cg : optimistic) {
+                        if (cg.tag != decision.selector_tag) continue;
+                        cg.active = decision.target_tag;
+                        cg.manual_override = true;
+                        for (auto& cm : cg.members) {
+                            cm.selected = (cm.name == decision.target_tag);
+                            cm.overridden = cm.selected;
+                        }
+                        break;
                     }
-                    auto msg = ok ? (tr(en, "已切换: ", "Switched: ") + label) : tr(en, "切换失败", "Switch failed");
-                    on_ui_thread(ctx.weak_ui, [&ctx, ok, fresh = std::move(fresh), msg = std::move(msg)](auto& s) mutable {
+                    push_group_snapshot_to_ui(ctx.ui, *ctx.cached_groups, std::move(optimistic),
+                        std::string(ctx.ui.get_selected_group()), *ctx.member_models,
+                        std::string_view(ctx.ui.get_member_filter()), std::string_view(ctx.ui.get_member_sort()), ctx.pinned_members);
+                }
+                ctx.worker.post([&ctx, decision, label, en, prev_target, prev_active_profile_id, prev_profile_label,
+                                 prev_groups = std::move(prev_groups)]() mutable {
+                    auto sel_rep = ctx.http_ctrl.select_group(decision.selector_tag, decision.target_tag);
+                    std::optional<std::vector<desktop::OutboundGroupSnapshot>> fresh;
+                    if (auto gr = ctx.http_ctrl.groups(); gr.ok) fresh = desktop::parse_outbounds_json(gr.body);
+                    auto msg = sel_rep.ok
+                        ? (tr(en, "已切换: ", "Switched: ") + label)
+                        : (tr(en, "切换失败: ", "Switch failed: ") + sanitize_http_error(sel_rep.status_code, sel_rep.body, en));
+                    on_ui_thread(ctx.weak_ui, [&ctx, ok = sel_rep.ok, fresh = std::move(fresh), msg = std::move(msg),
+                                               prev_target = std::move(prev_target),
+                                               prev_active_profile_id = std::move(prev_active_profile_id),
+                                               prev_profile_label = std::move(prev_profile_label),
+                                               prev_groups = std::move(prev_groups)](auto& s) mutable {
+                        if (!ok) {
+                            set_canonical_proxy_selected(ctx.doc, prev_target);
+                            if (ctx.db) (void)ctx.db->update_group_selected_target("grp_proxy", prev_target);
+                            ctx.telemetry.active_profile_id = prev_active_profile_id;
+                            s->set_active_profile(slint::SharedString(prev_profile_label));
+                            if (ctx.cached_groups && ctx.member_models) {
+                                push_group_snapshot_to_ui(*s, *ctx.cached_groups,
+                                    fresh ? std::move(*fresh) : std::move(prev_groups),
+                                    std::string(s->get_selected_group()), *ctx.member_models,
+                                    std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), ctx.pinned_members);
+                            }
+                            sync_workspace_to_ui(ctx);
+                            push_toast(*s, msg, "error");
+                            if (ctx.sync_tray) ctx.sync_tray();
+                            return;
+                        }
                         if (fresh && ctx.cached_groups && ctx.member_models) {
                             push_group_snapshot_to_ui(*s, *ctx.cached_groups, std::move(*fresh),
                                 std::string(s->get_selected_group()), *ctx.member_models,
                                 std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), ctx.pinned_members);
+                            if (mirror_live_groups_to_db(ctx, *ctx.cached_groups)) sync_workspace_to_ui(ctx);
                         }
-                        push_toast(*s, msg, ok ? "success" : "error");
+                        push_toast(*s, msg, "success");
                         if (ctx.sync_tray) ctx.sync_tray();
                     });
                 });
                 return;
             }
-            recompose_active_workspace(ctx, ob->id);
+            recompose_active_workspace(ctx, ob_id);
         });
 
         ws.on_toggle_pin_outbound([&ctx](slint::SharedString id_s) {
@@ -320,176 +366,6 @@ namespace desktop_ui_helpers {
             push_toast(ctx.ui, moved > 0
                 ? std::format("{} ({})", tr(en, "已删除订阅", "Subscription deleted"), moved)
                 : tr(en, "已删除订阅", "Subscription deleted"), "info");
-            recompose_active_workspace(ctx);
-        });
-
-        // Routing Schemes (selecting a scheme resets Mode -> Rule and triggers 1ms POST /v1/reload!)
-        ws.on_select_routing_scheme([&ctx](slint::SharedString rid) {
-            if (!require_writable_db(ctx)) return;
-            std::string const id(rid);
-            if (!desktop::find_routing_scheme(ctx.doc, id)) return;
-            auto next_doc = ctx.doc;
-            next_doc.active_routing_scheme_id = id;
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            sync_workspace_to_ui(ctx);
-            recompose_active_workspace(ctx, {}, /*reset_mode_rule=*/true);
-        });
-
-        ws.on_create_routing_scheme([&ctx](slint::SharedString name_s) {
-            if (!require_writable_db(ctx)) return;
-            std::string name(trim_ascii_ws(std::string_view(name_s)));
-            if (name.empty()) return;
-            auto next_doc = ctx.doc;
-            auto id = "rs-" + desktop::sanitize_workspace_id(name) + "-" + std::to_string(next_doc.routing_schemes.size() + 1);
-            next_doc.routing_schemes.push_back({.id = id, .name = name, .domain_strategy = "as-is", .default_target = "grp_proxy"});
-            next_doc.active_routing_scheme_id = id;
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            sync_workspace_to_ui(ctx);
-            recompose_active_workspace(ctx, {}, true);
-        });
-
-        ws.on_duplicate_routing_scheme([&ctx](slint::SharedString rid) {
-            if (!require_writable_db(ctx)) return;
-            auto const* src = desktop::find_routing_scheme(ctx.doc, std::string_view(rid));
-            if (!src) return;
-            auto next_doc = ctx.doc;
-            desktop::RoutingScheme copy = *src;
-            copy.id = "rs-" + desktop::sanitize_workspace_id(src->name) + "-" + std::to_string(next_doc.routing_schemes.size() + 1);
-            copy.name = src->name + " Copy";
-            copy.source_subscription_id.clear();
-            next_doc.routing_schemes.push_back(std::move(copy));
-            next_doc.active_routing_scheme_id = next_doc.routing_schemes.back().id;
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            sync_workspace_to_ui(ctx);
-            recompose_active_workspace(ctx, {}, true);
-        });
-
-        ws.on_delete_routing_scheme([&ctx](slint::SharedString rid) {
-            if (!require_writable_db(ctx) || ctx.doc.routing_schemes.size() <= 1) return;
-            auto next_doc = ctx.doc;
-            std::erase_if(next_doc.routing_schemes, [&](auto const& rs) { return rs.id == std::string_view(rid); });
-            desktop::ensure_workspace_v2_invariants(next_doc);
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            sync_workspace_to_ui(ctx);
-            recompose_active_workspace(ctx, {}, true);
-        });
-
-        ws.on_save_routing_scheme_meta([&ctx] {
-            if (!require_writable_db(ctx)) return;
-            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
-            auto next_doc = ctx.doc;
-            for (auto& rs : next_doc.routing_schemes) {
-                if (rs.id != next_doc.active_routing_scheme_id) continue;
-                rs.domain_strategy = std::string(g.get_routing_domain_strategy());
-                rs.default_target = std::string(g.get_routing_default_target());
-                if (rs.default_target.empty()) rs.default_target = "grp_proxy";
-                ++next_doc.revision;
-                if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-                sync_workspace_to_ui(ctx);
-                recompose_active_workspace(ctx);
-                break;
-            }
-        });
-
-        ws.on_add_routing_rule([&ctx] {
-            bool const en = is_en_ui(ctx.ui);
-            if (!require_writable_db(ctx)) return;
-            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
-            auto tokens = split_csv_trim(std::string_view(g.get_rule_match_input()));
-            auto procs = split_csv_trim(std::string_view(g.get_rule_desktop_process()));
-            if (tokens.empty() && procs.empty()) {
-                push_toast(ctx.ui, tr(en, "请输入匹配条件", "Match required"), "error");
-                return;
-            }
-            auto next_doc = ctx.doc;
-            for (auto& rs : next_doc.routing_schemes) {
-                if (rs.id != next_doc.active_routing_scheme_id) continue;
-                desktop::RoutingRule r{};
-                r.id = "r-" + std::to_string(rs.rules.size() + 1);
-                r.scope = std::string(g.get_rule_scope());
-                r.target = std::string(g.get_rule_target());
-                if (r.target.empty()) r.target = "grp_proxy";
-                for (auto const& tok : tokens) {
-                    if (tok.starts_with('@') && tok.size() > 1) r.rule_sets.push_back(tok.substr(1));
-                    else if (is_ip_or_cidr_rule_token(tok)) r.ips.push_back(tok);
-                    else r.domains.push_back(tok);
-                }
-                r.desktop_process = std::move(procs);
-                r.tls_fragment = g.get_rule_tls_fragment();
-                rs.rules.push_back(std::move(r));
-                ++next_doc.revision;
-                if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-                g.set_rule_match_input(slint::SharedString(""));
-                g.set_rule_desktop_process(slint::SharedString(""));
-                sync_workspace_to_ui(ctx);
-                recompose_active_workspace(ctx);
-                break;
-            }
-        });
-
-        ws.on_toggle_routing_rule([&ctx](slint::SharedString rid_s, bool en_flag) {
-            if (!require_writable_db(ctx)) return;
-            auto next_doc = ctx.doc;
-            for (auto& rs : next_doc.routing_schemes) {
-                if (rs.id != next_doc.active_routing_scheme_id) continue;
-                for (auto& r : rs.rules) if (r.id == std::string_view(rid_s) && !r.locked) { r.enabled = en_flag; break; }
-                ++next_doc.revision;
-                if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-                sync_workspace_to_ui(ctx);
-                recompose_active_workspace(ctx);
-                break;
-            }
-        });
-
-        ws.on_delete_routing_rule([&ctx](slint::SharedString rid_s) {
-            if (!require_writable_db(ctx)) return;
-            auto next_doc = ctx.doc;
-            for (auto& rs : next_doc.routing_schemes) {
-                if (rs.id != next_doc.active_routing_scheme_id) continue;
-                std::erase_if(rs.rules, [&](auto const& r) { return r.id == std::string_view(rid_s) && !r.locked; });
-                ++next_doc.revision;
-                if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-                sync_workspace_to_ui(ctx);
-                recompose_active_workspace(ctx);
-                break;
-            }
-        });
-
-        ws.on_add_rule_set([&ctx] {
-            if (!require_writable_db(ctx)) return;
-            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
-            std::string tag(trim_ascii_ws(std::string_view(g.get_rs_tag())));
-            std::string src(trim_ascii_ws(std::string_view(g.get_rs_source())));
-            std::string loc(trim_ascii_ws(std::string_view(g.get_rs_locator())));
-            if (tag.empty() || loc.empty()) return;
-            auto next_doc = ctx.doc;
-            std::erase_if(next_doc.rule_sets, [&](auto const& a) { return a.tag == tag; });
-            next_doc.rule_sets.push_back({
-                .tag = tag, .source_type = src == "local" ? "local" : "remote",
-                .format = std::string(trim_ascii_ws(std::string_view(g.get_rs_format()))),
-                .path = src == "local" ? loc : std::string{},
-                .url = src == "local" ? std::string{} : loc,
-                .update_interval_ms = parse_positive_i64_prefix(std::string_view(g.get_rs_update_min())) * 60000LL,
-            });
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            g.set_rs_tag(slint::SharedString(""));
-            g.set_rs_locator(slint::SharedString(""));
-            sync_workspace_to_ui(ctx);
-            recompose_active_workspace(ctx);
-        });
-
-        ws.on_delete_rule_set([&ctx](slint::SharedString tag_s) {
-            if (!require_writable_db(ctx)) return;
-            auto next_doc = ctx.doc;
-            std::erase_if(next_doc.rule_sets, [&](auto const& a) { return a.tag == std::string_view(tag_s); });
-            ++next_doc.revision;
-            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
-            sync_workspace_to_ui(ctx);
             recompose_active_workspace(ctx);
         });
     }

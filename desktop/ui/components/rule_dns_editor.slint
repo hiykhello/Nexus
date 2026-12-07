@@ -33,6 +33,8 @@ export component RuleModalDialog inherits Rectangle {
 
     background: Theme.modal-backdrop;
 
+    init => { modal-fs.focus(); }
+
     TouchArea {
         clicked => { root.close-requested(); }
     }
@@ -51,6 +53,15 @@ export component RuleModalDialog inherits Rectangle {
 
         // Absorb clicks inside modal sheet so backdrop doesn't dismiss
         TouchArea {}
+
+        modal-fs := FocusScope {
+            capture-key-pressed(ev) => {
+                if (ev.text == Key.Escape) {
+                    root.close-requested();
+                    return accept;
+                }
+                reject
+            }
 
         VerticalLayout {
             // Modal header bar: icon + title + 3-tab segment bar + close button
@@ -192,6 +203,7 @@ export component RuleModalDialog inherits Rectangle {
                     scroll-pos <=> modal-sv.content-y;
                 }
             }
+        }
         }
     }
 }

@@ -84,6 +84,7 @@ export component AppWindow inherits Window {
     in-out property <bool> groups-probing: false;
     in-out property <string> diagnostic-message: "";
     in-out property <bool> diagnostic-ok: true;
+    in-out property <string> core-error-message: "";
     in-out property <string> hero-state-override: "";
     in-out property <[LogLineItem]> logs: [];
     in-out property <[ActiveConnectionItem]> connections: [];
@@ -151,6 +152,7 @@ export component AppWindow inherits Window {
     private property <bool> page-settling: false;
     private property <string> observed-recording: Shortcuts.recording-action;
     private property <bool> observed-palette-open: CommandPaletteState.open;
+    private property <bool> observed-picker-open: WorkspaceState.picker-open;
 
     function sync-palette-scheme() {
         if (Theme.preference == ThemePreference.obsidian || Theme.preference == ThemePreference.amber) {
@@ -189,8 +191,16 @@ export component AppWindow inherits Window {
         if (!root.observed-palette-open) { root-focus.focus(); }
     }
 
+    changed observed-picker-open => {
+        if (!root.observed-picker-open) { root-focus.focus(); }
+    }
+
+    changed rule-modal-open => {
+        if (!root.rule-modal-open) { root-focus.focus(); }
+    }
+
     changed outbound-modal-open => {
-        if (!root.outbound-modal-open) { WorkspaceState.cancel-ovpn-import(); }
+        if (!root.outbound-modal-open) { WorkspaceState.cancel-ovpn-import(); root-focus.focus(); }
     }
 
     changed active-tab => {
@@ -221,8 +231,14 @@ export component AppWindow inherits Window {
                 if (event.text == Key.Escape) { CommandPaletteState.close-palette(); return accept; }
                 return reject;
             }
-            if (root.outbound-modal-open && event.text == Key.Escape) { root.outbound-modal-open = false; WorkspaceState.cancel-ovpn-import(); return accept; }
-            if (root.rule-modal-open && event.text == Key.Escape) { root.rule-modal-open = false; return accept; }
+            if (root.outbound-modal-open) {
+                if (event.text == Key.Escape) { root.outbound-modal-open = false; WorkspaceState.cancel-ovpn-import(); return accept; }
+                return reject;
+            }
+            if (root.rule-modal-open) {
+                if (event.text == Key.Escape) { root.rule-modal-open = false; return accept; }
+                return reject;
+            }
             if (Shortcuts.matches(Shortcuts.toggle-sidebar, event)) {
                 if (LayoutMetrics.is-compact-w(root.width)) { LayoutMetrics.toggle-sidebar(root.width); } else { root.sidebar-collapsed = !root.sidebar-collapsed; }
                 return accept;
@@ -280,19 +296,14 @@ export component AppWindow inherits Window {
                         clip: true;
 
                         Rectangle {
-                            x: 0px;
                             y: root.page-settling ? 4px : 0px;
                             opacity: root.page-settling ? 0.84 : 1.0;
                             animate opacity { duration: root.page-settling ? 0ms : Motion.normal; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
                             animate y { duration: root.page-settling ? 0ms : Motion.normal; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
                         VerticalLayout {
-                            x: 0px;
-                            y: 0px;
-                            width: 100%;
-                            height: 100%;
                             padding-left: active-tab == 0 ? 0px : 20px;
-                            padding-right: active-tab == 0 ? 0px : (active-tab == 2 || active-tab == 3 || active-tab == 4 || active-tab == 7) ? 10px : 20px;
+                            padding-right: active-tab == 0 ? 0px : (active-tab == 4 || active-tab == 7) ? 10px : 20px;
                             padding-top: active-tab == 0 ? 0px : 18px;
                             padding-bottom: active-tab == 0 ? 0px : 16px;
 
@@ -319,6 +330,7 @@ export component AppWindow inherits Window {
                             }
 
                             if active-tab == 0 : StatusCard {
+                                window-width: root.width;
                                 vertical-stretch: 1;
                                 core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
                                 app-memory-text: root.app-memory-text; core-memory-text: root.core-memory-text;
@@ -336,7 +348,7 @@ export component AppWindow inherits Window {
                                 upload-total: root.upload-total; download-total: root.download-total;
                                 down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
                                 up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
-                                diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok; hero-state-override: root.hero-state-override;
+                                core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
                                 toggle-core => { root.toggle-core(); }
                                 switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                                 toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
@@ -366,6 +378,8 @@ export component AppWindow inherits Window {
                                 selected-group-mode: root.selected-group-mode;
                                 selected-group-canonical: root.selected-group-canonical;
                                 active-group-auto: root.active-group-auto;
+                                active-group-healthy: root.active-group-healthy;
+                                active-group-total: root.active-group-total;
                                 probing: root.groups-probing;
                                 member-filter <=> root.member-filter; member-sort <=> root.member-sort;
                                 hide-timeout <=> root.hide-timeout;
@@ -450,7 +464,6 @@ export component AppWindow inherits Window {
         }
 
         if root.rule-modal-open : RuleModalDialog {
-            width: 100%; height: 100%;
             active-mode <=> root.rule-modal-tab;
             route-rule-kind <=> root.route-rule-kind; route-match-value <=> root.route-match-value;
             route-rule-action <=> root.route-rule-action; route-target-outbound <=> root.route-target-outbound;
@@ -463,16 +476,15 @@ export component AppWindow inherits Window {
         }
 
         if root.outbound-modal-open : OutboundModalDialog {
-            width: 100%; height: 100%;
             editor-status: root.diagnostic-message; editor-ok: root.diagnostic-ok;
             close-requested => { root.outbound-modal-open = false; WorkspaceState.cancel-ovpn-import(); }
             add-outbound-node(draft) => { root.add-outbound-node(draft); }
         }
 
-        if WorkspaceState.picker-open : PickerModal { width: 100%; height: 100%; }
+        if WorkspaceState.picker-open : PickerModal {}
 
-        if CommandPaletteState.open : CommandPaletteModal { width: 100%; height: 100%; }
+        if CommandPaletteState.open : CommandPaletteModal {}
 
-        OverlayFeedbackLayer { width: 100%; height: 100%; }
+        OverlayFeedbackLayer {}
     }
 }

@@ -106,8 +106,7 @@ export component DashboardTunnelCard inherits Rectangle {
     in property <int> active-node-latency-ms: -1;
     in property <string> core-memory-text: "--";
     in property <string> app-memory-text: "--";
-    in property <string> diagnostic-message: "";
-    in property <bool> diagnostic-ok: true;
+    in property <string> core-error-message: "";
     in property <string> hero-state-override: "";
 
     callback toggle-core();
@@ -120,7 +119,7 @@ export component DashboardTunnelCard inherits Rectangle {
     callback open-profiles();
     callback open-routing();
 
-    property <bool> is-error: root.hero-state-override == "error" || (!root.diagnostic-ok && root.diagnostic-message != "");
+    property <bool> is-error: root.hero-state-override == "error" || root.core-error-message != "";
     property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
         && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy);
     property <bool> needs-restart: root.core-running && ControlInspectState.restart-required;
@@ -180,14 +179,14 @@ export component DashboardTunnelCard inherits Rectangle {
             border-radius: Theme.radius-md;
             border-width: cta-fs.has-focus ? 2px : 1px;
             border-color:
-                cta-fs.has-focus ? #ffffff
+                cta-fs.has-focus ? Theme.text-primary
                 : root.is-error ? Theme.error-fg
-                : root.core-running ? Theme.live-emerald
+                : root.core-running ? #059669
                 : Theme.accent-control-border;
             background:
                 root.is-error ? Theme.pill-danger-bot
-                : root.core-running ? (cta-ta.pressed ? #047857 : cta-ta.has-hover ? #10b981 : #059669)
-                : (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10) : cta-ta.has-hover ? Theme.pill-active-top.brighter(0.06) : Theme.pill-active-top);
+                : root.core-running ? (cta-ta.pressed ? #065f46 : cta-ta.has-hover ? #059669 : #047857)
+                : (cta-ta.pressed ? Theme.pill-active-bot.darker(0.10) : cta-ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot);
             transform-scale: (cta-ta.pressed && !root.core-toggling) ? 0.98 : 1.0;
             animate background { duration: Motion.fast; }
             animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
@@ -212,6 +211,16 @@ export component DashboardTunnelCard inherits Rectangle {
                 clicked => { root.toggle-core(); }
             }
 
+            if cta-fs.has-focus : Rectangle {
+                x: 2px;
+                y: 2px;
+                width: max(0px, parent.width - 4px);
+                height: max(0px, parent.height - 4px);
+                border-radius: max(1px, Theme.radius-md - 2px);
+                border-width: 1.5px;
+                border-color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
+            }
+
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -224,8 +233,8 @@ export component DashboardTunnelCard inherits Rectangle {
                     source: root.core-toggling ? @image-url("../icons/loader.svg")
                         : root.core-running ? @image-url("../icons/stop.svg")
                         : @image-url("../icons/play.svg");
-                    colorize: #ffffff;
-                    transform-rotation: root.core-toggling ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0)) : 0deg;
+                    colorize: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
+                    transform-rotation: (root.core-toggling && !Motion.reduced) ? (360deg * (Math.mod(animation-tick() / 1ms, 900) / 900.0)) : 0deg;
                 }
 
                 Text {
@@ -236,7 +245,7 @@ export component DashboardTunnelCard inherits Rectangle {
                         : (root.has-exit ? (I18n.t("连接 · ", "Connect · ") + root.exit-title) : I18n.t("连接", "Connect"));
                     font-size: 15px;
                     font-weight: 800;
-                    color: #ffffff;
+                    color: (root.core-running || root.is-error) ? #ffffff : Theme.pill-active-fg;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -248,7 +257,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     font-size: 12px;
                     font-weight: 700;
                     font-family: root.core-running && root.active-node-latency-ms > 0 ? Theme.mono-font : "";
-                    color: root.core-running ? #d1fae5 : #dbeafe;
+                    color: root.core-running ? #d1fae5 : root.is-error ? #fee2e2 : Theme.pill-active-fg.with-alpha(0.88);
                     vertical-alignment: center;
                 }
             }
@@ -411,7 +420,12 @@ export component DashboardTunnelCard inherits Rectangle {
                         }
                     }
                     if WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-ratio > 0.0 : ProportionBar {
-                        bar-height: 4px; first-ratio: WorkspaceState.subscriptions[0].quota-ratio; first-color: Theme.accent; has-second: false;
+                        bar-height: 4px;
+                        first-ratio: WorkspaceState.subscriptions[0].quota-ratio;
+                        first-color: WorkspaceState.subscriptions[0].quota-ratio >= 0.90 ? Theme.error-fg
+                            : WorkspaceState.subscriptions[0].quota-ratio >= 0.75 ? Theme.warn-fg
+                            : Theme.live-emerald;
+                        has-second: false;
                     }
                     Text {
                         text: WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-text != ""

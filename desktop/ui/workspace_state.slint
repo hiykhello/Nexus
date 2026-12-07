@@ -64,6 +64,7 @@ export struct WorkspaceRuleRow {
     target-label: string,
     target-missing: bool,
     match-summary: string,
+    probe-domain: string,
     process-summary: string,
     tls-fragment: bool,
     locked: bool,
@@ -275,7 +276,9 @@ export global WorkspaceState {
     in property <string> path-core-source: "";
     in property <bool> path-portable: false;
     in-out property <string> override-core-binary: "";
+    in-out property <string> override-config-dir: "";
     in-out property <string> override-data-dir: "";
+    in-out property <string> override-cache-dir: "";
     in-out property <string> override-log-dir: "";
     in property <string> storage-status: "";
     in property <bool> storage-ok: true;

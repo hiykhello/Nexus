@@ -51,7 +51,7 @@ namespace desktop_ui_helpers {
         std::uint64_t const import_token = ctx.ovpn_import_token.begin();
         ws.set_ovpn_importing(true);
         ctx.ui.set_diagnostic_ok(true);
-        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在转换 .ovpn 配置…", "Converting .ovpn config…")));
+        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在转换 .ovpn…", "Converting .ovpn…")));
         auto const data_dir = ctx.paths.data_dir;
         auto const secrets_dir = ctx.secrets_dir;
         auto const bin_path = ctx.supervisor.binary_path();
@@ -72,7 +72,7 @@ namespace desktop_ui_helpers {
                 return;
             }
             if (!staged_dir_exp) {
-                res.errors.push_back(tr(en, "创建密钥目录失败", "Failed to create import secrets directory"));
+                res.errors.push_back(tr(en, "创建密钥目录失败", "Secret dir failed"));
             } else if (ovpn_tmp.ok) {
                 res = desktop::convert_ovpn_via_core(bin_path, ovpn_tmp.path, staged_secrets->path);
             } else {
@@ -108,7 +108,7 @@ namespace desktop_ui_helpers {
                 auto items = build_outbounds_from_ovpn_result(res, source_name, ids);
                 if (items.empty()) {
                     staged_secrets->cleanup();
-                    push_toast(*s, tr(en, "未解析到 OpenVPN 节点", "No OpenVPN outbound found"), "error");
+                    push_toast(*s, tr(en, "未找到 OpenVPN 节点", "No OpenVPN nodes"), "error");
                     return;
                 }
                 std::string last_id = items.back().id;
@@ -142,7 +142,7 @@ namespace desktop_ui_helpers {
         bool const en = is_en_ui(ctx.ui);
         auto trimmed = std::string(trim_ascii_ws(path_str));
         if (trimmed.empty()) {
-            push_toast(ctx.ui, tr(en, "请输入 .ovpn 文件路径", "Enter .ovpn file path"), "warn");
+            push_toast(ctx.ui, tr(en, "请输入 .ovpn 路径", "Enter .ovpn path"), "warn");
             return;
         }
         std::filesystem::path p(std::u8string_view(
@@ -159,7 +159,7 @@ namespace desktop_ui_helpers {
         }
         std::ifstream in(p, std::ios::binary);
         if (!in) {
-            push_toast(ctx.ui, tr(en, "无法读取 .ovpn 文件", "Cannot read .ovpn file"), "error");
+            push_toast(ctx.ui, tr(en, "无法读取 .ovpn", "Cannot read .ovpn"), "error");
             return;
         }
         std::ostringstream ss;

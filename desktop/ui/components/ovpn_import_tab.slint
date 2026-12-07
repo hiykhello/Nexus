@@ -18,6 +18,7 @@ export component OvpnImportTab inherits VerticalLayout {
         font-size: 13px;
         font-weight: 700;
         color: Theme.text-primary;
+        overflow: elide;
     }
 
     HorizontalLayout {
@@ -30,7 +31,6 @@ export component OvpnImportTab inherits VerticalLayout {
             placeholder-text: "/path/to/config.ovpn";
         }
         NexusButton {
-            btn-height: 32px;
             primary: WorkspaceState.ovpn-import-path != "";
             enabled: !WorkspaceState.ovpn-importing && WorkspaceState.ovpn-import-path != "";
             label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入文件", "Import File");
@@ -41,9 +41,10 @@ export component OvpnImportTab inherits VerticalLayout {
     Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
     Text {
-        text: I18n.t("或直接粘贴 .ovpn 配置文本", "Or paste .ovpn config text");
+        text: I18n.t("粘贴 .ovpn 文本", "Paste .ovpn Text");
         font-size: 12px;
         color: Theme.text-secondary;
+        overflow: elide;
     }
 
     Rectangle {
@@ -66,6 +67,7 @@ export component OvpnImportTab inherits VerticalLayout {
         spacing: 8px;
         if root.status-text != "" : Text {
             horizontal-stretch: 1;
+            min-width: 0px;
             text: root.status-text;
             font-size: 12px;
             color: root.status-ok ? Theme.text-secondary : Theme.error-fg;

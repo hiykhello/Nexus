@@ -22,7 +22,7 @@ export component NexusButton inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: fs.has-focus ? 2px : 1px;
     border-color:
-        fs.has-focus ? Theme.accent
+        fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
         : !root.enabled ? Theme.card-border
         : root.danger ? Theme.error-border
         : root.warn ? Theme.warn-border
@@ -65,6 +65,16 @@ export component NexusButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
+    if fs.has-focus && root.primary : Rectangle {
+        x: 2px;
+        y: 2px;
+        width: max(0px, parent.width - 4px);
+        height: max(0px, parent.height - 4px);
+        border-radius: max(1px, Theme.radius-md - 2px);
+        border-width: 1.5px;
+        border-color: Theme.pill-active-fg;
+    }
+
     HorizontalLayout {
         padding-left: root.has-icon ? 10px : 12px;
         padding-right: 12px;
@@ -87,6 +97,7 @@ export component NexusButton inherits Rectangle {
         }
 
         Text {
+            min-width: 0px;
             text: root.label;
             font-size: 12px;
             font-weight: (root.primary || root.active || root.danger) ? 700 : 600;
@@ -98,6 +109,7 @@ export component NexusButton inherits Rectangle {
                 : root.active ? Theme.nav-active-fg
                 : Theme.text-primary;
             vertical-alignment: center;
+            overflow: elide;
         }
 
         if root.has-trailing-icon : Image {
@@ -130,7 +142,7 @@ export component NexusChip inherits Rectangle {
     border-radius: Theme.radius-sm;
     border-width: fs.has-focus ? 2px : 1px;
     border-color:
-        fs.has-focus ? Theme.accent
+        fs.has-focus ? (root.active && !root.warn-accent ? Theme.text-primary : Theme.accent)
         : root.active ? (root.warn-accent ? Theme.warn-fg : Theme.pill-active-bot)
         : (ta.has-hover && root.enabled) ? Theme.hairline-strong
         : Theme.card-border;
@@ -165,10 +177,21 @@ export component NexusChip inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
+    if fs.has-focus && root.active && !root.warn-accent : Rectangle {
+        x: 2px;
+        y: 2px;
+        width: max(0px, parent.width - 4px);
+        height: max(0px, parent.height - 4px);
+        border-radius: max(1px, Theme.radius-sm - 2px);
+        border-width: 1px;
+        border-color: Theme.pill-active-fg;
+    }
+
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
         Text {
+            min-width: 0px;
             text: root.label;
             font-size: 12px;
             font-weight: root.active ? 700 : 500;
@@ -178,6 +201,7 @@ export component NexusChip inherits Rectangle {
                 : Theme.text-secondary;
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 }

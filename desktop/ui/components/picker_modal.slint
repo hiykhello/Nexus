@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
+import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { IconActionButton } from "icon_button.slint";
@@ -8,7 +9,11 @@ import { NexusInput } from "nexus_primitives.slint";
 
 // Virtualized searchable ListView picker modal (replaces 500-chip FlexboxLayout pickers).
 export component PickerModal inherits Rectangle {
+    private property <int> highlight-idx: 0;
+
     background: Theme.modal-backdrop;
+
+    init => { search-in.focus-input(); }
 
     TouchArea {
         clicked => { WorkspaceState.picker-close(); }
@@ -27,162 +32,206 @@ export component PickerModal inherits Rectangle {
 
         TouchArea {}
 
-        VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-
-            HorizontalLayout {
-                vertical-stretch: 0;
-                spacing: 8px;
-                Text {
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    text: WorkspaceState.picker-title;
-                    font-size: 15px;
-                    font-weight: 800;
-                    color: Theme.text-primary;
-                    vertical-alignment: center;
-                    overflow: elide;
+        FocusScope {
+            capture-key-pressed(ev) => {
+                if (ev.text == Key.Escape) {
+                    WorkspaceState.picker-close();
+                    return accept;
                 }
-                IconActionButton {
-                    size: 26px;
-                    icon: @image-url("../icons/x.svg");
-                    label: I18n.t("关闭", "Close");
-                    clicked => { WorkspaceState.picker-close(); }
+                if (ev.text == Key.DownArrow) {
+                    if (WorkspaceState.picker-items.length > 0) {
+                        root.highlight-idx = Math.mod(root.highlight-idx + 1, WorkspaceState.picker-items.length);
+                        plv.ensure-row-visible(root.highlight-idx, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+                    }
+                    return accept;
                 }
+                if (ev.text == Key.UpArrow) {
+                    if (WorkspaceState.picker-items.length > 0) {
+                        root.highlight-idx = Math.mod(root.highlight-idx - 1 + WorkspaceState.picker-items.length, WorkspaceState.picker-items.length);
+                        plv.ensure-row-visible(root.highlight-idx, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+                    }
+                    return accept;
+                }
+                if (ev.text == Key.Return) {
+                    if (WorkspaceState.picker-items.length > 0 && root.highlight-idx >= 0 && root.highlight-idx < WorkspaceState.picker-items.length) {
+                        WorkspaceState.picker-toggle(WorkspaceState.picker-items[root.highlight-idx].id);
+                    }
+                    return accept;
+                }
+                if (ev.text == Key.Tab) {
+                    search-in.focus-input();
+                    return accept;
+                }
+                reject
             }
 
-            NexusInput {
-                vertical-stretch: 0;
-                search-icon: true;
-                text <=> WorkspaceState.picker-query;
-                placeholder-text: I18n.t("搜索…", "Search…");
-                edited(q) => { WorkspaceState.picker-search-changed(q); }
-            }
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
 
-            Rectangle {
-                vertical-stretch: 1;
-                border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color: Theme.card-border;
-                background: Theme.card-surface;
-                clip: true;
-
-                if WorkspaceState.picker-items.length == 0 : VerticalLayout {
-                    alignment: center;
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 8px;
                     Text {
-                        text: I18n.t("无匹配项", "No matches");
-                        font-size: 12px;
-                        color: Theme.text-muted;
-                        horizontal-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: WorkspaceState.picker-title;
+                        font-size: 15px;
+                        font-weight: 800;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    IconActionButton {
+                        size: 26px;
+                        icon: @image-url("../icons/x.svg");
+                        label: I18n.t("关闭", "Close");
+                        clicked => { WorkspaceState.picker-close(); }
                     }
                 }
 
-                if WorkspaceState.picker-items.length > 0 : plv := ListView {
-                    width: 100%;
-                    height: 100%;
-                    for item[idx] in WorkspaceState.picker-items : Rectangle {
-                        width: plv.visible-width;
-                        height: 40px;
-                        background: item.selected ? Theme.selected-bg
-                            : row-ta.has-hover ? Theme.row-hover-bg
-                            : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+                search-in := NexusInput {
+                    search-icon: true;
+                    text <=> WorkspaceState.picker-query;
+                    placeholder-text: I18n.t("搜索…", "Search…");
+                    edited(q) => {
+                        root.highlight-idx = 0;
+                        WorkspaceState.picker-search-changed(q);
+                    }
+                }
 
-                        row-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { WorkspaceState.picker-toggle(item.id); }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    background: Theme.card-surface;
+                    clip: true;
+
+                    if WorkspaceState.picker-items.length == 0 : VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: I18n.t("无匹配项", "No matches");
+                            font-size: 12px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
                         }
+                    }
 
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            spacing: 8px;
+                    plv := ListView {
+                        visible: WorkspaceState.picker-items.length > 0;
+                        width: 100%;
+                        height: 100%;
+                        for item[idx] in WorkspaceState.picker-items : Rectangle {
+                            property <bool> is-hl: idx == root.highlight-idx;
+                            width: plv.visible-width;
+                            height: 40px;
+                            background: item.selected ? Theme.selected-bg
+                                : (row-ta.has-hover || is-hl) ? Theme.row-hover-bg
+                                : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
 
-                            Rectangle {
-                                width: 16px;
-                                height: 16px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: WorkspaceState.picker-multi ? 4px : 8px;
-                                border-width: 1.5px;
-                                border-color: item.selected ? Theme.accent : Theme.well-border;
-                                background: item.selected ? Theme.accent : transparent;
+                            if is-hl : Rectangle {
+                                x: 0px; y: 8px; width: 2.5px; height: 24px;
+                                border-radius: 1.25px; background: Theme.accent;
+                            }
 
-                                if item.selected : Image {
-                                    x: 2px;
-                                    y: 2px;
-                                    width: 12px;
-                                    height: 12px;
-                                    source: @image-url("../icons/check.svg");
-                                    colorize: #ffffff;
+                            row-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                moved => { root.highlight-idx = idx; }
+                                clicked => { WorkspaceState.picker-toggle(item.id); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+
+                                Rectangle {
+                                    width: 16px;
+                                    height: 16px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: WorkspaceState.picker-multi ? 4px : 8px;
+                                    border-width: 1.5px;
+                                    border-color: item.selected ? Theme.pill-active-bot : Theme.well-border;
+                                    background: item.selected ? Theme.pill-active-bot : transparent;
+
+                                    if item.selected : Image {
+                                        x: 2px;
+                                        y: 2px;
+                                        width: 12px;
+                                        height: 12px;
+                                        source: @image-url("../icons/check.svg");
+                                        colorize: Theme.pill-active-fg;
+                                    }
                                 }
-                            }
 
-                            Text {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                text: item.label;
-                                font-size: 12.5px;
-                                font-weight: item.selected ? 700 : 500;
-                                color: Theme.text-primary;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: item.label;
+                                    font-size: 12.5px;
+                                    font-weight: item.selected ? 700 : 500;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
 
-                            if item.subtitle != "" : Text {
-                                horizontal-stretch: 0;
-                                max-width: 140px;
-                                text: item.subtitle;
-                                font-size: 11px;
-                                font-family: Theme.mono-font;
-                                color: Theme.text-muted;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
+                                if item.subtitle != "" : Text {
+                                    horizontal-stretch: 0;
+                                    max-width: 140px;
+                                    text: item.subtitle;
+                                    font-size: 11px;
+                                    font-family: Theme.mono-font;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
 
-                            if item.badge != "" : Rectangle {
-                                horizontal-stretch: 0;
-                                height: 20px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: Theme.radius-xs;
-                                background: Theme.well-bg;
-                                HorizontalLayout {
-                                    padding-left: 6px;
-                                    padding-right: 6px;
-                                    Text {
-                                        text: item.badge;
-                                        font-size: 10px;
-                                        font-weight: 700;
-                                        font-family: Theme.mono-font;
-                                        color: Theme.text-secondary;
-                                        vertical-alignment: center;
+                                if item.badge != "" : Rectangle {
+                                    horizontal-stretch: 0;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: Theme.radius-xs;
+                                    background: Theme.well-bg;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: item.badge;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            font-family: Theme.mono-font;
+                                            color: Theme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        Rectangle {
-                            x: 0px;
-                            y: parent.height - 1px;
-                            width: 100%;
-                            height: 1px;
-                            background: Theme.hairline-subtle;
+                            Rectangle {
+                                x: 0px;
+                                y: parent.height - 1px;
+                                width: 100%;
+                                height: 1px;
+                                background: Theme.hairline-subtle;
+                            }
                         }
                     }
                 }
-            }
 
-            HorizontalLayout {
-                vertical-stretch: 0;
-                spacing: 8px;
-                Rectangle { horizontal-stretch: 1; }
-                NexusButton {
-                    label: I18n.t("取消", "Cancel");
-                    clicked => { WorkspaceState.picker-close(); }
-                }
-                if WorkspaceState.picker-multi : NexusButton {
-                    primary: true;
-                    label: I18n.t("确定", "Done");
-                    clicked => { WorkspaceState.picker-confirm(); }
+                HorizontalLayout {
+                    vertical-stretch: 0;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    NexusButton {
+                        label: I18n.t("取消", "Cancel");
+                        clicked => { WorkspaceState.picker-close(); }
+                    }
+                    if WorkspaceState.picker-multi : NexusButton {
+                        primary: true;
+                        label: I18n.t("确定", "Done");
+                        clicked => { WorkspaceState.picker-confirm(); }
+                    }
                 }
             }
         }

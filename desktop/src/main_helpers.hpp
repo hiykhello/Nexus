@@ -149,7 +149,7 @@ namespace desktop_ui_helpers {
         bool is_en) -> desktop::ValidationResult {
         auto tmp = cfg_dir / ".validate-draft.kdl";
         if (!write_file_atomic(tmp, payload)) {
-            return {false, tr(is_en, "无法写入临时校验文件", "Failed to write temporary validation file")};
+            return {false, tr(is_en, "写入校验文件失败", "Validation write failed")};
         }
         auto res = supervisor.validate_config(tmp);
         std::error_code ec;
@@ -255,7 +255,7 @@ namespace desktop_ui_helpers {
         if (composed_text.empty()) {
             if (std::filesystem::exists(config_path, ec)) composed_text = read_file_text(config_path);
             if (composed_text.empty()) {
-                res.error_message = tr(is_en, "请先添加至少一个节点", "Add at least one outbound first");
+                res.error_message = tr(is_en, "请先添加节点", "Add an outbound first");
                 return res;
             }
         }
@@ -267,7 +267,7 @@ namespace desktop_ui_helpers {
                 return res;
             }
             if (!write_file_atomic(config_path, composed_text)) {
-                res.error_message = tr(is_en, "写入运行配置失败", "Failed to write runtime configuration");
+                res.error_message = tr(is_en, "保存配置失败", "Config write failed");
                 return res;
             }
         }
@@ -312,7 +312,7 @@ namespace desktop_ui_helpers {
         }
         if (out_probe.status == desktop::TunPrivilegeStatus::unavailable) {
             return {false, false, out_probe.detail.empty()
-                ? tr(en, "当前环境不支持 TUN 授权", "TUN authorization is unavailable on this host")
+                ? tr(en, "TUN 授权不可用", "TUN auth unavailable")
                 : out_probe.detail};
         }
         if (prefer_persistent && out_probe.supports_persistent) {
@@ -337,7 +337,7 @@ namespace desktop_ui_helpers {
             return {true, false, {}};
         }
         return {false, false, out_probe.detail.empty()
-            ? tr(en, "缺少 TUN 授权所需系统工具", "TUN authorization tool unavailable on this host")
+            ? tr(en, "缺少 TUN 授权工具", "TUN auth tool missing")
             : out_probe.detail};
     }
 }

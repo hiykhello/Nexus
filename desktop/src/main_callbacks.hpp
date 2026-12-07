@@ -97,7 +97,7 @@ namespace desktop_ui_helpers {
                 push_group_snapshot_to_ui(
                     *s, ctx.cached_groups, std::move(snapshot), std::move(active_tag), ctx.member_models,
                     std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &ctx.pinned_members);
-                mirror_live_groups_to_db(ctx.ws_ctx, ctx.cached_groups);
+                bool const doc_changed = mirror_live_groups_to_db(ctx.ws_ctx, ctx.cached_groups);
                 std::unordered_map<std::string, std::int64_t> live_ms;
                 for (auto const& g : ctx.cached_groups) {
                     for (auto const& m : g.members) {
@@ -105,7 +105,8 @@ namespace desktop_ui_helpers {
                         if (ms > 0) live_ms[m.name] = ms;
                     }
                 }
-                if (merge_live_latencies_to_telemetry(ctx.ws_ctx.doc, live_ms, ctx.ws_ctx.telemetry)) {
+                bool const lat_changed = merge_live_latencies_to_telemetry(ctx.ws_ctx.doc, live_ms, ctx.ws_ctx.telemetry);
+                if (doc_changed || lat_changed) {
                     sync_workspace_to_ui(ctx.ws_ctx);
                 }
                 if (ctx.sync_tray) ctx.sync_tray();
@@ -132,10 +133,10 @@ namespace desktop_ui_helpers {
             push_group_models(ctx.cached_groups, std::string(tag));
         });
 
-        // 1ms live PUT /v1/groups/{tag} on BOTH TUN and Non-TUN + persist selected_target to SQLite!
+        // 1ms live PUT /v1/groups/{tag} on BOTH TUN and Non-TUN + optimistic UI & rollback on HTTP failure!
         ctx.ui.on_select_member([&ctx, push_group_models](slint::SharedString group, slint::SharedString member) {
+            bool const en = is_en_ui(ctx.ui);
             std::string g(group), m(member);
-            // Resolve tray display_name back to actual member tag if needed
             for (auto const& cg : ctx.cached_groups) {
                 if (cg.tag != g) continue;
                 for (auto const& cm : cg.members) {
@@ -144,55 +145,116 @@ namespace desktop_ui_helpers {
             }
             std::string resolved_id = desktop::resolve_target_id_by_tag(ctx.ws_ctx.doc, m);
             if (resolved_id.empty()) resolved_id = m;
+            std::string wg_id, prev_target;
+            std::string const prev_active_profile_id = ctx.ws_ctx.telemetry.active_profile_id;
+            auto prev_groups = ctx.cached_groups;
             for (auto& wg : ctx.ws_ctx.doc.groups) {
                 if (wg.tag == g || wg.id == g) {
+                    wg_id = wg.id;
+                    prev_target = wg.selected_target;
                     wg.selected_target = resolved_id;
                     if (ctx.client_db) (void)ctx.client_db->update_group_selected_target(wg.id, resolved_id);
                     break;
                 }
             }
             ctx.ws_ctx.telemetry.active_profile_id = active_proxy_selected_id(ctx.ws_ctx.doc);
-            std::string label = desktop::resolve_display_name(ctx.ws_ctx.doc, resolved_id, is_en_ui(ctx.ui));
+            std::string label = desktop::resolve_display_name(ctx.ws_ctx.doc, resolved_id, en);
             ctx.rate_tracker.mark_onset(label);
+            sync_workspace_to_ui(ctx.ws_ctx);
             if (!ctx.supervisor.running()) {
-                sync_workspace_to_ui(ctx.ws_ctx);
                 if (ctx.sync_tray) ctx.sync_tray();
                 return;
             }
-            ctx.worker.post([&ctx, push_group_models, g = std::move(g), m = std::move(m)] {
-                (void)ctx.http_ctrl.select_group(g, m);
-                if (auto reply = ctx.http_ctrl.groups(); reply.ok)
-                    push_group_models(desktop::parse_outbounds_json(reply.body), g);
+            auto optimistic = ctx.cached_groups;
+            for (auto& cg : optimistic) {
+                if (cg.tag != g) continue;
+                cg.active = m;
+                cg.manual_override = true;
+                for (auto& cm : cg.members) {
+                    cm.selected = (cm.name == m);
+                    cm.overridden = cm.selected;
+                }
+                break;
+            }
+            push_group_snapshot_to_ui(ctx.ui, ctx.cached_groups, std::move(optimistic), g, ctx.member_models,
+                std::string_view(ctx.ui.get_member_filter()), std::string_view(ctx.ui.get_member_sort()), &ctx.pinned_members);
+            if (ctx.sync_tray) ctx.sync_tray();
+            ctx.worker.post([&ctx, push_group_models, en, g = std::move(g), m = std::move(m),
+                             wg_id = std::move(wg_id), prev_target = std::move(prev_target),
+                             prev_active_profile_id = std::move(prev_active_profile_id),
+                             prev_groups = std::move(prev_groups)]() mutable {
+                auto sel_rep = ctx.http_ctrl.select_group(g, m);
+                std::optional<std::vector<desktop::OutboundGroupSnapshot>> fresh;
+                if (auto reply = ctx.http_ctrl.groups(); reply.ok) fresh = desktop::parse_outbounds_json(reply.body);
+                if (!sel_rep.ok) {
+                    auto err = tr(en, "切换失败: ", "Switch failed: ") + sanitize_http_error(sel_rep.status_code, sel_rep.body, en);
+                    on_ui_thread(ctx.weak_ui, [&ctx, g = std::move(g), wg_id = std::move(wg_id),
+                                               prev_target = std::move(prev_target),
+                                               prev_active_profile_id = std::move(prev_active_profile_id),
+                                               prev_groups = std::move(prev_groups),
+                                               fresh = std::move(fresh), err = std::move(err)](auto& s) mutable {
+                        if (!wg_id.empty()) {
+                            for (auto& wg : ctx.ws_ctx.doc.groups) {
+                                if (wg.id == wg_id) { wg.selected_target = prev_target; break; }
+                            }
+                            if (ctx.client_db) (void)ctx.client_db->update_group_selected_target(wg_id, prev_target);
+                        }
+                        ctx.ws_ctx.telemetry.active_profile_id = prev_active_profile_id;
+                        push_group_snapshot_to_ui(*s, ctx.cached_groups,
+                            fresh ? std::move(*fresh) : std::move(prev_groups), g, ctx.member_models,
+                            std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &ctx.pinned_members);
+                        sync_workspace_to_ui(ctx.ws_ctx);
+                        push_toast(*s, err, "error");
+                        if (ctx.sync_tray) ctx.sync_tray();
+                    });
+                    return;
+                }
+                if (fresh) push_group_models(std::move(*fresh), std::move(g));
             });
         });
 
         ctx.ui.on_reset_group_auto([&ctx, push_group_models](slint::SharedString group) {
+            bool const en = is_en_ui(ctx.ui);
             std::string g(group);
-            ctx.rate_tracker.mark_onset(tr(is_en_ui(ctx.ui), "自动", "Auto"));
+            ctx.rate_tracker.mark_onset(tr(en, "自动", "Auto"));
             if (!ctx.supervisor.running()) return;
-            ctx.worker.post([&ctx, push_group_models, g = std::move(g)] {
-                (void)ctx.http_ctrl.reset_group_auto(g);
+            ctx.worker.post([&ctx, push_group_models, en, g = std::move(g)] {
+                auto rep = ctx.http_ctrl.reset_group_auto(g);
+                if (!rep.ok) {
+                    auto err = tr(en, "自动切换失败: ", "Auto failed: ") + sanitize_http_error(rep.status_code, rep.body, en);
+                    on_ui_thread(ctx.weak_ui, [err = std::move(err)](auto& s) { push_toast(*s, err, "error"); });
+                    return;
+                }
                 if (auto reply = ctx.http_ctrl.groups(); reply.ok)
                     push_group_models(desktop::parse_outbounds_json(reply.body), g);
             });
         });
 
         ctx.ui.on_probe_group([&ctx, push_group_models](slint::SharedString group) {
+            bool const en = is_en_ui(ctx.ui);
             std::string g(group);
             if (!ctx.supervisor.running()) return;
             ctx.ui.set_groups_probing(true);
-            bool posted = ctx.worker.post([&ctx, push_group_models, g = std::move(g)] {
-                (void)ctx.http_ctrl.probe_group(g);
-                if (auto reply = ctx.http_ctrl.groups(); reply.ok)
+            bool posted = ctx.worker.post([&ctx, push_group_models, en, g = std::move(g)] {
+                auto rep = ctx.http_ctrl.probe_group(g);
+                std::string err;
+                if (!rep.ok) {
+                    err = tr(en, "测速失败: ", "Probe failed: ") + sanitize_http_error(rep.status_code, rep.body, en);
+                } else if (auto reply = ctx.http_ctrl.groups(); reply.ok) {
                     push_group_models(desktop::parse_outbounds_json(reply.body), g);
-                on_ui_thread(ctx.weak_ui, [](auto& s) { s->set_groups_probing(false); });
+                }
+                on_ui_thread(ctx.weak_ui, [err = std::move(err)](auto& s) {
+                    s->set_groups_probing(false);
+                    if (!err.empty()) push_toast(*s, err, "error");
+                });
             });
             if (!posted) ctx.ui.set_groups_probing(false);
         });
 
         auto push_connections = [&ctx](std::vector<desktop::ActiveConnectionSnapshot> parsed) {
-            on_ui_thread(ctx.weak_ui, [&ctx, parsed = std::move(parsed)](auto&) mutable {
+            on_ui_thread(ctx.weak_ui, [&ctx, parsed = std::move(parsed)](auto& s) mutable {
                 ctx.conn_models.replace(std::move(parsed));
+                ctx.conn_models.sync_selected_to_ui(*s);
             });
         };
         ctx.ui.on_filter_connections([&ctx](slint::SharedString q) { ctx.conn_models.set_filter(std::string(q)); });
@@ -207,10 +269,16 @@ namespace desktop_ui_helpers {
         ctx.ui.on_inspect_connection([&ctx, inspect_seq](slint::SharedString id_str) {
             auto seq = inspect_seq->fetch_add(1, std::memory_order_acq_rel) + 1;
             std::string_view sv(id_str);
-            if (sv.empty()) return;
+            if (sv.empty()) {
+                ctx.conn_models.selected_id.clear();
+                ctx.conn_models.sync_selected_to_ui(ctx.ui);
+                return;
+            }
             std::uint64_t id = 0;
             auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), id);
             if (ec != std::errc{} || id == 0) return;
+            ctx.conn_models.selected_id = std::string(sv);
+            ctx.conn_models.sync_selected_to_ui(ctx.ui);
             bool en = is_en_ui(ctx.ui);
             ctx.worker.post([&ctx, inspect_seq, seq, id, en] {
                 auto reply = ctx.http_ctrl.connection_detail(id);
@@ -232,6 +300,10 @@ namespace desktop_ui_helpers {
             std::string_view sv(id_str);
             auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), id);
             if (ec != std::errc{} || id == 0) return;
+            if (ctx.conn_models.selected_id == sv) {
+                ctx.conn_models.selected_id.clear();
+                ctx.conn_models.sync_selected_to_ui(ctx.ui);
+            }
             ctx.worker.post([&ctx, push_connections, id] {
                 (void)ctx.http_ctrl.close_connection(id);
                 if (auto reply = ctx.http_ctrl.connections(); reply.ok)
@@ -240,6 +312,8 @@ namespace desktop_ui_helpers {
         });
         ctx.ui.on_close_all_connections([&ctx, push_connections, inspect_seq] {
             inspect_seq->fetch_add(1, std::memory_order_acq_rel);
+            ctx.conn_models.selected_id.clear();
+            ctx.conn_models.sync_selected_to_ui(ctx.ui);
             ctx.worker.post([&ctx, push_connections] {
                 (void)ctx.http_ctrl.close_all_connections();
                 if (auto reply = ctx.http_ctrl.connections(); reply.ok)
@@ -318,8 +392,12 @@ namespace desktop_ui_helpers {
                 auto const eff_inb = select_active_inbound_tag(host_snap, i);
                 auto res = ctx.supervisor.explain_rule(use_draft ? draft : ctx.config_path, eff_inb, n, t, e);
                 if (use_draft) { std::error_code ec; std::filesystem::remove(draft, ec); }
-                on_ui_thread(ctx.weak_ui, [ok = res.ok, msg = std::move(res.message)](auto& s) {
+                auto summary = res.ok ? parse_explain_summary(res.message) : ExplainSummary{};
+                on_ui_thread(ctx.weak_ui, [ok = res.ok, msg = std::move(res.message), summary = std::move(summary)](auto& s) {
                     s->set_explain_ok(ok); s->set_explain_result(slint::SharedString(msg));
+                    auto const& cs = s->template global<nexus_ui::ControlInspectState>();
+                    cs.set_matched_rule_index(ok ? summary.rule_index : -1);
+                    cs.set_matched_rule_summary(slint::SharedString(ok ? summary.rule : ""));
                 });
             });
         });

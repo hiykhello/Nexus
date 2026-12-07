@@ -109,6 +109,7 @@ namespace desktop_ui_helpers {
                     s.set_core_running(running);
                     s.set_diagnostic_ok(diag_err.empty() || cancelled);
                     s.set_diagnostic_message(slint::SharedString(cancelled ? "" : diag_err));
+                    s.set_core_error_message(slint::SharedString((!running && !cancelled && !diag_err.empty()) ? diag_err : ""));
                     if (running) {
                         core_started_at = std::chrono::steady_clock::now();
                         rate_tracker.reset();
@@ -198,10 +199,12 @@ namespace desktop_ui_helpers {
                                     ws_ctx.core_started_at = std::chrono::steady_clock::now();
                                     ws_ctx.rate_tracker.reset();
                                     s->set_core_uptime(slint::SharedString("00:00:00"));
+                                    s->set_core_error_message(slint::SharedString(""));
                                 } else {
                                     ws_ctx.core_started_at.reset();
                                     ws_ctx.rate_tracker.reset();
                                     clear_telemetry_ui(*s);
+                                    s->set_core_error_message(slint::SharedString(msg));
                                 }
                             }
                             s->set_diagnostic_ok(tone == "warn" || tone == "info");
@@ -300,6 +303,7 @@ namespace desktop_ui_helpers {
                                 slint::SharedString(notices.empty() ? "" : notices.front()));
                             if (was_running) {
                                 s->set_core_running(true);
+                                s->set_core_error_message(slint::SharedString(""));
                                 ws_ctx.core_started_at = std::chrono::steady_clock::now();
                                 ws_ctx.rate_tracker.reset();
                                 s->set_core_uptime(slint::SharedString("00:00:00"));
@@ -399,6 +403,7 @@ namespace desktop_ui_helpers {
                         if (restarted) {
                             if (running_after) {
                                 clear_runtime_health_ui(*s);
+                                s->set_core_error_message(slint::SharedString(""));
                                 ws_ctx.core_started_at = std::chrono::steady_clock::now();
                                 ws_ctx.rate_tracker.reset();
                                 s->set_core_uptime(slint::SharedString("00:00:00"));
@@ -406,6 +411,7 @@ namespace desktop_ui_helpers {
                                 ws_ctx.core_started_at.reset();
                                 ws_ctx.rate_tracker.reset();
                                 clear_telemetry_ui(*s);
+                                s->set_core_error_message(slint::SharedString(ok_msg));
                             }
                         }
                         bool const need_rst = reload_res && reload_res->restart_required;

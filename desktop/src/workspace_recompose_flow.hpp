@@ -184,7 +184,12 @@ namespace desktop_ui_helpers {
                     auto err = tr(en, "重启失败，已回滚: ", "Restart failed; rolled back: ") + ctx.supervisor.last_error();
                     on_ui_thread(ctx.weak_ui, [&ctx, recovered, err = std::move(err)](auto& s) {
                         s->set_core_running(recovered);
-                        if (!recovered) ctx.running_selector_members.clear();
+                        if (!recovered) {
+                            ctx.running_selector_members.clear();
+                            s->set_core_error_message(slint::SharedString(err));
+                        } else {
+                            s->set_core_error_message(slint::SharedString(""));
+                        }
                         s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(err));
                         push_toast(*s, err, "error");
                         if (ctx.sync_tray) ctx.sync_tray();
@@ -202,6 +207,7 @@ namespace desktop_ui_helpers {
                     ctx.last_secret_files = std::move(composed.secret_files);
                     s->set_tun_enabled(next_tun);
                     s->set_core_running(true);
+                    s->set_core_error_message(slint::SharedString(""));
                     clear_runtime_health_ui(*s);
                     ctx.core_started_at = std::chrono::steady_clock::now();
                     ctx.rate_tracker.reset();
@@ -296,6 +302,7 @@ namespace desktop_ui_helpers {
                         auto& s = *strong;
                         s->set_core_toggling(false);
                         s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(err));
+                        s->set_core_error_message(slint::SharedString(err));
                         push_toast(*s, err, "error");
                         if (ctx.sync_tray) ctx.sync_tray();
                     }

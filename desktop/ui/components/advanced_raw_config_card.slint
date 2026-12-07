@@ -7,7 +7,7 @@ import { NexusButton } from "nexus_buttons.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { NexusInput } from "nexus_primitives.slint";
 
-// Settings -> Advanced: Raw Config management, DNS Raw override, and Portable Backup.
+// Settings -> Advanced: Raw Config management & DNS Raw override.
 // Strictly isolated under Settings -> Advanced so normal views remain 100% KDL-unaware!
 export component AdvancedRawConfigCard inherits VerticalLayout {
     spacing: Theme.space-md;
@@ -118,45 +118,6 @@ export component AdvancedRawConfigCard inherits VerticalLayout {
                     text <=> WorkspaceState.raw-edit-kdl;
                     font-size: 12px;
                 }
-            }
-        }
-    }
-
-    // 2. Portable Backup Export / Import
-    Rectangle {
-        border-radius: Theme.radius-card;
-        border-width: 1px;
-        border-color: Theme.card-border;
-        background: Theme.card-surface;
-
-        VerticalLayout {
-            padding: Theme.space-lg;
-            spacing: Theme.space-sm;
-
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: I18n.t("配置备份", "Config Backup");
-                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
-                }
-                NexusButton {
-                    btn-height: 28px;
-                    label: I18n.t("导出", "Export");
-                    clicked => { WorkspaceState.export-portable-workspace(); }
-                }
-                NexusButton {
-                    btn-height: 28px;
-                    label: I18n.t("导入", "Import");
-                    clicked => { WorkspaceState.import-portable-workspace(); }
-                }
-            }
-
-            if WorkspaceState.portable-status != "" : Text {
-                text: WorkspaceState.portable-status;
-                font-size: 11.5px;
-                color: WorkspaceState.portable-status-ok ? Theme.success-fg : Theme.error-fg;
-                overflow: elide;
             }
         }
     }

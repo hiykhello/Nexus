@@ -1,5 +1,6 @@
 // Slint C++ UI global & inbound synchronization helpers included by desktop/src/main.cpp.
 #pragma once
+#include "ui_prefs_binding.hpp"
 
 namespace desktop_ui_helpers {
     template <class Fn>
@@ -11,69 +12,6 @@ namespace desktop_ui_helpers {
 
     inline auto is_en_ui(nexus_ui::AppWindow const& ui) -> bool {
         return ui.global<nexus_ui::I18n>().get_is_en();
-    }
-
-    inline auto apply_prefs_to_ui(nexus_ui::AppWindow& ui, desktop::UiPrefs const& p, std::string const& sys_locale) -> void {
-        auto const& i18n = ui.global<nexus_ui::I18n>();
-        i18n.set_system_locale(slint::SharedString(sys_locale));
-        i18n.set_preference(
-            p.language == "zh-cn" ? nexus_ui::LanguagePreference::ZhCn
-            : p.language == "en-us" ? nexus_ui::LanguagePreference::EnUs
-            : nexus_ui::LanguagePreference::System);
-
-        auto const& theme = ui.global<nexus_ui::Theme>();
-        theme.invoke_apply_preference(
-            p.theme_preference == "paper" ? nexus_ui::ThemePreference::Paper
-            : p.theme_preference == "obsidian" ? nexus_ui::ThemePreference::Obsidian
-            : p.theme_preference == "amber" ? nexus_ui::ThemePreference::Amber
-            : nexus_ui::ThemePreference::System);
-        theme.set_accent_preset(
-            p.accent_preset == "emerald" ? nexus_ui::AccentPreset::Emerald
-            : p.accent_preset == "violet" ? nexus_ui::AccentPreset::Violet
-            : p.accent_preset == "amber" ? nexus_ui::AccentPreset::Amber
-            : p.accent_preset == "rose" ? nexus_ui::AccentPreset::Rose
-            : nexus_ui::AccentPreset::Ocean);
-        theme.set_blur_enabled(p.blur_enabled);
-        theme.set_window_opacity(std::clamp(p.window_opacity, 0.40f, 1.0f));
-
-        ui.set_outbound_mode(slint::SharedString(p.outbound_mode));
-        ui.set_sidebar_width(p.sidebar_width);
-        ui.set_sidebar_collapsed(p.sidebar_collapsed);
-        ui.set_close_to_tray(p.close_to_tray);
-        ui.set_start_minimized(p.start_minimized);
-        ui.set_tray_show_nodes(p.tray_show_nodes);
-        ui.set_tray_show_speed(p.tray_show_speed);
-        ui.set_tray_click_action(slint::SharedString(p.tray_click_action));
-        ui.set_tun_elevate_persistent(p.tun_elevate_persistent);
-    }
-
-    inline auto capture_prefs_from_ui(nexus_ui::AppWindow const& ui) -> desktop::UiPrefs {
-        desktop::UiPrefs p{};
-        auto lang = ui.global<nexus_ui::I18n>().get_preference();
-        p.language = lang == nexus_ui::LanguagePreference::ZhCn ? "zh-cn"
-            : lang == nexus_ui::LanguagePreference::EnUs ? "en-us" : "system";
-        auto const& theme = ui.global<nexus_ui::Theme>();
-        auto pref = theme.get_preference();
-        p.theme_preference = pref == nexus_ui::ThemePreference::Paper ? "paper"
-            : pref == nexus_ui::ThemePreference::Obsidian ? "obsidian"
-            : pref == nexus_ui::ThemePreference::Amber ? "amber" : "system";
-        auto accent = theme.get_accent_preset();
-        p.accent_preset = accent == nexus_ui::AccentPreset::Emerald ? "emerald"
-            : accent == nexus_ui::AccentPreset::Violet ? "violet"
-            : accent == nexus_ui::AccentPreset::Amber ? "amber"
-            : accent == nexus_ui::AccentPreset::Rose ? "rose" : "ocean";
-        p.blur_enabled = theme.get_blur_enabled();
-        p.window_opacity = std::clamp(theme.get_window_opacity(), 0.40f, 1.0f);
-        p.outbound_mode = std::string(ui.get_outbound_mode());
-        p.sidebar_width = ui.get_sidebar_width();
-        p.sidebar_collapsed = ui.get_sidebar_collapsed();
-        p.close_to_tray = ui.get_close_to_tray();
-        p.start_minimized = ui.get_start_minimized();
-        p.tray_show_nodes = ui.get_tray_show_nodes();
-        p.tray_show_speed = ui.get_tray_show_speed();
-        p.tray_click_action = std::string(ui.get_tray_click_action());
-        p.tun_elevate_persistent = ui.get_tun_elevate_persistent();
-        return p;
     }
 
     inline auto read_inbounds_from_ui(nexus_ui::AppWindow const& ui) -> desktop::CoexistingInbounds {
@@ -336,7 +274,7 @@ namespace desktop_ui_helpers {
         ui.set_active_group_auto(active_auto);
         ui.set_active_group_healthy(healthy_cnt);
         ui.set_active_group_total(total_cnt);
-        ui.set_groups(std::make_shared<slint::VectorModel<nexus_ui::OutboundGroupItem>>(std::move(ui_groups)));
+        sync_vector_model(*member_models.groups, ui_groups);
         member_models.replace(ui_members, member_filter, sort_mode);
         ui.set_active_group_fastest_ms(member_models.fastest_latency_ms());
         ui.global<nexus_ui::TelemetryWaveState>().set_spectrum({

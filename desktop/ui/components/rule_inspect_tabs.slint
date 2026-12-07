@@ -1,7 +1,9 @@
 import { ListView } from "std-widgets.slint";
+import { CommandPaletteState } from "../command_palette_state.slint";
 import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
+import { IconActionButton } from "icon_button.slint";
 import { NexusInput } from "nexus_primitives.slint";
 import { NexusButton } from "nexus_buttons.slint";
 import { NexusSelect } from "nexus_select.slint";
@@ -68,12 +70,18 @@ export component LiveRulesTab inherits VerticalLayout {
             if ControlInspectState.live-rules.length > 0 : rlv := ListView {
                 vertical-stretch: 1;
                 for r[idx] in ControlInspectState.live-rules : Rectangle {
+                    property <bool> is-matched: ControlInspectState.matched-rule-index >= 0 && r.index == ControlInspectState.matched-rule-index;
+                    property <bool> is-domain-rule: r.summary != ""
+                        && (r.rule-type == "domain" || r.rule-type == "domain-suffix" || r.rule-type == "domain-keyword");
                     width: rlv.visible-width;
                     height: 34px;
-                    background: Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+                    background: is-matched ? Theme.selected-bg : (Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg);
+                    if is-matched : Rectangle {
+                        x: 0px; y: 0px; width: 2px; height: 100%; background: Theme.accent;
+                    }
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 8px;
-                        Text { width: 34px; text: "\{r.index + 1}"; font-size: 11px; font-family: Theme.mono-font; color: Theme.text-muted; vertical-alignment: center; }
+                        Text { width: 34px; text: "\{r.index + 1}"; font-size: 11px; font-family: Theme.mono-font; color: is-matched ? Theme.nav-active-fg : Theme.text-muted; font-weight: is-matched ? 700 : 400; vertical-alignment: center; }
                         Text { width: 108px; text: r.rule-type; font-size: 11px; font-weight: 600; font-family: Theme.mono-font; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
                         Text {
                             width: 64px; text: r.action; font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
@@ -86,6 +94,13 @@ export component LiveRulesTab inherits VerticalLayout {
                             font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide;
                         }
                         Text { horizontal-stretch: 1; min-width: 0px; text: r.summary; font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                        if is-domain-rule : VerticalLayout {
+                            alignment: center;
+                            IconActionButton {
+                                size: 22px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断域名", "Probe DNS");
+                                clicked => { CommandPaletteState.open-with-query(r.summary); }
+                            }
+                        }
                     }
                 }
             }
@@ -102,7 +117,11 @@ export component LiveDnsQueryTab inherits VerticalLayout {
             horizontal-stretch: 1; min-width: 140px; mono: true;
             text <=> ControlInspectState.dns-query-name;
             placeholder-text: I18n.t("查询域名…", "Domain…");
-            accepted => { ControlInspectState.run-dns-query(); }
+            accepted => {
+                if (!ControlInspectState.dns-query-busy && ControlInspectState.dns-query-name != "") {
+                    ControlInspectState.run-dns-query();
+                }
+            }
         }
         NexusSelect {
             width: 96px;
@@ -113,7 +132,11 @@ export component LiveDnsQueryTab inherits VerticalLayout {
             width: 126px; mono: true;
             text <=> ControlInspectState.dns-query-server;
             placeholder-text: I18n.t("上游 (可选)", "Upstream (opt)");
-            accepted => { ControlInspectState.run-dns-query(); }
+            accepted => {
+                if (!ControlInspectState.dns-query-busy && ControlInspectState.dns-query-name != "") {
+                    ControlInspectState.run-dns-query();
+                }
+            }
         }
         NexusButton {
             has-icon: true;

@@ -14,26 +14,30 @@ namespace desktop_ui_helpers {
         bool has_data = false;
     };
 
+    struct LatencySample {
+        int latency_ms = -1;
+        bool timed_out = false;
+    };
+
     inline auto is_timeout_member_state(std::string_view st) noexcept -> bool {
         return st == "timeout" || st == "unreachable" || st == "error" || st == "failed";
     }
 
-    inline auto compute_group_latency_spectrum(std::span<const desktop::OutboundMemberSnapshot> members) -> GroupLatencySpectrum {
+    inline auto compute_latency_spectrum(std::span<LatencySample const> samples) -> GroupLatencySpectrum {
         GroupLatencySpectrum out{};
-        if (members.empty()) return out;
+        if (samples.empty()) return out;
         int fast = 0, good = 0, mid = 0, slow = 0, timeout = 0;
         std::vector<int> healthy_ms;
-        healthy_ms.reserve(members.size());
-        for (auto const& m : members) {
-            if (m.latency_ms > 0) {
-                int ms = static_cast<int>(m.latency_ms);
-                healthy_ms.push_back(ms);
-                out.max_ms = std::max(out.max_ms, ms);
-                if (ms < 80) ++fast;
-                else if (ms < 180) ++good;
-                else if (ms < 350) ++mid;
+        healthy_ms.reserve(samples.size());
+        for (auto const& s : samples) {
+            if (s.latency_ms > 0) {
+                healthy_ms.push_back(s.latency_ms);
+                out.max_ms = std::max(out.max_ms, s.latency_ms);
+                if (s.latency_ms < 80) ++fast;
+                else if (s.latency_ms < 180) ++good;
+                else if (s.latency_ms < 350) ++mid;
                 else ++slow;
-            } else if (is_timeout_member_state(m.state)) {
+            } else if (s.timed_out) {
                 ++timeout;
             }
         }
@@ -54,6 +58,20 @@ namespace desktop_ui_helpers {
                 : (healthy_ms[n / 2 - 1] + healthy_ms[n / 2]) / 2;
         }
         return out;
+    }
+
+    inline auto compute_group_latency_spectrum(std::span<const desktop::OutboundMemberSnapshot> members) -> GroupLatencySpectrum {
+        std::vector<LatencySample> samples;
+        samples.reserve(members.size());
+        for (auto const& m : members) {
+            samples.push_back({static_cast<int>(m.latency_ms), m.latency_ms <= 0 && is_timeout_member_state(m.state)});
+        }
+        return compute_latency_spectrum(samples);
+    }
+
+    inline auto compute_traffic_scale(double bytes, double max_bytes) noexcept -> float {
+        if (!std::isfinite(bytes) || !std::isfinite(max_bytes) || bytes <= 0.0 || max_bytes <= 0.0) return 0.0f;
+        return static_cast<float>(std::clamp(bytes / max_bytes, 0.0, 1.0));
     }
 
     inline auto trim_palette_ws(std::string_view s) -> std::string_view {
@@ -135,7 +153,19 @@ namespace desktop_ui_helpers {
     struct ExplainSummary {
         std::string rule;
         std::string outbound;
+        int rule_index = -1; // 0-based index when Core reports rule=<1-based> or rule:<1-based>
     };
+
+    inline auto parse_one_based_rule_index(std::string_view token) noexcept -> int {
+        auto sv = trim_palette_ws(token);
+        if (sv.starts_with("rule:") || sv.starts_with("rule=")) sv.remove_prefix(5);
+        else if (sv.starts_with('#')) sv.remove_prefix(1);
+        if (sv.empty()) return -1;
+        int n = 0;
+        auto [p, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), n);
+        if (ec != std::errc{} || p != sv.data() + sv.size() || n < 1) return -1;
+        return n - 1;
+    }
 
     inline auto truncate_utf8_bytes(std::string_view s, std::size_t max_bytes) noexcept -> std::string_view {
         if (s.size() <= max_bytes) return s;
@@ -181,9 +211,22 @@ namespace desktop_ui_helpers {
                         if (auto v = grab_after(line, k); !v.empty()) { out.rule = std::string(v); break; }
                     }
                 }
+                if (out.rule_index < 0) {
+                    if (auto v = grab_after(line, "rule"); !v.empty()) {
+                        out.rule_index = parse_one_based_rule_index(v);
+                    }
+                    if (out.rule_index < 0) {
+                        if (auto v = grab_after(line, "route"); !v.empty()) {
+                            out.rule_index = parse_one_based_rule_index(v);
+                        }
+                    }
+                }
             }
             if (nl == std::string_view::npos) break;
             pos = nl + 1;
+        }
+        if (out.rule_index < 0 && !out.rule.empty()) {
+            out.rule_index = parse_one_based_rule_index(out.rule);
         }
         if (out.rule.empty() && !raw.empty()) {
             auto first = trim_palette_ws(raw.substr(0, raw.find('\n')));

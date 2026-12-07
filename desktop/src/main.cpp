@@ -78,6 +78,7 @@ auto main(int argc, char** argv) -> int {
     desktop_ui_helpers::MemberModelPipeline member_models;
     desktop_ui_helpers::ConnectionsModelPipeline conn_models;
     desktop_ui_helpers::LogsModelPipeline log_models;
+    ui->set_groups(member_models.groups);
     ui->set_members(member_models.sorted);
     ui->set_connections(conn_models.model);
     ui->set_logs(log_models.model);
@@ -163,7 +164,9 @@ auto main(int argc, char** argv) -> int {
 
     auto on_groups_synced = [&](std::vector<desktop::OutboundGroupSnapshot> const& groups,
                                 std::optional<desktop::ModeSnapshot> const&) {
-        desktop_ui_helpers::mirror_live_groups_to_db(ws_ctx, groups);
+        if (desktop_ui_helpers::mirror_live_groups_to_db(ws_ctx, groups)) {
+            desktop_ui_helpers::sync_workspace_to_ui(ws_ctx);
+        }
     };
 
     auto poll_telemetry = [&](bool refresh_groups_too) {
@@ -201,6 +204,7 @@ auto main(int argc, char** argv) -> int {
         { std::lock_guard lk(logs_mu); cached_logs.clear(); }
         log_models.clear();
         conn_models.clear();
+        conn_models.sync_selected_to_ui(*ui);
         worker.post([db = client_db.get()] { desktop::reclaim_process_memory(db); });
     };
     show_window_from_ui = [&] {
@@ -213,6 +217,7 @@ auto main(int argc, char** argv) -> int {
     desktop_ui_helpers::bind_tun_callbacks(ws_ctx, persist_prefs);
 
     ui->on_toggle_core([&] {
+        ui->set_core_error_message(slint::SharedString(""));
         inspect_ctrl.reset_ws_fallback();
         if (!supervisor.running()) last_log_seq.store(0, std::memory_order_release);
         auto sys_proxy_rebind = (!supervisor.running() && ui->get_system_proxy_enabled())
@@ -251,6 +256,7 @@ auto main(int argc, char** argv) -> int {
         bool en = is_en_ui(*ui);
         if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "未连接", "Disconnected"), "warn"); return; }
         if (lifecycle_busy.exchange(true, std::memory_order_acq_rel)) return;
+        ui->set_core_error_message(slint::SharedString(""));
         inspect_ctrl.reset_ws_fallback();
         last_log_seq.store(0, std::memory_order_release);
         ui->set_core_toggling(true);
@@ -275,6 +281,7 @@ auto main(int argc, char** argv) -> int {
         desktop_ui_helpers::push_toast(*ui, tr(en, "已复制终端命令", "Copied export"), "success");
     });
     ui->on_ui_prefs_changed(persist_prefs);
+    ui->global<nexus_ui::Shortcuts>().on_shortcuts_changed(persist_prefs);
     ui->on_clear_cache([&] {
         bool en = is_en_ui(*ui);
         bool const core_up = supervisor.running();
@@ -359,6 +366,7 @@ auto main(int argc, char** argv) -> int {
             auto err = supervisor.last_error();
             auto msg = err.empty() ? tr(en, "服务已退出", "Service exited") : (tr(en, "服务异常退出: ", "Service exited: ") + err);
             ui->set_diagnostic_ok(false); ui->set_diagnostic_message(slint::SharedString(msg));
+            ui->set_core_error_message(slint::SharedString(msg));
             desktop_ui_helpers::push_toast(*ui, msg, "error");
             (void)tray.notify_if_hidden("Nexus", msg, desktop::TrayNotificationUrgency::error);
             desktop_ui_helpers::clear_telemetry_ui(*ui);
@@ -373,6 +381,7 @@ auto main(int argc, char** argv) -> int {
         sync_perf_ui();
         inspect_ctrl.sync_log_stream(core_up);
         if (core_up) {
+            if (!ui->get_core_error_message().empty()) ui->set_core_error_message(slint::SharedString(""));
             if (!core_started_at) core_started_at = std::chrono::steady_clock::now();
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - *core_started_at);
             ui->set_core_uptime(slint::SharedString(desktop_ui_helpers::format_uptime(elapsed)));
@@ -386,7 +395,10 @@ auto main(int argc, char** argv) -> int {
                     if (!reply.ok) return;
                     auto parsed = desktop::parse_connections_json(reply.body);
                     on_ui_thread(weak_ui, [&conn_models, parsed = std::move(parsed)](auto& s) mutable {
-                        if (!s->get_connections_paused()) conn_models.replace(std::move(parsed));
+                        if (!s->get_connections_paused()) {
+                            conn_models.replace(std::move(parsed));
+                            conn_models.sync_selected_to_ui(*s);
+                        }
                     });
                 });
                 if (!posted) conns_in_flight.store(false, std::memory_order_release);

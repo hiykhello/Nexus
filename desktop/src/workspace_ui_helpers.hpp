@@ -454,6 +454,35 @@ namespace desktop_ui_helpers {
         dst.extra.ovpn_pull_filters = src.extra.ovpn_pull_filters;
         dst.extra.oc_user_agent = src.extra.oc_user_agent;
     }
+    // Extracts the first directly probeable domain from a routing rule match expression (empty for IP/CIDR/regex/geosite).
+    inline auto extract_rule_probe_domain(std::string_view raw) -> std::string {
+        for (auto const& part : split_csv_trim(raw)) {
+            std::string low;
+            low.reserve(part.size());
+            for (unsigned char c : part) low.push_back(static_cast<char>(std::tolower(c)));
+            std::string_view sv(low);
+            for (std::string_view pfx : {"domain_suffix:", "domain-suffix:", "domain_full:", "domain-full:",
+                                         "domain:", "suffix:", "full:"}) {
+                if (sv.starts_with(pfx)) { sv.remove_prefix(pfx.size()); break; }
+            }
+            while (!sv.empty() && sv.front() == '.') sv.remove_prefix(1);
+            while (!sv.empty() && sv.back() == '.') sv.remove_suffix(1);
+            if (sv.size() < 4 || sv.size() > 253 || sv.contains("..")) continue;
+            auto dot = sv.find('.');
+            if (dot == std::string_view::npos || dot == 0 || dot + 2 > sv.size()) continue;
+            bool ok = true;
+            for (unsigned char c : sv) {
+                if (!(std::isalnum(c) || c == '-' || c == '.')) { ok = false; break; }
+            }
+            if (!ok || is_ipv4_literal(sv)) continue;
+            auto tld = sv.substr(sv.rfind('.') + 1);
+            if (tld.size() < 2) continue;
+            bool has_alpha = false;
+            for (unsigned char c : tld) if (std::isalpha(c)) { has_alpha = true; break; }
+            if (has_alpha) return std::string(sv);
+        }
+        return {};
+    }
 }
 
 #include "workspace_form_builders.hpp"

@@ -254,7 +254,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
                             if sub.quota-ratio > 0.0 : Rectangle {
                                 x: 0px; y: 0px; height: 6px;
                                 width: parent.width * clamp(sub.quota-ratio, 0.0, 1.0);
-                                background: sub.quota-ratio > 0.9 ? Theme.error-fg : sub.quota-ratio > 0.75 ? Theme.warn-fg : Theme.accent;
+                                background: sub.quota-ratio >= 0.90 ? Theme.error-fg : sub.quota-ratio >= 0.75 ? Theme.warn-fg : Theme.live-emerald;
                             }
                         }
 

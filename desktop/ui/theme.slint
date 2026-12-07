@@ -40,13 +40,13 @@ export global Theme {
         : preference == ThemePreference.paper ? false
         : system-dark;
 
-    // Signal Emerald channel (live tunnel & fast RTT; WCAG AA >= 4.8:1)
-    out property <color> live-emerald: dark ? #10b981 : #059669;
+    // Signal Emerald channel (live tunnel & fast RTT; WCAG AA >= 5.1:1)
+    out property <color> live-emerald: dark ? #10b981 : #047857;
     out property <color> live-emerald-soft: dark ? #10b98124 : #ecfdf5;
     out property <color> live-emerald-border: dark ? #10b98160 : #6ee7b7;
 
     // Secondary / Rule-Interchange Accent
-    out property <color> rule-vermilion: dark ? #f87171 : #dc2626;
+    out property <color> rule-vermilion: dark ? #f87171 : #b91c1c;
     out property <color> rule-vermilion-soft: dark ? #f8717122 : #fef2f2;
 
     // Interactive Brand Accent (Electric Cobalt #2563EB / #60A5FA + optional user presets)
@@ -67,7 +67,7 @@ export global Theme {
         : (dark ? #3b82f6 : #2563eb);
 
     out property <color> pill-active-bot:
-        accent-preset == AccentPreset.emerald ? (dark ? #059669 : #047857)
+        accent-preset == AccentPreset.emerald ? #047857
         : accent-preset == AccentPreset.violet ? (dark ? #7c3aed : #5b21b6)
         : accent-preset == AccentPreset.amber ? (dark ? #d97706 : #b45309)
         : accent-preset == AccentPreset.rose ? (dark ? #e11d48 : #be123c)
@@ -121,11 +121,11 @@ export global Theme {
     out property <color> telemetry-up-soft: live-emerald-soft;
 
     // Latency Tiers
-    out property <color> lat-fast-fg: dark ? #34d399 : #059669;
+    out property <color> lat-fast-fg: dark ? #34d399 : #047857;
     out property <color> lat-fast-bg: dark ? #10b98122 : #ecfdf5;
     out property <color> lat-good-fg: dark ? #60a5fa : #2563eb;
     out property <color> lat-good-bg: dark ? #3b82f622 : #eff6ff;
-    out property <color> lat-mid-fg: dark ? #fbbf24 : #d97706;
+    out property <color> lat-mid-fg: dark ? #fbbf24 : #b45309;
     out property <color> lat-mid-bg: dark ? #f59e0b22 : #fffbeb;
     out property <color> lat-slow-fg: rule-vermilion;
     out property <color> lat-slow-bg: rule-vermilion-soft;
@@ -168,7 +168,7 @@ export global Theme {
     out property <color> scrollbar-thumb: is-amber ? #5c5448 : dark ? #475569 : #94a3b8;
 
     out property <color> pill-danger-bot: #dc2626;
-    out property <color> pill-direct-bot: #059669;
+    out property <color> pill-direct-bot: #047857;
 
     out property <string> mono-font: "monospace";
     out property <color> row-bg: card-bg;
@@ -184,10 +184,10 @@ export global Theme {
     out property <color> success-fg: live-emerald;
     out property <color> success-border: live-emerald-border;
     out property <color> warn-bg: dark ? #f59e0b22 : #fffbeb;
-    out property <color> warn-fg: dark ? #fbbf24 : #d97706;
+    out property <color> warn-fg: dark ? #fbbf24 : #b45309;
     out property <color> warn-border: dark ? #f59e0b48 : #fde68a;
     out property <brush> error-bg: dark ? #f8717122 : #fef2f2;
-    out property <color> error-fg: dark ? #f87171 : #dc2626;
+    out property <color> error-fg: dark ? #f87171 : #b91c1c;
     out property <color> error-border: dark ? #f8717150 : #fecaca;
     out property <color> offline-fg: is-amber ? #8f887d : dark ? #64748b : #94a3b8;
 

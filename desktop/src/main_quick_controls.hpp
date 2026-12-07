@@ -182,6 +182,7 @@ namespace desktop_ui_helpers {
                 s->set_core_running(running);
                 s->set_diagnostic_ok(diag_err.empty() || cancelled);
                 s->set_diagnostic_message(slint::SharedString(cancelled ? "" : diag_err));
+                s->set_core_error_message(slint::SharedString((!running && !cancelled && !diag_err.empty()) ? diag_err : ""));
                 if (running && diag_err.empty()) {
                     clear_runtime_health_ui(*s);
                     core_started_at = std::chrono::steady_clock::now();

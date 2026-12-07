@@ -1,11 +1,13 @@
 import { ListView } from "std-widgets.slint";
 import { CommandPaletteState } from "../command_palette_state.slint";
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { LayoutMetrics } from "../layout_metrics.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { ActiveConnectionItem } from "../types.slint";
 import { ConnectionInspectorCard } from "connection_inspector.slint";
+import { ConnectionRow } from "connection_row.slint";
 import { ConnectionsKpiStrip } from "connections_kpi_strip.slint";
 import { EmptyStateCard, NexusInput, SlidingSegmentBar } from "nexus_primitives.slint";
 import { IconActionButton } from "icon_button.slint";
@@ -38,8 +40,9 @@ export component ConnectionsPanel inherits VerticalLayout {
     private property <bool> selected-has-traffic: false;
     property <bool> is-compact: LayoutMetrics.is-compact-w(root.window-width);
     property <bool> is-wide: LayoutMetrics.is-wide-w(root.window-width);
+    property <bool> use-bottom-inspector: root.width < 760px;
     property <bool> show-detail: root.selected-id != "" || root.selected-detail != "";
-    property <bool> show-rule-col: !root.is-compact && (!root.show-detail || root.is-wide);
+    property <bool> show-rule-col: !root.use-bottom-inspector && (!root.show-detail || root.width >= 960px);
 
     callback refresh-connections();
     callback filter-changed(string);
@@ -160,12 +163,18 @@ export component ConnectionsPanel inherits VerticalLayout {
     property <string> disp-rule: root.hydrate-first ? root.connections[0].route-rule : root.selected-rule;
     property <string> disp-process: root.hydrate-first ? root.connections[0].process-path : root.selected-process;
     property <string> disp-source: root.hydrate-first ? root.connections[0].source : root.selected-source;
-    property <string> disp-duration: root.hydrate-first ? root.connections[0].duration-text : root.selected-duration;
+    property <bool> has-live-sync: root.disp-id != "" && ControlInspectState.live-conn-id == root.disp-id;
+    property <string> disp-duration: root.has-live-sync ? ControlInspectState.live-conn-duration
+        : (root.hydrate-first ? root.connections[0].duration-text : root.selected-duration);
     property <int> disp-port: root.hydrate-first ? root.connections[0].destination-port : root.selected-port;
-    property <string> disp-up-text: root.hydrate-first ? root.connections[0].upload-text : root.selected-up-text;
-    property <string> disp-down-text: root.hydrate-first ? root.connections[0].download-text : root.selected-down-text;
-    property <float> disp-up-ratio: root.hydrate-first ? root.connections[0].up-ratio : root.selected-up-ratio;
-    property <bool> disp-has-traffic: root.hydrate-first ? root.connections[0].has-traffic : root.selected-has-traffic;
+    property <string> disp-up-text: root.has-live-sync ? ControlInspectState.live-conn-upload
+        : (root.hydrate-first ? root.connections[0].upload-text : root.selected-up-text);
+    property <string> disp-down-text: root.has-live-sync ? ControlInspectState.live-conn-download
+        : (root.hydrate-first ? root.connections[0].download-text : root.selected-down-text);
+    property <float> disp-up-ratio: root.has-live-sync ? ControlInspectState.live-conn-up-ratio
+        : (root.hydrate-first ? root.connections[0].up-ratio : root.selected-up-ratio);
+    property <bool> disp-has-traffic: root.has-live-sync ? ControlInspectState.live-conn-has-traffic
+        : (root.hydrate-first ? root.connections[0].has-traffic : root.selected-has-traffic);
 
     // 3. Full-Width Connections Table + On-Demand Right Pop-Out Inspector
     HorizontalLayout {
@@ -232,196 +241,33 @@ export component ConnectionsPanel inherits VerticalLayout {
 
                     if root.connections.length > 0 : lv := ListView {
                         vertical-stretch: 1;
-                        for conn[idx] in root.connections : Rectangle {
-                            property <bool> is-direct: conn.outbound == "direct" || conn.outbound == "DIRECT" || conn.path == "direct";
-                            property <bool> is-selected: root.disp-id != "" && root.disp-id == conn.id;
-                            property <bool> is-udp: conn.protocol == "udp/quic" || conn.protocol == "udp";
-                            property <bool> is-tls: conn.protocol == "tcp/tls";
-                            property <string> proto-label:
-                                conn.protocol == "udp/quic" ? "QUIC"
-                                : conn.protocol == "udp" ? "UDP"
-                                : conn.protocol == "tcp/tls" ? "TLS"
-                                : conn.protocol == "tcp" ? "TCP"
-                                : conn.protocol;
-                            property <string> display-host:
-                                conn.target != "" ? conn.target
-                                : conn.destination-port > 0 ? "\{conn.path}:\{conn.destination-port}" : conn.path;
-
+                        for conn[idx] in root.connections : ConnectionRow {
                             width: lv.visible-width;
-                            height: 52px;
-                            clip: true;
-                            background:
-                                is-selected ? Theme.selected-bg
-                                : conn-ta.has-hover ? Theme.row-hover-bg
-                                : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
-
-                            ContextMenuArea {
-                                Menu {
-                                    MenuItem {
-                                        title: I18n.t("连接详情", "Inspect");
-                                        activated => { root.select-connection-row(conn, proto-label, display-host); }
-                                    }
-                                    MenuItem {
-                                        title: I18n.t("诊断域名", "Diagnose");
-                                        activated => { CommandPaletteState.open-with-query(conn.target != "" ? conn.target : display-host); }
-                                    }
-                                    MenuItem {
-                                        title: I18n.t("代理规则", "Rule: Proxy");
-                                        activated => { root.create-rule-from-connection(display-host, conn.destination-port, proto-label, conn.outbound, "proxy"); }
-                                    }
-                                    MenuItem {
-                                        title: I18n.t("直连规则", "Rule: Direct");
-                                        activated => { root.create-rule-from-connection(display-host, conn.destination-port, proto-label, "direct", "direct"); }
-                                    }
-                                    MenuItem {
-                                        title: I18n.t("断开连接", "Close");
-                                        activated => { if (is-selected) { root.clear-selection(); } root.close-connection(conn.id); }
-                                    }
-                                }
-
-                                conn-ta := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        if (is-selected) {
-                                            root.clear-selection();
-                                        } else {
-                                            lv.ensure-row-visible(idx, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
-                                            root.select-connection-row(conn, proto-label, display-host);
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 14px;
-                                    spacing: 8px;
-
-                                    // Col 1: Protocol Badge
-                                    Rectangle {
-                                        width: 52px;
-                                        Rectangle {
-                                            x: 0px; y: (parent.height - self.height) / 2;
-                                            width: 44px; height: 22px; border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: is-udp ? Theme.warn-border : is-tls ? Theme.selected-border : Theme.card-border;
-                                            background: is-udp ? Theme.proto-quic-bg : is-tls ? Theme.proto-tls-bg : Theme.well-bg;
-                                            Text {
-                                                width: 100%; height: 100%;
-                                                text: proto-label; font-size: 10px; font-weight: 800; font-family: Theme.mono-font;
-                                                color: is-udp ? Theme.proto-quic-fg : is-tls ? Theme.proto-tls-fg : Theme.text-primary;
-                                                horizontal-alignment: center; vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-
-                                    // Col 2: Target host + subtle #id / process caption
-                                    VerticalLayout {
-                                        horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
-                                        Text {
-                                            text: display-host; font-size: 13px; font-weight: is-selected ? 700 : 600;
-                                            font-family: Theme.mono-font;
-                                            color: Theme.text-primary; overflow: elide;
-                                        }
-                                        Text {
-                                            text: "#" + conn.id
-                                                + (conn.process-path != "" ? " · " + conn.process-path : "")
-                                                + (conn.duration-text != "" ? " · " + conn.duration-text : "");
-                                            font-size: 10px; font-family: Theme.mono-font;
-                                            color: Theme.text-muted; overflow: elide;
-                                        }
-                                    }
-
-                                    // Col 3: Rule Pill
-                                    if root.show-rule-col : Rectangle {
-                                        width: 94px;
-                                        if conn.route-rule != "" : Rectangle {
-                                            x: 0px; y: (parent.height - self.height) / 2;
-                                            width: min(parent.width, rule-lbl.preferred-width + 12px);
-                                            height: 22px; border-radius: Theme.radius-sm;
-                                            background: is-direct ? Theme.live-emerald-soft : Theme.well-bg;
-                                            rule-lbl := Text {
-                                                x: 6px; width: max(0px, parent.width - 12px); height: 100%;
-                                                text: conn.route-rule; font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                                color: is-direct ? Theme.live-emerald : Theme.nav-active-fg;
-                                                vertical-alignment: center; overflow: elide;
-                                            }
-                                        }
-                                        if conn.route-rule == "" : Text {
-                                            width: 100%; height: 100%; text: "-"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center;
-                                        }
-                                    }
-
-                                    // Col 4: Outbound Pill
-                                    Rectangle {
-                                        property <bool> is-reject: conn.outbound == "reject" || conn.outbound == "REJECT" || conn.outbound == "block" || conn.outbound == "BLOCK" || conn.path == "block" || conn.path == "reject";
-                                        property <string> ob-text: conn.outbound-display != "" ? conn.outbound-display : (conn.outbound != "" ? conn.outbound : conn.path);
-                                        width: 84px;
-                                        Rectangle {
-                                            x: 0px; y: (parent.height - self.height) / 2;
-                                            width: min(parent.width, ob-lbl.preferred-width + 12px);
-                                            height: 22px; border-radius: Theme.radius-sm;
-                                            background: is-direct ? Theme.live-emerald-soft : is-reject ? Theme.error-bg : Theme.well-bg;
-                                            ob-lbl := Text {
-                                                x: 6px; width: max(0px, parent.width - 12px); height: 100%;
-                                                text: ob-text;
-                                                font-size: 10px; font-weight: 700; font-family: Theme.mono-font;
-                                                color: is-direct ? Theme.live-emerald : is-reject ? Theme.error-fg : Theme.text-primary;
-                                                vertical-alignment: center; overflow: elide;
-                                            }
-                                        }
-                                    }
-
-                                    // Col 5: Right-aligned DL / UL traffic + 3px Cobalt/Emerald RX/TX micro-bar
-                                    VerticalLayout {
-                                        width: 82px; alignment: center; spacing: 2px;
-                                        Text { text: "↓ " + conn.download-text; font-size: 11px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-down; horizontal-alignment: right; overflow: elide; }
-                                        Text { text: "↑ " + conn.upload-text; font-size: 10px; font-weight: 600; font-family: Theme.mono-font; color: Theme.telemetry-up; horizontal-alignment: right; overflow: elide; }
-                                        if conn.has-traffic : Rectangle {
-                                            height: 3px;
-                                            border-radius: 1.5px;
-                                            background: Theme.inset-bg;
-                                            clip: true;
-                                            Rectangle {
-                                                x: 0px; y: 0px; height: 3px;
-                                                width: parent.width * (1.0 - clamp(conn.up-ratio, 0.0, 1.0));
-                                                background: Theme.telemetry-down;
-                                            }
-                                            Rectangle {
-                                                x: parent.width * (1.0 - clamp(conn.up-ratio, 0.0, 1.0)); y: 0px; height: 3px;
-                                                width: parent.width * clamp(conn.up-ratio, 0.0, 1.0);
-                                                background: Theme.telemetry-up;
-                                            }
-                                        }
-                                    }
-
-                                    // Col 6: Close action
-                                    VerticalLayout {
-                                        alignment: center;
-                                        IconActionButton {
-                                            icon: @image-url("../icons/x.svg");
-                                            label: I18n.t("断开", "Close");
-                                            danger: true;
-                                            size: 22px;
-                                            clicked => {
-                                                if (is-selected) { root.clear-selection(); }
-                                                root.close-connection(conn.id);
-                                            }
-                                        }
-                                    }
+                            conn: conn;
+                            row-index: idx;
+                            is-selected: root.disp-id != "" && root.disp-id == conn.id;
+                            show-rule-col: root.show-rule-col;
+                            toggle-select(p-label, host) => {
+                                if (root.disp-id != "" && root.disp-id == conn.id) {
+                                    root.clear-selection();
+                                } else {
+                                    lv.ensure-row-visible(idx, Motion.reduced ? ScrollBehavior.instant : ScrollBehavior.smooth);
+                                    root.select-connection-row(conn, p-label, host);
                                 }
                             }
-
-                            Rectangle {
-                                x: 0px; y: parent.height - 1px; width: 100%; height: 1px;
-                                background: Theme.hairline-subtle;
+                            inspect-row(p-label, host) => { root.select-connection-row(conn, p-label, host); }
+                            close-row => {
+                                if (root.disp-id != "" && root.disp-id == conn.id) { root.clear-selection(); }
+                                root.close-connection(conn.id);
                             }
+                            create-rule(h, p, pr, ob, act) => { root.create-rule-from-connection(h, p, pr, ob, act); }
                         }
                     }
                 }
             }
 
-            // Compact (<900px) on-demand bottom inspector drawer
-            if root.is-compact && root.show-detail : ConnectionInspectorCard {
+            // Narrow (<760px panel) on-demand bottom inspector drawer
+            if root.use-bottom-inspector && root.show-detail : ConnectionInspectorCard {
                 vertical-stretch: 0;
                 conn-id: root.disp-id; protocol: root.disp-proto; target-host: root.disp-target;
                 dest-port: root.disp-port; outbound: root.disp-outbound;
@@ -436,10 +282,10 @@ export component ConnectionsPanel inherits VerticalLayout {
             }
         }
 
-        // Non-compact (>=900px) on-demand right inspector pop-out (hidden until a row is clicked!)
-        if !root.is-compact && root.show-detail : VerticalLayout {
+        // Wide (>=760px panel) on-demand right inspector pop-out (capped so Target Host is never crushed)
+        if !root.use-bottom-inspector && root.show-detail : VerticalLayout {
             horizontal-stretch: 0;
-            width: max(340px, min(400px, root.width * 0.36));
+            width: min(340px, root.width * 0.42);
             alignment: start;
 
             ConnectionInspectorCard {

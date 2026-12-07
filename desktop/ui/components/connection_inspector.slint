@@ -192,7 +192,7 @@ export component ConnectionInspectorCard inherits Rectangle {
 
             if root.protocol != "" : Rectangle {
                 horizontal-stretch: 0;
-                height: 24px; y: (parent.height - self.height) / 2; border-radius: 12px;
+                height: 24px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm;
                 background: root.is-udp ? Theme.proto-quic-bg : root.is-tls ? Theme.proto-tls-bg : Theme.proto-direct-bg;
                 HorizontalLayout {
                     padding-left: 9px; padding-right: 9px;
@@ -208,12 +208,13 @@ export component ConnectionInspectorCard inherits Rectangle {
                 horizontal-stretch: 0;
                 text: root.conn-id != "" ? "#\{root.conn-id}" : I18n.t("连接详情", "Details");
                 font-size: 16px; font-weight: 800; letter-spacing: -0.2px;
+                font-family: root.conn-id != "" ? Theme.mono-font : "";
                 color: Theme.text-primary; vertical-alignment: center;
             }
 
             if root.duration-text != "" : Rectangle {
                 horizontal-stretch: 0;
-                height: 22px; y: (parent.height - self.height) / 2; border-radius: 11px;
+                height: 22px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm;
                 border-width: 1px; border-color: Theme.well-border; background: Theme.well-bg;
                 HorizontalLayout {
                     padding-left: 8px; padding-right: 8px;
@@ -252,9 +253,9 @@ export component ConnectionInspectorCard inherits Rectangle {
 
             HorizontalLayout {
                 spacing: 6px;
-                Text { text: "↓ " + root.download-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-down; horizontal-stretch: 1; }
+                Text { text: "↓ " + root.download-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-down; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
                 Text { text: I18n.t("流量分布", "Traffic Split"); font-size: 11px; font-weight: 600; color: Theme.text-muted; horizontal-alignment: center; }
-                Text { text: "↑ " + root.upload-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-up; horizontal-stretch: 1; horizontal-alignment: right; }
+                Text { text: "↑ " + root.upload-text; font-size: 12px; font-weight: 700; font-family: Theme.mono-font; color: Theme.telemetry-up; horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; overflow: elide; }
             }
 
             ProportionBar {

@@ -21,7 +21,7 @@ export component IconActionButton inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: fs.has-focus ? 2px : 1px;
     border-color:
-        fs.has-focus ? Theme.accent
+        fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
         : root.success ? Theme.success-border
         : root.primary ? Theme.accent-control-border
         : root.danger && root.enabled && ta.has-hover ? Theme.error-border
@@ -93,6 +93,16 @@ export component IconActionButton inherits Rectangle {
             TooltipState.hide();
             root.clicked();
         }
+    }
+
+    if fs.has-focus && root.primary : Rectangle {
+        x: 2px;
+        y: 2px;
+        width: max(0px, parent.width - 4px);
+        height: max(0px, parent.height - 4px);
+        border-radius: max(1px, Theme.radius-md - 2px);
+        border-width: 1.5px;
+        border-color: Theme.pill-active-fg;
     }
 
     Image {

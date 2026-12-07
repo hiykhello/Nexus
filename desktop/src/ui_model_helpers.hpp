@@ -14,7 +14,12 @@ namespace desktop_ui_helpers {
         auto const cur_n = model.row_count();
         auto const next_n = next.size();
         auto const common = std::min(cur_n, next_n);
-        for (std::size_t i = 0; i < common; ++i) model.set_row_data(i, next[i]);
+        for (std::size_t i = 0; i < common; ++i) {
+            if constexpr (requires(T const& a, T const& b) { a == b; }) {
+                if (auto cur = model.row_data(i); cur && *cur == next[i]) continue;
+            }
+            model.set_row_data(i, next[i]);
+        }
         for (std::size_t i = common; i < next_n; ++i) model.push_back(next[i]);
         for (std::size_t i = cur_n; i > next_n; --i) model.erase(i - 1);
     }
@@ -30,8 +35,10 @@ namespace desktop_ui_helpers {
         return lower_ascii(sv);
     }
 
-    // Slint 1.19 live FilterModel + SortModel pipeline for proxy group members
+    // Slint 1.19 live FilterModel + SortModel pipeline for proxy group members & persistent groups model
     struct MemberModelPipeline {
+        std::shared_ptr<slint::VectorModel<nexus_ui::OutboundGroupItem>> groups =
+            std::make_shared<slint::VectorModel<nexus_ui::OutboundGroupItem>>();
         std::shared_ptr<slint::VectorModel<nexus_ui::OutboundMemberItem>> raw =
             std::make_shared<slint::VectorModel<nexus_ui::OutboundMemberItem>>();
         std::shared_ptr<std::string> filter_lc = std::make_shared<std::string>();
@@ -66,11 +73,15 @@ namespace desktop_ui_helpers {
         }
 
         auto replace(std::vector<nexus_ui::OutboundMemberItem> const& items, std::string_view filter, std::string_view sort) -> void {
-            *filter_lc = lower_ascii(filter);
-            *sort_mode = sort.empty() ? "default" : std::string(sort);
+            auto next_filter = lower_ascii(filter);
+            std::string next_sort = sort.empty() ? "default" : std::string(sort);
+            bool const filter_changed = (*filter_lc != next_filter);
+            bool const sort_changed = (*sort_mode != next_sort);
+            *filter_lc = std::move(next_filter);
+            *sort_mode = std::move(next_sort);
             sync_vector_model(*raw, items);
-            filtered->reset();
-            sorted->reset();
+            if (filter_changed) filtered->reset();
+            if (sort_changed) sorted->reset();
         }
         auto set_filter(std::string_view filter) -> void { *filter_lc = lower_ascii(filter); filtered->reset(); }
         auto set_sort(std::string_view sort) -> void { *sort_mode = sort.empty() ? "default" : std::string(sort); sorted->reset(); }
@@ -121,7 +132,9 @@ namespace desktop_ui_helpers {
         std::string filter,
         int route_filter = 0) -> std::vector<nexus_ui::ActiveConnectionItem> {
         filter = lower_ascii(filter);
-        std::vector<nexus_ui::ActiveConnectionItem> items;
+        std::vector<desktop::ActiveConnectionSnapshot const*> matched;
+        matched.reserve(parsed.size());
+        double max_bytes = 0.0;
         for (auto const& c : parsed) {
             bool const is_direct = (c.outbound == "direct");
             if (route_filter == 1 && is_direct) continue;
@@ -131,7 +144,17 @@ namespace desktop_ui_helpers {
                 c.id, c.protocol, c.path, c.outbound, ob_disp, c.target, c.route_rule, c.process_path, c.destination_port));
             if (!filter.empty() && !hay.contains(filter)) continue;
             double total = static_cast<double>(c.upload_bytes) + static_cast<double>(c.download_bytes);
+            if (total > max_bytes) max_bytes = total;
+            matched.push_back(&c);
+        }
+        std::vector<nexus_ui::ActiveConnectionItem> items;
+        items.reserve(matched.size());
+        for (auto const* cp : matched) {
+            auto const& c = *cp;
+            auto ob_disp = c.outbound_label();
+            double total = static_cast<double>(c.upload_bytes) + static_cast<double>(c.download_bytes);
             float ratio = total > 0.0 ? static_cast<float>(std::clamp(static_cast<double>(c.upload_bytes) / total, 0.0, 1.0)) : 0.0f;
+            float scale = compute_traffic_scale(total, max_bytes);
             items.push_back({
                 slint::SharedString(std::to_string(c.id)),
                 slint::SharedString(c.protocol),
@@ -148,6 +171,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(format_bytes_human(c.upload_bytes)),
                 slint::SharedString(format_bytes_human(c.download_bytes)),
                 ratio,
+                scale,
                 total > 0.0,
             });
         }
@@ -160,12 +184,33 @@ namespace desktop_ui_helpers {
         std::vector<desktop::ActiveConnectionSnapshot> raw;
         std::string filter;
         int route_filter = 0;
+        std::string selected_id;
+
+        auto sync_selected_to_ui(nexus_ui::AppWindow& ui) const -> void {
+            auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+            if (selected_id.empty()) {
+                if (!cs.get_live_conn_id().empty()) cs.set_live_conn_id(slint::SharedString(""));
+                return;
+            }
+            for (auto const& c : raw) {
+                if (std::to_string(c.id) != selected_id) continue;
+                double total = static_cast<double>(c.upload_bytes) + static_cast<double>(c.download_bytes);
+                float ratio = total > 0.0 ? static_cast<float>(std::clamp(static_cast<double>(c.upload_bytes) / total, 0.0, 1.0)) : 0.0f;
+                cs.set_live_conn_id(slint::SharedString(selected_id));
+                cs.set_live_conn_duration(slint::SharedString(format_duration_human(c.duration_ms)));
+                cs.set_live_conn_upload(slint::SharedString(format_bytes_human(c.upload_bytes)));
+                cs.set_live_conn_download(slint::SharedString(format_bytes_human(c.download_bytes)));
+                cs.set_live_conn_up_ratio(ratio);
+                cs.set_live_conn_has_traffic(total > 0.0);
+                return;
+            }
+        }
 
         auto apply() -> void { sync_vector_model(*model, build_ui_connection_items(raw, filter, route_filter)); }
         auto replace(std::vector<desktop::ActiveConnectionSnapshot> next) -> void { raw = std::move(next); apply(); }
         auto set_filter(std::string q) -> void { filter = std::move(q); apply(); }
         auto set_route_filter(int rf) -> void { route_filter = rf; apply(); }
-        auto clear() -> void { raw.clear(); sync_vector_model(*model, {}); }
+        auto clear() -> void { raw.clear(); selected_id.clear(); sync_vector_model(*model, {}); }
     };
 
     struct LogsModelPipeline {
@@ -260,7 +305,8 @@ namespace desktop_ui_helpers {
         auto const& cs = ui.global<nexus_ui::ControlInspectState>();
         bool comp_degraded = cs.get_runtime_health_available() &&
             (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
-        bool degraded = running && (!ui.get_diagnostic_ok() || comp_degraded || (!active_node.empty() && active_lat == 0));
+        bool degraded = running && (!std::string_view(ui.get_core_error_message()).empty()
+            || comp_degraded || (!active_node.empty() && active_lat == 0));
 
         snap.state = !running ? desktop::TrayState::offline
             : degraded ? desktop::TrayState::degraded

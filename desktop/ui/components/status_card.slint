@@ -8,6 +8,7 @@ import { DashboardTunnelCard } from "dash_tunnel_card.slint";
 import { NexusVScrollBar } from "nexus_primitives.slint";
 
 export component StatusCard inherits Rectangle {
+    in property <length> window-width: 1280px;
     in property <bool> core-running: false;
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
@@ -41,8 +42,7 @@ export component StatusCard inherits Rectangle {
     in property <string> down-speed-unit: "KB/s";
     in property <string> up-speed-value: "0.0";
     in property <string> up-speed-unit: "KB/s";
-    in property <string> diagnostic-message: "";
-    in property <bool> diagnostic-ok: true;
+    in property <string> core-error-message: "";
     in property <string> hero-state-override: "";
 
     callback toggle-core();
@@ -65,10 +65,10 @@ export component StatusCard inherits Rectangle {
     callback open-host-settings();
     callback open-profiles();
 
-    // Clean spacious 2x2 Bento Grid on desktop (>= 560px content width), 1-column stack when narrow
-    property <length> grid-w: min(max(320px, dash-sv.visible-width - 36px), 1480px);
-    property <bool> is-compact: root.grid-w < 820px;
-    property <bool> is-2col-cards: root.grid-w >= 560px;
+    // Clean 2x2 Bento Grid on desktop (>= 920px window and >= 820px content), 1-column stack below 920px
+    property <length> grid-w: min(max(320px, dash-sv.visible-width - 40px), 1480px);
+    property <bool> is-compact: root.grid-w < 920px;
+    property <bool> is-2col-cards: root.window-width >= 920px && root.grid-w >= 820px;
 
     clip: true;
 
@@ -106,7 +106,7 @@ export component StatusCard inherits Rectangle {
                         lan-share-enabled: root.lan-share-enabled;
                         active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
                         core-memory-text: root.core-memory-text; app-memory-text: root.app-memory-text;
-                        diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok; hero-state-override: root.hero-state-override;
+                        core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
                         toggle-core => { root.toggle-core(); }
                         switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                         toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
@@ -175,7 +175,7 @@ export component StatusCard inherits Rectangle {
                     lan-share-enabled: root.lan-share-enabled;
                     active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
                     core-memory-text: root.core-memory-text; app-memory-text: root.app-memory-text;
-                    diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok; hero-state-override: root.hero-state-override;
+                    core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
                     toggle-core => { root.toggle-core(); }
                     switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
                     toggle-system-proxy(on) => { root.toggle-system-proxy(on); }

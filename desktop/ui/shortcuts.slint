@@ -24,6 +24,7 @@ export global Shortcuts {
 
     in-out property <string> recording-action: "";
     in-out property <string> status-hint: "";
+    callback shortcuts-changed();
 
     pure public function normalize-key(raw: string) -> string {
         if (raw == "A") { return "a"; }
@@ -151,6 +152,7 @@ export global Shortcuts {
             recording-action = "";
         }
         status-hint = I18n.t("已清除快捷键", "Shortcut cleared");
+        shortcuts-changed();
     }
 
     public function apply-recording(ev: KeyEvent) -> bool {
@@ -195,6 +197,7 @@ export global Shortcuts {
         set-action(recording-action, nb);
         recording-action = "";
         status-hint = I18n.t("已绑定: ", "Bound: ") + format-full(nb);
+        shortcuts-changed();
         true
     }
 
@@ -214,5 +217,6 @@ export global Shortcuts {
         tab-settings = { ctrl: true, alt: false, shift: false, key: "8" };
         recording-action = "";
         status-hint = I18n.t("已恢复默认快捷键", "Defaults restored");
+        shortcuts-changed();
     }
 }

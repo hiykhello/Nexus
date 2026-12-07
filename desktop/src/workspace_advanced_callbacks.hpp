@@ -144,7 +144,9 @@ namespace desktop_ui_helpers {
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             desktop::DesktopPathOverrides ov = ctx.paths.overrides;
             ov.core_binary_path = std::string(trim_ascii_ws(std::string_view(g.get_override_core_binary())));
+            ov.config_dir = std::string(trim_ascii_ws(std::string_view(g.get_override_config_dir())));
             ov.data_dir = std::string(trim_ascii_ws(std::string_view(g.get_override_data_dir())));
+            ov.cache_dir = std::string(trim_ascii_ws(std::string_view(g.get_override_cache_dir())));
             ov.log_dir = std::string(trim_ascii_ws(std::string_view(g.get_override_log_dir())));
             auto env = desktop::detect_path_resolve_env(desktop::current_executable_dir());
             auto candidate = desktop::resolve_desktop_paths(env, ov);

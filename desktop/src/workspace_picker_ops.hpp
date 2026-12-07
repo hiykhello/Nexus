@@ -40,7 +40,8 @@ namespace desktop_ui_helpers {
             std::string ep = ob.kind != "custom_kdl" ? std::format("{}:{}", ob.node.server, ob.node.port) : "custom";
             push_opt(ob.id, ob.name.empty() ? ob.id : ob.name, ep, upper_proto_badge(ob));
         }
-        ws.set_picker_items(std::make_shared<slint::VectorModel<nexus_ui::PickerChoiceItem>>(std::move(rows)));
+        ensure_workspace_models_bound(ctx);
+        sync_vector_model(*ctx.picker_model, rows);
     }
 
     inline auto apply_picker_selection(WorkspaceUiContext& ctx) -> void {

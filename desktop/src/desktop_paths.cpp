@@ -139,7 +139,7 @@ namespace desktop {
     auto save_path_overrides(
         std::filesystem::path const& paths_json,
         DesktopPathOverrides const& overrides) -> std::expected<void, std::string> {
-        if (paths_json.empty()) return std::unexpected("empty paths.json target");
+        if (paths_json.empty()) return std::unexpected("path override target is empty");
         for (auto const* s : {&overrides.core_binary_path, &overrides.data_dir, &overrides.config_dir,
                               &overrides.cache_dir, &overrides.log_dir}) {
             if (has_nul_or_ctrl(*s)) return std::unexpected("invalid control character in path override");
@@ -153,7 +153,7 @@ namespace desktop {
             {"log_dir", trim_str(overrides.log_dir)},
         };
         if (!write_atomic_0600(paths_json, json_stringify(JsonValue(std::move(root)), true))) {
-            return std::unexpected("failed to save paths.json");
+            return std::unexpected("failed to save path overrides");
         }
         return {};
     }
@@ -309,13 +309,13 @@ namespace desktop {
             if (!dir.is_absolute()) return std::unexpected(std::string(label) + " must be an absolute path");
             return {};
         };
-        if (auto r = check_dir_field(paths.config_dir, "config_dir"); !r) return r;
-        if (auto r = check_dir_field(paths.data_dir, "data_dir"); !r) return r;
-        if (auto r = check_dir_field(paths.cache_dir, "cache_dir"); !r) return r;
-        if (auto r = check_dir_field(paths.log_dir, "log_dir"); !r) return r;
+        if (auto r = check_dir_field(paths.config_dir, "Config directory"); !r) return r;
+        if (auto r = check_dir_field(paths.data_dir, "Data directory"); !r) return r;
+        if (auto r = check_dir_field(paths.cache_dir, "Cache directory"); !r) return r;
+        if (auto r = check_dir_field(paths.log_dir, "Log directory"); !r) return r;
         if (path_is_same_or_inside(paths.data_dir, paths.cache_dir) ||
             path_is_same_or_inside(paths.cache_dir, paths.data_dir)) {
-            return std::unexpected("cache_dir and data_dir must not overlap");
+            return std::unexpected("Cache directory and Data directory must not overlap");
         }
         if (check_core_exec) {
             if (auto r = validate_core_binary_path(paths.core_binary_path); !r) return r;

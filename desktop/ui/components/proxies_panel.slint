@@ -1,8 +1,10 @@
 import { ListView } from "std-widgets.slint";
+import { TelemetryWaveState } from "../command_palette_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { OutboundMemberItem } from "../types.slint";
 import { WorkspaceState } from "../workspace_state.slint";
+import { GroupSpectrumHeader } from "proxies_spectrum.slint";
 import { IconActionButton } from "icon_button.slint";
 import { NexusButton, NexusChip } from "nexus_buttons.slint";
 import { NexusInput } from "nexus_primitives.slint";
@@ -11,6 +13,7 @@ component RailItem inherits Rectangle {
     in property <string> label;
     in property <string> badge: "";
     in property <bool> active: false;
+    in property <bool> emerald-rail: false;
     callback clicked();
 
     height: 32px;
@@ -19,6 +22,9 @@ component RailItem inherits Rectangle {
     border-width: root.active ? 1px : 0px;
     border-color: Theme.selected-border;
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if root.active && root.emerald-rail : Rectangle {
+        x: 0px; y: 6px; width: 3px; height: 20px; border-radius: 1.5px; background: Theme.live-emerald;
+    }
     HorizontalLayout {
         padding-left: 10px; padding-right: 8px; spacing: 6px;
         Text {
@@ -42,6 +48,8 @@ export component ProxiesPanel inherits HorizontalLayout {
     in property <string> selected-group-mode: "selector";
     in property <bool> selected-group-canonical: true;
     in property <bool> active-group-auto: false;
+    in property <int> active-group-healthy: 0;
+    in property <int> active-group-total: 0;
     in property <bool> probing: false;
     in-out property <string> member-filter: "";
     in-out property <string> member-sort: "default";
@@ -61,6 +69,13 @@ export component ProxiesPanel inherits HorizontalLayout {
 
     property <bool> is-group-view: WorkspaceState.proxy-rail-kind == "group";
     property <bool> compact: root.window-width < 900px;
+    property <bool> compact-toolbar: root.window-width < 1080px;
+    property <string> mode-label:
+        root.selected-group-mode == "selector" ? I18n.t("手动选择", "Manual")
+        : root.selected-group-mode == "url-test" ? I18n.t("自动测速", "Auto")
+        : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
+        : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
+        : root.selected-group-mode;
 
     spacing: Theme.space-md;
 
@@ -90,6 +105,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                 for g in WorkspaceState.ws-groups : RailItem {
                     width: glv.visible-width; label: g.name; badge: "\{g.member-count}";
                     active: root.is-group-view && WorkspaceState.proxy-rail-id == g.id;
+                    emerald-rail: true;
                     clicked => { WorkspaceState.select-proxy-rail("group", g.id); }
                 }
             }
@@ -131,39 +147,31 @@ export component ProxiesPanel inherits HorizontalLayout {
     }
 
     // Right Pane: Group Member Selector OR Outbound Table
-    VerticalLayout {
+    right-pane := VerticalLayout {
         horizontal-stretch: 1; min-width: 0px; spacing: Theme.space-sm;
 
-        if root.is-group-view : HorizontalLayout {
+        if root.is-group-view && !root.compact-toolbar : HorizontalLayout {
             vertical-stretch: 0; spacing: 6px;
             Text {
+                min-width: 0px; max-width: 176px;
                 text: root.selected-group-name; font-size: 15px; font-weight: 800;
-                color: Theme.text-primary; vertical-alignment: center;
+                color: Theme.text-primary; vertical-alignment: center; overflow: elide;
             }
             Rectangle {
                 height: 22px; y: (parent.height - self.height) / 2;
-                border-radius: Theme.radius-xs; background: Theme.well-bg;
+                border-radius: Theme.radius-sm; background: Theme.well-bg;
                 HorizontalLayout {
                     padding-left: 7px; padding-right: 7px;
-                    Text {
-                        text: root.selected-group-mode == "selector" ? I18n.t("手动选择", "Manual")
-                            : root.selected-group-mode == "url-test" ? I18n.t("自动测速", "Auto")
-                            : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
-                            : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
-                            : root.selected-group-mode;
-                        font-size: 10.5px; font-weight: 700;
-                        color: Theme.text-secondary; vertical-alignment: center;
-                    }
+                    Text { text: root.mode-label; font-size: 10.5px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
                 }
             }
             NexusInput {
-                horizontal-stretch: 1; min-width: 100px; search-icon: true;
+                horizontal-stretch: 1; min-width: 96px; search-icon: true;
                 text <=> root.member-filter;
                 placeholder-text: I18n.t("搜索成员…", "Search members…");
                 edited(q) => { root.filter-members(q); }
             }
             NexusChip {
-                chip-height: 28px;
                 label: root.member-sort == "latency" ? I18n.t("按延迟", "By RTT")
                     : root.member-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
                 active: root.member-sort != "default";
@@ -173,7 +181,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                 }
             }
             NexusChip {
-                chip-height: 28px; label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
+                label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
                 clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
             }
             NexusButton {
@@ -196,6 +204,66 @@ export component ProxiesPanel inherits HorizontalLayout {
             }
         }
 
+        if root.is-group-view && root.compact-toolbar : VerticalLayout {
+            vertical-stretch: 0; spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    horizontal-stretch: 1; min-width: 0px;
+                    text: root.selected-group-name; font-size: 15px; font-weight: 800;
+                    color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                }
+                Rectangle {
+                    height: 22px; y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-sm; background: Theme.well-bg;
+                    HorizontalLayout {
+                        padding-left: 7px; padding-right: 7px;
+                        Text { text: root.mode-label; font-size: 10.5px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
+                    }
+                }
+                NexusButton {
+                    btn-height: 28px; label: I18n.t("自动", "Auto"); active: root.active-group-auto;
+                    clicked => { root.reset-group-auto(root.selected-group); }
+                }
+                NexusButton {
+                    btn-height: 28px; has-icon: true; primary: true;
+                    icon: root.probing ? @image-url("../icons/loader.svg") : @image-url("../icons/bolt.svg");
+                    label: root.probing ? I18n.t("测速中", "Probing") : I18n.t("测速", "Probe");
+                    clicked => { if (!root.probing) { root.probe-group(root.selected-group); } }
+                }
+                IconActionButton {
+                    size: 28px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑组", "Edit Group");
+                    clicked => { WorkspaceState.request-edit-group(WorkspaceState.proxy-rail-id); root.open-edit-group(WorkspaceState.proxy-rail-id); }
+                }
+                if !root.selected-group-canonical : IconActionButton {
+                    size: 28px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除组", "Delete Group"); danger: true;
+                    clicked => { WorkspaceState.delete-group(WorkspaceState.proxy-rail-id); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                NexusInput {
+                    horizontal-stretch: 1; min-width: 80px; search-icon: true;
+                    text <=> root.member-filter;
+                    placeholder-text: I18n.t("搜索成员…", "Search members…");
+                    edited(q) => { root.filter-members(q); }
+                }
+                NexusChip {
+                    label: root.member-sort == "latency" ? I18n.t("按延迟", "By RTT")
+                        : root.member-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
+                    active: root.member-sort != "default";
+                    clicked => {
+                        let next = root.member-sort == "default" ? "latency" : root.member-sort == "latency" ? "name" : "default";
+                        root.member-sort = next; root.sort-members(next);
+                    }
+                }
+                NexusChip {
+                    label: I18n.t("隐藏超时", "Hide Timeout"); active: root.hide-timeout;
+                    clicked => { root.hide-timeout = !root.hide-timeout; root.hide-timeout-changed(root.hide-timeout); }
+                }
+            }
+        }
+
         if !root.is-group-view : HorizontalLayout {
             vertical-stretch: 0; spacing: 6px;
             NexusInput {
@@ -205,7 +273,6 @@ export component ProxiesPanel inherits HorizontalLayout {
                 edited(q) => { WorkspaceState.set-outbound-search(q); }
             }
             NexusChip {
-                chip-height: 28px;
                 label: WorkspaceState.outbound-sort == "latency" ? I18n.t("按延迟", "By RTT")
                     : WorkspaceState.outbound-sort == "name" ? I18n.t("按名称", "By Name") : I18n.t("默认排序", "Default");
                 active: WorkspaceState.outbound-sort != "default";
@@ -229,6 +296,10 @@ export component ProxiesPanel inherits HorizontalLayout {
             border-color: Theme.card-border; background: Theme.card-surface; clip: true;
 
             if root.is-group-view : VerticalLayout {
+                if root.members.length > 0 || TelemetryWaveState.spectrum.has-data : GroupSpectrumHeader {
+                    healthy-count: root.active-group-healthy;
+                    total-count: root.active-group-total;
+                }
                 if root.members.length == 0 : VerticalLayout {
                     vertical-stretch: 1; alignment: center; spacing: 8px;
                     Text { text: I18n.t("暂无成员", "No members"); font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
@@ -244,6 +315,12 @@ export component ProxiesPanel inherits HorizontalLayout {
                         width: mlv.visible-width; height: 46px;
                         background: m.selected ? Theme.selected-bg : mta.has-hover ? Theme.row-hover-bg
                             : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+                        // Subtle flat relative latency tint behind healthy rows (suppressed on active/timeout/untested for >12:1 contrast)
+                        if !m.selected && m.latency-ms > 0 && TelemetryWaveState.spectrum.max-ms > 0 : Rectangle {
+                            x: 0px; y: 0px; height: parent.height - 1px;
+                            width: parent.width * clamp(m.latency-ms / max(1, TelemetryWaveState.spectrum.max-ms), 0.04, 1.0);
+                            background: Theme.latency-fg(m.latency-ms, m.state).with-alpha(Theme.dark ? 0.06 : 0.05);
+                        }
                         mta := TouchArea { mouse-cursor: pointer; clicked => { root.select-member(root.selected-group, m.name); } }
                         if m.selected : Rectangle { x: 0px; y: 8px; width: 3px; height: 30px; border-radius: 1.5px; background: Theme.live-emerald; }
                         HorizontalLayout {
@@ -309,6 +386,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                         background: ob.active ? Theme.selected-bg : ota.has-hover ? Theme.row-hover-bg
                             : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
                         ota := TouchArea { mouse-cursor: pointer; clicked => { WorkspaceState.select-outbound(ob.id); } }
+                        if ob.active : Rectangle { x: 0px; y: 8px; width: 3px; height: 30px; border-radius: 1.5px; background: Theme.live-emerald; }
                         HorizontalLayout {
                             padding-left: 14px; padding-right: 12px; spacing: 8px;
                             Text {

@@ -30,11 +30,21 @@ export global ControlInspectState {
     in property <bool> tun-healthy: true;
     in property <string> tun-detail: "";
 
-    // GET /v1/rules live runtime rules inspector
+    // GET /v1/rules live runtime rules inspector & matched-rule rail
     in property <[LiveRuleRow]> live-rules: [];
     in-out property <string> rules-filter: "";
     in property <bool> rules-loading: false;
     in property <string> rules-error: "";
+    in-out property <int> matched-rule-index: -1;
+    in-out property <string> matched-rule-summary: "";
+
+    // Live 1Hz synced selected connection telemetry for ConnectionInspectorCard
+    in-out property <string> live-conn-id: "";
+    in-out property <string> live-conn-duration: "";
+    in-out property <string> live-conn-upload: "";
+    in-out property <string> live-conn-download: "";
+    in-out property <float> live-conn-up-ratio: 0.0;
+    in-out property <bool> live-conn-has-traffic: false;
 
     // GET /v1/dns/query interactive live DNS tester
     in-out property <string> dns-query-name: "example.com";

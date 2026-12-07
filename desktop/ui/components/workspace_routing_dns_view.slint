@@ -1,4 +1,6 @@
 import { ListView } from "std-widgets.slint";
+import { CommandPaletteState } from "../command_palette_state.slint";
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
@@ -14,6 +16,8 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
     in-out property <int> sub-tab: 0; // 0: Rules | 1: Rule-Sets
     callback open-rule-simulator();
 
+    property <bool> compact: root.width < 780px;
+
     spacing: Theme.space-md;
 
     // 1. Routing Scheme Picker Bar
@@ -28,7 +32,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
             padding: 12px;
             spacing: 10px;
 
-            HorizontalLayout {
+            if !root.compact : HorizontalLayout {
                 spacing: 8px;
 
                 Text {
@@ -41,6 +45,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
 
                 FlexboxLayout {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     spacing: 6px;
                     for rs in WorkspaceState.routing-schemes : NexusChip {
                         chip-height: 26px;
@@ -84,10 +89,56 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                 }
             }
 
+            if root.compact : VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: I18n.t("路由方案", "Routing Scheme");
+                        font-size: 13px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
+                    }
+                    FlexboxLayout {
+                        horizontal-stretch: 1; min-width: 0px; spacing: 6px;
+                        for rs in WorkspaceState.routing-schemes : NexusChip {
+                            chip-height: 26px;
+                            label: rs.name + " (\{rs.rule-count})";
+                            active: rs.active;
+                            clicked => { WorkspaceState.select-routing-scheme(rs.id); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    NexusInput {
+                        horizontal-stretch: 1; min-width: 80px;
+                        text <=> WorkspaceState.new-scheme-name;
+                        placeholder-text: I18n.t("方案名", "Scheme name");
+                    }
+                    NexusButton {
+                        btn-height: 28px; has-icon: true; icon: @image-url("../icons/plus.svg");
+                        label: I18n.t("新建", "New"); primary: true;
+                        clicked => {
+                            WorkspaceState.create-routing-scheme(WorkspaceState.new-scheme-name);
+                            WorkspaceState.new-scheme-name = "";
+                        }
+                    }
+                    NexusButton {
+                        btn-height: 28px; label: I18n.t("复制", "Duplicate");
+                        clicked => { WorkspaceState.duplicate-routing-scheme(WorkspaceState.active-scheme-id); }
+                    }
+                    IconActionButton {
+                        size: 28px; icon: @image-url("../icons/trash.svg");
+                        label: I18n.t("删除方案", "Delete Scheme"); danger: true;
+                        enabled: WorkspaceState.routing-schemes.length > 1;
+                        clicked => { WorkspaceState.delete-routing-scheme(WorkspaceState.active-scheme-id); }
+                    }
+                }
+            }
+
             Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
             // Scheme Default Target & Domain Strategy + Simulator button
-            HorizontalLayout {
+            if !root.compact : HorizontalLayout {
                 spacing: 10px;
 
                 Text {
@@ -135,6 +186,55 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     icon: @image-url("../icons/bolt.svg");
                     label: I18n.t("规则诊断", "Rule Test");
                     clicked => { root.open-rule-simulator(); }
+                }
+            }
+
+            if root.compact : VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: I18n.t("默认出站", "Default Outbound");
+                        font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
+                    }
+                    NexusButton {
+                        btn-height: 28px;
+                        label: WorkspaceState.routing-default-target-name != ""
+                            ? WorkspaceState.routing-default-target-name : I18n.t("代理", "Proxy");
+                        clicked => { WorkspaceState.open-picker("scheme-default"); }
+                    }
+                    Text {
+                        text: I18n.t("域名策略", "Domain Strategy");
+                        font-size: 12px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center;
+                    }
+                    NexusSelect {
+                        horizontal-stretch: 1; min-width: 112px;
+                        mono: false;
+                        options: ["as-is", "ip-if-non-match", "ip-on-demand"];
+                        labels: [I18n.t("按域名", "Domain Only"), I18n.t("未命中时解析 IP", "IP on Miss"), I18n.t("按需解析 IP", "IP on Demand")];
+                        display-text: WorkspaceState.routing-domain-strategy == "ip-if-non-match"
+                            ? I18n.t("未命中时解析 IP", "IP on Miss")
+                            : WorkspaceState.routing-domain-strategy == "ip-on-demand"
+                            ? I18n.t("按需解析 IP", "IP on Demand")
+                            : I18n.t("按域名", "Domain Only");
+                        current-value <=> WorkspaceState.routing-domain-strategy;
+                        selected(v) => { WorkspaceState.save-routing-scheme-meta(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SlidingSegmentBar {
+                        width: 172px; bar-height: 28px;
+                        options: [I18n.t("规则", "Rules"), I18n.t("规则集", "Rule-Sets")];
+                        current-index: root.sub-tab;
+                        selected(i) => { root.sub-tab = i; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    NexusButton {
+                        btn-height: 28px; has-icon: true; icon: @image-url("../icons/bolt.svg");
+                        label: I18n.t("规则诊断", "Rule Test");
+                        clicked => { root.open-rule-simulator(); }
+                    }
                 }
             }
         }
@@ -220,21 +320,30 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
             if WorkspaceState.routing-rules.length > 0 : rlv := ListView {
                 width: 100%; height: 100%;
                 for rule[idx] in WorkspaceState.routing-rules : Rectangle {
+                    property <bool> is-matched:
+                        (ControlInspectState.matched-rule-index >= 0 && idx == ControlInspectState.matched-rule-index)
+                        || (ControlInspectState.matched-rule-summary != "" && rule.match-summary == ControlInspectState.matched-rule-summary);
                     width: rlv.visible-width;
                     height: 44px;
-                    background: Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;
+                    background: is-matched ? Theme.selected-bg : (Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg);
+
+                    if is-matched : Rectangle {
+                        x: 0px; y: 0px; width: 2px; height: parent.height - 1px; background: Theme.accent;
+                    }
 
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 8px;
 
                         NexusSwitch {
                             checked: rule.enabled;
+                            enabled: !rule.locked;
+                            auto-toggle: false;
                             toggled => { WorkspaceState.toggle-routing-rule(rule.id, !rule.enabled); }
                         }
 
                         Rectangle {
                             width: 82px; height: 22px; y: (parent.height - self.height) / 2;
-                            border-radius: Theme.radius-xs;
+                            border-radius: Theme.radius-sm;
                             background: rule.target-missing ? Theme.error-bg : Theme.well-bg;
                             Text {
                                 width: 100%; height: 100%;
@@ -257,6 +366,11 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                             width: 72px;
                             text: rule.scope == "dns_only" ? "DNS" : rule.scope == "routing_only" ? I18n.t("仅路由", "Route") : I18n.t("路由+DNS", "Both");
                             font-size: 10.5px; color: Theme.text-muted; horizontal-alignment: right; vertical-alignment: center;
+                        }
+
+                        if rule.probe-domain != "" : IconActionButton {
+                            size: 24px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断域名", "Probe DNS");
+                            clicked => { CommandPaletteState.open-with-query(rule.probe-domain); }
                         }
 
                         if !rule.locked : IconActionButton {

@@ -8,7 +8,7 @@ namespace desktop_ui_helpers {
         if (d.empty()) return tr(en, "存储不可用，未保存", "Storage unavailable");
         auto low = lower_ascii(d);
         if (low.contains("sqlite") || low.contains("wal") || low.contains("host_kv") || low.contains("database") || low.contains("constraint")) {
-            return tr(en, "无法写入本地配置存储", "Failed to save to local storage");
+            return tr(en, "本地存储写入失败", "Storage write failed");
         }
         return tr(en, "保存失败: ", "Save failed: ") + d;
     }
@@ -58,7 +58,7 @@ namespace desktop_ui_helpers {
         bool const busy = ctx.host_transition_busy.load(std::memory_order_acquire);
         bool const en = is_en_ui(ctx.ui);
         auto msg = busy
-            ? tr(en, "TUN 切换进行中，请稍后再保存", "TUN transition in progress; retry shortly")
+            ? tr(en, "TUN 切换中，请稍候", "TUN busy; retry shortly")
             : storage_error_text(ctx, ctx.db ? err : ctx.db_open_error);
         if (err_out) *err_out = msg;
         ctx.ui.set_diagnostic_ok(false);

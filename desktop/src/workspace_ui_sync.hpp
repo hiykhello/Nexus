@@ -4,42 +4,9 @@
 #include "workspace_ui_helpers.hpp"
 #include "workspace_persist_guard.hpp"
 #include "workspace_staging_guards.hpp"
+#include "workspace_ui_context.hpp"
 
 namespace desktop_ui_helpers {
-    struct WorkspaceUiContext {
-        nexus_ui::AppWindow& ui;
-        slint::ComponentWeakHandle<nexus_ui::AppWindow> weak_ui;
-        desktop::AsyncWorker& worker;
-        desktop::CoreSupervisor& supervisor;
-        desktop::HttpControlClient& http_ctrl;
-        RateTracker& rate_tracker;
-        std::optional<std::chrono::steady_clock::time_point>& core_started_at;
-        std::atomic<bool>& lifecycle_busy;
-        desktop::DesktopPaths paths;
-        std::filesystem::path config_path;
-        std::function<void()>& sync_tray;
-        desktop::ClientDatabase* db = nullptr;
-
-        std::filesystem::path secrets_dir;
-        desktop::WorkspaceDocument doc;
-        desktop::DesktopHostConfig host;
-        desktop::TelemetryStoreData telemetry;
-        std::string running_selector_tag = "proxy";
-        std::vector<std::string> running_selector_members;
-        std::vector<std::string> last_secret_files;
-        desktop::SystemProxyController* sys_proxy = nullptr;
-        std::vector<desktop::OutboundGroupSnapshot>* cached_groups = nullptr;
-        MemberModelPipeline* member_models = nullptr;
-        std::unordered_set<std::string>* pinned_members = nullptr;
-        std::unordered_set<std::string> picker_selected_ids;
-        std::uint64_t last_control_generation = 0;
-        std::string db_open_error;
-        std::atomic<bool> host_transition_busy{false};
-        std::vector<std::function<void()>> deferred_host_commits;
-        DeferredRecomposeState deferred_recompose;
-        std::function<void(std::string, bool)> run_deferred_recompose;
-        ImportCancellationToken ovpn_import_token;
-    };
 
     inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) -> bool {
         return desktop::has_enabled_canonical_inbound(h);
@@ -146,29 +113,42 @@ namespace desktop_ui_helpers {
         auto ids = resolve_group_members_offline(ctx.doc, *grp);
         auto pins = extract_group_pins(grp->tag, ctx.pinned_members);
         std::vector<nexus_ui::OutboundMemberItem> rows;
+        std::vector<LatencySample> samples;
         rows.reserve(ids.size());
+        samples.reserve(ids.size());
+        int healthy_cnt = 0;
         for (auto const& mid : ids) {
             std::string tag = desktop::resolve_target_tag(ctx.doc, mid);
             if (tag.empty()) tag = mid;
             std::string disp = desktop::resolve_display_name(ctx.doc, mid, en);
             int lat = delays.contains(mid) ? delays[mid] : -1;
+            if (lat > 0) ++healthy_cnt;
+            samples.push_back({lat, lat == 0});
             bool const sel = (grp->selected_target == mid || grp->selected_target == tag);
             rows.push_back({
                 slint::SharedString(tag), slint::SharedString(disp),
-                slint::SharedString(lat > 0 ? "healthy" : "unknown"),
+                slint::SharedString(lat > 0 ? "healthy" : (lat == 0 ? "timeout" : "unknown")),
                 lat, -1, false, sel, false, pins.contains(tag),
             });
         }
+        auto spec = compute_latency_spectrum(samples);
         ctx.ui.set_selected_group(slint::SharedString(grp->tag));
         ctx.ui.set_selected_group_name(slint::SharedString(grp->name.empty() ? grp->tag : grp->name));
         ctx.ui.set_selected_group_mode(slint::SharedString(grp->mode.empty() ? "selector" : grp->mode));
         ctx.ui.set_selected_group_canonical(grp->id == "grp_proxy" || grp->tag == "proxy");
+        ctx.ui.set_active_group_healthy(healthy_cnt);
+        ctx.ui.set_active_group_total(static_cast<int>(ids.size()));
         ctx.member_models->replace(rows, std::string_view(ctx.ui.get_member_filter()), std::string_view(ctx.ui.get_member_sort()));
+        ctx.ui.set_active_group_fastest_ms(ctx.member_models->fastest_latency_ms());
+        ctx.ui.global<nexus_ui::TelemetryWaveState>().set_spectrum({
+            spec.fast_ratio, spec.good_ratio, spec.mid_ratio, spec.slow_ratio, spec.timeout_ratio,
+            spec.p50_ms, spec.max_ms, spec.has_data,
+        });
     }
 
     inline auto mirror_live_groups_to_db(
         WorkspaceUiContext& ctx,
-        std::vector<desktop::OutboundGroupSnapshot> const& groups) -> void {
+        std::vector<desktop::OutboundGroupSnapshot> const& groups) -> bool {
         bool doc_changed = false;
         for (auto const& lg : groups) {
             if (lg.active.empty()) continue;
@@ -187,6 +167,7 @@ namespace desktop_ui_helpers {
         if (doc_changed) {
             ctx.telemetry.active_profile_id = active_proxy_selected_id(ctx.doc);
         }
+        return doc_changed;
     }
 
     inline auto sync_storage_paths_to_ui(WorkspaceUiContext& ctx) -> void {
@@ -201,11 +182,14 @@ namespace desktop_ui_helpers {
         ws.set_path_core_source(slint::SharedString(desktop::core_binary_source_label(ctx.paths.core_source, en)));
         ws.set_path_portable(ctx.paths.portable);
         ws.set_override_core_binary(slint::SharedString(ctx.paths.overrides.core_binary_path));
+        ws.set_override_config_dir(slint::SharedString(ctx.paths.overrides.config_dir));
         ws.set_override_data_dir(slint::SharedString(ctx.paths.overrides.data_dir));
+        ws.set_override_cache_dir(slint::SharedString(ctx.paths.overrides.cache_dir));
         ws.set_override_log_dir(slint::SharedString(ctx.paths.overrides.log_dir));
     }
 
     inline auto sync_workspace_to_ui(WorkspaceUiContext& ctx) -> void {
+        ensure_workspace_models_bound(ctx);
         bool const en = is_en_ui(ctx.ui);
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
         std::unordered_map<std::string, std::string> sub_names;
@@ -270,9 +254,9 @@ namespace desktop_ui_helpers {
             std::ranges::stable_sort(filt_rows, [](auto const& a, auto const& b) { return std::string_view(a.name) < std::string_view(b.name); });
         }
         ws.set_manual_outbound_count(manual_count);
-        ws.set_outbounds(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(all_rows)));
-        ws.set_filtered_outbounds(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(filt_rows)));
-        ws.set_dash_outbounds(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(dash_rows)));
+        sync_vector_model(*ctx.outbounds_model, all_rows);
+        sync_vector_model(*ctx.filtered_outbounds_model, filt_rows);
+        sync_vector_model(*ctx.dash_outbounds_model, dash_rows);
 
         std::vector<nexus_ui::WorkspaceGroupRow> g_rows;
         g_rows.reserve(ctx.doc.groups.size());
@@ -285,7 +269,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(g.selected_target), slint::SharedString(sel_name), g.id == "grp_proxy" || g.tag == "proxy",
             });
         }
-        ws.set_ws_groups(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceGroupRow>>(std::move(g_rows)));
+        sync_vector_model(*ctx.ws_groups_model, g_rows);
         if (rail_kind == "group") sync_offline_group_members_to_ui(ctx, rail_id);
 
         std::vector<nexus_ui::WorkspaceSubRow> s_rows;
@@ -311,7 +295,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(s.exclude_regex), slint::SharedString(s.user_agent), s.enabled,
             });
         }
-        ws.set_subscriptions(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceSubRow>>(std::move(s_rows)));
+        sync_vector_model(*ctx.subscriptions_model, s_rows);
 
         std::vector<nexus_ui::WorkspaceRoutingRow> rs_rows;
         std::vector<nexus_ui::WorkspaceRuleRow> rule_rows;
@@ -335,10 +319,12 @@ namespace desktop_ui_helpers {
                     : !r.protocols.empty() ? join_csv(r.protocols) : join_csv(r.networks);
                 bool const miss = r.target != "direct" && r.target != "block" && r.target != "proxy" &&
                     !desktop::find_group(ctx.doc, r.target) && !desktop::find_outbound(ctx.doc, r.target);
+                std::string probe_dom = !r.domains.empty() ? extract_rule_probe_domain(match) : std::string{};
                 rule_rows.push_back({
                     slint::SharedString(r.id), slint::SharedString(r.scope),
                     slint::SharedString(desktop::resolve_display_name(ctx.doc, r.target, en)), miss,
-                    slint::SharedString(match), slint::SharedString(join_csv(r.desktop_process)),
+                    slint::SharedString(match), slint::SharedString(probe_dom),
+                    slint::SharedString(join_csv(r.desktop_process)),
                     r.tls_fragment, r.locked, r.enabled,
                 });
             }
@@ -350,8 +336,8 @@ namespace desktop_ui_helpers {
             ws.set_routing_default_target(slint::SharedString(act_rs->default_target));
             ws.set_routing_default_target_name(slint::SharedString(desktop::resolve_display_name(ctx.doc, act_rs->default_target, en)));
         }
-        ws.set_routing_schemes(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceRoutingRow>>(std::move(rs_rows)));
-        ws.set_routing_rules(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceRuleRow>>(std::move(rule_rows)));
+        sync_vector_model(*ctx.routing_schemes_model, rs_rows);
+        sync_vector_model(*ctx.routing_rules_model, rule_rows);
 
         std::vector<nexus_ui::WorkspaceRuleSetRow> asset_rows;
         for (auto const& a : ctx.doc.rule_sets) {
@@ -361,7 +347,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(a.http_client), static_cast<int>(a.update_interval_ms / 60000),
             });
         }
-        ws.set_rule_sets(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceRuleSetRow>>(std::move(asset_rows)));
+        sync_vector_model(*ctx.rule_sets_model, asset_rows);
 
         std::vector<nexus_ui::WorkspaceRawConfigRow> raw_rows;
         auto const active_raw_id = desktop::active_raw_config_id(ctx.doc);
@@ -375,7 +361,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(rc.subscription_id), rc.untrusted, rc.override_dns, act, lines,
             });
         }
-        ws.set_raw_configs(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceRawConfigRow>>(std::move(raw_rows)));
+        sync_vector_model(*ctx.raw_configs_model, raw_rows);
         ws.set_raw_config_active(desktop::is_raw_config_mode(ctx.doc));
         ws.set_raw_config_active_name(slint::SharedString(active_raw_name));
 
