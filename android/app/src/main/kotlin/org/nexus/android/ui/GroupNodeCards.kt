@@ -39,7 +39,7 @@ import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.ui.theme.NexusTheme
 
 /**
- * Clean FlClash Bento Policy Group Summary Card (24dp corners, zero rainbow spectrum bar).
+ * Bento-styled Policy Group Summary Card preserving Nexus P50 & 5-tier LatencySpectrumBar.
  */
 @Composable
 internal fun GroupSummaryStrip(
@@ -109,12 +109,26 @@ internal fun GroupSummaryStrip(
                     if (activeMember != null && activeMember.latencyMs > 0L) {
                         LatencyReadoutText(latencyMs = activeMember.latencyMs, state = activeMember.state)
                     }
-                    StatusPill(
-                        text = "${stats.healthyCount}/${stats.total}",
-                        containerColor = if (stats.healthyCount > 0) ext.successContainer else ext.mutedContainer,
-                        contentColor = if (stats.healthyCount > 0) ext.success else ext.muted,
-                        mono = true,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        stats.p50Ms?.let { p50 ->
+                            val p50Tier = classifyLatencyTier(p50, "ok")
+                            StatusPill(
+                                text = "P50 ${p50}ms",
+                                containerColor = latencyTierContainerColor(p50Tier, ext),
+                                contentColor = latencyTierContentColor(p50Tier, ext),
+                                mono = true,
+                            )
+                        }
+                        StatusPill(
+                            text = "${stats.healthyCount}/${stats.total}",
+                            containerColor = if (stats.healthyCount > 0) ext.successContainer else ext.mutedContainer,
+                            contentColor = if (stats.healthyCount > 0) ext.success else ext.muted,
+                            mono = true,
+                        )
+                    }
                 }
             }
             if (isProbing) {
@@ -127,6 +141,14 @@ internal fun GroupSummaryStrip(
                         .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = ext.insetSurface,
+                )
+            } else if (stats.total > 0) {
+                LatencySpectrumBar(
+                    stats = stats,
+                    height = 4.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 12.dp),
                 )
             }
         }
@@ -189,6 +211,9 @@ internal fun GroupRailCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (stats.total > 0) {
+                LatencySpectrumBar(stats = stats, height = 3.dp)
+            }
         }
     }
 }
