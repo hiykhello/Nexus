@@ -1,4 +1,5 @@
 module;
+#include <openssl/err.h>
 #include <openssl/hpke.h>
 
 export module crypto.hpke_sender;
@@ -30,7 +31,7 @@ export namespace crypto {
             if (!sender.context_ || !EVP_HPKE_CTX_setup_sender(sender.context_.get(), sender.encapsulation_.data(),
                     &length, sender.encapsulation_.size(), EVP_hpke_x25519_hkdf_sha256(), EVP_hpke_hkdf_sha256(),
                     aead, recipient.data(), recipient.size(), info.data(), info.size()) ||
-                length != sender.encapsulation_.size()) return {};
+                length != sender.encapsulation_.size()) { ERR_clear_error(); return {}; }
             return sender;
         }
 
@@ -43,8 +44,12 @@ export namespace crypto {
             if (!context_ || output.size() < plaintext.size() || output.size() - plaintext.size() != overhead)
                 return false;
             std::size_t length = 0;
-            return EVP_HPKE_CTX_seal(context_.get(), output.data(), &length, output.size(), plaintext.data(),
-                                     plaintext.size(), aad.data(), aad.size()) && length == output.size();
+            if (!EVP_HPKE_CTX_seal(context_.get(), output.data(), &length, output.size(), plaintext.data(),
+                                   plaintext.size(), aad.data(), aad.size()) || length != output.size()) {
+                ERR_clear_error();
+                return false;
+            }
+            return true;
         }
     };
 }

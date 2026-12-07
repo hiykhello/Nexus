@@ -164,11 +164,20 @@ export namespace rules::srs_detail {
         auto bitmap = words();
         if (!bitmap) return std::unexpected(std::move(bitmap.error()));
         auto count = reader.varint();
-        if (!count || *count > reader.input.size() - reader.offset || *count >= max_input_bytes)
+        constexpr std::size_t max_trie_labels = max_rules * 4u;
+        if (!count || *count > reader.input.size() - reader.offset || *count >= max_input_bytes || *count > max_trie_labels)
             return failure("invalid SRS domain labels");
         auto labels = reader.input.subspan(reader.offset, static_cast<std::size_t>(*count));
         reader.offset += static_cast<std::size_t>(*count);
         if (labels.empty() || bitmap->empty()) return failure("empty SRS domain trie");
+        std::size_t const rem_rules = reader.nodes < max_rules ? (max_rules - reader.nodes) : 0u;
+        std::size_t leaf_bits = 0;
+        for (auto word : *leaves) {
+            leaf_bits += static_cast<std::size_t>(std::popcount(word));
+            if (leaf_bits > rem_rules)
+                return std::unexpected(Error{ErrorCode::limit, "SRS rule count exceeds limit"});
+        }
+        if (leaf_bits == 0) return failure("SRS domain set has no leaves");
         auto bit = [](std::vector<std::uint64_t> const& values, std::size_t index) {
             return index / 64 < values.size() && (values[index / 64] & (std::uint64_t{1} << (index % 64))) != 0;
         };
@@ -200,8 +209,14 @@ export namespace rules::srs_detail {
             if (bit(*leaves, i)) return failure("extra SRS domain leaves");
         if (bit(*leaves, 0)) return failure("empty SRS domain");
         std::vector<SuccinctLeaf> out;
+        out.reserve(leaf_bits);
+        constexpr std::size_t max_leaf_bytes = 64u * 1024u * 1024u;
+        std::size_t total_leaf_bytes = 0;
         for (std::size_t i = 1; i < nodes.size(); ++i) {
             if (!bit(*leaves, i)) continue;
+            total_leaf_bytes += nodes[i].depth;
+            if (out.size() >= rem_rules || total_leaf_bytes > max_leaf_bytes)
+                return std::unexpected(Error{ErrorCode::limit, "SRS domain trie exceeds memory or rule limit"});
             std::string name;
             name.reserve(nodes[i].depth);
             for (auto cursor = i; cursor; cursor = nodes[cursor].parent)

@@ -35,10 +35,12 @@ namespace rules {
             return h;
         }
 
-        auto append_v4_cidrs(std::uint32_t lo, std::uint32_t hi, bool match_source, std::vector<Rule>& out) -> void {
+        auto append_v4_cidrs(std::uint32_t lo, std::uint32_t hi, bool match_source, std::vector<Rule>& out,
+                             std::size_t max_count) -> bool {
             std::uint64_t cur = lo, end = hi;
             std::string type = match_source ? "source-ip-cidr" : "ip-cidr";
             while (cur <= end) {
+                if (out.size() >= max_count) return false;
                 unsigned tz = cur == 0 ? 32u : static_cast<unsigned>(std::countr_zero(cur));
                 std::uint64_t rem = end - cur + 1;
                 unsigned max_k = rem >= (std::uint64_t{1} << 32) ? 32u : static_cast<unsigned>(63 - std::countl_zero(rem));
@@ -51,6 +53,7 @@ namespace rules {
                 out.push_back({type, std::format("{}.{}.{}.{}/{}", a, b, c, d, prefix), {}});
                 cur += (std::uint64_t{1} << k);
             }
+            return true;
         }
 
         using V6Bytes = std::array<std::uint8_t, 16>;
@@ -83,9 +86,11 @@ namespace rules {
             wrapped = carry != 0;
             return cur;
         }
-        auto append_v6_cidrs(V6Bytes cur, V6Bytes const& end, bool match_source, std::vector<Rule>& out) -> void {
+        auto append_v6_cidrs(V6Bytes cur, V6Bytes const& end, bool match_source, std::vector<Rule>& out,
+                             std::size_t max_count) -> bool {
             std::string type = match_source ? "source-ip-cidr" : "ip-cidr";
             for (;;) {
+                if (out.size() >= max_count) return false;
                 unsigned k = v6_ctz(cur);
                 while (k > 0 && !v6_fits_block(cur, end, k)) --k;
                 unsigned prefix = 128u - k;
@@ -95,6 +100,7 @@ namespace rules {
                 cur = v6_add_pow2(cur, k, wrapped);
                 if (wrapped || cur > end) break;
             }
+            return true;
         }
     }
 
@@ -416,15 +422,19 @@ namespace rules {
             set.rules.push_back({"domain-suffix", std::string(mm.suffix_at(i)), {}});
         for (std::uint32_t i = 0; i < mm.v4_count(); ++i) {
             auto [lo, hi] = mm.v4_at(i);
-            append_v4_cidrs(lo, hi, mm.ip_cidr_match_source(), set.rules);
+            if (!append_v4_cidrs(lo, hi, mm.ip_cidr_match_source(), set.rules, max_rules))
+                return std::unexpected(Error{ErrorCode::limit, "NXMM IPv4 CIDR expansion exceeds rule limit"});
         }
         for (std::uint32_t i = 0; i < mm.v6_count(); ++i) {
             auto [lo, hi] = mm.v6_at(i);
-            append_v6_cidrs(lo, hi, mm.ip_cidr_match_source(), set.rules);
+            if (!append_v6_cidrs(lo, hi, mm.ip_cidr_match_source(), set.rules, max_rules))
+                return std::unexpected(Error{ErrorCode::limit, "NXMM IPv6 CIDR expansion exceeds rule limit"});
         }
         if (mm.tail_beve_bytes() > 0) {
             auto tail = parse_beve(mm.tail_beve());
             if (!tail) return std::unexpected(std::move(tail.error()));
+            if (tail->rules.size() > max_rules || set.rules.size() > max_rules - tail->rules.size())
+                return std::unexpected(Error{ErrorCode::limit, "NXMM ruleset exceeds rule limit"});
             for (auto& r : tail->rules) set.rules.push_back(std::move(r));
         }
         return normalize_set(std::move(set));

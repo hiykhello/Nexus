@@ -71,7 +71,7 @@ export namespace crypto {
             if (key.size()!=boringssl::EVP_AEAD_key_length(cipher)) return std::unexpected(Error::invalid_key);
             clear();
             if (!boringssl::EVP_AEAD_CTX_init(&context_,cipher,key.data(),key.size(),16,nullptr)) {
-                clear(); return std::unexpected(Error::backend_failure);
+                boringssl::ERR_clear_error(); clear(); return std::unexpected(Error::backend_failure);
             }
             valid_=true; return {};
         }

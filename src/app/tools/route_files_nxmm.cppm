@@ -3,6 +3,7 @@ export module cli.route_files_nxmm;
 import std;
 import blake3;
 import config;
+import platform.os_fs;
 import rules;
 import rules.rule_input;
 import cli.tun_route_sets;
@@ -86,47 +87,10 @@ export namespace cli::nxmm_detail {
 
     auto write_sidecar_atomic(std::filesystem::path const& path, std::string_view data) noexcept -> bool {
         try {
-            std::error_code ec;
             auto dir = path.parent_path();
             if (dir.empty()) return false;
-            auto root = dir.parent_path();
-            if (!root.empty() && !std::filesystem::exists(root, ec) && !ec) {
-                if (std::filesystem::create_directories(root, ec) && !ec)
-                    std::filesystem::permissions(root, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-                if (ec) return false;
-            }
-            ec.clear();
-            bool created = std::filesystem::create_directories(dir, ec);
-            if (ec) return false;
-            if (created) std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-            ec.clear();
-            if (std::filesystem::is_symlink(dir, ec) || ec) return false;
-            static std::atomic<std::uint64_t> counter{0};
-            auto seq = counter.fetch_add(1, std::memory_order_relaxed);
-            auto stamp = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-            auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-            auto tmp = dir / std::format("{}.tmp.{}.{}.{}", path.filename().string(), stamp, tid, seq);
-            {
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                if (!out) return false;
-                out.write(data.data(), static_cast<std::streamsize>(data.size()));
-                out.flush();
-                if (!out.good()) {
-                    out.close();
-                    std::filesystem::remove(tmp, ec);
-                    return false;
-                }
-            }
-            std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                std::filesystem::perm_options::replace, ec);
-            ec.clear();
-            std::filesystem::rename(tmp, path, ec);
-            if (ec) {
-                std::error_code rm_ec;
-                std::filesystem::remove(tmp, rm_ec);
-                return std::filesystem::is_regular_file(path, rm_ec) && !rm_ec;
-            }
-            return true;
+            if (!platform::ensure_private_directory(dir)) return false;
+            return platform::write_private_file_atomic(path, data, true).has_value();
         } catch (...) {
             return false;
         }

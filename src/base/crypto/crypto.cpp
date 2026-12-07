@@ -30,14 +30,14 @@ namespace crypto {
                 return std::unexpected(Error::invalid_length);
             std::unique_ptr<EVP_AEAD_CTX, decltype(&EVP_AEAD_CTX_free)> ctx(
                 EVP_AEAD_CTX_new(cipher,key.data(),key.size(),evp_aead_default_tag_length), EVP_AEAD_CTX_free);
-            if (!ctx) return std::unexpected(Error::backend_failure);
+            if (!ctx) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
             Bytes output(encrypt ? input.size()+overhead : input.size());
             std::size_t length=0;
             int ok=encrypt ? EVP_AEAD_CTX_seal(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size())
                            : EVP_AEAD_CTX_open(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size());
-            if (!ok) { cleanse(output); return std::unexpected(encrypt ? Error::backend_failure : Error::authentication_failed); }
+            if (!ok) { ERR_clear_error(); cleanse(output); return std::unexpected(encrypt ? Error::backend_failure : Error::authentication_failed); }
             output.resize(length); return output;
         }
     }
@@ -55,7 +55,7 @@ namespace crypto {
         return *this;
     }
     auto random_bytes(std::span<std::uint8_t> output) -> std::expected<void, Error> {
-        if (!output.empty() && RAND_bytes(output.data(),output.size()) != 1) return std::unexpected(Error::backend_failure);
+        if (!output.empty() && RAND_bytes(output.data(),output.size()) != 1) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return {};
     }
     auto X25519Private::generate() -> std::expected<X25519Private, Error> {
@@ -105,36 +105,38 @@ namespace crypto {
     auto DigestContext::create(Hash hash) -> std::expected<DigestContext, Error> {
         auto* type=md(hash); if (!type) return std::unexpected(Error::unsupported_algorithm);
         std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-        if (!context || !EVP_DigestInit_ex(context.get(),type,nullptr)) return std::unexpected(Error::backend_failure);
+        if (!context || !EVP_DigestInit_ex(context.get(),type,nullptr)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return DigestContext(context.release(),EVP_MD_size(type));
     }
     auto DigestContext::update(std::span<std::uint8_t const> input) -> std::expected<void, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         if (!input.empty() && !EVP_DigestUpdate(context_,input.data(),input.size())) {
-            failed_=true; return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); failed_=true; return std::unexpected(Error::backend_failure);
         }
         return {};
     }
     auto DigestContext::snapshot() const -> std::expected<Bytes, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> copy(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-        if (!copy || !EVP_MD_CTX_copy_ex(copy.get(),context_)) return std::unexpected(Error::backend_failure);
+        if (!copy || !EVP_MD_CTX_copy_ex(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         Bytes output(size_); unsigned int length=0;
-        if (!EVP_DigestFinal_ex(copy.get(),output.data(),&length) || length!=output.size()) return std::unexpected(Error::backend_failure);
+        if (!EVP_DigestFinal_ex(copy.get(),output.data(),&length) || length!=output.size()) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return output;
     }
     auto digest(Hash hash, std::span<std::uint8_t const> input) -> std::expected<Bytes, Error> {
         auto* type=md(hash); if (!type) return std::unexpected(Error::unsupported_algorithm);
         Bytes result(EVP_MD_size(type)); unsigned int length=0;
-        if (!EVP_Digest(input.data(),input.size(),result.data(),&length,type,nullptr) || length!=result.size())
-            return std::unexpected(Error::backend_failure);
+        if (!EVP_Digest(input.data(),input.size(),result.data(),&length,type,nullptr) || length!=result.size()) {
+            ERR_clear_error(); return std::unexpected(Error::backend_failure);
+        }
         return result;
     }
     auto md5_fingerprint(std::span<std::uint8_t const> input) -> std::expected<std::array<std::uint8_t,16>,Error> {
         std::array<std::uint8_t,16> result{};
         unsigned int length=0;
-        if (!EVP_Digest(input.data(),input.size(),result.data(),&length,EVP_md5(),nullptr) || length!=result.size())
-            return std::unexpected(Error::backend_failure);
+        if (!EVP_Digest(input.data(),input.size(),result.data(),&length,EVP_md5(),nullptr) || length!=result.size()) {
+            ERR_clear_error(); return std::unexpected(Error::backend_failure);
+        }
         return result;
     }
     HmacSha1Context::HmacSha1Context(HMAC_CTX* context) noexcept : context_(context) {}
@@ -150,15 +152,16 @@ namespace crypto {
     auto HmacSha1Context::create(std::span<std::uint8_t const> key) -> std::expected<HmacSha1Context, Error> {
         static constexpr std::uint8_t dummy = 0;
         std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> context(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!context || !HMAC_Init_ex(context.get(),key.empty() ? &dummy : key.data(),key.size(),EVP_sha1(),nullptr))
-            return std::unexpected(Error::backend_failure);
+        if (!context || !HMAC_Init_ex(context.get(),key.empty() ? &dummy : key.data(),key.size(),EVP_sha1(),nullptr)) {
+            ERR_clear_error(); return std::unexpected(Error::backend_failure);
+        }
         return HmacSha1Context(context.release());
     }
     auto HmacSha1Context::reset(std::span<std::uint8_t const> key) -> std::expected<void, Error> {
         static constexpr std::uint8_t dummy = 0;
         if (!context_) return std::unexpected(Error::invalid_state);
         if (!HMAC_Init_ex(context_,key.empty() ? &dummy : key.data(),key.size(),EVP_sha1(),nullptr)) {
-            failed_=true; return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); failed_=true; return std::unexpected(Error::backend_failure);
         }
         failed_=false;
         return {};
@@ -166,23 +169,24 @@ namespace crypto {
     auto HmacSha1Context::update(std::span<std::uint8_t const> input) -> std::expected<void, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         if (!input.empty() && !HMAC_Update(context_,input.data(),input.size())) {
-            failed_=true; return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); failed_=true; return std::unexpected(Error::backend_failure);
         }
         return {};
     }
     auto HmacSha1Context::snapshot() const -> std::expected<std::array<std::uint8_t, 20>, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> copy(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) return std::unexpected(Error::backend_failure);
+        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         std::array<std::uint8_t,20> output{}; unsigned int length=0;
-        if (!HMAC_Final(copy.get(),output.data(),&length) || length!=output.size())
-            return std::unexpected(Error::backend_failure);
+        if (!HMAC_Final(copy.get(),output.data(),&length) || length!=output.size()) {
+            ERR_clear_error(); return std::unexpected(Error::backend_failure);
+        }
         return output;
     }
     auto HmacSha1Context::clone() const -> std::expected<HmacSha1Context, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
         std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> copy(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) return std::unexpected(Error::backend_failure);
+        if (!copy || !HMAC_CTX_copy(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return HmacSha1Context(copy.release());
     }
     auto hmac(Hash hash, std::span<std::uint8_t const> key, std::span<std::uint8_t const> input) -> std::expected<Bytes, Error> {
@@ -190,7 +194,7 @@ namespace crypto {
         auto* type=md(hash); if (!type) return std::unexpected(Error::unsupported_algorithm);
         Bytes result(EVP_MD_size(type)); unsigned int length=0;
         if (!HMAC(type,key.empty() ? &dummy : key.data(),key.size(),input.empty() ? &dummy : input.data(),input.size(),result.data(),&length) || length!=result.size()) {
-            cleanse(result); return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); cleanse(result); return std::unexpected(Error::backend_failure);
         }
         return result;
     }
@@ -203,7 +207,7 @@ namespace crypto {
         auto* type=md(hash); if (!type) return std::unexpected(Error::unsupported_algorithm);
         Bytes result(EVP_MD_size(type)); std::size_t length=0;
         if (!HKDF_extract(result.data(),&length,type,secret.data(),secret.size(),salt.data(),salt.size()) || length!=result.size()) {
-            cleanse(result); return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); cleanse(result); return std::unexpected(Error::backend_failure);
         }
         return result;
     }
@@ -214,7 +218,7 @@ namespace crypto {
         if (prk.size()<size || length>255*size) return std::unexpected(Error::invalid_length);
         Bytes result(length);
         if (length && !HKDF_expand(result.data(),length,type,prk.data(),prk.size(),info.data(),info.size())) {
-            cleanse(result); return std::unexpected(Error::backend_failure);
+            ERR_clear_error(); cleanse(result); return std::unexpected(Error::backend_failure);
         }
         return result;
     }
@@ -228,7 +232,7 @@ namespace crypto {
         if (EVP_PBE_scrypt(password.empty() ? "" : password.data(), password.size(),
                            salt.empty() ? &dummy : salt.data(), salt.size(),
                            n, r, p, max_mem, out.data(), out.size()) != 1) {
-            cleanse(out);
+            ERR_clear_error(); cleanse(out);
             return std::unexpected(Error::backend_failure);
         }
         return out;

@@ -62,10 +62,14 @@ namespace tls {
             return std::unexpected(CertificateCompressionError::malformed);
         auto algorithm=static_cast<std::uint16_t>((std::uint16_t{message[4]}<<8)|message[5]);
         if (!offered(offer,algorithm)) return std::unexpected(CertificateCompressionError::unoffered);
+        auto compressed=message.subspan(header);
         auto size=read_u24(message,6);
-        if (size<4 || size>maximum_body) return std::unexpected(CertificateCompressionError::decompression);
+        constexpr std::size_t expansion_floor=32u*1024u;
+        constexpr std::size_t max_expansion_ratio=16u;
+        if (size<4 || size>maximum_body || (size>expansion_floor && size/max_expansion_ratio>compressed.size()))
+            return std::unexpected(CertificateCompressionError::decompression);
         std::vector<std::uint8_t> result(4+size);
-        if (!inflate(static_cast<CertificateCompression>(algorithm),message.subspan(header),std::span(result).subspan(4)))
+        if (!inflate(static_cast<CertificateCompression>(algorithm),compressed,std::span(result).subspan(4)))
             return std::unexpected(CertificateCompressionError::decompression);
         result[0]=11;
         result[1]=static_cast<std::uint8_t>(size>>16);
