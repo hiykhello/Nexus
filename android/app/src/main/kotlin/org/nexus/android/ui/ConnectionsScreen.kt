@@ -336,7 +336,6 @@ fun ConnectionsScreen(
                     modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(999.dp),
                     color = if (connections.isNotEmpty()) ext.dangerContainer else ext.wellSurface,
-                    border = BorderStroke(1.dp, if (connections.isNotEmpty()) ext.danger.copy(alpha = 0.40f) else ext.hairline),
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -441,8 +440,8 @@ fun ConnectionsScreen(
                             .padding(start = 14.dp, bottom = bottomPad + 8.dp),
                     ) {
                         OpticalCard(
-                            cornerRadius = 12.dp,
-                            borderColor = primary.copy(alpha = 0.55f),
+                            cornerRadius = 26.dp,
+                            borderColor = primary.copy(alpha = 0.45f),
                         ) {
                             ConnectionDetailContent(
                                 detail = detail,
@@ -469,8 +468,8 @@ fun ConnectionsScreen(
         ModalBottomSheet(
             onDismissRequest = dismissDetail,
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             ConnectionDetailContent(
                 detail = activeDetail,

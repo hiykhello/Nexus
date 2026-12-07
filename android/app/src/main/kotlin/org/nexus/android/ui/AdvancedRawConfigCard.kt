@@ -68,14 +68,14 @@ internal fun AdvancedRawConfigCard(
         editingRawId?.let { id -> doc.rawConfigs.firstOrNull { it.id == id } }
     }
 
-    OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("高级 · 原始配置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 FilledTonalButton(
                     onClick = { editingRawId = null; showEditor = true },
                     shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) { Text("新增") }
             }
 
@@ -85,9 +85,8 @@ internal fun AdvancedRawConfigCard(
                 doc.rawConfigs.forEach { rc ->
                     val active = rc.id == activeRawId
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = if (active) ext.warningContainer else ext.wellSurface,
-                        border = if (active) BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f)) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -172,7 +171,7 @@ private fun RawConfigEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -194,7 +193,7 @@ private fun RawConfigEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("名称") },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -203,13 +202,13 @@ private fun RawConfigEditorSheet(
                 onValueChange = { kdl = it },
                 label = { Text("配置内容") },
                 textStyle = NexusNumericStyles.codeBlock,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 minLines = 7,
                 maxLines = 14,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditorSwitchRow("未验证", untrusted) { untrusted = it }
                     HorizontalDivider(color = ext.hairline)
                     EditorSwitchRow("覆盖 DNS", overrideDns) { overrideDns = it }
@@ -217,7 +216,7 @@ private fun RawConfigEditorSheet(
             }
             Button(
                 enabled = kdl.isNotBlank(),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onClick = {
                     val item = RawConfigItem(

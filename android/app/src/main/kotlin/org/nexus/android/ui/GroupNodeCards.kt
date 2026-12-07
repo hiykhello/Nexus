@@ -15,21 +15,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +38,9 @@ import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.ui.theme.NexusTheme
 
+/**
+ * Clean FlClash Bento Policy Group Summary Card (24dp corners, zero rainbow spectrum bar).
+ */
 @Composable
 internal fun GroupSummaryStrip(
     group: OutboundGroupSnapshot,
@@ -54,27 +57,27 @@ internal fun GroupSummaryStrip(
     }
     val (modeBg, modeFg) = when {
         group.manualOverride -> ext.warningContainer to ext.warning
-        group.mode == "selector" -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        group.mode == "selector" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         else -> ext.wellSurface to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 12.dp,
+        cornerRadius = 24.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = formatCanonicalGroupLabel(group.tag, group.displayName),
@@ -103,21 +106,8 @@ internal fun GroupSummaryStrip(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (stats.p50Ms != null) {
-                            StatusPill(
-                                text = "P50 ${stats.p50Ms}ms",
-                                containerColor = ext.wellSurface,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                mono = true,
-                            )
-                        }
-                        if (activeMember != null && activeMember.latencyMs > 0L) {
-                            LatencyReadoutText(latencyMs = activeMember.latencyMs, state = activeMember.state)
-                        }
+                    if (activeMember != null && activeMember.latencyMs > 0L) {
+                        LatencyReadoutText(latencyMs = activeMember.latencyMs, state = activeMember.state)
                     }
                     StatusPill(
                         text = "${stats.healthyCount}/${stats.total}",
@@ -129,14 +119,14 @@ internal fun GroupSummaryStrip(
             }
             if (isProbing) {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 12.dp)
+                        .height(4.dp)
+                        .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = ext.wellSurface,
-                )
-            } else {
-                LatencySpectrumBar(
-                    stats = stats,
-                    height = 3.dp,
+                    trackColor = ext.insetSurface,
                 )
             }
         }
@@ -150,30 +140,19 @@ internal fun GroupRailCard(
     onClick: () -> Unit,
 ) {
     val ext = NexusTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
     val stats = remember(group) { computeGroupLatencyStats(group.members) }
     OpticalCard(
-        cornerRadius = 12.dp,
-        borderColor = if (selected) MaterialTheme.colorScheme.primary else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 1.dp,
-        accentTint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent,
+        cornerRadius = 20.dp,
+        borderColor = if (selected) primary else ext.hairline,
+        borderWidth = if (selected) 1.5.dp else 0.5.dp,
+        accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
         onClick = onClick,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (selected) {
-                        val railInset = 8.dp.toPx().coerceAtMost(size.height * 0.25f)
-                        val railW = 3.dp.toPx()
-                        drawRoundRect(
-                            color = ext.success,
-                            topLeft = Offset(2.dp.toPx(), railInset),
-                            size = Size(railW, (size.height - railInset * 2f).coerceAtLeast(railW)),
-                            cornerRadius = CornerRadius(railW / 2f, railW / 2f),
-                        )
-                    }
-                }
-                .padding(start = 13.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
@@ -184,7 +163,7 @@ internal fun GroupRailCard(
                     text = formatCanonicalGroupLabel(group.tag, group.displayName),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -203,19 +182,20 @@ internal fun GroupRailCard(
                     )
                 }
             }
-            val p50Suffix = stats.p50Ms?.let { " · P50 ${it}ms" }.orEmpty()
             Text(
-                text = "${group.activeLabel.ifEmpty { "-" }} · ${stats.healthyCount}/${stats.total}$p50Suffix",
+                text = "${group.activeLabel.ifEmpty { "-" }} · ${stats.healthyCount}/${stats.total}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            LatencySpectrumBar(stats = stats, height = 2.dp)
         }
     }
 }
 
+/**
+ * FlClash 2-Column Proxy Bento Card (20dp corners, tonal highlight + check circle, calm delay readout).
+ */
 @Composable
 internal fun GroupMemberCard(
     member: OutboundMemberSnapshot,
@@ -227,41 +207,40 @@ internal fun GroupMemberCard(
     val ext = NexusTheme.colors
     val primary = MaterialTheme.colorScheme.primary
     val selected = member.selected
-    val meterFraction = computeMemberRelativeFraction(member.latencyMs, member.state, groupMaxHealthyMs)
-    val meterColor = if (meterFraction <= 0f) {
-        Color.Transparent
-    } else {
-        latencyTierContentColor(classifyLatencyTier(member.latencyMs, member.state), ext)
-    }
-    val meterAlpha = if (ext.isDark) 0.08f else 0.06f
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
+        cornerRadius = 20.dp,
         borderColor = if (selected) primary else ext.hairline,
         borderWidth = if (selected) 1.5.dp else 0.5.dp,
         accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
+        onClick = if (!selected) onSelect else null,
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = if (onProbe != null) 4.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .heightIn(min = 86.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(enabled = !selected, onClick = onSelect)
-                    .padding(start = 14.dp, end = if (onProbe != null) 6.dp else 14.dp, top = 12.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(
+                    text = member.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 if (selected) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(18.dp)
                             .background(primary, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -269,52 +248,62 @@ internal fun GroupMemberCard(
                             painter = painterResource(R.drawable.ic_check),
                             contentDescription = "当前节点",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp),
+                            modifier = Modifier.size(11.dp),
                         )
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (member.overridden) {
+                    StatusPill(
+                        text = "手动",
+                        containerColor = ext.wellSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Box(Modifier.size(1.dp))
+                }
+
                 Row(
-                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = member.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (member.overridden) {
-                        StatusPill(
-                            text = "手动",
-                            containerColor = ext.wellSurface,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
-            }
-            if (onProbe != null) {
-                IconButton(
-                    onClick = onProbe,
-                    enabled = !isProbing,
-                ) {
-                    if (isProbing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = primary,
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_speed),
-                            contentDescription = "单节点测速",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
+                    if (onProbe != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.wellSurface,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .semantics {
+                                    contentDescription = "单节点测速"
+                                    role = Role.Button
+                                }
+                                .clickable(enabled = !isProbing, onClick = onProbe),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isProbing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_speed),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

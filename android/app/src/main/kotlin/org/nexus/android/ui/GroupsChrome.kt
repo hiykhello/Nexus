@@ -77,11 +77,8 @@ internal fun GroupChipRow(
                     .heightIn(min = 40.dp)
                     .tactilePress(chipInteraction, pressedScale = 0.97f),
                 shape = RoundedCornerShape(999.dp),
-                color = if (isSel) primary else ext.wellSurface,
-                border = BorderStroke(
-                    1.dp,
-                    if (isSel) primary.copy(alpha = 0.85f) else ext.hairline,
-                ),
+                color = if (isSel) primary else ext.cardSurface,
+                border = if (!isSel) BorderStroke(0.5.dp, ext.hairline) else null,
             ) {
                 Box(
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
@@ -123,8 +120,7 @@ internal fun GroupFilterToolbar(
     ) {
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = ext.wellSurface,
-            border = BorderStroke(1.dp, ext.hairline),
+            color = ext.insetSurface,
         ) {
             Row(
                 modifier = Modifier.padding(3.dp),
@@ -141,7 +137,7 @@ internal fun GroupFilterToolbar(
                             .minimumInteractiveComponentSize()
                             .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .background(if (active) ext.cardSurface else Color.Transparent)
                             .clickable {
                                 if (!active) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -155,7 +151,7 @@ internal fun GroupFilterToolbar(
                             text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -188,7 +184,7 @@ internal fun GroupFilterToolbar(
                 )
             },
             colors = FilterChipDefaults.filterChipColors(
-                containerColor = ext.wellSurface,
+                containerColor = ext.cardSurface,
                 labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -198,7 +194,7 @@ internal fun GroupFilterToolbar(
                 enabled = true,
                 selected = hideTimeout,
                 borderColor = ext.hairline,
-                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                selectedBorderColor = Color.Transparent,
             ),
             modifier = Modifier.heightIn(min = 44.dp),
         )

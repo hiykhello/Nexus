@@ -260,14 +260,14 @@ private fun NodesToolbarCard(
         else -> "默认排序"
     }
 
-    OpticalCard(cornerRadius = 12.dp) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(999.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -278,8 +278,8 @@ private fun NodesToolbarCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onCreateOutbound,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
@@ -288,8 +288,8 @@ private fun NodesToolbarCard(
                 }
                 FilledTonalButton(
                     onClick = onImportClipboard,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(15.dp))
@@ -300,8 +300,8 @@ private fun NodesToolbarCard(
                     OutlinedButton(
                         enabled = !state.isRefreshingSub,
                         onClick = onRefreshSubs,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.heightIn(min = 46.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_refresh), "更新订阅", Modifier.size(16.dp))
@@ -339,34 +339,26 @@ private fun OutboundListRow(
     val haptic = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
 
-    Surface(
+    OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) primary.copy(alpha = if (ext.isDark) 0.16f else 0.07f) else ext.cardSurface,
-        border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) primary.copy(alpha = 0.80f) else ext.hairline),
+        cornerRadius = 20.dp,
+        borderColor = if (active) primary else ext.hairline,
+        borderWidth = if (active) 1.5.dp else 0.5.dp,
+        accentTint = if (active) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (active) {
-                        drawRect(
-                            color = ext.success,
-                            topLeft = Offset.Zero,
-                            size = Size(3.dp.toPx(), size.height),
-                        )
-                    }
-                }
-                .padding(end = 4.dp),
+                .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect() }
-                    .padding(start = 13.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(
@@ -374,11 +366,19 @@ private fun OutboundListRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.size(8.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
+                    if (active) {
+                        Box(
+                            modifier = Modifier.size(18.dp).background(primary, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
+                        }
+                    }
                     Text(
                         text = outbound.displayName,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (active) primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -460,7 +460,7 @@ private fun CompactRowIconBtn(
         Box(
             modifier = Modifier
                 .size(32.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(CircleShape)
                 .background(NexusTheme.colors.wellSurface),
             contentAlignment = Alignment.Center,
         ) {

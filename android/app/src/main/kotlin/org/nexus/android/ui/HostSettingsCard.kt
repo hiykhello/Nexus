@@ -161,15 +161,14 @@ internal fun HostSettingsCard(
                     Surface(
                         onClick = { updateAndroid { it.copy(allowLan = !it.allowLan) } },
                         shape = RoundedCornerShape(999.dp),
-                        color = if (a.allowLan) MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.22f else 0.12f) else ext.wellSurface,
-                        border = BorderStroke(1.dp, if (a.allowLan) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else ext.hairline),
+                        color = if (a.allowLan) MaterialTheme.colorScheme.primary else ext.wellSurface,
                     ) {
                         Text(
                             text = if (a.allowLan) "允许局域网" else "仅本机",
                             style = NexusNumericStyles.monoBadge,
                             fontWeight = FontWeight.Bold,
-                            color = if (a.allowLan) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            color = if (a.allowLan) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -216,8 +215,7 @@ internal fun HostSettingsCard(
                         Surface(
                             onClick = { updateAndroid { it.copy(tunMtu = preset) } },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (active) accent.copy(alpha = if (ext.isDark) 0.24f else 0.14f) else ext.wellSurface,
-                            border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.72f) else ext.hairline),
+                            color = if (active) accent else ext.wellSurface,
                             modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 44.dp),
                         ) {
                             Row(
@@ -229,7 +227,7 @@ internal fun HostSettingsCard(
                                     text = "$preset",
                                     style = NexusNumericStyles.monoBadge,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -309,13 +307,13 @@ private fun InboundListenEditRow(
             value = draft,
             onValueChange = onDraftChange,
             label = { Text(label) },
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(14.dp),
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
         OutlinedButton(
             enabled = draft.trim().isNotEmpty() && draft.trim() != saved,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(999.dp),
             modifier = Modifier.heightIn(min = 48.dp),
             onClick = onApply,
         ) {

@@ -54,12 +54,12 @@ internal fun DomainDiagnosticCard(
     val hasFakeIp = dns?.answers?.any { isFakeIpAddress(it.data) } == true
     val pillPad = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = ext.wellSurface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
+        shape = RoundedCornerShape(22.dp),
+        color = ext.cardSurface,
+        border = BorderStroke(0.5.dp, ext.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = host,
@@ -160,16 +160,16 @@ internal fun CommandActionChip(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
-        color = if (emphasize) scheme.primaryContainer else ext.wellSurface,
-        border = BorderStroke(if (highlighted) 2.dp else 1.dp, if (emphasize) scheme.primary else ext.hairline),
+        color = if (emphasize) scheme.primary else ext.wellSurface,
+        border = if (highlighted) BorderStroke(2.dp, scheme.primary) else null,
         modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp),
     ) {
-        Box(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (emphasize) FontWeight.Bold else FontWeight.Medium,
-                color = if (emphasize) scheme.onPrimaryContainer else scheme.onSurface,
+                color = if (emphasize) scheme.onPrimary else scheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -187,54 +187,44 @@ internal fun QuickCommandNodeRow(
     val scheme = MaterialTheme.colorScheme
     val sel = match.member.selected
     val bg = when {
-        sel -> scheme.primaryContainer
-        highlighted -> scheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.08f)
-        else -> ext.wellSurface
+        sel -> scheme.primary.copy(alpha = if (ext.isDark) 0.18f else 0.11f)
+        highlighted -> scheme.primary.copy(alpha = if (ext.isDark) 0.14f else 0.08f)
+        else -> ext.cardSurface
     }
     val borderColor = when {
         highlighted -> scheme.primary
-        sel -> scheme.primary.copy(alpha = 0.72f)
+        sel -> scheme.primary
         else -> ext.hairline
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(18.dp),
         color = bg,
-        border = BorderStroke(if (highlighted) 2.dp else 1.dp, borderColor),
+        border = BorderStroke(if (highlighted || sel) 1.5.dp else 0.5.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .drawBehind {
-                    if (sel) {
-                        drawRect(
-                            color = ext.success,
-                            topLeft = Offset.Zero,
-                            size = Size(3.dp.toPx(), size.height),
-                        )
-                    }
-                }
-                .padding(start = 13.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(7.dp).background(if (sel) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
+            Box(Modifier.size(8.dp).background(if (sel) scheme.primary else ext.muted.copy(alpha = 0.45f), CircleShape))
             Text(
                 text = match.member.label,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (sel || highlighted) FontWeight.Bold else FontWeight.Medium,
-                color = if (sel) scheme.onPrimaryContainer else scheme.onSurface,
+                fontWeight = if (sel || highlighted) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (sel) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            StatusPill(match.groupLabel, ext.insetSurface, scheme.onSurfaceVariant)
-            SignalBarsIndicator(match.member.latencyMs, match.member.state)
-            LatencyBadge(match.member.latencyMs, match.member.state)
+            StatusPill(match.groupLabel, ext.wellSurface, scheme.onSurfaceVariant)
+            LatencyReadoutText(match.member.latencyMs, match.member.state)
         }
     }
 }

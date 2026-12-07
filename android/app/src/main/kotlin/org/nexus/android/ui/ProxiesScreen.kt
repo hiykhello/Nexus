@@ -120,16 +120,15 @@ fun ProxiesScreen(
 
         if (feedback.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = ext.wellSurface,
-                border = BorderStroke(1.dp, ext.hairline),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 Text(
                     text = feedback,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
         }
@@ -269,14 +268,13 @@ internal fun SegmentedSubTabBar(
 ) {
     val ext = NexusTheme.colors
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = ext.wellSurface,
-        border = BorderStroke(1.dp, ext.hairline),
+        shape = RoundedCornerShape(999.dp),
+        color = ext.insetSurface,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             tabs.forEachIndexed { idx, label ->
                 val active = idx == selectedIndex
@@ -285,17 +283,17 @@ internal fun SegmentedSubTabBar(
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) ext.cardSurface else Color.Transparent)
                         .clickable { onSelect(idx) }
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }

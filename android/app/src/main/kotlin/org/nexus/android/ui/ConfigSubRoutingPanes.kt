@@ -88,46 +88,38 @@ internal fun RoutingSchemesPane(
     var showDefaultTargetPicker by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalCard(cornerRadius = 12.dp) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpticalCard(cornerRadius = 26.dp) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("路由方案", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
                 doc.routingSchemes.forEach { scheme ->
                     val isSelected = scheme.id == active.id
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else ext.wellSurface,
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else ext.wellSurface,
                         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .drawBehind {
-                                    if (isSelected) {
-                                        drawRect(
-                                            color = ext.success,
-                                            topLeft = Offset.Zero,
-                                            size = Size(3.dp.toPx(), size.height),
-                                        )
-                                    }
-                                }
-                                .padding(end = 4.dp),
+                                .padding(end = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable { scope.launch { onFeedback(actions.onSelectRoutingScheme(scheme.id)) } }
-                                    .padding(start = 13.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                             ) {
                                 Text(
                                     text = scheme.name,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -158,13 +150,13 @@ internal fun RoutingSchemesPane(
                         value = newSchemeName,
                         onValueChange = { newSchemeName = it },
                         placeholder = { Text("方案名称") },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     FilledTonalButton(
                         enabled = newSchemeName.isNotBlank(),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                             val n = newSchemeName.trim()
@@ -178,8 +170,8 @@ internal fun RoutingSchemesPane(
             }
         }
 
-        OpticalCard(cornerRadius = 12.dp) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpticalCard(cornerRadius = 26.dp) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PickerTriggerRow(
                     label = "默认出站",
                     valueText = formatCanonicalGroupLabel(active.defaultTarget, doc.resolveTargetName(active.defaultTarget)),
@@ -241,16 +233,16 @@ internal fun RoutingRulesPane(
     var rsIntervalMin by rememberSaveable { mutableStateOf("1440") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalCard(cornerRadius = 12.dp) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpticalCard(cornerRadius = 26.dp) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenAddRuleModal, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
+                    Button(onClick = onOpenAddRuleModal, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("添加规则")
                     }
                     if (onOpenDiagnostics != null) {
-                        OutlinedButton(onClick = onOpenDiagnostics, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).heightIn(min = 46.dp)) {
+                        OutlinedButton(onClick = onOpenDiagnostics, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("规则诊断")
@@ -261,8 +253,7 @@ internal fun RoutingRulesPane(
                 if (active.rules.isEmpty()) {
                     Text("暂无规则", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    active.rules.forEachIndexed { idx, r ->
-                        if (idx > 0) HorizontalDivider(color = ext.hairline)
+                    active.rules.forEach { r ->
                         val matchSummary = when {
                             r.domains.isNotEmpty() -> r.domains.joinToString(", ")
                             r.ips.isNotEmpty() -> r.ips.joinToString(", ")
@@ -273,53 +264,64 @@ internal fun RoutingRulesPane(
                             else -> r.networks.joinToString(",")
                         }
                         val targetLabel = formatCanonicalGroupLabel(r.target, doc.resolveTargetName(r.target))
+                        val isDirectTarget = targetLabel == "直连" || r.target.equals("direct", ignoreCase = true)
                         val probeDomain = remember(r.domains) { extractProbeDomainFromRule(r) }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ext.wellSurface,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Switch(
-                                checked = r.enabled,
-                                enabled = !r.locked,
-                                onCheckedChange = { en -> scope.launch { onFeedback(actions.onToggleRoutingRule(r.id, en)) } },
-                            )
-                            val rowMod = if (probeDomain != null && onProbeDomain != null) {
-                                Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onProbeDomain(probeDomain) }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                            } else {
-                                Modifier.weight(1f)
-                            }
-                            Column(
-                                modifier = rowMod,
-                                verticalArrangement = Arrangement.Center,
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(matchSummary.ifBlank { "规则" }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val scopeSuffix = buildString {
-                                    append(formatRuleScopeLabel(r.scope))
-                                    if (r.tlsFragment) append(" · TLS 分片")
-                                    if (probeDomain != null && onProbeDomain != null) append(" · 点击探测")
-                                }
-                                Text(
-                                    text = scopeSuffix,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Switch(
+                                    checked = r.enabled,
+                                    enabled = !r.locked,
+                                    onCheckedChange = { en -> scope.launch { onFeedback(actions.onToggleRoutingRule(r.id, en)) } },
                                 )
-                            }
-                            if (r.targetMissing) {
-                                StatusPill("目标缺失", ext.dangerContainer, ext.danger)
-                            } else {
-                                StatusPill(targetLabel, ext.wellSurface, MaterialTheme.colorScheme.primary)
-                            }
-                            if (!r.locked) {
-                                IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRoutingRule(r.id)) } }) {
-                                    Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
+                                val rowMod = if (probeDomain != null && onProbeDomain != null) {
+                                    Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onProbeDomain(probeDomain) }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                } else {
+                                    Modifier.weight(1f)
+                                }
+                                Column(
+                                    modifier = rowMod,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(matchSummary.ifBlank { "规则" }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val scopeSuffix = buildString {
+                                        append(formatRuleScopeLabel(r.scope))
+                                        if (r.tlsFragment) append(" · TLS 分片")
+                                        if (probeDomain != null && onProbeDomain != null) append(" · 点击探测")
+                                    }
+                                    Text(
+                                        text = scopeSuffix,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (r.targetMissing) {
+                                    StatusPill("目标缺失", ext.dangerContainer, ext.danger)
+                                } else {
+                                    StatusPill(
+                                        text = targetLabel,
+                                        containerColor = if (isDirectTarget) ext.successContainer else ext.cardSurface,
+                                        contentColor = if (isDirectTarget) ext.success else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                if (!r.locked) {
+                                    IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRoutingRule(r.id)) } }) {
+                                        Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -328,22 +330,22 @@ internal fun RoutingRulesPane(
             }
         }
 
-        OpticalCard(cornerRadius = 12.dp) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OpticalCard(cornerRadius = 26.dp) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("规则集", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EditorChoiceChip("srs", rsFormat == "srs") { rsFormat = "srs" }
                     EditorChoiceChip("nxmm", rsFormat == "nxmm") { rsFormat = "nxmm" }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(rsTag, { rsTag = it }, label = { Text("标签") }, placeholder = { Text("geosite-cn") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.42f))
-                    OutlinedTextField(rsUrl, { rsUrl = it }, label = { Text("规则集 URL") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.58f))
+                    OutlinedTextField(rsTag, { rsTag = it }, label = { Text("标签") }, placeholder = { Text("geosite-cn") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.42f))
+                    OutlinedTextField(rsUrl, { rsUrl = it }, label = { Text("规则集 URL") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.58f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
+                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.5f))
                     FilledTonalButton(
                         enabled = rsTag.isNotBlank() && rsUrl.isNotBlank(),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(999.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(0.5f).heightIn(min = 48.dp),
                         onClick = {
@@ -361,19 +363,24 @@ internal fun RoutingRulesPane(
                     ) { Text("添加") }
                 }
 
-                doc.ruleSets.forEachIndexed { idx, rs ->
-                    if (idx > 0) HorizontalDivider(color = ext.hairline)
-                    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill("@${rs.tag}", ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
-                        Column(modifier = Modifier.weight(1f)) {
-                            val displaySource = rs.url.ifBlank {
-                                rs.path.substringAfterLast('/').substringAfterLast('\\').ifBlank { "本地规则集" }
+                doc.ruleSets.forEach { rs ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ext.wellSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusPill("@${rs.tag}", ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
+                            Column(modifier = Modifier.weight(1f)) {
+                                val displaySource = rs.url.ifBlank {
+                                    rs.path.substringAfterLast('/').substringAfterLast('\\').ifBlank { "本地规则集" }
+                                }
+                                Text(displaySource, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${rs.format.uppercase()} · ${formatRuleSetSourceLabel(rs.sourceType)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(displaySource, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${rs.format.uppercase()} · ${formatRuleSetSourceLabel(rs.sourceType)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRuleSetAsset(rs.tag)) } }) {
-                            Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { scope.launch { onFeedback(actions.onDeleteRuleSetAsset(rs.tag)) } }) {
+                                Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

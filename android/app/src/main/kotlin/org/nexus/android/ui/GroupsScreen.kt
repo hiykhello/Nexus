@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -323,18 +324,19 @@ fun GroupsScreen(
                         } else null,
                     )
                 } else {
+                    val largeFont = LocalDensity.current.fontScale >= 1.5f
                     val gridCells = when (windowSizeClass) {
-                        NexusWindowSizeClass.COMPACT -> GridCells.Fixed(1)
-                        NexusWindowSizeClass.MEDIUM -> GridCells.Fixed(2)
-                        NexusWindowSizeClass.EXPANDED -> GridCells.Adaptive(minSize = 240.dp)
+                        NexusWindowSizeClass.COMPACT -> GridCells.Fixed(if (largeFont) 1 else 2)
+                        NexusWindowSizeClass.MEDIUM -> GridCells.Fixed(if (largeFont) 1 else 2)
+                        NexusWindowSizeClass.EXPANDED -> GridCells.Adaptive(minSize = if (largeFont) 240.dp else 196.dp)
                     }
                     LazyVerticalGrid(
                         state = memberGridState,
                         columns = gridCells,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(bottom = bottomPad + 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(
                             items = filteredMembers,
@@ -428,8 +430,8 @@ private fun StandbyGroupsList(
             item(key = "standby_groups_bar", contentType = "standby_groups_bar") {
                 Button(
                     onClick = onAddGroup,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -445,8 +447,8 @@ private fun StandbyGroupsList(
             val selectedLabel = grp.selectedTarget.takeIf { it.isNotBlank() }
                 ?.let { workspaceState.document.resolveTargetName(it) }
                 ?: "自动"
-            OpticalCard(cornerRadius = 12.dp) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OpticalCard(cornerRadius = 24.dp) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val groupTitle = formatCanonicalGroupLabel(grp.tag, grp.displayName)
                         Text(groupTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

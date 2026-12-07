@@ -204,16 +204,15 @@ fun LogsScreen(
 
         if (coreLevelNote.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = ext.wellSurface,
-                border = BorderStroke(1.dp, ext.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = coreLevelNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
         }
@@ -236,16 +235,15 @@ fun LogsScreen(
         } else {
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-                color = ext.wellSurface,
-                border = BorderStroke(1.dp, ext.hairline),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = ext.cardSurface,
+                border = BorderStroke(0.5.dp, ext.hairline),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
@@ -255,8 +253,8 @@ fun LogsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "日志",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "运行日志",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -264,7 +262,7 @@ fun LogsScreen(
                             )
                             StatusPill(
                                 text = "${visibleLogs.size}",
-                                containerColor = ext.insetSurface,
+                                containerColor = ext.wellSurface,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 mono = true,
                             )
@@ -306,31 +304,30 @@ fun LogsScreen(
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                             ) {
                                 Text(
                                     text = "跳至最新",
                                     style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
                             }
                         }
                     }
-                    HorizontalDivider(color = ext.hairline)
 
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(
-                            start = 10.dp,
-                            end = 10.dp,
-                            top = 8.dp,
-                            bottom = bottomPad + 12.dp,
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 2.dp,
+                            bottom = bottomPad + 14.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(
                             items = visibleLogs,

@@ -75,18 +75,18 @@ internal fun WebDavSyncCard(
         }
     }
 
-    OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("WebDAV 同步", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                StatusPill("端到端加密", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+                StatusPill("端到端加密", ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
                 label = { Text("服务器地址") },
                 placeholder = { Text("https://dav.example.com/nexus/", maxLines = 1) },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -95,7 +95,7 @@ internal fun WebDavSyncCard(
                     value = username,
                     onValueChange = { username = it },
                     label = { Text("用户名") },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -103,7 +103,7 @@ internal fun WebDavSyncCard(
                     value = deviceLabel,
                     onValueChange = { deviceLabel = it },
                     label = { Text("设备名") },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.85f),
                 )
@@ -114,7 +114,7 @@ internal fun WebDavSyncCard(
                     onValueChange = { password = it },
                     label = { Text("密码") },
                     visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -123,7 +123,7 @@ internal fun WebDavSyncCard(
                     onValueChange = { passphrase = it },
                     label = { Text("加密口令") },
                     visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -156,9 +156,8 @@ internal fun WebDavSyncCard(
 
             state.syncConflict?.let { conflict ->
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = ext.warningContainer,
-                    border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -215,13 +214,13 @@ internal fun UdpProbeCard(
     val scope = rememberCoroutineScope()
     val ext = NexusTheme.colors
 
-    OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("UDP / NAT 检测", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 StatusPill(
                     text = if (state.isProbingUdp) "检测中…" else "STUN / DNS / NTP",
-                    containerColor = ext.insetSurface,
+                    containerColor = ext.wellSurface,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     mono = !state.isProbingUdp,
                 )
@@ -240,9 +239,8 @@ internal fun UdpProbeCard(
             state.udpProbeResult?.let { res ->
                 val accent = if (res.ok) ext.success else ext.danger
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = ext.wellSurface,
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(

@@ -133,7 +133,6 @@ fun ConnectionDetailContent(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(999.dp),
             color = ext.wellSurface,
-            border = BorderStroke(1.dp, ext.hairline),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
@@ -171,9 +170,8 @@ fun ConnectionDetailContent(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(18.dp),
             color = ext.wellSurface,
-            border = BorderStroke(1.dp, ext.hairline),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
@@ -217,16 +215,22 @@ fun ConnectionDetailContent(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            NexusProportionBar(
-                firstBytes = detail.downloadBytes,
-                secondBytes = detail.uploadBytes,
-                firstColor = ext.telemetryDownload,
-                secondColor = ext.telemetryUpload,
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("↓ ${formatTrafficBytes(detail.downloadBytes)}", style = NexusNumericStyles.rateReadout, color = ext.telemetryDownload)
-                Text("↑ ${formatTrafficBytes(detail.uploadBytes)}", style = NexusNumericStyles.rateReadout, color = ext.telemetryUpload)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = ext.wellSurface,
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NexusProportionBar(
+                    firstBytes = detail.downloadBytes,
+                    secondBytes = detail.uploadBytes,
+                    firstColor = ext.telemetryDownload,
+                    secondColor = ext.telemetryUpload,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("↓ ${formatTrafficBytes(detail.downloadBytes)}", style = NexusNumericStyles.rateReadout, color = ext.telemetryDownload)
+                    Text("↑ ${formatTrafficBytes(detail.uploadBytes)}", style = NexusNumericStyles.rateReadout, color = ext.telemetryUpload)
+                }
             }
         }
 
@@ -303,7 +307,6 @@ fun ConnectionDetailContent(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactilePress(bypassInteraction, pressedScale = 0.96f),
                     shape = RoundedCornerShape(999.dp),
                     color = ext.wellSurface,
-                    border = BorderStroke(1.dp, ext.hairline),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 10.dp),
@@ -333,7 +336,6 @@ fun ConnectionDetailContent(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(999.dp),
                     color = ext.wellSurface,
-                    border = BorderStroke(1.dp, ext.hairline),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -355,7 +357,6 @@ fun ConnectionDetailContent(
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactilePress(closeInteraction, pressedScale = 0.96f),
                 shape = RoundedCornerShape(999.dp),
                 color = ext.dangerContainer,
-                border = BorderStroke(1.dp, ext.danger.copy(alpha = 0.45f)),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 10.dp),

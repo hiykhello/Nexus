@@ -77,20 +77,12 @@ internal fun AndroidInboundProtoTile(
     val interaction = remember { MutableInteractionSource() }
     val reducedMotion = isReducedMotionEnabled()
     val bg = animateColorAsState(
-        targetValue = when {
-            !active -> ext.wellSurface
-            live -> ext.successContainer
-            else -> primary.copy(alpha = if (ext.isDark) 0.18f else 0.09f)
-        },
+        targetValue = if (!active) ext.wellSurface else primary.copy(alpha = if (ext.isDark) 0.18f else 0.11f),
         animationSpec = tween(if (reducedMotion) 0 else 145, easing = NexusStrongEaseOut),
         label = "protoBg",
     ).value
     val borderCol = animateColorAsState(
-        targetValue = when {
-            !active -> ext.hairline
-            live -> ext.success.copy(alpha = 0.65f)
-            else -> primary.copy(alpha = 0.72f)
-        },
+        targetValue = if (!active) ext.hairline else primary,
         animationSpec = tween(if (reducedMotion) 0 else 145, easing = NexusStrongEaseOut),
         label = "protoBorder",
     ).value
@@ -107,22 +99,22 @@ internal fun AndroidInboundProtoTile(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(18.dp),
         color = bg,
-        border = if (active) BorderStroke(1.dp, borderCol) else null,
-        modifier = modifier.heightIn(min = 52.dp).tactilePress(interaction, pressedScale = 0.96f),
+        border = if (active) BorderStroke(1.5.dp, borderCol) else null,
+        modifier = modifier.heightIn(min = 60.dp).tactilePress(interaction, pressedScale = 0.96f),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(modifier = Modifier.size(7.dp).background(dotCol, CircleShape))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (!active) MaterialTheme.colorScheme.onSurface else if (live) ext.success else primary,
+                    color = if (!active) MaterialTheme.colorScheme.onSurface else primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -131,7 +123,7 @@ internal fun AndroidInboundProtoTile(
                 text = if (active) ":$port" else "—",
                 style = NexusNumericStyles.monoBadge,
                 fontWeight = FontWeight.Bold,
-                color = if (!active) ext.muted else if (live) ext.success else primary,
+                color = if (!active) ext.muted else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

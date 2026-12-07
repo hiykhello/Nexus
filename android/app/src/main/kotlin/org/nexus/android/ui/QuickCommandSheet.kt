@@ -104,15 +104,15 @@ internal fun QuickCommandSheet(
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ) { body() }
     } else {
         Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, NexusTheme.colors.hairlineStrong),
+                border = BorderStroke(0.5.dp, NexusTheme.colors.hairlineStrong),
                 modifier = Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth(),
             ) { body() }
         }

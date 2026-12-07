@@ -107,16 +107,16 @@ internal fun LogDomainFilterRow(
                     )
                 },
                 colors = FilterChipDefaults.filterChipColors(
-                    containerColor = ext.wellSurface,
+                    containerColor = ext.cardSurface,
                     labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 ),
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
                     selected = selected,
                     borderColor = ext.hairline,
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    selectedBorderColor = Color.Transparent,
                 ),
                 modifier = Modifier.heightIn(min = 36.dp),
             )
@@ -136,17 +136,16 @@ internal fun CoreLogLevelDropdownPill(
             onClick = { onExpandedChange(!expanded) },
             modifier = Modifier.minimumInteractiveComponentSize(),
             shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            color = MaterialTheme.colorScheme.primaryContainer,
         ) {
             Text(
                 text = "${currentLevel.uppercase()} ▾",
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
         DropdownMenu(
@@ -195,19 +194,15 @@ internal fun LogLevelDropdownPill(
             modifier = Modifier.minimumInteractiveComponentSize(),
             shape = RoundedCornerShape(999.dp),
             color = pillBg,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (selectedLevel == "trace") ext.hairline else pillFg.copy(alpha = 0.45f),
-            ),
         ) {
             Text(
                 text = pillText,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = pillFg,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             )
         }
         DropdownMenu(
@@ -295,63 +290,57 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
 internal fun LogLineRow(line: String) {
     val ext = NexusTheme.colors
     val parsed = remember(line) { parseLogEntry(line) }
-    val (badgeBg, badgeFg, railColor) = when (parsed.level) {
-        "ERROR" -> Triple(ext.dangerContainer, ext.danger, ext.danger)
-        "WARN" -> Triple(ext.warningContainer, ext.warning, ext.warning)
-        "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.telemetryDownload.copy(alpha = 0.72f))
-        else -> Triple(ext.mutedContainer, ext.muted, ext.muted.copy(alpha = 0.40f))
+    val (badgeBg, badgeFg, rowBg) = when (parsed.level) {
+        "ERROR" -> Triple(ext.danger.copy(alpha = if (ext.isDark) 0.24f else 0.16f), ext.danger, ext.dangerContainer)
+        "WARN" -> Triple(ext.warning.copy(alpha = if (ext.isDark) 0.24f else 0.16f), ext.warning, ext.warningContainer)
+        "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.wellSurface)
+        else -> Triple(ext.insetSurface, ext.muted, ext.wellSurface)
     }
-    val rowTint = if (parsed.level == "ERROR") ext.dangerContainer.copy(alpha = 0.16f) else Color.Transparent
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(rowTint, RoundedCornerShape(6.dp))
-            .drawBehind {
-                val railW = 2.dp.toPx()
-                val vPad = 3.dp.toPx()
-                val railH = (size.height - vPad * 2f).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = railColor,
-                    topLeft = Offset(0f, vPad),
-                    size = Size(railW, railH),
-                    cornerRadius = CornerRadius(railW * 0.5f, railW * 0.5f),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = rowBg,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                modifier = Modifier.widthIn(min = 46.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = badgeBg,
+            ) {
+                Text(
+                    text = parsed.level,
+                    style = NexusNumericStyles.monoBadge,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeFg,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
-            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Surface(
-            modifier = Modifier.widthIn(min = 44.dp),
-            shape = RoundedCornerShape(4.dp),
-            color = badgeBg,
-        ) {
+            if (parsed.timestamp.isNotEmpty()) {
+                Text(
+                    text = parsed.timestamp,
+                    style = NexusNumericStyles.monoBadge,
+                    color = ext.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
             Text(
-                text = parsed.level,
-                style = NexusNumericStyles.monoBadge,
-                color = badgeFg,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                text = parsed.message,
+                style = NexusNumericStyles.codeBlock,
+                color = if (parsed.level == "ERROR") ext.danger else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
             )
         }
-        if (parsed.timestamp.isNotEmpty()) {
-            Text(
-                text = parsed.timestamp,
-                style = NexusNumericStyles.monoBadge,
-                color = ext.muted,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Text(
-            text = parsed.message,
-            style = NexusNumericStyles.codeBlock,
-            color = if (parsed.level == "ERROR") ext.danger else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
     }
 }

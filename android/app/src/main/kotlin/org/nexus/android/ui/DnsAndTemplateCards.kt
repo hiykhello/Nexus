@@ -89,15 +89,15 @@ internal fun DnsConfigurationCard(
         state.document.resolveTargetName(remoteDetour)
     }
 
-    OpticalCard(cornerRadius = 12.dp) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("DNS 设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(bootstrap, { bootstrap = it }, label = { Text("引导 DNS") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.45f))
-                OutlinedTextField(directDns, { directDns = it }, label = { Text("直连 DNS") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.55f))
+                OutlinedTextField(bootstrap, { bootstrap = it }, label = { Text("引导 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.45f))
+                OutlinedTextField(directDns, { directDns = it }, label = { Text("直连 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.55f))
             }
-            OutlinedTextField(remoteDns, { remoteDns = it }, label = { Text("远程 DNS") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(remoteDns, { remoteDns = it }, label = { Text("远程 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
 
             PickerTriggerRow(
                 label = "远程前置",
@@ -105,24 +105,24 @@ internal fun DnsConfigurationCard(
                 onClick = { showDetourPicker = true },
             )
 
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FULL_DNS_STRATEGIES.forEach { (k, l) ->
                     EditorChoiceChip(l, strategy == k) { strategy = k }
                 }
             }
 
-            Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditorSwitchRow("FakeIP", fakeIp) { fakeIp = it }
                     if (fakeIp) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(fakeV4, { fakeV4 = it }, label = { Text("IPv4 池") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(fakeV4, { fakeV4 = it }, label = { Text("IPv4 池") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(
                                 fakeV6,
                                 { fakeV6 = it },
                                 label = { Text("IPv6 池") },
                                 placeholder = { Text("fc00::/18") },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
@@ -142,14 +142,14 @@ internal fun DnsConfigurationCard(
                 onValueChange = { hostsText = it },
                 label = { Text("静态 Hosts") },
                 placeholder = { Text("router.local=192.168.1.1") },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(14.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Button(
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onClick = {
                     val resolvedV6 = fakeV6.trim().ifEmpty { "fc00::/18" }
                     if (fakeIp && !EndpointParser.isValidFakeIpv6Pool(resolvedV6)) {

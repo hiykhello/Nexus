@@ -323,16 +323,16 @@ fun EmptyStateCard(
 ) {
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 12.dp,
+        cornerRadius = 26.dp,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -358,7 +358,10 @@ fun EmptyStateCard(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
-                FilledTonalButton(onClick = onAction) {
+                FilledTonalButton(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(999.dp),
+                ) {
                     Text(actionLabel)
                 }
             }

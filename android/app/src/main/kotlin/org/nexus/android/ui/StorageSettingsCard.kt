@@ -39,20 +39,20 @@ internal fun StorageSettingsCard(
     val scope = rememberCoroutineScope()
     val ext = NexusTheme.colors
 
-    OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("存储与备份", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 StatusPill(
                     text = formatTrafficBytes(storage.usage.totalBytes),
-                    containerColor = ext.insetSurface,
+                    containerColor = ext.wellSurface,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     mono = true,
                 )
             }
 
-            Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StorageUsageRow("数据", formatTrafficBytes(storage.usage.dataBytes))
                     HorizontalDivider(color = ext.hairline)
                     StorageUsageRow("缓存", formatTrafficBytes(storage.usage.cacheBytes))
