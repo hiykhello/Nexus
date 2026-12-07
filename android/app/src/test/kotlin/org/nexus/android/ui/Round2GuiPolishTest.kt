@@ -8,8 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.ipc.LiveRuleSnapshot
-import org.nexus.android.bridge.workspace.AndroidHostSection
-import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.bridge.workspace.RoutingRuleItem
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
@@ -76,25 +74,27 @@ class Round2GuiPolishTest {
         assertWcagAa("Paper ruleVermilion on container", ext.ruleVermilion, ext.ruleVermilionContainer)
         assertWcagAa("Paper EditorChoiceChip selected", scheme.onPrimaryContainer, scheme.primaryContainer)
 
-        // Hero CTA pairings (opaque fills + white title + hue-tinted secondary cues)
-        assertWcagAa("Hero Connected white", Color.White, Color(0xFF047857))
-        assertWcagAa("Hero Connected cue", Color(0xFFD1FAE5), Color(0xFF047857))
-        assertWcagAa("Hero Standby white", Color.White, Color(0xFF1D4ED8))
-        assertWcagAa("Hero Standby cue", Color(0xFFDBEAFE), Color(0xFF1D4ED8))
-        assertWcagAa("Hero Starting white", Color.White, Color(0xFF1E40AF))
-        assertWcagAa("Hero Error white", Color.White, Color(0xFFB91C1C))
-        assertWcagAa("Hero Error cue", Color(0xFFFEE2E2), Color(0xFFB91C1C))
+        // Hero CTA pairings (Material 3 semantic roles across Standby / Starting / Connected / Error)
+        assertWcagAa("Paper Hero Standby onPrimary", scheme.onPrimary, scheme.primary)
+        assertWcagAa("Paper Hero Starting onPrimaryContainer", scheme.onPrimaryContainer, scheme.primaryContainer)
+        assertWcagAa("Paper Hero Connected onSurface on well", scheme.onSurface, well)
+        assertWcagAa("Paper Hero Error danger on container", ext.danger, ext.dangerContainer)
     }
 
     @Test
     fun obsidianAndStudioAmberSelectedChipsAndSemanticColorsMeetWcagAa() {
         assertWcagAa("Obsidian EditorChoiceChip selected", ObsidianDarkColorScheme.onPrimaryContainer, ObsidianDarkColorScheme.primaryContainer)
+        assertWcagAa("Obsidian Hero Standby onPrimary", ObsidianDarkColorScheme.onPrimary, ObsidianDarkColorScheme.primary)
+        assertWcagAa("Obsidian Hero Connected onSurface on well", ObsidianDarkColorScheme.onSurface, ObsidianExtendedBase.wellSurface)
+        assertWcagAa("Obsidian Hero Error danger on container", ObsidianExtendedBase.danger, ObsidianExtendedBase.dangerContainer)
         assertWcagAa("Obsidian muted on inset", ObsidianExtendedBase.muted, ObsidianExtendedBase.insetSurface)
         assertWcagAa("Obsidian success on container", ObsidianExtendedBase.success, ObsidianExtendedBase.successContainer)
         assertWcagAa("Obsidian protocolTls on container", ObsidianExtendedBase.protocolTls, ObsidianExtendedBase.protocolTlsContainer)
 
         assertWcagAa("Amber EditorChoiceChip selected", StudioAmberDarkColorScheme.onPrimaryContainer, StudioAmberDarkColorScheme.primaryContainer)
         assertWcagAa("Amber onPrimary on primary", StudioAmberDarkColorScheme.onPrimary, StudioAmberDarkColorScheme.primary)
+        assertWcagAa("Amber Hero Connected onSurface on well", StudioAmberDarkColorScheme.onSurface, StudioAmberExtendedBase.wellSurface)
+        assertWcagAa("Amber Hero Error danger on container", StudioAmberExtendedBase.danger, StudioAmberExtendedBase.dangerContainer)
         assertWcagAa("Amber protocolTls on container", StudioAmberExtendedBase.protocolTls, StudioAmberExtendedBase.protocolTlsContainer)
     }
 
@@ -122,26 +122,21 @@ class Round2GuiPolishTest {
     }
 
     @Test
-    fun routeTransitStripResponsiveRulesAndLabels() {
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.0f))
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.3f))
-        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 1.5f))
-        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.COMPACT, 2.0f))
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 1.0f))
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 1.5f))
-        assertTrue(shouldWrapTransitFlow(NexusWindowSizeClass.MEDIUM, 2.0f))
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.EXPANDED, 1.0f))
-        assertFalse(shouldWrapTransitFlow(NexusWindowSizeClass.EXPANDED, 2.0f))
+    fun minimalistHeroStackingAndCanonicalProxyDisplayName() {
+        assertFalse(shouldStackHeroHeader(1.0f, isError = false))
+        assertFalse(shouldStackHeroHeader(1.3f, isError = false))
+        assertTrue(shouldStackHeroHeader(1.4f, isError = false))
+        assertTrue(shouldStackHeroHeader(2.0f, isError = false))
+        assertTrue(shouldStackHeroHeader(1.0f, isError = true))
 
-        val vpnHost = AndroidHostSection(enableLocalProxy = true, localListen = "127.0.0.1:7890")
-        assertEquals("TUN :7890", formatTransitInboundPrimary(AndroidRunMode.VPN, vpnHost))
-        assertEquals("仅代理 :7890", formatTransitInboundPrimary(AndroidRunMode.PROXY_ONLY, vpnHost))
-        assertEquals("TUN", formatTransitInboundPrimary(AndroidRunMode.VPN, AndroidHostSection(enableLocalProxy = false)))
-
-        assertEquals("规则 · 1", formatTransitRouteSegment("rule", 1))
-        assertEquals("规则", formatTransitRouteSegment("rule", 0))
-        assertEquals("全局", formatTransitRouteSegment("global", 5))
-        assertEquals("直连", formatTransitRouteSegment("direct", 5))
+        assertEquals("默认", formatCanonicalGroupLabel("proxy", "Proxy"))
+        assertEquals("默认", formatCanonicalGroupLabel("proxy", ""))
+        assertEquals("默认", formatCanonicalGroupLabel("PROXY", "Proxy"))
+        assertEquals("默认", formatCanonicalGroupLabel("grp_proxy", "Proxy"))
+        assertEquals("默认", formatCanonicalGroupLabel("custom", "Proxy"))
+        assertEquals("流媒体", formatCanonicalGroupLabel("grp_stream", "流媒体"))
+        assertEquals("默认", WorkspaceDefaults.canonicalProxyGroup().displayName)
+        assertEquals("默认", ActiveExitSummary(groupTag = "proxy", groupDisplayName = "Proxy").groupLabel)
     }
 
     @Test
@@ -158,6 +153,7 @@ class Round2GuiPolishTest {
         )
 
         assertEquals("HK-01 香港", resolveDisplayTargetTag("ob_hk_01_deadbeef", doc))
+        assertEquals("默认", resolveDisplayTargetTag("proxy", doc))
         assertEquals("流媒体/SG-02 狮城", resolveDisplayTargetTag("grp_stream_12345678/ob_sg_02_cafebabe", doc))
         assertEquals("未命名节点", resolveDisplayTargetTag("ob_orphan_999", doc))
         assertEquals("未命名策略组", resolveDisplayTargetTag("grp_orphan_999", doc))

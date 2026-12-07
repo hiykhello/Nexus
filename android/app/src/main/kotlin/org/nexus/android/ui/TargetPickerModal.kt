@@ -61,7 +61,7 @@ internal fun buildRoutingTargetOptions(doc: WorkspaceDocument): List<TargetPicke
     add(TargetPickerOption("direct", "直连", "直连"))
     add(TargetPickerOption("block", "拦截", "拦截"))
     doc.groups.forEach { g ->
-        add(TargetPickerOption(g.id, g.displayName, formatGroupModeLabel(g.mode)))
+        add(TargetPickerOption(g.id, formatCanonicalGroupLabel(g.tag, g.displayName), formatGroupModeLabel(g.mode)))
     }
     doc.outbounds.forEach { ob ->
         add(
@@ -99,7 +99,7 @@ internal fun buildGroupMemberOptions(
     excludeGroupId: String = "",
 ): List<TargetPickerOption> = buildList {
     doc.groups.filter { it.id != excludeGroupId }.forEach { g ->
-        add(TargetPickerOption(g.id, g.displayName, formatGroupModeLabel(g.mode)))
+        add(TargetPickerOption(g.id, formatCanonicalGroupLabel(g.tag, g.displayName), formatGroupModeLabel(g.mode)))
     }
     doc.outbounds.forEach { ob ->
         add(

@@ -1,6 +1,13 @@
 package org.nexus.android.ui
 
 import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,8 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +44,7 @@ import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
+import org.nexus.android.ui.theme.NexusTheme
 
 @Composable
 fun OverviewScreen(
@@ -82,36 +92,33 @@ fun OverviewScreen(
     onUpdateHostSection: ((AndroidHostSection) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val ext = NexusTheme.colors
     val listState = rememberLazyListState()
+    val reducedMotion = isReducedMotionEnabled()
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
-    val isTwoColumn = windowSizeClass != NexusWindowSizeClass.COMPACT
+    val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
     val activeScheme = workspaceState.activeRoutingScheme
-    val primarySub = workspaceState.document.subscriptions.firstOrNull()
 
-    val tunnelCard: @Composable (Modifier) -> Unit = { mod ->
-        Column(modifier = mod) {
-            FiveStateHeroCard(
-                heroState = heroState,
-                powerSave = powerSave,
-                uptimeMs = uptimeMs,
-                activeTargetTitle = activeTargetTitle,
-                activeExit = activeExit,
-                primarySub = primarySub,
-                outboundCount = workspaceState.document.outbounds.size,
-                routingSchemes = workspaceState.document.routingSchemes,
-                activeRoutingSchemeId = activeScheme.id,
-                errorDetail = errorDetail,
-                outboundMode = outboundMode,
-                runMode = runMode,
-                onStartStop = onStartStop,
-                onSwitchOutboundMode = onSwitchOutboundMode,
-                onSelectRoutingScheme = onSelectRoutingScheme,
-                onOpenProxies = onOpenProxies,
-            )
-        }
+    val heroSection: @Composable (Modifier) -> Unit = { mod ->
+        FiveStateHeroCard(
+            heroState = heroState,
+            powerSave = powerSave,
+            uptimeMs = uptimeMs,
+            activeTargetTitle = activeTargetTitle,
+            activeExit = activeExit,
+            routingSchemes = workspaceState.document.routingSchemes,
+            activeRoutingSchemeId = activeScheme.id,
+            errorDetail = errorDetail,
+            outboundMode = outboundMode,
+            onStartStop = onStartStop,
+            onSwitchOutboundMode = onSwitchOutboundMode,
+            onSelectRoutingScheme = onSelectRoutingScheme,
+            onOpenProxies = onOpenProxies,
+            modifier = mod,
+        )
     }
 
-    val trafficCard: @Composable (Modifier) -> Unit = { mod ->
+    val trafficSection: @Composable (Modifier) -> Unit = { mod ->
         ThroughputSparklineCard(
             running = running,
             downloadRateBps = downloadRateBps,
@@ -127,14 +134,12 @@ fun OverviewScreen(
         )
     }
 
-    val serversCard: @Composable (Modifier) -> Unit = { mod ->
+    val nodesSection: @Composable (Modifier) -> Unit = { mod ->
         QuickNodesCarouselCard(
             running = running,
             groupTag = activeExit.groupTag,
-            groupDisplayName = activeExit.groupLabel,
             nodes = quickNodes,
             workspaceOutbounds = workspaceState.document.outbounds,
-            subscriptions = workspaceState.document.subscriptions,
             activeSelectedTargetId = workspaceState.activeSelectedTargetId,
             isProbing = isProbing,
             onSelectNode = onSelectQuickNode,
@@ -142,45 +147,7 @@ fun OverviewScreen(
             onQuickPasteImport = onQuickPasteImport,
             onProbeGroup = onProbeActiveGroup,
             onOpenProxies = onOpenProxies,
-            maxVisibleNodes = if (windowSizeClass == NexusWindowSizeClass.MEDIUM) 4 else 6,
-            nodeColumns = if (windowSizeClass == NexusWindowSizeClass.MEDIUM) 1 else 2,
-            showP50Badge = windowSizeClass != NexusWindowSizeClass.MEDIUM,
-            modifier = mod,
-        )
-    }
-
-    val transitStrip: @Composable () -> Unit = {
-        RouteTransitStrip(
-            running = running,
-            runMode = runMode,
-            hostSection = workspaceState.host.android,
-            outboundMode = outboundMode,
-            ruleCount = activeScheme.rules.size,
-            fakeIpEnabled = fakeIpEnabled,
-            activeTargetTitle = activeTargetTitle,
-            activeExit = activeExit,
-            windowSizeClass = windowSizeClass,
-            onOpenInbound = onOpenSplitTunnel,
-            onOpenRouting = onOpenRouting,
-            onOpenExit = onOpenProxies,
-        )
-    }
-
-    val inboundCard: @Composable (Modifier) -> Unit = { mod ->
-        TrafficSplitCard(
-            running = running,
-            excludedCount = excludedCount,
-            perAppMode = perAppMode,
-            localListen = workspaceState.host.android.localListen,
-            tunMtu = workspaceState.host.android.tunMtu,
-            diagnostic = diagnostic,
-            onClearCache = onClearCache,
-            onOpenSplitTunnel = onOpenSplitTunnel,
-            onOpenConfig = onOpenSettings,
-            onOpenDiagnostics = onOpenDiagnostics,
-            hostSection = workspaceState.host.android,
-            onUpdateHostSection = onUpdateHostSection,
-            compactLayout = windowSizeClass == NexusWindowSizeClass.COMPACT,
+            maxVisibleNodes = 6,
             modifier = mod,
         )
     }
@@ -189,39 +156,80 @@ fun OverviewScreen(
         state = listState,
         modifier = modifier.fillMaxSize().consumeWindowInsets(contentPadding),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         if (!hasAnyOutbound) {
             item(key = "onboarding", contentType = "onboarding") {
-                QuickOnboardingCard(onPasteClipboard = onQuickPasteImport)
+                QuickOnboardingCard(
+                    onPasteClipboard = onQuickPasteImport,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
             }
         }
         if (running && runtimeHealth.needsAttention) {
             item(key = "runtime_health", contentType = "runtime_health") {
-                RuntimeHealthNoticeCard(health = runtimeHealth, onRestartCore = onRestartCore)
+                RuntimeHealthNoticeCard(
+                    health = runtimeHealth,
+                    onRestartCore = onRestartCore,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
+            }
+        }
+        item(key = "diagnostic_notice", contentType = "diagnostic") {
+            AnimatedVisibility(
+                visible = diagnostic.isNotEmpty(),
+                enter = expandVertically(tween(if (reducedMotion) 0 else 150, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 140)),
+                exit = shrinkVertically(tween(if (reducedMotion) 0 else 120, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110)),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ext.wellSurface,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                ) {
+                    Text(
+                        text = diagnostic,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
             }
         }
 
-        if (isTwoColumn) {
-            item(key = "grid_top_row", contentType = "grid_row") {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                    tunnelCard(Modifier.weight(1f))
-                    trafficCard(Modifier.weight(1f))
-                }
-            }
-            item(key = "route_transit", contentType = "route_transit") { transitStrip() }
-            item(key = "grid_bottom_row", contentType = "grid_row") {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                    serversCard(Modifier.weight(1f))
-                    inboundCard(Modifier.weight(1f))
+        if (isExpanded) {
+            item(key = "expanded_overview", contentType = "expanded_overview") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(modifier = Modifier.weight(1.08f)) {
+                        heroSection(Modifier.fillMaxWidth())
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 22.dp),
+                            color = ext.hairline,
+                        )
+                        trafficSection(Modifier.fillMaxWidth())
+                    }
+                    nodesSection(Modifier.weight(0.92f))
                 }
             }
         } else {
-            item(key = "card_tunnel", contentType = "card_tunnel") { tunnelCard(Modifier.fillMaxWidth()) }
-            item(key = "route_transit", contentType = "route_transit") { transitStrip() }
-            item(key = "card_traffic", contentType = "card_traffic") { trafficCard(Modifier.fillMaxWidth()) }
-            item(key = "card_servers", contentType = "card_servers") { serversCard(Modifier.fillMaxWidth()) }
-            item(key = "card_inbound", contentType = "card_inbound") { inboundCard(Modifier.fillMaxWidth()) }
+            item(key = "section_hero", contentType = "section_hero") {
+                heroSection(Modifier.fillMaxWidth().padding(bottom = 18.dp))
+            }
+            item(key = "divider_hero_traffic", contentType = "divider") {
+                HorizontalDivider(color = ext.hairline)
+            }
+            item(key = "section_traffic", contentType = "section_traffic") {
+                trafficSection(Modifier.fillMaxWidth().padding(vertical = 18.dp))
+            }
+            item(key = "divider_traffic_nodes", contentType = "divider") {
+                HorizontalDivider(color = ext.hairline)
+            }
+            item(key = "section_nodes", contentType = "section_nodes") {
+                nodesSection(Modifier.fillMaxWidth().padding(top = 18.dp))
+            }
         }
     }
 }
@@ -229,10 +237,16 @@ fun OverviewScreen(
 @Composable
 internal fun QuickOnboardingCard(
     onPasteClipboard: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val ext = NexusTheme.colors
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    OpticalCard(cornerRadius = 12.dp) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ext.wellSurface,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -251,7 +265,7 @@ internal fun QuickOnboardingCard(
                         ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
                     onPasteClipboard(clip)
                 },
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp))

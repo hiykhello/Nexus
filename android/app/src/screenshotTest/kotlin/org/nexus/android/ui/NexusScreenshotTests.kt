@@ -74,7 +74,7 @@ fun QuickCommandDiagnosticScreenshot() {
                 dnsPolicy = "remote-doh",
                 routeRule = "geosite-dev",
                 action = "代理分流",
-                outbound = "Proxy/HK-01",
+                outbound = "默认/HK-01",
             ),
             previewDns = DnsQueryResult(
                 ok = true,

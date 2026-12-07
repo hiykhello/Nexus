@@ -84,7 +84,15 @@ data class WorkspaceGroup(
     val selectedTarget: String = "",
     val sortOrder: Int = 0,
 ) {
-    val displayName: String get() = name.ifBlank { if (id.startsWith("grp_")) "未命名策略组" else id }
+    val displayName: String
+        get() = when {
+            id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID ||
+                tag.equals(WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG, ignoreCase = true) ||
+                name.trim().equals("Proxy", ignoreCase = true) -> "默认"
+            name.isNotBlank() -> name
+            id.startsWith("grp_") -> "未命名策略组"
+            else -> id
+        }
 }
 
 data class SubscriptionUsage(

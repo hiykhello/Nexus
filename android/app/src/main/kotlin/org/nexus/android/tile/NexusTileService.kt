@@ -34,7 +34,7 @@ private data class TileDiskMeta(
 class NexusTileService : TileService() {
     private var listenScope: CoroutineScope? = null
     @Volatile private var cachedConfigReady: Boolean = false
-    @Volatile private var cachedTargetLabel: String = "Proxy"
+    @Volatile private var cachedTargetLabel: String = "默认"
     @Volatile private var cachedRunMode: AndroidRunMode = AndroidRunMode.VPN
     @Volatile private var cachedOutboundMode: String = "rule"
 
@@ -124,8 +124,8 @@ class NexusTileService : TileService() {
             doc.activeRawConfig()?.displayName
                 ?: doc.canonicalProxyGroup().selectedTarget.takeIf { it.isNotBlank() }?.let { doc.resolveTargetName(it) }
                 ?: doc.outbounds.firstOrNull()?.displayName
-                ?: "Proxy"
-        }.getOrDefault("Proxy")
+                ?: "默认"
+        }.getOrDefault("默认")
         return TileDiskMeta(configExists, targetLabel, runMode, outboundMode)
     }
 

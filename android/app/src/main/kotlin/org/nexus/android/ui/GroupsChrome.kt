@@ -88,7 +88,7 @@ internal fun GroupChipRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "${group.label}$modeSuffix",
+                        text = "${formatCanonicalGroupLabel(group.tag, group.displayName)}$modeSuffix",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                         color = if (isSel) onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,

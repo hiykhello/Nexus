@@ -77,7 +77,7 @@ internal fun GroupSummaryStrip(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = group.label,
+                            text = formatCanonicalGroupLabel(group.tag, group.displayName),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -181,7 +181,7 @@ internal fun GroupRailCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = group.label,
+                    text = formatCanonicalGroupLabel(group.tag, group.displayName),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,

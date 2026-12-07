@@ -278,7 +278,7 @@ fun GroupsScreen(
                                 if (ok) {
                                     delay(650L)
                                     reload()
-                                    emitFeedback("${activeGroup.label} 测速完成")
+                                    emitFeedback("${formatCanonicalGroupLabel(activeGroup.tag, activeGroup.displayName)} 测速完成")
                                 }
                                 isProbing = false
                             }
@@ -448,7 +448,8 @@ private fun StandbyGroupsList(
             OpticalCard(cornerRadius = 12.dp) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(grp.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        val groupTitle = formatCanonicalGroupLabel(grp.tag, grp.displayName)
+                        Text(groupTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         StatusPill(formatGroupModeLabel(grp.mode), ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
                         if (onEditGroup != null) {
                             IconButton(onClick = { onEditGroup(grp) }) {
@@ -475,7 +476,7 @@ private fun StandbyGroupsList(
 
     pickingForGroup?.let { grp ->
         SingleTargetPickerModal(
-            title = grp.displayName,
+            title = formatCanonicalGroupLabel(grp.tag, grp.displayName),
             options = remember(workspaceState.document, grp.id) {
                 buildGroupMemberOptions(workspaceState.document, excludeGroupId = grp.id)
             },

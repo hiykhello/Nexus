@@ -1,20 +1,21 @@
 package org.nexus.android.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,15 +41,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 /**
- * Card 2 — Realtime Network Throughput Card (`12dp` single-level Card Console container):
- * - Tabular Cobalt RX & Signal Emerald TX live rates + cumulative totals
- * - Borderless `wellSurface` dual-track Bezier area plot with clean Standby state hint
- * - Bottom cumulative RX/TX proportion bar
+ * Minimalist borderless throughput telemetry section:
+ * - Quiet section label + right-aligned plain text connection link (`18 连接`)
+ * - Compact tabular RX/TX live rate + cumulative total readout
+ * - Borderless subtle-surface waveform with a single 50% horizontal guide and thin 1dp amber switch lines
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ThroughputSparklineCard(
     running: Boolean,
@@ -64,6 +65,7 @@ fun ThroughputSparklineCard(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val fontScale = density.fontScale
     val largeFont = fontScale >= 1.5f
@@ -78,328 +80,262 @@ fun ThroughputSparklineCard(
     val sharedScaleBps = remember(activeRx, activeTx) {
         computeSharedPeakScaleBps(activeRx, activeTx)
     }
-    val ceilingText = remember(sharedScaleBps, running) {
-        if (running) formatTrafficRate(sharedScaleBps.toLong()) else "0.0 KB/s"
-    }
-    val latestOnset = activeOnsets.lastOrNull()
 
     val a11ySummary = if (running) {
-        "下载 ${formatTrafficRate(downloadRateBps)}，上传 ${formatTrafficRate(uploadRateBps)}，量程 $ceilingText" +
-            (latestOnset?.let { "，最近切换 ${it.label}" }.orEmpty())
+        "下载 ${formatTrafficRate(downloadRateBps)}，上传 ${formatTrafficRate(uploadRateBps)}"
     } else {
         "速率待机"
     }
-    val headerPillText = when {
-        !running -> null
-        activeSessions > 0L -> "$activeSessions 连接"
-        else -> "峰值 $ceilingText"
-    }
+    val sessionsActionText = if (running && activeSessions > 0L) "$activeSessions 连接" else null
 
-    OpticalCard(
-        cornerRadius = 12.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) { contentDescription = a11ySummary },
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (largeFont) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+        val sessionsButton: @Composable () -> Unit = {
+            if (sessionsActionText != null) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     Text(
-                        text = "速率",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = sessionsActionText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                     )
-                    if (headerPillText != null) {
-                        StatusPill(
-                            text = headerPillText,
-                            containerColor = ext.telemetryDownloadContainer,
-                            contentColor = ext.telemetryDownload,
-                            mono = true,
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "速率",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (headerPillText != null) {
-                        StatusPill(
-                            text = headerPillText,
-                            containerColor = ext.telemetryDownloadContainer,
-                            contentColor = ext.telemetryDownload,
-                            mono = true,
-                        )
-                    }
                 }
             }
+        }
 
+        if (largeFont) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "速率",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                sessionsButton()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "速率",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                sessionsButton()
+            }
+        }
+
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                QuietRateLine(
+                    arrow = "↓",
+                    rateBps = if (running) downloadRateBps else 0L,
+                    totalBytes = downloadTotalBytes,
+                    accentColor = ext.telemetryDownload,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                QuietRateLine(
+                    arrow = "↑",
+                    rateBps = if (running) uploadRateBps else 0L,
+                    totalBytes = uploadTotalBytes,
+                    accentColor = ext.telemetryUpload,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ChannelReadoutColumn(
+                QuietRateLine(
                     arrow = "↓",
                     rateBps = if (running) downloadRateBps else 0L,
                     totalBytes = downloadTotalBytes,
                     accentColor = ext.telemetryDownload,
-                    dashedLegend = false,
-                    largeFont = largeFont,
                     modifier = Modifier.weight(1f),
                 )
-                Box(modifier = Modifier.width(1.dp).height(if (largeFont) 46.dp else 38.dp).background(ext.hairline))
-                ChannelReadoutColumn(
+                QuietRateLine(
                     arrow = "↑",
                     rateBps = if (running) uploadRateBps else 0L,
                     totalBytes = uploadTotalBytes,
                     accentColor = ext.telemetryUpload,
-                    dashedLegend = true,
-                    largeFont = largeFont,
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
 
-            val chartHeight = if (fontScale > 1.3f) 110.dp else 98.dp
-            val topReserveDp = (20f * fontScale.coerceIn(1f, 1.5f)).dp
+        val chartHeight = if (fontScale > 1.3f) 96.dp else 88.dp
+        val rxStrokePx = remember(density) { with(density) { 2.dp.toPx() } }
+        val rxStroke = remember(rxStrokePx) { Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+        val txStrokePx = remember(density) { with(density) { 1.5.dp.toPx() } }
+        val txStroke = remember(density, txStrokePx) {
+            val txDash = PathEffect.dashPathEffect(with(density) { floatArrayOf(5.dp.toPx(), 4.dp.toPx()) }, 0f)
+            Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = txDash)
+        }
+        val onsetDash = remember(density) {
+            PathEffect.dashPathEffect(with(density) { floatArrayOf(3.dp.toPx(), 3.dp.toPx()) }, 0f)
+        }
+        val idleStrokePx = remember(density) { with(density) { 1.5.dp.toPx() } }
+        val onsetStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
 
-            val rxStrokePx = remember(density) { with(density) { 2.2.dp.toPx() } }
-            val rxStroke = remember(rxStrokePx) { Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
-            val txStrokePx = remember(density) { with(density) { 1.7.dp.toPx() } }
-            val txStroke = remember(density, txStrokePx) {
-                val txDash = PathEffect.dashPathEffect(with(density) { floatArrayOf(5.dp.toPx(), 4.dp.toPx()) }, 0f)
-                Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = txDash)
-            }
-            val onsetDash = remember(density) {
-                PathEffect.dashPathEffect(with(density) { floatArrayOf(3.dp.toPx(), 3.dp.toPx()) }, 0f)
-            }
-            val idleStrokePx = remember(density) { with(density) { 1.6.dp.toPx() } }
-            val onsetStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
-
-            // Borderless inner plot well (never a nested bordered card)
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = ext.wellSurface,
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = ext.wellSurface.copy(alpha = if (ext.isDark) 0.72f else 0.85f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(chartHeight)
+                .clip(RoundedCornerShape(10.dp))
+                .semantics { contentDescription = a11ySummary }
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(chartHeight)
-                    .clip(RoundedCornerShape(8.dp))
-                    .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .drawWithCache {
-                            val padTop = topReserveDp.toPx()
-                            val padBottom = 4.dp.toPx()
-                            val baselineY = size.height - padBottom
-                            val q1Y = padTop + (baselineY - padTop) * 0.25f
-                            val midY = padTop + (baselineY - padTop) * 0.50f
-                            val q3Y = padTop + (baselineY - padTop) * 0.75f
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .drawWithCache {
+                        val padTop = 10.dp.toPx()
+                        val padBottom = 4.dp.toPx()
+                        val baselineY = size.height - padBottom
+                        val midY = padTop + (baselineY - padTop) * 0.50f
 
-                            val rxFillColor = ext.telemetryDownload.copy(alpha = if (ext.isDark) 0.20f else 0.12f)
-                            val gridMinor = ext.hairline.copy(alpha = 0.70f)
-                            val gridMajor = ext.hairlineStrong.copy(alpha = 0.55f)
-                            val amber = ext.warning
-                            val sampleCount = maxOf(activeRx.size, activeTx.size, 12)
+                        val rxFillColor = ext.telemetryDownload.copy(alpha = if (ext.isDark) 0.16f else 0.10f)
+                        val guideColor = ext.hairline.copy(alpha = 0.70f)
+                        val amber = ext.warning
+                        val sampleCount = maxOf(activeRx.size, activeTx.size, 12)
 
-                            val hasRx = buildCalibratedWavePaths(
-                                samples = activeRx,
-                                topScale = sharedScaleBps,
-                                width = size.width,
-                                leftOffset = 0f,
-                                chartTop = padTop,
-                                baselineY = baselineY,
-                                strokeWidthPx = rxStrokePx,
-                                linePath = rxLinePath,
-                                areaPath = rxAreaPath,
-                                scratch = scratch,
-                            )
-                            val hasTx = buildCalibratedWavePaths(
-                                samples = activeTx,
-                                topScale = sharedScaleBps,
-                                width = size.width,
-                                leftOffset = 0f,
-                                chartTop = padTop,
-                                baselineY = baselineY,
-                                strokeWidthPx = txStrokePx,
-                                linePath = txLinePath,
-                                areaPath = null,
-                                scratch = scratch,
-                            )
-                            val onsetCount = activeOnsets.size
-                            scratch.ensureOnsetCapacity(onsetCount)
-                            for (i in 0 until onsetCount) {
-                                scratch.onsetXs[i] = onsetSampleX(activeOnsets[i].sampleIndex, sampleCount, size.width, 0f)
-                            }
-
-                            onDrawBehind {
-                                drawLine(gridMinor, Offset(0f, q1Y), Offset(size.width, q1Y), 1f)
-                                drawLine(gridMajor, Offset(0f, midY), Offset(size.width, midY), 1f)
-                                drawLine(gridMinor, Offset(0f, q3Y), Offset(size.width, q3Y), 1f)
-                                drawLine(gridMinor, Offset(size.width * 0.25f, 0f), Offset(size.width * 0.25f, size.height), 1f)
-                                drawLine(gridMinor, Offset(size.width * 0.50f, 0f), Offset(size.width * 0.50f, size.height), 1f)
-                                drawLine(gridMinor, Offset(size.width * 0.75f, 0f), Offset(size.width * 0.75f, size.height), 1f)
-
-                                if (hasRx) {
-                                    drawPath(path = rxAreaPath, color = rxFillColor)
-                                    drawPath(path = rxLinePath, color = ext.telemetryDownload, style = rxStroke)
-                                } else {
-                                    drawLine(
-                                        color = ext.telemetryDownload.copy(alpha = 0.45f),
-                                        start = Offset(0f, baselineY),
-                                        end = Offset(size.width, baselineY),
-                                        strokeWidth = idleStrokePx,
-                                    )
-                                }
-                                if (hasTx) {
-                                    drawPath(path = txLinePath, color = ext.telemetryUpload, style = txStroke)
-                                }
-                                for (i in 0 until onsetCount) {
-                                    val x = scratch.onsetXs[i]
-                                    drawLine(
-                                        color = amber,
-                                        start = Offset(x, 0f),
-                                        end = Offset(x, baselineY),
-                                        strokeWidth = onsetStrokePx,
-                                        pathEffect = onsetDash,
-                                    )
-                                }
-                            }
-                        },
-                ) {
-                    if (running && latestOnset != null) {
-                        Surface(
-                            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            color = ext.warningContainer,
-                        ) {
-                            Text(
-                                text = latestOnset.label,
-                                style = NexusNumericStyles.monoBadge,
-                                fontWeight = FontWeight.Bold,
-                                color = ext.warning,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            )
+                        val hasRx = buildCalibratedWavePaths(
+                            samples = activeRx,
+                            topScale = sharedScaleBps,
+                            width = size.width,
+                            leftOffset = 0f,
+                            chartTop = padTop,
+                            baselineY = baselineY,
+                            strokeWidthPx = rxStrokePx,
+                            linePath = rxLinePath,
+                            areaPath = rxAreaPath,
+                            scratch = scratch,
+                        )
+                        val hasTx = buildCalibratedWavePaths(
+                            samples = activeTx,
+                            topScale = sharedScaleBps,
+                            width = size.width,
+                            leftOffset = 0f,
+                            chartTop = padTop,
+                            baselineY = baselineY,
+                            strokeWidthPx = txStrokePx,
+                            linePath = txLinePath,
+                            areaPath = null,
+                            scratch = scratch,
+                        )
+                        val onsetCount = activeOnsets.size
+                        scratch.ensureOnsetCapacity(onsetCount)
+                        for (i in 0 until onsetCount) {
+                            scratch.onsetXs[i] = onsetSampleX(activeOnsets[i].sampleIndex, sampleCount, size.width, 0f)
                         }
-                    }
-                }
-            }
 
-            NexusProportionBar(
-                firstBytes = downloadTotalBytes,
-                secondBytes = uploadTotalBytes,
-                firstColor = ext.telemetryDownload,
-                secondColor = ext.telemetryUpload,
+                        onDrawBehind {
+                            drawLine(guideColor, Offset(0f, midY), Offset(size.width, midY), 1f)
+
+                            if (hasRx) {
+                                drawPath(path = rxAreaPath, color = rxFillColor)
+                                drawPath(path = rxLinePath, color = ext.telemetryDownload, style = rxStroke)
+                            } else {
+                                drawLine(
+                                    color = ext.telemetryDownload.copy(alpha = 0.40f),
+                                    start = Offset(0f, baselineY),
+                                    end = Offset(size.width, baselineY),
+                                    strokeWidth = idleStrokePx,
+                                )
+                            }
+                            if (hasTx) {
+                                drawPath(path = txLinePath, color = ext.telemetryUpload, style = txStroke)
+                            }
+                            for (i in 0 until onsetCount) {
+                                val x = scratch.onsetXs[i]
+                                drawLine(
+                                    color = amber,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, baselineY),
+                                    strokeWidth = onsetStrokePx,
+                                    pathEffect = onsetDash,
+                                )
+                            }
+                        }
+                    },
             )
         }
     }
 }
 
 @Composable
-private fun ChannelReadoutColumn(
+private fun QuietRateLine(
     arrow: String,
     rateBps: Long,
     totalBytes: Long,
     accentColor: Color,
-    dashedLegend: Boolean,
-    largeFont: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val (figureValue, figureUnit) = remember(rateBps) { splitTrafficRate(rateBps) }
-    val unitColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val figureSize = if (largeFont) 13.sp else 19.sp
-    val arrowSize = if (largeFont) 11.sp else 14.sp
-    val unitSize = if (largeFont) 9.sp else 11.sp
-    val figureText = remember(arrow, figureValue, figureUnit, unitColor, accentColor, largeFont) {
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val rateText = remember(rateBps) { formatTrafficRate(rateBps) }
+    val totalText = remember(totalBytes) { formatTrafficBytes(totalBytes) }
+    val text = remember(arrow, rateText, totalText, accentColor, mutedColor) {
         buildAnnotatedString {
             withStyle(
                 SpanStyle(
                     color = accentColor,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = arrowSize,
-                ),
-            ) {
-                append(arrow)
-                if (!largeFont) append(" ")
-            }
-            withStyle(
-                SpanStyle(
-                    color = accentColor,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = figureSize,
-                    letterSpacing = (-0.3).sp,
+                    fontSize = 13.5.sp,
                     fontFeatureSettings = "tnum",
                 ),
             ) {
-                append(figureValue)
+                append("$arrow $rateText")
             }
             withStyle(
                 SpanStyle(
-                    color = unitColor,
+                    color = mutedColor,
                     fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = unitSize,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
                     fontFeatureSettings = "tnum",
                 ),
             ) {
-                append(" ")
-                append(figureUnit)
+                append("  $totalText")
             }
         }
     }
-
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-            text = figureText,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (dashedLegend) {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Box(Modifier.width(5.dp).height(2.5.dp).background(accentColor))
-                    Box(Modifier.width(4.dp).height(2.5.dp).background(accentColor))
-                }
-            } else {
-                Box(Modifier.width(10.dp).height(2.5.dp).background(accentColor))
-            }
-            Text(
-                text = formatTrafficBytes(totalBytes),
-                style = NexusNumericStyles.monoBadge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+    Text(
+        text = text,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }

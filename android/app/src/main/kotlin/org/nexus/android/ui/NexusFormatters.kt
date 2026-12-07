@@ -79,6 +79,18 @@ fun formatDurationClock(elapsedMs: Long): String {
     return "%02d:%02d:%02d".format(hrs, mins, secs)
 }
 
+internal fun formatCanonicalGroupLabel(tag: String, displayName: String = ""): String {
+    val cleanTag = tag.trim()
+    val cleanName = displayName.trim()
+    if (cleanTag.equals("proxy", ignoreCase = true) ||
+        cleanTag.equals("grp_proxy", ignoreCase = true) ||
+        cleanName.equals("Proxy", ignoreCase = true)
+    ) {
+        return "默认"
+    }
+    return cleanName.ifBlank { cleanTag }
+}
+
 internal suspend fun importClipboardPayload(
     raw: String,
     onImportWorkspaceShare: suspend (String) -> String,

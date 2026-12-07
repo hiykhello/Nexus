@@ -201,7 +201,7 @@ internal fun LazyListScope.outboundsPillarItems(
                 ?: outboundLatencies[outbound.name]
                 ?: -1L
             val detourName = outbound.detourTarget.takeIf { it.isNotBlank() }
-                ?.let { doc.resolveTargetName(it) }
+                ?.let { formatCanonicalGroupLabel(it, doc.resolveTargetName(it)) }
                 .orEmpty()
             OutboundListRow(
                 outbound = outbound,

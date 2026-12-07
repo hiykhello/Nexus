@@ -245,14 +245,16 @@ fun filterCommandNodes(
     val out = ArrayList<QuickNodeMatch>(limit)
     if (q.isEmpty()) {
         val primary = groups.first()
-        primary.members.take(6).forEach { out.add(QuickNodeMatch(primary.tag, it, primary.label)) }
+        val primaryLabel = formatCanonicalGroupLabel(primary.tag, primary.displayName)
+        primary.members.take(6).forEach { out.add(QuickNodeMatch(primary.tag, it, primaryLabel)) }
         return out
     }
     for (group in groups) {
-        val groupHit = group.tag.lowercase().contains(q) || group.label.lowercase().contains(q)
+        val grpLabel = formatCanonicalGroupLabel(group.tag, group.displayName)
+        val groupHit = group.tag.lowercase().contains(q) || grpLabel.lowercase().contains(q)
         for (member in group.members) {
             if (groupHit || member.name.lowercase().contains(q) || member.label.lowercase().contains(q)) {
-                out.add(QuickNodeMatch(group.tag, member, group.label))
+                out.add(QuickNodeMatch(group.tag, member, grpLabel))
                 if (out.size >= limit) return out
             }
         }

@@ -131,8 +131,10 @@ internal fun RoutingSchemesPane(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val defaultLabel = formatCanonicalGroupLabel(scheme.defaultTarget, doc.resolveTargetName(scheme.defaultTarget))
+                                val summaryText = if (defaultLabel == "默认") "${scheme.rules.size} 条 · 默认出口" else "${scheme.rules.size} 条 · 默认 $defaultLabel"
                                 Text(
-                                    text = "${scheme.rules.size} 条 · 默认 ${doc.resolveTargetName(scheme.defaultTarget)}",
+                                    text = summaryText,
                                     style = NexusNumericStyles.monoBadge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -180,7 +182,7 @@ internal fun RoutingSchemesPane(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PickerTriggerRow(
                     label = "默认出站",
-                    valueText = doc.resolveTargetName(active.defaultTarget),
+                    valueText = formatCanonicalGroupLabel(active.defaultTarget, doc.resolveTargetName(active.defaultTarget)),
                     onClick = { showDefaultTargetPicker = true },
                 )
                 Text("域名策略", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -270,7 +272,7 @@ internal fun RoutingRulesPane(
                             r.protocols.isNotEmpty() -> "proto:" + r.protocols.joinToString(",")
                             else -> r.networks.joinToString(",")
                         }
-                        val targetLabel = doc.resolveTargetName(r.target)
+                        val targetLabel = formatCanonicalGroupLabel(r.target, doc.resolveTargetName(r.target))
                         val probeDomain = remember(r.domains) { extractProbeDomainFromRule(r) }
                         Row(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

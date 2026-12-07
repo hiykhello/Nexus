@@ -37,7 +37,7 @@ import org.nexus.android.ui.theme.NexusTheme
 internal val PREVIEW_SAMPLE_GROUPS = listOf(
     OutboundGroupSnapshot(
         tag = "proxy",
-        displayName = "Proxy",
+        displayName = "默认",
         mode = "url-test",
         active = "ob_hk_01",
         selectedDisplayName = "HK-01 香港",
@@ -78,7 +78,7 @@ internal val PREVIEW_SAMPLE_CONNECTIONS = listOf(
         outbound = "ob_hk_01",
         outboundDisplayName = "HK-01 香港",
         routeMode = "rule",
-        routeRule = "geosite-dev -> Proxy",
+        routeRule = "geosite-dev -> 默认",
         processPath = "com.android.chrome",
         destinationPort = 443,
         durationMs = 1840,
@@ -97,7 +97,7 @@ internal val PREVIEW_SAMPLE_CONNECTIONS = listOf(
         outbound = "ob_sg_02",
         outboundDisplayName = "SG-02 狮城",
         routeMode = "rule",
-        routeRule = "domain-suffix -> Proxy",
+        routeRule = "domain-suffix -> 默认",
         processPath = "org.mozilla.firefox",
         destinationPort = 443,
         durationMs = 920,
@@ -136,7 +136,7 @@ internal val PREVIEW_SAMPLE_APPS = listOf(
 internal val PREVIEW_SAMPLE_LOGS = listOf(
     UiLogLine(1L, "09:41:02 [info] core: nexus engine ready"),
     UiLogLine(2L, "09:41:04 [debug] dns: cache hit api.github.com -> 140.82.114.6 (2 ms)"),
-    UiLogLine(3L, "09:41:07 [info] route: quic api.github.com:443 -> Proxy/HK-01"),
+    UiLogLine(3L, "09:41:07 [info] route: quic api.github.com:443 -> HK-01"),
     UiLogLine(4L, "09:41:09 [warn] probe: UK-06 latency 388 ms"),
     UiLogLine(5L, "09:41:12 [error] quic: edge US-04 handshake timed out"),
     UiLogLine(6L, "09:41:15 [info] control: hot-reloaded gen #12"),
@@ -165,7 +165,7 @@ internal val PREVIEW_SAMPLE_UL = listOf(
 
 internal val PREVIEW_SAMPLE_EXIT = ActiveExitSummary(
     groupTag = "proxy",
-    groupDisplayName = "Proxy",
+    groupDisplayName = "默认",
     memberName = "ob_hk_01",
     memberDisplayName = "HK-01 香港",
     latencyMs = 42L,
@@ -299,7 +299,7 @@ private fun QuickCommandDiagnosticPreview() {
                 dnsPolicy = "remote-doh",
                 routeRule = "geosite-dev",
                 action = "代理分流",
-                outbound = "Proxy/HK-01",
+                outbound = "默认/HK-01",
             ),
             previewDns = DnsQueryResult(
                 ok = true,

@@ -2,23 +2,15 @@ package org.nexus.android.ui
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -31,77 +23,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.nexus.android.R
 import org.nexus.android.bridge.workspace.AndroidThemePreset
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 import kotlin.math.roundToInt
 
-private data class ThemeSwatchSpec(
-    val preset: AndroidThemePreset,
-    val label: String,
-    val railColor: Color,
-    val canvasColor: Color,
-    val cardColor: Color,
-    val accentColor: Color,
-    val emeraldColor: Color,
-    val splitSystemPreview: Boolean = false,
-)
-
-private val THEME_SWATCHES = listOf(
-    ThemeSwatchSpec(
-        preset = AndroidThemePreset.SYSTEM,
-        label = "跟随系统",
-        railColor = Color(0xFFEEF2F7),
-        canvasColor = Color(0xFFF4F6F9),
-        cardColor = Color(0xFFFFFFFF),
-        accentColor = Color(0xFF2563EB),
-        emeraldColor = Color(0xFF059669),
-        splitSystemPreview = true,
-    ),
-    ThemeSwatchSpec(
-        preset = AndroidThemePreset.PAPER,
-        label = "浅色",
-        railColor = Color(0xFFEEF2F7),
-        canvasColor = Color(0xFFF4F6F9),
-        cardColor = Color(0xFFFFFFFF),
-        accentColor = Color(0xFF2563EB),
-        emeraldColor = Color(0xFF059669),
-    ),
-    ThemeSwatchSpec(
-        preset = AndroidThemePreset.OBSIDIAN,
-        label = "深色",
-        railColor = Color(0xFF131923),
-        canvasColor = Color(0xFF0F141C),
-        cardColor = Color(0xFF171E29),
-        accentColor = Color(0xFF60A5FA),
-        emeraldColor = Color(0xFF10B981),
-    ),
-    ThemeSwatchSpec(
-        preset = AndroidThemePreset.STUDIO_AMBER,
-        label = "琥珀",
-        railColor = Color(0xFF161411),
-        canvasColor = Color(0xFF12100E),
-        cardColor = Color(0xFF1B1815),
-        accentColor = Color(0xFFF59E0B),
-        emeraldColor = Color(0xFF10B981),
-    ),
+private val THEME_OPTIONS = listOf(
+    AndroidThemePreset.SYSTEM.wire to "跟随系统",
+    AndroidThemePreset.PAPER.wire to "浅色",
+    AndroidThemePreset.OBSIDIAN.wire to "深色",
+    AndroidThemePreset.STUDIO_AMBER.wire to "琥珀",
 )
 
 /**
- * Miniature Card Console theme swatch selector (`0ms` instant apply) paired with continuous
- * `surfaceAlpha` (`50%..100%`) slider and API 31+ Material You Dynamic Color toggle.
- * Uses borderless `wellSurface` fills so it never creates nested bordered cards inside `HostSettingsCard`.
+ * Clean Material 3 theme segmented control (`跟随系统 | 浅色 | 深色 | 琥珀`) paired with
+ * continuous `surfaceAlpha` (`50%..100%`) slider and API 31+ Material You Dynamic Color toggle.
  */
 @Composable
 internal fun ThemePresetSwatches(
@@ -115,7 +59,7 @@ internal fun ThemePresetSwatches(
 ) {
     val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
-    val compact = rememberWindowSizeClass() == NexusWindowSizeClass.COMPACT
+    val largeFont = LocalDensity.current.fontScale >= 1.5f
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val clampedSavedAlpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
     var sliderAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
@@ -123,37 +67,64 @@ internal fun ThemePresetSwatches(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (compact) {
-            THEME_SWATCHES.chunked(2).forEach { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    pair.forEach { spec ->
-                        ThemeSwatchCard(
-                            spec = spec,
-                            selected = selectedPreset == spec.preset,
-                            onClick = { onSelectPreset(spec.preset) },
-                            modifier = Modifier.weight(1f),
-                        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "主题",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (largeFont) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    THEME_OPTIONS.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            pair.forEach { (wire, label) ->
+                                val isSel = selectedPreset.wire == wire
+                                val scheme = MaterialTheme.colorScheme
+                                Surface(
+                                    onClick = {
+                                        if (!isSel) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectPreset(AndroidThemePreset.fromWire(wire))
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSel) scheme.primaryContainer else ext.wellSurface,
+                                    border = if (isSel) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .semantics { this.selected = isSel },
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSel) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                THEME_SWATCHES.forEach { spec ->
-                    ThemeSwatchCard(
-                        spec = spec,
-                        selected = selectedPreset == spec.preset,
-                        onClick = { onSelectPreset(spec.preset) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            } else {
+                OpticalSegmentedControl(
+                    options = THEME_OPTIONS,
+                    selectedKey = selectedPreset.wire,
+                    onSelect = { key -> onSelectPreset(AndroidThemePreset.fromWire(key)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -234,127 +205,6 @@ internal fun ThemePresetSwatches(
                         checked = dynamicColor && supportsDynamic,
                         enabled = supportsDynamic,
                         onCheckedChange = onToggleDynamicColor,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThemeSwatchCard(
-    spec: ThemeSwatchSpec,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val ext = NexusTheme.colors
-    val primary = MaterialTheme.colorScheme.primary
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (ext.isDark) 0.55f else 0.55f) else ext.wellSurface,
-        border = if (selected) BorderStroke(1.5.dp, primary) else null,
-        modifier = modifier
-            .heightIn(min = 68.dp)
-            .semantics { this.selected = selected },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            val miniCardBorder = if (spec.preset == AndroidThemePreset.PAPER) Color(0xFFCBD5E1) else Color(0xFF334155)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(spec.canvasColor)
-                    .border(1.dp, ext.hairlineStrong, RoundedCornerShape(6.dp)),
-            ) {
-                if (spec.splitSystemPreview) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color(0xFFF4F6F9))
-                            .padding(4.dp),
-                        contentAlignment = Alignment.BottomStart,
-                    ) {
-                        Box(Modifier.size(5.dp).background(Color(0xFF2563EB), CircleShape))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .background(Color(0xFF0F141C))
-                            .padding(4.dp),
-                        contentAlignment = Alignment.BottomEnd,
-                    ) {
-                        Box(Modifier.size(5.dp).background(Color(0xFF10B981), CircleShape))
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .width(10.dp)
-                            .fillMaxHeight()
-                            .background(spec.railColor),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(spec.cardColor)
-                                .border(1.dp, miniCardBorder, RoundedCornerShape(3.dp))
-                                .padding(3.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Box(Modifier.size(5.dp).background(spec.accentColor, CircleShape))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(spec.cardColor)
-                                .border(1.dp, miniCardBorder, RoundedCornerShape(3.dp))
-                                .padding(3.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Box(Modifier.size(5.dp).background(spec.emeraldColor, CircleShape))
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = spec.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (selected) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_check),
-                        contentDescription = null,
-                        tint = primary,
-                        modifier = Modifier.size(13.dp),
                     )
                 }
             }
