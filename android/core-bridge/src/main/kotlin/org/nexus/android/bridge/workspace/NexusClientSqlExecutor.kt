@@ -7,6 +7,7 @@ import android.os.Build
 import org.nexus.android.bridge.profile.SecretFileIO
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Production Android `SQLiteOpenHelper` / `SQLiteDatabase` implementation of [SqlExecutor] for
@@ -485,12 +486,12 @@ internal class AndroidSqliteExecutor(
     override fun shrinkMemory() {
         val db = writableDb()
         NexusClientSchema.SHRINK_STATEMENTS.forEach { pragma ->
-            runCatching { db.rawQuery(pragma, null).use { it.moveToFirst() } }
+            ignoreFailure { db.rawQuery(pragma, null).use { it.moveToFirst() } }
         }
         enforceDbPermissions0600()
     }
 
     override fun close() {
-        if (dirPrepared.get()) runCatching { helper.close() }
+        if (dirPrepared.get()) ignoreFailure { helper.close() }
     }
 }

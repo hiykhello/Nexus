@@ -33,6 +33,7 @@ import org.nexus.android.bridge.workspace.WorkspaceDocument
 import org.nexus.android.bridge.workspace.WorkspaceGroup
 import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.ui.theme.NexusTheme
+import org.nexus.android.bridge.ignoreFailure
 
 internal val PREVIEW_SAMPLE_GROUPS = listOf(
     OutboundGroupSnapshot(
@@ -208,7 +209,7 @@ internal fun PreviewFrame(
     content: @Composable () -> Unit,
 ) {
     val nonTextFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { nonTextFocus.requestFocus() } }
+    LaunchedEffect(Unit) { ignoreFailure { nonTextFocus.requestFocus() } }
     NexusTheme(darkTheme = dark, themePreset = themePreset) {
         Surface {
             Box {

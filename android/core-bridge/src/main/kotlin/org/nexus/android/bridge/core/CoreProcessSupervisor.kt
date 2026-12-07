@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.concurrent.TimeUnit
+import org.nexus.android.bridge.ignoreFailure
 
 data class CoreValidationResult(val ok: Boolean, val output: String)
 
@@ -217,7 +218,7 @@ class CoreProcessSupervisor(
             .start()
         val captured = ByteArrayOutputStream()
         val reader = Thread({
-            runCatching {
+            ignoreFailure {
                 val buf = ByteArray(4096)
                 proc.inputStream.use { input ->
                     while (true) {
@@ -293,7 +294,7 @@ class CoreProcessSupervisor(
         process = proc
 
         Thread({
-            runCatching {
+            ignoreFailure {
                 proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     while (true) {
                         val line = reader.readLine() ?: break

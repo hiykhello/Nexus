@@ -11,6 +11,7 @@ import android.os.Build
 import org.nexus.android.bridge.R
 import org.nexus.android.bridge.workspace.AndroidRunMode
 import java.util.Locale
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Manages the foreground service notification for [NexusVpnService]:
@@ -83,7 +84,7 @@ internal class VpnNotificationController(private val service: Service) {
             uploadRateBps = if (powerSave) -1L else uploadRateBps,
             powerSave = powerSave,
         )
-        runCatching { nm.notify(NOTIFICATION_ID, notification) }
+        ignoreFailure { nm.notify(NOTIFICATION_ID, notification) }
     }
 
     private fun buildNotification(

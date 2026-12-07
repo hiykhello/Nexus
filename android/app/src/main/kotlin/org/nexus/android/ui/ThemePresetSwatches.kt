@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +50,7 @@ private val THEME_OPTIONS = listOf(
  * Clean Material 3 theme segmented control (`跟随系统 | 浅色 | 深色 | 琥珀`) paired with
  * continuous `surfaceAlpha` (`50%..100%`) slider and API 31+ Material You Dynamic Color toggle.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ThemePresetSwatches(
     selectedPreset: AndroidThemePreset,
@@ -62,8 +66,11 @@ internal fun ThemePresetSwatches(
     val largeFont = LocalDensity.current.fontScale >= 1.5f
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val clampedSavedAlpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
-    var sliderAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
+    val sliderState = rememberSliderState(value = clampedSavedAlpha, trackRange = 0.50f..1.0f)
     var lastSteppedAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
+    LaunchedEffect(clampedSavedAlpha) {
+        if (sliderState.value != clampedSavedAlpha) sliderState.value = clampedSavedAlpha
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -150,28 +157,27 @@ internal fun ThemePresetSwatches(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${(sliderAlpha * 100f).roundToInt()}%",
+                            text = "${(sliderState.value * 100f).roundToInt()}%",
                             style = NexusNumericStyles.monoBadge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Slider(
-                        value = sliderAlpha,
+                        state = sliderState,
                         onValueChange = { raw ->
                             val stepped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.50f, 1.0f)
-                            sliderAlpha = stepped
+                            sliderState.value = stepped
                             if (stepped != lastSteppedAlpha) {
                                 lastSteppedAlpha = stepped
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                         onValueChangeFinished = {
-                            if (sliderAlpha != clampedSavedAlpha) {
-                                onChangeSurfaceAlpha(sliderAlpha)
+                            if (sliderState.value != clampedSavedAlpha) {
+                                onChangeSurfaceAlpha(sliderState.value)
                             }
                         },
-                        valueRange = 0.50f..1.0f,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

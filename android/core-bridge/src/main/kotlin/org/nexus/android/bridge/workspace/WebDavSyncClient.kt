@@ -18,6 +18,7 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import org.nexus.android.bridge.ignoreFailure
 
 data class WebDavConfig(
     val baseUrl: String,
@@ -274,7 +275,7 @@ class WebDavSyncClient {
                 }
                 ssl.startHandshake()
                 if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(url.host, ssl.session)) {
-                    runCatching { ssl.close() }
+                    ignoreFailure { ssl.close() }
                     throw SSLPeerUnverifiedException("HTTPS hostname verification failed for ${url.host}")
                 }
                 ssl
@@ -282,7 +283,7 @@ class WebDavSyncClient {
                 plain
             }
         } catch (t: Throwable) {
-            runCatching { plain.close() }
+            ignoreFailure { plain.close() }
             throw t
         }
         return sock.use { s ->
@@ -419,7 +420,7 @@ class WebDavSyncClient {
                 f.isFile && f.name.startsWith("workspace.backup-") && f.name.endsWith(".json")
             }.orEmpty().sortedBy { it.name }
             if (existing.size > keep) {
-                existing.take(existing.size - keep).forEach { old -> runCatching { old.delete() } }
+                existing.take(existing.size - keep).forEach { old -> ignoreFailure { old.delete() } }
             }
             return backup
         }

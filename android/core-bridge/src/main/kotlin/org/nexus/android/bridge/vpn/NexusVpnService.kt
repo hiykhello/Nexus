@@ -42,6 +42,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import org.nexus.android.bridge.ignoreFailure
 
 data class ServiceLogLine(
     val seq: Long,
@@ -127,7 +128,7 @@ class NexusVpnService : VpnService() {
         notifications.promoteForeground(runMode = initialMode, profileName = activeProfileLabel)
         submitLifecycle {
             if (silentMissing && !req.configTarget.exists()) {
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                ignoreFailure { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return@submitLifecycle
             }
@@ -143,7 +144,7 @@ class NexusVpnService : VpnService() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        submitLifecycle { runCatching { db.shrinkMemory() } }
+        submitLifecycle { ignoreFailure { db.shrinkMemory() } }
     }
 
     override fun onRevoke() {
@@ -187,7 +188,7 @@ class NexusVpnService : VpnService() {
         _lastError.value = "配置未就绪"
         _tunnelState.value = VpnTunnelState.ERROR
         requestTileSync()
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        ignoreFailure { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
         return false
     }
@@ -223,11 +224,11 @@ class NexusVpnService : VpnService() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             builder.addRoute("0.0.0.0", 0)
-            CidrRouteCalculator.PRIVATE_IPV4_CIDRS.forEach { c -> runCatching { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+            CidrRouteCalculator.PRIVATE_IPV4_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
             builder.addRoute(dns4, 32)
             if (host.enableIpv6) {
                 builder.addRoute("::", 0)
-                CidrRouteCalculator.PRIVATE_IPV6_CIDRS.forEach { c -> runCatching { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+                CidrRouteCalculator.PRIVATE_IPV6_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
                 builder.addRoute(dns6, 128)
                 addExplicitIpv6PoolRoute(builder, fakeIpv6Pool)
             }
@@ -250,7 +251,7 @@ class NexusVpnService : VpnService() {
         val addrStr = trimmed.substring(0, slash)
         val prefix = trimmed.substring(slash + 1).toIntOrNull() ?: return
         if (prefix in 1..128) {
-            runCatching { builder.addRoute(InetAddress.getByName(addrStr), prefix) }
+            ignoreFailure { builder.addRoute(InetAddress.getByName(addrStr), prefix) }
         }
     }
 
@@ -291,7 +292,7 @@ class NexusVpnService : VpnService() {
                 if (host.allowBypass) builder.allowBypass()
                 if (host.appendHttpProxy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     AndroidHostConfig.selectHttpProxyEndpoint(host)?.let { (h, p) ->
-                        runCatching { builder.setHttpProxy(ProxyInfo.buildDirectProxy(h, p)) }
+                        ignoreFailure { builder.setHttpProxy(ProxyInfo.buildDirectProxy(h, p)) }
                     }
                 }
                 val effectiveFakeIpv6 = req.fakeIpv6Pool.ifBlank {
@@ -303,8 +304,8 @@ class NexusVpnService : VpnService() {
                 configureRoutes(builder, host, effectiveFakeIpv6)
 
                 val plan = AndroidHostConfig.computePerAppPlan(packageName, host)
-                for (pkg in plan.allowedPackages) runCatching { builder.addAllowedApplication(pkg) }
-                for (pkg in plan.disallowedPackages) runCatching { builder.addDisallowedApplication(pkg) }
+                for (pkg in plan.allowedPackages) ignoreFailure { builder.addAllowedApplication(pkg) }
+                for (pkg in plan.disallowedPackages) ignoreFailure { builder.addDisallowedApplication(pkg) }
 
                 val tun = builder.establish() ?: error("系统未授予 TUN 权限")
                 tunInterface = tun
@@ -315,13 +316,13 @@ class NexusVpnService : VpnService() {
                 tunSockForCore = paths.tunFdSocket
 
                 val monitor = DefaultNetworkMonitor(this, scope) { network, _ ->
-                    runCatching { setUnderlyingNetworks(if (network != null) arrayOf(network) else emptyArray()) }
+                    ignoreFailure { setUnderlyingNetworks(if (network != null) arrayOf(network) else emptyArray()) }
                     val gen = networkGeneration.incrementAndGet()
-                    scope.launch { runCatching { controlClient.notifyNetworkChange(gen) } }
+                    scope.launch { ignoreFailure { controlClient.notifyNetworkChange(gen) } }
                 }.also { it.start() }
                 networkMonitor = monitor
 
-                val bridge = AndroidDnsBridge(paths.dnsBridgeSocket) { monitor.currentPhysicalNetwork }
+                val bridge = AndroidDnsBridge(paths.dnsBridgeSocket, applicationContext) { monitor.currentPhysicalNetwork }
                 bridge.start()
                 dnsBridge = bridge
             }
@@ -335,7 +336,7 @@ class NexusVpnService : VpnService() {
                 onLogLine = { line -> appendLog(line) },
                 onExit = { code ->
                     appendLog("[error] core: sidecar exited unexpectedly (code=$code)")
-                    runCatching { telemetryStore.recordUnexpectedCrash("exit=$code") }
+                    ignoreFailure { telemetryStore.recordUnexpectedCrash("exit=$code") }
                     _lastError.value = "核心异常退出 (code=$code)"
                     _tunnelState.value = VpnTunnelState.ERROR
                     submitLifecycle { stopTunnelLocked(stopSelfAfter = true, preserveError = true) }
@@ -353,7 +354,7 @@ class NexusVpnService : VpnService() {
                 )
                 _powerSaveMode.value = paused
                 if (paused) {
-                    submitLifecycle { runCatching { db.shrinkMemory() } }
+                    submitLifecycle { ignoreFailure { db.shrinkMemory() } }
                     notifications.updateIfDue(host.runMode, activeProfileLabel, -1L, -1L, powerSave = true, force = true)
                 }
                 requestTileSync()
@@ -412,16 +413,16 @@ class NexusVpnService : VpnService() {
     }
 
     private fun stopTunnelLocked(stopSelfAfter: Boolean, preserveError: Boolean = false) {
-        runCatching { screenMonitor?.close() }; screenMonitor = null
+        ignoreFailure { screenMonitor?.close() }; screenMonitor = null
         _dozeMode.value = false; _powerSaveMode.value = false
-        runCatching { dnsBridge?.close() }; dnsBridge = null
-        runCatching { networkMonitor?.stop() }; networkMonitor = null
+        ignoreFailure { dnsBridge?.close() }; dnsBridge = null
+        ignoreFailure { networkMonitor?.stop() }; networkMonitor = null
         serviceScope?.cancel(); serviceScope = null
         supervisor.stop()
-        runCatching { tunFdServer?.close() }; tunFdServer = null
-        runCatching { tunInterface?.close() }; tunInterface = null
-        runCatching { protectServer?.close() }; protectServer = null
-        runCatching { db.shrinkMemory() }
+        ignoreFailure { tunFdServer?.close() }; tunFdServer = null
+        ignoreFailure { tunInterface?.close() }; tunInterface = null
+        ignoreFailure { protectServer?.close() }; protectServer = null
+        ignoreFailure { db.shrinkMemory() }
         _startedAtMs.value = 0L; _runningState.value = false
         if (!preserveError) {
             _lastError.value = ""
@@ -429,13 +430,13 @@ class NexusVpnService : VpnService() {
         }
         requestTileSync()
         if (stopSelfAfter) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            ignoreFailure { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
         }
     }
 
     private fun requestTileSync() {
-        runCatching {
+        ignoreFailure {
             TileService.requestListeningState(
                 this,
                 ComponentName(packageName, "org.nexus.android.tile.NexusTileService"),

@@ -255,11 +255,11 @@ internal fun NexusRootScreen(
                             contentPadding = innerPadding,
                             previewApps = previewApps,
                             perAppMode = h.android.perAppMode,
-                            onPerAppModeChange = { m -> scope.launch { workspaceActions.onUpdateHost(h.copy(android = h.android.copy(perAppMode = m))) } },
+                            onPerAppModeChange = { m -> scope.launch { val _ = workspaceActions.onUpdateHost(h.copy(android = h.android.copy(perAppMode = m))) } },
                             excludeSelfFromVpn = h.android.excludeSelfFromVpn,
-                            onToggleExcludeSelf = { v -> scope.launch { workspaceActions.onUpdateHost(h.copy(android = h.android.copy(excludeSelfFromVpn = v))) } },
+                            onToggleExcludeSelf = { v -> scope.launch { val _ = workspaceActions.onUpdateHost(h.copy(android = h.android.copy(excludeSelfFromVpn = v))) } },
                             allowBypass = h.android.allowBypass,
-                            onToggleAllowBypass = { v -> scope.launch { workspaceActions.onUpdateHost(h.copy(android = h.android.copy(allowBypass = v))) } },
+                            onToggleAllowBypass = { v -> scope.launch { val _ = workspaceActions.onUpdateHost(h.copy(android = h.android.copy(allowBypass = v))) } },
                             onAddExcludedBatch = onAddExcludedBatch,
                         )
                     } else {

@@ -16,6 +16,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import org.nexus.android.bridge.ignoreFailure
 
 class WorkspaceSyncAndProbeTest {
     private fun sampleEnvelope(revision: Long, device: String): String = """
@@ -220,7 +221,7 @@ class WorkspaceSyncAndProbeTest {
             thread = Thread({
                 while (running) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    runCatching { handle(client) }
+                    ignoreFailure { handle(client) }
                 }
             }, "mock-webdav-v2").apply { isDaemon = true; start() }
         }
@@ -304,7 +305,7 @@ class WorkspaceSyncAndProbeTest {
 
         fun close() {
             running = false
-            runCatching { socket.close() }
+            ignoreFailure { socket.close() }
         }
     }
 }

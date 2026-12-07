@@ -25,6 +25,7 @@ import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import org.nexus.android.bridge.ignoreFailure
 
 class AuditFixesRound3C2AppTest {
 
@@ -185,7 +186,7 @@ class AuditFixesRound3C2AppTest {
             Thread({
                 while (running) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    runCatching { handle(client) }
+                    ignoreFailure { handle(client) }
                 }
             }, "mock-webdav-r3").apply { isDaemon = true; start() }
         }
@@ -253,7 +254,7 @@ class AuditFixesRound3C2AppTest {
 
         fun close() {
             running = false
-            runCatching { socket.close() }
+            ignoreFailure { socket.close() }
         }
     }
 }

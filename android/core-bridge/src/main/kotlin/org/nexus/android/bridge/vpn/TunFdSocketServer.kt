@@ -8,6 +8,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Filesystem AF_UNIX SCM_RIGHTS server handing the VpnService TUN descriptor
@@ -61,13 +62,13 @@ class TunFdSocketServer(
         } catch (_: IOException) {
             // Best-effort handoff; core handles timeout/EOF cleanly.
         } finally {
-            runCatching { client.close() }
+            ignoreFailure { client.close() }
         }
     }
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        runCatching { server?.close() }
+        ignoreFailure { server?.close() }
         server = null
         acceptThread?.interrupt()
         acceptThread = null

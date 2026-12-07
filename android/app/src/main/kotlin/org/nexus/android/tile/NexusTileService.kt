@@ -23,6 +23,7 @@ import org.nexus.android.bridge.workspace.TelemetryStore
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.ui.MainActivity
 import java.util.concurrent.Executors
+import org.nexus.android.bridge.ignoreFailure
 
 private data class TileDiskMeta(
     val configExists: Boolean,
@@ -97,11 +98,11 @@ class NexusTileService : TileService() {
             applyTileState(VpnTunnelState.STARTING, false, true, cachedTargetLabel, cachedOutboundMode)
             val appContext = applicationContext
             clickExecutor.execute {
-                runCatching {
+                ignoreFailure {
                     val dbRef = NexusClientDatabase.open(appContext)
                     TelemetryStore(dbRef).clearUnexpectedCrash()
                 }
-                runCatching {
+                ignoreFailure {
                     appContext.startForegroundService(
                         Intent(appContext, NexusVpnService::class.java).setAction(NexusVpnService.ACTION_START),
                     )

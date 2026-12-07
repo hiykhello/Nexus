@@ -50,6 +50,7 @@ import org.nexus.android.bridge.workspace.RawConfigItem
 import org.nexus.android.ui.theme.NexusTheme
 import org.nexus.android.ui.theme.resolveEffectiveDarkTheme
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 class MainActivity : ComponentActivity() {
     private lateinit var storagePaths: AndroidStoragePaths
@@ -479,7 +480,7 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (::db.isInitialized && trimInFlight.compareAndSet(false, true)) {
-            ioScope.launch { try { runCatching { db.shrinkMemory() } } finally { trimInFlight.set(false) } }
+            ioScope.launch { try { ignoreFailure { db.shrinkMemory() } } finally { trimInFlight.set(false) } }
         }
     }
 

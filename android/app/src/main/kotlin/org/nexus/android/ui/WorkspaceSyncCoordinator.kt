@@ -75,7 +75,7 @@ class WorkspaceSyncCoordinator(
                 if (importedJson.isBlank()) {
                     return@guardWorkspaceMutation coordinator.loadInitialState() to "导入内容为空"
                 }
-                runCatching {
+                val _ = runCatching {
                     withContext(Dispatchers.IO) {
                         coordinator.workspaceStore.importPortableJson(importedJson)
                     }

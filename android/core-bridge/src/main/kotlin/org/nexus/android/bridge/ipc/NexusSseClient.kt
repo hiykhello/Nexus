@@ -16,6 +16,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import org.nexus.android.bridge.ignoreFailure
 
 data class SseEvent(
     val event: String = "message",
@@ -64,7 +65,7 @@ class NexusSseClient(
                         try {
                             awaitCancellation()
                         } finally {
-                            runCatching { opened.disconnect() }
+                            ignoreFailure { opened.disconnect() }
                         }
                     }
                     try {
@@ -90,7 +91,7 @@ class NexusSseClient(
                         }
                     } finally {
                         cancelCloser.cancel()
-                        runCatching { opened.disconnect() }
+                        ignoreFailure { opened.disconnect() }
                     }
                 }
             } catch (ce: CancellationException) {

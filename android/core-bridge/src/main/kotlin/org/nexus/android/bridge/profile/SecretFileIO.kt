@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
 import java.util.UUID
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Focused POSIX 0600/0700 secret file I/O, bounded stream reader, ID sanitizer,
@@ -95,7 +96,7 @@ object SecretFileIO {
             }
             restrictFile0600(target)
         } catch (t: Throwable) {
-            runCatching { tmp.delete() }
+            ignoreFailure { tmp.delete() }
             throw t
         }
     }
@@ -135,13 +136,13 @@ object SecretFileIO {
 
     fun wipeAndDeleteFile(file: File) {
         if (!file.exists() && !Files.isSymbolicLink(file.toPath())) return
-        runCatching {
+        ignoreFailure {
             if (Files.isSymbolicLink(file.toPath())) {
                 file.delete()
                 return
             }
             if (file.isFile) {
-                runCatching {
+                ignoreFailure {
                     val len = file.length()
                     if (len in 1L..(16L * 1024L * 1024L)) {
                         java.io.RandomAccessFile(file, "rw").use { raf ->
@@ -162,7 +163,7 @@ object SecretFileIO {
 
     fun wipeAndDeleteDir(dir: File) {
         if (!dir.exists() || Files.isSymbolicLink(dir.toPath())) return
-        runCatching {
+        ignoreFailure {
             dir.walkBottomUp().forEach { f ->
                 if (f.isFile || Files.isSymbolicLink(f.toPath())) {
                     wipeAndDeleteFile(f)

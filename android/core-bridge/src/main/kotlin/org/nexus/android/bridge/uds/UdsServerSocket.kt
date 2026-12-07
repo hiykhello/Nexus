@@ -8,6 +8,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import org.nexus.android.bridge.model.RuntimeSocketPaths
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Pure Android SDK filesystem Unix Domain Socket server (zero JNI).
@@ -23,9 +24,9 @@ class UdsServerSocket private constructor(
     fun accept(): LocalSocket = localServer.accept()
 
     override fun close() {
-        runCatching { localServer.close() }
-        runCatching { boundClientSocket.close() }
-        runCatching { socketFile.delete() }
+        ignoreFailure { localServer.close() }
+        ignoreFailure { boundClientSocket.close() }
+        ignoreFailure { socketFile.delete() }
     }
 
     companion object {
@@ -48,15 +49,15 @@ class UdsServerSocket private constructor(
                 val server = LocalServerSocket(socket.fileDescriptor)
                 return UdsServerSocket(file, server, socket)
             } catch (t: Throwable) {
-                runCatching { socket.close() }
-                runCatching { file.delete() }
+                ignoreFailure { socket.close() }
+                ignoreFailure { file.delete() }
                 throw IOException("Failed to bind filesystem UDS at $path", t)
             }
         }
 
         fun closeFdQuietly(fd: java.io.FileDescriptor?) {
             if (fd == null || !fd.valid()) return
-            runCatching { Os.close(fd) }
+            ignoreFailure { Os.close(fd) }
         }
     }
 }

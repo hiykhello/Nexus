@@ -13,6 +13,7 @@ import org.nexus.android.bridge.workspace.WorkspaceDocument
 import org.nexus.android.bridge.workspace.WorkspaceGroup
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.bridge.workspace.WorkspaceTags
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Extended Workspace v2 mutations for [WorkspaceCoordinator]:
@@ -442,7 +443,7 @@ internal suspend fun WorkspaceCoordinator.clearCache(
     running: Boolean,
 ): Pair<WorkspaceUiState, String> {
     val freed = withContext(Dispatchers.IO) {
-        if (running) runCatching { controlClient.clearCache("all") }
+        if (running) ignoreFailure { controlClient.clearCache("all") }
         storagePaths?.clearCache() ?: 0L
     }
     return loadInitialState() to "已清理 ${formatCompactBytes(freed)}"

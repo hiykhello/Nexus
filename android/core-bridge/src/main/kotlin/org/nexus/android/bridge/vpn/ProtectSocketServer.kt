@@ -8,6 +8,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Filesystem AF_UNIX SCM_RIGHTS protect-socket server matching src/platform/socket_namespace.cpp.
@@ -86,13 +87,13 @@ class ProtectSocketServer(
         } catch (_: IOException) {
             // Best-effort peer teardown; core handles timeout/EOF cleanly.
         } finally {
-            runCatching { client.close() }
+            ignoreFailure { client.close() }
         }
     }
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        runCatching { server?.close() }
+        ignoreFailure { server?.close() }
         server = null
         acceptThread?.interrupt()
         acceptThread = null

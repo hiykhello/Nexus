@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Tracks device interactive/screen state AND Android Doze (`ACTION_DEVICE_IDLE_MODE_CHANGED`)
@@ -77,7 +78,7 @@ class ScreenStateMonitor(
 
     override fun close() {
         if (!registered.compareAndSet(true, false)) return
-        runCatching { context.unregisterReceiver(receiver) }
+        ignoreFailure { context.unregisterReceiver(receiver) }
     }
 
     companion object {

@@ -25,7 +25,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -163,7 +164,7 @@ internal fun SingleTargetPickerModal(
 ) {
     val ext = NexusTheme.colors
     val primary = MaterialTheme.colorScheme.primary
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(options, query) {
         val q = query.trim().lowercase()
@@ -256,7 +257,7 @@ internal fun MultiTargetPickerModal(
     onDismiss: () -> Unit,
 ) {
     val ext = NexusTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var query by rememberSaveable { mutableStateOf("") }
     var picked by rememberSaveable(selectedIds, stateSaver = StringListSaver) { mutableStateOf(selectedIds) }
     val pickedSet = remember(picked) { picked.toSet() }

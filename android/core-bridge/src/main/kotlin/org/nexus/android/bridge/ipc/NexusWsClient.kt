@@ -19,6 +19,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.util.Locale
+import org.nexus.android.bridge.ignoreFailure
 
 sealed class WsEvent {
     data class Connected(val channels: List<String> = emptyList()) : WsEvent()
@@ -79,7 +80,7 @@ class NexusWsClient(
                         try {
                             awaitCancellation()
                         } finally {
-                            runCatching { sock.close() }
+                            ignoreFailure { sock.close() }
                         }
                     }
                     try {
@@ -117,7 +118,7 @@ class NexusWsClient(
                                 }
                                 throw te
                             } catch (tooBig: WsFrameTooLargeException) {
-                                runCatching { NexusWsCodec.writeCloseFrame(output, NexusWsCodec.CLOSE_MESSAGE_TOO_BIG, random) }
+                                ignoreFailure { NexusWsCodec.writeCloseFrame(output, NexusWsCodec.CLOSE_MESSAGE_TOO_BIG, random) }
                                 throw tooBig
                             }
                             awaitingPong = false
@@ -128,7 +129,7 @@ class NexusWsClient(
                                     val code = if (frame.payload.size >= 2) {
                                         ((frame.payload[0].toInt() and 0xFF) shl 8) or (frame.payload[1].toInt() and 0xFF)
                                     } else NexusWsCodec.CLOSE_NORMAL
-                                    runCatching { NexusWsCodec.writeCloseFrame(output, code, random) }
+                                    ignoreFailure { NexusWsCodec.writeCloseFrame(output, code, random) }
                                     break
                                 }
                                 NexusWsCodec.OP_TEXT -> {
@@ -146,7 +147,7 @@ class NexusWsClient(
                                 }
                                 NexusWsCodec.OP_CONTINUATION -> if (assemblingText) {
                                     if (textBuffer.size() + frame.payload.size > maxFrameBytes) {
-                                        runCatching { NexusWsCodec.writeCloseFrame(output, NexusWsCodec.CLOSE_MESSAGE_TOO_BIG, random) }
+                                        ignoreFailure { NexusWsCodec.writeCloseFrame(output, NexusWsCodec.CLOSE_MESSAGE_TOO_BIG, random) }
                                         throw WsFrameTooLargeException("fragmented WS message exceeds $maxFrameBytes bytes")
                                     }
                                     textBuffer.write(frame.payload)
@@ -164,7 +165,7 @@ class NexusWsClient(
                         }
                     } finally {
                         cancelCloser.cancel()
-                        runCatching { sock.close() }
+                        ignoreFailure { sock.close() }
                     }
                 }
             } catch (ce: CancellationException) {

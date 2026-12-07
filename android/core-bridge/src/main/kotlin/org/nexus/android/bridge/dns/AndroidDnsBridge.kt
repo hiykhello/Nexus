@@ -1,9 +1,12 @@
 package org.nexus.android.bridge.dns
 
+import android.content.Context
 import android.net.DnsResolver
 import android.net.LocalSocket
 import android.net.Network
+import android.os.Build
 import android.os.CancellationSignal
+import android.os.Looper
 import android.os.Process
 import java.io.Closeable
 import java.io.DataInputStream
@@ -23,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.nexus.android.bridge.uds.UdsServerSocket
+import org.nexus.android.bridge.ignoreFailure
 
 data class DnsBridgeRequest(
     val requestId: Int,
@@ -83,11 +87,20 @@ object DnsBridgeCodec {
  */
 class AndroidDnsBridge(
     private val socketFile: File,
+    private val context: Context? = null,
     private val physicalNetworkProvider: () -> Network?,
 ) : Closeable {
     private val running = AtomicBoolean(false)
     private val activeClients = ConcurrentHashMap.newKeySet<LocalSocket>()
     private val directExecutor = Executor { it.run() }
+    private val dnsResolver: DnsResolver by lazy {
+        if (Build.VERSION.SDK_INT >= 37 && context != null) {
+            DnsResolver(context.applicationContext, Looper.getMainLooper())
+        } else {
+            @Suppress("DEPRECATION")
+            DnsResolver.getInstance()
+        }
+    }
     @Volatile private var server: UdsServerSocket? = null
     @Volatile private var acceptThread: Thread? = null
     @Volatile private var workers: ExecutorService? = null
@@ -123,7 +136,7 @@ class AndroidDnsBridge(
                 try {
                     pool.execute { handleClient(client, expectedUid) }
                 } catch (_: RejectedExecutionException) {
-                    runCatching { client.close() }
+                    ignoreFailure { client.close() }
                 }
             }
         }, "nexus-dns-bridge-accept").apply {
@@ -136,7 +149,7 @@ class AndroidDnsBridge(
         activeClients.add(client)
         try {
             client.use { sock ->
-                runCatching {
+                ignoreFailure {
                     sock.soTimeout = CLIENT_SO_TIMEOUT_MS
                     if (sock.peerCredentials.uid != expectedUid) return
                     val input = DataInputStream(sock.inputStream)
@@ -164,7 +177,7 @@ class AndroidDnsBridge(
         val errCodeRef = AtomicReference(0)
         val signal = CancellationSignal()
 
-        DnsResolver.getInstance().rawQuery(
+        dnsResolver.rawQuery(
             network,
             req.wireQuery,
             DnsResolver.FLAG_EMPTY,
@@ -198,15 +211,15 @@ class AndroidDnsBridge(
 
     override fun close() {
         if (!running.compareAndSet(true, false)) return
-        runCatching { server?.close() }
+        ignoreFailure { server?.close() }
         server = null
         for (client in activeClients) {
-            runCatching { client.close() }
+            ignoreFailure { client.close() }
         }
         activeClients.clear()
-        runCatching { workers?.shutdownNow() }
+        ignoreFailure { workers?.shutdownNow() }
         workers = null
-        runCatching { acceptThread?.interrupt() }
+        ignoreFailure { acceptThread?.interrupt() }
         acceptThread = null
     }
 

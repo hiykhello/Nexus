@@ -22,6 +22,7 @@ import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.nexus.android.bridge.ignoreFailure
 
 class NexusWsClientTest {
     @Test
@@ -164,7 +165,7 @@ class NexusWsClientTest {
 
         val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val t = Thread {
-            runCatching {
+            ignoreFailure {
                 server.accept().use { sock ->
                     readHttpRequest(BufferedInputStream(sock.getInputStream()))
                     sock.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray(Charsets.US_ASCII))
@@ -195,7 +196,7 @@ class NexusWsClientTest {
         val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val closeCodeRef = AtomicReference(-1)
         val serverThread = Thread {
-            runCatching {
+            ignoreFailure {
                 server.accept().use { sock ->
                     val input = BufferedInputStream(sock.getInputStream())
                     val output = sock.getOutputStream()
@@ -239,7 +240,7 @@ class NexusWsClientTest {
         val connectedLatch = CountDownLatch(1)
         val holdLatch = CountDownLatch(1)
         val idleThread = Thread {
-            runCatching {
+            ignoreFailure {
                 idleServer.accept().use { sock ->
                     val input = BufferedInputStream(sock.getInputStream())
                     val output = sock.getOutputStream()

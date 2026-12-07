@@ -12,14 +12,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -53,17 +56,29 @@ internal fun WebDavSyncCard(
 
     var url by rememberSaveable(a.webdavUrl) { mutableStateOf(a.webdavUrl) }
     var username by rememberSaveable(a.webdavUsername) { mutableStateOf(a.webdavUsername) }
-    var password by rememberSaveable(a.webdavPassword) { mutableStateOf(a.webdavPassword) }
-    var passphrase by rememberSaveable(a.syncPassphrase) { mutableStateOf(a.syncPassphrase) }
+    val passwordState = rememberTextFieldState(a.webdavPassword)
+    val passphraseState = rememberTextFieldState(a.syncPassphrase)
     var deviceLabel by rememberSaveable(a.syncDeviceLabel) { mutableStateOf(a.syncDeviceLabel) }
+    LaunchedEffect(a.webdavPassword) {
+        if (passwordState.text.toString() != a.webdavPassword) {
+            passwordState.setTextAndPlaceCursorAtEnd(a.webdavPassword)
+        }
+    }
+    LaunchedEffect(a.syncPassphrase) {
+        if (passphraseState.text.toString() != a.syncPassphrase) {
+            passphraseState.setTextAndPlaceCursorAtEnd(a.syncPassphrase)
+        }
+    }
 
     fun persistDraftIfChanged(after: suspend () -> Unit) {
         scope.launch {
+            val password = passwordState.text.toString()
+            val passphrase = passphraseState.text.toString()
             val dirty = url != a.webdavUrl || username != a.webdavUsername ||
                 password != a.webdavPassword || passphrase != a.syncPassphrase ||
                 deviceLabel != a.syncDeviceLabel
             if (dirty) {
-                actions.onUpdateSyncSettings(
+                val _ = actions.onUpdateSyncSettings(
                     url.trim(),
                     username.trim(),
                     password,
@@ -109,22 +124,16 @@ internal fun WebDavSyncCard(
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
+                OutlinedSecureTextField(
+                    state = passwordState,
                     label = { Text("密码") },
-                    visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(14.dp),
-                    singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = { passphrase = it },
+                OutlinedSecureTextField(
+                    state = passphraseState,
                     label = { Text("加密口令") },
-                    visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(14.dp),
-                    singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -139,14 +148,14 @@ internal fun WebDavSyncCard(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
-                    enabled = !state.isSyncing && url.isNotBlank() && passphrase.isNotBlank(),
+                    enabled = !state.isSyncing && url.isNotBlank() && passphraseState.text.isNotBlank(),
                     onClick = { persistDraftIfChanged { onFeedback(actions.onPushWebDav(false)) } },
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
                     modifier = Modifier.weight(1f),
                 ) { Text(if (state.isSyncing) "同步中…" else "上传", maxLines = 1) }
                 OutlinedButton(
-                    enabled = !state.isSyncing && url.isNotBlank() && passphrase.isNotBlank(),
+                    enabled = !state.isSyncing && url.isNotBlank() && passphraseState.text.isNotBlank(),
                     onClick = { persistDraftIfChanged { onFeedback(actions.onPullWebDav(false)) } },
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),

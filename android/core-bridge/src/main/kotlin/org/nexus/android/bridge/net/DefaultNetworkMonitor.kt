@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import org.nexus.android.bridge.model.NetworkSnapshot
 import org.nexus.android.bridge.model.PrivateDnsWarning
 import java.util.concurrent.atomic.AtomicBoolean
+import org.nexus.android.bridge.ignoreFailure
 
 /**
  * Monitors the active non-VPN physical default network (Wi-Fi / Cellular / Ethernet)
@@ -98,7 +99,7 @@ class DefaultNetworkMonitor(
             if (!registered.compareAndSet(true, false)) return
             debounceJob?.cancel()
             debounceJob = null
-            runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+            ignoreFailure { connectivityManager.unregisterNetworkCallback(callback) }
             activeNetwork = null
             lastSnapshot = null
             _snapshot.value = null

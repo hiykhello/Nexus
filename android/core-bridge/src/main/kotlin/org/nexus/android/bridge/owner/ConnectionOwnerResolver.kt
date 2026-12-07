@@ -10,6 +10,7 @@ import android.util.LruCache
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import org.nexus.android.bridge.ignoreFailure
 
 data class ConnectionOwnerInfo(
     val uid: Int,
@@ -74,7 +75,7 @@ class ConnectionOwnerResolver(
 
     override fun close() {
         if (receiverRegistered) {
-            runCatching { context.unregisterReceiver(packageReceiver) }
+            ignoreFailure { context.unregisterReceiver(packageReceiver) }
             receiverRegistered = false
         }
         uidCache.evictAll()

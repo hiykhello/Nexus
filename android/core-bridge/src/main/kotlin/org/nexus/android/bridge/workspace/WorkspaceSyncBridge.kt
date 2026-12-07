@@ -7,6 +7,7 @@ import org.nexus.android.bridge.profile.SecretFileIO
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
+import org.nexus.android.bridge.ignoreFailure
 
 data class ExportShareResult(
     val ok: Boolean,
@@ -225,7 +226,7 @@ class WorkspaceSyncBridge(
         }
 
         fun wipeAndDelete(file: File) {
-            runCatching {
+            ignoreFailure {
                 if (file.isFile) {
                     val len = file.length().coerceIn(0L, 64 * 1024L).toInt()
                     if (len > 0) {
@@ -237,7 +238,7 @@ class WorkspaceSyncBridge(
                     }
                 }
             }
-            runCatching { file.delete() }
+            ignoreFailure { file.delete() }
         }
 
         fun parseExportShareJson(rawOutput: String, fallbackOk: Boolean = true): ExportShareResult {
