@@ -156,9 +156,13 @@ export component AboutPanel inherits VerticalLayout {
     in property <bool> tun-persistent-granted: false;
     in property <bool> tun-can-persist: true;
     in property <bool> tun-privilege-busy: false;
+    in property <bool> system-proxy-supported: true;
+    in property <bool> system-proxy-enabled: false;
     in property <bool> core-running: false;
     in property <bool> tun-enabled: false;
 
+    callback toggle-system-proxy(bool);
+    callback toggle-tun(bool);
     callback tray-prefs-changed();
     callback ui-prefs-changed();
     callback grant-tun-privilege();
@@ -222,6 +226,9 @@ export component AboutPanel inherits VerticalLayout {
 
                 if root.active-subtab == 1 : TraySettingsCard {
                     window-width: root.window-width;
+                    system-proxy-supported: root.system-proxy-supported;
+                    system-proxy-enabled: root.system-proxy-enabled;
+                    tun-enabled: root.tun-enabled;
                     close-to-tray <=> root.close-to-tray;
                     start-minimized <=> root.start-minimized;
                     tray-show-nodes <=> root.tray-show-nodes;
@@ -233,6 +240,8 @@ export component AboutPanel inherits VerticalLayout {
                     tun-persistent-granted: root.tun-persistent-granted;
                     tun-can-persist: root.tun-can-persist;
                     tun-privilege-busy: root.tun-privilege-busy;
+                    toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
+                    toggle-tun(on) => { root.toggle-tun(on); }
                     prefs-changed => { root.tray-prefs-changed(); }
                     grant-tun-privilege => { root.grant-tun-privilege(); }
                     revoke-tun-privilege => { root.revoke-tun-privilege(); }

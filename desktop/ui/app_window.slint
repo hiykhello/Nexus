@@ -333,40 +333,24 @@ export component AppWindow inherits Window {
                                 window-width: root.width;
                                 vertical-stretch: 1;
                                 core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
-                                app-memory-text: root.app-memory-text; core-memory-text: root.core-memory-text;
                                 outbound-mode: root.outbound-mode;
-                                system-proxy-supported: root.system-proxy-supported; system-proxy-enabled: root.system-proxy-enabled;
-                                mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
-                                socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
-                                http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
-                                lan-share-enabled: root.lan-share-enabled; lan-share-subtitle: root.lan-share-subtitle;
-                                tun-enabled: root.tun-enabled; active-profile: root.active-profile; active-node: root.active-node;
+                                active-profile: root.active-profile; active-node: root.active-node;
                                 active-node-latency-ms: root.active-node-latency-ms; active-sessions: root.active-sessions;
                                 groups: root.groups; members: root.members;
                                 selected-group: root.selected-group; groups-probing: root.groups-probing;
-                                active-routing-name: root.active-routing-name; active-rule-count: root.active-rule-count;
                                 upload-total: root.upload-total; download-total: root.download-total;
                                 down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
                                 up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
                                 core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
                                 toggle-core => { root.toggle-core(); }
                                 switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
-                                toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
-                                toggle-tun(on) => { root.toggle-tun(on); }
-                                toggle-mixed-port(on) => { root.toggle-mixed-port(on); }
-                                toggle-http-port(on) => { root.toggle-http-port(on); }
-                                toggle-socks-port(on) => { root.toggle-socks-port(on); }
-                                toggle-lan-share(on) => { root.toggle-lan-share(on); }
                                 copy-proxy-env => { root.copy-proxy-env(); }
                                 reload-config => { root.reload-config(); }
                                 probe-group(g) => { root.probe-group(g); }
                                 select-member(g, m) => { root.select-member(g, m); }
-                                clear-cache => { root.clear-cache(); }
                                 choose-group(t) => { root.choose-group(t); }
                                 import-clipboard => { WorkspaceState.import-clipboard-uris(); }
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
-                                open-routing => { root.active-tab = 3; root.refresh-profiles(); }
-                                open-host-settings => { root.active-tab = 4; root.refresh-profiles(); }
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
                             }
 
@@ -446,12 +430,15 @@ export component AppWindow inherits Window {
 
                             if active-tab == 7 : AboutPanel {
                                 window-width: root.width; vertical-stretch: 1; active-subtab <=> root.settings-subtab;
+                                system-proxy-supported: root.system-proxy-supported; system-proxy-enabled: root.system-proxy-enabled;
                                 close-to-tray <=> root.close-to-tray; start-minimized <=> root.start-minimized;
                                 tray-show-nodes <=> root.tray-show-nodes; tray-show-speed <=> root.tray-show-speed;
                                 tray-click-action <=> root.tray-click-action; tray-native-active: root.tray-native-active;
                                 tun-elevate-persistent <=> root.tun-elevate-persistent; tun-privilege-status: root.tun-privilege-status;
                                 tun-persistent-granted: root.tun-persistent-granted; tun-can-persist: root.tun-can-persist; tun-privilege-busy: root.tun-privilege-busy;
                                 core-running: root.core-running; tun-enabled: root.tun-enabled;
+                                toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
+                                toggle-tun(on) => { root.toggle-tun(on); }
                                 tray-prefs-changed => { root.tray-prefs-changed(); }
                                 ui-prefs-changed => { root.ui-prefs-changed(); }
                                 grant-tun-privilege => { root.grant-tun-privilege(); } revoke-tun-privilege => { root.revoke-tun-privilege(); }

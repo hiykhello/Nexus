@@ -11,20 +11,7 @@ export component StatusCard inherits Rectangle {
     in property <bool> core-running: false;
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
-    in property <string> app-memory-text: "--";
-    in property <string> core-memory-text: "--";
     in property <string> outbound-mode: "rule";
-    in property <bool> system-proxy-supported: true;
-    in property <bool> system-proxy-enabled: false;
-    in property <bool> mixed-proxy-enabled: true;
-    in property <string> mixed-proxy-port: "7890";
-    in property <bool> socks-proxy-enabled: false;
-    in property <string> socks-proxy-port: "10808";
-    in property <bool> http-proxy-enabled: false;
-    in property <string> http-proxy-port: "10809";
-    in property <bool> lan-share-enabled: false;
-    in property <string> lan-share-subtitle: "";
-    in property <bool> tun-enabled: false;
     in property <string> active-profile: "";
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
@@ -33,8 +20,6 @@ export component StatusCard inherits Rectangle {
     in property <[OutboundMemberItem]> members: [];
     in property <string> selected-group: "";
     in property <bool> groups-probing: false;
-    in property <string> active-routing-name: "";
-    in property <int> active-rule-count: 0;
     in property <string> upload-total: "0 B";
     in property <string> download-total: "0 B";
     in property <string> down-speed-value: "0.0";
@@ -46,22 +31,13 @@ export component StatusCard inherits Rectangle {
 
     callback toggle-core();
     callback switch-outbound-mode(string);
-    callback toggle-system-proxy(bool);
-    callback toggle-tun(bool);
-    callback toggle-mixed-port(bool);
-    callback toggle-http-port(bool);
-    callback toggle-socks-port(bool);
-    callback toggle-lan-share(bool);
     callback copy-proxy-env();
     callback reload-config();
     callback probe-group(string);
     callback select-member(string, string);
-    callback clear-cache();
     callback choose-group(string);
     callback import-clipboard();
     callback open-connections();
-    callback open-routing();
-    callback open-host-settings();
     callback open-profiles();
 
     // Calm, single-focal-point Fluent 2 canvas (max 1040px centered with generous whitespace)
@@ -86,16 +62,13 @@ export component StatusCard inherits Rectangle {
             height: max(self.preferred-height, dash-sv.visible-height - 48px);
             spacing: 22px;
 
-            // Band 1: Single Focal Hero (Active exit, mode, primary Connect/Disconnect, TUN & System Proxy)
+            // Band 1: Single Focal Hero (Active exit, mode, primary Connect/Disconnect)
             DashboardTunnelCard {
                 compact: root.is-compact;
                 core-running: root.core-running;
                 core-toggling: root.core-toggling;
                 core-uptime: root.core-uptime;
                 outbound-mode: root.outbound-mode;
-                system-proxy-supported: root.system-proxy-supported;
-                system-proxy-enabled: root.system-proxy-enabled;
-                tun-enabled: root.tun-enabled;
                 active-profile: root.active-profile;
                 active-node: root.active-node;
                 active-node-latency-ms: root.active-node-latency-ms;
@@ -103,8 +76,6 @@ export component StatusCard inherits Rectangle {
                 hero-state-override: root.hero-state-override;
                 toggle-core => { root.toggle-core(); }
                 switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
-                toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
-                toggle-tun(on) => { root.toggle-tun(on); }
                 copy-proxy-env => { root.copy-proxy-env(); }
                 reload-config => { root.reload-config(); }
             }

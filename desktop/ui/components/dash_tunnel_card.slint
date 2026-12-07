@@ -7,76 +7,12 @@ import { SlidingSegmentBar } from "nexus_primitives.slint";
 import { NexusQuietTab } from "nexus_buttons.slint";
 import { IconActionButton } from "icon_button.slint";
 
-component InlineSwitchPill inherits Rectangle {
-    in property <string> label;
-    in property <bool> checked: false;
-    in property <bool> live: false;
-    in property <bool> enabled: true;
-    callback toggled(bool);
-
-    forward-focus: fs;
-    horizontal-stretch: 0;
-    height: 28px;
-    border-radius: 14px;
-    border-width: fs.has-focus ? 2px : 1px;
-    border-color: fs.has-focus ? Theme.accent
-        : root.checked
-            ? (root.live ? Theme.live-emerald-border.with-alpha(0.75) : Theme.live-emerald.with-alpha(Theme.dark ? 0.34 : 0.28))
-        : (ta.has-hover && root.enabled) ? Theme.well-border
-        : Theme.card-border;
-    background: root.checked
-            ? (root.live ? Theme.live-emerald-soft : Theme.live-emerald.with-alpha(Theme.dark ? 0.10 : 0.06))
-        : (ta.pressed && root.enabled) ? Theme.control-fill-pressed
-        : (ta.has-hover && root.enabled) ? Theme.row-hover-bg
-        : Theme.well-bg;
-    opacity: root.enabled ? 1.0 : 0.45;
-    transform-scale: (ta.pressed && root.enabled) ? 0.98 : 1.0;
-    animate background { duration: Motion.fast; }
-    animate border-color { duration: Motion.fast; }
-    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
-
-    accessible-role: switch;
-    accessible-label: root.label;
-    accessible-checked: root.checked;
-    accessible-action-default => { if (root.enabled) { root.toggled(!root.checked); } }
-
-    fs := FocusScope {
-        enabled: root.enabled;
-        key-pressed(ev) => {
-            if (root.enabled && (ev.text == Key.Return || ev.text == " ")) { root.toggled(!root.checked); return accept; }
-            reject
-        }
-    }
-    ta := TouchArea {
-        enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.toggled(!root.checked); }
-    }
-
-    HorizontalLayout {
-        padding-left: 10px; padding-right: 12px; spacing: 6px;
-        Rectangle {
-            width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
-            background: !root.checked ? Theme.offline-fg.with-alpha(0.75)
-                : root.live ? Theme.live-emerald : Theme.live-emerald.with-alpha(0.72);
-            animate background { duration: Motion.fast; }
-        }
-        Text {
-            text: root.label; font-size: 12px; font-weight: root.checked ? 600 : 500;
-            color: !root.checked ? Theme.text-secondary : root.live ? Theme.live-emerald : Theme.text-primary;
-            vertical-alignment: center;
-        }
-    }
-}
-
 export component DashboardTunnelCard inherits Rectangle {
     in property <bool> compact: false;
     in property <bool> core-running: false;
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
     in property <string> outbound-mode: "rule";
-    in property <bool> system-proxy-supported: true;
-    in property <bool> system-proxy-enabled: false;
-    in property <bool> tun-enabled: false;
     in property <string> active-profile: "";
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
@@ -85,8 +21,6 @@ export component DashboardTunnelCard inherits Rectangle {
 
     callback toggle-core();
     callback switch-outbound-mode(string);
-    callback toggle-system-proxy(bool);
-    callback toggle-tun(bool);
     callback copy-proxy-env();
     callback reload-config();
 
@@ -276,42 +210,14 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
-        // Quiet inline control row: TUN + System Proxy (+ custom schemes only if > 1). Zero Allow-LAN, zero Subscription quota, zero Memory.
-        HorizontalLayout {
-            spacing: 8px;
-
-            InlineSwitchPill {
-                label: "TUN";
-                checked: root.tun-enabled;
-                live: root.core-running;
-                toggled(v) => { root.toggle-tun(v); }
+        // Quiet routing-scheme selector (only shown when user has > 1 scheme; zero TUN/System Proxy clutter on Dashboard)
+        if WorkspaceState.routing-schemes.length > 1 : HorizontalLayout {
+            spacing: 4px;
+            for rs in WorkspaceState.routing-schemes : NexusQuietTab {
+                label: rs.name;
+                active: rs.active && root.outbound-mode == "rule";
+                clicked => { WorkspaceState.select-routing-scheme(rs.id); }
             }
-
-            InlineSwitchPill {
-                label: I18n.t("系统代理", "System Proxy");
-                checked: root.system-proxy-enabled;
-                live: root.core-running;
-                enabled: root.system-proxy-supported;
-                toggled(v) => { root.toggle-system-proxy(v); }
-            }
-
-            if WorkspaceState.routing-schemes.length > 1 : Rectangle {
-                width: 1px;
-                height: 18px;
-                y: (parent.height - self.height) / 2;
-                background: Theme.hairline-subtle;
-            }
-
-            if WorkspaceState.routing-schemes.length > 1 : HorizontalLayout {
-                horizontal-stretch: 0;
-                spacing: 4px;
-                for rs in WorkspaceState.routing-schemes : NexusQuietTab {
-                    label: rs.name;
-                    active: rs.active && root.outbound-mode == "rule";
-                    clicked => { WorkspaceState.select-routing-scheme(rs.id); }
-                }
-            }
-
             Rectangle { horizontal-stretch: 1; }
         }
 

@@ -7,6 +7,8 @@ import { TunPrivilegeCard } from "tun_privilege_card.slint";
 component TraySwitchRow inherits HorizontalLayout {
     in property <string> title;
     in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <bool> auto-toggle: true;
     callback toggled();
 
     vertical-stretch: 0;
@@ -19,7 +21,7 @@ component TraySwitchRow inherits HorizontalLayout {
         text: root.title;
         font-size: 13px;
         font-weight: 600;
-        color: Theme.text-primary;
+        color: root.enabled ? Theme.text-primary : Theme.text-muted;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -28,7 +30,54 @@ component TraySwitchRow inherits HorizontalLayout {
         alignment: center;
         NexusSwitch {
             checked <=> root.checked;
+            enabled: root.enabled;
+            auto-toggle: root.auto-toggle;
             toggled => { root.toggled(); }
+        }
+    }
+}
+
+component SystemTakeoverCard inherits Rectangle {
+    in property <bool> system-proxy-supported: true;
+    in property <bool> system-proxy-enabled: false;
+    in property <bool> tun-enabled: false;
+    in property <bool> tun-busy: false;
+    callback toggle-system-proxy(bool);
+    callback toggle-tun(bool);
+
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    background: Theme.card-surface;
+
+    VerticalLayout {
+        alignment: start;
+        padding: Theme.space-lg;
+        spacing: Theme.space-md;
+
+        Text {
+            text: I18n.t("网络接管", "Traffic Takeover");
+            font-size: 14px;
+            font-weight: 700;
+            color: Theme.text-primary;
+        }
+
+        TraySwitchRow {
+            title: I18n.t("系统代理", "System Proxy");
+            checked: root.system-proxy-enabled;
+            enabled: root.system-proxy-supported;
+            auto-toggle: false;
+            toggled => { root.toggle-system-proxy(!root.system-proxy-enabled); }
+        }
+
+        Rectangle { height: 1px; background: Theme.hairline-subtle; }
+
+        TraySwitchRow {
+            title: "TUN";
+            checked: root.tun-enabled;
+            enabled: !root.tun-busy;
+            auto-toggle: false;
+            toggled => { root.toggle-tun(!root.tun-enabled); }
         }
     }
 }
@@ -166,6 +215,9 @@ component TrayMenuCard inherits Rectangle {
 
 export component TraySettingsCard inherits VerticalLayout {
     in property <length> window-width: 1040px;
+    in property <bool> system-proxy-supported: true;
+    in property <bool> system-proxy-enabled: false;
+    in property <bool> tun-enabled: false;
     in-out property <bool> close-to-tray: true;
     in-out property <bool> start-minimized: false;
     in-out property <bool> tray-show-nodes: true;
@@ -178,6 +230,8 @@ export component TraySettingsCard inherits VerticalLayout {
     in property <bool> tun-can-persist: true;
     in property <bool> tun-privilege-busy: false;
 
+    callback toggle-system-proxy(bool);
+    callback toggle-tun(bool);
     callback prefs-changed();
     callback grant-tun-privilege();
     callback revoke-tun-privilege();
@@ -186,6 +240,60 @@ export component TraySettingsCard inherits VerticalLayout {
 
     vertical-stretch: 0;
     spacing: Theme.space-md;
+
+    if root.two-col : HorizontalLayout {
+        spacing: Theme.space-md;
+
+        SystemTakeoverCard {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            system-proxy-supported: root.system-proxy-supported;
+            system-proxy-enabled: root.system-proxy-enabled;
+            tun-enabled: root.tun-enabled;
+            tun-busy: root.tun-privilege-busy;
+            toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
+            toggle-tun(on) => { root.toggle-tun(on); }
+        }
+
+        TunPrivilegeCard {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            tun-elevate-persistent <=> root.tun-elevate-persistent;
+            tun-privilege-status: root.tun-privilege-status;
+            tun-persistent-granted: root.tun-persistent-granted;
+            tun-can-persist: root.tun-can-persist;
+            tun-privilege-busy: root.tun-privilege-busy;
+            prefs-changed => { root.prefs-changed(); }
+            grant-tun-privilege => { root.grant-tun-privilege(); }
+            revoke-tun-privilege => { root.revoke-tun-privilege(); }
+        }
+    }
+
+    if !root.two-col : VerticalLayout {
+        spacing: Theme.space-md;
+
+        SystemTakeoverCard {
+            system-proxy-supported: root.system-proxy-supported;
+            system-proxy-enabled: root.system-proxy-enabled;
+            tun-enabled: root.tun-enabled;
+            tun-busy: root.tun-privilege-busy;
+            toggle-system-proxy(on) => { root.toggle-system-proxy(on); }
+            toggle-tun(on) => { root.toggle-tun(on); }
+        }
+
+        TunPrivilegeCard {
+            tun-elevate-persistent <=> root.tun-elevate-persistent;
+            tun-privilege-status: root.tun-privilege-status;
+            tun-persistent-granted: root.tun-persistent-granted;
+            tun-can-persist: root.tun-can-persist;
+            tun-privilege-busy: root.tun-privilege-busy;
+            prefs-changed => { root.prefs-changed(); }
+            grant-tun-privilege => { root.grant-tun-privilege(); }
+            revoke-tun-privilege => { root.revoke-tun-privilege(); }
+        }
+    }
 
     if root.two-col : HorizontalLayout {
         spacing: Theme.space-md;
@@ -227,16 +335,5 @@ export component TraySettingsCard inherits VerticalLayout {
             tray-click-action <=> root.tray-click-action;
             prefs-changed => { root.prefs-changed(); }
         }
-    }
-
-    TunPrivilegeCard {
-        tun-elevate-persistent <=> root.tun-elevate-persistent;
-        tun-privilege-status: root.tun-privilege-status;
-        tun-persistent-granted: root.tun-persistent-granted;
-        tun-can-persist: root.tun-can-persist;
-        tun-privilege-busy: root.tun-privilege-busy;
-        prefs-changed => { root.prefs-changed(); }
-        grant-tun-privilege => { root.grant-tun-privilege(); }
-        revoke-tun-privilege => { root.revoke-tun-privilege(); }
     }
 }
