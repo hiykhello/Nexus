@@ -334,6 +334,7 @@ export namespace control_api::http_detail {
             auto tok = (type && *type == "auth") ? extract_json_string(text, "token") : std::nullopt;
             bool ok = tok && crypto::constant_time_equal(expected_token,
                 std::span(reinterpret_cast<std::uint8_t const*>(tok->data()), tok->size()));
+            if (tok && !tok->empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(tok->data()), tok->size()});
             if (!ok) { ++unauthorized; queue_ws_close(peer, 4401, "unauthorized"); return; }
             ++authorized;
             peer.auth = WsAuthState::authenticated;

@@ -5,6 +5,7 @@ module;
 export module control_api.dashboard_static;
 import std;
 import control_api.http_format;
+import platform.os_fs;
 
 export namespace control_api::http_detail {
     inline constexpr std::size_t kMaxDashboardFileBytes = 4 * 1024 * 1024;
@@ -265,38 +266,32 @@ export namespace control_api::http_detail {
         if (!decoded) return json_error(400, "Bad Request", "invalid-path", "invalid dashboard path");
         std::string_view rel(*decoded);
         while (!rel.empty() && rel.front() == '/') rel.remove_prefix(1);
-        std::filesystem::path candidate = rel.empty() ? (root / "index.html") : (root / rel);
-        std::error_code ec;
-        bool exists = std::filesystem::exists(candidate, ec);
-        if (ec) return json_error(404, "Not Found", "not-found", "dashboard asset not found");
-        if (!exists || std::filesystem::is_directory(candidate, ec)) {
-            bool has_ext = !rel.empty() && std::filesystem::path(rel).has_extension();
+        std::string target = rel.empty() ? std::string("index.html") : std::string(rel);
+        bool const head_only = (method == "HEAD");
+        auto check_target = [&](std::string_view p) -> std::optional<std::string_view> {
+            std::filesystem::path fp(p);
+            auto fname = fp.filename().string();
+            if (fname.empty() || fname.front() == '.') return std::nullopt;
+            return dashboard_mime_type(fp);
+        };
+        auto read = platform::read_confined_regular_file(root, target, kMaxDashboardFileBytes, head_only);
+        using S = platform::ConfinedFileRead::Status;
+        if (read.status == S::not_found || read.status == S::is_directory) {
+            bool const has_ext = !rel.empty() && std::filesystem::path(rel).has_extension();
             if (has_ext) return json_error(404, "Not Found", "not-found", "dashboard asset not found");
-            candidate = root / "index.html";
-            if (!std::filesystem::exists(candidate, ec) || ec)
-                return json_error(404, "Not Found", "not-found", "dashboard index not found");
+            target = "index.html";
+            read = platform::read_confined_regular_file(root, target, kMaxDashboardFileBytes, head_only);
         }
-        auto canonical = std::filesystem::canonical(candidate, ec);
-        if (ec || !path_strictly_within(root, canonical))
+        if (read.status == S::forbidden)
             return json_error(403, "Forbidden", "path-outside-root", "access outside dashboard-root is denied");
-        auto fname = canonical.filename().string();
-        if (fname.empty() || fname.front() == '.')
-            return json_error(403, "Forbidden", "hidden-file", "hidden files are denied");
-        if (!std::filesystem::is_regular_file(canonical, ec) || ec)
-            return json_error(404, "Not Found", "not-found", "not a regular file");
-        auto mime = dashboard_mime_type(canonical);
-        if (!mime) return json_error(403, "Forbidden", "unsupported-media", "disallowed static file extension");
-        auto size = std::filesystem::file_size(canonical, ec);
-        if (ec) return json_error(404, "Not Found", "not-found", "cannot stat file");
-        if (size > kMaxDashboardFileBytes)
+        if (read.status == S::not_found || read.status == S::is_directory)
+            return json_error(404, "Not Found", "not-found", "dashboard asset not found");
+        if (read.status == S::too_large)
             return json_error(413, "Payload Too Large", "asset-too-large", "dashboard file exceeds 4 MiB");
-        std::string body;
-        if (method == "GET") {
-            body.resize(static_cast<std::size_t>(size));
-            std::ifstream in(canonical, std::ios::binary);
-            if (!in || (size > 0 && !in.read(body.data(), static_cast<std::streamsize>(size))))
-                return json_error(500, "Internal Server Error", "read-failed", "failed reading dashboard asset");
-        }
-        return build_dashboard_http_response(*mime, body, static_cast<std::size_t>(size), rel.starts_with("assets/"));
+        if (read.status != S::ok)
+            return json_error(500, "Internal Server Error", "read-failed", "failed reading dashboard asset");
+        auto mime = check_target(target);
+        if (!mime) return json_error(403, "Forbidden", "unsupported-media", "disallowed static file extension");
+        return build_dashboard_http_response(*mime, read.body, static_cast<std::size_t>(read.size), rel.starts_with("assets/"));
     }
 }

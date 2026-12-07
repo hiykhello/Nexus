@@ -6,9 +6,7 @@ import encoding.hex;
 import encoding.json;
 
 export namespace control_api::http_detail {
-    inline auto json_escape(std::string_view in) -> std::string {
-        return encoding::json_quote(in);
-    }
+    inline auto json_escape(std::string_view in) -> std::string { return encoding::json_quote(in); }
 
     inline auto skip_json_ws(std::string_view body, std::size_t& pos) noexcept -> void {
         while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
@@ -348,6 +346,8 @@ export namespace control_api::http_detail {
             auto line = rest.substr(0, eol);
             if (auto colon = line.find(':'); colon != std::string_view::npos) {
                 auto name = line.substr(0, colon);
+                if (name.size() == 17 && std::ranges::equal(name, std::string_view("transfer-encoding"),
+                    [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; })) return std::nullopt;
                 if (name.size() == 14 && std::ranges::equal(name, std::string_view("content-length"),
                     [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; })) {
                     auto v = line.substr(colon + 1);

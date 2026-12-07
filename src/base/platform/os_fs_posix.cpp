@@ -108,4 +108,59 @@ namespace platform {
         if (errno == ENOENT) return false;
         return std::unexpected(std::error_code{errno, std::generic_category()});
     }
+
+    auto read_confined_regular_file(std::filesystem::path const& root, std::string_view rel_path,
+        std::size_t max_bytes, bool head_only) -> ConfinedFileRead {
+        using S = ConfinedFileRead::Status;
+        if (root.empty() || rel_path.empty()) return {S::forbidden, 0, {}};
+        std::vector<std::string> segs;
+        for (std::size_t pos = 0; pos < rel_path.size();) {
+            auto slash = rel_path.find('/', pos);
+            auto seg = slash == std::string_view::npos ? rel_path.substr(pos) : rel_path.substr(pos, slash - pos);
+            if (seg.empty() || seg == "." || seg == ".." || seg.front() == '.' || seg.contains('\0') || seg.contains('\\'))
+                return {S::forbidden, 0, {}};
+            segs.emplace_back(seg);
+            if (slash == std::string_view::npos) break;
+            pos = slash + 1;
+        }
+        if (segs.empty()) return {S::forbidden, 0, {}};
+        struct Fd { int v = -1; ~Fd() { if (v >= 0) ::close(v); } };
+        Fd dir{::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
+        if (dir.v < 0) return {S::not_found, 0, {}};
+        for (std::size_t i = 0; i + 1 < segs.size(); ++i) {
+            int next = ::openat(dir.v, segs[i].c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (next < 0) {
+                if (errno == ELOOP) return {S::forbidden, 0, {}};
+                if (errno == ENOENT || errno == ENOTDIR) return {S::not_found, 0, {}};
+                return {S::io_error, 0, {}};
+            }
+            ::close(dir.v);
+            dir.v = next;
+        }
+        Fd leaf{::openat(dir.v, segs.back().c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
+        if (leaf.v < 0) {
+            if (errno == ELOOP) return {S::forbidden, 0, {}};
+            if (errno == EISDIR) return {S::is_directory, 0, {}};
+            if (errno == ENOENT || errno == ENOTDIR) return {S::not_found, 0, {}};
+            return {S::io_error, 0, {}};
+        }
+        struct stat st{};
+        if (::fstat(leaf.v, &st) != 0) return {S::io_error, 0, {}};
+        if (S_ISDIR(st.st_mode)) return {S::is_directory, 0, {}};
+        if (!S_ISREG(st.st_mode)) return {S::forbidden, 0, {}};
+        if (st.st_size < 0 || static_cast<std::uint64_t>(st.st_size) > max_bytes)
+            return {S::too_large, st.st_size > 0 ? static_cast<std::uint64_t>(st.st_size) : 0u, {}};
+        std::size_t const want = static_cast<std::size_t>(st.st_size);
+        if (head_only) return {S::ok, want, {}};
+        std::string body(want, '\0');
+        std::size_t off = 0;
+        while (off < want) {
+            auto n = ::read(leaf.v, body.data() + off, want - off);
+            if (n < 0) { if (errno == EINTR) continue; return {S::io_error, 0, {}}; }
+            if (n == 0) break;
+            off += static_cast<std::size_t>(n);
+        }
+        body.resize(off);
+        return {S::ok, off, std::move(body)};
+    }
 }

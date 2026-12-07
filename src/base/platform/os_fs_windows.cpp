@@ -422,4 +422,56 @@ namespace platform {
         }
         return (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     }
+
+    auto read_confined_regular_file(std::filesystem::path const& root, std::string_view rel_path,
+        std::size_t max_bytes, bool head_only) -> ConfinedFileRead {
+        using S = ConfinedFileRead::Status;
+        if (root.empty() || rel_path.empty()) return {S::forbidden, 0, {}};
+        std::vector<std::wstring> segs;
+        for (std::size_t pos = 0; pos < rel_path.size();) {
+            auto slash = rel_path.find('/', pos);
+            auto seg = slash == std::string_view::npos ? rel_path.substr(pos) : rel_path.substr(pos, slash - pos);
+            if (seg.empty() || seg == "." || seg == ".." || seg.front() == '.' || seg.contains('\0') || seg.contains('\\') || seg.contains(':'))
+                return {S::forbidden, 0, {}};
+            segs.push_back(std::filesystem::path(seg).wstring());
+            if (slash == std::string_view::npos) break;
+            pos = slash + 1;
+        }
+        constexpr ACCESS_MASK kTrav = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        auto root_h = open_verified_dir_chain(root, false, kTrav, nullptr);
+        if (!root_h) return {S::not_found, 0, {}};
+        WinHandleGuard dir = std::move(*root_h);
+        for (std::size_t i = 0; i + 1 < segs.size(); ++i) {
+            HANDLE next_raw = INVALID_HANDLE_VALUE;
+            NTSTATUS st = nt_open_rel(dir.h, segs[i], kTrav, FILE_ATTRIBUTE_NORMAL, kShareAll, kFileOpen, kDirOpts, nullptr, next_raw);
+            if (!NT_SUCCESS(st)) return {st == kStatusNotFound || st == kStatusPathNotFound ? S::not_found : S::forbidden, 0, {}};
+            WinHandleGuard next{next_raw};
+            if (!is_dir_handle_no_reparse(next.h)) return {S::forbidden, 0, {}};
+            dir = std::move(next);
+        }
+        HANDLE leaf_raw = INVALID_HANDLE_VALUE;
+        NTSTATUS st = nt_open_rel(dir.h, segs.back(), FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_ATTRIBUTE_NORMAL, kShareAll, kFileOpen, kAnyOpts, nullptr, leaf_raw);
+        if (!NT_SUCCESS(st)) return {st == kStatusNotFound || st == kStatusPathNotFound ? S::not_found : S::forbidden, 0, {}};
+        WinHandleGuard leaf{leaf_raw};
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(leaf.h, &info)) return {S::io_error, 0, {}};
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return {S::forbidden, 0, {}};
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return {S::is_directory, 0, {}};
+        if (::GetFileType(leaf.h) != FILE_TYPE_DISK) return {S::forbidden, 0, {}};
+        std::uint64_t const sz = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        if (sz > max_bytes) return {S::too_large, sz, {}};
+        if (head_only) return {S::ok, sz, {}};
+        std::string body(static_cast<std::size_t>(sz), '\0');
+        std::size_t off = 0;
+        while (off < body.size()) {
+            DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(body.size() - off, 1u << 20));
+            DWORD got = 0;
+            if (!::ReadFile(leaf.h, body.data() + off, chunk, &got, nullptr)) return {S::io_error, 0, {}};
+            if (got == 0) break;
+            off += got;
+        }
+        body.resize(off);
+        return {S::ok, off, std::move(body)};
+    }
 }

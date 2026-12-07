@@ -285,17 +285,18 @@ export namespace cli::run_detail {
         std::vector<std::string> last_restart_reasons_;
 
         static auto generate_instance_id() -> std::string {
-            static std::atomic<std::uint64_t> seq{0};
+            std::array<std::uint8_t, 16> raw{};
+            if (!crypto::random_bytes(raw)) {
+                static std::atomic<std::uint64_t> seq{0};
+                auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+                auto n = seq.fetch_add(1, std::memory_order_relaxed) + 1;
+                std::uint64_t a = now ^ (n * 0x9e3779b97f4a7c15ull);
+                std::uint64_t b = (now << 17) ^ (n * 0xbf58476d1ce4e5b9ull);
+                return std::format("{:016x}{:016x}", a, b);
+            }
             std::uint64_t a = 0, b = 0;
-            try {
-                std::random_device rd;
-                a = (std::uint64_t{rd()} << 32) | rd();
-                b = (std::uint64_t{rd()} << 32) | rd();
-            } catch (...) {}
-            auto now = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-            auto n = seq.fetch_add(1, std::memory_order_relaxed) + 1;
-            a ^= now ^ (n * 0x9e3779b97f4a7c15ull);
-            b ^= (now << 17) ^ (n * 0xbf58476d1ce4e5b9ull);
+            std::memcpy(&a, raw.data(), 8);
+            std::memcpy(&b, raw.data() + 8, 8);
             return std::format("{:016x}{:016x}", a, b);
         }
 

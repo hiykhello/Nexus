@@ -388,6 +388,7 @@ namespace control_api {
                         it->writing = true;
                     } else {
                         it->in.append(buf, n);
+                        crypto::cleanse({reinterpret_cast<std::uint8_t*>(buf), n});
                         if (auto hdr_end = it->in.find("\r\n\r\n"); hdr_end != std::string::npos) {
                             auto content_len = parse_content_length(std::string_view(it->in).substr(0, hdr_end));
                             if (!content_len) { it->out = json_error(400, "Bad Request", "invalid-content-length", "malformed Content-Length"); it->writing = true; }
@@ -429,6 +430,7 @@ namespace control_api {
                                         it->writing = true;
                                     }
                                 }
+                                if (!it->in.empty()) { crypto::cleanse({reinterpret_cast<std::uint8_t*>(it->in.data()), it->in.size()}); it->in.clear(); }
                             }
                         }
                     }

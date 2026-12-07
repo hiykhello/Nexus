@@ -51,6 +51,15 @@ export namespace platform {
     [[nodiscard]] auto is_reparse_or_symlink(std::filesystem::path const& path) noexcept
         -> std::expected<bool, std::error_code>;
 
+    struct ConfinedFileRead {
+        enum class Status : std::uint8_t { ok, not_found, is_directory, forbidden, too_large, io_error };
+        Status status = Status::io_error;
+        std::uint64_t size = 0;
+        std::string body;
+    };
+    [[nodiscard]] auto read_confined_regular_file(std::filesystem::path const& root, std::string_view rel_path,
+        std::size_t max_bytes, bool head_only) -> ConfinedFileRead;
+
     [[nodiscard]] inline auto normalize_windows_pipe_name(std::string_view name) -> std::optional<std::string> {
         if (name.empty() || name.contains('\0')) return std::nullopt;
         constexpr std::string_view kPrefix = "\\\\.\\pipe\\";
