@@ -12,7 +12,7 @@ export namespace cli::openvpn_server_detail {
         -> std::expected<packet::EndpointTunConfig, std::string>;
 
     class OpenVpnServerTunBridge {
-        std::unique_ptr<packet::EndpointTunPort> tun_;
+        packet::EndpointTunPort tun_;
         std::jthread reader_;
         std::atomic_bool stop_{false};
         std::atomic_bool reader_failed_{false};

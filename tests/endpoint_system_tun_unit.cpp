@@ -128,8 +128,8 @@ namespace {
 
         static std::shared_ptr<packet::LoopbackTunWire> s_wire = std::make_shared<packet::LoopbackTunWire>();
         auto factory = [](packet::EndpointTunConfig const& cfg)
-            -> std::expected<std::unique_ptr<packet::EndpointTunPort>, std::string> {
-            return std::make_unique<packet::LoopbackEndpointTunDevice>(s_wire, cfg);
+            -> std::expected<packet::EndpointTunPort, std::string> {
+            return packet::EndpointTunPort(std::make_unique<packet::LoopbackEndpointTunDevice>(s_wire, cfg));
         };
         packet::endpoint_tun_detail::ScopedTestPortFactory hook(factory);
         auto port = packet::EndpointSystemTunDevice::open(multi);
@@ -164,9 +164,9 @@ namespace {
         LoopbackSlot slot;
         g_lb_slot = &slot;
         auto factory = [](packet::EndpointTunConfig const& cfg)
-            -> std::expected<std::unique_ptr<packet::EndpointTunPort>, std::string> {
+            -> std::expected<packet::EndpointTunPort, std::string> {
             auto w = cfg.interface_name == "ovpns-lb" ? g_lb_slot->srv_wire : g_lb_slot->cli_wire;
-            return std::make_unique<packet::LoopbackEndpointTunDevice>(std::move(w), cfg);
+            return packet::EndpointTunPort(std::make_unique<packet::LoopbackEndpointTunDevice>(std::move(w), cfg));
         };
         packet::endpoint_tun_detail::ScopedTestPortFactory hook(factory);
 

@@ -475,15 +475,15 @@ namespace relay {
 
     namespace endpoints {
         auto make_openvpn_raw_l3(config::OpenVpnClientEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks)
-            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            -> std::expected<RawL3Session, std::string> {
             if (cfg.l3.on_demand) return std::unexpected("OpenVPN system #true TUN does not support on-demand");
             auto secrets = ovpn_detail::load_openvpn_client_secrets(cfg);
             if (!secrets) return std::unexpected(secrets.error());
             auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));
             profile->dns_config_gen = config_generation;
             auto noop_seed = [](OpenVpnHost&) {};
-            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenVpnProfile, OpenVpnHost, decltype(noop_seed)>>(
-                std::move(profile), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, noop_seed);
+            return RawL3Session(std::make_unique<raw_l3_detail::RawL3Runner<OpenVpnProfile, OpenVpnHost, decltype(noop_seed)>>(
+                std::move(profile), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, noop_seed));
         }
     }
 }

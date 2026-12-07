@@ -80,7 +80,7 @@ namespace cli::masque_enabled {
             packet::EndpointTunConfig cfg_;
             std::vector<masque::AddressEntry> assigned_;
             std::vector<masque::RouteEntry> routes_;
-            std::unique_ptr<packet::EndpointTunPort> tun_;
+            packet::EndpointTunPort tun_;
             mutable std::mutex dev_mu_;
             std::string live_device_name_;
             std::mutex wake_mu_;

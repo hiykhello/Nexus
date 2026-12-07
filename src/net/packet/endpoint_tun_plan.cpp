@@ -124,7 +124,7 @@ namespace packet {
     }
 
     auto EndpointSystemTunDevice::open(EndpointTunConfig const& cfg, bool* cleanup_drained_out)
-        -> std::expected<std::unique_ptr<EndpointTunPort>, std::string> {
+        -> std::expected<EndpointTunPort, std::string> {
         if (cleanup_drained_out) *cleanup_drained_out = true;
         if (auto* fn = g_test_port_factory.load(std::memory_order_acquire)) return fn(cfg);
         auto plan = build_endpoint_tun_route_plan(cfg);
@@ -133,7 +133,7 @@ namespace packet {
         if (!backend) return std::unexpected(backend.error());
         auto port = std::unique_ptr<EndpointSystemTunDevice>(
             new EndpointSystemTunDevice(std::move(*backend), cfg));
-        return std::unique_ptr<EndpointTunPort>(std::move(port));
+        return EndpointTunPort(std::move(port));
     }
 
     auto EndpointSystemTunDevice::reconfigure(EndpointTunConfig const& cfg)

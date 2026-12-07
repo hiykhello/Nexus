@@ -20,7 +20,7 @@ namespace packet::endpoint_tun_detail {
                    ::fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) == 0;
         }
 
-        class DarwinEndpointTunBackend final : public EndpointSystemTunDevice::Backend {
+        class DarwinEndpointTunBackend final {
             DarwinTun tun_;
             DarwinTunNetwork network_;
             TunRoutePlan current_plan_;
@@ -80,10 +80,10 @@ namespace packet::endpoint_tun_detail {
                 wake_wr_ = wake_fds.second;
             }
 
-            ~DarwinEndpointTunBackend() override { close(); }
+            ~DarwinEndpointTunBackend() { close(); }
 
             auto read_packet(std::span<std::uint8_t> out)
-                -> std::expected<std::optional<std::size_t>, std::error_code> override {
+                -> std::expected<std::optional<std::size_t>, std::error_code> {
                 auto g = enter_io();
                 if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.read_packet(out);
@@ -93,7 +93,7 @@ namespace packet::endpoint_tun_detail {
             }
 
             auto write_packet(std::span<std::uint8_t const> ip_packet)
-                -> std::expected<void, std::error_code> override {
+                -> std::expected<void, std::error_code> {
                 auto g = enter_io();
                 if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.write_packet(ip_packet);
@@ -102,7 +102,7 @@ namespace packet::endpoint_tun_detail {
                 return std::unexpected(std::make_error_code(std::errc::io_error));
             }
 
-            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
+            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult {
                 int tun_fd = -1, wake_r = -1;
                 {
                     std::lock_guard lk(io_mu_);
@@ -137,14 +137,14 @@ namespace packet::endpoint_tun_detail {
                 return (fds[0].revents & POLLIN) ? EndpointTunWaitResult::readable : EndpointTunWaitResult::timeout;
             }
 
-            auto wake() noexcept -> void override {
+            auto wake() noexcept -> void {
                 std::lock_guard lk(io_mu_);
                 if (closed_.load(std::memory_order_acquire)) return;
                 wake_locked();
             }
 
             auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan)
-                -> std::expected<void, std::string> override {
+                -> std::expected<void, std::string> {
                 if (closed_.load(std::memory_order_acquire))
                     return std::unexpected("macOS endpoint TUN is closed");
                 network_.stop();
@@ -158,13 +158,14 @@ namespace packet::endpoint_tun_detail {
                 return {};
             }
 
-            auto native_fd() const noexcept -> int override { return tun_.native_handle(); }
-            auto device_name() const noexcept -> std::string_view override { return dev_name_; }
-            auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
-            auto drained() const noexcept -> bool override { return network_.drained(); }
-            auto active_excludes() const -> std::optional<std::vector<TunCidr>> override { return network_.active_excludes(); }
+            auto native_fd() const noexcept -> int { return tun_.native_handle(); }
+            auto device_name() const noexcept -> std::string_view { return dev_name_; }
+            auto healthy() const noexcept -> bool { return !failed_ && !closed_.load(std::memory_order_acquire); }
+            auto drained() const noexcept -> bool { return network_.drained(); }
+            auto needs_reconfigure_when_unchanged() const noexcept -> bool { return false; }
+            auto active_excludes() const -> std::optional<std::vector<TunCidr>> { return network_.active_excludes(); }
 
-            auto close() noexcept -> void override {
+            auto close() noexcept -> void {
                 int rd = -1, wr = -1;
                 {
                     std::unique_lock lk(io_mu_);
@@ -184,7 +185,7 @@ namespace packet::endpoint_tun_detail {
     }
 
     auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
-        -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+        -> std::expected<EndpointSystemTunDevice::Backend, std::string> {
         int pfds[2]{-1, -1};
         if (::pipe(pfds) != 0) return std::unexpected("cannot create macOS TUN wake pipe");
         struct PipeGuard {
@@ -214,7 +215,7 @@ namespace packet::endpoint_tun_detail {
         auto backend = std::make_unique<DarwinEndpointTunBackend>(
             std::move(*tun), std::move(network), plan, std::move(dev_name));
         backend->attach_wake(pipe_guard.release());
-        return backend;
+        return EndpointSystemTunDevice::Backend(std::move(backend));
     }
 }
 namespace packet {

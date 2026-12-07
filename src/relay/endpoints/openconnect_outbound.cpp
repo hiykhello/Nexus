@@ -478,12 +478,12 @@ namespace relay {
         l3_detail::attach_l3_factory_lifecycle(factory, profile); return factory;
     }
     namespace endpoints {
-        auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks) -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+        auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg, std::uint64_t config_generation, RawL3Callbacks callbacks) -> std::expected<RawL3Session, std::string> {
             if (cfg.l3.on_demand) return std::unexpected("OpenConnect system #true TUN does not support on-demand");
             auto built = build_oc_profile(cfg, config_generation); if (!built) return std::unexpected(built.error());
             auto net_seed = [](OpenConnectProfile::Host&) {};
-            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenConnectProfile, OpenConnectProfile::Host, decltype(net_seed), platform::TcpSocketOptions>>(
-                std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, net_seed);
+            return RawL3Session(std::make_unique<raw_l3_detail::RawL3Runner<OpenConnectProfile, OpenConnectProfile::Host, decltype(net_seed), platform::TcpSocketOptions>>(
+                std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, net_seed));
         }
     }
 }

@@ -335,21 +335,22 @@ auto main() -> int {
                 "B-M5 fresh cert provider hydrated persisted PEM from state-dir cache");
     }
 
-    // B-H3: shared_ptr WakeBridge safe across concurrent submit_set_dns + detach!
+    // B-H3: WakeCallback safe across concurrent submit_set_dns + detach!
     {
-        struct TestBridge : cli::tailscale_endpoint::WakeBridge {
+        struct TestBridge {
             std::atomic<int> wakes{0};
-            auto notify() noexcept -> void override { wakes.fetch_add(1, std::memory_order_relaxed); }
+            auto notify() noexcept -> void { wakes.fetch_add(1, std::memory_order_relaxed); }
         };
         auto svc = std::make_shared<cli::tailscale_endpoint::EndpointServices>("ts-b-h3");
         auto bridge = std::make_shared<TestBridge>();
-        svc->attach_dns01_wake(bridge);
+        cli::tailscale_endpoint::WakeCallback wake_cb = [bridge]() noexcept { bridge->notify(); };
+        svc->attach_dns01_wake(wake_cb);
         std::jthread t1([&] {
             for (int i = 0; i < 64; ++i)
                 svc->submit_set_dns("node.ts.net", "tok", Clock::now() + std::chrono::seconds(1), [](auto) {});
         });
         std::jthread t2([&] {
-            for (int i = 0; i < 32; ++i) { svc->attach_dns01_wake({}); svc->attach_dns01_wake(bridge); }
+            for (int i = 0; i < 32; ++i) { svc->attach_dns01_wake({}); svc->attach_dns01_wake(wake_cb); }
             svc->attach_dns01_wake({});
         });
         t1.join(); t2.join();

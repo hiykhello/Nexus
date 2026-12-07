@@ -434,7 +434,7 @@ namespace cli::tailscale_endpoint {
 #endif
             return 0;
         }
-        class LiveSystemService final : public SystemService {
+        class LiveSystemService final {
             std::optional<PreparedEndpoint> prepared_;
             std::shared_ptr<EndpointServices> services_;
             EndpointRegistry::Registration reg_;
@@ -453,12 +453,12 @@ namespace cli::tailscale_endpoint {
                           if (!runtime.run() && !stop.stop_requested()) fail_svc("Tailscale system TUN control or data plane failed");
                       } catch (...) { fail_svc("Tailscale system TUN worker threw exception"); }
                   }) {}
-            ~LiveSystemService() override { stop(); }
-            auto healthy() const noexcept -> bool override { return !stopped_ && ok_.load(std::memory_order_acquire) && (!prepared_ || !prepared_->device || prepared_->device->healthy()); }
-            auto drained() const noexcept -> bool override { return drained_ && (stopped_ || !prepared_ || !prepared_->device || prepared_->device->drained()); }
-            auto device_name() const -> std::string override { return (!stopped_ && prepared_ && prepared_->device) ? prepared_->device->device_name() : std::string{}; }
-            auto failure() const -> std::optional<std::string> override { if (stopped_) return std::nullopt; std::lock_guard lk(err_mu_); return err_.empty() ? std::nullopt : std::optional(err_); }
-            auto stop() noexcept -> void override {
+            ~LiveSystemService() { stop(); }
+            auto healthy() const noexcept -> bool { return !stopped_ && ok_.load(std::memory_order_acquire) && (!prepared_ || !prepared_->device || prepared_->device->healthy()); }
+            auto drained() const noexcept -> bool { return drained_ && (stopped_ || !prepared_ || !prepared_->device || prepared_->device->drained()); }
+            auto device_name() const -> std::string { return (!stopped_ && prepared_ && prepared_->device) ? prepared_->device->device_name() : std::string{}; }
+            auto failure() const -> std::optional<std::string> { if (stopped_) return std::nullopt; std::lock_guard lk(err_mu_); return err_.empty() ? std::nullopt : std::optional(err_); }
+            auto stop() noexcept -> void {
                 if (stopped_) return;
                 stopped_ = true; thread_.request_stop(); if (thread_.joinable()) thread_.join();
                 if (prepared_ && prepared_->device) drained_ = drained_ && prepared_->device->shutdown_tun();
@@ -487,13 +487,13 @@ namespace cli::tailscale_endpoint {
         if (config.config_generation != 0 && !fp.empty()) LiveUserspaceTable::instance().record(tag, std::move(fp), owned, services);
         return pro::make_proxy_shared<relay::MeshLinkFacade, AliasedOutboundLink>(std::move(owned));
     }
-    auto make_system_service(Config config) -> std::expected<std::unique_ptr<SystemService>, std::string> {
+    auto make_system_service(Config config) -> std::expected<SystemService, std::string> {
         if (!config.system) return std::unexpected("Tailscale system service requires system = true");
         auto tag = config.tag.empty() ? config.name : config.tag;
         auto prepared = prepare_endpoint(config, false, false);
         if (!prepared) return std::unexpected(prepared.error());
         auto services = std::make_shared<EndpointServices>(tag, config.state_dir); services->set_system_mode(true);
         auto reg = EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation);
-        return std::make_unique<LiveSystemService>(std::move(*prepared), std::move(services), std::move(reg));
+        return SystemService(std::make_unique<LiveSystemService>(std::move(*prepared), std::move(services), std::move(reg)));
     }
 }

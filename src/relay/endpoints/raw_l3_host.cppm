@@ -1,8 +1,12 @@
 // Raw L3 System TUN callback & session partition exported by relay.
+module;
+#include <proxy/proxy_macros.h>
+
 export module relay:raw_l3_host;
 import std;
 import config;
 import functional;
+import proxy.v4;
 import :server_interface;
 
 export namespace relay::endpoints {
@@ -22,24 +26,28 @@ export namespace relay::endpoints {
         functional::copyable_function<void(bool healthy, std::string_view detail)> on_health;
     };
 
-    struct RawL3Session {
-        virtual ~RawL3Session() = default;
-        virtual auto start(std::shared_ptr<relay::Server> endpoint_server,
-                           std::optional<std::size_t> detour_index)
-            -> std::expected<void, std::string> = 0;
-        virtual auto send_ip(std::span<std::uint8_t const> pkt) -> bool = 0;
-        virtual auto stop() noexcept -> void = 0;
-        [[nodiscard]] virtual auto drained() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto failure() const -> std::optional<std::string> = 0;
-    };
+    PRO_DEF_MEM_DISPATCH(RawL3Start, start);
+    PRO_DEF_MEM_DISPATCH(RawL3SendIp, send_ip);
+    PRO_DEF_MEM_DISPATCH(RawL3Stop, stop);
+    PRO_DEF_MEM_DISPATCH(RawL3Drained, drained);
+    PRO_DEF_MEM_DISPATCH(RawL3Healthy, healthy);
+    PRO_DEF_MEM_DISPATCH(RawL3Failure, failure);
+    struct RawL3SessionFacade : pro::facade_builder
+        ::add_convention<RawL3Start, std::expected<void, std::string>(std::shared_ptr<relay::Server>, std::optional<std::size_t>)>
+        ::add_convention<RawL3SendIp, bool(std::span<std::uint8_t const>)>
+        ::add_convention<RawL3Stop, void() noexcept>
+        ::add_convention<RawL3Drained, bool() const noexcept>
+        ::add_convention<RawL3Healthy, bool() const noexcept>
+        ::add_convention<RawL3Failure, std::optional<std::string>() const>
+        ::build {};
+    using RawL3Session = pro::proxy<RawL3SessionFacade>;
 
     [[nodiscard]] auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
-        -> std::expected<std::unique_ptr<RawL3Session>, std::string>;
+        -> std::expected<RawL3Session, std::string>;
     [[nodiscard]] auto make_openvpn_raw_l3(config::OpenVpnClientEndpoint const& cfg,
                                            std::uint64_t config_generation, RawL3Callbacks callbacks)
-        -> std::expected<std::unique_ptr<RawL3Session>, std::string>;
+        -> std::expected<RawL3Session, std::string>;
     [[nodiscard]] auto make_openconnect_raw_l3(config::OpenConnectEndpoint const& cfg,
                                                std::uint64_t config_generation, RawL3Callbacks callbacks)
-        -> std::expected<std::unique_ptr<RawL3Session>, std::string>;
+        -> std::expected<RawL3Session, std::string>;
 }

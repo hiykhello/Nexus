@@ -20,10 +20,7 @@ export namespace cli::tailscale_endpoint {
         functional::move_only_function<void(std::expected<void, cert_client::Failure>)> done;
     };
 
-    struct WakeBridge {
-        virtual ~WakeBridge() = default;
-        virtual auto notify() noexcept -> void = 0;
-    };
+    using WakeCallback = functional::copyable_function<void() noexcept>;
 
     namespace registry_epoch_detail {
         inline auto metadata_epoch_counter() noexcept -> std::atomic<std::uint64_t>& {
@@ -75,7 +72,7 @@ export namespace cli::tailscale_endpoint {
 
         mutable std::mutex dns01_mu_;
         std::deque<PendingSetDns> dns01_queue_;
-        std::shared_ptr<WakeBridge> wake_bridge_;
+        WakeCallback wake_bridge_;
         bool accepting_dns01_ = false;
         static constexpr std::size_t kMaxPendingDns01 = 32;
 
@@ -117,7 +114,7 @@ export namespace cli::tailscale_endpoint {
 
         auto sync_state(tailscale::map_session::State const& state) -> void;
         auto revoke_state() noexcept -> void;
-        auto attach_dns01_wake(std::shared_ptr<WakeBridge> bridge) noexcept -> void;
+        auto attach_dns01_wake(WakeCallback bridge) noexcept -> void;
         auto submit_set_dns(std::string domain, std::string txt_value, Clock::time_point deadline,
                             functional::move_only_function<void(std::expected<void, cert_client::Failure>)> done) -> void;
         [[nodiscard]] auto pop_set_dns() -> std::optional<PendingSetDns>;

@@ -116,20 +116,20 @@ namespace cli::tailscale_endpoint {
         if (changed) registry_epoch_detail::notify_metadata_change();
     }
 
-    auto EndpointServices::attach_dns01_wake(std::shared_ptr<WakeBridge> bridge) noexcept -> void {
-        std::shared_ptr<WakeBridge> wake_now;
+    auto EndpointServices::attach_dns01_wake(WakeCallback bridge) noexcept -> void {
+        WakeCallback wake_now;
         {
             std::lock_guard lock(dns01_mu_);
             wake_bridge_ = std::move(bridge);
-            accepting_dns01_ = wake_bridge_ != nullptr;
+            accepting_dns01_ = static_cast<bool>(wake_bridge_);
             if (accepting_dns01_ && !dns01_queue_.empty()) wake_now = wake_bridge_;
         }
-        if (wake_now) wake_now->notify();
+        if (wake_now) wake_now();
     }
 
     auto EndpointServices::submit_set_dns(std::string domain, std::string txt_value, Clock::time_point deadline,
                                           functional::move_only_function<void(std::expected<void, cert_client::Failure>)> done) -> void {
-        std::shared_ptr<WakeBridge> wake_now;
+        WakeCallback wake_now;
         {
             std::lock_guard lock(dns01_mu_);
             if (dns01_queue_.size() >= kMaxPendingDns01) {
@@ -139,7 +139,7 @@ namespace cli::tailscale_endpoint {
             dns01_queue_.push_back(PendingSetDns{std::move(domain), std::move(txt_value), deadline, std::move(done)});
             if (accepting_dns01_) wake_now = wake_bridge_;
         }
-        if (wake_now) wake_now->notify();
+        if (wake_now) wake_now();
     }
 
     auto EndpointServices::pop_set_dns() -> std::optional<PendingSetDns> {
@@ -155,7 +155,7 @@ namespace cli::tailscale_endpoint {
         {
             std::lock_guard lock(dns01_mu_);
             accepting_dns01_ = false;
-            wake_bridge_.reset();
+            wake_bridge_ = {};
             dropped.swap(dns01_queue_);
         }
         for (auto& item : dropped) {

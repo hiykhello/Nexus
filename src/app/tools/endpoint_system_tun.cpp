@@ -28,9 +28,9 @@ namespace cli {
             std::uint64_t config_generation = 0;
 
             std::mutex session_mu;
-            std::unique_ptr<relay::endpoints::RawL3Session> session;
+            relay::endpoints::RawL3Session session;
             mutable std::mutex tun_mu;
-            std::unique_ptr<packet::EndpointTunPort> tun;
+            packet::EndpointTunPort tun;
             std::optional<packet::EndpointTunConfig> last_tun_cfg;
             std::jthread reader;
             std::mutex reader_join_mu;
@@ -90,10 +90,10 @@ namespace cli {
                             packet::EndpointTunPort* port = nullptr;
                             {
                                 std::lock_guard lk(self->tun_mu);
-                                port = self->tun.get();
+                                port = self->tun ? &self->tun : nullptr;
                             }
                             if (!port) break;
-                            auto wr = port->wait_readable(std::chrono::milliseconds(50));
+                            auto wr = (*port)->wait_readable(std::chrono::milliseconds(50));
                             if (wr == packet::EndpointTunWaitResult::timeout) continue;
                             if (wr == packet::EndpointTunWaitResult::woken) {
                                 if (st.stop_requested() || self->stopping.load(std::memory_order_acquire)) break;
@@ -178,7 +178,7 @@ namespace cli {
                     reader_failed.load(std::memory_order_acquire) || !reader.joinable()) {
                     std::jthread dead = std::move(reader);
                     lk.unlock();
-                    { std::lock_guard jlk(reader_join_mu); if (dead.joinable()) { dead.request_stop(); if (auto* p = [&] { std::lock_guard tlk(tun_mu); return tun.get(); }()) p->wake(); dead.join(); } }
+                    { std::lock_guard jlk(reader_join_mu); if (dead.joinable()) { dead.request_stop(); if (auto* p = [&] { std::lock_guard tlk(tun_mu); return tun ? &tun : nullptr; }()) (*p)->wake(); dead.join(); } }
                     lk.lock();
                     if (stopping.load(std::memory_order_acquire) || !tun || !tun->healthy()) return;
                     launch_reader_locked(self);
@@ -256,7 +256,7 @@ namespace cli {
                         s->set_error(msg.empty() ? "system TUN session failed" : std::string(msg));
                     },
                 };
-                std::expected<std::unique_ptr<relay::endpoints::RawL3Session>, std::string> built =
+                std::expected<relay::endpoints::RawL3Session, std::string> built =
                     std::unexpected("unsupported raw L3 endpoint");
                 if (auto const* wg = std::get_if<config::WireGuardEndpoint>(&cfg))
                     built = relay::endpoints::make_wireguard_raw_l3(*wg, std::move(cbs));
@@ -289,7 +289,7 @@ namespace cli {
                     }
                     if (reader_doomed.joinable()) reader_doomed.join();
                 }
-                std::unique_ptr<relay::endpoints::RawL3Session> s_doomed;
+                relay::endpoints::RawL3Session s_doomed;
                 {
                     std::lock_guard slk(session_mu);
                     s_doomed = std::move(session);
@@ -298,7 +298,7 @@ namespace cli {
                     s_doomed->stop();
                     if (!s_doomed->drained()) all_drained.store(false, std::memory_order_release);
                 }
-                std::unique_ptr<packet::EndpointTunPort> t_doomed;
+                packet::EndpointTunPort t_doomed;
                 {
                     std::lock_guard lk(tun_mu);
                     t_doomed = std::move(tun);
@@ -332,7 +332,7 @@ namespace cli {
             config::TailscaleEndpoint cfg;
             std::optional<config::DnsRouting> dns;
             std::uint64_t config_generation = 0;
-            std::unique_ptr<tailscale_outbound::SystemService> svc;
+            tailscale_outbound::SystemService svc;
             bool all_drained = true;
 
             auto start(std::shared_ptr<relay::Server> const& endpoint_server) -> std::expected<void, std::string> {

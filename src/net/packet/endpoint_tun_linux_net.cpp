@@ -238,7 +238,7 @@ namespace packet::endpoint_tun_detail {
             return {};
         }
 
-        class LinuxEndpointTunBackend final : public EndpointSystemTunDevice::Backend {
+        class LinuxEndpointTunBackend final {
             std::optional<LinuxTun> tun_;
             std::optional<TunNetworkLease<>> lease_;
             std::vector<RouteRec> bypass_routes_;
@@ -254,7 +254,7 @@ namespace packet::endpoint_tun_detail {
 
             struct IoGuard {
                 LinuxEndpointTunBackend* self = nullptr; int fd = -1;
-                bool ok() const noexcept { return fd >= 0; }
+                auto ok() const noexcept -> bool { return fd >= 0; }
                 ~IoGuard() { if (self) { std::lock_guard lk(self->fd_mu_); if (--self->io_inflight_ == 0) self->fd_cv_.notify_all(); } }
             };
             auto acquire_io_fd() noexcept -> IoGuard {
@@ -277,7 +277,7 @@ namespace packet::endpoint_tun_detail {
             }
         public:
             LinuxEndpointTunBackend() = default;
-            ~LinuxEndpointTunBackend() override {
+            ~LinuxEndpointTunBackend() {
                 close();
                 if (!bypass_routes_.empty()) (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(1), true);
             }
@@ -317,7 +317,7 @@ namespace packet::endpoint_tun_detail {
                 raw_fd_.store(lease_->native_handle(), std::memory_order_release);
                 return {};
             }
-            auto read_packet(std::span<std::uint8_t> out) -> std::expected<std::optional<std::size_t>, std::error_code> override {
+            auto read_packet(std::span<std::uint8_t> out) -> std::expected<std::optional<std::size_t>, std::error_code> {
                 auto g = acquire_io_fd(); if (!g.ok()) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 ssize_t n = 0; do { n = ::read(g.fd, out.data(), out.size()); } while (n < 0 && errno == EINTR);
                 if (n > 0) return std::optional<std::size_t>{static_cast<std::size_t>(n)};
@@ -325,7 +325,7 @@ namespace packet::endpoint_tun_detail {
                 if (n == 0) return std::unexpected(std::make_error_code(std::errc::broken_pipe));
                 return std::unexpected(std::error_code{errno, std::generic_category()});
             }
-            auto write_packet(std::span<std::uint8_t const> ip_packet) -> std::expected<void, std::error_code> override {
+            auto write_packet(std::span<std::uint8_t const> ip_packet) -> std::expected<void, std::error_code> {
                 auto g = acquire_io_fd(); if (!g.ok()) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 if (ip_packet.empty()) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
                 ssize_t n = 0; do { n = ::write(g.fd, ip_packet.data(), ip_packet.size()); } while (n < 0 && errno == EINTR);
@@ -333,7 +333,7 @@ namespace packet::endpoint_tun_detail {
                 return std::unexpected(n < 0 ? std::error_code{errno, std::generic_category()} : std::make_error_code(std::errc::io_error));
             }
 
-            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
+            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult {
                 int fd = -1, wake_r = -1;
                 {
                     std::lock_guard lk(fd_mu_);
@@ -359,8 +359,8 @@ namespace packet::endpoint_tun_detail {
                 if (fds[0].revents & (POLLERR | POLLNVAL | POLLHUP)) return EndpointTunWaitResult::error;
                 return (fds[0].revents & POLLIN) ? EndpointTunWaitResult::readable : EndpointTunWaitResult::timeout;
             }
-            auto wake() noexcept -> void override { std::lock_guard lk(fd_mu_); if (!closed_.load(std::memory_order_acquire)) wake_locked(); }
-            auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan) -> std::expected<void, std::string> override {
+            auto wake() noexcept -> void { std::lock_guard lk(fd_mu_); if (!closed_.load(std::memory_order_acquire)) wake_locked(); }
+            auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan) -> std::expected<void, std::string> {
                 if (!lease_ || closed_.load(std::memory_order_acquire)) return std::unexpected("Linux endpoint TUN is closed");
                 auto next = to_linux_network(plan); if (!next) return std::unexpected(next.error());
                 auto const apply = Clock::now() + std::chrono::milliseconds(750);
@@ -419,17 +419,17 @@ namespace packet::endpoint_tun_detail {
                 return {};
             }
 
-            auto native_fd() const noexcept -> int override { return raw_fd_.load(std::memory_order_acquire); }
-            auto device_name() const noexcept -> std::string_view override { return dev_name_; }
-            auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
-            auto drained() const noexcept -> bool override { return bypass_routes_.empty() && !lease_ && !lease_drain_failed_; }
-            auto needs_reconfigure_when_unchanged() const noexcept -> bool override { return true; }
-            auto active_excludes() const -> std::optional<std::vector<TunCidr>> override {
+            auto native_fd() const noexcept -> int { return raw_fd_.load(std::memory_order_acquire); }
+            auto device_name() const noexcept -> std::string_view { return dev_name_; }
+            auto healthy() const noexcept -> bool { return !failed_ && !closed_.load(std::memory_order_acquire); }
+            auto drained() const noexcept -> bool { return bypass_routes_.empty() && !lease_ && !lease_drain_failed_; }
+            auto needs_reconfigure_when_unchanged() const noexcept -> bool { return true; }
+            auto active_excludes() const -> std::optional<std::vector<TunCidr>> {
                 std::vector<TunCidr> out; out.reserve(bypass_routes_.size());
                 for (auto const& r : bypass_routes_) out.push_back({r.destination.family, r.destination.bytes, r.destination.prefix});
                 return out;
             }
-            auto close() noexcept -> void override {
+            auto close() noexcept -> void {
                 if (closed_.exchange(true, std::memory_order_acq_rel)) return;
                 int doomed_wake = -1;
                 pause_waiters_and_run([&]() {
@@ -450,7 +450,7 @@ namespace packet::endpoint_tun_detail {
     }
 
     auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
-        -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+        -> std::expected<EndpointSystemTunDevice::Backend, std::string> {
 #ifdef NEXUS_ANDROID_SIDECAR
         (void)cfg; (void)plan; (void)cleanup_drained_out;
         return std::unexpected("endpoint system #true TUN requires host VpnService on Android");
@@ -462,7 +462,7 @@ namespace packet::endpoint_tun_detail {
             if (!backend->drained() && cleanup_drained_out) *cleanup_drained_out = false;
             return std::unexpected(started.error());
         }
-        return backend;
+        return EndpointSystemTunDevice::Backend(std::move(backend));
 #endif
     }
 }

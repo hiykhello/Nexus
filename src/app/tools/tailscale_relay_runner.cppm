@@ -47,7 +47,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
     }
 
-    struct Dns01WakeBridge : WakeBridge, std::enable_shared_from_this<Dns01WakeBridge> {
+    struct Dns01WakeBridge : std::enable_shared_from_this<Dns01WakeBridge> {
         std::mutex mu;
         io::io_context* ctx = nullptr;
         capy::async_event* ev = nullptr;
@@ -89,7 +89,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
             std::lock_guard lk(mu);
             ctx = nullptr; ev = nullptr;
         }
-        auto notify() noexcept -> void override {
+        auto notify() noexcept -> void {
             std::shared_ptr<Dns01WakeBridge> rollback;
             std::lock_guard lk(mu);
             if (!ctx || !ev || wake_scheduled) return;
@@ -477,7 +477,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                            std::shared_ptr<Dns01WakeBridge> const& bridge, capy::async_event& wake,
                            bool& finished, bool& fatal, StoppingFn stopping) -> capy::task<capy::results<>> {
         if (!services || !bridge) co_return capy::results<>{};
-        bridge->attach(context, wake); services->attach_dns01_wake(bridge);
+        bridge->attach(context, wake); services->attach_dns01_wake([bridge]() noexcept { bridge->notify(); });
         struct Detach { std::shared_ptr<EndpointServices> const& svc; std::shared_ptr<Dns01WakeBridge> const& br; ~Detach() { svc->attach_dns01_wake({}); br->detach(); } } detach{services, bridge};
         while (!finished && !fatal && !stopping()) {
             wake.clear();

@@ -12,7 +12,7 @@ import packet.tun_network_windows;
 
 namespace packet::endpoint_tun_detail {
     namespace {
-        class WindowsEndpointTunBackend final : public EndpointSystemTunDevice::Backend {
+        class WindowsEndpointTunBackend final {
             WindowsTun tun_;
             WindowsTunNetwork network_;
             TunRoutePlan current_plan_;
@@ -65,10 +65,10 @@ namespace packet::endpoint_tun_detail {
 
             auto attach_wake(HANDLE wake_ev) noexcept -> void { wake_event_ = wake_ev; }
 
-            ~WindowsEndpointTunBackend() override { close(); }
+            ~WindowsEndpointTunBackend() { close(); }
 
             auto read_packet(std::span<std::uint8_t> out)
-                -> std::expected<std::optional<std::size_t>, std::error_code> override {
+                -> std::expected<std::optional<std::size_t>, std::error_code> {
                 auto g = enter_io();
                 if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.read_packet(out);
@@ -78,7 +78,7 @@ namespace packet::endpoint_tun_detail {
             }
 
             auto write_packet(std::span<std::uint8_t const> ip_packet)
-                -> std::expected<void, std::error_code> override {
+                -> std::expected<void, std::error_code> {
                 auto g = enter_io();
                 if (!g) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 auto res = tun_.write_packet(ip_packet);
@@ -87,7 +87,7 @@ namespace packet::endpoint_tun_detail {
                 return std::unexpected(std::make_error_code(std::errc::io_error));
             }
 
-            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
+            auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult {
                 HANDLE read_ev = nullptr, wake_ev = nullptr;
                 {
                     std::lock_guard lk(io_mu_);
@@ -115,14 +115,14 @@ namespace packet::endpoint_tun_detail {
                 return EndpointTunWaitResult::error;
             }
 
-            auto wake() noexcept -> void override {
+            auto wake() noexcept -> void {
                 std::lock_guard lk(io_mu_);
                 if (closed_.load(std::memory_order_acquire)) return;
                 wake_locked();
             }
 
             auto reconfigure(EndpointTunConfig const&, TunRoutePlan const& plan)
-                -> std::expected<void, std::string> override {
+                -> std::expected<void, std::string> {
                 if (closed_.load(std::memory_order_acquire))
                     return std::unexpected("Windows endpoint TUN is closed");
                 auto const luid = tun_.luid();
@@ -137,13 +137,14 @@ namespace packet::endpoint_tun_detail {
                 return {};
             }
 
-            auto native_fd() const noexcept -> int override { return -1; }
-            auto device_name() const noexcept -> std::string_view override { return dev_name_; }
-            auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
-            auto drained() const noexcept -> bool override { return network_.drained(); }
-            auto active_excludes() const -> std::optional<std::vector<TunCidr>> override { return network_.active_excludes(); }
+            auto native_fd() const noexcept -> int { return -1; }
+            auto device_name() const noexcept -> std::string_view { return dev_name_; }
+            auto healthy() const noexcept -> bool { return !failed_ && !closed_.load(std::memory_order_acquire); }
+            auto drained() const noexcept -> bool { return network_.drained(); }
+            auto needs_reconfigure_when_unchanged() const noexcept -> bool { return false; }
+            auto active_excludes() const -> std::optional<std::vector<TunCidr>> { return network_.active_excludes(); }
 
-            auto close() noexcept -> void override {
+            auto close() noexcept -> void {
                 HANDLE wake_to_close = nullptr;
                 {
                     std::unique_lock lk(io_mu_);
@@ -161,7 +162,7 @@ namespace packet::endpoint_tun_detail {
     }
 
     auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan, bool* cleanup_drained_out)
-        -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+        -> std::expected<EndpointSystemTunDevice::Backend, std::string> {
         HANDLE wake_ev = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!wake_ev) return std::unexpected("cannot create Windows Wintun wake event");
         struct EventGuard {
@@ -191,7 +192,7 @@ namespace packet::endpoint_tun_detail {
         auto backend = std::make_unique<WindowsEndpointTunBackend>(
             std::move(*tun), std::move(network), plan, std::move(dev_name));
         backend->attach_wake(ev_guard.release());
-        return backend;
+        return EndpointSystemTunDevice::Backend(std::move(backend));
     }
 }
 namespace packet {

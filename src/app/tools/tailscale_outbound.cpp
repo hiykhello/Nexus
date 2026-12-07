@@ -1,10 +1,7 @@
-module;
-#include <proxy/proxy_macros.h>
 module cli.tailscale_outbound;
 import std;
 import config;
 import functional;
-import proxy.v4;
 import relay;
 import cli.tailscale_endpoint;
 import cli.tailscale_registry;
@@ -184,19 +181,6 @@ namespace cli::tailscale_outbound {
             }
             return "Tailscale certificate error";
         }
-        class TailscaleSystemServiceAdapter final : public SystemService {
-            std::unique_ptr<tailscale_endpoint::SystemService> inner_;
-        public:
-            explicit TailscaleSystemServiceAdapter(std::unique_ptr<tailscale_endpoint::SystemService> inner) noexcept
-                : inner_(std::move(inner)) {}
-            ~TailscaleSystemServiceAdapter() override { stop(); }
-            auto healthy() const noexcept -> bool override { return inner_ && inner_->healthy(); }
-            auto drained() const noexcept -> bool override { return !inner_ || inner_->drained(); }
-            auto device_name() const -> std::string override { return inner_ ? inner_->device_name() : std::string{}; }
-            auto failure() const -> std::optional<std::string> override { return inner_ ? inner_->failure() : std::nullopt; }
-            auto stop() noexcept -> void override { if (inner_) inner_->stop(); }
-        };
-
         auto finalize_dns_plan(DnsQueryPlan plan, std::shared_ptr<tailscale_endpoint::EndpointServices> const& svc)
             -> DnsQueryPlan {
             if (!plan.system_mode || plan.action != DnsAction::forward) return plan;
@@ -234,7 +218,7 @@ namespace cli::tailscale_outbound {
     auto make_system_service(config::TailscaleEndpoint const& cfg, std::string_view tag,
                              config::DnsRouting const* dns, std::uint64_t config_generation,
                              std::shared_ptr<relay::Server> endpoint_server)
-        -> std::expected<std::unique_ptr<SystemService>, std::string> {
+        -> std::expected<SystemService, std::string> {
         if (!cfg.l3.system) return std::unexpected("Tailscale system service requires system = true");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
@@ -245,9 +229,7 @@ namespace cli::tailscale_outbound {
             opts->bootstrap_relay_index = *cfg.bootstrap_index;
         }
         opts->config_generation = config_generation;
-        auto svc = tailscale_endpoint::make_system_service(std::move(*opts));
-        if (!svc) return std::unexpected(svc.error());
-        return std::make_unique<TailscaleSystemServiceAdapter>(std::move(*svc));
+        return tailscale_endpoint::make_system_service(std::move(*opts));
     }
 
     auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,

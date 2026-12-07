@@ -214,7 +214,7 @@ export namespace cli::masque_tun {
                         });
                     }
                     if (st.stop_requested() || !w->open.load(std::memory_order_acquire)) break;
-                    auto r = p->wait_readable(std::chrono::milliseconds(250));
+                    auto r = (*p)->wait_readable(std::chrono::milliseconds(250));
                     if (r == packet::EndpointTunWaitResult::readable && !w->paused.load(std::memory_order_acquire)) w->notify();
                     else if (r == packet::EndpointTunWaitResult::error) break;
                 }
@@ -224,7 +224,7 @@ export namespace cli::masque_tun {
             if (thread.joinable()) {
                 thread.request_stop();
                 { std::lock_guard lk(wake->mu); wake->paused.store(false, std::memory_order_release); wake->pause_cv.notify_all(); }
-                if (port) port->wake();
+                if (port && *port) (*port)->wake();
                 thread.join();
             }
             thread = {}; port = nullptr;
@@ -267,14 +267,13 @@ export namespace cli::masque_tun {
 
     inline auto await_bridge_events(capy::async_event& rx_ev, TunWatcher* watcher,
                                     std::chrono::steady_clock::time_point dl) -> capy::task<> {
+        if (!watcher) {
+            (void)co_await corosio::timeout(rx_ev.wait(), dl);
+            co_return;
+        }
         using WaitTask = capy::task<capy::results<>>;
         auto wait_ev = [](capy::async_event& e) -> WaitTask { auto [ec] = co_await e.wait(); co_return capy::results<>{ec}; };
         auto wait_dl = [](std::chrono::steady_clock::time_point t) -> WaitTask { auto [ec] = co_await corosio::delay(t); co_return capy::results<>{ec}; };
-        std::vector<WaitTask> waits;
-        waits.reserve(3);
-        waits.push_back(wait_ev(rx_ev));
-        if (watcher) waits.push_back(wait_ev(watcher->wake->event()));
-        waits.push_back(wait_dl(dl));
-        (void)co_await capy::when_any(std::move(waits));
+        (void)co_await capy::when_any(wait_ev(rx_ev), wait_ev(watcher->wake->event()), wait_dl(dl));
     }
 }

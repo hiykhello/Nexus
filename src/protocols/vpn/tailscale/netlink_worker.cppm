@@ -14,7 +14,7 @@ export namespace tailscale::wireguard_tun_detail {
         std::condition_variable cv_, wait_cv_;
         std::thread worker_;
         std::jthread wait_thread_;
-        std::unique_ptr<packet::EndpointTunPort> port_;
+        packet::EndpointTunPort port_;
         std::uint64_t desired_gen_ = 0, completed_gen_ = 0, applied_version_ = 0, fd_gen_ = 0;
         Op desired_op_ = Op::none;
         packet::EndpointTunConfig desired_config_{};
@@ -54,13 +54,13 @@ export namespace tailscale::wireguard_tun_detail {
                 }
                 wait_cv_.notify_one();
                 wait_thread_.request_stop();
-                if (wake_port) wake_port->wake();
+                if (wake_port && *wake_port) (*wake_port)->wake();
                 wait_thread_.join();
             }
             wait_thread_ = {};
         }
         auto start_waiter_if_needed(packet::EndpointTunPort* p) noexcept -> void {
-            if (!p || (uses_native_tun_fd() && p->native_fd() >= 0) || wait_thread_.joinable()) return;
+            if (!p || !*p || (uses_native_tun_fd() && (*p)->native_fd() >= 0) || wait_thread_.joinable()) return;
             {
                 std::lock_guard wlk(wait_mu_);
                 waiter_armed_ = true;
@@ -74,7 +74,7 @@ export namespace tailscale::wireguard_tun_detail {
                             wait_cv_.wait(wlk, [&] { return wait_stop_ || st.stop_requested() || waiter_armed_; });
                             if (wait_stop_ || st.stop_requested()) break;
                         }
-                        auto r = p->wait_readable(std::chrono::milliseconds(250));
+                        auto r = (*p)->wait_readable(std::chrono::milliseconds(250));
                         if (r == packet::EndpointTunWaitResult::readable) {
                             {
                                 std::lock_guard wlk(wait_mu_);
@@ -91,9 +91,9 @@ export namespace tailscale::wireguard_tun_detail {
         }
         auto stop_port() noexcept -> void {
             packet::EndpointTunPort* raw = nullptr;
-            { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
+            { std::lock_guard io_lk(io_mutex_); raw = port_ ? &port_ : nullptr; }
             stop_waiter(raw);
-            std::unique_ptr<packet::EndpointTunPort> doomed;
+            packet::EndpointTunPort doomed;
             { std::lock_guard io_lk(io_mutex_); doomed = std::move(port_); ++fd_gen_; }
             if (doomed) {
                 doomed->close();
@@ -102,20 +102,19 @@ export namespace tailscale::wireguard_tun_detail {
         }
         auto apply_port(packet::EndpointTunConfig const& cfg) -> bool {
             packet::EndpointTunPort* raw = nullptr;
-            { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
-            if (raw && !raw->needs_reconfigure_when_unchanged() && cfg == raw->applied_config()) {
+            { std::lock_guard io_lk(io_mutex_); raw = port_ ? &port_ : nullptr; }
+            if (raw && !(*raw)->needs_reconfigure_when_unchanged() && cfg == (*raw)->applied_config()) {
                 start_waiter_if_needed(raw);
                 return true;
             }
             stop_waiter(raw);
-            std::unique_ptr<packet::EndpointTunPort> existing;
+            packet::EndpointTunPort existing;
             { std::lock_guard io_lk(io_mutex_); existing = std::move(port_); ++fd_gen_; }
             if (existing) {
                 auto rec = existing->reconfigure(cfg);
                 if (rec) {
-                    auto* p = existing.get();
                     { std::lock_guard io_lk(io_mutex_); port_ = std::move(existing); ++fd_gen_; }
-                    start_waiter_if_needed(p);
+                    start_waiter_if_needed(&port_);
                     return true;
                 }
                 existing->close();
@@ -128,9 +127,8 @@ export namespace tailscale::wireguard_tun_detail {
                 if (!open_drained) { std::lock_guard lock(mutex_); drain_failed_ = true; failed_ = true; }
                 return false;
             }
-            auto* p = opened->get();
             { std::lock_guard io_lk(io_mutex_); port_ = std::move(*opened); ++fd_gen_; }
-            start_waiter_if_needed(p);
+            start_waiter_if_needed(&port_);
             return true;
         }
         auto drain_probes_and_wake(std::unique_lock<std::mutex>& lock) noexcept -> void {

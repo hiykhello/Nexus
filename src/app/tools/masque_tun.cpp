@@ -48,14 +48,14 @@ namespace cli::tun_enabled {
         template<class Client>
         static auto bridge(MasqueTunHost& self, io::io_context& context, Client& client,
             relay::Server& server, Clock::time_point deadline) -> capy::task<capy::results<>> {
-            std::unique_ptr<packet::EndpointTunPort> tun_port;
+            packet::EndpointTunPort tun_port;
             masque_tun::TunWatcher watcher;
             relay::TrafficRegistration traffic;
             LinkState<Client> link{client, self.scope_, traffic};
             std::vector<std::uint8_t> scratch(65536), pending_tun_rx, pending_tun_tx;
 
             struct Cleanup {
-                MasqueTunHost& owner; Client& client; masque_tun::TunWatcher& watcher; std::unique_ptr<packet::EndpointTunPort>& tun;
+                MasqueTunHost& owner; Client& client; masque_tun::TunWatcher& watcher; packet::EndpointTunPort& tun;
                 ~Cleanup() {
                     watcher.stop();
                     if (tun) {
@@ -115,13 +115,13 @@ namespace cli::tun_enabled {
                             if (!opened) { self.fail(opened.error()); break; }
                             tun_port = std::move(*opened);
                             { std::lock_guard lk(self.mutex_); self.live_device_name_ = std::string(tun_port->device_name()); }
-                            watcher.start(context, *tun_port); link.snap = std::move(*next);
+                            watcher.start(context, tun_port); link.snap = std::move(*next);
                         } else if (tun_port && (!link.snap || next->config != link.snap->config)) {
                             watcher.stop();
                             auto updated = tun_port->reconfigure(next->config);
                             if (!updated) { self.fail(updated.error()); break; }
                             { std::lock_guard lk(self.mutex_); self.live_device_name_ = std::string(tun_port->device_name()); }
-                            watcher.start(context, *tun_port); link.snap = std::move(*next);
+                            watcher.start(context, tun_port); link.snap = std::move(*next);
                         }
                     }
                 }

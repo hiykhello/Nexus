@@ -1,5 +1,6 @@
 export module cli.tailscale_outbound;
 import std;
+import cli.tailscale_endpoint;
 import config;
 import functional;
 import platform.ip_address;
@@ -7,14 +8,7 @@ import relay;
 import utility;
 
 export namespace cli::tailscale_outbound {
-    struct SystemService {
-        virtual ~SystemService() = default;
-        [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto drained() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto device_name() const -> std::string = 0;
-        [[nodiscard]] virtual auto failure() const -> std::optional<std::string> = 0;
-        virtual auto stop() noexcept -> void = 0;
-    };
+    using SystemService = tailscale_endpoint::SystemService;
 
     inline auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view,
                             config::DnsRouting const* = nullptr, std::uint64_t = 0)
@@ -26,7 +20,7 @@ export namespace cli::tailscale_outbound {
                                                   config::DnsRouting const* = nullptr,
                                                   std::uint64_t = 0,
                                                   std::shared_ptr<relay::Server> = {})
-        -> std::expected<std::unique_ptr<SystemService>, std::string> {
+        -> std::expected<SystemService, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable in this build");
     }
 

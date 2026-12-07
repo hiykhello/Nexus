@@ -119,7 +119,7 @@ export namespace relay::raw_l3_detail {
     }
 
     template<class Profile, class Host, class NetSeedFn, class DialOpts = platform::SocketBinding>
-    class RawL3SessionImpl final : public endpoints::RawL3Session {
+    class RawL3Runner {
         std::shared_ptr<Profile> profile_;
         endpoints::RawL3Callbacks callbacks_;
         DialOpts default_dial_opts_;
@@ -183,7 +183,7 @@ export namespace relay::raw_l3_detail {
         auto run_on_context() -> void {
             bool all_hosts_drained = true;
             struct DrainGuard {
-                RawL3SessionImpl& self;
+                RawL3Runner& self;
                 bool& all_drained;
                 ~DrainGuard() {
                     self.tx_wake_->close();
@@ -309,15 +309,15 @@ export namespace relay::raw_l3_detail {
         }
 
     public:
-        RawL3SessionImpl(std::shared_ptr<Profile> profile, endpoints::RawL3Callbacks callbacks,
-                         DialOpts dial_opts, std::uint32_t timeout_ms, NetSeedFn seed)
+        RawL3Runner(std::shared_ptr<Profile> profile, endpoints::RawL3Callbacks callbacks,
+                    DialOpts dial_opts, std::uint32_t timeout_ms, NetSeedFn seed)
             : profile_(std::move(profile)), callbacks_(std::move(callbacks)),
               default_dial_opts_(std::move(dial_opts)), connect_timeout_ms_(timeout_ms), net_seed_(std::move(seed)) {}
 
-        ~RawL3SessionImpl() override { stop(); }
+        ~RawL3Runner() { stop(); }
 
         auto start(std::shared_ptr<Server> endpoint_server, std::optional<std::size_t> detour_idx)
-            -> std::expected<void, std::string> override {
+            -> std::expected<void, std::string> {
             endpoint_server_ = std::move(endpoint_server);
             detour_index_ = detour_idx;
             if (!endpoint_server_ && detour_idx && *detour_idx >= 2)
@@ -337,7 +337,7 @@ export namespace relay::raw_l3_detail {
             return {};
         }
 
-        auto send_ip(std::span<std::uint8_t const> pkt) -> bool override {
+        auto send_ip(std::span<std::uint8_t const> pkt) -> bool {
             if (stopped_.load(std::memory_order_acquire) || pkt.empty()) return false;
             {
                 std::lock_guard lk(mu_);
@@ -348,7 +348,7 @@ export namespace relay::raw_l3_detail {
             return true;
         }
 
-        auto stop() noexcept -> void override {
+        auto stop() noexcept -> void {
             if (stopped_.exchange(true, std::memory_order_acq_rel)) {
                 if (worker_.joinable()) worker_.join();
                 return;
@@ -361,9 +361,9 @@ export namespace relay::raw_l3_detail {
             ctx_ = nullptr;
         }
 
-        [[nodiscard]] auto drained() const noexcept -> bool override { return drained_.load(std::memory_order_acquire); }
-        [[nodiscard]] auto healthy() const noexcept -> bool override { return !failed_.load(std::memory_order_acquire); }
-        [[nodiscard]] auto failure() const -> std::optional<std::string> override {
+        [[nodiscard]] auto drained() const noexcept -> bool { return drained_.load(std::memory_order_acquire); }
+        [[nodiscard]] auto healthy() const noexcept -> bool { return !failed_.load(std::memory_order_acquire); }
+        [[nodiscard]] auto failure() const -> std::optional<std::string> {
             std::lock_guard lk(mu_);
             return err_;
         }

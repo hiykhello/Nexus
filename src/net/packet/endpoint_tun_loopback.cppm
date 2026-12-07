@@ -32,7 +32,7 @@ export namespace packet {
         }
     };
 
-    class LoopbackEndpointTunDevice final : public EndpointTunPort {
+    class LoopbackEndpointTunDevice final {
         std::shared_ptr<LoopbackTunWire> wire_;
         EndpointTunConfig cfg_;
         bool fail_reconfigure_ = false;
@@ -45,10 +45,10 @@ export namespace packet {
                 wire_->history.push_back(cfg_);
             }
         }
-        ~LoopbackEndpointTunDevice() override { close(); }
+        ~LoopbackEndpointTunDevice() { close(); }
 
         [[nodiscard]] auto read_packet(std::span<std::uint8_t> out)
-            -> std::expected<std::optional<std::size_t>, std::error_code> override {
+            -> std::expected<std::optional<std::size_t>, std::error_code> {
             if (!wire_) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
             std::lock_guard lk(wire_->mu);
             if (wire_->closed) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
@@ -65,7 +65,7 @@ export namespace packet {
         }
 
         [[nodiscard]] auto write_packet(std::span<std::uint8_t const> ip_packet)
-            -> std::expected<void, std::error_code> override {
+            -> std::expected<void, std::error_code> {
             if (!wire_) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
             {
                 std::lock_guard lk(wire_->mu);
@@ -77,7 +77,7 @@ export namespace packet {
             return {};
         }
 
-        [[nodiscard]] auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
+        [[nodiscard]] auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult {
             if (!wire_) return EndpointTunWaitResult::error;
             std::unique_lock lk(wire_->mu);
             bool signaled = wire_->cv.wait_for(lk, timeout, [&] {
@@ -92,13 +92,13 @@ export namespace packet {
             return EndpointTunWaitResult::timeout;
         }
 
-        auto wake() noexcept -> void override {
+        auto wake() noexcept -> void {
             if (!wire_) return;
             { std::lock_guard lk(wire_->mu); wire_->wake_pending = true; }
             wire_->cv.notify_all();
         }
 
-        [[nodiscard]] auto reconfigure(EndpointTunConfig const& cfg) -> std::expected<void, std::string> override {
+        [[nodiscard]] auto reconfigure(EndpointTunConfig const& cfg) -> std::expected<void, std::string> {
             if (fail_reconfigure_) return std::unexpected("injected reconfigure failure");
             auto plan = build_endpoint_tun_route_plan(cfg);
             if (!plan) return std::unexpected(plan.error());
@@ -110,12 +110,15 @@ export namespace packet {
             return {};
         }
 
-        [[nodiscard]] auto native_fd() const noexcept -> int override { return -1; }
-        [[nodiscard]] auto device_name() const noexcept -> std::string_view override { return cfg_.interface_name; }
-        [[nodiscard]] auto applied_config() const noexcept -> EndpointTunConfig const& override { return cfg_; }
-        [[nodiscard]] auto healthy() const noexcept -> bool override { return wire_ && !wire_->closed; }
+        [[nodiscard]] auto native_fd() const noexcept -> int { return -1; }
+        [[nodiscard]] auto device_name() const noexcept -> std::string_view { return cfg_.interface_name; }
+        [[nodiscard]] auto applied_config() const noexcept -> EndpointTunConfig const& { return cfg_; }
+        [[nodiscard]] auto healthy() const noexcept -> bool { return wire_ && !wire_->closed; }
+        [[nodiscard]] auto drained() const noexcept -> bool { return true; }
+        [[nodiscard]] auto needs_reconfigure_when_unchanged() const noexcept -> bool { return false; }
+        [[nodiscard]] auto active_excludes() const -> std::optional<std::vector<TunCidr>> { return std::nullopt; }
 
-        auto close() noexcept -> void override {
+        auto close() noexcept -> void {
             if (!wire_) return;
             { std::lock_guard lk(wire_->mu); wire_->closed = true; wire_->wake_pending = true; }
             wire_->cv.notify_all();

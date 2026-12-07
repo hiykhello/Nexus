@@ -458,7 +458,7 @@ namespace relay {
 
     namespace endpoints {
         auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
-            -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            -> std::expected<RawL3Session, std::string> {
             bool const has_tunnel_detour = (cfg.detour_index && *cfg.detour_index >= 2) ||
                 (!cfg.detour_index && cfg.detour && *cfg.detour != "direct");
             if ((cfg.peers.size() > 1 || cfg.l3.on_demand) && has_tunnel_detour)
@@ -482,8 +482,8 @@ namespace relay {
                 }
                 h.raw_l3.on_network_update(spec);
             };
-            return std::make_unique<raw_l3_detail::RawL3SessionImpl<WgProfile, WgProfile::Host, decltype(seed)>>(
-                std::move(*built), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, std::move(seed));
+            return RawL3Session(std::make_unique<raw_l3_detail::RawL3Runner<WgProfile, WgProfile::Host, decltype(seed)>>(
+                std::move(*built), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, std::move(seed)));
         }
     }
 }

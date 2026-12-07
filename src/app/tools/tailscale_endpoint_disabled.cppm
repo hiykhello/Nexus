@@ -1,9 +1,12 @@
+module;
+#include <proxy/proxy_macros.h>
 export module cli.tailscale_endpoint;
 import std;
 import capy;
 import corosio;
 import functional;
 import net.udp_socket;
+import proxy.v4;
 import relay;
 
 export namespace cli::tailscale_endpoint {
@@ -56,23 +59,23 @@ export namespace cli::tailscale_endpoint {
         std::uint64_t config_generation = 0;
     };
 
-    class SystemService {
-    protected:
-        SystemService() noexcept = default;
-    public:
-        virtual ~SystemService() = default;
-        SystemService(SystemService const&) = delete;
-        auto operator=(SystemService const&) -> SystemService& = delete;
-        [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto drained() const noexcept -> bool = 0;
-        [[nodiscard]] virtual auto device_name() const -> std::string = 0;
-        [[nodiscard]] virtual auto failure() const -> std::optional<std::string> = 0;
-        virtual auto stop() noexcept -> void = 0;
-    };
+    PRO_DEF_MEM_DISPATCH(SysSvcHealthy, healthy);
+    PRO_DEF_MEM_DISPATCH(SysSvcDrained, drained);
+    PRO_DEF_MEM_DISPATCH(SysSvcDeviceName, device_name);
+    PRO_DEF_MEM_DISPATCH(SysSvcFailure, failure);
+    PRO_DEF_MEM_DISPATCH(SysSvcStop, stop);
+    struct SystemServiceFacade : pro::facade_builder
+        ::add_convention<SysSvcHealthy, bool() const noexcept>
+        ::add_convention<SysSvcDrained, bool() const noexcept>
+        ::add_convention<SysSvcDeviceName, std::string() const>
+        ::add_convention<SysSvcFailure, std::optional<std::string>() const>
+        ::add_convention<SysSvcStop, void() noexcept>
+        ::build {};
+    using SystemService = pro::proxy<SystemServiceFacade>;
 
     inline auto run(Config const&, bool, bool) -> int { return 1; }
     inline auto make_userspace(Config) -> relay::MeshLink { return {}; }
-    inline auto make_system_service(Config) -> std::expected<std::unique_ptr<SystemService>, std::string> {
+    inline auto make_system_service(Config) -> std::expected<SystemService, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable in this build");
     }
 }

@@ -8,7 +8,7 @@ namespace packet {
     }
     namespace endpoint_tun_detail {
         auto open_platform_backend(EndpointTunConfig const&, TunRoutePlan const&, bool* cleanup_drained_out)
-            -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+            -> std::expected<EndpointSystemTunDevice::Backend, std::string> {
             if (cleanup_drained_out) *cleanup_drained_out = true;
             return std::unexpected("Linux endpoint system TUN requires tun/network feature");
         }
