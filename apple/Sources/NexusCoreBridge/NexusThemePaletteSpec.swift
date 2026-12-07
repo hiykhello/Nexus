@@ -55,10 +55,10 @@ public struct NexusThemeRGB: Sendable, Equatable, Hashable {
 }
 
 /// Platform-independent sRGB token definitions backing `NexusThemeTokens` in `NexusSharedUI`.
-/// Unified FlClash Material You / Continuous-Corner Bento neutral surface hierarchy:
-/// - Light (`paper`): `#F2F3F7` page -> `#FFFFFF` card -> `#F1F3F8` well -> `#E7EAF2` inset -> `#E8EAF2` hairline
-/// - Dark (`obsidian`): `#111318` page -> `#1A1D24` card -> `#22262F` well -> `#2A2F3A` inset -> `#242833` hairline
-/// - Amber (`studioAmber`): `#141210` page -> `#1D1A17` card -> `#26221D` well -> `#302B24` inset -> `#292520` hairline
+/// Sage-Neutral border-first layered surface hierarchy:
+/// - Light (`paper`): `#F5F6F5` page -> `#FFFFFF` card -> `#F0F2F1` well -> `#E6E9E8` inset -> `#E4E7E6` hairline
+/// - Dark (`obsidian`): `#111413` page -> `#181C1B` card -> `#202524` well -> `#272D2B` inset -> `#2A302E` hairline
+/// - Amber (`studioAmber`): `#141210` page -> `#1C1916` card -> `#25201B` well -> `#302A23` inset -> `#2F2922` hairline
 public struct NexusThemePaletteSpec: Sendable, Equatable {
     public let isDark: Bool
     public let chassisBackground: NexusThemeRGB
@@ -89,50 +89,50 @@ public struct NexusThemePaletteSpec: Sendable, Equatable {
     public var pillFillOpacity: Double { isDark ? 0.12 : 0.10 }
 
     public static func obsidian(increasedContrast: Bool) -> NexusThemePaletteSpec {
-        let strong = NexusThemeRGB(0x6F7A8E)
+        let strong = NexusThemeRGB(0x73807C)
         return NexusThemePaletteSpec(
             isDark: true,
-            chassisBackground: NexusThemeRGB(0x111318),
-            canvasBackground: NexusThemeRGB(0x111318),
-            cardSurface: NexusThemeRGB(0x1A1D24),
-            wellSurface: NexusThemeRGB(0x22262F),
-            insetSurface: NexusThemeRGB(0x2A2F3A),
-            hoverSurface: NexusThemeRGB(0x2A2F3A),
-            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0x242833),
+            chassisBackground: NexusThemeRGB(0x141817),
+            canvasBackground: NexusThemeRGB(0x111413),
+            cardSurface: NexusThemeRGB(0x181C1B),
+            wellSurface: NexusThemeRGB(0x202524),
+            insetSurface: NexusThemeRGB(0x272D2B),
+            hoverSurface: NexusThemeRGB(0x272D2B),
+            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0x2A302E),
             strongBorder: strong,
-            secondaryInk: NexusThemeRGB(0x9BA4B6),
-            accentFill: NexusThemeRGB(0x5B87FF),
-            accentFillInk: NexusThemeRGB(0x0B1224),
-            accentText: NexusThemeRGB(0x7AA2FF),
+            secondaryInk: NexusThemeRGB(0xA2AEA9),
+            accentFill: NexusThemeRGB(0x3F6A62),
+            accentFillInk: NexusThemeRGB(0xFFFFFF),
+            accentText: NexusThemeRGB(0x82B5AB),
             signalEmerald: NexusThemeRGB(0x34D399),
             signalEmeraldFill: NexusThemeRGB(0x10B981),
             warning: NexusThemeRGB(0xFBBF24),
             slowLatency: NexusThemeRGB(0xFB923C),
             danger: NexusThemeRGB(0xF87171),
             dangerFill: NexusThemeRGB(0xDC2626),
-            rxLine: NexusThemeRGB(0x7AA2FF),
-            txLine: NexusThemeRGB(0xA5B4FC),
-            rxWave: NexusThemeRGB(0x7AA2FF),
-            txWave: NexusThemeRGB(0xA5B4FC)
+            rxLine: NexusThemeRGB(0x60A5FA),
+            txLine: NexusThemeRGB(0x34D399),
+            rxWave: NexusThemeRGB(0x60A5FA),
+            txWave: NexusThemeRGB(0x34D399)
         )
     }
 
     public static func paper(increasedContrast: Bool) -> NexusThemePaletteSpec {
-        let strong = NexusThemeRGB(0x64748B)
+        let strong = NexusThemeRGB(0x606E6A)
         return NexusThemePaletteSpec(
             isDark: false,
-            chassisBackground: NexusThemeRGB(0xF2F3F7),
-            canvasBackground: NexusThemeRGB(0xF2F3F7),
+            chassisBackground: NexusThemeRGB(0xFAFBFA),
+            canvasBackground: NexusThemeRGB(0xF5F6F5),
             cardSurface: NexusThemeRGB(0xFFFFFF),
-            wellSurface: NexusThemeRGB(0xF1F3F8),
-            insetSurface: NexusThemeRGB(0xE7EAF2),
-            hoverSurface: NexusThemeRGB(0xE7EAF2),
-            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0xE8EAF2),
+            wellSurface: NexusThemeRGB(0xF0F2F1),
+            insetSurface: NexusThemeRGB(0xE6E9E8),
+            hoverSurface: NexusThemeRGB(0xE6E9E8),
+            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0xE4E7E6),
             strongBorder: strong,
-            secondaryInk: NexusThemeRGB(0x505868),
-            accentFill: NexusThemeRGB(0x3669F2),
+            secondaryInk: NexusThemeRGB(0x4E5855),
+            accentFill: NexusThemeRGB(0x4F6F69),
             accentFillInk: NexusThemeRGB(0xFFFFFF),
-            accentText: NexusThemeRGB(0x1D4ED8),
+            accentText: NexusThemeRGB(0x35544E),
             signalEmerald: NexusThemeRGB(0x0D7238),
             signalEmeraldFill: NexusThemeRGB(0x15803D),
             warning: NexusThemeRGB(0x9A4608),
@@ -140,23 +140,23 @@ public struct NexusThemePaletteSpec: Sendable, Equatable {
             danger: NexusThemeRGB(0xB91C1C),
             dangerFill: NexusThemeRGB(0xDC2626),
             rxLine: NexusThemeRGB(0x1D4ED8),
-            txLine: NexusThemeRGB(0x4F46E5),
-            rxWave: NexusThemeRGB(0x3B6EF6),
-            txWave: NexusThemeRGB(0x6366F1)
+            txLine: NexusThemeRGB(0x0D7238),
+            rxWave: NexusThemeRGB(0x2563EB),
+            txWave: NexusThemeRGB(0x16A34A)
         )
     }
 
     public static func studioAmber(increasedContrast: Bool) -> NexusThemePaletteSpec {
-        let strong = NexusThemeRGB(0x7E7160)
+        let strong = NexusThemeRGB(0x807260)
         return NexusThemePaletteSpec(
             isDark: true,
-            chassisBackground: NexusThemeRGB(0x141210),
+            chassisBackground: NexusThemeRGB(0x171411),
             canvasBackground: NexusThemeRGB(0x141210),
-            cardSurface: NexusThemeRGB(0x1D1A17),
-            wellSurface: NexusThemeRGB(0x26221D),
-            insetSurface: NexusThemeRGB(0x302B24),
-            hoverSurface: NexusThemeRGB(0x302B24),
-            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0x292520),
+            cardSurface: NexusThemeRGB(0x1C1916),
+            wellSurface: NexusThemeRGB(0x25201B),
+            insetSurface: NexusThemeRGB(0x302A23),
+            hoverSurface: NexusThemeRGB(0x302A23),
+            hairlineBorder: increasedContrast ? strong : NexusThemeRGB(0x2F2922),
             strongBorder: strong,
             secondaryInk: NexusThemeRGB(0xC0B6A8),
             accentFill: NexusThemeRGB(0xF59E0B),
@@ -168,10 +168,10 @@ public struct NexusThemePaletteSpec: Sendable, Equatable {
             slowLatency: NexusThemeRGB(0xFB923C),
             danger: NexusThemeRGB(0xF87171),
             dangerFill: NexusThemeRGB(0xDC2626),
-            rxLine: NexusThemeRGB(0xF59E0B),
-            txLine: NexusThemeRGB(0xFCD34D),
-            rxWave: NexusThemeRGB(0xF59E0B),
-            txWave: NexusThemeRGB(0xFCD34D)
+            rxLine: NexusThemeRGB(0x60A5FA),
+            txLine: NexusThemeRGB(0x34D399),
+            rxWave: NexusThemeRGB(0x60A5FA),
+            txWave: NexusThemeRGB(0x34D399)
         )
     }
 }

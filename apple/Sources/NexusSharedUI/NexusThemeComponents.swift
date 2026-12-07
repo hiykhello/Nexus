@@ -8,13 +8,13 @@ import AppKit
 import UIKit
 #endif
 
-/// Unified FlClash continuous-corner radius scale shared across macOS & iOS Bento views.
+/// Concentric continuous-corner radius scale (`outer = inner + pad`: 16 / 12 / 9).
 public enum NexusCornerRadius {
-    public static let bento: CGFloat = 26
-    public static let modeBar: CGFloat = 22
-    public static let tile: CGFloat = 18
-    public static let proxyCard: CGFloat = 16
-    public static let control: CGFloat = 12
+    public static let bento: CGFloat = 16
+    public static let modeBar: CGFloat = 16
+    public static let tile: CGFloat = 12
+    public static let proxyCard: CGFloat = 12
+    public static let control: CGFloat = 9
 }
 
 /// Pure byte and transfer-rate formatters (zero formatter object allocations in SwiftUI `body`).

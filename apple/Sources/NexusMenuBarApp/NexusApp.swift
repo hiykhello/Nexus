@@ -220,39 +220,33 @@ private struct AdaptiveMobileRootView: View {
                         }
                     )
 
-                    // Row 1: CurrentOutboundCard + Dual Download/Upload SpeedCards
-                    if sideBySideTopRow {
-                        HStack(alignment: .top, spacing: 16) {
-                            MobileOverviewHeroLeaf(model: model, compact: false)
-                                .frame(maxWidth: .infinity)
-                            MobileOverviewMetricsLeaf(model: model, compact: false)
-                                .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        MobileOverviewHeroLeaf(model: model, compact: isCompact)
-                        MobileOverviewMetricsLeaf(model: model, compact: isCompact)
+                    if model.workspace.outbounds.isEmpty && model.effectiveGroups.isEmpty {
+                        OverviewEmptyNodesStrip(
+                            onImportClipboard: { uri in Task { await model.importShareLink(uri) } },
+                            onOpenProxies: {
+                                model.proxiesSubtab = .groups
+                                model.selectedSection = .proxies
+                            }
+                        )
                     }
 
-                    // Row 2: Concentric OutboundModeBar Bento Card
-                    OutboundModeBar(
-                        outboundMode: model.outboundMode,
-                        compact: isCompact,
-                        onSelectMode: { mode in Task { await model.setOutboundMode(mode) } }
-                    )
+                    // Card 1: Full-Width Hero Control Card (Power + Focal Node + Embedded Mode Bar)
+                    MobileOverviewHeroLeaf(model: model, compact: isCompact)
 
-                    // Row 3: Quick Nodes Bento Card (2-col iPhone / 3-col iPad)
-                    QuickNodesCard(
-                        groups: model.effectiveGroups,
-                        isRunning: model.isRunning,
-                        compact: isCompact,
-                        onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
-                        onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
-                        onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
-                        onOpenProxies: {
-                            model.proxiesSubtab = .groups
-                            model.selectedSection = .proxies
+                    // Bottom Row: Dual-Series Throughput Chart + Session & TUN/Routing Card
+                    if sideBySideTopRow {
+                        Grid(alignment: .top, horizontalSpacing: 16, verticalSpacing: 16) {
+                            GridRow {
+                                MobileOverviewMetricsLeaf(model: model, compact: false)
+                                    .gridCellColumns(3)
+                                MobileOverviewSessionLeaf(model: model, compact: false)
+                                    .gridCellColumns(2)
+                            }
                         }
-                    )
+                    } else {
+                        MobileOverviewMetricsLeaf(model: model, compact: isCompact)
+                        MobileOverviewSessionLeaf(model: model, compact: isCompact)
+                    }
                 }
                 .padding()
             }
@@ -384,9 +378,51 @@ private struct MobileOverviewHeroLeaf: View {
             hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
             compact: compact,
             onToggleRunning: { Task { await model.toggleRunning() } },
+            onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
+            onProbeActive: {
+                if let g = model.effectiveGroups.first {
+                    Task { await model.probeGroup(group: g.name) }
+                }
+            },
             onOpenProxies: {
                 model.proxiesSubtab = .groups
                 model.selectedSection = .proxies
+            }
+        )
+    }
+}
+
+private struct MobileOverviewSessionLeaf: View {
+    var model: NexusAppModel
+    let compact: Bool
+
+    private var rulesTotal: Int {
+        if !model.rules.isEmpty { return model.rules.count }
+        return model.workspace.routingSchemes.first(where: { $0.id == model.workspace.activeRoutingSchemeId })?.rules.count
+            ?? model.workspace.routingSchemes.first?.rules.count
+            ?? 0
+    }
+
+    var body: some View {
+        OverviewSessionCard(
+            activeSessions: model.metrics.activeSessions,
+            uploadTotalBytes: model.metrics.uploadBytes,
+            downloadTotalBytes: model.metrics.downloadBytes,
+            rulesCount: rulesTotal,
+            tunEnabled: model.isRunning,
+            tunSummary: model.isRunning ? "已接管" : "待机",
+            showLocalInbounds: false,
+            compact: compact,
+            onOpenConnections: {
+                model.trafficSubtab = .connections
+                model.selectedSection = .traffic
+            },
+            onOpenRouting: {
+                model.routingSubtab = .schemes
+                model.selectedSection = .routing
+            },
+            onOpenTunSettings: {
+                model.selectedSection = .settings
             }
         )
     }

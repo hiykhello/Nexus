@@ -3,13 +3,9 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// FlClash-inspired dual Download (`↓ 下载`) & Upload (`↑ 上传`) Speed Bento cards:
-/// - macOS / regular iPad: two standalone `26pt` continuous Bento cards side-by-side
-///   (stacked cleanly at Accessibility Dynamic Type), matching `CurrentOutboundCard` height.
-/// - Compact iPhone: a `26pt` continuous Bento container hosting two `20pt` inner tonal tiles
-///   side-by-side (stacked cleanly at Accessibility Dynamic Type).
-/// - Each channel renders its own bottom-anchored smooth SwiftUI `Path` area sparkline
-///   independently normalized to RX peak and TX peak.
+/// Unified Dual-Series Throughput & Waveform Card (`16pt` border-first continuous card):
+/// dual Upload (`↑`) and Download (`↓`) rate counters with soft tinted icon badges above
+/// a shared proportional dual-series smooth Bezier area & line chart.
 public struct OverviewMetricsSection: View {
     public let metrics: MetricsSnapshot
     public let isRunning: Bool
@@ -44,390 +40,204 @@ public struct OverviewMetricsSection: View {
         self.onTapConnections = onTapConnections
     }
 
-    private var activeRxHistory: [Double] {
-        isRunning ? rxHistory : []
-    }
-
-    private var activeTxHistory: [Double] {
-        isRunning ? txHistory : []
-    }
-
-    private var rxPeak: Double {
-        activeRxHistory.max() ?? 0
-    }
-
-    private var connectionsLabel: String {
-        "\(metrics.activeSessions) 连接"
+    private var activeRxHistory: [Double] { isRunning ? rxHistory : [] }
+    private var activeTxHistory: [Double] { isRunning ? txHistory : [] }
+    private var sharedPeak: Double {
+        max(activeRxHistory.max() ?? 0, activeTxHistory.max() ?? 0)
     }
 
     public var body: some View {
-        let stackVertically = dynamicTypeSize.isAccessibilitySize
-        if compact {
-            compactBentoContainer(stackVertically: stackVertically)
-        } else {
-            wideDualSpeedCards(stackVertically: stackVertically)
-        }
-    }
-
-    @ViewBuilder
-    private func wideDualSpeedCards(stackVertically: Bool) -> some View {
-        let downloadCard = SpeedBentoCard(
-            arrow: "↓",
-            title: "下载",
-            rateBytesPerSec: isRunning ? rxRateBytesPerSec : 0,
-            totalBytes: metrics.downloadBytes,
-            samples: activeRxHistory,
-            accent: theme.rxWave,
-            inkAccent: theme.rxLine,
-            trailingCaption: (isRunning && rxPeak > 0) ? NexusByteFormat.rate(rxPeak) : nil,
-            connectionsLabel: nil,
-            isInnerTile: false,
-            onTapCard: onTapConnections,
-            onTapConnections: nil
-        )
-
-        let uploadCard = SpeedBentoCard(
-            arrow: "↑",
-            title: "上传",
-            rateBytesPerSec: isRunning ? txRateBytesPerSec : 0,
-            totalBytes: metrics.uploadBytes,
-            samples: activeTxHistory,
-            accent: theme.txWave,
-            inkAccent: theme.txLine,
-            trailingCaption: nil,
-            connectionsLabel: connectionsLabel,
-            isInnerTile: false,
-            onTapCard: onTapConnections,
-            onTapConnections: onTapConnections
-        )
-
-        if stackVertically {
-            VStack(spacing: 12) {
-                downloadCard
-                uploadCard
-            }
-        } else {
-            HStack(spacing: 14) {
-                downloadCard
-                uploadCard
-            }
-        }
-    }
-
-    private func compactBentoContainer(stackVertically: Bool) -> some View {
-        let outerShape = RoundedRectangle(cornerRadius: NexusCornerRadius.bento, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.bento, style: .continuous)
         let increased = contrast == .increased
+        let upParts = NexusByteFormat.splitRate(isRunning ? txRateBytesPerSec : 0)
+        let downParts = NexusByteFormat.splitRate(isRunning ? rxRateBytesPerSec : 0)
+        let stackHeader = dynamicTypeSize.isAccessibilitySize
 
-        let downloadTile = SpeedBentoCard(
-            arrow: "↓",
-            title: "下载",
-            rateBytesPerSec: isRunning ? rxRateBytesPerSec : 0,
-            totalBytes: metrics.downloadBytes,
-            samples: activeRxHistory,
-            accent: theme.rxWave,
-            inkAccent: theme.rxLine,
-            trailingCaption: nil,
-            connectionsLabel: nil,
-            isInnerTile: true,
-            onTapCard: onTapConnections,
-            onTapConnections: nil
-        )
-
-        let uploadTile = SpeedBentoCard(
-            arrow: "↑",
-            title: "上传",
-            rateBytesPerSec: isRunning ? txRateBytesPerSec : 0,
-            totalBytes: metrics.uploadBytes,
-            samples: activeTxHistory,
-            accent: theme.txWave,
-            inkAccent: theme.txLine,
-            trailingCaption: nil,
-            connectionsLabel: nil,
-            isInnerTile: true,
-            onTapCard: onTapConnections,
-            onTapConnections: nil
-        )
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("实时速率")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                ConnectionsCapsuleButton(
-                    label: connectionsLabel,
-                    onTap: onTapConnections
-                )
-            }
-
-            if stackVertically {
-                VStack(spacing: 10) {
-                    downloadTile
-                    uploadTile
+        VStack(alignment: .leading, spacing: 16) {
+            if stackHeader {
+                VStack(alignment: .leading, spacing: 10) {
+                    rateHeader(arrow: "↑", title: "上传速率", parts: upParts, tint: theme.txWave)
+                    rateHeader(arrow: "↓", title: "下载速率", parts: downParts, tint: theme.rxWave)
                 }
             } else {
-                HStack(spacing: 10) {
-                    downloadTile
-                    uploadTile
-                }
-            }
-        }
-        .padding(16)
-        .background(theme.cardSurface, in: outerShape)
-        .overlay(
-            outerShape.strokeBorder(
-                increased ? theme.strongBorder : theme.hairlineBorder,
-                lineWidth: increased ? 1.5 : 0.75
-            )
-        )
-    }
-}
-
-private struct SpeedBentoCard: View {
-    let arrow: String
-    let title: String
-    let rateBytesPerSec: Double
-    let totalBytes: UInt64
-    let samples: [Double]
-    let accent: Color
-    let inkAccent: Color
-    let trailingCaption: String?
-    let connectionsLabel: String?
-    let isInnerTile: Bool
-    let onTapCard: (() -> Void)?
-    let onTapConnections: (() -> Void)?
-
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.nexusTheme) private var theme
-
-    var body: some View {
-        let radius: CGFloat = isInnerTile ? 20 : NexusCornerRadius.bento
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let increased = contrast == .increased
-        let rateParts = NexusByteFormat.splitRate(rateBytesPerSec)
-        let totalText = NexusByteFormat.bytes(totalBytes)
-        let cardSurface: Color = isInnerTile ? theme.wellSurface : theme.cardSurface
-        let waveHeight: CGFloat = isInnerTile ? 52 : 76
-        let minCardHeight: CGFloat? = dynamicTypeSize.isAccessibilitySize ? nil : (isInnerTile ? 120 : 188)
-
-        let cardBody = ZStack(alignment: .bottom) {
-            SingleChannelAreaSparkline(
-                samples: samples,
-                accent: accent,
-                height: waveHeight
-            )
-            .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: isInnerTile ? 4 : 7) {
-                HStack(alignment: .center, spacing: 5) {
-                    Text(arrow)
-                        .font(.caption.weight(.heavy))
-                        .foregroundStyle(inkAccent)
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineLimit(1)
+                HStack(alignment: .top, spacing: compact ? 16 : 26) {
+                    rateHeader(arrow: "↑", title: "上传速率", parts: upParts, tint: theme.txWave)
+                    rateHeader(arrow: "↓", title: "下载速率", parts: downParts, tint: theme.rxWave)
                     Spacer(minLength: 4)
-                    if let connectionsLabel {
-                        ConnectionsCapsuleButton(
-                            label: connectionsLabel,
-                            onTap: onTapConnections
-                        )
-                    } else if let trailingCaption, !trailingCaption.isEmpty {
-                        Text(trailingCaption)
+                    if isRunning && sharedPeak > 0 {
+                        Text(NexusByteFormat.rate(sharedPeak))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
                     }
                 }
+            }
+
+            DualSeriesAreaSparkline(
+                rxSamples: activeRxHistory,
+                txSamples: activeTxHistory,
+                rxColor: theme.rxWave,
+                txColor: theme.txWave,
+                guideColor: theme.hairlineBorder,
+                height: compact ? 128 : 164
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        .padding(compact ? 16 : 20)
+        .frame(maxWidth: .infinity, minHeight: compact ? nil : 256, alignment: .topLeading)
+        .background(theme.cardSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("上传 \(upParts.value) \(upParts.unit)，下载 \(downParts.value) \(downParts.unit)")
+    }
+
+    private func rateHeader(
+        arrow: String,
+        title: String,
+        parts: (value: String, unit: String),
+        tint: Color
+    ) -> some View {
+        HStack(spacing: 10) {
+            Text(arrow)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(tint)
+                .frame(width: 34, height: 34)
+                .background(
+                    tint.opacity(theme.isDark ? 0.18 : 0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(theme.secondaryInk)
+                    .lineLimit(1)
 
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(rateParts.value)
-                        .font((isInnerTile ? Font.title3 : Font.title2).weight(.bold).monospacedDigit())
+                    Text(parts.value)
+                        .font(.title3.weight(.bold).monospacedDigit())
                         .foregroundStyle(Color.primary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(rateParts.unit)
+                        .minimumScaleFactor(0.8)
+                    Text(parts.unit)
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(theme.secondaryInk)
                         .lineLimit(1)
                 }
-
-                Text(totalText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(theme.secondaryInk)
-                    .lineLimit(1)
-
-                Spacer(minLength: isInnerTile ? 18 : 34)
             }
-            .padding(isInnerTile ? 13 : 18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, minHeight: minCardHeight, alignment: .topLeading)
-        .background(cardSurface, in: shape)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                isInnerTile
-                    ? (increased ? theme.strongBorder : Color.clear)
-                    : (increased ? theme.strongBorder : theme.hairlineBorder),
-                lineWidth: increased ? 1.5 : 0.75
-            )
-        )
-        .contentShape(shape)
-
-        if connectionsLabel == nil, let onTapCard {
-            Button(action: onTapCard) {
-                cardBody
-            }
-            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: radius))
-            .accessibilityLabel("\(title) \(rateParts.value) \(rateParts.unit)，累计 \(totalText)")
-            .accessibilityHint("轻点查看流量与连接")
-        } else {
-            cardBody
-                .accessibilityElement(children: .contain)
         }
     }
 }
 
-private struct ConnectionsCapsuleButton: View {
-    let label: String
-    let onTap: (() -> Void)?
-
-    @Environment(\.nexusTheme) private var theme
-    #if os(macOS)
-    @State private var isHovered = false
-    #endif
-
-    private var hovered: Bool {
-        #if os(macOS)
-        return isHovered
-        #else
-        return false
-        #endif
-    }
-
-    var body: some View {
-        let pill = HStack(spacing: 3) {
-            Text(label)
-                .font(.caption2.weight(.bold).monospacedDigit())
-                .foregroundStyle(hovered ? theme.accentText : theme.secondaryInk)
-                .lineLimit(1)
-            if onTap != nil {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(hovered ? theme.accentText : theme.secondaryInk)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(
-            hovered ? theme.accentFill.opacity(theme.pillFillOpacity) : theme.wellSurface,
-            in: Capsule()
-        )
-
-        if let onTap {
-            Button(action: onTap) {
-                pill
-                    #if os(iOS)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    #endif
-            }
-            .buttonStyle(.plain)
-            #if os(macOS)
-            .onHover { isHovered = $0 }
-            #endif
-            .accessibilityLabel("查看 \(label)")
-        } else {
-            pill
-        }
-    }
-}
-
-/// Bottom-anchored smooth monotonic cubic-Hermite SwiftUI `Path` area sparkline,
-/// independently normalized to the single channel's own peak sample.
-private struct SingleChannelAreaSparkline: View {
-    let samples: [Double]
-    let accent: Color
+/// Shared proportional dual-series smooth cubic Bezier area & line chart with 3 whisper horizontal guides.
+private struct DualSeriesAreaSparkline: View {
+    let rxSamples: [Double]
+    let txSamples: [Double]
+    let rxColor: Color
+    let txColor: Color
+    let guideColor: Color
     let height: CGFloat
     @Environment(\.nexusTheme) private var theme
 
     var body: some View {
         Canvas { context, size in
             guard size.width > 4, size.height > 4 else { return }
-            let peak = samples.max() ?? 0
-            guard samples.count >= 2, peak > 0 else {
-                let y = size.height - 6
+
+            // 3 whisper horizontal guide lines + bottom baseline
+            for ratio in [0.25, 0.50, 0.75, 1.0] {
+                let y = max(0.5, size.height * CGFloat(ratio) - 0.5)
+                var g = Path()
+                g.move(to: CGPoint(x: 0, y: y))
+                g.addLine(to: CGPoint(x: size.width, y: y))
+                context.stroke(g, with: .color(guideColor), style: StrokeStyle(lineWidth: 0.75))
+            }
+
+            let rxMax = rxSamples.max() ?? 0
+            let txMax = txSamples.max() ?? 0
+            let peak = max(rxMax, txMax)
+            guard peak > 0, (rxSamples.count >= 2 || txSamples.count >= 2) else {
+                let y = size.height - 2
                 var flat = Path()
                 flat.move(to: CGPoint(x: 0, y: y))
                 flat.addLine(to: CGPoint(x: size.width, y: y))
                 context.stroke(
                     flat,
-                    with: .color(accent.opacity(0.24)),
+                    with: .color(theme.strongBorder.opacity(0.45)),
                     style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
                 )
                 return
             }
 
-            let scalePeak = max(1024.0, peak)
-            let topPad: CGFloat = 6
-            let bottomY = size.height
-            let usableHeight = max(2, bottomY - topPad - 2)
-            let stepX = size.width / CGFloat(samples.count - 1)
-
-            var points: [CGPoint] = []
-            points.reserveCapacity(samples.count)
-            for (idx, sample) in samples.enumerated() {
-                let ratio = min(1.0, max(0.0, sample / scalePeak))
-                let x = CGFloat(idx) * stepX
-                let y = bottomY - 2 - CGFloat(ratio) * usableHeight
-                points.append(CGPoint(x: x, y: y))
-            }
-
-            var linePath = Path()
-            linePath.move(to: points[0])
-            for idx in 1..<points.count {
-                let prev = points[idx - 1]
-                let curr = points[idx]
-                let midX = (prev.x + curr.x) * 0.5
-                linePath.addCurve(
-                    to: curr,
-                    control1: CGPoint(x: midX, y: prev.y),
-                    control2: CGPoint(x: midX, y: curr.y)
-                )
-            }
-
-            var areaPath = linePath
-            areaPath.addLine(to: CGPoint(x: size.width, y: size.height))
-            areaPath.addLine(to: CGPoint(x: 0, y: size.height))
-            areaPath.closeSubpath()
-
-            let topAlpha = theme.isDark ? 0.24 : 0.16
-            let gradient = Gradient(colors: [
-                accent.opacity(topAlpha),
-                accent.opacity(0.02),
-            ])
-            context.fill(
-                areaPath,
-                with: .linearGradient(
-                    gradient,
-                    startPoint: CGPoint(x: 0, y: topPad),
-                    endPoint: CGPoint(x: 0, y: size.height)
-                )
-            )
-            context.stroke(
-                linePath,
-                with: .color(accent),
-                style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
-            )
+            let scalePeak = max(1024.0, peak * 1.08)
+            drawSeries(samples: rxSamples, scalePeak: scalePeak, color: rxColor, lineWidth: 2.0, size: size, in: &context)
+            drawSeries(samples: txSamples, scalePeak: scalePeak, color: txColor, lineWidth: 1.8, size: size, in: &context)
         }
         .frame(height: height)
         .accessibilityHidden(true)
+    }
+
+    private func drawSeries(
+        samples: [Double],
+        scalePeak: Double,
+        color: Color,
+        lineWidth: CGFloat,
+        size: CGSize,
+        in context: inout GraphicsContext
+    ) {
+        guard samples.count >= 2, (samples.max() ?? 0) > 0 else { return }
+        let topPad: CGFloat = 6
+        let bottomY = size.height - 1
+        let usableH = max(2, bottomY - topPad)
+        let stepX = size.width / CGFloat(samples.count - 1)
+
+        var points: [CGPoint] = []
+        points.reserveCapacity(samples.count)
+        for (idx, sample) in samples.enumerated() {
+            let ratio = min(1.0, max(0.0, sample / scalePeak))
+            let x = CGFloat(idx) * stepX
+            let y = bottomY - CGFloat(ratio) * usableH
+            points.append(CGPoint(x: x, y: y))
+        }
+
+        var linePath = Path()
+        linePath.move(to: points[0])
+        for idx in 1..<points.count {
+            let prev = points[idx - 1]
+            let curr = points[idx]
+            let midX = (prev.x + curr.x) * 0.5
+            linePath.addCurve(
+                to: curr,
+                control1: CGPoint(x: midX, y: prev.y),
+                control2: CGPoint(x: midX, y: curr.y)
+            )
+        }
+
+        var areaPath = linePath
+        areaPath.addLine(to: CGPoint(x: size.width, y: bottomY))
+        areaPath.addLine(to: CGPoint(x: 0, y: bottomY))
+        areaPath.closeSubpath()
+
+        let topAlpha = theme.isDark ? 0.18 : 0.13
+        let gradient = Gradient(colors: [color.opacity(topAlpha), color.opacity(0.02)])
+        context.fill(
+            areaPath,
+            with: .linearGradient(
+                gradient,
+                startPoint: CGPoint(x: 0, y: topPad),
+                endPoint: CGPoint(x: 0, y: bottomY)
+            )
+        )
+        context.stroke(
+            linePath,
+            with: .color(color),
+            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+        )
     }
 }
 #endif

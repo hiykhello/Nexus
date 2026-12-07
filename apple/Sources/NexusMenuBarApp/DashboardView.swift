@@ -248,43 +248,37 @@ struct OverviewPane: View {
                     }
                 )
 
-                // Row 1: CurrentOutboundCard + Dual Download/Upload SpeedCards
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: 14) {
-                        OverviewHeroLeaf(model: model)
-                        OverviewLiveMetricsLeaf(model: model)
-                    }
-                } else {
-                    HStack(alignment: .top, spacing: 16) {
-                        OverviewHeroLeaf(model: model)
-                            .frame(maxWidth: .infinity)
-                        OverviewLiveMetricsLeaf(model: model)
-                            .frame(maxWidth: .infinity)
-                    }
+                if model.workspace.outbounds.isEmpty && model.effectiveGroups.isEmpty {
+                    OverviewEmptyNodesStrip(
+                        onImportClipboard: { uri in Task { await model.importShareLink(uri) } },
+                        onOpenProxies: {
+                            model.proxiesSubtab = .groups
+                            model.selectedSection = .proxies
+                        }
+                    )
                 }
 
-                // Row 2: Concentric OutboundModeBar Bento Card
-                OutboundModeBar(
-                    outboundMode: model.outboundMode,
-                    compact: false,
-                    onSelectMode: { mode in Task { await model.setOutboundMode(mode) } }
-                )
+                // Card 1: Full-Width Hero Control Card (Power + Focal Node + 3 Telemetry Rows + Embedded Mode Bar)
+                OverviewHeroLeaf(model: model)
 
-                // Row 3: Quick Nodes Bento Card (3-col FlClash ProxyCard grid)
-                QuickNodesCard(
-                    groups: model.effectiveGroups,
-                    isRunning: model.isRunning,
-                    compact: false,
-                    onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
-                    onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
-                    onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
-                    onOpenProxies: {
-                        model.proxiesSubtab = .groups
-                        model.selectedSection = .proxies
+                // Bottom Golden ~62:38 Row: Unified Dual-Series Throughput Chart + Session & TUN/Inbound Card
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 14) {
+                        OverviewLiveMetricsLeaf(model: model)
+                        OverviewSessionLeaf(model: model)
                     }
-                )
+                } else {
+                    Grid(alignment: .top, horizontalSpacing: 16, verticalSpacing: 16) {
+                        GridRow {
+                            OverviewLiveMetricsLeaf(model: model)
+                                .gridCellColumns(3)
+                            OverviewSessionLeaf(model: model)
+                                .gridCellColumns(2)
+                        }
+                    }
+                }
             }
-            .frame(maxWidth: 1120)
+            .frame(maxWidth: 1080)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
@@ -295,6 +289,14 @@ struct OverviewPane: View {
 private struct OverviewHeroLeaf: View {
     var model: NexusAppModel
 
+    private var primaryListen: String? {
+        let d = model.hostConfig.desktop
+        if d.enableMixed && !d.mixedListen.isEmpty { return d.mixedListen }
+        if d.enableSocks && !d.socksListen.isEmpty { return d.socksListen }
+        if d.enableHttp && !d.httpListen.isEmpty { return d.httpListen }
+        return nil
+    }
+
     var body: some View {
         let nonStorageError = model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage
         CurrentOutboundCard(
@@ -303,16 +305,77 @@ private struct OverviewHeroLeaf: View {
             isRunning: model.isRunning,
             uptimeSeconds: model.uptimeSeconds,
             outboundMode: model.outboundMode,
+            listenSummary: primaryListen,
             restartRequired: model.effectiveRestartRequired,
             components: model.runtimeComponents,
             hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
             compact: false,
             onToggleRunning: { Task { await model.toggleRunning() } },
+            onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
+            onProbeActive: {
+                if let g = model.effectiveGroups.first {
+                    Task { await model.probeGroup(group: g.name) }
+                }
+            },
             onOpenProxies: {
                 model.proxiesSubtab = .groups
                 model.selectedSection = .proxies
             },
             onOpenInbounds: {
+                model.selectedSection = .settings
+            }
+        )
+    }
+}
+
+private struct OverviewSessionLeaf: View {
+    var model: NexusAppModel
+
+    private var rulesTotal: Int {
+        if !model.rules.isEmpty { return model.rules.count }
+        return model.workspace.routingSchemes.first(where: { $0.id == model.workspace.activeRoutingSchemeId })?.rules.count
+            ?? model.workspace.routingSchemes.first?.rules.count
+            ?? 0
+    }
+
+    private var inboundsInfo: (active: Bool, summary: String) {
+        let d = model.hostConfig.desktop
+        let count = (d.enableMixed ? 1 : 0) + (d.enableHttp ? 1 : 0) + (d.enableSocks ? 1 : 0)
+        if count == 0 { return (false, "未开启") }
+        if count > 1 { return (true, "\(count) 协议") }
+        let raw = d.enableMixed ? d.mixedListen : (d.enableSocks ? d.socksListen : d.httpListen)
+        if let port = raw.split(separator: ":").last {
+            return (true, ":\(port)")
+        }
+        return (true, "已开启")
+    }
+
+    var body: some View {
+        let d = model.hostConfig.desktop
+        let inb = inboundsInfo
+        OverviewSessionCard(
+            activeSessions: model.metrics.activeSessions,
+            uploadTotalBytes: model.metrics.uploadBytes,
+            downloadTotalBytes: model.metrics.downloadBytes,
+            rulesCount: rulesTotal,
+            tunEnabled: d.enableTun,
+            tunSummary: d.enableTun ? "MTU \(d.tunMtu)" : "未开启",
+            inboundsActive: inb.active,
+            inboundsSummary: inb.summary,
+            showLocalInbounds: true,
+            compact: false,
+            onOpenConnections: {
+                model.trafficSubtab = .connections
+                model.selectedSection = .traffic
+            },
+            onOpenRouting: {
+                model.routingSubtab = .schemes
+                model.selectedSection = .routing
+            },
+            onOpenTunSettings: {
+                model.selectedSection = .settings
+            },
+            onOpenInboundsSettings: {
                 model.selectedSection = .settings
             }
         )
