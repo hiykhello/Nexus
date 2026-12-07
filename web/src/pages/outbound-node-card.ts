@@ -1,152 +1,159 @@
-import { css, html, nothing } from 'lit';
+import { css, html } from 'lit';
 import {
   classifyEndpoint,
   classifyMemberProtocol,
   endpointLabel,
-  formatGroupMode,
   formatNodeState,
-  getLatencyTier,
-  groupLabel,
-  groupSelectedLabel,
-  latencyBars,
   memberLabel,
   type EndpointStatusItem,
   type OutboundCategoryFilter,
-  type OutboundGroup,
   type OutboundMember,
   type OutboundProbeResult,
 } from '../api.ts';
-import { renderLatencySpectrum } from '../components/latency-spectrum.ts';
-import { computeGroupSpectrum, computeRelativeMeterScale } from '../components/telemetry-math.ts';
+import { getFlDelayTone } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
 
 export const nodeCardStyles = css`
   .node-card {
     position: relative;
-    overflow: hidden;
     display: flex;
     flex-direction: column;
+    justify-content: space-between;
     gap: 10px;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--nx-well);
-    border: 1px solid transparent;
+    min-height: 82px;
+    padding: 13px 14px;
+    border-radius: 16px;
+    background: var(--tone);
+    border: 1.5px solid transparent;
     transition:
-      border-color 120ms ease-out,
-      background 120ms ease-out;
-  }
-  .node-card > .row,
-  .node-card > .node-select-btn {
-    position: relative;
-    z-index: 1;
-  }
-  .lat-meter {
-    position: absolute;
-    inset: 0;
-    transform-origin: left;
-    opacity: var(--nx-meter-opacity, 0.08);
-    pointer-events: none;
+      border-color 140ms ease-out,
+      background 140ms ease-out,
+      transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .node-card.selected {
-    border-color: var(--nx-accent-border);
-    background: var(--nx-accent-soft);
-  }
-  .node-card.selected .lat-meter {
-    display: none;
-  }
-  .node-card.selected::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 3px;
-    background: var(--nx-signal);
-    z-index: 2;
+    border-color: var(--primary);
+    background: var(--primary-soft);
   }
   .node-select-btn {
     width: 100%;
     min-width: 0;
     border: none;
     background: transparent;
+    border-radius: 8px;
     padding: 0;
-    color: var(--nx-text);
+    color: var(--text);
     font-size: 13.5px;
-    font-weight: 700;
+    font-weight: 600;
     text-align: left;
     justify-content: space-between;
     gap: 8px;
   }
-  .node-name {
+  .node-card.selected .node-select-btn {
+    color: var(--primary-text);
+    font-weight: 700;
+  }
+  .node-select-btn:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .check-badge {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--primary-solid);
+    color: var(--primary-fg);
+  }
+  .node-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .node-meta {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
     flex: 1;
   }
-  .node-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .node-select-btn:disabled {
-    opacity: 1;
-    cursor: default;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    .node-card.switchable:hover {
-      border-color: var(--nx-accent-border);
-      background: var(--nx-row-hover);
-    }
-    .node-select-btn:hover:not(:disabled) {
-      background: transparent;
-      border-color: transparent;
-      color: var(--nx-accent-text, var(--nx-accent));
-    }
-  }
-  .bars {
-    display: inline-flex;
-    align-items: flex-end;
-    gap: 2px;
-    height: 12px;
-  }
-  .bars span {
-    width: 3px;
-    border-radius: 1px;
-    background: currentColor;
-    opacity: 0.24;
-  }
-  .bars span.on {
-    opacity: 1;
-  }
-  .proto-badge {
+  .proto-tag {
     font-size: 10.5px;
-    padding: 1px 6px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--text-secondary);
     letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  .proto-tag.l3 {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+  }
+  .node-delay {
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  button.probe-pill {
+    padding: 4px 8px;
+    min-height: 26px;
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
   }
   .endpoint-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
-    gap: 10px;
-    margin-top: 12px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 14px;
   }
   .endpoint-card {
     display: flex;
     flex-direction: column;
-    gap: 9px;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--nx-well);
-    border: 1px solid var(--nx-border);
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--tone);
+    border: 1px solid var(--hairline);
+  }
+  @media (max-width: 1024px) {
+    .endpoint-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 640px) {
+    .endpoint-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .node-card.switchable:not(.selected):hover {
+      background: var(--inset);
+    }
+    .node-select-btn:hover:not(:disabled) {
+      background: transparent;
+      color: var(--primary-text);
+    }
+    button.probe-pill:hover:not(:disabled) {
+      background: var(--primary-soft);
+      color: var(--primary-text);
+    }
   }
 `;
 
 export function renderOutboundNodeCard(p: {
   member: OutboundMember;
   liveProbe?: OutboundProbeResult;
-  maxHealthy: number;
   selected: boolean;
   canSwitch: boolean;
   busy: boolean;
@@ -163,23 +170,19 @@ export function renderOutboundNodeCard(p: {
       : (m.latency_ms ?? null);
   const st = p.liveProbe?.state ?? m.state;
   const stLower = (st ?? '').toLowerCase();
-  const tier = m.breaker_open ? 'down' : getLatencyTier(ms, st);
-  const bars = latencyBars(ms);
-  const meter = computeRelativeMeterScale(
-    ms,
-    p.maxHealthy,
-    !m.breaker_open && tier !== 'down' && tier !== 'unprobed',
-  );
+  const tone = getFlDelayTone(ms, st, m.breaker_open);
+  const delayText = m.breaker_open
+    ? t('outbounds.breaker')
+    : ms !== null && ms > 0
+      ? `${ms} ms`
+      : stLower === 'timeout'
+        ? t('state.timeout')
+        : stLower === 'down' || stLower === 'unreachable' || stLower === 'error' || stLower === 'failed'
+          ? t('outbounds.down')
+          : t('outbounds.unprobed');
 
   return html`
     <div class="node-card ${p.selected ? 'selected' : ''} ${p.canSwitch ? 'switchable' : ''}">
-      ${!p.selected && meter > 0
-        ? html`<span
-            class="lat-meter"
-            aria-hidden="true"
-            style="transform:scaleX(${meter.toFixed(3)});background:var(--nx-lat-${tier}-fg)"
-          ></span>`
-        : ''}
       <button
         type="button"
         class="node-select-btn"
@@ -188,45 +191,30 @@ export function renderOutboundNodeCard(p: {
         ?disabled=${!p.canSwitch || p.busy}
         @click=${() => p.canSwitch && !p.busy && p.onSelect()}
       >
-        <span class="node-name">
-          <span
-            class="node-dot"
-            style="background:var(--nx-lat-${tier}-fg)"
-            aria-hidden="true"
-          ></span>
-          <span class="truncate">${label}</span>
-        </span>
-        <span class="badge lat-${tier}">
-          <span class="bars" aria-hidden="true">
-            ${[4, 7, 10, 12].map(
-              (h, idx) => html`<span class=${idx < bars ? 'on' : ''} style="height:${h}px"></span>`,
-            )}
-          </span>
-          ${m.breaker_open
-            ? t('outbounds.breaker')
-            : ms !== null
-              ? `${ms}ms`
-              : stLower === 'timeout'
-                ? t('state.timeout')
-                : stLower === 'down' || stLower === 'unreachable' || stLower === 'error' || stLower === 'failed'
-                  ? t('outbounds.down')
-                  : t('outbounds.unprobed')}
-        </span>
+        <span class="truncate">${label}</span>
+        ${p.selected ? html`<span class="check-badge" aria-hidden="true">${icons.check(10)}</span>` : ''}
       </button>
-      <div class="row between nowrap">
-        <div class="row nowrap" style="gap:6px; min-width:0; flex:1">
+      <div class="node-foot">
+        <span class="node-meta">
           ${proto
-            ? html`<span
-                class="badge proto-badge ${proto.isL3Endpoint ? 'accent' : ''}"
-                title=${proto.label}
-              >
+            ? html`<span class="proto-tag mono ${proto.isL3Endpoint ? 'l3' : ''}" title=${proto.label}>
                 ${proto.badge}
               </span>`
             : ''}
+        </span>
+        <div class="row nowrap" style="gap:6px">
+          <span class="node-delay delay-${tone} mono tabular">${delayText}</span>
+          <button
+            type="button"
+            class="probe-pill"
+            aria-label="${t('outbounds.probeNode')}: ${label}"
+            title=${t('outbounds.probeNode')}
+            ?disabled=${p.probing}
+            @click=${() => p.onProbe()}
+          >
+            ${icons.bolt()} ${p.probing ? t('outbounds.probing') : ''}
+          </button>
         </div>
-        <button type="button" class="sm probe-btn" ?disabled=${p.probing} @click=${() => p.onProbe()}>
-          ${icons.bolt()} ${p.probing ? t('outbounds.probing') : t('outbounds.probeNode')}
-        </button>
       </div>
     </div>
   `;
@@ -248,7 +236,7 @@ export function renderEndpointCard(p: {
     p.liveProbe && p.liveProbe.latency_ms !== undefined && p.liveProbe.latency_ms !== null
       ? p.liveProbe.latency_ms
       : (ep.latency_ms ?? null);
-  const stateCls = isUp ? 'ok' : isDown ? 'err' : '';
+  const tone = ms !== null && ms > 0 ? getFlDelayTone(ms, st) : isUp ? 'ok' : isDown ? 'err' : 'muted';
   const modeLabel =
     ep.system === true
       ? t('outbounds.endpoint.system')
@@ -260,16 +248,16 @@ export function renderEndpointCard(p: {
     <div class="endpoint-card">
       <div class="row between nowrap" style="gap:8px">
         <strong class="truncate" title=${label}>${label}</strong>
-        <span class="badge accent proto-badge" title=${info.label}>${info.badge}</span>
+        <span class="proto-tag l3 mono" title=${info.label}>${info.badge}</span>
       </div>
       <div class="row" style="gap:6px">
         <span
-          class="badge ${stateCls}"
+          class="badge delay-${tone}"
           title=${formatNodeState(st)}
-          aria-label=${ms !== null ? `${ms}ms` : formatNodeState(st)}
+          aria-label=${ms !== null ? `${ms} ms` : formatNodeState(st)}
         >
           <span class="dot" aria-hidden="true"></span>
-          ${ms !== null ? `${ms}ms` : isUp ? '' : isDown ? formatNodeState(st) : t('outbounds.unprobed')}
+          ${ms !== null ? `${ms} ms` : isUp ? t('state.up') : isDown ? formatNodeState(st) : t('outbounds.unprobed')}
         </span>
         <span class="badge">
           ${info.isServer ? t('outbounds.endpoint.server') : t('outbounds.endpoint.client')}
@@ -287,73 +275,19 @@ export function renderEndpointCard(p: {
         </span>
         ${!info.isServer && p.onProbe
           ? html`
-              <button type="button" class="sm probe-btn" ?disabled=${p.probing} @click=${() => p.onProbe?.()}>
+              <button
+                type="button"
+                class="probe-pill"
+                aria-label="${t('outbounds.probeNode')}: ${label}"
+                ?disabled=${p.probing}
+                @click=${() => p.onProbe?.()}
+              >
                 ${icons.bolt()} ${p.probing ? t('outbounds.probing') : t('outbounds.probeNode')}
               </button>
             `
           : ''}
       </div>
     </div>
-  `;
-}
-
-export function renderGroupRailItem(p: {
-  group: OutboundGroup;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  const g = p.group;
-  const gLabel = groupLabel(g);
-  const upCount = g.members.filter((m) => m.state === 'up').length;
-  const gSpec = computeGroupSpectrum(g.members);
-  const selectedLabel = groupSelectedLabel(g);
-  return html`
-    <button
-      type="button"
-      class="rail-item ${p.active ? 'active' : ''}"
-      aria-current=${p.active ? 'true' : nothing}
-      @click=${p.onSelect}
-    >
-      <div class="row between nowrap" style="width:100%">
-        <strong class="truncate" title=${gLabel}>${gLabel}</strong>
-        <span class="muted" style="font-size:11px;flex-shrink:0">${formatGroupMode(g.mode)}</span>
-      </div>
-      <div class="row between nowrap muted" style="width:100%; font-size:11.5px">
-        <span class="truncate" title=${selectedLabel}>${selectedLabel}</span>
-        <span class="tabular" style="flex-shrink:0">${upCount}/${g.members.length}</span>
-      </div>
-      ${renderLatencySpectrum(gSpec, { compact: true })}
-    </button>
-  `;
-}
-
-export function renderEndpointsRailItem(p: {
-  endpoints: readonly EndpointStatusItem[];
-  active: boolean;
-  onSelect: () => void;
-}) {
-  if (p.endpoints.length === 0) return html``;
-  const badges = Array.from(new Set(p.endpoints.map((e) => classifyEndpoint(e).badge))).slice(0, 3);
-  const badgeText = badges.join(' · ');
-  return html`
-    <div class="row between" style="margin-top:8px; margin-bottom:2px">
-      <h2>${t('outbounds.endpoints')}</h2>
-      <span class="muted tabular">${p.endpoints.length}</span>
-    </div>
-    <button
-      type="button"
-      class="rail-item ${p.active ? 'active' : ''}"
-      aria-current=${p.active ? 'true' : nothing}
-      @click=${p.onSelect}
-    >
-      <div class="row between nowrap" style="width:100%">
-        <strong class="truncate" title=${t('outbounds.endpoints')}>${t('outbounds.endpoints')}</strong>
-        <span class="muted tabular" style="font-size:11.5px;flex-shrink:0">${p.endpoints.length}</span>
-      </div>
-      <div class="row between nowrap muted" style="width:100%; font-size:11.5px">
-        <span class="truncate" title=${badgeText}>${badgeText}</span>
-      </div>
-    </button>
   `;
 }
 
@@ -414,7 +348,7 @@ export function renderCategoryChips(p: {
 }) {
   if (!p.counts || p.counts.endpoint <= 0) return html``;
   return html`
-    <div class="row" style="margin-top:8px">
+    <div class="row" style="margin-top:10px">
       ${(['all', 'proxy', 'endpoint'] as OutboundCategoryFilter[]).map(
         (cat) => html`
           <button

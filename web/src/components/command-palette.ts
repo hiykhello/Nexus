@@ -4,7 +4,6 @@ import {
   formatErrorMessage,
   formatRuleAction,
   formatTargetLabel,
-  getLatencyTier,
   memberLabel,
   modeOutboundLabel,
   nexusApi,
@@ -14,6 +13,7 @@ import {
   type RuleItem,
   type ThemePreference,
 } from '../api.ts';
+import { getFlDelayTone } from './telemetry-math.ts';
 import { captureDeepActiveElement, restoreFocusSafe, trapShadowFocus } from '../focus-utils.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
@@ -36,17 +36,17 @@ export class NexusCommandPalette extends LitElement {
     sharedStyles,
     css`
       .backdrop { position: fixed; inset: 0; background: var(--nx-scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; overscroll-behavior: contain; }
-      .panel { width: min(580px, 100%); max-height: 78dvh; background: var(--nx-overlay); border: 1px solid var(--nx-border-strong); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; }
-      .input-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--nx-border); transition: border-color 120ms ease-out; }
-      .input-row:focus-within { border-bottom: 2px solid var(--nx-accent); padding-bottom: 9px; }
-      .input-row input { flex: 1; min-width: 0; border: none; background: transparent; padding: 4px 2px; font-size: 14px; }
+      .panel { width: min(580px, 100%); max-height: 78dvh; background: var(--overlay); border: 1px solid var(--hairline); border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; }
+      .input-row { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--hairline); transition: border-color 120ms ease-out; }
+      .input-row:focus-within { border-bottom: 2px solid var(--primary); padding-bottom: 11px; }
+      .input-row input { flex: 1; min-width: 0; border: none; background: transparent; border-radius: 0; padding: 4px 2px; font-size: 14px; }
       .input-row input:focus-visible { outline: none; }
-      .diag-card { margin: 10px 10px 4px; padding: 10px 12px; border-radius: 8px; background: var(--nx-well); display: flex; flex-direction: column; gap: 6px; }
+      .diag-card { margin: 10px 12px 4px; padding: 12px 14px; border-radius: 16px; background: var(--tone); display: flex; flex-direction: column; gap: 6px; }
       .diag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
-      .list { overflow-y: auto; overscroll-behavior: contain; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
-      .item { width: 100%; border: 1px solid transparent; background: transparent; color: var(--nx-text); border-radius: 8px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 600; transition: none; }
+      .list { overflow-y: auto; overscroll-behavior: contain; padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+      .item { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 14px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 600; transition: none; }
       .item:active:not(:disabled) { transform: none; }
-      .item.active { background: var(--nx-accent-soft); border-color: var(--nx-accent-border); }
+      .item.active { background: var(--primary-soft); border-color: transparent; color: var(--primary-text); }
       .item-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
       .active-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--nx-signal); flex-shrink: 0; }
       @media (hover: hover) and (pointer: fine) { .item:hover:not(.active) { background: var(--nx-row-hover); } }
@@ -373,8 +373,8 @@ export class NexusCommandPalette extends LitElement {
                       ? html`
                           <span class="muted" aria-hidden="true">→</span>
                           <span class="mono">${resolvedExit.groupLabel} · ${resolvedExit.nodeLabel}</span>
-                          ${resolvedExit.rttMs !== undefined && resolvedExit.tier
-                            ? html`<span class="badge lat-${resolvedExit.tier}">${resolvedExit.rttMs}ms</span>`
+                          ${resolvedExit.rttMs !== undefined
+                            ? html`<span class="badge delay-${getFlDelayTone(resolvedExit.rttMs)}">${resolvedExit.rttMs} ms</span>`
                             : ''}
                         `
                       : ''}
@@ -421,7 +421,7 @@ export class NexusCommandPalette extends LitElement {
                     `;
                   }
                   const label = memberLabel(item.member);
-                  const tier = item.member.breaker_open ? 'down' : getLatencyTier(item.member.latency_ms, item.member.state);
+                  const tone = getFlDelayTone(item.member.latency_ms, item.member.state, item.member.breaker_open);
                   return html`
                     <button
                       type="button"
@@ -446,8 +446,10 @@ export class NexusCommandPalette extends LitElement {
                             ></span>`
                           : ''}
                       </span>
-                      <span class="badge lat-${tier}">
-                        ${item.member.latency_ms !== undefined ? `${item.member.latency_ms}ms` : t('outbounds.unprobed')}
+                      <span class="badge delay-${tone}">
+                        ${item.member.latency_ms !== undefined && item.member.latency_ms > 0
+                          ? `${item.member.latency_ms} ms`
+                          : t('outbounds.unprobed')}
                       </span>
                     </button>
                   `;

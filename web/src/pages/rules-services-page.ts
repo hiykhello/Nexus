@@ -35,9 +35,9 @@ export class NexusRulesServicesPage extends LitElement {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 7px 10px;
-        border-radius: 8px;
-        background: var(--nx-well);
+        padding: 9px 12px;
+        border-radius: 14px;
+        background: var(--tone);
       }
       tbody tr td:first-child {
         border-left: 2px solid transparent;

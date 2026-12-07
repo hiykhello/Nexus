@@ -66,6 +66,7 @@ export interface StatusResponse {
   active_sessions: number;
   upload_bytes_total: string;
   download_bytes_total: string;
+  uptime_ms?: number;
   restart_required?: boolean;
   restart_reasons?: string[];
   components?: RuntimeComponents;

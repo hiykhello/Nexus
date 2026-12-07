@@ -21,11 +21,6 @@ import {
   type OutboundMember,
   type OutboundProbeResult,
 } from '../api.ts';
-import {
-  latencySpectrumStyles,
-  renderLatencySpectrum,
-} from '../components/latency-spectrum.ts';
-import { computeGroupSpectrum } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -34,8 +29,6 @@ import {
   nodeCardStyles,
   renderCategoryChips,
   renderEndpointsPane,
-  renderEndpointsRailItem,
-  renderGroupRailItem,
   renderOutboundNodeCard,
 } from './outbound-node-card.ts';
 
@@ -46,18 +39,29 @@ const ENDPOINTS_VIEW = '__endpoints__';
 export class NexusOutboundsPage extends LitElement {
   static styles = [
     sharedStyles,
-    latencySpectrumStyles,
     nodeCardStyles,
     css`
-      .split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; align-items: start; }
-      .split.single { grid-template-columns: 1fr; }
-      @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
-      .rail { display: flex; flex-direction: column; gap: 6px; }
-      .rail-item { position: relative; overflow: hidden; width: 100%; text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 10px 12px; border-radius: 8px; background: var(--nx-well); border: 1px solid transparent; transition: background 120ms ease-out, border-color 120ms ease-out, transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
-      .rail-item.active { background: var(--nx-accent-soft); border-color: var(--nx-accent-border); }
-      .rail-item.active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--nx-signal); }
-      .node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 10px; margin-top: 12px; }
-      @media (hover: hover) and (pointer: fine) { .rail-item:hover:not(.active) { background: var(--nx-row-hover); } }
+      .group-tabs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      button.group-pill {
+        border: 1px solid var(--hairline); background: var(--card); color: var(--text-secondary);
+        padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+      }
+      button.group-pill.active {
+        background: var(--primary-soft); border-color: transparent;
+        color: var(--primary-text); font-weight: 700;
+      }
+      .pill-count { font-size: 11.5px; opacity: 0.78; }
+      .bento-panel {
+        background: var(--card); border: 1px solid var(--hairline);
+        border-radius: 26px; padding: 20px 22px;
+      }
+      .node-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+      @media (max-width: 1024px) { .node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 640px) { .bento-panel { padding: 16px 18px; } .node-grid { grid-template-columns: 1fr; } }
+      @media (hover: hover) and (pointer: fine) {
+        button.group-pill:hover:not(:disabled):not(.active) { background: var(--tone); color: var(--text); }
+        button.group-pill.active:hover:not(:disabled) { background: var(--primary-soft); }
+      }
     `,
   ];
 
@@ -257,15 +261,12 @@ export class NexusOutboundsPage extends LitElement {
     const categoryCounts = group ? countMembersByCategory(group.members) : null;
     const members = group ? this.sortedMembers(group.members) : [];
     const filteredEndpoints = viewingEndpoints ? this.filterEndpoints(allEndpoints) : [];
-    const activeSpectrum = group
-      ? computeGroupSpectrum(group.members, (m) => this.effectiveLatency(m), (m) => this.effectiveState(m))
-      : null;
     const canProbeGroup =
       group !== null && group.mode !== 'select' && group.mode !== 'selector';
     const canSwitch =
       group !== null &&
       (group.mode === 'selector' || group.mode === 'select' || group.mode === 'url-test');
-    const showRail = this.groups.length > 1 || allEndpoints.length > 0;
+    const showTabs = this.groups.length > 1 || allEndpoints.length > 0;
 
     return html`
       <div class="page">
@@ -302,53 +303,66 @@ export class NexusOutboundsPage extends LitElement {
               </div>
             `
           : html`
-              <div class="split ${showRail ? '' : 'single'}">
-                ${showRail
-                  ? html`
-                      <div class="card rail">
-                        <div class="row between" style="margin-bottom:4px">
-                          <h2>${t('outbounds.groups')}</h2>
-                          <span class="muted tabular">${this.groups.length}</span>
-                        </div>
-                        ${this.groups.map((g) =>
-                          renderGroupRailItem({
-                            group: g,
-                            active: !viewingEndpoints && g.name === group?.name,
-                            onSelect: () => {
+              ${showTabs
+                ? html`
+                    <div class="group-tabs-bar" role="tablist" aria-label=${t('outbounds.groups')}>
+                      ${this.groups.map((g) => {
+                        const active = !viewingEndpoints && g.name === group?.name;
+                        const label = groupLabel(g);
+                        return html`
+                          <button
+                            type="button"
+                            role="tab"
+                            class="group-pill ${active ? 'active' : ''}"
+                            aria-selected=${active ? 'true' : 'false'}
+                            @click=${() => {
                               this.activeGroup = g.name;
-                            },
-                          }),
-                        )}
-                        ${renderEndpointsRailItem({
-                          endpoints: allEndpoints,
-                          active: viewingEndpoints,
-                          onSelect: () => {
-                            this.activeGroup = ENDPOINTS_VIEW;
-                          },
-                        })}
-                      </div>
-                    `
-                  : ''}
+                            }}
+                          >
+                            <span>${label}</span>
+                            <span class="pill-count tabular">${g.members.length}</span>
+                          </button>
+                        `;
+                      })}
+                      ${allEndpoints.length > 0
+                        ? html`
+                            <button
+                              type="button"
+                              role="tab"
+                              class="group-pill ${viewingEndpoints ? 'active' : ''}"
+                              aria-selected=${viewingEndpoints ? 'true' : 'false'}
+                              @click=${() => {
+                                this.activeGroup = ENDPOINTS_VIEW;
+                              }}
+                            >
+                              <span>${t('outbounds.endpoints')}</span>
+                              <span class="pill-count tabular">${allEndpoints.length}</span>
+                            </button>
+                          `
+                        : ''}
+                    </div>
+                  `
+                : ''}
 
-                ${viewingEndpoints
-                  ? renderEndpointsPane({
-                      total: allEndpoints.length,
-                      endpoints: filteredEndpoints,
-                      search: this.search,
-                      liveProbes: this.liveProbes,
-                      probingNodes: this.probingNodes,
-                      onSearch: (val) => {
-                        this.search = val;
-                      },
-                      onProbe: (ep) => void this.probeTag(ep.name, endpointLabel(ep)),
-                    })
-                  : group
-                    ? html`
-                      <div class="card">
+              ${viewingEndpoints
+                ? renderEndpointsPane({
+                    total: allEndpoints.length,
+                    endpoints: filteredEndpoints,
+                    search: this.search,
+                    liveProbes: this.liveProbes,
+                    probingNodes: this.probingNodes,
+                    onSearch: (val) => {
+                      this.search = val;
+                    },
+                    onProbe: (ep) => void this.probeTag(ep.name, endpointLabel(ep)),
+                  })
+                : group
+                  ? html`
+                      <section class="bento-panel">
                         <div class="row between" style="gap:10px">
                           <div class="row" style="min-width:0">
                             <strong class="truncate" style="font-size:16px" title=${groupLabel(group)}>${groupLabel(group)}</strong>
-                            <span class="muted">${formatGroupMode(group.mode)}</span>
+                            <span class="badge">${formatGroupMode(group.mode)}</span>
                             ${groupSelectedLabel(group)
                               ? html`<span class="badge ok"><span class="dot" aria-hidden="true"></span>${groupSelectedLabel(group)}</span>`
                               : ''}
@@ -384,11 +398,7 @@ export class NexusOutboundsPage extends LitElement {
                           </div>
                         </div>
 
-                        <div style="margin-top:8px">
-                          ${renderLatencySpectrum(activeSpectrum, { showP50: true })}
-                        </div>
-
-                        <div class="row" style="margin-top:12px">
+                        <div class="row" style="margin-top:14px">
                           <input
                             data-search-input
                             type="search"
@@ -437,7 +447,6 @@ export class NexusOutboundsPage extends LitElement {
                                   renderOutboundNodeCard({
                                     member: m,
                                     liveProbe: this.liveProbes.get(m.name),
-                                    maxHealthy: activeSpectrum?.maxHealthy ?? 0,
                                     selected: m.name === group.selected,
                                     canSwitch,
                                     busy: this.busy,
@@ -448,10 +457,9 @@ export class NexusOutboundsPage extends LitElement {
                                 )}
                               </div>
                             `}
-                      </div>
+                      </section>
                     `
-                    : ''}
-              </div>
+                  : ''}
             `}
       </div>
     `;

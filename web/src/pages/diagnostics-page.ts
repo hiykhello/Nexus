@@ -26,9 +26,9 @@ export class NexusDiagnosticsPage extends LitElement {
     css`
       .metrics-pre {
         margin: 8px 0 0;
-        padding: 12px;
-        border-radius: 8px;
-        background: var(--nx-well);
+        padding: 14px;
+        border-radius: 16px;
+        background: var(--tone);
         max-height: 260px;
         overflow: auto;
         overscroll-behavior: contain;

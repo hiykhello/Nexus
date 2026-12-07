@@ -34,10 +34,10 @@ export class NexusAuthModal extends LitElement {
         max-height: 90dvh;
         overflow-y: auto;
         overscroll-behavior: contain;
-        background: var(--nx-overlay);
-        border: 1px solid var(--nx-border-strong);
-        border-radius: 12px;
-        padding: 18px;
+        background: var(--overlay);
+        border: 1px solid var(--hairline);
+        border-radius: 24px;
+        padding: 20px 22px;
         display: flex;
         flex-direction: column;
         gap: 12px;

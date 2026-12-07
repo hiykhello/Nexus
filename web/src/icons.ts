@@ -39,4 +39,8 @@ export const icons = {
     icon(svg`<polygon points="6 4 20 12 6 20 6 4"/>`, 14),
   close: () =>
     icon(svg`<path d="M18 6 6 18M6 6l12 12"/>`, 15),
+  check: (size = 11) =>
+    svg`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`,
+  direct: () =>
+    icon(svg`<path d="M5 12h14m-6-6 6 6-6 6"/>`, 14),
 };

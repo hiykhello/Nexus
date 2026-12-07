@@ -54,8 +54,8 @@ test('theme parsing, resolution, color-scheme polarity, and theme-color mapping'
   assert.equal(themeColorScheme('daylight'), 'light');
 
   assert.equal(THEME_META_COLORS.obsidian, '#111318');
-  assert.equal(THEME_META_COLORS.daylight, '#f6f5f2');
-  assert.equal(THEME_META_COLORS.amber, '#131210');
+  assert.equal(THEME_META_COLORS.daylight, '#f2f3f7');
+  assert.equal(THEME_META_COLORS.amber, '#141210');
 });
 
 test('AppStore applies resolved theme, CSS color-scheme, and meta theme-color to DOM', () => {
@@ -75,12 +75,12 @@ test('AppStore applies resolved theme, CSS color-scheme, and meta theme-color to
     assert.equal(store.resolvedTheme, 'amber');
     assert.equal(fakeDoc.documentElement.dataset.theme, 'amber');
     assert.equal(fakeDoc.documentElement.style.colorScheme, 'dark');
-    assert.equal(metaEl.content, '#131210');
+    assert.equal(metaEl.content, '#141210');
 
     store.setTheme('daylight');
     assert.equal(fakeDoc.documentElement.dataset.theme, 'daylight');
     assert.equal(fakeDoc.documentElement.style.colorScheme, 'light');
-    assert.equal(metaEl.content, '#f6f5f2');
+    assert.equal(metaEl.content, '#f2f3f7');
 
     store.setTheme('obsidian');
     assert.equal(fakeDoc.documentElement.dataset.theme, 'obsidian');

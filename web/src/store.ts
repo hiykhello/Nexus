@@ -58,6 +58,7 @@ export class AppStore extends EventTarget {
   authRequired = false;
   upRate = 0;
   downRate = 0;
+  connectedSince = 0;
   history: RateSample[] = [];
   onsetMarkers: OnsetMarker[] = [];
   themePref: ThemePreference = 'system';
@@ -120,6 +121,7 @@ export class AppStore extends EventTarget {
     this.unsubAuth.push(
       onAuthEvent('unauthorized', () => {
         this.authRequired = true;
+        this.connectedSince = 0;
         this.streamState = 'unauthorized';
         this.sseFallback?.stop();
         this.emit('transport-change');
@@ -384,6 +386,7 @@ export class AppStore extends EventTarget {
         (st) => {
           if (this.wsLive) return;
           this.streamState = st;
+          if (st === 'offline' || st === 'unauthorized') this.connectedSince = 0;
           if (st === 'live' || st === 'polling') {
             this.authRequired = false;
             this.streamError = '';
@@ -435,6 +438,7 @@ export class AppStore extends EventTarget {
     this.lastUp = up;
     this.lastDown = down;
     this.lastTs = now;
+    if (this.connectedSince === 0) this.connectedSince = now;
     this.status = s;
     if (Array.isArray(s.endpoints)) {
       this.latestEndpoints = s.endpoints;

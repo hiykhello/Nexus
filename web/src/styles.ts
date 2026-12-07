@@ -9,19 +9,19 @@ export const sharedStyles = css`
   }
   :host {
     display: block;
-    color: var(--nx-text);
-    caret-color: var(--nx-accent);
+    color: var(--text);
+    caret-color: var(--primary);
     scrollbar-width: thin;
-    scrollbar-color: var(--nx-border-strong) transparent;
+    scrollbar-color: var(--hairline-strong) transparent;
   }
   ::selection {
-    background: var(--nx-accent-soft);
-    color: var(--nx-text);
+    background: var(--primary-soft);
+    color: var(--text);
   }
   .page {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
   }
   .page-head {
     display: flex;
@@ -33,12 +33,12 @@ export const sharedStyles = css`
   .bento-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 12px;
+    gap: 14px;
   }
   .bento-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 14px;
   }
   @media (max-width: 900px) {
     .bento-2 {
@@ -46,10 +46,10 @@ export const sharedStyles = css`
     }
   }
   .card {
-    background: var(--nx-surface);
-    border: 1px solid var(--nx-border);
-    border-radius: 12px;
-    padding: 14px;
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 24px;
+    padding: 18px 20px;
   }
   .row {
     display: flex;
@@ -66,30 +66,30 @@ export const sharedStyles = css`
   .col {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   h1 {
     margin: 0;
-    font-size: 19px;
-    font-weight: 700;
-    letter-spacing: -0.015em;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
     text-wrap: balance;
     scroll-margin-top: 16px;
   }
   h2,
   h3 {
     margin: 0;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--nx-text-secondary);
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text-secondary);
     scroll-margin-top: 16px;
   }
   .metric {
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
     font-variant-numeric: tabular-nums;
-    line-height: 1.2;
+    line-height: 1.15;
   }
   .tabular {
     font-variant-numeric: tabular-nums;
@@ -114,7 +114,7 @@ export const sharedStyles = css`
     white-space: nowrap;
   }
   .muted {
-    color: var(--nx-muted);
+    color: var(--text-muted);
     font-size: 12.5px;
   }
   .mono {
@@ -142,52 +142,53 @@ export const sharedStyles = css`
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border: 1px solid var(--nx-border-strong);
-    background: var(--nx-well);
-    color: var(--nx-text);
-    border-radius: 8px;
-    padding: 7px 12px;
+    border: 1px solid transparent;
+    background: var(--tone);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 8px 14px;
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.2;
     cursor: pointer;
     transition:
-      background 120ms ease-out,
-      border-color 120ms ease-out,
+      background 140ms ease-out,
+      border-color 140ms ease-out,
+      color 140ms ease-out,
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
     font-family: inherit;
   }
   button:active:not(:disabled),
   .chip:active {
-    transform: scale(0.98);
+    transform: scale(0.97);
   }
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
   select:focus-visible,
   [tabindex]:focus-visible {
-    outline: 2px solid var(--nx-accent);
+    outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
   button.primary {
-    background: var(--nx-accent);
-    border-color: var(--nx-accent);
-    color: var(--nx-accent-fg);
+    background: var(--primary-solid);
+    border-color: transparent;
+    color: var(--primary-fg);
   }
   button.danger {
-    color: var(--nx-err-fg);
-    border-color: var(--nx-err-border);
-    background: var(--nx-err-bg);
+    color: var(--error);
+    border-color: transparent;
+    background: var(--error-soft);
   }
   button.ghost {
     background: transparent;
     border-color: transparent;
-    color: var(--nx-text-secondary);
+    color: var(--text-secondary);
   }
   button.sm {
-    padding: 5px 9px;
+    padding: 6px 12px;
     font-size: 12px;
-    border-radius: 6px;
+    border-radius: 999px;
   }
   button:disabled {
     opacity: 0.48;
@@ -195,129 +196,123 @@ export const sharedStyles = css`
   }
   input,
   select {
-    border: 1px solid var(--nx-border-strong);
-    background: var(--nx-well);
-    color: var(--nx-text);
-    border-radius: 8px;
-    padding: 7px 11px;
+    border: 1px solid var(--hairline);
+    background: var(--tone);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 8px 14px;
     font-size: 13px;
     font-family: inherit;
-    transition: border-color 120ms ease-out, background 120ms ease-out;
+    transition:
+      border-color 140ms ease-out,
+      background 140ms ease-out;
   }
   option {
-    background: var(--nx-surface);
-    color: var(--nx-text);
+    background: var(--card);
+    color: var(--text);
   }
   input::placeholder {
-    color: var(--nx-muted);
+    color: var(--text-muted);
   }
   .segmented {
     display: inline-flex;
-    background: var(--nx-inset);
-    border: 1px solid var(--nx-border);
-    border-radius: 10px;
+    background: var(--tone);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
     padding: 3px;
-    gap: 2px;
+    gap: 3px;
   }
   .segmented button {
     border: 1px solid transparent;
     background: transparent;
-    color: var(--nx-text-secondary);
-    padding: 5px 11px;
-    border-radius: 6px;
+    color: var(--text-secondary);
+    padding: 6px 14px;
+    border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
   }
   .segmented button.active {
-    background: var(--nx-surface);
-    border-color: var(--nx-accent-border);
-    color: var(--nx-accent-text, var(--nx-accent));
+    background: var(--primary-solid);
+    border-color: transparent;
+    color: var(--primary-fg);
   }
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 4px 10px;
+    padding: 6px 12px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid var(--nx-border);
-    background: var(--nx-well);
-    color: var(--nx-text-secondary);
+    border: 1px solid transparent;
+    background: var(--tone);
+    color: var(--text-secondary);
     cursor: pointer;
     transition:
-      background 120ms ease-out,
-      border-color 120ms ease-out,
+      background 140ms ease-out,
+      color 140ms ease-out,
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .chip.active {
-    background: var(--nx-accent-soft);
-    border-color: var(--nx-accent-border);
-    color: var(--nx-accent-text, var(--nx-accent));
+    background: var(--primary-soft);
+    border-color: transparent;
+    color: var(--primary-text);
+    font-weight: 700;
   }
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
+    gap: 5px;
+    padding: 3px 9px;
     border-radius: 999px;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
-    background: var(--nx-inset);
-    border: 1px solid var(--nx-border);
-    color: var(--nx-text-secondary);
+    background: var(--tone);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
     white-space: nowrap;
   }
-  .badge.ok {
-    color: var(--nx-ok-fg);
-    background: var(--nx-ok-bg);
-    border-color: var(--nx-ok-border);
+  .badge.ok,
+  .badge.delay-ok,
+  .badge.lat-fast,
+  .badge.lat-good,
+  .badge.lat-mid {
+    color: var(--success);
+    background: var(--success-soft);
   }
-  .badge.warn {
-    color: var(--nx-warn-fg);
-    background: var(--nx-warn-bg);
-    border-color: var(--nx-warn-border);
+  .badge.warn,
+  .badge.delay-warn,
+  .badge.lat-slow {
+    color: var(--warn);
+    background: var(--warn-soft);
   }
-  .badge.err {
-    color: var(--nx-err-fg);
-    background: var(--nx-err-bg);
-    border-color: var(--nx-err-border);
+  .badge.err,
+  .badge.delay-err,
+  .badge.lat-down {
+    color: var(--error);
+    background: var(--error-soft);
+  }
+  .badge.delay-muted,
+  .badge.lat-unprobed {
+    color: var(--text-muted);
+    background: var(--tone);
   }
   .badge.accent {
-    color: var(--nx-accent-text, var(--nx-accent));
-    background: var(--nx-accent-soft);
-    border-color: var(--nx-accent-border);
+    color: var(--primary-text);
+    background: var(--primary-soft);
   }
-  .badge.lat-fast {
-    color: var(--nx-lat-fast-fg);
-    background: var(--nx-lat-fast-bg);
-    border-color: transparent;
+  .delay-ok {
+    color: var(--success);
   }
-  .badge.lat-good {
-    color: var(--nx-lat-good-fg);
-    background: var(--nx-lat-good-bg);
-    border-color: transparent;
+  .delay-warn {
+    color: var(--warn);
   }
-  .badge.lat-mid {
-    color: var(--nx-lat-mid-fg);
-    background: var(--nx-lat-mid-bg);
-    border-color: transparent;
+  .delay-err {
+    color: var(--error);
   }
-  .badge.lat-slow {
-    color: var(--nx-lat-slow-fg);
-    background: var(--nx-lat-slow-bg);
-    border-color: transparent;
-  }
-  .badge.lat-down {
-    color: var(--nx-lat-down-fg);
-    background: var(--nx-lat-down-bg);
-    border-color: transparent;
-  }
-  .badge.lat-unprobed {
-    color: var(--nx-lat-unprobed-fg);
-    background: var(--nx-lat-unprobed-bg);
-    border-color: transparent;
+  .delay-muted {
+    color: var(--text-muted);
   }
   .dot {
     width: 7px;
@@ -325,37 +320,39 @@ export const sharedStyles = css`
     border-radius: 50%;
     background: currentColor;
     display: inline-block;
+    flex-shrink: 0;
   }
   .toast {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 9px 12px;
-    border-radius: 8px;
+    padding: 10px 14px;
+    border-radius: 16px;
     font-size: 13px;
-    border: 1px solid var(--nx-border-strong);
-    background: var(--nx-well);
+    font-weight: 600;
+    border: 1px solid var(--hairline);
+    background: var(--card);
   }
   .toast.ok {
-    border-color: var(--nx-ok-border);
-    background: var(--nx-ok-bg);
-    color: var(--nx-ok-fg);
+    border-color: var(--success-border);
+    background: var(--success-soft);
+    color: var(--success);
   }
   .toast.warn {
-    border-color: var(--nx-warn-border);
-    background: var(--nx-warn-bg);
-    color: var(--nx-warn-fg);
+    border-color: var(--warn-border);
+    background: var(--warn-soft);
+    color: var(--warn);
   }
   .toast.err {
-    border-color: var(--nx-err-border);
-    background: var(--nx-err-bg);
-    color: var(--nx-err-fg);
+    border-color: var(--error-border);
+    background: var(--error-soft);
+    color: var(--error);
   }
   .table-wrap {
     overflow-x: auto;
     overscroll-behavior: contain;
-    border-radius: 8px;
+    border-radius: 14px;
   }
   table {
     width: 100%;
@@ -365,12 +362,12 @@ export const sharedStyles = css`
   th,
   td {
     text-align: left;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--nx-border);
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--hairline);
     vertical-align: middle;
   }
   th {
-    color: var(--nx-muted);
+    color: var(--text-muted);
     font-weight: 600;
     font-size: 12px;
     white-space: nowrap;
@@ -382,7 +379,7 @@ export const sharedStyles = css`
     cursor: pointer;
   }
   tbody tr.selected {
-    background: var(--nx-accent-soft);
+    background: var(--primary-soft);
   }
   .empty-state {
     display: flex;
@@ -392,35 +389,33 @@ export const sharedStyles = css`
     gap: 10px;
     text-align: center;
     padding: 28px 16px;
-    color: var(--nx-muted);
+    color: var(--text-muted);
     font-size: 13px;
   }
   @media (hover: hover) and (pointer: fine) {
     button:hover:not(:disabled) {
-      border-color: var(--nx-accent-border);
-      background: var(--nx-row-hover);
+      background: var(--inset);
     }
     button.primary:hover:not(:disabled) {
-      background: var(--nx-accent-hover);
-      border-color: var(--nx-accent-hover);
+      background: var(--primary-hover);
     }
     button.danger:hover:not(:disabled) {
-      border-color: var(--nx-err-fg);
+      border-color: var(--error-border);
     }
     button.ghost:hover:not(:disabled) {
-      background: var(--nx-well);
-      color: var(--nx-text);
+      background: var(--tone);
+      color: var(--text);
     }
     .segmented button:hover:not(:disabled):not(.active) {
-      background: var(--nx-surface);
-      color: var(--nx-text);
+      background: var(--inset);
+      color: var(--text);
     }
     .chip:hover:not(.active) {
-      border-color: var(--nx-border-strong);
-      color: var(--nx-text);
+      background: var(--inset);
+      color: var(--text);
     }
     tbody tr.clickable:hover {
-      background: var(--nx-row-hover);
+      background: var(--row-hover);
     }
   }
   @media (pointer: coarse) {

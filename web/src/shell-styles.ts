@@ -4,8 +4,8 @@ export const shellStyles = css`
   :host {
     display: block;
     min-height: 100dvh;
-    background: var(--nx-bg);
-    color: var(--nx-text);
+    background: var(--page);
+    color: var(--text);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
   .skip-link {
@@ -14,9 +14,9 @@ export const shellStyles = css`
     left: 12px;
     z-index: 200;
     padding: 8px 14px;
-    border-radius: 8px;
-    background: var(--nx-accent);
-    color: var(--nx-accent-fg);
+    border-radius: 999px;
+    background: var(--primary-solid);
+    color: var(--primary-fg);
     font-size: 13px;
     font-weight: 600;
     text-decoration: none;
@@ -26,17 +26,16 @@ export const shellStyles = css`
   }
   .shell {
     display: grid;
-    grid-template-columns: 224px 1fr;
+    grid-template-columns: 232px 1fr;
     min-height: 100dvh;
   }
   aside {
-    background: var(--nx-sidebar);
-    border-right: 1px solid var(--nx-border);
-    padding: max(16px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
+    background: var(--page);
+    padding: max(20px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom))
+      max(14px, env(safe-area-inset-left));
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     position: sticky;
     top: 0;
     height: 100dvh;
@@ -47,42 +46,43 @@ export const shellStyles = css`
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 6px;
+    padding: 2px 6px;
     gap: 6px;
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 10px;
     min-width: 0;
   }
   .brand-mark {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: var(--nx-accent);
+    width: 28px;
+    height: 28px;
+    border-radius: 10px;
+    background: var(--primary-solid);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--nx-accent-fg);
-    font-weight: 700;
+    color: var(--primary-fg);
+    font-weight: 800;
     font-size: 13px;
     flex-shrink: 0;
   }
   .brand-text {
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
   }
   .palette-btn {
     width: 100%;
     justify-content: space-between;
-    padding: 7px 10px;
-    background: var(--nx-well);
-    border: 1px solid var(--nx-border);
-    color: var(--nx-muted);
+    padding: 8px 13px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    color: var(--text-muted);
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 600;
   }
   .mob-controls {
     display: none;
@@ -90,44 +90,51 @@ export const shellStyles = css`
     gap: 4px;
   }
   .mob-btn {
-    padding: 5px 7px;
+    padding: 5px 9px;
     font-size: 11.5px;
+    border-radius: 999px;
   }
   nav {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
   }
   nav a {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 10px;
     text-decoration: none;
-    color: var(--nx-text-secondary);
-    padding: 8px 10px;
-    border-radius: 8px;
+    color: var(--text-secondary);
+    padding: 9px 14px;
+    border-radius: 999px;
     font-size: 13.5px;
-    font-weight: 600;
+    font-weight: 500;
+    transition:
+      background 140ms ease-out,
+      color 140ms ease-out,
+      transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   nav a.active {
-    background: var(--nx-accent-soft);
-    color: var(--nx-accent-text, var(--nx-accent));
+    background: var(--primary-soft);
+    color: var(--primary-text);
+    font-weight: 700;
   }
   .sidebar-foot {
     margin-top: auto;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding-top: 10px;
-    border-top: 1px solid var(--nx-border);
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
   }
   .mini-rates {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--nx-well);
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 16px;
+    background: var(--card);
+    border: 1px solid var(--hairline);
     font-size: 11.5px;
   }
   .mini-rate-row {
@@ -139,18 +146,18 @@ export const shellStyles = css`
   .theme-segment {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2px;
-    background: var(--nx-inset);
-    border: 1px solid var(--nx-border);
-    border-radius: 9px;
+    gap: 3px;
+    background: var(--tone);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
     padding: 3px;
   }
   button.theme-seg-btn {
     min-width: 0;
     border: 1px solid transparent;
     background: transparent;
-    color: var(--nx-text-secondary);
-    border-radius: 6px;
+    color: var(--text-secondary);
+    border-radius: 999px;
     padding: 5px 2px;
     font-size: 11px;
     font-weight: 600;
@@ -158,22 +165,25 @@ export const shellStyles = css`
     white-space: nowrap;
   }
   button.theme-seg-btn.active {
-    background: var(--nx-surface);
-    color: var(--nx-text);
-    border-color: var(--nx-accent-border);
+    background: var(--card);
+    color: var(--text);
+    border-color: var(--hairline);
   }
   .controls-row {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 5px;
+    gap: 6px;
   }
   .controls-row button {
-    padding: 6px;
+    padding: 7px 8px;
     font-size: 11.5px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--hairline);
   }
   main {
-    padding: 20px max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) 24px;
-    max-width: 1280px;
+    padding: 20px max(24px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) 16px;
+    max-width: 1220px;
     width: 100%;
     margin: 0 auto;
     min-width: 0;
@@ -187,28 +197,33 @@ export const shellStyles = css`
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    margin-bottom: 14px;
-    padding: 10px 14px;
-    border-radius: 10px;
-    background: var(--nx-warn-bg);
-    border: 1px solid var(--nx-warn-border);
-    color: var(--nx-warn-fg);
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: 20px;
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
   }
   @media (hover: hover) and (pointer: fine) {
+    .palette-btn:hover:not(:disabled) {
+      background: var(--tone);
+      color: var(--text);
+    }
     nav a:hover:not(.active) {
-      background: var(--nx-well);
-      color: var(--nx-text);
+      background: var(--tone);
+      color: var(--text);
     }
     button.theme-seg-btn:hover:not(:disabled):not(.active) {
-      background: var(--nx-well);
-      border-color: transparent;
-      color: var(--nx-text);
+      background: var(--inset);
+      color: var(--text);
     }
     button.theme-seg-btn.active:hover:not(:disabled) {
-      background: var(--nx-surface);
-      border-color: var(--nx-accent-border);
+      background: var(--card);
+    }
+    .controls-row button:hover:not(:disabled) {
+      background: var(--tone);
     }
   }
   @media (pointer: coarse) {
@@ -232,11 +247,10 @@ export const shellStyles = css`
       height: auto;
       overflow-y: visible;
       z-index: 30;
-      border-right: none;
-      border-bottom: 1px solid var(--nx-border);
-      padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px
-        max(10px, env(safe-area-inset-left));
-      gap: 6px;
+      border-bottom: 1px solid var(--hairline);
+      padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px
+        max(12px, env(safe-area-inset-left));
+      gap: 8px;
     }
     .brand-row {
       padding: 0 2px;
@@ -258,13 +272,13 @@ export const shellStyles = css`
       display: none;
     }
     nav a {
-      padding: 6px 10px;
+      padding: 7px 13px;
       white-space: nowrap;
       font-size: 13px;
     }
     main {
       padding: 14px max(14px, env(safe-area-inset-right))
-        max(20px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+        max(22px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     }
   }
 `;

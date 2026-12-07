@@ -49,12 +49,13 @@ export function groupSelectedLabel(
   group: Pick<OutboundGroup, 'selected' | 'selected_display_name' | 'members'>,
 ): string {
   const explicit = typeof group.selected_display_name === 'string' ? group.selected_display_name.trim() : '';
-  if (explicit) return explicit;
+  if (explicit) return isCanonicalProxyGroupName(explicit) ? t('outbounds.defaultGroup') : explicit;
   if (group.selected) {
     const member = group.members.find((m) => m.name === group.selected);
     if (member) return memberLabel(member);
   }
-  return displayNameOrTag('', group.selected);
+  const resolved = displayNameOrTag('', group.selected);
+  return isCanonicalProxyGroupName(resolved) ? t('outbounds.defaultGroup') : resolved;
 }
 
 export function modeOutboundLabel(

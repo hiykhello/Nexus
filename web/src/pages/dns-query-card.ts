@@ -51,9 +51,9 @@ export class NexusDnsQueryCard extends LitElement {
       }
       .result-box {
         margin-top: 12px;
-        background: var(--nx-well);
-        border-radius: 8px;
-        padding: 12px;
+        background: var(--tone);
+        border-radius: 16px;
+        padding: 14px;
       }
       .data-cell {
         word-break: break-all;

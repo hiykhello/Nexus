@@ -178,11 +178,11 @@ export const runtimeHealthStyles = css`
     align-items: center;
     justify-content: space-between;
     gap: 10px 14px;
-    padding: 11px 14px;
-    border-radius: 10px;
-    background: var(--nx-warn-bg);
-    border: 1px solid var(--nx-warn-border);
-    color: var(--nx-warn-fg);
+    padding: 12px 16px;
+    border-radius: 20px;
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
     font-size: 13px;
   }
   .restart-title {

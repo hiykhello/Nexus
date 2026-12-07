@@ -1,103 +1,194 @@
 import { css, html } from 'lit';
 import { formatBytes, formatRate, type OnsetMarker, type RateSample } from '../api.ts';
 import { t } from '../i18n.ts';
-import { formatChartAriaSummary, mapOnsetMarkersToX } from './telemetry-math.ts';
+import {
+  buildSmoothWavePaths,
+  formatChartAriaSummary,
+  mapOnsetMarkersToX,
+  splitRateParts,
+} from './telemetry-math.ts';
 
 export const throughputChartStyles = css`
-  .tp-band {
+  .speed-card {
+    position: relative;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    min-height: 184px;
+    padding: 18px 20px;
+    border-radius: 26px;
+    border: 1px solid var(--hairline);
+    background: var(--card);
   }
-  .tp-head {
+  .speed-head {
+    position: relative;
+    z-index: 1;
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 10px 20px;
+    gap: 8px;
+    min-height: 26px;
   }
-  .tp-metrics {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 10px 26px;
-  }
-  .tp-metric {
+  .speed-title {
     display: inline-flex;
-    align-items: baseline;
-    gap: 7px;
-    white-space: nowrap;
-  }
-  .tp-arrow {
+    align-items: center;
+    gap: 6px;
     font-size: 13px;
     font-weight: 700;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .speed-arrow {
+    font-size: 14px;
+    font-weight: 800;
     line-height: 1;
   }
-  .tp-rate {
-    display: inline-block;
-    min-width: 11ch;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--nx-text);
-    font-variant-numeric: tabular-nums;
-  }
-  .tp-total {
-    font-size: 12px;
-    color: var(--nx-muted);
-    font-variant-numeric: tabular-nums;
+  .speed-peak {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
   }
   button.conn-btn {
     border: 1px solid transparent;
-    background: transparent;
-    color: var(--nx-text-secondary);
-    padding: 4px 8px;
-    margin-right: -8px;
-    font-size: 12.5px;
-    font-weight: 500;
-    border-radius: 6px;
+    background: var(--tone);
+    color: var(--text-secondary);
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    border-radius: 999px;
+    white-space: nowrap;
   }
-  .spark-wrap {
+  .speed-body {
     position: relative;
-    padding-top: 18px;
-    border-bottom: 1px solid var(--nx-border);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 10px;
   }
-  .spark {
-    width: 100%;
-    height: 96px;
+  .speed-figure {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+  .speed-value {
+    font-size: 27px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .speed-unit {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .speed-total {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .speed-wave {
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    bottom: 0;
+    width: calc(100% + 4px);
+    height: 76px;
     display: block;
-  }
-  .peak-tag {
-    position: absolute;
-    top: 0;
-    right: 0;
-    font-size: 11px;
-    color: var(--nx-muted);
     pointer-events: none;
   }
-  .mid-tag {
-    position: absolute;
-    top: 56px;
-    right: 0;
-    font-size: 10px;
-    color: var(--nx-muted);
-    pointer-events: none;
+  @media (max-width: 600px) {
+    .speed-card {
+      min-height: 154px;
+      padding: 16px 18px;
+    }
+    .speed-value {
+      font-size: 23px;
+    }
+    .speed-wave {
+      height: 62px;
+    }
   }
   @media (hover: hover) and (pointer: fine) {
     button.conn-btn:hover:not(:disabled) {
-      background: var(--nx-well);
-      border-color: transparent;
-      color: var(--nx-text);
+      background: var(--primary-soft);
+      color: var(--primary-text);
     }
   }
   @media (pointer: coarse) {
     button.conn-btn {
-      min-height: 44px;
-      padding: 8px 10px;
+      min-height: 36px;
+      padding: 6px 12px;
     }
   }
 `;
 
-export function renderThroughputChart(p: {
+function renderWaveSvg(p: {
+  wave: ReturnType<typeof buildSmoothWavePaths>;
+  colorVar: string;
+  aria: string;
+  markers?: readonly { x: number }[];
+}) {
+  return html`
+    <svg
+      class="speed-wave"
+      role="img"
+      aria-label=${p.aria}
+      viewBox="0 0 240 68"
+      preserveAspectRatio="none"
+    >
+      ${p.wave.hasSignal
+        ? html`
+            <path
+              d=${p.wave.area}
+              fill="var(${p.colorVar})"
+              style="fill-opacity:var(--wave-fill-opacity,0.14)"
+            ></path>
+            <path
+              d=${p.wave.line}
+              fill="none"
+              stroke="var(${p.colorVar})"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              vector-effect="non-scaling-stroke"
+            ></path>
+          `
+        : html`
+            <line
+              x1="0"
+              y1="62"
+              x2="240"
+              y2="62"
+              stroke="var(${p.colorVar})"
+              stroke-opacity="0.24"
+              stroke-width="1.8"
+              vector-effect="non-scaling-stroke"
+            />
+          `}
+      ${(p.markers ?? []).map(
+        (m) => html`
+          <line
+            x1=${m.x.toFixed(1)}
+            y1="8"
+            x2=${m.x.toFixed(1)}
+            y2="66"
+            stroke="var(--success)"
+            stroke-opacity="0.45"
+            stroke-width="1"
+            vector-effect="non-scaling-stroke"
+          />
+        `,
+      )}
+    </svg>
+  `;
+}
+
+export function renderSpeedCards(p: {
   history: RateSample[];
   onsetMarkers: OnsetMarker[];
   downRate: number;
@@ -107,103 +198,59 @@ export function renderThroughputChart(p: {
   activeSessions?: number;
   onOpenConnections?: () => void;
 }) {
-  const maxVal = Math.max(1024, ...p.history.map((h) => Math.max(h.up, h.down)));
-  const ptsOf = (key: 'up' | 'down') =>
-    p.history.length < 2
-      ? ''
-      : p.history
-          .map((pt, idx) => {
-            const x = (idx / Math.max(1, p.history.length - 1)) * 400;
-            const y = 94 - (pt[key] / maxVal) * 80;
-            return `${x.toFixed(1)},${y.toFixed(1)}`;
-          })
-          .join(' ');
-
-  const downPts = ptsOf('down');
-  const upPts = ptsOf('up');
-  const markers = mapOnsetMarkersToX(p.onsetMarkers, p.history, 400);
-  const aria = formatChartAriaSummary(formatRate(maxVal), markers, t);
+  const rxSamples = p.history.map((h) => h.down);
+  const txSamples = p.history.map((h) => h.up);
+  const rxWave = buildSmoothWavePaths(rxSamples, 240, 68, 1024);
+  const txWave = buildSmoothWavePaths(txSamples, 240, 68, 1024);
+  const markers = mapOnsetMarkersToX(p.onsetMarkers, p.history.slice(-28), 240);
+  const downParts = splitRateParts(p.downRate);
+  const upParts = splitRateParts(p.upRate);
+  const rxAria = formatChartAriaSummary(formatRate(rxWave.peak), markers, t);
+  const txAria = formatChartAriaSummary(formatRate(txWave.peak), [], t);
 
   return html`
-    <section class="tp-band" aria-label=${t('overview.throughput')}>
-      <div class="tp-head">
-        <div class="tp-metrics tabular">
-          <span class="tp-metric" aria-label=${t('overview.download')} title=${t('overview.download')}>
-            <span class="tp-arrow mono" style="color:var(--nx-down)" aria-hidden="true">↓</span>
-            <span class="tp-rate mono">${formatRate(p.downRate)}</span>
-            ${p.totalDown !== undefined
-              ? html`<span class="tp-total mono">${formatBytes(p.totalDown)}</span>`
-              : ''}
-          </span>
-          <span class="tp-metric" aria-label=${t('overview.upload')} title=${t('overview.upload')}>
-            <span class="tp-arrow mono" style="color:var(--nx-up)" aria-hidden="true">↑</span>
-            <span class="tp-rate mono">${formatRate(p.upRate)}</span>
-            ${p.totalUp !== undefined
-              ? html`<span class="tp-total mono">${formatBytes(p.totalUp)}</span>`
-              : ''}
-          </span>
+    <section class="speed-card" aria-label=${t('overview.download')}>
+      <div class="speed-head">
+        <span class="speed-title">
+          <span class="speed-arrow" style="color:var(--primary)" aria-hidden="true">↓</span>
+          ${t('overview.download')}
+        </span>
+        ${rxWave.peak > 0
+          ? html`<span class="speed-peak mono tabular" title=${t('overview.peak')}>${formatRate(rxWave.peak)}</span>`
+          : ''}
+      </div>
+      <div class="speed-body">
+        <div class="speed-figure">
+          <span class="speed-value mono">${downParts.value}</span>
+          <span class="speed-unit mono">${downParts.unit}</span>
         </div>
+        <span class="speed-total mono">${formatBytes(p.totalDown ?? 0)}</span>
+      </div>
+      ${renderWaveSvg({ wave: rxWave, colorVar: '--primary', aria: rxAria, markers })}
+    </section>
+
+    <section class="speed-card" aria-label=${t('overview.upload')}>
+      <div class="speed-head">
+        <span class="speed-title">
+          <span class="speed-arrow" style="color:var(--upload)" aria-hidden="true">↑</span>
+          ${t('overview.upload')}
+        </span>
         <button
           type="button"
-          class="conn-btn tabular"
+          class="conn-btn mono tabular"
           @click=${() => p.onOpenConnections?.()}
         >
           ${t('transit.sessions', { count: p.activeSessions ?? 0 })}
         </button>
       </div>
-      <div class="spark-wrap">
-        <span class="peak-tag mono tabular" title=${t('overview.peak')}>${formatRate(maxVal)}</span>
-        <span class="mid-tag mono tabular">${t('chart.mid')}</span>
-        <svg class="spark" role="img" aria-label=${aria} viewBox="0 0 400 96" preserveAspectRatio="none">
-          <line
-            x1="0"
-            y1="54"
-            x2="400"
-            y2="54"
-            stroke="var(--nx-border)"
-            stroke-dasharray="3 5"
-            vector-effect="non-scaling-stroke"
-          />
-          ${downPts
-            ? html`
-                <polygon fill="var(--nx-down)" fill-opacity="0.10" points="0,94 ${downPts} 400,94"></polygon>
-                <polyline
-                  fill="none"
-                  stroke="var(--nx-down)"
-                  stroke-width="1.75"
-                  vector-effect="non-scaling-stroke"
-                  points=${downPts}
-                ></polyline>
-              `
-            : ''}
-          ${upPts
-            ? html`
-                <polyline
-                  fill="none"
-                  stroke="var(--nx-up)"
-                  stroke-width="1.5"
-                  stroke-dasharray="4 3"
-                  vector-effect="non-scaling-stroke"
-                  points=${upPts}
-                ></polyline>
-              `
-            : ''}
-          ${markers.map(
-            (m) => html`
-              <line
-                x1=${m.x.toFixed(1)}
-                y1="6"
-                x2=${m.x.toFixed(1)}
-                y2="94"
-                stroke="var(--nx-signal)"
-                stroke-opacity="0.55"
-                stroke-width="1"
-                vector-effect="non-scaling-stroke"
-              />
-            `,
-          )}
-        </svg>
+      <div class="speed-body">
+        <div class="speed-figure">
+          <span class="speed-value mono">${upParts.value}</span>
+          <span class="speed-unit mono">${upParts.unit}</span>
+        </div>
+        <span class="speed-total mono">${formatBytes(p.totalUp ?? 0)}</span>
       </div>
+      ${renderWaveSvg({ wave: txWave, colorVar: '--upload', aria: txAria })}
     </section>
   `;
 }

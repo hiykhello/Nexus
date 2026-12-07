@@ -34,7 +34,7 @@ export class NexusLogsPage extends LitElement {
     sharedStyles,
     css`
       .log-wrap { position: relative; }
-      .log-box { max-height: 62dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; background: var(--nx-well); border-radius: 8px; padding: 8px; }
+      .log-box { max-height: 62dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 2px; background: var(--tone); border-radius: 16px; padding: 10px; }
       .log-line { display: grid; grid-template-columns: 62px 68px 64px 72px 1fr; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; border-left: 2px solid transparent; line-height: 1.45; content-visibility: auto; contain-intrinsic-size: auto 28px; }
       .log-line.lvl-error, .log-line.lvl-fatal { border-left-color: var(--nx-err-fg); }
       .log-line.lvl-warn { border-left-color: var(--nx-warn-fg); }

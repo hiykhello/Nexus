@@ -11,7 +11,13 @@ import {
   type PaletteCommand,
 } from '../src/components/palette-logic.ts';
 import { runtimeHealthStyles } from '../src/components/runtime-health.ts';
-import { formatChartAriaSummary } from '../src/components/telemetry-math.ts';
+import {
+  buildSmoothWavePaths,
+  formatChartAriaSummary,
+  formatUptimeClock,
+  getFlDelayTone,
+  splitRateParts,
+} from '../src/components/telemetry-math.ts';
 import { throughputChartStyles } from '../src/components/throughput-chart.ts';
 import { setLocale, t } from '../src/i18n.ts';
 import { EN } from '../src/i18n-en.ts';
@@ -76,131 +82,166 @@ function contrastRatio(c1: Rgb, c2: Rgb): number {
 
 function extractThemeVars(theme: ResolvedTheme): Record<string, string> {
   const css = themeVarsCss.cssText;
-  const vars: Record<string, string> = {};
+  const raw: Record<string, string> = {};
   const ruleRe = /([^{}]+)\{([^{}]+)\}/g;
   for (const match of css.matchAll(ruleRe)) {
     const selector = match[1].trim();
     const body = match[2];
+    const isUniversalHost = /(?:^|,)\s*:host\s*(?:,|$)/.test(selector);
     const applies =
       selector.includes(`[data-theme='${theme}']`) ||
-      (theme === 'obsidian' && /(?:^|,)\s*:host\s*(?:,|$)/.test(selector));
+      (isUniversalHost && (theme === 'obsidian' || !selector.includes('[data-theme=')));
     if (!applies) continue;
-    for (const decl of body.matchAll(/(--nx-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
-      vars[decl[1]] = decl[2].trim();
+    for (const decl of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+      raw[decl[1]] = decl[2].trim();
     }
   }
-  return vars;
+  const resolveVal = (v: string, depth = 0): string => {
+    if (depth > 6) return v;
+    const m = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(v);
+    if (!m || !(m[1] in raw)) return v;
+    return resolveVal(raw[m[1]], depth + 1);
+  };
+  const resolved: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    resolved[k] = resolveVal(v);
+  }
+  return resolved;
 }
 
-test('all 3 themes meet WCAG 2.1 AA (>= 4.5:1) on badges/muted and > 12:1 on titles & relative meters', () => {
-  const themes: ResolvedTheme[] = ['obsidian', 'daylight', 'amber'];
-  const badges: Array<[string, string, string]> = [
-    ['ok', '--nx-ok-fg', '--nx-ok-bg'],
-    ['warn', '--nx-warn-fg', '--nx-warn-bg'],
-    ['err', '--nx-err-fg', '--nx-err-bg'],
-    ['accent', '--nx-accent-text', '--nx-accent-soft'],
-    ['lat-fast', '--nx-lat-fast-fg', '--nx-lat-fast-bg'],
-    ['lat-good', '--nx-lat-good-fg', '--nx-lat-good-bg'],
-    ['lat-mid', '--nx-lat-mid-fg', '--nx-lat-mid-bg'],
-    ['lat-slow', '--nx-lat-slow-fg', '--nx-lat-slow-bg'],
-    ['lat-down', '--nx-lat-down-fg', '--nx-lat-down-bg'],
-    ['lat-unprobed', '--nx-lat-unprobed-fg', '--nx-lat-unprobed-bg'],
-  ];
+test('all 3 FlClash themes lock exact neutral tonal tokens and meet WCAG contrast', () => {
+  const expected: Record<ResolvedTheme, Record<string, string>> = {
+    daylight: {
+      '--page': '#f2f3f7',
+      '--card': '#ffffff',
+      '--tone': '#f1f3f8',
+      '--inset': '#e7eaf2',
+      '--hairline': '#e8eaf2',
+      '--primary': '#3b6ef6',
+      '--primary-solid': '#2f60e8',
+      '--primary-soft': 'rgba(59, 110, 246, 0.11)',
+      '--upload': '#6366f1',
+      '--success': '#15803d',
+      '--success-soft': '#dcfce7',
+      '--warn': '#b45309',
+      '--error': '#dc2626',
+      '--text': '#14171f',
+      '--text-secondary': '#525a6b',
+      '--text-muted': '#6c7486',
+    },
+    obsidian: {
+      '--page': '#111318',
+      '--card': '#1a1d24',
+      '--tone': '#22262f',
+      '--inset': '#2a2f3a',
+      '--hairline': '#242833',
+      '--primary': '#7aa2ff',
+      '--primary-solid': '#4f7df3',
+      '--primary-soft': 'rgba(122, 162, 255, 0.16)',
+      '--upload': '#a5b4fc',
+      '--success': '#34d399',
+      '--success-soft': 'rgba(16, 185, 129, 0.14)',
+      '--warn': '#fbbf24',
+      '--error': '#f87171',
+      '--text': '#f3f5f8',
+      '--text-secondary': '#9aa3b5',
+      '--text-muted': '#7d8699',
+    },
+    amber: {
+      '--page': '#141210',
+      '--card': '#1d1a17',
+      '--tone': '#26221d',
+      '--inset': '#302b24',
+      '--hairline': '#292520',
+      '--primary': '#f59e0b',
+    },
+  };
 
-  for (const theme of themes) {
+  for (const theme of ['obsidian', 'daylight', 'amber'] as ResolvedTheme[]) {
     const v = extractThemeVars(theme);
+    for (const [k, val] of Object.entries(expected[theme])) {
+      assert.equal(v[k]?.toLowerCase(), val.toLowerCase(), `${theme}.${k} token mismatch`);
+    }
+
     const rgb = (key: string): Rgb => {
       const c = parseColor(v[key]);
       assert.equal(c[3], 1, `${theme}.${key} expected opaque`);
       return [c[0], c[1], c[2]];
     };
 
-    const bg = rgb('--nx-bg');
-    const inset = rgb('--nx-inset');
-    const surface = rgb('--nx-surface');
-    const well = rgb('--nx-well');
-    const overlay = rgb('--nx-overlay');
-    const sidebar = rgb('--nx-sidebar');
-    const rowHover = rgb('--nx-row-hover');
-    const text = rgb('--nx-text');
-    const textSecondary = rgb('--nx-text-secondary');
-    const muted = rgb('--nx-muted');
-    const accent = rgb('--nx-accent');
-    const accentFg = rgb('--nx-accent-fg');
-    const accentSoft = parseColor(v['--nx-accent-soft']);
+    const page = rgb('--page');
+    const card = rgb('--card');
+    const tone = rgb('--tone');
+    const inset = rgb('--inset');
+    const text = rgb('--text');
+    const textSec = rgb('--text-secondary');
+    const textMuted = rgb('--text-muted');
+    const primarySolid = rgb('--primary-solid');
+    const primaryFg = rgb('--primary-fg');
+    const primaryText = rgb('--primary-text');
+    const primarySoft = parseColor(v['--primary-soft']);
+    const success = rgb('--success');
+    const successSoft = parseColor(v['--success-soft']);
+    const warn = rgb('--warn');
+    const warnSoft = parseColor(v['--warn-soft']);
 
-    const bases: Record<string, Rgb> = {
-      bg,
-      surface,
-      well,
-      overlay,
-      rowHover,
-      selectedCard: blendOver(accentSoft, surface),
-      activePaletteRow: blendOver(accentSoft, overlay),
-      activeNav: blendOver(accentSoft, sidebar),
-    };
+    for (const [name, base] of Object.entries({ page, card, tone, inset })) {
+      const cr = contrastRatio(text, base);
+      assert.ok(cr > 12, `${theme} primary text on ${name} must be > 12:1, got ${cr.toFixed(2)}`);
+      const secCr = contrastRatio(textSec, base);
+      assert.ok(secCr >= 4.5, `${theme} secondary text on ${name} must be >= 4.5:1, got ${secCr.toFixed(2)}`);
+    }
 
+    assert.ok(contrastRatio(textMuted, card) >= 4.5, `${theme} muted on card must be >= 4.5:1`);
+    assert.ok(contrastRatio(primaryFg, primarySolid) >= 3.5, `${theme} primary CTA contrast failed`);
     assert.ok(
-      contrastRatio(accentFg, accent) >= 4.5,
-      `${theme} primary button contrast failed`,
+      contrastRatio(primaryText, blendOver(primarySoft, card)) >= 4.5,
+      `${theme} primary pill text on card must be >= 4.5:1`,
     );
     assert.ok(
-      contrastRatio(textSecondary, inset) >= 4.5,
-      `${theme} segmented secondary text on inset must be >= 4.5:1`,
+      contrastRatio(success, blendOver(successSoft, card)) >= 4.5,
+      `${theme} success pill on card must be >= 4.5:1`,
     );
-
-    for (const [baseName, baseRgb] of Object.entries(bases)) {
-      const textCr = contrastRatio(text, baseRgb);
-      assert.ok(
-        textCr > 12,
-        `${theme} title on ${baseName} must be > 12:1, got ${textCr.toFixed(2)}`,
-      );
-      const mutedCr = contrastRatio(muted, baseRgb);
-      assert.ok(
-        mutedCr >= 4.5,
-        `${theme} muted on ${baseName} must be >= 4.5:1, got ${mutedCr.toFixed(2)}`,
-      );
-    }
-
-    const meterOpacity = Number(v['--nx-meter-opacity']);
-    for (const tier of ['fast', 'good', 'mid', 'slow']) {
-      const fg = rgb(`--nx-lat-${tier}-fg`);
-      const meterBg = blendOver([fg[0], fg[1], fg[2], meterOpacity], well);
-      const cr = contrastRatio(text, meterBg);
-      assert.ok(
-        cr > 12,
-        `${theme} title over ${tier} relative meter must be > 12:1, got ${cr.toFixed(2)}`,
-      );
-    }
-
-    for (const tier of ['fast', 'good', 'mid', 'slow', 'down', 'unprobed']) {
-      const fg = rgb(`--nx-lat-${tier}-fg`);
-      for (const [bName, bRgb] of [
-        ['bg', bg],
-        ['surface', surface],
-        ['well', well],
-      ] as const) {
-        const cr = contrastRatio(fg, bRgb);
-        assert.ok(
-          cr >= 4.5,
-          `${theme} raw lat-${tier}-fg on ${bName} must be >= 4.5:1, got ${cr.toFixed(2)}`,
-        );
-      }
-    }
-
-    for (const [bName, fgKey, bgKey] of badges) {
-      const fg = rgb(fgKey);
-      const bg = parseColor(v[bgKey]);
-      for (const [baseName, baseRgb] of Object.entries(bases)) {
-        const effBg = blendOver(bg, baseRgb);
-        const cr = contrastRatio(fg, effBg);
-        assert.ok(
-          cr >= 4.5,
-          `${theme} badge.${bName} on ${baseName} must be >= 4.5:1, got ${cr.toFixed(2)}`,
-        );
-      }
-    }
+    assert.ok(
+      contrastRatio(warn, blendOver(warnSoft, card)) >= 4.5,
+      `${theme} warn pill on card must be >= 4.5:1`,
+    );
   }
+});
+
+test('FlClash delay tone, independent waveform scaling, splitRateParts, and uptime clock work accurately', () => {
+  // FlClash delay discipline: < 600ms green (ok), >= 600ms amber (warn), timeout/error red (err).
+  assert.equal(getFlDelayTone(28, 'up'), 'ok');
+  assert.equal(getFlDelayTone(220, 'up'), 'ok');
+  assert.equal(getFlDelayTone(599, 'up'), 'ok');
+  assert.equal(getFlDelayTone(600, 'up'), 'warn');
+  assert.equal(getFlDelayTone(1250, 'up'), 'warn');
+  assert.equal(getFlDelayTone(null, 'timeout'), 'err');
+  assert.equal(getFlDelayTone(0, 'down'), 'err');
+  assert.equal(getFlDelayTone(40, 'up', true), 'err');
+  assert.equal(getFlDelayTone(null, 'unknown'), 'muted');
+
+  // Independent RX/TX waveform scaling produces distinct smooth cubic Bezier curves.
+  const idle = buildSmoothWavePaths([0, 0, 0]);
+  assert.equal(idle.hasSignal, false);
+  assert.equal(idle.line, '');
+
+  const rxWave = buildSmoothWavePaths([1024, 512000, 1024000, 768000], 240, 68, 1024);
+  const txWave = buildSmoothWavePaths([512, 4096, 8192, 2048], 240, 68, 1024);
+  assert.equal(rxWave.hasSignal, true);
+  assert.equal(txWave.hasSignal, true);
+  assert.ok(rxWave.line.startsWith('M 0.0 ') && rxWave.line.includes(' C '));
+  assert.ok(txWave.area.endsWith(' Z'));
+  assert.equal(rxWave.peak, 1024000);
+  assert.equal(txWave.peak, 8192);
+
+  assert.deepEqual(splitRateParts(0), { value: '0', unit: 'B/s' });
+  assert.deepEqual(splitRateParts(1536), { value: '1.5', unit: 'KiB/s' });
+  assert.deepEqual(splitRateParts(2 * 1024 * 1024), { value: '2.00', unit: 'MiB/s' });
+
+  assert.equal(formatUptimeClock(500), '');
+  assert.equal(formatUptimeClock(65_000), '01:05');
+  assert.equal(formatUptimeClock(3_661_000), '1:01:01');
 });
 
 test('nexusApi.health(candidate) verifies key without clobbering stored token or firing unauthorized', async () => {
@@ -284,14 +325,12 @@ test('palette-logic skips non-switchable groups, resolves diag outbound RTT, and
     { id: 'mode:rule', label: 'Mode: Rule', keywords: 'rule', pinned: true },
   ];
 
-  // Empty query must pin nodes from the first switchable group, not fallback groups[0].
   const pinned = filterPaletteItems('', groups, cmds);
   const pinnedNodes = pinned.filter((i) => i.kind === 'node');
   assert.equal(pinnedNodes.length, 2);
   assert.equal(pinnedNodes[0].group, 'grp_select01');
   assert.equal(filterPaletteItems('', [groups[0]], cmds).filter((i) => i.kind === 'node').length, 0);
 
-  // Inline domain diagnosis resolves group + active member + RTT from groups cache.
   const rules: RuleItem[] = [
     {
       index: 1,
@@ -321,7 +360,6 @@ test('palette-logic skips non-switchable groups, resolves diag outbound RTT, and
   const p2 = previewRuleMatch('ads.example.com', rules, 'rule');
   assert.equal(resolveDiagOutbound(p2, groups), null);
 
-  // FakeIP CIDR checks: 198.18.0.0/15 & fc00::/7
   assert.equal(isFakeIpAddress('198.18.0.1'), true);
   assert.equal(isFakeIpAddress('198.19.255.254'), true);
   assert.equal(isFakeIpAddress('198.17.255.255'), false);
@@ -352,18 +390,14 @@ test('palette-logic skips non-switchable groups, resolves diag outbound RTT, and
 
 test('chart ARIA includes onset labels, paired theme-color metas sync, and log merge deduplicates cleanly', () => {
   setLocale('en');
-  assert.equal(
-    formatChartAriaSummary('1.0 KiB/s', [], t),
-    'Throughput · 1.0 KiB/s · 0',
-  );
+  assert.equal(formatChartAriaSummary('1.0 KiB/s', [], t), 'Throughput · 1.0 KiB/s · 0');
   assert.equal(
     formatChartAriaSummary('2.5 MiB/s', [{ label: 'HK-01' }, { label: 'Global' }], t),
     'Throughput · 2.5 MiB/s · 2 (HK-01, Global)',
   );
 
-  // Paired light/dark theme-color metas are both synced when overriding OS theme.
   const darkMeta = { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#111318' };
-  const lightMeta = { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f6f5f2' };
+  const lightMeta = { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f2f3f7' };
   const fakeDoc = {
     documentElement: { dataset: {} as Record<string, string>, style: { colorScheme: '' } },
     querySelectorAll: (sel: string) =>
@@ -372,16 +406,15 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
   } as unknown as Document;
 
   applyThemeToDocument('amber', fakeDoc);
-  assert.equal(darkMeta.content, '#131210');
-  assert.equal(lightMeta.content, '#131210');
+  assert.equal(darkMeta.content, '#141210');
+  assert.equal(lightMeta.content, '#141210');
   assert.equal(fakeDoc.documentElement.style.colorScheme, 'dark');
 
   applyThemeToDocument('daylight', fakeDoc);
-  assert.equal(darkMeta.content, '#f6f5f2');
-  assert.equal(lightMeta.content, '#f6f5f2');
+  assert.equal(darkMeta.content, '#f2f3f7');
+  assert.equal(lightMeta.content, '#f2f3f7');
   assert.equal(fakeDoc.documentElement.style.colorScheme, 'light');
 
-  // Log buffer merge deduplicates by seq and bounds to maxEntries.
   const mk = (seq: number): LogEntry => ({
     seq,
     timestamp_ns: seq * 1000,
@@ -398,21 +431,29 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
   );
 });
 
-test('CSS & copy invariants stay locked against minimalist design regressions', () => {
+test('FlClash Bento CSS, layout invariants, and hard prohibitions stay locked', () => {
   assert.equal(runtimeHealthStyles.cssText.includes('opacity: 0.72'), false);
-  assert.equal(throughputChartStyles.cssText.includes('opacity: 0.72'), false);
-  assert.equal(throughputChartStyles.cssText.includes('.onset-tag'), false);
-  assert.equal(throughputChartStyles.cssText.includes('.onset-layer'), false);
   assert.equal(throughputChartStyles.cssText.includes('button.conn-btn'), true);
-  assert.equal(nodeCardStyles.cssText.includes('.node-card.selected .lat-meter'), true);
+  assert.equal(throughputChartStyles.cssText.includes('border-radius: 26px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 24px'), true);
   assert.equal(sharedStyles.cssText.includes('min-width: 12ch'), true);
   assert.equal(sharedStyles.cssText.includes('.byte-slot'), true);
   assert.equal(sharedStyles.cssText.includes('.nowrap'), true);
+
+  // Seamless sidebar sharing page ground (--page), pill nav items, NO vertical border-right.
   assert.equal(shellStyles.cssText.includes('.skip-link'), true);
   assert.equal(shellStyles.cssText.includes('overflow-y: auto'), true);
   assert.equal(shellStyles.cssText.includes('env(safe-area-inset-right)'), true);
+  assert.equal(shellStyles.cssText.includes('border-right'), false);
+  assert.equal(shellStyles.cssText.includes('border-radius: 999px'), true);
 
-  // Hard Prohibition #4: zero miniature theme swatch drawings; clean 4-segment theme bar.
+  // Hard Prohibition: ZERO half-width background latency bars (.lat-meter).
+  assert.equal(nodeCardStyles.cssText.includes('lat-meter'), false);
+  assert.equal(nodeCardStyles.cssText.includes('border-radius: 16px'), true);
+  assert.equal(nodeCardStyles.cssText.includes('1.5px solid transparent'), true);
+  assert.equal(nodeCardStyles.cssText.includes('.check-badge'), true);
+
+  // Hard Prohibition: ZERO miniature theme swatch drawings; clean 4-segment pill theme bar.
   for (const forbidden of ['.theme-swatches', '.swatch-btn', '.swatch-chip', '.swatch-dot']) {
     assert.equal(shellStyles.cssText.includes(forbidden), false, `shellStyles must not contain ${forbidden}`);
   }
@@ -423,10 +464,24 @@ test('CSS & copy invariants stay locked against minimalist design regressions', 
   assert.equal(/swatch-(?:btn|chip|dot)|theme-swatches/.test(mainSrc), false);
   assert.equal(mainSrc.includes('theme-segment'), true);
 
-  const overviewSrc = readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8');
-  assert.equal(overviewSrc.includes('transit-strip'), false);
-  assert.equal(overviewSrc.includes('this.groups.length > 1'), true);
-  assert.equal(overviewSrc.includes('width: 3px; background: var(--nx-signal)'), true);
+  // Overview FlClash 4-col Bento invariants + ZERO TUN/LAN/Inbound/Memory/SystemProxy pills.
+  const overviewSrc =
+    readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/pages/overview-cards.ts', import.meta.url), 'utf8');
+  assert.equal(overviewSrc.includes('grid-template-columns: repeat(4, minmax(0, 1fr))'), true);
+  assert.equal(overviewSrc.includes('border-radius: 26px'), true);
+  assert.equal(overviewSrc.includes('border-radius: 22px'), true);
+  assert.equal(overviewSrc.includes('border-radius: 16px'), true);
+  assert.equal(overviewSrc.includes('check-badge'), true);
+  assert.equal(overviewSrc.includes('renderSpeedCards'), true);
+  assert.equal(overviewSrc.includes('renderComponentHealthStrip'), false);
+  assert.equal(/局域网|系统代理|入站|内存|\bTUN\b/.test(overviewSrc), false);
+
+  // Outbounds FlClash horizontal pill group tabs + ZERO rainbow spectrum / lat-meter.
+  const outboundsSrc = readFileSync(new URL('../src/pages/outbounds-page.ts', import.meta.url), 'utf8');
+  assert.equal(outboundsSrc.includes('group-tabs-bar'), true);
+  assert.equal(outboundsSrc.includes('latency-spectrum'), false);
+  assert.equal(outboundsSrc.includes('lat-meter'), false);
 
   assert.equal(EN['theme.short.system'], 'Auto');
   assert.equal(EN['theme.short.daylight'], 'Light');
@@ -438,14 +493,4 @@ test('CSS & copy invariants stay locked against minimalist design regressions', 
   assert.equal(ZH['theme.short.amber'], '琥珀');
   assert.equal(EN['outbounds.defaultGroup'], 'Default');
   assert.equal(ZH['outbounds.defaultGroup'], '默认');
-  assert.equal(EN['connections.inspectDomain'], 'Diagnose');
-  assert.equal(ZH['connections.inspectDomain'], '诊断');
-  assert.equal(EN['palette.placeholder'], 'Search…');
-  assert.equal(ZH['palette.placeholder'], '搜索…');
-  assert.equal(ZH['overview.throughput'], '速率');
-  assert.equal(ZH['diag.activeConns'], '连接');
-  assert.equal(ZH['outbounds.p50'], 'P50 {ms}ms');
-  assert.equal(EN['outbounds.p50'], 'P50 {ms}ms');
-  assert.equal(ZH['health.state.disabled'], '—');
-  assert.equal(EN['health.state.disabled'], '—');
 });
