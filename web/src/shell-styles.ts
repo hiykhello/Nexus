@@ -100,13 +100,14 @@ export const shellStyles = css`
     gap: 4px;
   }
   nav a {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;
     text-decoration: none;
     color: var(--text-secondary);
     padding: 9px 14px;
-    border-radius: 999px;
+    border-radius: 12px;
     font-size: 13.5px;
     font-weight: 500;
     transition:
@@ -118,6 +119,17 @@ export const shellStyles = css`
     background: var(--primary-soft);
     color: var(--primary-text);
     font-weight: 700;
+  }
+  nav a.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 18px;
+    border-radius: 2px;
+    background: var(--primary);
   }
   .sidebar-foot {
     margin-top: auto;

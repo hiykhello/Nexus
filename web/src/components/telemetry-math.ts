@@ -55,6 +55,7 @@ export function buildSmoothWavePaths(
   width = 240,
   height = 68,
   minScale = 1024,
+  sharedPeak?: number,
 ): SmoothWavePaths {
   const peak = rawSamples.reduce((acc, v) => (Number.isFinite(v) && v > acc ? v : acc), 0);
   const hasSignal = rawSamples.length >= 2 && peak > 0;
@@ -82,7 +83,7 @@ export function buildSmoothWavePaths(
     const lim = 3 * v;
     return Math.max(-lim, Math.min(lim, raw));
   });
-  let maxSmoothed = peak;
+  let maxSmoothed = Math.max(peak, sharedPeak ?? 0);
   for (let i = 0; i < smoothed.length; i++) {
     if (smoothed[i] > maxSmoothed) maxSmoothed = smoothed[i];
   }

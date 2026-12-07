@@ -109,50 +109,52 @@ function extractThemeVars(theme: ResolvedTheme): Record<string, string> {
   return resolved;
 }
 
-test('all 3 FlClash themes lock exact neutral tonal tokens and meet WCAG contrast', () => {
+test('all 3 Sage-Neutral themes lock exact tonal tokens and meet WCAG contrast', () => {
   const expected: Record<ResolvedTheme, Record<string, string>> = {
     daylight: {
-      '--page': '#f2f3f7',
+      '--page': '#f5f6f5',
       '--card': '#ffffff',
-      '--tone': '#f1f3f8',
-      '--inset': '#e7eaf2',
-      '--hairline': '#e8eaf2',
-      '--primary': '#3b6ef6',
-      '--primary-solid': '#2f60e8',
-      '--primary-soft': 'rgba(59, 110, 246, 0.11)',
-      '--upload': '#6366f1',
+      '--tone': '#f0f2f1',
+      '--inset': '#e6e9e8',
+      '--hairline': '#e4e7e6',
+      '--primary': '#4f6f69',
+      '--primary-solid': '#4f6f69',
+      '--primary-soft': 'rgba(79, 111, 105, 0.11)',
+      '--down': '#2563eb',
+      '--upload': '#15803d',
       '--success': '#15803d',
       '--success-soft': '#dcfce7',
       '--warn': '#b45309',
       '--error': '#dc2626',
-      '--text': '#14171f',
-      '--text-secondary': '#525a6b',
-      '--text-muted': '#6c7486',
+      '--text': '#181c1b',
+      '--text-secondary': '#4e5855',
+      '--text-muted': '#5d6764',
     },
     obsidian: {
-      '--page': '#111318',
-      '--card': '#1a1d24',
-      '--tone': '#22262f',
-      '--inset': '#2a2f3a',
-      '--hairline': '#242833',
-      '--primary': '#7aa2ff',
-      '--primary-solid': '#4f7df3',
-      '--primary-soft': 'rgba(122, 162, 255, 0.16)',
-      '--upload': '#a5b4fc',
+      '--page': '#111413',
+      '--card': '#181c1b',
+      '--tone': '#202524',
+      '--inset': '#272d2b',
+      '--hairline': '#2a302e',
+      '--primary': '#6e9c93',
+      '--primary-solid': '#3f6a62',
+      '--primary-soft': 'rgba(110, 156, 147, 0.16)',
+      '--down': '#60a5fa',
+      '--upload': '#34d399',
       '--success': '#34d399',
       '--success-soft': 'rgba(16, 185, 129, 0.14)',
       '--warn': '#fbbf24',
       '--error': '#f87171',
-      '--text': '#f3f5f8',
-      '--text-secondary': '#9aa3b5',
-      '--text-muted': '#7d8699',
+      '--text': '#f2f4f3',
+      '--text-secondary': '#a2aea9',
+      '--text-muted': '#8a9792',
     },
     amber: {
       '--page': '#141210',
-      '--card': '#1d1a17',
-      '--tone': '#26221d',
-      '--inset': '#302b24',
-      '--hairline': '#292520',
+      '--card': '#1c1916',
+      '--tone': '#25201b',
+      '--inset': '#302a23',
+      '--hairline': '#2f2922',
       '--primary': '#f59e0b',
     },
   };
@@ -395,8 +397,8 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
     'Throughput · 2.5 MiB/s · 2 (HK-01, Global)',
   );
 
-  const darkMeta = { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#111318' };
-  const lightMeta = { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f2f3f7' };
+  const darkMeta = { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#111413' };
+  const lightMeta = { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f5f6f5' };
   const fakeDoc = {
     documentElement: { dataset: {} as Record<string, string>, style: { colorScheme: '' } },
     querySelectorAll: (sel: string) =>
@@ -410,8 +412,8 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
   assert.equal(fakeDoc.documentElement.style.colorScheme, 'dark');
 
   applyThemeToDocument('daylight', fakeDoc);
-  assert.equal(darkMeta.content, '#f2f3f7');
-  assert.equal(lightMeta.content, '#f2f3f7');
+  assert.equal(darkMeta.content, '#f5f6f5');
+  assert.equal(lightMeta.content, '#f5f6f5');
   assert.equal(fakeDoc.documentElement.style.colorScheme, 'light');
 
   const mk = (seq: number): LogEntry => ({
@@ -430,21 +432,21 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
   );
 });
 
-test('FlClash Bento CSS, layout invariants, and hard prohibitions stay locked', () => {
+test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions stay locked', () => {
   assert.equal(runtimeHealthStyles.cssText.includes('opacity: 0.72'), false);
-  assert.equal(throughputChartStyles.cssText.includes('button.conn-btn'), true);
-  assert.equal(throughputChartStyles.cssText.includes('border-radius: 26px'), true);
+  assert.equal(throughputChartStyles.cssText.includes('.rate-badge'), true);
+  assert.equal(throughputChartStyles.cssText.includes('border-radius: 16px'), true);
   assert.equal(sharedStyles.cssText.includes('border-radius: 24px'), true);
   assert.equal(sharedStyles.cssText.includes('min-width: 12ch'), true);
   assert.equal(sharedStyles.cssText.includes('.byte-slot'), true);
   assert.equal(sharedStyles.cssText.includes('.nowrap'), true);
 
-  // Seamless sidebar sharing page ground (--page), pill nav items, NO vertical border-right.
+  // Seamless sidebar sharing page ground (--page), 12px nav active pill with accent indicator, NO vertical border-right.
   assert.equal(shellStyles.cssText.includes('.skip-link'), true);
   assert.equal(shellStyles.cssText.includes('overflow-y: auto'), true);
   assert.equal(shellStyles.cssText.includes('env(safe-area-inset-right)'), true);
   assert.equal(shellStyles.cssText.includes('border-right'), false);
-  assert.equal(shellStyles.cssText.includes('border-radius: 999px'), true);
+  assert.equal(shellStyles.cssText.includes('border-radius: 12px'), true);
 
   // Hard Prohibition: ZERO half-width background latency bars (.lat-meter).
   assert.equal(nodeCardStyles.cssText.includes('lat-meter'), false);
@@ -463,15 +465,15 @@ test('FlClash Bento CSS, layout invariants, and hard prohibitions stay locked', 
   assert.equal(/swatch-(?:btn|chip|dot)|theme-swatches/.test(mainSrc), false);
   assert.equal(mainSrc.includes('theme-segment'), true);
 
-  // Overview FlClash 4-col Bento invariants + ZERO TUN/LAN/Inbound/Memory/SystemProxy pills.
+  // Overview 1+2 golden 62:38 invariants + concentric 16/12/9 radii + ZERO TUN/LAN/Inbound/Memory/SystemProxy pills.
   const overviewSrc =
     readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8') +
     readFileSync(new URL('../src/pages/overview-cards.ts', import.meta.url), 'utf8');
-  assert.equal(overviewSrc.includes('grid-template-columns: repeat(4, minmax(0, 1fr))'), true);
-  assert.equal(overviewSrc.includes('border-radius: 26px'), true);
-  assert.equal(overviewSrc.includes('border-radius: 22px'), true);
+  assert.equal(overviewSrc.includes('minmax(0, 62fr) minmax(0, 38fr)'), true);
   assert.equal(overviewSrc.includes('border-radius: 16px'), true);
-  assert.equal(overviewSrc.includes('check-badge'), true);
+  assert.equal(overviewSrc.includes('border-radius: 12px'), true);
+  assert.equal(overviewSrc.includes('border-radius: 9px'), true);
+  assert.equal(overviewSrc.includes('renderSessionOverviewCard'), true);
   assert.equal(overviewSrc.includes('renderSpeedCards'), true);
   assert.equal(overviewSrc.includes('renderComponentHealthStrip'), false);
   assert.equal(/局域网|系统代理|入站|内存|\bTUN\b/.test(overviewSrc), false);

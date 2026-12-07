@@ -1,21 +1,16 @@
 import { LitElement, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
-  displayNameOrTag,
   formatErrorMessage,
   formatNodeState,
   getLatencyTier,
   groupLabel,
-  memberLabel,
   nexusApi,
   type OutboundGroup,
   type RouteMode,
 } from '../api.ts';
 import { renderRestartBanner, runtimeHealthStyles } from '../components/runtime-health.ts';
-import {
-  formatUptimeClock,
-  resolveTransitExit,
-} from '../components/telemetry-math.ts';
+import { formatUptimeClock, resolveTransitExit } from '../components/telemetry-math.ts';
 import { renderSpeedCards, throughputChartStyles } from '../components/throughput-chart.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
@@ -24,13 +19,8 @@ import { sharedStyles } from '../styles.ts';
 import {
   overviewPageStyles,
   renderHeroCard,
-  renderModeBar,
-  renderQuickNodesCard,
+  renderSessionOverviewCard,
 } from './overview-cards.ts';
-
-function isSwitchableGroup(group: OutboundGroup): boolean {
-  return group.mode === 'selector' || group.mode === 'select' || group.mode === 'url-test';
-}
 
 function isProbeableGroup(group: OutboundGroup | null): boolean {
   return group !== null && group.mode !== 'select' && group.mode !== 'selector';
@@ -41,7 +31,6 @@ export class NexusOverviewPage extends LitElement {
   static styles = [sharedStyles, runtimeHealthStyles, throughputChartStyles, overviewPageStyles];
 
   @state() private groups: OutboundGroup[] = [];
-  @state() private activeGroup = '';
   @state() private busy = false;
   @state() private reloading = false;
   @state() private toast = '';
@@ -51,10 +40,10 @@ export class NexusOverviewPage extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    this.syncGroups(appStore.latestGroups);
+    this.groups = appStore.latestGroups;
     this.unsubs.push(
       appStore.subscribe(() => {
-        if (appStore.latestGroups.length > 0) this.syncGroups(appStore.latestGroups);
+        if (appStore.latestGroups.length > 0) this.groups = appStore.latestGroups;
         this.requestUpdate();
       }, 'change'),
       appStore.subscribe(() => void this.refreshMeta(), 'refresh'),
@@ -69,14 +58,6 @@ export class NexusOverviewPage extends LitElement {
     this.unsubs = [];
   }
 
-  private syncGroups(next: OutboundGroup[]): void {
-    this.groups = next;
-    if (!next.some((g) => g.name === this.activeGroup)) {
-      const preferred = next.find(isSwitchableGroup) ?? next[0] ?? null;
-      this.activeGroup = preferred ? preferred.name : '';
-    }
-  }
-
   private showToast(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok'): void {
     this.toast = msg;
     this.toastKind = kind;
@@ -89,7 +70,7 @@ export class NexusOverviewPage extends LitElement {
         nexusApi.rules().catch(() => null),
       ]);
       const nextGroups = gRes.groups ?? [];
-      this.syncGroups(nextGroups);
+      this.groups = nextGroups;
       appStore.setGroupsCache(nextGroups);
       if (Array.isArray(gRes.endpoints)) appStore.setEndpointsCache(gRes.endpoints);
       if (rRes?.rules) appStore.setRulesCache(rRes.rules);
@@ -188,38 +169,6 @@ export class NexusOverviewPage extends LitElement {
     }
   }
 
-  private async quickSelect(group: string, member: string): Promise<void> {
-    const prev = this.groups;
-    const targetMember = prev.find((g) => g.name === group)?.members.find((m) => m.name === member);
-    const optimistic = prev.map((g) =>
-      g.name === group
-        ? {
-            ...g,
-            selected: member,
-            selected_display_name: targetMember?.display_name,
-            override: g.mode === 'url-test' ? true : g.override,
-          }
-        : g,
-    );
-    this.syncGroups(optimistic);
-    appStore.setGroupsCache(optimistic);
-    this.busy = true;
-    try {
-      await nexusApi.selectGroup(group, member);
-      appStore.recordOnset(
-        targetMember ? memberLabel(targetMember) : displayNameOrTag('', member),
-        'node',
-      );
-      await this.refreshMeta();
-    } catch (err) {
-      this.syncGroups(prev);
-      appStore.setGroupsCache(prev);
-      this.showToast(formatErrorMessage(err), 'err');
-    } finally {
-      this.busy = false;
-    }
-  }
-
   render() {
     const st = appStore.status;
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
@@ -233,11 +182,7 @@ export class NexusOverviewPage extends LitElement {
           ? Date.now() - appStore.connectedSince
           : 0;
     const uptimeText = connected ? formatUptimeClock(uptimeMs) : '';
-    const statusLabel = connected
-      ? uptimeText
-        ? `${t('stream.live')} · ${uptimeText}`
-        : t('stream.live')
-      : t(`stream.${stream}`);
+    const statusLabel = connected ? t('stream.live') : t(`stream.${stream}`);
 
     const exit = resolveTransitExit(appStore.mode, this.groups, {
       direct: t('overview.mode.direct'),
@@ -246,41 +191,17 @@ export class NexusOverviewPage extends LitElement {
       fallbackSub: t('outbounds.title'),
     });
     const heroLabel = !st && this.groups.length === 0 ? statusLabel : exit.label;
-    const currentGroup =
-      this.groups.find((g) => g.name === this.activeGroup) ?? this.groups[0] ?? null;
+    const primaryGroup = this.groups[0] ?? null;
 
     return html`
       <div class="overview">
-        <div class="bento-row-1">
-          ${renderHeroCard({
-            statusCls,
-            statusLabel,
-            heroLabel,
-            rttMs: mode !== 'direct' ? exit.rttMs : undefined,
-            exitTier: exit.breakerOpen ? 'down' : getLatencyTier(exit.rttMs, exit.state),
-            canProbeHero:
-              mode !== 'direct' && (isProbeableGroup(currentGroup) || Boolean(exit.memberTag)),
-            authRequired: appStore.authRequired,
-            busy: this.busy,
-            reloading: this.reloading,
-            onProbe: () => {
-              if (isProbeableGroup(currentGroup)) void this.probeGroup(currentGroup!);
-              else if (exit.memberTag) void this.probeActiveExit(exit.memberTag, exit.label);
-            },
-            onRefresh: () => void this.handleRefresh(),
-            onReload: () => void this.doReload(),
-          })}
-
-          ${renderSpeedCards({
-            history: appStore.history,
-            onsetMarkers: appStore.onsetMarkers,
-            downRate: appStore.downRate,
-            upRate: appStore.upRate,
-            totalDown: st?.download_bytes_total,
-            totalUp: st?.upload_bytes_total,
-            activeSessions: st?.active_sessions ?? 0,
-            onOpenConnections: () => appStore.requestNavigate('/connections'),
-          })}
+        <div class="overview-head">
+          <h1 class="overview-title">${t('overview.title')}</h1>
+          <div class="overview-head-actions">
+            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.handleRefresh()}>
+              ${icons.refresh()} ${t('common.refresh')}
+            </button>
+          </div>
         </div>
 
         ${this.toast
@@ -301,26 +222,49 @@ export class NexusOverviewPage extends LitElement {
 
         ${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}
 
-        ${renderModeBar({
+        ${renderHeroCard({
+          statusCls,
+          statusLabel,
+          heroLabel,
+          subtitle: exit.subtitle,
           mode,
+          uptimeText,
+          rttMs: mode !== 'direct' ? exit.rttMs : undefined,
+          exitTier: exit.breakerOpen ? 'down' : getLatencyTier(exit.rttMs, exit.state),
+          canProbeHero:
+            mode !== 'direct' && (isProbeableGroup(primaryGroup) || Boolean(exit.memberTag)),
+          authRequired: appStore.authRequired,
           busy: this.busy,
+          reloading: this.reloading,
+          onProbe: () => {
+            if (isProbeableGroup(primaryGroup)) void this.probeGroup(primaryGroup!);
+            else if (exit.memberTag) void this.probeActiveExit(exit.memberTag, exit.label);
+          },
+          onReload: () => void this.doReload(),
           onSelectMode: (m) => void this.setMode(m),
+          onOpenOutbounds: () => appStore.requestNavigate('/outbounds'),
         })}
 
-        ${renderQuickNodesCard({
-          groups: this.groups,
-          currentGroup,
-          canSwitch: currentGroup !== null && isSwitchableGroup(currentGroup),
-          canProbeGroup: isProbeableGroup(currentGroup),
-          busy: this.busy,
-          onChooseGroup: (name) => {
-            this.activeGroup = name;
-          },
-          onSelectMember: (g, m) => void this.quickSelect(g, m),
-          onProbeGroup: (g) => void this.probeGroup(g),
-          onRefresh: () => void this.handleRefresh(),
-          onOpenAll: () => appStore.requestNavigate('/outbounds'),
-        })}
+        <div class="overview-lower">
+          ${renderSpeedCards({
+            history: appStore.history,
+            onsetMarkers: appStore.onsetMarkers,
+            downRate: appStore.downRate,
+            upRate: appStore.upRate,
+          })}
+
+          ${renderSessionOverviewCard({
+            activeSessions: st?.active_sessions ?? 0,
+            totalUp: st?.upload_bytes_total,
+            totalDown: st?.download_bytes_total,
+            rulesCount: appStore.latestRules.length,
+            groupsCount: this.groups.length,
+            onOpenConnections: () => appStore.requestNavigate('/connections'),
+            onOpenRules: () => appStore.requestNavigate('/rules'),
+            onOpenOutbounds: () => appStore.requestNavigate('/outbounds'),
+            onOpenDiagnostics: () => appStore.requestNavigate('/diagnostics'),
+          })}
+        </div>
       </div>
     `;
   }

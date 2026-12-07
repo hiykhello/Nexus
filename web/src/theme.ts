@@ -2,8 +2,8 @@ import { css } from 'lit';
 import type { ResolvedTheme, ThemePreference } from './types.ts';
 
 export const THEME_META_COLORS: Record<ResolvedTheme, string> = {
-  obsidian: '#111318',
-  daylight: '#f2f3f7',
+  obsidian: '#111413',
+  daylight: '#f5f6f5',
   amber: '#141210',
 };
 
@@ -45,7 +45,7 @@ export const themeVarsCss = css`
     --nx-accent-border: var(--primary-border);
     --nx-accent-fg: var(--primary-fg);
     --nx-signal: var(--success);
-    --nx-down: var(--primary);
+    --nx-down: var(--down);
     --nx-up: var(--upload);
     --nx-ok-fg: var(--success);
     --nx-ok-bg: var(--success-soft);
@@ -93,47 +93,53 @@ export const themeVarsCss = css`
 
   :host,
   :host([data-theme='obsidian']) {
-    --page: #111318;
-    --card: #1a1d24;
-    --tone: #22262f;
-    --inset: #2a2f3a;
-    --hairline: #242833;
-    --hairline-strong: #363c4c;
-    --row-hover: #252a35;
-    --overlay: #20242d;
-    --scrim: rgba(9, 11, 16, 0.68);
-    --primary: #7aa2ff;
-    --primary-solid: #4f7df3;
-    --primary-hover: #3f6ee8;
-    --primary-text: #7aa2ff;
-    --primary-soft: rgba(122, 162, 255, 0.16);
-    --primary-border: rgba(122, 162, 255, 0.56);
+    --page: #111413;
+    --card: #181c1b;
+    --tone: #202524;
+    --inset: #272d2b;
+    --hairline: #2a302e;
+    --hairline-strong: #3b4441;
+    --row-hover: #232927;
+    --overlay: #1e2322;
+    --scrim: rgba(9, 12, 11, 0.68);
+    --primary: #6e9c93;
+    --primary-solid: #3f6a62;
+    --primary-hover: #355b54;
+    --primary-text: #86b8ae;
+    --primary-soft: rgba(110, 156, 147, 0.16);
+    --primary-border: rgba(110, 156, 147, 0.48);
     --primary-fg: #ffffff;
-    --upload: #a5b4fc;
-    --text: #f3f5f8;
-    --text-secondary: #9aa3b5;
-    --text-muted: #7d8699;
+    --down: #60a5fa;
+    --down-soft: rgba(96, 165, 250, 0.16);
+    --upload: #34d399;
+    --upload-soft: rgba(52, 211, 153, 0.16);
+    --text: #f2f4f3;
+    --text-secondary: #a2aea9;
+    --text-muted: #8a9792;
   }
 
   :host([data-theme='daylight']) {
     color-scheme: light;
-    --page: #f2f3f7;
+    --page: #f5f6f5;
     --card: #ffffff;
-    --tone: #f1f3f8;
-    --inset: #e7eaf2;
-    --hairline: #e8eaf2;
-    --hairline-strong: #d2d7e5;
-    --row-hover: #edf0f7;
+    --tone: #f0f2f1;
+    --inset: #e6e9e8;
+    --hairline: #e4e7e6;
+    --hairline-strong: #cdd3d1;
+    --row-hover: #eef1f0;
     --overlay: #ffffff;
-    --scrim: rgba(15, 23, 42, 0.38);
-    --primary: #3b6ef6;
-    --primary-solid: #2f60e8;
-    --primary-hover: #2553d6;
-    --primary-text: #2f60e8;
-    --primary-soft: rgba(59, 110, 246, 0.11);
-    --primary-border: rgba(59, 110, 246, 0.45);
+    --scrim: rgba(15, 23, 20, 0.36);
+    --primary: #4f6f69;
+    --primary-solid: #4f6f69;
+    --primary-hover: #425e59;
+    --primary-text: #3d5954;
+    --primary-soft: rgba(79, 111, 105, 0.11);
+    --primary-border: rgba(79, 111, 105, 0.42);
     --primary-fg: #ffffff;
-    --upload: #6366f1;
+    --down: #2563eb;
+    --down-soft: rgba(37, 99, 235, 0.11);
+    --upload: #15803d;
+    --upload-soft: rgba(21, 128, 61, 0.11);
     --success: #15803d;
     --success-soft: #dcfce7;
     --success-border: rgba(21, 128, 61, 0.26);
@@ -147,20 +153,20 @@ export const themeVarsCss = css`
     --lat-good-bg: #dbeafe;
     --lat-slow-fg: #c2410c;
     --lat-slow-bg: #ffedd5;
-    --text: #14171f;
-    --text-secondary: #525a6b;
-    --text-muted: #6c7486;
+    --text: #181c1b;
+    --text-secondary: #4e5855;
+    --text-muted: #5d6764;
     --wave-fill-opacity: 0.12;
     --motif-opacity: 0.72;
   }
 
   :host([data-theme='amber']) {
     --page: #141210;
-    --card: #1d1a17;
-    --tone: #26221d;
-    --inset: #302b24;
-    --hairline: #292520;
-    --hairline-strong: #423a31;
+    --card: #1c1916;
+    --tone: #25201b;
+    --inset: #302a23;
+    --hairline: #2f2922;
+    --hairline-strong: #443b31;
     --row-hover: #2b2620;
     --overlay: #24201c;
     --scrim: rgba(10, 9, 8, 0.72);
@@ -171,8 +177,11 @@ export const themeVarsCss = css`
     --primary-soft: rgba(245, 158, 11, 0.16);
     --primary-border: rgba(245, 158, 11, 0.5);
     --primary-fg: #14120f;
-    --upload: #fcd34d;
-    --text: #f5f1e8;
+    --down: #60a5fa;
+    --down-soft: rgba(96, 165, 250, 0.16);
+    --upload: #34d399;
+    --upload-soft: rgba(52, 211, 153, 0.16);
+    --text: #f5efe6;
     --text-secondary: #c0b6a8;
     --text-muted: #9e9487;
   }

@@ -1,164 +1,163 @@
 import { css, html } from 'lit';
-import {
-  classifyMemberProtocol,
-  getLatencyTier,
-  groupLabel,
-  memberLabel,
-  type LatencyTier,
-  type OutboundGroup,
-  type OutboundMember,
-  type RouteMode,
-} from '../api.ts';
+import { formatBytes, type LatencyTier, type RouteMode } from '../api.ts';
 import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
 
 export const overviewPageStyles = css`
   .overview { display: flex; flex-direction: column; gap: 16px; }
-  .bento-row-1 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .overview-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .overview-title {
+    margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--text);
+  }
+  .overview-head-actions { display: flex; align-items: center; gap: 8px; }
   .hero-card {
-    grid-column: span 2; position: relative; overflow: hidden;
-    display: flex; align-items: center; justify-content: space-between; gap: 18px;
-    min-height: 184px; padding: 20px 22px;
-    border-radius: 26px; border: 1px solid var(--hairline); background: var(--card);
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 22px; border-radius: 16px;
+    border: 1px solid var(--hairline); background: var(--card);
   }
-  .hero-motif {
-    position: absolute; top: -44px; right: -38px; width: 208px; height: 208px;
-    border-radius: 50%; pointer-events: none;
-    background: var(--primary-soft); opacity: var(--motif-opacity, 0.65);
+  .hero-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 20px;
   }
-  .hero-motif.err { background: var(--error-soft); }
-  .hero-motif.warn { background: var(--tone); }
-  .hero-main {
-    position: relative; z-index: 1; flex: 1; min-width: 0;
-    display: flex; flex-direction: column; justify-content: space-between; gap: 12px; align-self: stretch;
+  .hero-left {
+    display: flex; align-items: center; gap: 18px; flex: 1; min-width: 0;
   }
-  .status-pill {
-    align-self: flex-start; display: inline-flex; align-items: center; gap: 7px;
-    padding: 5px 11px; border-radius: 999px; border: none;
-    font-size: 11.5px; font-weight: 700; line-height: 1.2; white-space: nowrap;
-  }
-  .status-pill.ok { background: var(--success-soft); color: var(--success); }
-  .status-pill.warn { background: var(--warn-soft); color: var(--warn); }
-  .status-pill.err { background: var(--error-soft); color: var(--error); }
-  .hero-exit-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .hero-exit {
-    margin: 0; font-size: 24px; font-weight: 800;
-    letter-spacing: -0.025em; line-height: 1.2; color: var(--text);
-  }
-  .hero-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .hero-pills button { padding: 6px 12px; font-size: 12px; }
-  .hero-focal-wrap {
-    position: relative; z-index: 1; flex-shrink: 0;
-    width: 88px; height: 88px; border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    background: var(--primary-soft);
-  }
-  .hero-focal-wrap.err { background: var(--error-soft); }
-  .hero-focal-wrap.warn { background: var(--tone); }
   button.hero-cta {
-    width: 72px; height: 72px; padding: 0; border-radius: 50%; border: none;
+    width: 64px; height: 64px; padding: 0; border-radius: 50%; border: none; flex-shrink: 0;
     background: var(--primary-solid); color: var(--primary-fg);
+    transition: background 140ms ease-out, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   button.hero-cta.err { background: var(--error); color: #ffffff; }
-  button.hero-cta.warn { background: var(--card); color: var(--primary); border: 1px solid var(--hairline-strong); }
-  button.hero-cta svg { width: 26px; height: 26px; }
+  button.hero-cta.warn {
+    background: var(--tone); color: var(--text-secondary); border: 1.5px solid var(--hairline-strong);
+  }
+  button.hero-cta svg { width: 25px; height: 25px; }
   @keyframes nx-spin { to { transform: rotate(360deg); } }
   .spinning svg { animation: nx-spin 800ms linear infinite; }
-  .mode-bar {
-    display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 18px;
-    border-radius: 22px; border: 1px solid var(--hairline); background: var(--card);
+  .hero-info {
+    display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0;
+  }
+  .hero-status {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+  }
+  .hero-status.err { color: var(--error); }
+  .hero-status.warn { color: var(--warn); }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--success);
+  }
+  .hero-status.warn .status-dot { background: var(--warn); }
+  .hero-status.err .status-dot { background: var(--error); }
+  button.hero-exit-btn {
+    align-self: flex-start; max-width: 100%; border: none; background: transparent;
+    padding: 2px 4px; margin: -2px -4px; border-radius: 6px;
+    font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; color: var(--text);
+  }
+  .hero-sub {
+    font-size: 12px; color: var(--text-muted);
+  }
+  .hero-meta-col {
+    display: flex; flex-direction: column; gap: 5px; min-width: 184px; flex-shrink: 0;
+  }
+  .meta-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 12.5px; line-height: 1.4;
+  }
+  .meta-label { color: var(--text-muted); }
+  .meta-val { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  button.meta-val-btn {
+    border: none; background: transparent; padding: 1px 4px; margin: -1px -4px;
+    border-radius: 6px; font-size: 12.5px; font-weight: 700; color: var(--text);
+  }
+  .mode-section {
+    display: flex; flex-direction: column; gap: 7px;
   }
   .mode-label {
-    display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
-    font-size: 13px; font-weight: 700; color: var(--text-secondary); white-space: nowrap;
+    font-size: 12px; font-weight: 600; color: var(--text-secondary);
   }
   .mode-track {
-    flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px; padding: 4px; border-radius: 999px; background: var(--tone);
+    width: 100%; max-width: 340px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px; padding: 3px; border-radius: 12px;
+    border: 1px solid var(--hairline); background: var(--tone);
   }
   button.mode-pill {
-    min-height: 38px; padding: 7px 12px; border-radius: 999px; border: none;
-    background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 600;
+    min-height: 34px; padding: 6px 10px; border-radius: 9px; border: none;
+    background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 500;
   }
-  button.mode-pill.active { background: var(--primary-solid); color: var(--primary-fg); font-weight: 700; }
-  .nodes-card {
-    display: flex; flex-direction: column; gap: 16px; padding: 20px 22px;
-    border-radius: 26px; border: 1px solid var(--hairline); background: var(--card);
+  button.mode-pill.active {
+    background: var(--primary-solid); color: var(--primary-fg); font-weight: 700;
   }
-  .nodes-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-  .group-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-  button.group-tab {
-    border: none; background: transparent; color: var(--text-secondary);
-    padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  .overview-lower {
+    display: grid; grid-template-columns: minmax(0, 62fr) minmax(0, 38fr); gap: 16px;
+    align-items: stretch;
   }
-  button.group-tab.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 700; }
-  .proxy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  button.proxy-card {
-    width: 100%; min-width: 0; min-height: 76px; padding: 13px 14px;
-    border-radius: 16px; border: 1.5px solid transparent; background: var(--tone); color: var(--text);
-    display: flex; flex-direction: column; justify-content: space-between; align-items: stretch;
-    gap: 8px; text-align: left; font-weight: 600;
+  .session-card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 20px; border-radius: 16px;
+    border: 1px solid var(--hairline); background: var(--card); min-width: 0;
   }
-  button.proxy-card.active { background: var(--primary-soft); border-color: var(--primary); }
-  button.proxy-card:disabled { opacity: 1; cursor: default; }
-  .proxy-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-  .proxy-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
-  button.proxy-card.active .proxy-name { color: var(--primary-text); font-weight: 700; }
-  .check-badge {
-    width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
-    display: inline-flex; align-items: center; justify-content: center;
-    background: var(--primary-solid); color: var(--primary-fg);
+  .session-title {
+    margin: 0 0 2px; font-size: 14.5px; font-weight: 700; color: var(--text);
   }
-  .proxy-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
-  .proxy-meta { font-size: 11px; font-weight: 600; color: var(--text-muted); }
-  .proxy-rtt { font-size: 12px; font-weight: 700; white-space: nowrap; }
-  @media (max-width: 1024px) {
-    .bento-row-1 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .proxy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kv-list { display: flex; flex-direction: column; gap: 4px; }
+  .kv-row,
+  button.kv-row-btn {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: 30px; padding: 2px 4px; border-radius: 7px; border: none; background: transparent;
+    font-size: 12.5px; color: var(--text); text-align: left;
+  }
+  .kv-label { color: var(--text-secondary); font-weight: 400; }
+  .kv-value { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .session-divider { height: 1px; background: var(--hairline); margin: auto 0 2px; }
+  .session-actions { display: flex; flex-direction: column; gap: 8px; }
+  button.action-nav-row {
+    width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 10px;
+    border: 1px solid var(--hairline); background: var(--tone); color: var(--text);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 12.5px; font-weight: 600;
+  }
+  .action-nav-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .action-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--primary); }
+  .action-dot.ok { background: var(--success); }
+  .action-nav-right {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
+  }
+  @media (max-width: 840px) {
+    .overview-lower { grid-template-columns: 1fr; }
+    .hero-top { flex-direction: column; align-items: stretch; gap: 14px; }
+    .hero-meta-col { min-width: 0; border-top: 1px solid var(--hairline); padding-top: 12px; }
   }
   @media (max-width: 600px) {
     .overview { gap: 12px; }
-    .bento-row-1 { grid-template-columns: 1fr; gap: 12px; }
-    .hero-card { grid-column: auto; min-height: 164px; padding: 18px; }
-    .hero-exit { font-size: 20px; }
-    .hero-focal-wrap { width: 76px; height: 76px; }
-    button.hero-cta { width: 62px; height: 62px; }
-    .mode-bar { padding: 7px; }
-    .mode-label { display: none; }
-    .nodes-card { padding: 16px 18px; }
-    .proxy-grid { grid-template-columns: 1fr; }
+    .hero-card, .session-card { padding: 16px; }
+    button.hero-cta { width: 56px; height: 56px; }
+    button.hero-exit-btn { font-size: 19px; }
+    .mode-track { max-width: none; }
   }
   @media (hover: hover) and (pointer: fine) {
-    button.hero-cta:hover:not(:disabled) { background: var(--primary-hover); transform: scale(1.03); }
+    button.hero-cta:hover:not(:disabled) { background: var(--primary-hover); transform: scale(1.025); }
     button.hero-cta.err:hover:not(:disabled) { background: var(--error); opacity: 0.92; }
-    button.hero-cta.warn:hover:not(:disabled) { background: var(--tone); }
+    button.hero-cta.warn:hover:not(:disabled) { background: var(--inset); }
+    button.hero-exit-btn:hover, button.meta-val-btn:hover, button.kv-row-btn:hover { background: var(--tone); }
     button.mode-pill:hover:not(:disabled):not(.active) { background: var(--inset); color: var(--text); }
     button.mode-pill.active:hover:not(:disabled) { background: var(--primary-hover); }
-    button.group-tab:hover:not(:disabled):not(.active) { background: var(--tone); color: var(--text); }
-    button.group-tab.active:hover:not(:disabled) { background: var(--primary-soft); }
-    button.proxy-card.switchable:hover:not(:disabled):not(.active) { background: var(--inset); }
-    button.proxy-card.active:hover:not(:disabled) { background: var(--primary-soft); }
+    button.action-nav-row:hover { background: var(--inset); border-color: var(--hairline-strong); }
   }
   @media (pointer: coarse) {
-    button.group-tab, button.mode-pill { min-height: 44px; }
+    button.mode-pill, button.action-nav-row { min-height: 44px; }
   }
 `;
-
-function formatNodeDelay(m: OutboundMember): string {
-  if (m.breaker_open) return t('outbounds.breaker');
-  if (m.latency_ms !== undefined && m.latency_ms > 0) return `${m.latency_ms} ms`;
-  const st = (m.state ?? '').toLowerCase();
-  if (st === 'timeout') return t('state.timeout');
-  if (st === 'down' || st === 'unreachable' || st === 'error' || st === 'failed') {
-    return t('outbounds.down');
-  }
-  return t('outbounds.unprobed');
-}
 
 export function renderHeroCard(p: {
   statusCls: 'ok' | 'warn' | 'err';
   statusLabel: string;
   heroLabel: string;
+  subtitle: string;
+  mode: RouteMode;
+  uptimeText: string;
   rttMs?: number;
   exitTier: LatencyTier;
   canProbeHero: boolean;
@@ -166,185 +165,144 @@ export function renderHeroCard(p: {
   busy: boolean;
   reloading: boolean;
   onProbe: () => void;
-  onRefresh: () => void;
   onReload: () => void;
+  onSelectMode: (mode: RouteMode) => void;
+  onOpenOutbounds: () => void;
 }) {
   return html`
     <section class="hero-card" aria-label=${t('overview.title')}>
-      <span class="hero-motif ${p.statusCls}" aria-hidden="true"></span>
-      <div class="hero-main">
-        <span class="status-pill ${p.statusCls}" role="status" aria-live="polite">
-          <span class="dot" aria-hidden="true"></span>
-          ${p.statusLabel}
-        </span>
-
-        <div class="hero-exit-row">
-          <h1 class="hero-exit truncate" title=${p.heroLabel}>${p.heroLabel}</h1>
-          ${p.rttMs !== undefined && p.rttMs > 0
-            ? html`<span class="badge lat-${p.exitTier} mono tabular">${p.rttMs} ms</span>`
-            : ''}
-        </div>
-
-        <div class="hero-pills">
-          ${p.canProbeHero
-            ? html`
-                <button type="button" class="sm" ?disabled=${p.busy} @click=${p.onProbe}>
-                  ${icons.bolt()} ${t('outbounds.probeNode')}
-                </button>
-              `
-            : ''}
-          <button type="button" class="sm" ?disabled=${p.busy} @click=${p.onRefresh}>
-            ${icons.refresh()} ${t('common.refresh')}
+      <div class="hero-top">
+        <div class="hero-left">
+          <button
+            type="button"
+            class="hero-cta ${p.statusCls} ${p.reloading ? 'spinning' : ''}"
+            aria-label=${p.authRequired ? t('auth.openConfig') : t('overview.reload')}
+            title=${p.authRequired ? t('auth.openConfig') : t('overview.reload')}
+            ?disabled=${p.busy}
+            @click=${p.onReload}
+          >
+            ${p.authRequired ? icons.lock() : icons.refresh()}
           </button>
-        </div>
-      </div>
 
-      <div class="hero-focal-wrap ${p.statusCls}">
-        <button
-          type="button"
-          class="hero-cta ${p.statusCls} ${p.reloading ? 'spinning' : ''}"
-          aria-label=${p.authRequired ? t('auth.openConfig') : t('overview.reload')}
-          title=${p.authRequired ? t('auth.openConfig') : t('overview.reload')}
-          ?disabled=${p.busy}
-          @click=${p.onReload}
-        >
-          ${p.authRequired ? icons.lock() : icons.refresh()}
-        </button>
-      </div>
-    </section>
-  `;
-}
-
-export function renderModeBar(p: {
-  mode: RouteMode;
-  busy: boolean;
-  onSelectMode: (mode: RouteMode) => void;
-}) {
-  return html`
-    <section class="mode-bar" aria-label=${t('overview.mode')}>
-      <span class="mode-label">${icons.rules()} ${t('overview.mode')}</span>
-      <div class="mode-track" role="group" aria-label=${t('overview.mode')}>
-        ${(
-          [
-            ['rule', icons.rules],
-            ['global', icons.globe],
-            ['direct', icons.direct],
-          ] as const
-        ).map(
-          ([m, iconFn]) => html`
+          <div class="hero-info">
+            <span class="hero-status ${p.statusCls}" role="status" aria-live="polite">
+              <span class="status-dot" aria-hidden="true"></span>
+              ${p.statusLabel}
+            </span>
             <button
               type="button"
-              class="mode-pill ${p.mode === m ? 'active' : ''}"
-              aria-pressed=${p.mode === m ? 'true' : 'false'}
-              ?disabled=${p.busy}
-              @click=${() => p.onSelectMode(m)}
+              class="hero-exit-btn truncate"
+              title=${p.heroLabel}
+              @click=${p.onOpenOutbounds}
             >
-              ${iconFn()} ${t(`overview.mode.${m}`)}
+              ${p.heroLabel}
             </button>
-          `,
-        )}
+            <span class="hero-sub truncate">${p.subtitle}</span>
+          </div>
+        </div>
+
+        <div class="hero-meta-col">
+          <div class="meta-row">
+            <span class="meta-label">${t('outbounds.sort.latency')}</span>
+            ${p.canProbeHero
+              ? html`
+                  <button
+                    type="button"
+                    class="meta-val-btn mono tabular ${p.rttMs && p.rttMs > 0 ? `lat-${p.exitTier}` : 'muted'}"
+                    ?disabled=${p.busy}
+                    @click=${p.onProbe}
+                  >
+                    ${p.rttMs !== undefined && p.rttMs > 0 ? `${p.rttMs} ms` : '--'}
+                  </button>
+                `
+              : html`<span class="meta-val mono tabular muted">--</span>`}
+          </div>
+          <div class="meta-row">
+            <span class="meta-label">${t('overview.mode')}</span>
+            <span class="meta-val">${t(`overview.mode.${p.mode}`)}</span>
+          </div>
+          <div class="meta-row">
+            <span class="meta-label">${t('overview.uptime')}</span>
+            <span class="meta-val mono tabular">${p.uptimeText || '--'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mode-section">
+        <span class="mode-label">${t('overview.mode')}</span>
+        <div class="mode-track" role="group" aria-label=${t('overview.mode')}>
+          ${(['rule', 'global', 'direct'] as const).map(
+            (m) => html`
+              <button
+                type="button"
+                class="mode-pill ${p.mode === m ? 'active' : ''}"
+                aria-pressed=${p.mode === m ? 'true' : 'false'}
+                ?disabled=${p.busy}
+                @click=${() => p.onSelectMode(m)}
+              >
+                ${t(`overview.mode.${m}`)}
+              </button>
+            `,
+          )}
+        </div>
       </div>
     </section>
   `;
 }
 
-export function renderQuickNodesCard(p: {
-  groups: readonly OutboundGroup[];
-  currentGroup: OutboundGroup | null;
-  canSwitch: boolean;
-  canProbeGroup: boolean;
-  busy: boolean;
-  onChooseGroup: (name: string) => void;
-  onSelectMember: (group: string, member: string) => void;
-  onProbeGroup: (group: OutboundGroup) => void;
-  onRefresh: () => void;
-  onOpenAll: () => void;
+export function renderSessionOverviewCard(p: {
+  activeSessions: number;
+  totalUp?: string | number;
+  totalDown?: string | number;
+  rulesCount: number;
+  groupsCount: number;
+  onOpenConnections: () => void;
+  onOpenRules: () => void;
+  onOpenOutbounds: () => void;
+  onOpenDiagnostics: () => void;
 }) {
-  const g = p.currentGroup;
   return html`
-    <section class="nodes-card" aria-label=${t('overview.quickGroups')}>
-      ${!g
-        ? html`
-            <div class="empty-state">
-              <span>${t('overview.noGroups')}</span>
-              <button type="button" class="sm" ?disabled=${p.busy} @click=${p.onRefresh}>
-                ${icons.refresh()} ${t('common.refresh')}
-              </button>
-            </div>
-          `
-        : html`
-            <div class="nodes-head">
-              ${p.groups.length > 1
-                ? html`
-                    <div class="group-tabs" role="group" aria-label=${t('overview.quickGroups')}>
-                      ${p.groups.map((item) => {
-                        const isAct = item.name === g.name;
-                        return html`
-                          <button
-                            type="button"
-                            class="group-tab ${isAct ? 'active' : ''}"
-                            aria-pressed=${isAct ? 'true' : 'false'}
-                            @click=${() => p.onChooseGroup(item.name)}
-                          >
-                            ${groupLabel(item)}
-                          </button>
-                        `;
-                      })}
-                    </div>
-                  `
-                : html`
-                    <div class="row" style="gap:8px">
-                      <strong style="font-size:14.5px">${groupLabel(g)}</strong>
-                      <span class="muted tabular">${g.members.length}</span>
-                    </div>
-                  `}
-              <div class="row" style="gap:6px">
-                ${p.canProbeGroup
-                  ? html`
-                      <button
-                        type="button"
-                        class="sm"
-                        ?disabled=${p.busy}
-                        @click=${() => p.onProbeGroup(g)}
-                      >
-                        ${icons.bolt()} ${t('outbounds.probeGroup')}
-                      </button>
-                    `
-                  : ''}
-                <button type="button" class="sm" @click=${p.onOpenAll}>${t('common.all')}</button>
-              </div>
-            </div>
+    <section class="session-card" aria-label=${t('overview.session')}>
+      <h2 class="session-title">${t('overview.session')}</h2>
 
-            <div class="proxy-grid">
-              ${g.members.map((m) => {
-                const label = memberLabel(m);
-                const isSelected = m.name === g.selected;
-                const tier = m.breaker_open ? 'down' : getLatencyTier(m.latency_ms, m.state);
-                const proto = classifyMemberProtocol(m);
-                return html`
-                  <button
-                    type="button"
-                    class="proxy-card ${isSelected ? 'active' : ''} ${p.canSwitch ? 'switchable' : ''}"
-                    aria-pressed=${isSelected ? 'true' : 'false'}
-                    title=${label}
-                    ?disabled=${p.busy || !p.canSwitch}
-                    @click=${() => p.canSwitch && !p.busy && p.onSelectMember(g.name, m.name)}
-                  >
-                    <span class="proxy-top">
-                      <span class="proxy-name truncate">${label}</span>
-                      ${isSelected
-                        ? html`<span class="check-badge" aria-hidden="true">${icons.check(10)}</span>`
-                        : ''}
-                    </span>
-                    <span class="proxy-foot">
-                      <span class="proxy-meta mono truncate">${proto?.badge ?? ''}</span>
-                      <span class="proxy-rtt lat-${tier} mono tabular">${formatNodeDelay(m)}</span>
-                    </span>
-                  </button>
-                `;
-              })}
-            </div>
-          `}
+      <div class="kv-list">
+        <button type="button" class="kv-row-btn" @click=${p.onOpenConnections}>
+          <span class="kv-label">${t('nav.connections')}</span>
+          <span class="kv-value mono tabular">${p.activeSessions}</span>
+        </button>
+
+        <div class="kv-row">
+          <span class="kv-label">${t('overview.sessionTotal')}</span>
+          <span class="kv-value mono tabular">
+            ↑ ${formatBytes(p.totalUp ?? 0)}  ↓ ${formatBytes(p.totalDown ?? 0)}
+          </span>
+        </div>
+
+        <button type="button" class="kv-row-btn" @click=${p.onOpenRules}>
+          <span class="kv-label">${t('rules.tableTitle')}</span>
+          <span class="kv-value mono tabular">${p.rulesCount > 0 ? p.rulesCount : '--'}</span>
+        </button>
+      </div>
+
+      <div class="session-divider" aria-hidden="true"></div>
+
+      <div class="session-actions">
+        <button type="button" class="action-nav-row" @click=${p.onOpenOutbounds}>
+          <span class="action-nav-left">
+            <span class="action-dot ok" aria-hidden="true"></span>
+            <span>${t('nav.outbounds')}</span>
+          </span>
+          <span class="action-nav-right mono tabular">${p.groupsCount > 0 ? p.groupsCount : '--'} ›</span>
+        </button>
+
+        <button type="button" class="action-nav-row" @click=${p.onOpenDiagnostics}>
+          <span class="action-nav-left">
+            <span class="action-dot" aria-hidden="true"></span>
+            <span>${t('nav.diagnostics')}</span>
+          </span>
+          <span class="action-nav-right">›</span>
+        </button>
+      </div>
     </section>
   `;
 }
