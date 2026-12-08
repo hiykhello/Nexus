@@ -111,6 +111,29 @@ if [ -n "$APP_BIN" ]; then
     install -m 0755 "$HELPER_CORE" "$APP_ROOT/Contents/Helpers/nexus"
     install -m 0644 "$GUI_DAEMON_PLIST" "$APP_ROOT/Contents/Library/LaunchDaemons/org.nexus.apple.daemon.plist"
     install -m 0644 "$ROOT/packaging/desktop/nexus-desktop.svg" "$APP_ROOT/Contents/Resources/nexus-desktop.svg"
+    ICON_PLIST_ENTRY=""
+    if [ "$(uname -s)" = "Darwin" ] && command -v iconutil >/dev/null 2>&1 && command -v sips >/dev/null 2>&1; then
+        ICON_WORK="$STAGE/icon-work"
+        ICONSET="$ICON_WORK/AppIcon.iconset"
+        mkdir -p "$ICONSET"
+        MASTER_PNG="$ICON_WORK/master-1024.png"
+        if command -v rsvg-convert >/dev/null 2>&1; then
+            rsvg-convert -w 1024 -h 1024 "$ROOT/packaging/desktop/nexus-desktop.svg" -o "$MASTER_PNG" || true
+        elif command -v qlmanage >/dev/null 2>&1; then
+            qlmanage -t -s 1024 -o "$ICON_WORK" "$ROOT/packaging/desktop/nexus-desktop.svg" >/dev/null 2>&1 || true
+            [ -f "$ICON_WORK/nexus-desktop.svg.png" ] && mv "$ICON_WORK/nexus-desktop.svg.png" "$MASTER_PNG"
+        fi
+        if [ -f "$MASTER_PNG" ]; then
+            for sz in 16 32 128 256 512; do
+                sips -z "$sz" "$sz" "$MASTER_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1
+                sz2=$((sz * 2))
+                sips -z "$sz2" "$sz2" "$MASTER_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1
+            done
+            if iconutil -c icns "$ICONSET" -o "$APP_ROOT/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
+                ICON_PLIST_ENTRY=$'    <key>CFBundleIconFile</key>\n    <string>AppIcon</string>'
+            fi
+        fi
+    fi
     if [ -d "$XCFW_PATH" ]; then
         MACOS_SLICE="$(find "$XCFW_PATH" -mindepth 2 -maxdepth 2 -type d -name 'NexusCoreC.framework' -path '*/macos-*' | head -n 1)"
         [ -n "$MACOS_SLICE" ] || { echo "error: macOS NexusCoreC.framework slice not found under $XCFW_PATH" >&2; exit 1; }
@@ -129,7 +152,8 @@ if [ -n "$APP_BIN" ]; then
     <string>Nexus</string>
     <key>CFBundleExecutable</key>
     <string>Nexus</string>
-    <key>CFBundleIdentifier</key>
+${ICON_PLIST_ENTRY:+${ICON_PLIST_ENTRY}
+}    <key>CFBundleIdentifier</key>
     <string>org.nexus.apple</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>

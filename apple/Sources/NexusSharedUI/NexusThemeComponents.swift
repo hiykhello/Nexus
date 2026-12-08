@@ -322,4 +322,98 @@ public struct StatusBadgeView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+/// Architectural Sage-Neutral Nexus Monolith N-Bridge emblem shared across macOS and iOS chrome.
+public struct NexusBrandMark: View {
+    public let size: CGFloat
+
+    public init(size: CGFloat = 24) {
+        self.size = size
+    }
+
+    public var body: some View {
+        Canvas { ctx, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height) / 512.0
+            let ox = (canvasSize.width - 512.0 * s) * 0.5
+            let oy = (canvasSize.height - 512.0 * s) * 0.5
+            let pt: (CGFloat, CGFloat) -> CGPoint = { CGPoint(x: ox + $0 * s, y: oy + $1 * s) }
+            let rect: (CGFloat, CGFloat, CGFloat, CGFloat) -> CGRect = {
+                CGRect(x: ox + $0 * s, y: oy + $1 * s, width: $2 * s, height: $3 * s)
+            }
+
+            let plate = Path(roundedRect: rect(16, 16, 480, 480), cornerRadius: 116 * s, style: .continuous)
+            ctx.fill(plate, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.133, green: 0.212, blue: 0.196), location: 0.0),
+                    .init(color: Color(red: 0.090, green: 0.141, blue: 0.133), location: 0.52),
+                    .init(color: Color(red: 0.059, green: 0.098, blue: 0.090), location: 1.0),
+                ]),
+                startPoint: pt(102, 0), endPoint: pt(410, 512)
+            ))
+            ctx.fill(plate, with: .radialGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.486, green: 0.690, blue: 0.651).opacity(0.30), location: 0.0),
+                    .init(color: Color(red: 0.310, green: 0.435, blue: 0.412).opacity(0.08), location: 0.55),
+                    .init(color: .clear, location: 1.0),
+                ]),
+                center: pt(328, 102), startRadius: 0, endRadius: 330 * s
+            ))
+
+            let rim = Path(roundedRect: rect(18, 18, 476, 476), cornerRadius: 114 * s, style: .continuous)
+            ctx.stroke(rim, with: .linearGradient(
+                Gradient(colors: [
+                    Color(red: 0.643, green: 0.812, blue: 0.776).opacity(0.54),
+                    Color(red: 0.369, green: 0.522, blue: 0.490).opacity(0.22),
+                    Color(red: 0.518, green: 0.690, blue: 0.655).opacity(0.24),
+                ]),
+                startPoint: pt(256, 18), endPoint: pt(256, 494)
+            ), lineWidth: max(0.8, 3.5 * s))
+
+            var bridge = Path()
+            bridge.move(to: pt(150, 158))
+            bridge.addLine(to: pt(362, 354))
+            bridge.addLine(to: pt(362, 248))
+            ctx.stroke(bridge, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.714, green: 0.890, blue: 0.851), location: 0.0),
+                    .init(color: Color(red: 0.467, green: 0.671, blue: 0.627), location: 0.52),
+                    .init(color: Color(red: 0.322, green: 0.482, blue: 0.451), location: 1.0),
+                ]),
+                startPoint: pt(150, 158), endPoint: pt(362, 354)
+            ), style: StrokeStyle(lineWidth: 60 * s, lineCap: .round, lineJoin: .round))
+
+            var shadow = Path()
+            shadow.move(to: pt(180, 144.9))
+            shadow.addLine(to: pt(218, 180.0))
+            shadow.addLine(to: pt(218, 261.7))
+            shadow.addLine(to: pt(180, 226.6))
+            shadow.closeSubpath()
+            ctx.fill(shadow, with: .linearGradient(
+                Gradient(colors: [Color(red: 0.035, green: 0.067, blue: 0.059).opacity(0.52), .clear]),
+                startPoint: pt(180, 200), endPoint: pt(218, 200)
+            ))
+
+            let pillar = Path(roundedRect: rect(120, 128, 60, 256), cornerRadius: 30 * s, style: .continuous)
+            ctx.fill(pillar, with: .linearGradient(
+                Gradient(colors: [
+                    Color(red: 0.973, green: 0.984, blue: 0.980),
+                    Color(red: 0.824, green: 0.875, blue: 0.859),
+                ]),
+                startPoint: pt(132, 128), endPoint: pt(168, 384)
+            ))
+
+            let orb = Path(ellipseIn: rect(331, 127, 62, 62))
+            ctx.fill(orb, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: Color(red: 0.541, green: 0.949, blue: 0.784), location: 0.0),
+                    .init(color: Color(red: 0.204, green: 0.827, blue: 0.600), location: 0.48),
+                    .init(color: Color(red: 0.078, green: 0.620, blue: 0.443), location: 1.0),
+                ]),
+                startPoint: pt(346, 130), endPoint: pt(378, 186)
+            ))
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
 #endif

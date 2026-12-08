@@ -49,6 +49,14 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                NexusBrandMark(size: 20)
+                Text("Nexus")
+                    .font(.subheadline.weight(.bold))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 2)
+
             heroStatusCard
 
             if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {

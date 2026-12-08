@@ -24,6 +24,17 @@ struct DashboardView: View {
                     .tag(section)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+            .safeAreaInset(edge: .top) {
+                HStack(spacing: 8) {
+                    NexusBrandMark(size: 24)
+                    Text("Nexus")
+                        .font(.headline.weight(.bold))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+            }
             .safeAreaInset(edge: .bottom) {
                 SidebarStatusFooter(model: model)
             }
