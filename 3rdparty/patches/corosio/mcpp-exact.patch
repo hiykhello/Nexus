@@ -1,5 +1,5 @@
---- a/corosio-eaaf56867f840ca30c7e3a8146e4b09525c59a2d/include/boost/corosio/detail/thread_local_ptr.hpp
-+++ b/corosio-eaaf56867f840ca30c7e3a8146e4b09525c59a2d/include/boost/corosio/detail/thread_local_ptr.hpp
+--- a/corosio-5eb259f64974d9de9290e36d2f1e6480b5f9f494/include/boost/corosio/detail/thread_local_ptr.hpp
++++ b/corosio-5eb259f64974d9de9290e36d2f1e6480b5f9f494/include/boost/corosio/detail/thread_local_ptr.hpp
 @@ -79,7 +79,7 @@
  template<class T>
  class thread_local_ptr
@@ -38,8 +38,8 @@
  
  #endif
  
---- a/corosio-eaaf56867f840ca30c7e3a8146e4b09525c59a2d/include/boost/corosio/native/detail/uring/uring_types.hpp
-+++ b/corosio-eaaf56867f840ca30c7e3a8146e4b09525c59a2d/include/boost/corosio/native/detail/uring/uring_types.hpp
+--- a/corosio-5eb259f64974d9de9290e36d2f1e6480b5f9f494/include/boost/corosio/native/detail/uring/uring_types.hpp
++++ b/corosio-5eb259f64974d9de9290e36d2f1e6480b5f9f494/include/boost/corosio/native/detail/uring/uring_types.hpp
 @@ -109,7 +109,9 @@
      uring_read_op rd_;
      uring_write_op wr_;

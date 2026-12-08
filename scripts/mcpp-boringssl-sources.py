@@ -15,10 +15,10 @@ import re
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 PATCHED_SOURCES = ("crypto/x509/x_pubkey.cc",)
-REVISION = "7cab6966a0e9a601555f55ff0d84fc57e10b9c6b"
-SHA256 = "3913436624eb5a5da954df52ff7aa7679747d8a5b22433a8ee337fb1ea9e4590"
+REVISION = "9c0e2c3d9b4a4ba34906f49a611514e32a2a422b"
+SHA256 = "57951d43dec3d3bf77ebb6bffbc32e911c0bb6b044f7394a6c6749dd61920ef1"
 DESCRIPTOR = ROOT / "3rdparty/mcpp-index/pkgs/b/boringssl-crypto.lua"
 GROUPS = ("BCM_SOURCES", "BCM_SOURCES_ASM", "CRYPTO_SOURCES", "CRYPTO_SOURCES_ASM")
 

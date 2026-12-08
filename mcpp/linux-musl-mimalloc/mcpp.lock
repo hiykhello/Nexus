@@ -23,13 +23,13 @@ version = "1.8.9"
 source  = "index+mcpplibs@1.8.9"
 hash    = "fnv1a:9cab81799cc16fe3"
 
-[package."boringssl-crypto+p8760df02fab8"]
+[package."boringssl-crypto+p039a214ec330"]
 namespace = "mcpplibs"
-version = "0.1.7"
-source  = "index+mcpplibs@0.1.7"
-hash    = "fnv1a:4665340c9e7c6501"
-variant = "8760df02fab8a4c35d56395b5aa61020aaa3aeea963feca6b0cdebda443d3109"
-patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch#sha256:f027d72dcf4f01014f2380bc475fc3d70bbc96d1eea76785b3a25f0ed54cdb1c"]
+version = "0.1.8"
+source  = "index+mcpplibs@0.1.8"
+hash    = "fnv1a:8f15a6774b1bfd8c"
+variant = "039a214ec330f9ac84409c566b9561d1fc4f5ce0ea092a3d6fab86998957e125"
+patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch#sha256:e93e279c5db0e196c9ad06d18256792e69bb6106bfc53cc4c9a5db6676429587"]
 
 [package."brotli"]
 namespace = "mcpplibs"
@@ -37,21 +37,21 @@ version = "1.2.1"
 source  = "index+mcpplibs@1.2.1"
 hash    = "fnv1a:2019e4d0974c138b"
 
-[package."capy+pcb8c17fbaaa9"]
+[package."capy+p8006c65badf3"]
 namespace = "mcpplibs"
-version = "0.2.16"
-source  = "index+mcpplibs@0.2.16"
-hash    = "fnv1a:30445b9cc7307532"
-variant = "cb8c17fbaaa93587a00cf127ca67aa5460165e24ff2e765570674b8efcf82c58"
-patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:d201c3d851bdd53b041b8c6ef951ce35e8e7ed2e929c2a9ef2907e3d897b3f23"]
+version = "0.2.17"
+source  = "index+mcpplibs@0.2.17"
+hash    = "fnv1a:759eb208e8b14257"
+variant = "8006c65badf34f8e2eb837d0cdc6bf0d2900528ccf56c4543dcd19bc553b98b7"
+patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:0743f4000dbd4e68096d7005569c446b0e15551bd55a2a8d790295fe2bc1ea24"]
 
-[package."corosio+pd86c0762d005"]
+[package."corosio+pd37489ef36f4"]
 namespace = "mcpplibs"
-version = "0.3.20"
-source  = "index+mcpplibs@0.3.20"
-hash    = "fnv1a:328e035b24cda348"
-variant = "d86c0762d00537efcffd9486e72aaf51cfc239789b7cb97e82db968c88c6705c"
-patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:c7a656985f57214313910965aac91450cc9ec1a7bbff0f452b4d937e18a0a1ac"]
+version = "0.3.21"
+source  = "index+mcpplibs@0.3.21"
+hash    = "fnv1a:5c2d3f92e61df0af"
+variant = "d37489ef36f4be303c52e0b4b237d996b8e8f4c36df3d4ed8d87ce3425e19abf"
+patches = ["../../3rdparty/patches/corosio/mcpp-exact.patch#sha256:947d00e35b2674a242730aad0f4755507b4e743a49feff751570c87ca307ad53"]
 
 [package."glaze-kdl"]
 namespace = "mcpplibs"
