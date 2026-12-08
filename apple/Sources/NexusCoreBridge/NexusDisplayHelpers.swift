@@ -205,10 +205,18 @@ public enum NexusDisplayCopy {
     public static func restartReasonTitle(_ rawReason: String) -> String {
         switch rawReason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "listeners", "inbounds": return "监听入站"
-        case "dns": return "DNS"
+        case "dns", "dns-listen", "dns-fakeip", "dns-root": return "DNS"
         case "tun": return "TUN"
+        case "endpoints": return "端点"
         case "workers": return "工作线程"
         case "control", "control_api": return "控制接口"
+        case "state": return "状态存储"
+        case "log": return "日志"
+        case "ntp": return "NTP"
+        case "services": return "本地服务"
+        case "routing": return "路由"
+        case "outbounds": return "出站"
+        case "certificate-provider": return "证书提供者"
         default:
             let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? "配置变更" : trimmed

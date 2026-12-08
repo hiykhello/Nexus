@@ -112,6 +112,9 @@ public struct ProxyNodeCard: View {
 
     private var resolvedSubtitle: String {
         if !subtitle.isEmpty { return subtitle }
+        if let proto = member.protocolName?.trimmingCharacters(in: .whitespacesAndNewlines), !proto.isEmpty {
+            return proto.uppercased()
+        }
         return canSelect ? "" : "自动"
     }
 
@@ -233,14 +236,14 @@ public struct ProxyNodeCard: View {
                 Button {
                     onSelect()
                 } label: {
-                    Label("切换至此节点", systemImage: "checkmark.circle")
+                    Label("切换至此出站", systemImage: "checkmark.circle")
                 }
             }
             if let onProbe {
                 Button {
                     onProbe()
                 } label: {
-                    Label("单节点测速", systemImage: "bolt.horizontal")
+                    Label("单出站测速", systemImage: "bolt.horizontal")
                 }
                 .disabled(isProbing)
             }
@@ -298,8 +301,8 @@ private struct ProxyCardProbeButton: View {
         #if os(macOS)
         .onHover { isHovered = $0 }
         #endif
-        .nexusTooltip("单节点测速")
-        .accessibilityLabel(isProbing ? "测速中" : "单节点测速")
+        .nexusTooltip("单出站测速")
+        .accessibilityLabel(isProbing ? "测速中" : "单出站测速")
     }
 }
 #endif

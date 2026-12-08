@@ -127,7 +127,6 @@ export component ThemeStudioCard inherits Rectangle {
                     root.prefs-changed();
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
         }
 
         HorizontalLayout {
@@ -145,7 +144,6 @@ export component ThemeStudioCard inherits Rectangle {
                     root.prefs-changed();
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
         }
 
         HorizontalLayout {
@@ -156,7 +154,7 @@ export component ThemeStudioCard inherits Rectangle {
                 horizontal-stretch: 1;
                 vertical-stretch: 0;
                 spacing: 6px;
-                AccentChip { label: I18n.t("灰绿", "Sage"); swatch-color: Theme.accent-color-for(AccentPreset.sage); selected: Theme.accent-preset == AccentPreset.sage; chosen => { Theme.accent-preset = AccentPreset.sage; root.prefs-changed(); } }
+                AccentChip { label: Theme.is-amber ? I18n.t("默认", "Default") : I18n.t("灰绿", "Sage"); swatch-color: Theme.accent-color-for(AccentPreset.sage); selected: Theme.accent-preset == AccentPreset.sage; chosen => { Theme.accent-preset = AccentPreset.sage; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("蓝", "Blue"); swatch-color: Theme.accent-color-for(AccentPreset.ocean); selected: Theme.accent-preset == AccentPreset.ocean; chosen => { Theme.accent-preset = AccentPreset.ocean; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("绿", "Green"); swatch-color: Theme.accent-color-for(AccentPreset.emerald); selected: Theme.accent-preset == AccentPreset.emerald; chosen => { Theme.accent-preset = AccentPreset.emerald; root.prefs-changed(); } }
                 AccentChip { label: I18n.t("紫", "Purple"); swatch-color: Theme.accent-color-for(AccentPreset.violet); selected: Theme.accent-preset == AccentPreset.violet; chosen => { Theme.accent-preset = AccentPreset.violet; root.prefs-changed(); } }
@@ -184,6 +182,7 @@ export component ThemeStudioCard inherits Rectangle {
 
             NexusOpacitySlider {
                 horizontal-stretch: 1;
+                a11y-label: I18n.t("透明度", "Opacity");
                 value <=> Theme.window-opacity;
                 changed-value(v) => {
                     root.prefs-changed();

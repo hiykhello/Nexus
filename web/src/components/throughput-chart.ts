@@ -1,4 +1,4 @@
-import { css, html } from 'lit';
+import { css, html, svg } from 'lit';
 import { formatRate, type OnsetMarker, type RateSample } from '../api.ts';
 import { t } from '../i18n.ts';
 import {
@@ -142,7 +142,7 @@ export function renderSpeedCards(p: {
   );
   const rxWave = buildSmoothWavePaths(rxSamples, 420, 140, 1024, sharedPeak);
   const txWave = buildSmoothWavePaths(txSamples, 420, 140, 1024, sharedPeak);
-  const markers = mapOnsetMarkersToX(p.onsetMarkers, p.history.slice(-28), 420);
+  const markers = mapOnsetMarkersToX(p.onsetMarkers, p.history.slice(-60), 420);
   const downParts = splitRateParts(p.downRate);
   const upParts = splitRateParts(p.upRate);
   const chartAria = formatChartAriaSummary(formatRate(sharedPeak), markers, t);
@@ -188,12 +188,12 @@ export function renderSpeedCards(p: {
           viewBox="0 0 420 140"
           preserveAspectRatio="none"
         >
-          <line x1="0" y1="35" x2="420" y2="35" stroke="var(--hairline)" stroke-width="1" vector-effect="non-scaling-stroke" />
-          <line x1="0" y1="70" x2="420" y2="70" stroke="var(--hairline)" stroke-width="1" vector-effect="non-scaling-stroke" />
-          <line x1="0" y1="105" x2="420" y2="105" stroke="var(--hairline)" stroke-width="1" vector-effect="non-scaling-stroke" />
+          <line x1="0" y1="35" x2="420" y2="35" stroke="var(--hairline)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke" />
+          <line x1="0" y1="70" x2="420" y2="70" stroke="var(--hairline)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke" />
+          <line x1="0" y1="105" x2="420" y2="105" stroke="var(--hairline)" stroke-width="1" stroke-dasharray="3 4" vector-effect="non-scaling-stroke" />
           <line x1="0" y1="139" x2="420" y2="139" stroke="var(--hairline)" stroke-width="1" vector-effect="non-scaling-stroke" />
           ${rxWave.hasSignal
-            ? html`
+            ? svg`
                 <path d=${rxWave.area} fill="var(--down)" style="fill-opacity:var(--wave-fill-opacity,0.13)"></path>
                 <path
                   d=${rxWave.line}
@@ -207,7 +207,7 @@ export function renderSpeedCards(p: {
               `
             : ''}
           ${txWave.hasSignal
-            ? html`
+            ? svg`
                 <path d=${txWave.area} fill="var(--upload)" style="fill-opacity:var(--wave-fill-opacity,0.12)"></path>
                 <path
                   d=${txWave.line}
@@ -221,7 +221,7 @@ export function renderSpeedCards(p: {
               `
             : ''}
           ${!hasAny
-            ? html`
+            ? svg`
                 <line
                   x1="0"
                   y1="136"
@@ -235,7 +235,7 @@ export function renderSpeedCards(p: {
               `
             : ''}
           ${markers.map(
-            (m) => html`
+            (m) => svg`
               <line
                 x1=${m.x.toFixed(1)}
                 y1="10"

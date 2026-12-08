@@ -41,6 +41,7 @@ component InboundProtoCard inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 NexusSwitch {
+                    a11y-label: root.title;
                     checked <=> root.enabled;
                 }
             }

@@ -335,11 +335,11 @@ namespace desktop_ui_helpers {
         ctx.ui.on_log_sev_filter_changed([&ctx](slint::SharedString sev) { ctx.log_models.set_sev_filter(std::string(sev)); });
         ctx.ui.on_filter_logs_search([&ctx](slint::SharedString q) { ctx.log_models.set_search(std::string_view(q)); });
         ctx.ui.on_refresh_logs([&ctx] {
-            std::string domain(ctx.ui.get_log_domain_filter()), search(ctx.ui.get_log_search()), level(ctx.ui.get_log_level());
+            std::string domain(ctx.ui.get_log_domain_filter()), search(ctx.ui.get_log_search());
             ctx.log_models.set_domain_filter(domain);
             ctx.log_models.set_search(search);
-            ctx.worker.post([&ctx, level = std::move(level), domain = std::move(domain), search = std::move(search)] {
-                auto reply = ctx.http_ctrl.logs(level, domain, search, 0, 200);
+            ctx.worker.post([&ctx, domain = std::move(domain), search = std::move(search)] {
+                auto reply = ctx.http_ctrl.logs("", domain, search, 0, 200);
                 if (!reply.ok) return;
                 auto snap = desktop::parse_logs_json(reply.body);
                 std::uint64_t latest = snap.latest_seq;

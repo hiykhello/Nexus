@@ -9,11 +9,14 @@ import NexusCoreBridge
 ///   actions, clean rounded `8pt` quota bar, usage/expiry metadata, and URL readout
 public struct ProxiesSubscriptionsPane: View {
     public let workspace: WorkspaceDocument
+    public let refreshingSubscriptionIds: Set<String>
     public let onAddSubscription: (String, String, WorkspaceSubscriptionKind) -> Void
+    public let onEditSubscription: ((WorkspaceSubscriptionItem) -> Void)?
     public let onRefreshSubscription: (String) -> Void
     public let onDeleteSubscription: (String) -> Void
 
     @State private var showAddSheet: Bool = false
+    @State private var editingSubscription: WorkspaceSubscriptionItem?
     @State private var draftName: String = ""
     @State private var draftURL: String = ""
     @State private var draftKind: WorkspaceSubscriptionKind = .nodeList
@@ -23,12 +26,16 @@ public struct ProxiesSubscriptionsPane: View {
 
     public init(
         workspace: WorkspaceDocument,
+        refreshingSubscriptionIds: Set<String> = [],
         onAddSubscription: @escaping (String, String, WorkspaceSubscriptionKind) -> Void,
+        onEditSubscription: ((WorkspaceSubscriptionItem) -> Void)? = nil,
         onRefreshSubscription: @escaping (String) -> Void,
         onDeleteSubscription: @escaping (String) -> Void
     ) {
         self.workspace = workspace
+        self.refreshingSubscriptionIds = refreshingSubscriptionIds
         self.onAddSubscription = onAddSubscription
+        self.onEditSubscription = onEditSubscription
         self.onRefreshSubscription = onRefreshSubscription
         self.onDeleteSubscription = onDeleteSubscription
     }
@@ -41,6 +48,7 @@ public struct ProxiesSubscriptionsPane: View {
                 NexusCapsuleBadge("\(workspace.subscriptions.count)", tint: theme.secondaryInk, fill: theme.wellSurface)
                 Spacer()
                 Button {
+                    editingSubscription = nil
                     draftName = ""
                     draftURL = ""
                     draftKind = .nodeList
@@ -74,6 +82,14 @@ public struct ProxiesSubscriptionsPane: View {
                             SubscriptionBentoCard(
                                 subscription: sub,
                                 nodeCount: nodeCount,
+                                isRefreshing: refreshingSubscriptionIds.contains(sub.id),
+                                onEdit: onEditSubscription != nil ? {
+                                    editingSubscription = sub
+                                    draftName = sub.name
+                                    draftURL = WorkspaceSecretVault.hasAnyKeychainScheme(sub.url) ? "" : sub.url
+                                    draftKind = sub.kind
+                                    showAddSheet = true
+                                } : nil,
                                 onRefresh: { onRefreshSubscription(sub.id) },
                                 onDelete: { pendingDeleteSub = sub }
                             )
@@ -181,21 +197,28 @@ public struct ProxiesSubscriptionsPane: View {
             }
             .padding()
             .background(theme.canvasBackground)
-            .navigationTitle("添加订阅")
+            .navigationTitle(editingSubscription == nil ? "添加订阅" : "编辑订阅")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showAddSheet = false }
+                    Button("取消") { showAddSheet = false; editingSubscription = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加") {
+                    Button(editingSubscription == nil ? "添加" : "保存") {
                         let url = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !url.isEmpty {
+                        if var existing = editingSubscription, let onEditSubscription {
+                            existing.name = name.isEmpty ? existing.name : name
+                            if !url.isEmpty { existing.url = url }
+                            existing.kind = draftKind
+                            onEditSubscription(existing)
+                            editingSubscription = nil
+                            showAddSheet = false
+                        } else if !url.isEmpty {
                             onAddSubscription(name.isEmpty ? "订阅" : name, url, draftKind)
                             showAddSheet = false
                         }
                     }
-                    .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(editingSubscription == nil && draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
@@ -208,10 +231,20 @@ public struct ProxiesSubscriptionsPane: View {
 private struct SubscriptionBentoCard: View {
     let subscription: WorkspaceSubscriptionItem
     let nodeCount: Int
+    let isRefreshing: Bool
+    let onEdit: (() -> Void)?
     let onRefresh: () -> Void
     let onDelete: () -> Void
 
     @Environment(\.nexusTheme) private var theme
+
+    private var updatedAtLabel: String? {
+        guard subscription.updatedAtMs > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(subscription.updatedAtMs) / 1000.0)
+        let cal = Calendar(identifier: .gregorian)
+        let c = cal.dateComponents([.month, .day, .hour, .minute], from: date)
+        return String(format: "%02d-%02d %02d:%02d", c.month ?? 1, c.day ?? 1, c.hour ?? 0, c.minute ?? 0)
+    }
 
     private var displayURL: String? {
         guard !subscription.url.isEmpty else { return nil }
@@ -240,6 +273,9 @@ private struct SubscriptionBentoCard: View {
         let barTint: Color = fraction >= 0.90
             ? theme.danger
             : (fraction >= 0.75 ? theme.warning : theme.signalEmeraldFill)
+        let barTextTint: Color = fraction >= 0.90
+            ? theme.danger
+            : (fraction >= 0.75 ? theme.warning : theme.signalEmerald)
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 8) {
@@ -252,7 +288,7 @@ private struct SubscriptionBentoCard: View {
 
                     HStack(spacing: 6) {
                         NexusCapsuleBadge(
-                            "\(nodeCount) 节点",
+                            "\(nodeCount) 出站",
                             tint: theme.accentText,
                             fill: theme.accentFill.opacity(theme.pillFillOpacity)
                         )
@@ -261,6 +297,13 @@ private struct SubscriptionBentoCard: View {
                             tint: theme.secondaryInk,
                             fill: theme.wellSurface
                         )
+                        if let updatedText = updatedAtLabel {
+                            NexusCapsuleBadge(
+                                updatedText,
+                                tint: theme.secondaryInk,
+                                fill: theme.wellSurface
+                            )
+                        }
                         if subscription.defaultDetourBroken {
                             NexusCapsuleBadge(
                                 "前置缺失",
@@ -274,13 +317,28 @@ private struct SubscriptionBentoCard: View {
                 Spacer(minLength: 6)
 
                 HStack(spacing: 8) {
-                    NexusCircleIconButton(
-                        systemImage: "arrow.clockwise",
-                        tint: theme.accentText,
-                        fill: theme.accentFill.opacity(theme.pillFillOpacity),
-                        tooltip: "更新订阅",
-                        action: onRefresh
-                    )
+                    if let onEdit {
+                        NexusCircleIconButton(
+                            systemImage: "pencil",
+                            tint: theme.secondaryInk,
+                            fill: theme.wellSurface,
+                            tooltip: "编辑订阅",
+                            action: onEdit
+                        )
+                    }
+                    if isRefreshing {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 34, height: 34)
+                    } else {
+                        NexusCircleIconButton(
+                            systemImage: "arrow.clockwise",
+                            tint: theme.accentText,
+                            fill: theme.accentFill.opacity(theme.pillFillOpacity),
+                            tooltip: "更新订阅",
+                            action: onRefresh
+                        )
+                    }
                     NexusCircleIconButton(
                         systemImage: "trash",
                         tint: theme.danger,
@@ -320,10 +378,10 @@ private struct SubscriptionBentoCard: View {
                                     .foregroundStyle(Color.primary)
                                 Text(String(format: "%.0f%%", fraction * 100))
                                     .font(.caption2.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(barTint)
+                                    .foregroundStyle(barTextTint)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(barTint.opacity(theme.pillFillOpacity), in: Capsule())
+                                    .background(barTextTint.opacity(theme.pillFillOpacity), in: Capsule())
                             }
                             Spacer(minLength: 4)
                             if let expiry = expiryInfo {

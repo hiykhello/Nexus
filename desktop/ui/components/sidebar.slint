@@ -292,24 +292,24 @@ export component Sidebar inherits Rectangle {
 
         NavRailItem {
             icon: @image-url("../icons/overview.svg");
-            label: I18n.t("仪表盘", "Dashboard");
-            tip-text: I18n.t("仪表盘", "Dashboard") + " (" + Shortcuts.format-full(Shortcuts.tab-overview) + ")";
+            label: I18n.t("概览", "Overview");
+            tip-text: I18n.t("概览", "Overview") + " (" + Shortcuts.format-full(Shortcuts.tab-overview) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 0;
             triggered => { root.active-tab = 0; }
         }
         NavRailItem {
             icon: @image-url("../icons/groups.svg");
-            label: I18n.t("代理", "Proxies");
-            tip-text: I18n.t("代理", "Proxies") + " (" + Shortcuts.format-full(Shortcuts.tab-profiles) + ")";
+            label: I18n.t("出站", "Outbounds");
+            tip-text: I18n.t("出站", "Outbounds") + " (" + Shortcuts.format-full(Shortcuts.tab-profiles) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 1;
             triggered => { root.active-tab = 1; root.refresh-groups(); root.refresh-profiles(); }
         }
         NavRailItem {
-            icon: @image-url("../icons/profiles.svg");
-            label: I18n.t("订阅", "Subscriptions");
-            tip-text: I18n.t("订阅", "Subscriptions") + " (" + Shortcuts.format-full(Shortcuts.tab-groups) + ")";
+            icon: @image-url("../icons/inbound.svg");
+            label: I18n.t("入站", "Inbounds");
+            tip-text: I18n.t("入站", "Inbounds") + " (" + Shortcuts.format-full(Shortcuts.tab-groups) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 2;
             triggered => { root.active-tab = 2; root.refresh-profiles(); }
@@ -323,9 +323,9 @@ export component Sidebar inherits Rectangle {
             triggered => { root.active-tab = 3; root.refresh-profiles(); }
         }
         NavRailItem {
-            icon: @image-url("../icons/config.svg");
-            label: I18n.t("DNS 与入站", "DNS & Inbounds");
-            tip-text: I18n.t("DNS 与入站", "DNS & Inbounds") + " (" + Shortcuts.format-full(Shortcuts.tab-dns-host) + ")";
+            icon: @image-url("../icons/dns.svg");
+            label: "DNS";
+            tip-text: "DNS (" + Shortcuts.format-full(Shortcuts.tab-dns-host) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 4;
             triggered => { root.active-tab = 4; root.refresh-profiles(); }

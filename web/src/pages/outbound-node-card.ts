@@ -292,10 +292,12 @@ export function renderEndpointCard(p: {
         <span
           class="muted tabular truncate"
           style="font-size:11.5px"
-          title=${`${ep.interface_name ?? info.label}${typeof ep.peers === 'number' ? ` · ${t('outbounds.endpoint.peers', { count: ep.peers })}` : ''}`}
+          title=${`${ep.interface_name ?? info.label}${ep.addresses?.length ? ` · ${ep.addresses.join(', ')}` : ''}${typeof ep.peers === 'number' ? ` · ${t('outbounds.endpoint.peers', { count: ep.peers })}` : ''}${ep.detail ? ` · ${ep.detail}` : ''}`}
         >
           ${ep.interface_name ? html`<span class="mono">${ep.interface_name}</span>` : info.label}
+          ${ep.addresses?.length ? html` · <span class="mono">${ep.addresses[0]}</span>` : ''}
           ${typeof ep.peers === 'number' ? ` · ${t('outbounds.endpoint.peers', { count: ep.peers })}` : ''}
+          ${ep.detail ? ` · ${ep.detail}` : ''}
         </span>
         ${!info.isServer && p.onProbe
           ? html`

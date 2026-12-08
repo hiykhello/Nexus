@@ -21,9 +21,19 @@ export function connectionOutboundTone(outbound: string): 'ok' | 'err' | 'accent
 }
 
 export const connectionDrawerStyles = css`
-  .drawer-card { display: flex; flex-direction: column; gap: 14px; }
+  .drawer-scrim {
+    position: fixed; inset: 0; z-index: 90; background: var(--scrim);
+    display: flex; justify-content: flex-end; align-items: stretch;
+  }
+  .drawer-card {
+    width: min(440px, 100vw); height: 100%; overflow-y: auto; overscroll-behavior: contain;
+    background: var(--overlay); border-left: 1px solid var(--hairline);
+    padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    transition: transform 170ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms ease-out;
+  }
+  @starting-style { .drawer-scrim { opacity: 0; } .drawer-card { transform: translateX(24px); opacity: 0; } }
   .drawer-meta {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 18px;
+    display: grid; grid-template-columns: 1fr; gap: 12px;
     border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline);
     padding: 14px 16px; font-size: 13px;
   }
@@ -56,6 +66,12 @@ export const connectionDrawerStyles = css`
     .conn-row:hover:not(.selected) { background: var(--inset); border-color: var(--hairline-strong); }
   }
   @media (max-width: 780px) {
+    .drawer-scrim { align-items: flex-end; }
+    .drawer-card {
+      width: 100%; height: auto; max-height: 82dvh;
+      border-left: none; border-top: 1px solid var(--hairline);
+      border-radius: 12px 12px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom));
+    }
     .conn-row { flex-direction: column; align-items: stretch; gap: 10px; }
     .conn-side { justify-content: space-between; }
     .conn-traffic { align-items: flex-start; flex: 1; min-width: 0; }
@@ -186,7 +202,8 @@ export function renderConnectionDrawer(
   const outTone = connectionOutboundTone(outboundRaw);
 
   return html`
-    <section class="bento-panel drawer-card" role="region" aria-label=${t('connections.detail')}>
+    <div class="drawer-scrim" @click=${(e: Event) => e.target === e.currentTarget && handlers.onDismiss()}>
+    <section class="drawer-card" role="dialog" aria-modal="true" aria-label=${t('connections.detail')}>
       <div class="row between">
         <div class="row" style="min-width:0">
           <strong style="font-size:15.5px">${t('connections.detail')}</strong>
@@ -260,5 +277,6 @@ export function renderConnectionDrawer(
         </div>
       </div>
     </section>
+    </div>
   `;
 }

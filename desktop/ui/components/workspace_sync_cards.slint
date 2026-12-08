@@ -140,14 +140,14 @@ export component WorkspaceUdpProbeCard inherits Rectangle {
             NexusButton {
                 btn-height: 34px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
-                label: "DNS UDP";
+                label: I18n.t("DNS 检测", "DNS UDP");
                 enabled: !WorkspaceState.udp-probe-busy;
                 clicked => { WorkspaceState.run-udp-probe("dns"); }
             }
             NexusButton {
                 btn-height: 34px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
-                label: "NTP UDP";
+                label: I18n.t("NTP 检测", "NTP UDP");
                 enabled: !WorkspaceState.udp-probe-busy;
                 clicked => { WorkspaceState.run-udp-probe("ntp"); }
             }

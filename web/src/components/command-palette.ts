@@ -2,9 +2,11 @@ import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
   formatErrorMessage,
+  formatNodeState,
   formatRuleAction,
   formatTargetLabel,
   getLatencyTier,
+  groupLabel,
   memberLabel,
   modeOutboundLabel,
   nexusApi,
@@ -40,7 +42,7 @@ export class NexusCommandPalette extends LitElement {
       .panel { width: min(588px, 100%); max-height: 78dvh; background: var(--overlay); border: 1px solid var(--hairline); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; transition: opacity 170ms cubic-bezier(0.23, 1, 0.32, 1), transform 170ms cubic-bezier(0.23, 1, 0.32, 1); }
       @starting-style { .backdrop { opacity: 0; } .panel { opacity: 0; transform: scale(0.97); } }
       .input-row { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); transition: border-color 140ms ease-out; }
-      .input-row:focus-within { border-bottom-color: var(--primary-border); }
+      .input-row:focus-within { border-bottom-color: var(--primary-border); box-shadow: inset 0 -2px 0 var(--primary); }
       .input-row input { flex: 1; min-width: 0; border: none; background: transparent; border-radius: 0; padding: 4px 2px; font-size: 14px; color: var(--text); }
       .input-row input:focus-visible { outline: none; }
       .diag-card { margin: 12px 14px 4px; padding: 12px 14px; border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 7px; }
@@ -200,13 +202,15 @@ export class NexusCommandPalette extends LitElement {
     if (item.kind === 'node') {
       try {
         await nexusApi.selectGroup(item.group, item.member.name);
-        appStore.recordOnset(memberLabel(item.member), 'node');
+        const label = memberLabel(item.member);
+        appStore.recordOnset(label, 'node');
         this.groups = this.groups.map((g) =>
           g.name === item.group
             ? { ...g, selected: item.member.name, selected_display_name: item.member.display_name }
             : g,
         );
         appStore.setGroupsCache(this.groups);
+        appStore.notifyToast(label, 'ok');
         void appStore.refreshNow();
         this.close();
       } catch (err) {
@@ -221,21 +225,36 @@ export class NexusCommandPalette extends LitElement {
         const m = id.slice(5) as RouteMode;
         appStore.setModeLocal(await nexusApi.setMode(m));
         appStore.recordOnset(t(`overview.mode.${m}`), 'mode');
+        appStore.notifyToast(t('overview.modeUpdated', { mode: t(`overview.mode.${m}`) }), 'ok');
       } else if (id === 'action:probe') {
         const target = findProbeableGroup(this.groups);
-        if (!target) {
-          this.statusMsg = t('palette.noProbeGroup');
-          this.statusKind = 'err';
-          return;
+        if (target) {
+          await nexusApi.probeGroup(target.name);
+          appStore.notifyToast(t('outbounds.groupProbed', { group: groupLabel(target) }), 'ok');
+        } else {
+          const g0 = this.groups[0];
+          const mem = g0?.members.find((m) => m.name === g0.selected);
+          if (!mem) { this.statusMsg = t('palette.noProbeGroup'); this.statusKind = 'err'; return; }
+          const res = await nexusApi.probeOutbound(mem.name);
+          const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms} ms)` : '';
+          appStore.notifyToast(
+            t('outbounds.nodeProbed', { node: memberLabel(mem), state: formatNodeState(res.state), rtt }),
+            res.state === 'up' ? 'ok' : 'err',
+          );
         }
-        await nexusApi.probeGroup(target.name);
       } else if (id === 'action:flush-fakeip') {
-        await nexusApi.flushFakeIp();
+        const res = await nexusApi.flushFakeIp();
+        appStore.notifyToast(t('overview.flushedFakeip', { count: res.flushed }), 'ok');
       } else if (id === 'action:flush-dns') {
         await nexusApi.clearCache('dns');
+        appStore.notifyToast(t('overview.clearedDns'), 'ok');
       } else if (id === 'action:reload') {
-        await appStore.triggerReload();
+        const o = await appStore.triggerReload();
         appStore.recordOnset(t('chart.reloadLabel'), 'reload');
+        const msg = o.restart_required ? t('overview.reloadRestartRequired')
+          : o.state === 'succeeded' ? t('overview.reloadSucceeded')
+          : o.state === 'failed' ? t('overview.reloadFailed') : t('overview.reloaded');
+        appStore.notifyToast(msg, o.restart_required ? 'warn' : o.state === 'failed' ? 'err' : 'ok');
         void appStore.refreshNow();
       } else if (id.startsWith('theme:')) {
         appStore.setTheme(id.slice(6) as ThemePreference);
@@ -451,7 +470,7 @@ export class NexusCommandPalette extends LitElement {
                       @click=${() => void this.executeItem(item)}
                     >
                       <span class="item-main">
-                        ${gLabel
+                        ${this.groups.length > 1 && gLabel
                           ? html`<span class="badge group-pill" title=${gLabel}>${gLabel}</span>`
                           : ''}
                         <span class="truncate" title=${label}>${label}</span>

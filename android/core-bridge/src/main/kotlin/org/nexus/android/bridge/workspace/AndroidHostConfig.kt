@@ -41,11 +41,15 @@ enum class AndroidThemePreset(val wire: String) {
     }
 }
 
-enum class HostRuntimeAction {
-    NONE,
-    RELOAD_CORE,
-    RESTART_VPN,
+enum class AndroidAppLanguage(val wire: String) {
+    SYSTEM("system"), ZH("zh"), EN("en");
+    companion object {
+        fun fromWire(raw: String?): AndroidAppLanguage =
+            entries.firstOrNull { it.wire == raw?.trim()?.lowercase() } ?: SYSTEM
+    }
 }
+
+enum class HostRuntimeAction { NONE, RELOAD_CORE, RESTART_VPN }
 
 data class HostCommonConfig(
     val schemaVersion: Int = SCHEMA_VERSION,
@@ -106,6 +110,9 @@ data class AndroidHostSection(
     val excludeSelfFromVpn: Boolean = false,
     val allowBypass: Boolean = false,
     val bypassLan: Boolean = true,
+    val routeExcludeCidrs: List<String> = emptyList(),
+    val udpMapping: String = "address-port-dependent",
+    val udpFiltering: String = "",
     val appendHttpProxy: Boolean = false,
     val enableIpv6: Boolean = true,
     val autoStartOnBoot: Boolean = false,
@@ -113,6 +120,7 @@ data class AndroidHostSection(
     val oomSoftLimitMb: Int = 50,
     val screenOffPauseStats: Boolean = true,
     val themePreset: AndroidThemePreset = AndroidThemePreset.SYSTEM,
+    val appLanguage: AndroidAppLanguage = AndroidAppLanguage.SYSTEM,
     val dynamicColor: Boolean = false,
     val surfaceAlpha: Float = 1.0f,
     // E2EE WebDAV Sync settings (strictly local Layer 3 0600 host secrets; NEVER in workspace.json)
@@ -220,6 +228,9 @@ data class AndroidHostConfig(
                 put("exclude_self_from_vpn", android.excludeSelfFromVpn)
                 put("allow_bypass", android.allowBypass)
                 put("bypass_lan", android.bypassLan)
+                if (android.routeExcludeCidrs.isNotEmpty()) put("route_exclude_cidrs", WorkspaceJsonCodec.toJsonStringArray(android.routeExcludeCidrs))
+                if (android.udpMapping.isNotBlank()) put("udp_mapping", android.udpMapping)
+                if (android.udpFiltering.isNotBlank()) put("udp_filtering", android.udpFiltering)
                 put("append_http_proxy", android.appendHttpProxy)
                 put("enable_ipv6", android.enableIpv6)
                 put("auto_start_on_boot", android.autoStartOnBoot)
@@ -227,6 +238,7 @@ data class AndroidHostConfig(
                 put("oom_soft_limit_mb", android.oomSoftLimitMb)
                 put("screen_off_pause_stats", android.screenOffPauseStats)
                 put("theme_preset", android.themePreset.wire)
+                put("app_language", android.appLanguage.wire)
                 put("dynamic_color", android.dynamicColor)
                 put("surface_alpha", android.surfaceAlpha.coerceIn(0.50f, 1.0f).toDouble())
                 put("webdav_url", android.webdavUrl)
@@ -309,6 +321,9 @@ data class AndroidHostConfig(
                     excludeSelfFromVpn = a.optBoolean("exclude_self_from_vpn", false),
                     allowBypass = a.optBoolean("allow_bypass", false),
                     bypassLan = a.optBoolean("bypass_lan", true),
+                    routeExcludeCidrs = WorkspaceJsonCodec.readStringList(a.optJSONArray("route_exclude_cidrs")),
+                    udpMapping = a.optString("udp_mapping", "address-port-dependent").ifBlank { "address-port-dependent" },
+                    udpFiltering = a.optString("udp_filtering", ""),
                     appendHttpProxy = a.optBoolean("append_http_proxy", false),
                     enableIpv6 = a.optBoolean("enable_ipv6", true),
                     autoStartOnBoot = a.optBoolean("auto_start_on_boot", false),
@@ -316,6 +331,7 @@ data class AndroidHostConfig(
                     oomSoftLimitMb = a.optInt("oom_soft_limit_mb", 50).coerceIn(16, 512),
                     screenOffPauseStats = a.optBoolean("screen_off_pause_stats", true),
                     themePreset = AndroidThemePreset.fromWire(a.optString("theme_preset", AndroidThemePreset.SYSTEM.wire)),
+                    appLanguage = AndroidAppLanguage.fromWire(a.optString("app_language", AndroidAppLanguage.SYSTEM.wire)),
                     dynamicColor = a.optBoolean("dynamic_color", false),
                     surfaceAlpha = a.optDouble("surface_alpha", 1.0).let { if (it.isFinite()) it.toFloat().coerceIn(0.50f, 1.0f) else 1.0f },
                     webdavUrl = a.optString("webdav_url", ""),
@@ -451,45 +467,26 @@ data class AndroidHostConfig(
             val nc = next.common
             val httpProxyChangedUnderVpn = na.runMode == AndroidRunMode.VPN && na.appendHttpProxy &&
                 selectHttpProxyEndpoint(pa) != selectHttpProxyEndpoint(na)
-            if (pa.runMode != na.runMode ||
-                pa.tunMtu != na.tunMtu ||
-                pa.perAppMode != na.perAppMode ||
-                pa.perAppPackages.toSet() != na.perAppPackages.toSet() ||
-                pa.excludeSelfFromVpn != na.excludeSelfFromVpn ||
-                pa.allowBypass != na.allowBypass ||
-                pa.bypassLan != na.bypassLan ||
-                pa.enableIpv6 != na.enableIpv6 ||
-                pa.appendHttpProxy != na.appendHttpProxy ||
-                httpProxyChangedUnderVpn ||
-                pc.workers != nc.workers ||
-                pc.workersSpec != nc.workersSpec ||
+            if (pa.runMode != na.runMode || pa.tunMtu != na.tunMtu || pa.perAppMode != na.perAppMode ||
+                pa.perAppPackages.toSet() != na.perAppPackages.toSet() || pa.excludeSelfFromVpn != na.excludeSelfFromVpn ||
+                pa.allowBypass != na.allowBypass || pa.bypassLan != na.bypassLan ||
+                pa.routeExcludeCidrs.toSet() != na.routeExcludeCidrs.toSet() ||
+                pa.enableIpv6 != na.enableIpv6 || pa.appendHttpProxy != na.appendHttpProxy ||
+                httpProxyChangedUnderVpn || pc.workers != nc.workers || pc.workersSpec != nc.workersSpec ||
                 pc.workersMax != nc.workersMax
-            ) {
-                return HostRuntimeAction.RESTART_VPN
-            }
-            if (pa.enableLocalProxy != na.enableLocalProxy ||
-                pa.localListen != na.localListen ||
-                pa.enableHttp != na.enableHttp ||
-                pa.httpListen != na.httpListen ||
-                pa.enableSocks != na.enableSocks ||
-                pa.socksListen != na.socksListen ||
-                pa.allowLan != na.allowLan ||
-                pa.lanUsername != na.lanUsername ||
-                pa.lanPassword != na.lanPassword ||
-                prev.inbounds != next.inbounds ||
-                pc.logLevel != nc.logLevel ||
-                pc.autoDetectInterface != nc.autoDetectInterface ||
-                pc.findProcess != nc.findProcess ||
+            ) return HostRuntimeAction.RESTART_VPN
+            if (pa.enableLocalProxy != na.enableLocalProxy || pa.localListen != na.localListen ||
+                pa.enableHttp != na.enableHttp || pa.httpListen != na.httpListen ||
+                pa.enableSocks != na.enableSocks || pa.socksListen != na.socksListen ||
+                pa.allowLan != na.allowLan || pa.lanUsername != na.lanUsername || pa.lanPassword != na.lanPassword ||
+                pa.udpMapping != na.udpMapping || pa.udpFiltering != na.udpFiltering ||
+                prev.inbounds != next.inbounds || pc.logLevel != nc.logLevel ||
+                pc.autoDetectInterface != nc.autoDetectInterface || pc.findProcess != nc.findProcess ||
                 pc.maxEmittedOutbounds != nc.maxEmittedOutbounds
-            ) {
-                return HostRuntimeAction.RELOAD_CORE
-            }
+            ) return HostRuntimeAction.RELOAD_CORE
             return HostRuntimeAction.NONE
         }
     }
 }
 
-data class VpnPerAppPlan(
-    val allowedPackages: List<String>,
-    val disallowedPackages: List<String>,
-)
+data class VpnPerAppPlan(val allowedPackages: List<String>, val disallowedPackages: List<String>)

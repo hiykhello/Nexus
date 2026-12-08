@@ -399,7 +399,7 @@ public struct NodeEndpointEditorSheet: View {
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(theme.canvasBackground)
-            .navigationTitle(editingOutbound == nil ? "新建节点" : "编辑节点")
+            .navigationTitle(editingOutbound == nil ? "新建出站" : "编辑出站")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", action: onCancel)

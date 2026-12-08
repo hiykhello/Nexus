@@ -214,17 +214,35 @@ export component NexusInput inherits Rectangle {
                 selection-background-color: Theme.accent.with-alpha(0.35);
                 selection-foreground-color: Theme.selection-fg;
                 vertical-alignment: center;
+                accessible-label: root.placeholder-text;
+                accessible-placeholder-text: root.placeholder-text;
                 accepted => { root.accepted(); }
                 edited => { root.edited(self.text); }
             }
         }
 
         if root.search-icon && root.text != "" && root.enabled : Rectangle {
+            forward-focus: clr-fs;
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
             border-radius: 9px;
+            border-width: clr-fs.has-focus ? 1.5px : 0px;
+            border-color: Theme.accent;
             background: clr-ta.has-hover ? Theme.row-hover-bg : transparent;
+            accessible-role: button;
+            accessible-label: "Clear";
+            accessible-action-default => { root.text = ""; root.edited(""); }
+            clr-fs := FocusScope {
+                key-pressed(ev) => {
+                    if (ev.text == Key.Return || ev.text == " ") {
+                        root.text = "";
+                        root.edited("");
+                        return accept;
+                    }
+                    reject
+                }
+            }
             clr-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {

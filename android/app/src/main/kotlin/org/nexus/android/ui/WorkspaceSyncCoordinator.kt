@@ -240,7 +240,12 @@ class WorkspaceSyncCoordinator(
 
     suspend fun runUdpProbe(kind: UdpProbeKind, running: Boolean): Pair<UdpProbeResult, String> {
         val host = withContext(Dispatchers.IO) { coordinator.hostStore.load(socketPaths).android }
-        val socks = if (running && host.enableLocalProxy) host.localListen else ""
+        val socks = when {
+            !running -> ""
+            host.enableLocalProxy && host.localListen.isNotBlank() -> host.localListen
+            host.enableSocks && host.socksListen.isNotBlank() -> host.socksListen
+            else -> ""
+        }
         val res = udpProbeClient.probe(kind = kind, socks5Listen = socks)
         val msg = if (res.ok) {
             "${kind.label} · ${res.rttMs} ms"

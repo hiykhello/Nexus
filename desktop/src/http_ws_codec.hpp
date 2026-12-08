@@ -288,6 +288,8 @@ namespace desktop::ws_detail {
                 out.components.dns = parse_component_health(std::get<JsonObject>(d->data));
             if (auto const* t = json_find(cobj, "tun"); t && t->is_object())
                 out.components.tun = parse_component_health(std::get<JsonObject>(t->data));
+            if (auto const* ep = json_find(cobj, "endpoints"); ep && ep->is_object())
+                out.components.endpoints = parse_component_health(std::get<JsonObject>(ep->data));
             out.components.has_components = true;
             out.has_runtime_health = true;
             any = true;

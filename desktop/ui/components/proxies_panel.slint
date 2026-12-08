@@ -1,4 +1,5 @@
 import { ListView, ScrollView } from "std-widgets.slint";
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { OutboundMemberItem } from "../types.slint";
@@ -8,6 +9,7 @@ import { NexusButton } from "nexus_buttons.slint";
 import { NexusInput, NexusVScrollBar } from "nexus_primitives.slint";
 import { BentoRailItem, OutboundGridCard, ProxyGridCard } from "proxies_cards.slint";
 import { GroupSpectrumHeader } from "proxies_spectrum.slint";
+import { SubscriptionsPanel } from "subscriptions_panel.slint";
 
 export component ProxiesPanel inherits HorizontalLayout {
     in property <length> window-width: 1040px;
@@ -37,6 +39,7 @@ export component ProxiesPanel inherits HorizontalLayout {
     callback open-edit-group(string);
 
     property <bool> is-group-view: WorkspaceState.proxy-rail-kind == "group";
+    property <bool> is-sub-view: WorkspaceState.proxy-rail-kind == "subscriptions";
     property <bool> compact: root.window-width < 920px;
     property <string> display-group-name:
         (root.selected-group-canonical || root.selected-group == "proxy" || root.selected-group-name == "Proxy")
@@ -48,7 +51,7 @@ export component ProxiesPanel inherits HorizontalLayout {
         : root.selected-group-mode == "fallback" ? I18n.t("故障转移", "Fallback")
         : root.selected-group-mode == "load-balance" ? I18n.t("负载均衡", "Balance")
         : root.selected-group-mode;
-    property <length> grid-w: max(240px, grid-host.width - 36px);
+    property <length> grid-w: max(240px, right-pane.width - 36px);
     property <int> card-cols: root.grid-w >= 760px ? 3 : root.grid-w >= 460px ? 2 : 1;
     property <length> card-w: 1px * Math.floor(((root.grid-w - (root.card-cols - 1) * 12px) / root.card-cols) / 1px);
 
@@ -68,7 +71,7 @@ export component ProxiesPanel inherits HorizontalLayout {
             padding: 14px;
             spacing: 8px;
 
-            HorizontalLayout {
+            if WorkspaceState.ws-groups.length > 1 : HorizontalLayout {
                 vertical-stretch: 0;
                 height: 26px;
                 Text {
@@ -87,7 +90,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                 }
             }
 
-            glv := ListView {
+            if WorkspaceState.ws-groups.length > 1 : glv := ListView {
                 vertical-stretch: 1;
                 min-height: 76px;
                 for g in WorkspaceState.ws-groups : BentoRailItem {
@@ -101,14 +104,14 @@ export component ProxiesPanel inherits HorizontalLayout {
                 }
             }
 
-            Rectangle { height: 1px; background: Theme.hairline-subtle; }
+            if WorkspaceState.ws-groups.length > 1 : Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
             HorizontalLayout {
                 vertical-stretch: 0;
                 height: 26px;
                 Text {
                     horizontal-stretch: 1;
-                    text: I18n.t("节点", "Outbounds");
+                    text: I18n.t("出站", "Outbounds");
                     font-size: 11.5px;
                     font-weight: 800;
                     color: Theme.text-muted;
@@ -117,22 +120,57 @@ export component ProxiesPanel inherits HorizontalLayout {
                 IconActionButton {
                     size: 24px;
                     icon: @image-url("../icons/plus.svg");
-                    label: I18n.t("新建节点", "New Outbound");
+                    label: I18n.t("新建出站", "New Outbound");
                     clicked => { WorkspaceState.request-new-outbound(); root.open-add-outbound(); }
                 }
+            }
+
+            if WorkspaceState.ws-groups.length <= 1 : BentoRailItem {
+                label: I18n.t("当前", "Active");
+                badge: "\{root.active-group-total}";
+                active: root.is-group-view;
+                clicked => { WorkspaceState.select-proxy-rail("group", "grp_proxy"); }
             }
 
             BentoRailItem {
                 label: I18n.t("全部", "All");
                 badge: "\{WorkspaceState.outbounds.length}";
-                active: !root.is-group-view && WorkspaceState.proxy-rail-id == "all";
+                active: !root.is-group-view && !root.is-sub-view && WorkspaceState.proxy-rail-id == "all";
                 clicked => { WorkspaceState.select-proxy-rail("scope", "all"); }
             }
             BentoRailItem {
                 label: I18n.t("手动", "Manual");
                 badge: "\{WorkspaceState.manual-outbound-count}";
-                active: !root.is-group-view && WorkspaceState.proxy-rail-id == "manual";
+                active: !root.is-group-view && !root.is-sub-view && WorkspaceState.proxy-rail-id == "manual";
                 clicked => { WorkspaceState.select-proxy-rail("scope", "manual"); }
+            }
+            BentoRailItem {
+                label: I18n.t("端点", "Endpoints");
+                badge: "\{WorkspaceState.endpoint-outbound-count}";
+                active: !root.is-group-view && !root.is-sub-view && WorkspaceState.proxy-rail-id == "endpoints";
+                clicked => { WorkspaceState.select-proxy-rail("scope", "endpoints"); }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline-subtle; }
+
+            HorizontalLayout {
+                vertical-stretch: 0;
+                height: 24px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("订阅", "Subscriptions");
+                    font-size: 11.5px;
+                    font-weight: 800;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            BentoRailItem {
+                label: I18n.t("订阅管理", "Manage");
+                badge: "\{WorkspaceState.subscriptions.length}";
+                active: root.is-sub-view;
+                clicked => { WorkspaceState.select-proxy-rail("subscriptions", "manage"); }
             }
 
             if WorkspaceState.subscriptions.length > 0 : slv := ListView {
@@ -142,18 +180,29 @@ export component ProxiesPanel inherits HorizontalLayout {
                     width: slv.visible-width;
                     label: s.name;
                     badge: "\{s.node-count}";
-                    active: !root.is-group-view && WorkspaceState.proxy-rail-id == s.id;
+                    active: !root.is-group-view && !root.is-sub-view && WorkspaceState.proxy-rail-id == s.id;
                     clicked => { WorkspaceState.select-proxy-rail("scope", s.id); }
                 }
             }
+            if WorkspaceState.subscriptions.length == 0 : Rectangle { vertical-stretch: 1; }
         }
     }
 
-    // Right Bento Pane: Group Member Selector OR Outbound Scope Library
-    VerticalLayout {
+    // Right Bento Pane: Subscriptions Manager OR Group Member Selector OR Outbound Scope Library
+    right-pane := Rectangle {
         horizontal-stretch: 1;
         min-width: 0px;
-        spacing: 12px;
+
+        if root.is-sub-view : SubscriptionsPanel {
+            width: 100%;
+            height: 100%;
+            window-width: max(480px, right-pane.width);
+        }
+
+        if !root.is-sub-view : VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 12px;
 
         // Group Header + Controls
         if root.is-group-view : VerticalLayout {
@@ -196,10 +245,16 @@ export component ProxiesPanel inherits HorizontalLayout {
 
                 Rectangle { horizontal-stretch: 1; }
 
-                NexusButton {
+                if root.selected-group-mode != "selector" : NexusButton {
                     btn-height: 34px; subtle: true;
                     label: I18n.t("自动", "Auto"); active: root.active-group-auto;
                     clicked => { root.reset-group-auto(root.selected-group); }
+                }
+                if WorkspaceState.ws-groups.length <= 1 : NexusButton {
+                    btn-height: 34px; subtle: true; has-icon: true;
+                    icon: @image-url("../icons/plus.svg");
+                    label: I18n.t("策略组", "Group");
+                    clicked => { WorkspaceState.request-new-group(); root.open-add-group(); }
                 }
                 NexusButton {
                     btn-height: 34px; has-icon: true; primary: true;
@@ -226,7 +281,7 @@ export component ProxiesPanel inherits HorizontalLayout {
                     input-height: 34px;
                     search-icon: true;
                     text <=> root.member-filter;
-                    placeholder-text: I18n.t("搜索节点…", "Search nodes…");
+                    placeholder-text: I18n.t("搜索出站…", "Search outbounds…");
                     edited(q) => { root.filter-members(q); }
                 }
                 NexusButton {
@@ -255,7 +310,7 @@ export component ProxiesPanel inherits HorizontalLayout {
             NexusInput {
                 horizontal-stretch: 1; min-width: 120px; input-height: 34px; search-icon: true;
                 text <=> WorkspaceState.outbound-search;
-                placeholder-text: I18n.t("搜索节点…", "Search nodes…");
+                placeholder-text: I18n.t("搜索出站…", "Search outbounds…");
                 edited(q) => { WorkspaceState.set-outbound-search(q); }
             }
             NexusButton {
@@ -288,7 +343,7 @@ export component ProxiesPanel inherits HorizontalLayout {
 
             if root.is-group-view && root.members.length == 0 : VerticalLayout {
                 alignment: center; spacing: 10px;
-                Text { text: I18n.t("暂无节点", "No nodes"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
+                Text { text: I18n.t("暂无出站", "No outbounds"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
                 HorizontalLayout {
                     alignment: center; spacing: 8px;
                     NexusButton { btn-height: 34px; label: I18n.t("导入", "Import"); clicked => { WorkspaceState.import-clipboard-uris(); } }
@@ -298,7 +353,7 @@ export component ProxiesPanel inherits HorizontalLayout {
 
             if !root.is-group-view && WorkspaceState.filtered-outbounds.length == 0 : VerticalLayout {
                 alignment: center; spacing: 10px;
-                Text { text: I18n.t("暂无节点", "No outbounds"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
+                Text { text: I18n.t("暂无出站", "No outbounds"); font-size: 14px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: center; }
             }
 
             if (root.is-group-view && root.members.length > 0) || (!root.is-group-view && WorkspaceState.filtered-outbounds.length > 0) : Rectangle {
@@ -327,14 +382,17 @@ export component ProxiesPanel inherits HorizontalLayout {
                             for m in root.members : ProxyGridCard {
                                 width: root.card-w;
                                 name: m.display-name != "" ? m.display-name : m.name;
+                                proto-badge: m.proto-badge;
                                 subtitle: m.overridden ? I18n.t("手动指定", "Manual") : "";
                                 latency-ms: m.latency-ms;
                                 state: m.state;
                                 breaker-open: m.breaker-open;
                                 selected: m.selected;
                                 pinned: m.pinned;
+                                probing: ControlInspectState.probing-member-name == m.name;
                                 clicked => { root.select-member(root.selected-group, m.name); }
                                 pin-clicked => { root.toggle-pin-member(root.selected-group, m.name); }
+                                probe-clicked => { ControlInspectState.probe-member(root.selected-group, m.name); }
                             }
                         }
 
@@ -348,8 +406,10 @@ export component ProxiesPanel inherits HorizontalLayout {
                                 detour-name: ob.detour-name;
                                 detour-broken: ob.detour-broken;
                                 delay-ms: ob.delay-ms;
+                                pinned: ob.pinned;
                                 active: ob.active;
                                 clicked => { WorkspaceState.select-outbound(ob.id); }
+                                pin-clicked => { WorkspaceState.toggle-pin-outbound(ob.id); }
                                 edit-clicked => { WorkspaceState.request-edit-outbound(ob.id); root.open-edit-outbound(ob.id); }
                                 share-clicked => { WorkspaceState.export-outbound-share(ob.id); }
                                 delete-clicked => { WorkspaceState.delete-outbound(ob.id); }
@@ -368,5 +428,6 @@ export component ProxiesPanel inherits HorizontalLayout {
                 }
             }
         }
+    }
     }
 }

@@ -17,6 +17,7 @@ public struct OverviewMetricsSection: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     public init(
         isRunning: Bool = true,
@@ -47,16 +48,19 @@ public struct OverviewMetricsSection: View {
         let downParts = NexusByteFormat.splitRate(isRunning ? rxRateBytesPerSec : 0)
         let stackHeader = dynamicTypeSize.isAccessibilitySize
 
+        let upTitle = nxL("上传速率", "Upload", isEnglish: isEn)
+        let downTitle = nxL("下载速率", "Download", isEnglish: isEn)
+
         VStack(alignment: .leading, spacing: 16) {
             if stackHeader {
                 VStack(alignment: .leading, spacing: 10) {
-                    rateHeader(arrow: "↑", title: "上传速率", parts: upParts, tint: theme.txWave)
-                    rateHeader(arrow: "↓", title: "下载速率", parts: downParts, tint: theme.rxWave)
+                    rateHeader(arrow: "↑", title: upTitle, parts: upParts, tint: theme.txLine)
+                    rateHeader(arrow: "↓", title: downTitle, parts: downParts, tint: theme.rxLine)
                 }
             } else {
                 HStack(alignment: .top, spacing: compact ? 16 : 26) {
-                    rateHeader(arrow: "↑", title: "上传速率", parts: upParts, tint: theme.txWave)
-                    rateHeader(arrow: "↓", title: "下载速率", parts: downParts, tint: theme.rxWave)
+                    rateHeader(arrow: "↑", title: upTitle, parts: upParts, tint: theme.txLine)
+                    rateHeader(arrow: "↓", title: downTitle, parts: downParts, tint: theme.rxLine)
                     Spacer(minLength: 4)
                     if isRunning && sharedPeak > 0 {
                         Text(NexusByteFormat.rate(sharedPeak))

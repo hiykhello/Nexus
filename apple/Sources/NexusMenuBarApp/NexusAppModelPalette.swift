@@ -33,7 +33,7 @@ extension NexusAppModel {
         for section in allowedSections {
             actions.append(CommandPaletteAction(
                 id: "nav.\(section.rawValue)",
-                title: "前往 \(section.rawValue)",
+                title: "前往 \(section.localizedTitle(isEnglish: appLanguage.isEnglish))",
                 subtitle: "",
                 systemImage: section.systemImage
             ))
@@ -74,6 +74,9 @@ extension NexusAppModel {
             } else if actionID.hasPrefix("nav.") {
                 let raw = String(actionID.dropFirst(4))
                 if let target = AppSection(rawValue: raw), allowedSections.contains(target) {
+                    if target == .dns { routingSubtab = .dns }
+                    if target == .connections { trafficSubtab = .connections }
+                    if target == .logs { trafficSubtab = .logs }
                     selectedSection = target
                 }
             } else if actionID.hasPrefix("theme.") {

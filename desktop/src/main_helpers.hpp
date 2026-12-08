@@ -68,7 +68,7 @@ namespace desktop_ui_helpers {
     }
 
     struct RateTracker {
-        static constexpr std::size_t kSlots = 24;
+        static constexpr std::size_t kSlots = 60;
         static constexpr std::size_t kHistory = kSlots + 5;
         using Clock = std::chrono::steady_clock;
         bool has_prev = false;
@@ -120,6 +120,13 @@ namespace desktop_ui_helpers {
             auto dl_parts = split_rate_parts(down_kib);
             auto ul_parts = split_rate_parts(up_kib);
             auto dual = build_dual_speed_wave_paths(down_kib_s, up_kib_s, kSlots, 8.0, 560.0, 172.0);
+            if (!dual.has_signal) {
+                dual.rx_area.clear();
+                dual.rx_line.clear();
+                dual.tx_dashed_line.clear();
+                dual.tx_area.clear();
+                dual.tx_line.clear();
+            }
             return {
                 format_rate_human(up_kib), format_rate_human(down_kib),
                 std::move(dl_parts.value), std::move(dl_parts.unit),

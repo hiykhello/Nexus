@@ -120,6 +120,9 @@ namespace desktop_ui_helpers {
                         + " " + lower_ascii(disp) + " " + lower_ascii(r.summary);
                     if (!hay.contains(q)) continue;
                 }
+                std::string_view sum_sv = r.summary;
+                if (auto eq = sum_sv.find('='); eq != std::string_view::npos) sum_sv.remove_prefix(eq + 1);
+                std::string probe_dom = extract_rule_probe_domain(sum_sv);
                 rows.push_back({
                     static_cast<int>(r.index),
                     slint::SharedString(r.type),
@@ -127,6 +130,7 @@ namespace desktop_ui_helpers {
                     slint::SharedString(r.target),
                     slint::SharedString(disp),
                     slint::SharedString(r.summary),
+                    slint::SharedString(probe_dom),
                 });
             }
             sync_vector_model(*rules_model, rows);
@@ -209,10 +213,10 @@ namespace desktop_ui_helpers {
                                     on_ui_thread(weak_ui, [this, m = std::move(*m)](auto& s) {
                                         auto const& cs = s->template global<nexus_ui::ControlInspectState>();
                                         bool prev_deg = cs.get_runtime_health_available() &&
-                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy() || !cs.get_endpoints_healthy());
                                         apply_metrics_to_ui(*s, m, rate_tracker.record(m.upload_bytes, m.download_bytes));
                                         bool next_deg = cs.get_runtime_health_available() &&
-                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy() || !cs.get_endpoints_healthy());
                                         if (on_traffic_totals) on_traffic_totals(m.upload_bytes, m.download_bytes);
                                         if (sync_tray && (prev_deg != next_deg || s->get_tray_show_speed())) sync_tray();
                                     });

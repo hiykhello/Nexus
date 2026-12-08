@@ -124,8 +124,8 @@ component ShortcutsGroupA inherits Rectangle {
         ShortcutRow { label: I18n.t("重载配置", "Reload"); action-id: "reload-config"; binding: Shortcuts.reload-config; }
         ShortcutRow { label: I18n.t("规则诊断", "Rule Test"); action-id: "open-rules"; binding: Shortcuts.open-rules; }
         ShortcutRow { label: I18n.t("退出", "Quit"); action-id: "quit-app"; binding: Shortcuts.quit-app; }
-        ShortcutRow { label: I18n.t("仪表盘", "Dashboard"); action-id: "tab-overview"; binding: Shortcuts.tab-overview; }
-        ShortcutRow { label: I18n.t("代理", "Proxies"); action-id: "tab-profiles"; binding: Shortcuts.tab-profiles; show-divider: false; }
+        ShortcutRow { label: I18n.t("概览", "Overview"); action-id: "tab-overview"; binding: Shortcuts.tab-overview; }
+        ShortcutRow { label: I18n.t("出站", "Outbounds"); action-id: "tab-profiles"; binding: Shortcuts.tab-profiles; show-divider: false; }
     }
 }
 
@@ -138,9 +138,9 @@ component ShortcutsGroupB inherits Rectangle {
         padding-right: 10px;
         padding-top: 4px;
         padding-bottom: 4px;
-        ShortcutRow { label: I18n.t("订阅", "Subscriptions"); action-id: "tab-groups"; binding: Shortcuts.tab-groups; }
+        ShortcutRow { label: I18n.t("入站", "Inbounds"); action-id: "tab-groups"; binding: Shortcuts.tab-groups; }
         ShortcutRow { label: I18n.t("路由", "Routing"); action-id: "tab-routing"; binding: Shortcuts.tab-routing; }
-        ShortcutRow { label: I18n.t("DNS 与入站", "DNS & Inbounds"); action-id: "tab-dns-host"; binding: Shortcuts.tab-dns-host; }
+        ShortcutRow { label: "DNS"; action-id: "tab-dns-host"; binding: Shortcuts.tab-dns-host; }
         ShortcutRow { label: I18n.t("连接", "Connections"); action-id: "tab-connections"; binding: Shortcuts.tab-connections; }
         ShortcutRow { label: I18n.t("日志", "Logs"); action-id: "tab-logs"; binding: Shortcuts.tab-logs; }
         ShortcutRow { label: I18n.t("设置", "Settings"); action-id: "tab-settings"; binding: Shortcuts.tab-settings; show-divider: false; }

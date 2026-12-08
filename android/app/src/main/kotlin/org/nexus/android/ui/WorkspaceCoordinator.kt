@@ -243,7 +243,7 @@ class WorkspaceCoordinator(
             last to added.size
         }
         if (running) reloadCurrentRunning()
-        val msg = if (addedCount > 1) "已导入 $addedCount 个节点" else "已导入 · ${lastItem.displayName}"
+        val msg = if (addedCount > 1) "已导入 $addedCount 个出站" else "已导入 · ${lastItem.displayName}"
         loadInitialState() to msg
     }
 
@@ -305,7 +305,7 @@ class WorkspaceCoordinator(
             workspaceStore.save(doc.copy(outbounds = nextOutbounds, groups = nextGroups))
         }
         if (running) reloadCurrentRunning()
-        loadInitialState() to "已删除节点"
+        loadInitialState() to "已删除出站"
     }
 
     suspend fun toggleOutboundPin(outboundId: String): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
@@ -402,7 +402,7 @@ class WorkspaceCoordinator(
                     val replaced = ProfileReplacement.replaceSubscriptionOutbounds(doc, sub.id, filtered)
                     if (replaced.abortedEmpty) {
                         val coreErr = coreRes.errors.firstOrNull().orEmpty()
-                        return@runCatching false to if (coreErr.isNotBlank()) "更新失败: $coreErr" else "订阅无有效节点"
+                        return@runCatching false to if (coreErr.isNotBlank()) "更新失败: $coreErr" else "订阅无有效出站"
                     }
                     val updatedSub = sub.copy(
                         name = parsedHeaders.usage.profileTitle.ifBlank { sub.name },

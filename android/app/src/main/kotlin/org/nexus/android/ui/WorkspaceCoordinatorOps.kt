@@ -427,14 +427,22 @@ internal suspend fun WorkspaceCoordinator.switchOutboundMode(
     mode: String,
     running: Boolean,
 ): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
-    withContext(Dispatchers.IO) { telemetryStore.setOutboundMode(mode) }
+    val prevMode = withContext(Dispatchers.IO) {
+        val prev = telemetryStore.load().outboundMode
+        telemetryStore.setOutboundMode(mode)
+        prev
+    }
     val label = when (mode) {
         "global" -> "全局"
         "direct" -> "直连"
         else -> "规则"
     }
     if (running) {
-        controlClient.setOutboundMode(mode, WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
+        val reply = controlClient.setOutboundMode(mode, WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
+        if (!reply.ok) {
+            withContext(Dispatchers.IO) { telemetryStore.setOutboundMode(prevMode) }
+            return@guardWorkspaceMutation loadInitialState() to "模式切换失败"
+        }
     }
     loadInitialState() to "模式 · $label"
 }
@@ -456,7 +464,7 @@ internal suspend fun WorkspaceCoordinator.importPortableWorkspaceJson(
     val (ok, msg) = withContext(Dispatchers.IO) {
         runCatching {
             val imported = workspaceStore.importPortableJson(raw)
-            true to "已导入 · ${imported.outbounds.size} 节点"
+            true to "已导入 · ${imported.outbounds.size} 出站"
         }.getOrElse { err -> false to "导入失败: ${err.message}" }
     }
     if (running && ok) reloadCurrentRunning()

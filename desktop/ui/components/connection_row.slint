@@ -180,8 +180,9 @@ export component ConnectionRow inherits Rectangle {
                     property <bool> is-reject: root.conn.outbound == "reject" || root.conn.outbound == "REJECT"
                         || root.conn.outbound == "block" || root.conn.outbound == "BLOCK"
                         || root.conn.path == "block" || root.conn.path == "reject";
-                    property <string> ob-text: root.conn.outbound-display != "" ? root.conn.outbound-display
+                    property <string> raw-ob: root.conn.outbound-display != "" ? root.conn.outbound-display
                         : (root.conn.outbound != "" ? root.conn.outbound : root.conn.path);
+                    property <string> ob-text: (raw-ob == "proxy" || raw-ob == "Proxy") ? I18n.t("默认", "Default") : raw-ob;
                     width: 96px;
                     Rectangle {
                         x: 0px;

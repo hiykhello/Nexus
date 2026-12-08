@@ -15,12 +15,16 @@ public struct CurrentOutboundCard: View {
     public let outboundMode: String
     public let subtitleText: String?
     public let listenSummary: String?
+    public let groupSummary: String?
+    public let routingSchemes: [WorkspaceRoutingScheme]
+    public let activeRoutingSchemeId: String
     public let restartRequired: Bool
     public let components: RuntimeComponentsSnapshot
     public let hasError: Bool
     public let compact: Bool
     public let onToggleRunning: (() -> Void)?
     public let onSelectMode: ((String) -> Void)?
+    public let onSelectRoutingScheme: ((String) -> Void)?
     public let onProbeActive: (() -> Void)?
     public let onOpenProxies: (() -> Void)?
 
@@ -29,6 +33,7 @@ public struct CurrentOutboundCard: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     public init(
         activeProfileName: String,
@@ -38,12 +43,16 @@ public struct CurrentOutboundCard: View {
         outboundMode: String = "rule",
         subtitleText: String? = nil,
         listenSummary: String? = nil,
+        groupSummary: String? = nil,
+        routingSchemes: [WorkspaceRoutingScheme] = [],
+        activeRoutingSchemeId: String = "",
         restartRequired: Bool = false,
         components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
         hasError: Bool = false,
         compact: Bool = false,
         onToggleRunning: (() -> Void)? = nil,
         onSelectMode: ((String) -> Void)? = nil,
+        onSelectRoutingScheme: ((String) -> Void)? = nil,
         onProbeActive: (() -> Void)? = nil,
         onOpenProxies: (() -> Void)? = nil
     ) {
@@ -54,12 +63,16 @@ public struct CurrentOutboundCard: View {
         self.outboundMode = outboundMode
         self.subtitleText = subtitleText
         self.listenSummary = listenSummary
+        self.groupSummary = groupSummary
+        self.routingSchemes = routingSchemes
+        self.activeRoutingSchemeId = activeRoutingSchemeId
         self.restartRequired = restartRequired
         self.components = components
         self.hasError = hasError
         self.compact = compact
         self.onToggleRunning = onToggleRunning
         self.onSelectMode = onSelectMode
+        self.onSelectRoutingScheme = onSelectRoutingScheme
         self.onProbeActive = onProbeActive
         self.onOpenProxies = onOpenProxies
     }
@@ -79,14 +92,14 @@ public struct CurrentOutboundCard: View {
     }
 
     private var focalTitle: String {
-        if isDirectActive { return "直连" }
+        if isDirectActive { return nxL("直连", "Direct", isEnglish: isEn) }
         return NexusDisplayCopy.outboundTargetDisplayTitle(activeProfileName)
     }
 
     private var resolvedSubtitle: String {
-        if isDirectActive { return "直连出口" }
+        if isDirectActive { return nxL("直连出口", "Direct egress", isEnglish: isEn) }
         if let subtitleText, !subtitleText.isEmpty { return subtitleText }
-        return isRunning ? "核心运行中" : "待机"
+        return ""
     }
 
     private var statusTint: Color {
@@ -97,10 +110,10 @@ public struct CurrentOutboundCard: View {
     }
 
     private var statusLabel: String {
-        if hasError { return "连接异常" }
-        if isDegraded { return "部分异常" }
-        if isRunning { return "已连接" }
-        return "已停止"
+        if hasError { return nxL("连接异常", "Error", isEnglish: isEn) }
+        if isDegraded { return nxL("部分异常", "Degraded", isEnglish: isEn) }
+        if isRunning { return nxL("已连接", "Connected", isEnglish: isEn) }
+        return nxL("已停止", "Stopped", isEnglish: isEn)
     }
 
     private var heroButtonDiameter: CGFloat {
@@ -137,7 +150,7 @@ public struct CurrentOutboundCard: View {
             // Embedded Concentric Routing Mode Selector
             if let onSelectMode {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("路由模式")
+                    Text(nxL("路由模式", "Routing Mode", isEnglish: isEn))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.secondaryInk)
 
@@ -147,6 +160,29 @@ public struct CurrentOutboundCard: View {
                         onSelect: onSelectMode
                     )
                     .frame(maxWidth: compact ? .infinity : 340, alignment: .leading)
+
+                    if routingSchemes.count > 1, let onSelectRoutingScheme {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 6) {
+                                ForEach(routingSchemes) { scheme in
+                                    let sel = scheme.id == activeRoutingSchemeId
+                                    Button {
+                                        onSelectRoutingScheme(scheme.id)
+                                    } label: {
+                                        Text(scheme.name)
+                                            .font(.caption.weight(sel ? .bold : .medium))
+                                            .foregroundStyle(sel ? theme.accentFillInk : theme.secondaryInk)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(sel ? theme.accentFill : theme.wellSurface, in: RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous))
+                                    }
+                                    .buttonStyle(NexusPillButtonStyle())
+                                    .accessibilityAddTraits(sel ? .isSelected : [])
+                                }
+                            }
+                        }
+                        .scrollIndicators(.hidden)
+                    }
                 }
             }
         }
@@ -201,10 +237,24 @@ public struct CurrentOutboundCard: View {
                     .foregroundStyle(hasError || isDegraded ? statusTint : theme.secondaryInk)
                     .lineLimit(1)
 
-                if showInlineRtt && isRunning && !isDirectActive, let rtt = activeRttMs, rtt >= 0 {
-                    Text("\(rtt) ms")
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(theme.rttColor(latencyMs: rtt, state: "up"))
+                if showInlineRtt && isRunning && !isDirectActive {
+                    let rttText = (activeRttMs ?? -1) >= 0 ? "\(activeRttMs ?? 0) ms" : "--"
+                    let rttInk = (activeRttMs ?? -1) >= 0 ? theme.rttColor(latencyMs: activeRttMs, state: "up") : theme.secondaryInk
+                    if let onProbeActive {
+                        Button(action: onProbeActive) {
+                            Text(rttText)
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(rttInk)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                        }
+                        .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+                        .accessibilityHint(nxL("轻点测速当前节点", "Tap to probe active exit", isEnglish: isEn))
+                    } else if let rtt = activeRttMs, rtt >= 0 {
+                        Text("\(rtt) ms")
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(theme.rttColor(latencyMs: rtt, state: "up"))
+                    }
                 }
             }
 
@@ -220,15 +270,17 @@ public struct CurrentOutboundCard: View {
                     titleLabel.contentShape(Rectangle())
                 }
                 .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
-                .accessibilityHint("轻点查看或切换节点")
+                .accessibilityHint(nxL("轻点查看或切换节点", "Tap to switch proxy node", isEnglish: isEn))
             } else {
                 titleLabel
             }
 
-            Text(resolvedSubtitle)
-                .font(.caption)
-                .foregroundStyle(theme.secondaryInk)
-                .lineLimit(1)
+            if !resolvedSubtitle.isEmpty {
+                Text(resolvedSubtitle)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryInk)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -236,22 +288,22 @@ public struct CurrentOutboundCard: View {
         VStack(spacing: 2) {
             let canProbe = isRunning && !isDirectActive && onProbeActive != nil
             metaRow(
-                label: "延迟",
+                label: nxL("延迟", "RTT", isEnglish: isEn),
                 value: (isRunning && !isDirectActive && (activeRttMs ?? -1) >= 0) ? "\(activeRttMs ?? 0) ms" : "--",
                 valueColor: (isRunning && !isDirectActive && (activeRttMs ?? -1) >= 0)
                     ? theme.rttColor(latencyMs: activeRttMs, state: "up")
                     : theme.secondaryInk,
-                accessibilityHint: canProbe ? "轻点测速当前节点" : nil,
-                tooltip: canProbe ? "点击测速当前节点" : nil,
+                accessibilityHint: canProbe ? nxL("轻点测速当前节点", "Tap to probe active exit", isEnglish: isEn) : nil,
+                tooltip: canProbe ? nxL("点击测速当前节点", "Probe active exit", isEnglish: isEn) : nil,
                 action: (isRunning && !isDirectActive) ? onProbeActive : nil
             )
             if let listen = listenSummary, !listen.isEmpty {
                 metaRow(
-                    label: "监听",
-                    value: copiedListen ? "已复制" : listen,
+                    label: nxL("监听", "Listen", isEnglish: isEn),
+                    value: copiedListen ? nxL("已复制", "Copied", isEnglish: isEn) : listen,
                     valueColor: copiedListen ? theme.signalEmerald : Color.primary,
-                    accessibilityHint: "轻点复制监听地址",
-                    tooltip: copiedListen ? "已复制监听地址" : "点击复制监听地址",
+                    accessibilityHint: nxL("轻点复制监听地址", "Tap to copy listen address", isEnglish: isEn),
+                    tooltip: copiedListen ? nxL("已复制监听地址", "Copied", isEnglish: isEn) : nxL("点击复制监听地址", "Copy listen address", isEnglish: isEn),
                     action: {
                         NexusByteFormat.copyToClipboard(listen)
                         copiedListen = true
@@ -259,12 +311,16 @@ public struct CurrentOutboundCard: View {
                     }
                 )
             }
-            metaRow(
-                label: "时长",
-                value: (isRunning && uptimeSeconds > 0) ? NexusDisplayCopy.uptimeText(seconds: uptimeSeconds) : "--",
-                valueColor: theme.secondaryInk,
-                action: nil
-            )
+            if let grp = groupSummary, !grp.isEmpty, isRunning && !isDirectActive {
+                metaRow(label: nxL("策略组", "Group", isEnglish: isEn), value: grp, valueColor: theme.secondaryInk, action: onOpenProxies)
+            } else {
+                metaRow(
+                    label: nxL("时长", "Uptime", isEnglish: isEn),
+                    value: (isRunning && uptimeSeconds > 0) ? NexusDisplayCopy.uptimeText(seconds: uptimeSeconds) : "--",
+                    valueColor: theme.secondaryInk,
+                    action: nil
+                )
+            }
         }
     }
 
@@ -310,17 +366,20 @@ private struct EmbeddedModeSelector: View {
 
     @Environment(\.nexusTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusIsEnglish) private var isEn
 
-    private static let modes: [(id: String, title: String)] = [
-        ("rule", "规则"),
-        ("global", "全局"),
-        ("direct", "直连"),
-    ]
+    private var modes: [(id: String, title: String)] {
+        [
+            ("rule", nxL("规则", "Rule", isEnglish: isEn)),
+            ("global", nxL("全局", "Global", isEnglish: isEn)),
+            ("direct", nxL("直连", "Direct", isEnglish: isEn)),
+        ]
+    }
 
     var body: some View {
         let wellShape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
         HStack(spacing: 3) {
-            ForEach(Self.modes, id: \.id) { item in
+            ForEach(modes, id: \.id) { item in
                 let active = activeMode == item.id
                 let pillShape = RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous)
                 Button {

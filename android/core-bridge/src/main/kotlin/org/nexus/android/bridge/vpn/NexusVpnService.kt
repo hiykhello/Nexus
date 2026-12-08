@@ -22,6 +22,7 @@ import org.nexus.android.bridge.dns.AndroidDnsBridge
 import org.nexus.android.bridge.ipc.NexusControlClient
 import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.RuntimeSocketPaths
+import org.nexus.android.bridge.net.CidrPrefix
 import org.nexus.android.bridge.net.CidrRouteCalculator
 import org.nexus.android.bridge.net.DefaultNetworkMonitor
 import org.nexus.android.bridge.profile.SecretFileIO
@@ -217,26 +218,29 @@ class NexusVpnService : VpnService() {
     private fun configureRoutes(builder: Builder, host: AndroidHostSection, fakeIpv6Pool: String) {
         val dns4 = InetAddress.getByName(TUN_DNS_V4)
         val dns6 = InetAddress.getByName(TUN_DNS_V6)
-        if (!host.bypassLan) {
+        val extra = host.routeExcludeCidrs.mapNotNull { runCatching { CidrPrefix.parse(it) }.getOrNull() }
+        if (!host.bypassLan && extra.isEmpty()) {
             builder.addRoute("0.0.0.0", 0)
             if (host.enableIpv6) builder.addRoute("::", 0)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             builder.addRoute("0.0.0.0", 0)
-            CidrRouteCalculator.PRIVATE_IPV4_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+            if (host.bypassLan) CidrRouteCalculator.PRIVATE_IPV4_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+            extra.filter { !it.isIpv6 }.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
             builder.addRoute(dns4, 32)
             if (host.enableIpv6) {
                 builder.addRoute("::", 0)
-                CidrRouteCalculator.PRIVATE_IPV6_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+                if (host.bypassLan) CidrRouteCalculator.PRIVATE_IPV6_CIDRS.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
+                extra.filter { it.isIpv6 }.forEach { c -> ignoreFailure { builder.excludeRoute(IpPrefix(c.address, c.prefixLength)) } }
                 builder.addRoute(dns6, 128)
                 addExplicitIpv6PoolRoute(builder, fakeIpv6Pool)
             }
         } else {
-            CidrRouteCalculator.computeAllowedRoutes(false, true, emptyList(), listOf(dns4))
+            CidrRouteCalculator.computeAllowedRoutes(false, host.bypassLan, extra, listOf(dns4))
                 .forEach { r -> builder.addRoute(r.address, r.prefixLength) }
             if (host.enableIpv6) {
-                CidrRouteCalculator.computeAllowedRoutes(true, true, emptyList(), listOf(dns6))
+                CidrRouteCalculator.computeAllowedRoutes(true, host.bypassLan, extra, listOf(dns6))
                     .forEach { r -> builder.addRoute(r.address, r.prefixLength) }
                 addExplicitIpv6PoolRoute(builder, fakeIpv6Pool)
             }

@@ -217,7 +217,14 @@ namespace desktop_ui_helpers {
             }
             if (!updated) {
                 desktop::RawConfigItem rc{};
-                rc.id = "raw-" + desktop::sanitize_workspace_id(name) + "-" + std::to_string(next_doc.raw_configs.size() + 1);
+                std::string const base = "raw-" + desktop::sanitize_workspace_id(name);
+                for (std::size_t n = 1;; ++n) {
+                    std::string cand = base + "-" + std::to_string(n);
+                    if (std::ranges::none_of(next_doc.raw_configs, [&](auto const& x) { return x.id == cand; })) {
+                        rc.id = std::move(cand);
+                        break;
+                    }
+                }
                 rc.name = name;
                 rc.override_dns = g.get_raw_edit_override_dns();
                 rc.kdl = body;

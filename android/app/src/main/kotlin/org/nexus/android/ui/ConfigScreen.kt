@@ -57,6 +57,7 @@ enum class SettingsSectionTarget {
  */
 @Composable
 fun ConfigScreen(
+    running: Boolean = false,
     diagnostic: String,
     onDiagnosticChange: (String) -> Unit,
     windowSizeClass: NexusWindowSizeClass,
@@ -144,6 +145,7 @@ fun ConfigScreen(
                         host = workspaceState.host,
                         onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                         onOpenSplitTunnel = onOpenSplitTunnel,
+                        onFeedback = onDiagnosticChange,
                         focusTarget = focusTarget,
                         focusNonce = focusNonce,
                         onConsumeFocus = onConsumeFocus,
@@ -194,9 +196,12 @@ fun ConfigScreen(
                         ) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("规则诊断")
+                            Text(nxT("规则诊断", "Diagnostics"))
                         }
                     }
+                }
+                item(key = "about", contentType = "about") {
+                    AboutSettingsCard(running = running, controlListen = workspaceState.host.common.controlHttpListen)
                 }
             }
         }
@@ -222,6 +227,7 @@ fun ConfigScreen(
                     host = workspaceState.host,
                     onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                     onOpenSplitTunnel = onOpenSplitTunnel,
+                    onFeedback = onDiagnosticChange,
                     focusTarget = focusTarget,
                     focusNonce = focusNonce,
                     onConsumeFocus = onConsumeFocus,
@@ -264,9 +270,12 @@ fun ConfigScreen(
                     ) {
                         Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("规则诊断")
+                        Text(nxT("规则诊断", "Diagnostics"))
                     }
                 }
+            }
+            item(key = "about", contentType = "about") {
+                AboutSettingsCard(running = running, controlListen = workspaceState.host.common.controlHttpListen)
             }
         }
     }

@@ -49,7 +49,7 @@ export class NexusConnectionsPage extends LitElement {
     this.unsubs.push(
       appStore.acquireChannel('connections'),
       appStore.onWsConnections((items) => {
-        if (!this.paused) this.connections = items;
+        if (!this.paused) this.applyConnections(items);
       }),
       appStore.subscribe(() => this.syncTransport(), 'transport-change'),
       appStore.subscribe(() => this.requestUpdate(), 'change'),
@@ -70,11 +70,23 @@ export class NexusConnectionsPage extends LitElement {
   }
 
   private handleWindowKeydown = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape' && !ev.defaultPrevented && this.detail) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    if (this.detail) {
       ev.preventDefault();
       this.dismissDetail(true);
+    } else if (this.confirmMode !== 'none') {
+      ev.preventDefault();
+      this.confirmMode = 'none';
     }
   };
+
+  private applyConnections(items: ConnectionItem[]): void {
+    this.connections = items;
+    if (this.detail) {
+      const live = items.find((c) => c.id === this.detail!.id);
+      if (live) this.detail = { ...this.detail, ...live };
+    }
+  }
 
   private dismissDetail(restoreFocus = false): void {
     const originId = this.drawerOriginId;
@@ -104,7 +116,7 @@ export class NexusConnectionsPage extends LitElement {
     this.stream?.stop();
     this.stream = createConnectionsStream(
       (items) => {
-        if (!this.paused) this.connections = items;
+        if (!this.paused) this.applyConnections(items);
       },
       () => {},
       () => {},
@@ -116,7 +128,7 @@ export class NexusConnectionsPage extends LitElement {
   private async refreshOnce(): Promise<void> {
     try {
       const resp = await nexusApi.connections();
-      this.connections = resp.connections ?? [];
+      this.applyConnections(resp.connections ?? []);
     } catch (err) {
       this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
@@ -168,16 +180,19 @@ export class NexusConnectionsPage extends LitElement {
     this.confirmMode = 'none';
     const closable = list.filter((c) => c.can_close);
     let closed = 0;
-    await Promise.all(
-      closable.map(async (c) => {
+    const queue = [...closable];
+    const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
+      while (queue.length > 0) {
+        const c = queue.shift()!;
         try {
           await nexusApi.closeConnection(c.id);
           closed++;
         } catch {
           // ignore already closed
         }
-      }),
-    );
+      }
+    });
+    await Promise.all(workers);
     this.detail = null;
     this.toast = t('connections.closedCount', { count: closed });
     this.toastKind = 'ok';
@@ -229,6 +244,7 @@ export class NexusConnectionsPage extends LitElement {
       new Set(['tcp', 'udp', ...this.connections.map((c) => c.protocol.toLowerCase())]),
     );
     const hasFilter = this.search.trim().length > 0 || this.protoFilter !== 'all';
+    const closableCount = list.filter((c) => c.can_close).length;
 
     return html`
       <div class="page">
@@ -262,17 +278,17 @@ export class NexusConnectionsPage extends LitElement {
               : this.confirmMode === 'filtered'
                 ? html`
                     <button type="button" class="danger sm" @click=${() => void this.closeFiltered(list)}>
-                      ${t('connections.confirmFiltered', { count: list.length })}
+                      ${t('connections.confirmFiltered', { count: closableCount })}
                     </button>
                     <button type="button" class="sm" @click=${() => (this.confirmMode = 'none')}>
                       ${t('common.cancel')}
                     </button>
                   `
                 : html`
-                    ${hasFilter && list.length > 0
+                    ${hasFilter && closableCount > 0
                       ? html`
                           <button type="button" class="danger sm" @click=${() => (this.confirmMode = 'filtered')}>
-                            ${t('connections.closeFiltered', { count: list.length })}
+                            ${t('connections.closeFiltered', { count: closableCount })}
                           </button>
                         `
                       : ''}

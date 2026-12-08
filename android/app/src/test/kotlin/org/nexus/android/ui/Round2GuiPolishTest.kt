@@ -7,7 +7,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nexus.android.bridge.ipc.ActiveConnectionSnapshot
+import org.nexus.android.bridge.ipc.ControlToolsJsonParser
 import org.nexus.android.bridge.ipc.LiveRuleSnapshot
+import org.nexus.android.bridge.ipc.OutboundJsonParser
+import org.nexus.android.bridge.workspace.AndroidAppLanguage
+import org.nexus.android.bridge.workspace.AndroidHostConfig
+import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.RoutingRuleItem
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
@@ -158,7 +164,7 @@ class Round2GuiPolishTest {
         assertEquals("HK-01 香港", resolveDisplayTargetTag("ob_hk_01_deadbeef", doc))
         assertEquals("默认", resolveDisplayTargetTag("proxy", doc))
         assertEquals("流媒体/SG-02 狮城", resolveDisplayTargetTag("grp_stream_12345678/ob_sg_02_cafebabe", doc))
-        assertEquals("未命名节点", resolveDisplayTargetTag("ob_orphan_999", doc))
+        assertEquals("未命名出站", resolveDisplayTargetTag("ob_orphan_999", doc))
         assertEquals("未命名策略组", resolveDisplayTargetTag("grp_orphan_999", doc))
         assertEquals("直连", resolveDisplayTargetTag("direct", doc))
         assertEquals("拦截", resolveDisplayTargetTag("block", doc))
@@ -175,10 +181,10 @@ class Round2GuiPolishTest {
             rawOutput = "dns=remote route=default action=route outbound=ob_raw_leaked",
             running = false,
         )
-        assertEquals("未命名节点", unmappedParsed!!.outbound)
+        assertEquals("未命名出站", unmappedParsed!!.outbound)
 
         val maskedLiveRule = LiveRuleSnapshot(index = 1, type = "domain", action = "route", target = "ob_raw_id", summary = "a.com")
-        assertEquals("未命名节点", maskedLiveRule.targetLabel)
+        assertEquals("未命名出站", maskedLiveRule.targetLabel)
         val maskedGroupRule = LiveRuleSnapshot(index = 2, type = "domain", action = "route", target = "grp_raw_id", summary = "b.com")
         assertEquals("未命名策略组", maskedGroupRule.targetLabel)
 
@@ -210,5 +216,64 @@ class Round2GuiPolishTest {
         assertEquals(QuotaTier.WARNING, classifyQuotaTier(75L, 100L))
         assertEquals(QuotaTier.WARNING, classifyQuotaTier(89L, 100L))
         assertEquals(QuotaTier.CRITICAL, classifyQuotaTier(90L, 100L))
+    }
+
+    @Test
+    fun round3ContrastEndpointsHostAndLogsCompliance() {
+        // WCAG 1.4.11 non-text contrast >= 3.0:1 for outline/hairlineStrong on card surfaces
+        assertWcagAa("Paper outline on card", PaperLightColorScheme.outline, PaperExtendedBase.cardSurface, minRatio = 3.0)
+        assertWcagAa("Obsidian outline on card", ObsidianDarkColorScheme.outline, ObsidianExtendedBase.cardSurface, minRatio = 3.0)
+        assertWcagAa("Amber outline on card", StudioAmberDarkColorScheme.outline, StudioAmberExtendedBase.cardSurface, minRatio = 3.0)
+
+        // Probe "up"/"down"/"failed" and threshold log filtering
+        assertTrue(isLatencyFailed(50L, "down"))
+        assertTrue(isLatencyFailed(50L, "failed"))
+        assertFalse(isLatencyFailed(42L, "up"))
+        assertTrue(logLineMatchesThreshold("[fatal] core: crash", "error"))
+        assertTrue(logLineMatchesThreshold("[error] net: timeout", "warn"))
+        assertFalse(logLineMatchesThreshold("[info] route: match", "warn"))
+        assertTrue(logLineMatchesThreshold("[debug] tls: ok", "debug"))
+
+        // Endpoints parsing, component health, and connection label normalization
+        val eps = OutboundJsonParser.parseEndpoints(
+            """{"endpoints":[{"name":"wg0","display_name":"Office WG","kind":"wireguard","state":"ready","addresses":["10.0.0.2/32"]}]}""",
+        )
+        assertEquals(1, eps.size)
+        assertEquals("Office WG", eps[0].label)
+        assertEquals(listOf("10.0.0.2/32"), eps[0].addresses)
+        val status = ControlToolsJsonParser.parseStatus(
+            """{"running":true,"components":{"listeners":{"state":"ok"},"dns":{"state":"ok"},"tun":{"state":"ok"},"endpoints":{"state":"error","detail":"handshake failed"}}}""",
+        )
+        assertNotNull(status)
+        assertFalse(status!!.components.allHealthy)
+        assertTrue(status.components.degradedSummaries().any { it.contains("端点") })
+
+        val conn = ActiveConnectionSnapshot(id = 1, listener = 0, protocol = "tcp", path = "proxy", destinationPort = 443, uploadBytes = 0, downloadBytes = 0, outbound = "grp_proxy")
+        assertEquals("默认", conn.outboundLabel)
+
+        // AndroidHostSection new fields roundtrip + M-6 explicit per-inbound auth credential isolation
+        val host = applyExplicitInboundCredentials(
+            AndroidHostConfig(
+                android = AndroidHostSection(
+                    appLanguage = AndroidAppLanguage.EN,
+                    routeExcludeCidrs = listOf("192.168.0.0/16", "10.0.0.0/8"),
+                    udpMapping = "address-dependent",
+                    udpFiltering = "endpoint-independent",
+                    allowLan = true,
+                ),
+            ),
+            username = "alice",
+            password = "secret-lan-password",
+        )
+        val sqliteJson = host.toJson(includeSecrets = false)
+        assertFalse(sqliteJson.contains("secret-lan-password"))
+        val decoded = AndroidHostConfig.fromJson(sqliteJson)
+        assertEquals(AndroidAppLanguage.EN, decoded.android.appLanguage)
+        assertEquals(listOf("192.168.0.0/16", "10.0.0.0/8"), decoded.android.routeExcludeCidrs)
+        assertEquals("address-dependent", decoded.android.udpMapping)
+        assertEquals("endpoint-independent", decoded.android.udpFiltering)
+        val coreJson = host.toCoreJson()
+        assertTrue(coreJson.contains("secret-lan-password"))
+        assertTrue(coreJson.contains("address-dependent"))
     }
 }

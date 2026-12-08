@@ -9,7 +9,7 @@ namespace desktop_ui_helpers {
         std::string const query = lower_ascii(std::string_view(ws.get_picker_query()));
         bool const include_builtins = (purpose == "scheme-default" || purpose == "rule-target" || purpose == "dns-detour");
         bool const include_none = (purpose == "outbound-detour" || purpose == "sub-detour");
-        bool const include_groups = (purpose != "group-members") || true;
+        bool const include_groups = (purpose != "outbound-detour" && purpose != "sub-detour");
         std::string const self_id = (purpose == "outbound-detour") ? std::string(ws.get_editor_node_draft().edit_id)
             : (purpose == "group-members") ? std::string(ws.get_editor_group_draft().edit_id) : std::string{};
 
@@ -26,13 +26,13 @@ namespace desktop_ui_helpers {
             push_opt("", tr(en, "无前置", "None"), "", "");
         }
         if (include_builtins) {
-            push_opt("direct", tr(en, "直连", "Direct"), "", "BUILTIN");
-            if (purpose != "dns-detour") push_opt("block", tr(en, "拦截", "Block"), "", "BUILTIN");
+            push_opt("direct", tr(en, "直连", "Direct"), "", tr(en, "内置", "BUILTIN"));
+            if (purpose != "dns-detour") push_opt("block", tr(en, "拦截", "Block"), "", tr(en, "内置", "BUILTIN"));
         }
         if (include_groups) {
             for (auto const& g : ctx.doc.groups) {
                 if (!self_id.empty() && g.id == self_id) continue;
-                push_opt(g.id, g.name.empty() ? g.tag : g.name, g.mode, "GROUP");
+                push_opt(g.id, g.name.empty() ? g.tag : g.name, g.mode, tr(en, "策略组", "GROUP"));
             }
         }
         for (auto const& ob : ctx.doc.outbounds) {
@@ -79,6 +79,9 @@ namespace desktop_ui_helpers {
             if (first_id.empty()) first_id = "grp_proxy";
             ws.set_routing_default_target(slint::SharedString(first_id));
             ws.set_routing_default_target_name(slint::SharedString(desktop::resolve_display_name(ctx.doc, first_id, en)));
+            ws.set_picker_open(false);
+            ws.invoke_save_routing_scheme_meta();
+            return;
         } else if (purpose == "rule-target") {
             if (first_id.empty()) first_id = "grp_proxy";
             ws.set_rule_target(slint::SharedString(first_id));

@@ -42,7 +42,7 @@ public struct LogsPane: View {
 
     private static let tailSentinelID = "__nexus_logs_tail_sentinel__"
     private let levelFilters = ["all", "error", "warn", "info", "debug", "trace"]
-    private let coreLevels = ["error", "warn", "info", "debug", "trace"]
+    private let coreLevels = ["off", "fatal", "error", "warn", "info", "debug", "trace"]
     private let domains = ["all", "core", "proxy", "route", "dns", "tun", "net", "tls", "quic", "state", "control"]
 
     public init(

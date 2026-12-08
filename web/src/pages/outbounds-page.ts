@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import {
   classifyEndpoint,
   collectDetectedEndpoints,
@@ -80,7 +81,7 @@ export class NexusOutboundsPage extends LitElement {
   @state() private toastKind: 'ok' | 'err' = 'ok';
 
   private unsubs: (() => void)[] = [];
-  private probeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private probeRefreshTimers: ReturnType<typeof setTimeout>[] = [];
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -91,26 +92,26 @@ export class NexusOutboundsPage extends LitElement {
     void this.refresh();
   }
 
-  disconnectedCallback(): void {
-    super.disconnectedCallback();
-    if (this.probeRefreshTimer !== null) {
-      clearTimeout(this.probeRefreshTimer);
-      this.probeRefreshTimer = null;
-    }
-    for (const u of this.unsubs) u();
-    this.unsubs = [];
-  }
+  private clearProbeTimers(): void { this.probeRefreshTimers.forEach(clearTimeout); this.probeRefreshTimers = []; }
+  disconnectedCallback(): void { super.disconnectedCallback(); this.clearProbeTimers(); this.unsubs.forEach((u) => u()); this.unsubs = []; }
 
   private async refresh(): Promise<void> {
     try {
-      const resp = await nexusApi.groups();
+      const [resp, epResp] = await Promise.all([
+        nexusApi.groups(),
+        nexusApi.endpoints().catch(() => null),
+      ]);
       this.groups = resp.groups ?? [];
       appStore.setGroupsCache(this.groups);
-      if (Array.isArray(resp.endpoints)) {
+      if (epResp && Array.isArray(epResp.endpoints)) {
+        this.explicitEndpoints = epResp.endpoints;
+        appStore.setEndpointsCache(epResp.endpoints);
+      } else if (Array.isArray(resp.endpoints)) {
         this.explicitEndpoints = resp.endpoints;
         appStore.setEndpointsCache(resp.endpoints);
-      } else if (appStore.latestEndpoints.length > 0) {
-        this.explicitEndpoints = appStore.latestEndpoints;
+      } else {
+        this.explicitEndpoints = [];
+        appStore.setEndpointsCache([]);
       }
       const allEndpoints = collectDetectedEndpoints(this.groups, this.explicitEndpoints);
       const validSelection =
@@ -118,11 +119,7 @@ export class NexusOutboundsPage extends LitElement {
         this.groups.some((g) => g.name === this.activeGroup);
       if (!validSelection) {
         this.activeGroup =
-          this.groups.length > 0
-            ? this.groups[0].name
-            : allEndpoints.length > 0
-              ? ENDPOINTS_VIEW
-              : '';
+          this.groups.length > 0 ? this.groups[0].name : allEndpoints.length > 0 ? ENDPOINTS_VIEW : '';
       }
     } catch (err) {
       this.toast = formatErrorMessage(err);
@@ -169,11 +166,10 @@ export class NexusOutboundsPage extends LitElement {
       await nexusApi.probeGroup(group.name);
       this.toast = t('outbounds.groupProbed', { group: groupLabel(group) });
       this.toastKind = 'ok';
-      if (this.probeRefreshTimer !== null) clearTimeout(this.probeRefreshTimer);
-      this.probeRefreshTimer = setTimeout(() => {
-        this.probeRefreshTimer = null;
-        if (this.isConnected) void this.refresh();
-      }, 900);
+      this.clearProbeTimers();
+      for (const delay of [900, 2500]) {
+        this.probeRefreshTimers.push(setTimeout(() => { if (this.isConnected) void this.refresh(); }, delay));
+      }
     } catch (err) {
       this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
@@ -191,7 +187,7 @@ export class NexusOutboundsPage extends LitElement {
       const nextMap = new Map(this.liveProbes);
       nextMap.set(tag, res);
       this.liveProbes = nextMap;
-      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms}ms)` : '';
+      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms} ms)` : '';
       this.toast = t('outbounds.nodeProbed', {
         node: label,
         state: formatNodeState(res.state),
@@ -209,19 +205,12 @@ export class NexusOutboundsPage extends LitElement {
     }
   }
 
-  private probeNode(member: OutboundMember): Promise<void> {
-    return this.probeTag(member.name, memberLabel(member));
-  }
-
   private effectiveLatency(m: OutboundMember): number | null {
     const live = this.liveProbes.get(m.name);
-    if (live && live.latency_ms !== undefined && live.latency_ms !== null) return live.latency_ms;
-    return m.latency_ms ?? null;
+    return live?.latency_ms ?? m.latency_ms ?? null;
   }
-
-  private effectiveState(m: OutboundMember): string {
-    return this.liveProbes.get(m.name)?.state ?? m.state;
-  }
+  private effectiveState(m: OutboundMember): string { return this.liveProbes.get(m.name)?.state ?? m.state; }
+  private probeNode(member: OutboundMember): Promise<void> { return this.probeTag(member.name, memberLabel(member)); }
 
   private sortedMembers(members: OutboundMember[]): OutboundMember[] {
     const byCat = filterMembersByCategory(members, this.categoryFilter);
@@ -234,11 +223,12 @@ export class NexusOutboundsPage extends LitElement {
       );
     }
     if (this.sortOrder === 'latency') {
-      return filtered.sort((a, b) => {
-        const la = this.effectiveLatency(a);
-        const lb = this.effectiveLatency(b);
-        return (la ?? 999999) - (lb ?? 999999);
-      });
+      const score = (m: OutboundMember): number => {
+        if (m.breaker_open) return Number.POSITIVE_INFINITY;
+        const ms = this.effectiveLatency(m);
+        return ms !== null && ms > 0 ? ms : Number.POSITIVE_INFINITY;
+      };
+      return filtered.sort((a, b) => score(a) - score(b));
     }
     return filtered;
   }
@@ -252,6 +242,19 @@ export class NexusOutboundsPage extends LitElement {
         .toLowerCase()
         .includes(q);
     });
+  }
+
+  private handleTabKeydown(e: KeyboardEvent, active: string, hasEndpoints: boolean): void {
+    const tabs = [...this.groups.map((g) => g.name), ...(hasEndpoints ? [ENDPOINTS_VIEW] : [])];
+    if (tabs.length < 2) return;
+    const cur = Math.max(0, tabs.indexOf(active));
+    const next = e.key === 'ArrowRight' ? (cur + 1) % tabs.length
+      : e.key === 'ArrowLeft' ? (cur - 1 + tabs.length) % tabs.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    this.activeGroup = tabs[next];
+    (e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   }
 
   render() {
@@ -310,7 +313,13 @@ export class NexusOutboundsPage extends LitElement {
           : html`
               ${showTabs
                 ? html`
-                    <div class="group-tabs-bar" role="tablist" aria-label=${t('outbounds.groups')}>
+                    <div
+                      class="group-tabs-bar"
+                      role="tablist"
+                      aria-label=${t('outbounds.groups')}
+                      @keydown=${(e: KeyboardEvent) =>
+                        this.handleTabKeydown(e, viewingEndpoints ? ENDPOINTS_VIEW : (group?.name ?? ''), allEndpoints.length > 0)}
+                    >
                       ${this.groups.map((g) => {
                         const active = !viewingEndpoints && g.name === group?.name;
                         const label = groupLabel(g);
@@ -454,17 +463,20 @@ export class NexusOutboundsPage extends LitElement {
                             `
                           : html`
                               <div class="node-grid">
-                                ${members.map((m) =>
-                                  renderOutboundNodeCard({
-                                    member: m,
-                                    liveProbe: this.liveProbes.get(m.name),
-                                    selected: m.name === group.selected,
-                                    canSwitch,
-                                    busy: this.busy,
-                                    probing: this.probingNodes.has(m.name),
-                                    onSelect: () => void this.selectMember(group.name, m.name),
-                                    onProbe: () => void this.probeNode(m),
-                                  }),
+                                ${repeat(
+                                  members,
+                                  (m) => m.name,
+                                  (m) =>
+                                    renderOutboundNodeCard({
+                                      member: m,
+                                      liveProbe: this.liveProbes.get(m.name),
+                                      selected: m.name === group.selected,
+                                      canSwitch,
+                                      busy: this.busy,
+                                      probing: this.probingNodes.has(m.name),
+                                      onSelect: () => void this.selectMember(group.name, m.name),
+                                      onProbe: () => void this.probeNode(m),
+                                    }),
                                 )}
                               </div>
                             `}

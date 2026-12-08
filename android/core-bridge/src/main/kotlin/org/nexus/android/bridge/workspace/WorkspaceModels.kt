@@ -44,7 +44,7 @@ data class WorkspaceOutbound(
     val pinned: Boolean = false,
     val sortOrder: Int = 0,
 ) {
-    val displayName: String get() = name.ifBlank { if (id.startsWith("ob_")) "未命名节点" else id }
+    val displayName: String get() = name.ifBlank { if (id.startsWith("ob_")) "未命名出站" else id }
 }
 
 data class GroupFilter(
@@ -267,7 +267,7 @@ data class WorkspaceDocument(
             else -> groups.firstOrNull { it.id == norm || it.tag == norm }?.displayName
                 ?: outbounds.firstOrNull { it.id == norm || it.tag == norm }?.displayName
                 ?: when {
-                    norm.startsWith("ob_") -> "未命名节点"
+                    norm.startsWith("ob_") -> "未命名出站"
                     norm.startsWith("grp_") -> "未命名策略组"
                     else -> norm
                 }

@@ -101,7 +101,7 @@ test('all 3 Sage-Neutral themes lock exact tonal tokens and meet WCAG contrast',
       '--success': '#15803d',
       '--success-soft': '#dcfce7',
       '--warn': '#b45309',
-      '--error': '#dc2626',
+      '--error': '#b91c1c',
       '--text': '#181c1b',
       '--text-secondary': '#4e5855',
       '--text-muted': '#5d6764',
@@ -182,15 +182,12 @@ test('all 3 Sage-Neutral themes lock exact tonal tokens and meet WCAG contrast',
       contrastRatio(success, blendOver(successSoft, card)) >= 4.5,
       `${theme} success pill on card must be >= 4.5:1`,
     );
-    assert.ok(
-      contrastRatio(warn, blendOver(warnSoft, card)) >= 4.5,
-      `${theme} warn pill on card must be >= 4.5:1`,
-    );
+    assert.ok(contrastRatio(warn, blendOver(warnSoft, card)) >= 4.5, `${theme} warn pill on card must be >= 4.5:1`);
+    assert.ok(contrastRatio(rgb('--error'), blendOver(parseColor(v['--error-soft']), card)) >= 4.5, `${theme} error pill AA`);
+    assert.ok(contrastRatio(rgb('--lat-slow-fg'), blendOver(parseColor(v['--lat-slow-bg']), card)) >= 4.5, `${theme} slow pill AA`);
+    assert.ok(contrastRatio(rgb('--control-border'), card) >= 3.0, `${theme} control-border >= 3.0:1`);
     assert.equal(v['--error-solid']?.toLowerCase(), '#dc2626', `${theme}.--error-solid token mismatch`);
-    assert.ok(
-      contrastRatio([255, 255, 255], rgb('--error-solid')) >= 4.5,
-      `${theme} white on --error-solid must be >= 4.5:1`,
-    );
+    assert.ok(contrastRatio([255, 255, 255], rgb('--error-solid')) >= 4.5, `${theme} white on --error-solid >= 4.5:1`);
   }
 });
 
@@ -455,8 +452,12 @@ test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions sta
   const overviewPageSrc = readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8');
   const overviewCardsSrc = readFileSync(new URL('../src/pages/overview-cards.ts', import.meta.url), 'utf8');
   const overviewSrc = overviewPageSrc + overviewCardsSrc;
-  assert.equal(overviewPageSrc.includes("requestNavigate('/services')"), true);
-  assert.equal(overviewPageSrc.includes("requestNavigate('/rules')"), false);
+  assert.equal(overviewPageSrc.includes("requestNavigate('/routing')"), true);
+  assert.equal(overviewPageSrc.includes("requestNavigate('/services')"), false);
+  for (const key of ['nav.overview', 'nav.outbounds', 'nav.connections', 'nav.rules', 'nav.dns', 'nav.logs', 'nav.diagnostics'] as const) {
+    assert.equal(EN[key].includes('&'), false, `EN.${key} must not be a compound nav label`);
+    assert.equal(ZH[key].includes('与'), false, `ZH.${key} must not be a compound nav label`);
+  }
   assert.equal(overviewCardsSrc.includes('var(--error-solid)'), true);
   assert.equal(overviewCardsSrc.includes('<span class="truncate">${p.heroLabel}</span>'), true);
   assert.equal(overviewCardsSrc.includes('border-radius: 7px'), false);

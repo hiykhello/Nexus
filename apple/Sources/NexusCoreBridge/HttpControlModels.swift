@@ -8,6 +8,7 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
     public let latencyMs: Int64
     public let ewmaMs: Int64?
     public let breakerOpen: Bool
+    public let protocolName: String?
 
     public var displayTitle: String {
         let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -15,11 +16,12 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, state
+        case name, state, type
         case displayName = "display_name"
         case latencyMs = "latency_ms"
         case ewmaMs = "ewma_ms"
         case breakerOpen = "breaker_open"
+        case protocolName = "protocol"
     }
 
     public init(
@@ -28,7 +30,8 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
         state: String,
         latencyMs: Int64 = -1,
         ewmaMs: Int64? = nil,
-        breakerOpen: Bool = false
+        breakerOpen: Bool = false,
+        protocolName: String? = nil
     ) {
         self.name = name
         self.displayName = displayName
@@ -36,6 +39,7 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
         self.latencyMs = latencyMs
         self.ewmaMs = ewmaMs
         self.breakerOpen = breakerOpen
+        self.protocolName = protocolName
     }
 
     public init(from decoder: Decoder) throws {
@@ -46,6 +50,82 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
         self.latencyMs = try c.decodeIfPresent(Int64.self, forKey: .latencyMs) ?? -1
         self.ewmaMs = try c.decodeIfPresent(Int64.self, forKey: .ewmaMs)
         self.breakerOpen = try c.decodeIfPresent(Bool.self, forKey: .breakerOpen) ?? false
+        let rawType = try c.decodeIfPresent(String.self, forKey: .type)
+        let rawProto = try c.decodeIfPresent(String.self, forKey: .protocolName)
+        let resolved = (rawType?.isEmpty == false ? rawType : rawProto)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.protocolName = (resolved?.isEmpty == false) ? resolved : nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(displayName, forKey: .displayName)
+        try c.encode(state, forKey: .state)
+        try c.encode(latencyMs, forKey: .latencyMs)
+        try c.encodeIfPresent(ewmaMs, forKey: .ewmaMs)
+        try c.encode(breakerOpen, forKey: .breakerOpen)
+        try c.encodeIfPresent(protocolName, forKey: .protocolName)
+    }
+}
+
+public struct EndpointStatusSnapshot: Sendable, Equatable, Codable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let displayName: String?
+    public let kind: String
+    public let state: String
+    public let detail: String
+    public let addresses: [String]
+
+    public var displayTitle: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? name : trimmed
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, kind, type, state, detail, addresses
+        case displayName = "display_name"
+        case lastError = "last_error"
+    }
+
+    public init(
+        name: String,
+        displayName: String? = nil,
+        kind: String = "",
+        state: String = "unknown",
+        detail: String = "",
+        addresses: [String] = []
+    ) {
+        self.name = name
+        self.displayName = displayName
+        self.kind = kind
+        self.state = state
+        self.detail = detail
+        self.addresses = addresses
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        let rawType = try c.decodeIfPresent(String.self, forKey: .type) ?? ""
+        self.kind = rawKind.isEmpty ? rawType : rawKind
+        self.state = try c.decodeIfPresent(String.self, forKey: .state) ?? "unknown"
+        let rawDetail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        let rawErr = try c.decodeIfPresent(String.self, forKey: .lastError) ?? ""
+        self.detail = rawDetail.isEmpty ? rawErr : rawDetail
+        self.addresses = try c.decodeIfPresent([String].self, forKey: .addresses) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(displayName, forKey: .displayName)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(state, forKey: .state)
+        try c.encode(detail, forKey: .detail)
+        try c.encode(addresses, forKey: .addresses)
     }
 }
 

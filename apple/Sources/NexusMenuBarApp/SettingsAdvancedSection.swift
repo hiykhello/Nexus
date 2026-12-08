@@ -155,7 +155,7 @@ struct SettingsAdvancedSection: View {
                 Text("并发策略")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.secondaryInk)
-                TextField("workers_spec", text: $model.hostConfig.workersSpec)
+                TextField("例如：auto 或 4", text: $model.hostConfig.workersSpec)
                     .textFieldStyle(.plain)
                     .font(.caption.monospaced())
                     .padding(.horizontal, 10)
@@ -180,6 +180,35 @@ struct SettingsAdvancedSection: View {
                     tint: model.diagnostics.unauthorizedRequests > 0 ? theme.danger : theme.secondaryInk,
                     fill: model.diagnostics.unauthorizedRequests > 0 ? theme.danger.opacity(theme.pillFillOpacity) : theme.cardSurface
                 )
+            }
+
+            if !model.endpoints.isEmpty {
+                Rectangle().fill(theme.hairlineBorder).frame(height: 0.75)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("运行端点")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                    ForEach(model.endpoints) { ep in
+                        let lower = ep.state.lowercased()
+                        let ok = lower == "up" || lower == "running" || lower == "online" || lower == "connected"
+                        HStack(spacing: 6) {
+                            Text(ep.displayTitle)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            if !ep.kind.isEmpty {
+                                Text(ep.kind.uppercased())
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(theme.secondaryInk)
+                            }
+                            Spacer(minLength: 4)
+                            NexusCapsuleBadge(
+                                NexusDisplayCopy.coreStateTitle(ep.state),
+                                tint: ok ? theme.signalEmerald : theme.warning,
+                                fill: (ok ? theme.signalEmerald : theme.warning).opacity(theme.pillFillOpacity)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

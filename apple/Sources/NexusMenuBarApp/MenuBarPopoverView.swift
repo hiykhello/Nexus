@@ -178,7 +178,7 @@ struct MenuBarPopoverView: View {
             if let group = model.primaryGroup {
                 let isSoleCanonicalDefault = model.effectiveGroups.count <= 1
                     && NexusDisplayCopy.isCanonicalProxyGroup(tag: group.tag, displayName: group.displayName)
-                let sectionLabel = isSoleCanonicalDefault ? "节点" : NexusDisplayCopy.groupDisplayTitle(group)
+                let sectionLabel = isSoleCanonicalDefault ? "出站" : NexusDisplayCopy.groupDisplayTitle(group)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(sectionLabel)
@@ -202,7 +202,7 @@ struct MenuBarPopoverView: View {
                     .disabled(!group.supportsManualSelection)
                 }
             } else {
-                Text(model.isRunning ? "暂无节点" : "未连接")
+                Text(model.isRunning ? "暂无出站" : "未连接")
                     .font(.caption)
                     .foregroundStyle(theme.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)

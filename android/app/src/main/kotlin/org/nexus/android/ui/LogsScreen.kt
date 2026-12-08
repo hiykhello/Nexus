@@ -106,12 +106,9 @@ fun LogsScreen(
 
     val visibleLogs = remember(logs, logSearch, logLevel, selectedDomain) {
         val q = logSearch.trim().lowercase()
-        val lvlFilter = if (logLevel == "trace") "" else "[$logLevel]"
         logs.filter { entry ->
             val lower = entry.text.lowercase()
-            val levelMatches = lvlFilter.isEmpty() ||
-                lower.contains(lvlFilter) ||
-                (logLevel == "warn" && lower.contains("[warning]"))
+            val levelMatches = logLineMatchesThreshold(lower, logLevel)
             val domainMatches = selectedDomain == "all" || parseLogDomain(entry.text) == selectedDomain
             levelMatches && domainMatches && (q.isEmpty() || lower.contains(q))
         }
@@ -135,7 +132,7 @@ fun LogsScreen(
         }
     }
 
-    LaunchedEffect(visibleLogs.size, pauseAutoScroll) {
+    LaunchedEffect(visibleLogs.lastOrNull()?.seq, pauseAutoScroll) {
         if (!pauseAutoScroll && !isUserDragging && visibleLogs.isNotEmpty()) {
             listState.scrollToItem(visibleLogs.lastIndex)
         }
@@ -166,7 +163,7 @@ fun LogsScreen(
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
-                placeholder = { Text("搜索…") },
+                placeholder = { Text(nxT("搜索…", "Search…")) },
                 leadingIcon = {
                     Icon(
                         painter = painterResource(R.drawable.ic_search),
@@ -246,9 +243,9 @@ fun LogsScreen(
         if (visibleLogs.isEmpty()) {
             val hasFilter = logLevel != "trace" || selectedDomain != "all" || logSearch.isNotEmpty()
             EmptyStateCard(
-                title = if (!hasFilter) "暂无日志" else "无匹配日志",
+                title = if (!hasFilter) nxT("暂无日志", "No logs yet") else nxT("无匹配日志", "No matching logs"),
                 iconRes = R.drawable.ic_nav_logs,
-                actionLabel = if (!hasFilter) "刷新" else "重置筛选",
+                actionLabel = if (!hasFilter) nxT("刷新", "Refresh") else nxT("重置筛选", "Reset filters"),
                 onAction = {
                     if (!hasFilter) onRefreshLogs()
                     else {
@@ -279,7 +276,7 @@ fun LogsScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "运行日志",
+                                text = nxT("运行日志", "Runtime Logs"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -332,7 +329,7 @@ fun LogsScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
                                 Text(
-                                    text = "跳至最新",
+                                    text = nxT("跳至最新", "Latest"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,

@@ -20,8 +20,11 @@ public struct ComponentHealthSnapshot: Sendable, Equatable, Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawState = try c.decodeIfPresent(String.self, forKey: .state) ?? "unknown"
-        self.state = rawState.isEmpty ? "unknown" : rawState
-        self.healthy = try c.decodeIfPresent(Bool.self, forKey: .healthy) ?? true
+        let normalizedState = rawState.isEmpty ? "unknown" : rawState
+        let lower = normalizedState.lowercased()
+        let inferredHealthy = lower != "error" && lower != "failed" && lower != "degraded" && lower != "unavailable" && lower != "down"
+        self.state = normalizedState
+        self.healthy = try c.decodeIfPresent(Bool.self, forKey: .healthy) ?? inferredHealthy
         self.count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
         self.detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
     }
@@ -31,19 +34,22 @@ public struct RuntimeComponentsSnapshot: Sendable, Equatable, Codable {
     public let listeners: ComponentHealthSnapshot
     public let dns: ComponentHealthSnapshot
     public let tun: ComponentHealthSnapshot
+    public let endpoints: ComponentHealthSnapshot
 
     enum CodingKeys: String, CodingKey {
-        case listeners, dns, tun
+        case listeners, dns, tun, endpoints
     }
 
     public init(
         listeners: ComponentHealthSnapshot = ComponentHealthSnapshot(),
         dns: ComponentHealthSnapshot = ComponentHealthSnapshot(),
-        tun: ComponentHealthSnapshot = ComponentHealthSnapshot()
+        tun: ComponentHealthSnapshot = ComponentHealthSnapshot(),
+        endpoints: ComponentHealthSnapshot = ComponentHealthSnapshot()
     ) {
         self.listeners = listeners
         self.dns = dns
         self.tun = tun
+        self.endpoints = endpoints
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,10 +57,11 @@ public struct RuntimeComponentsSnapshot: Sendable, Equatable, Codable {
         self.listeners = try c.decodeIfPresent(ComponentHealthSnapshot.self, forKey: .listeners) ?? ComponentHealthSnapshot()
         self.dns = try c.decodeIfPresent(ComponentHealthSnapshot.self, forKey: .dns) ?? ComponentHealthSnapshot()
         self.tun = try c.decodeIfPresent(ComponentHealthSnapshot.self, forKey: .tun) ?? ComponentHealthSnapshot()
+        self.endpoints = try c.decodeIfPresent(ComponentHealthSnapshot.self, forKey: .endpoints) ?? ComponentHealthSnapshot()
     }
 
     public var allHealthy: Bool {
-        listeners.healthy && dns.healthy && tun.healthy
+        listeners.healthy && dns.healthy && tun.healthy && endpoints.healthy
     }
 
     public var degradedSummaries: [String] {
@@ -62,6 +69,7 @@ public struct RuntimeComponentsSnapshot: Sendable, Equatable, Codable {
         if !listeners.healthy { out.append("入站异常") }
         if !dns.healthy { out.append("DNS 异常") }
         if !tun.healthy { out.append("TUN 异常") }
+        if !endpoints.healthy { out.append("端点异常") }
         return out
     }
 }
@@ -144,6 +152,18 @@ public struct ReloadOperationResult: Sendable, Equatable, Codable {
         self.errorCode = errorCode
     }
 
+    public var isBusy: Bool {
+        errorCode == "reload-busy" || state == "busy"
+    }
+
+    public var isPending: Bool {
+        state == "pending" || state == "running"
+    }
+
+    public var isFailed: Bool {
+        state == "failed" || (!restartRequired && !errorCode.isEmpty)
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let nestedErr = try c.decodeIfPresent(NestedError.self, forKey: .error)
@@ -154,7 +174,17 @@ public struct ReloadOperationResult: Sendable, Equatable, Codable {
         let restartReq = reqFlag || normalizedState == "restart_required" || errCode == "reload-unavailable"
         var reasons = try c.decodeIfPresent([String].self, forKey: .restartReasons) ?? []
         if reasons.isEmpty && errCode == "reload-unavailable" { reasons = ["listeners"] }
-        self.state = normalizedState.isEmpty ? (restartReq ? "restart_required" : "succeeded") : normalizedState
+        if !normalizedState.isEmpty {
+            self.state = normalizedState
+        } else if restartReq {
+            self.state = "restart_required"
+        } else if errCode == "reload-busy" {
+            self.state = "busy"
+        } else if !errCode.isEmpty {
+            self.state = "failed"
+        } else {
+            self.state = "succeeded"
+        }
         self.operationId = try c.decodeIfPresent(UInt64.self, forKey: .operationId)
         self.restartRequired = restartReq
         self.restartReasons = reasons

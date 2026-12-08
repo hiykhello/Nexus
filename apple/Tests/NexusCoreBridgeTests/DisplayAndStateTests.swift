@@ -86,12 +86,12 @@ final class DisplayAndStateTests: XCTestCase {
         XCTAssertFalse(binErr.contains("/usr/local/bin"))
 
         // Verify fallback display names never leak internal ID prefixes (ob_ / grp_ / sub_ / raw_).
-        XCTAssertEqual(WorkspaceOutbound(id: "ob_123").displayName, "未命名节点")
+        XCTAssertEqual(WorkspaceOutbound(id: "ob_123").displayName, "未命名出站")
         XCTAssertEqual(WorkspaceGroup(id: "grp_123").displayName, "未命名策略组")
         XCTAssertEqual(WorkspaceSubscriptionItem(id: "sub_123").displayName, "未命名订阅")
         XCTAssertEqual(WorkspaceRawConfig(id: "raw_123", name: "").displayName, "原始配置")
         XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "grp_unknown"), "未命名策略组")
-        XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "ob_unknown"), "未命名节点")
+        XCTAssertEqual(WorkspaceDocument().targetDisplayName(for: "ob_unknown"), "未命名出站")
 
         // Canonical proxy group presentation maps "proxy" / "Proxy" / default "代理" -> "默认" while preserving custom names.
         XCTAssertTrue(NexusDisplayCopy.isCanonicalProxyGroup(tag: "proxy"))
@@ -236,5 +236,84 @@ final class DisplayAndStateTests: XCTestCase {
         for invalid in ["100::/63", "100::/97", "100::1/64", "100:1::/64", "fc00::/6", "fc00::/97", "fc00::1/18", "2001:db8::/32", "::1/128", "fe80::/64", "ff00::/8"] {
             XCTAssertFalse(WorkspaceSimpleDnsConfig.isValidFakeIpv6Pool(invalid), "Expected invalid: \(invalid)")
         }
+    }
+
+    func testEndpointsHealthReloadStatesLanguageAndHostRedaction() async throws {
+        // 1. components.endpoints decoding + state-inferred health when "healthy" is omitted
+        let healthJSON = """
+        {"status":"degraded","components":{"listeners":{"state":"running","healthy":true,"count":1},"dns":{"state":"running","healthy":true},"tun":{"state":"running","healthy":true},"endpoints":{"state":"degraded","count":1}}}
+        """
+        let health = try HttpControlClient.decodeHealth(Data(healthJSON.utf8))
+        XCTAssertFalse(health.components.endpoints.healthy)
+        XCTAssertFalse(health.components.allHealthy)
+        XCTAssertTrue(health.components.degradedSummaries.contains("端点异常"))
+
+        // 2. /v1/endpoints decoding & OutboundMemberSnapshot protocolName ("type" / "protocol")
+        let endpointsJSON = """
+        {"endpoints":[{"name":"wg-home","display_name":"Home WG","type":"wireguard","state":"up","addresses":["10.7.0.2/32"]}]}
+        """
+        let endpoints = try HttpControlClient.decodeEndpoints(Data(endpointsJSON.utf8))
+        XCTAssertEqual(endpoints.count, 1)
+        XCTAssertEqual(endpoints[0].displayTitle, "Home WG")
+        XCTAssertEqual(endpoints[0].kind, "wireguard")
+        XCTAssertEqual(endpoints[0].state, "up")
+
+        let memberJSON = #"{"name":"ob_1","display_name":"Tokyo","state":"up","latency_ms":42,"type":"vless"}"#
+        let member = try JSONDecoder().decode(OutboundMemberSnapshot.self, from: Data(memberJSON.utf8))
+        XCTAssertEqual(member.protocolName, "vless")
+
+        // 3. ReloadOperationResult: 409 reload-busy and pending operations must not misclassify as succeeded
+        let busyJSON = #"{"error":{"code":"reload-busy","message":"reload already in progress"}}"#
+        let busy = try HttpControlClient.decodeReload(Data(busyJSON.utf8))
+        XCTAssertTrue(busy.isBusy)
+        XCTAssertTrue(busy.isFailed)
+        XCTAssertFalse(busy.restartRequired)
+
+        let pendingJSON = #"{"state":"pending","operation_id":42}"#
+        let pending = try HttpControlClient.decodeReload(Data(pendingJSON.utf8))
+        XCTAssertTrue(pending.isPending)
+        XCTAssertEqual(pending.operationId, 42)
+        XCTAssertFalse(pending.isFailed)
+
+        // 4. Restart reason localization for expanded Core reasons
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("endpoints"), "端点")
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("dns-fakeip"), "DNS")
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("certificate-provider"), "证书提供者")
+
+        // 5. Language preference SQLite host_kv round-trip
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-lang-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let db = NexusClientDatabase(rootDirectory: tmpDir, secretVault: nil)
+        defer { Task { await db.close() } }
+        let initialLang = await LanguagePreferenceStore.load(from: db)
+        XCTAssertEqual(initialLang, .system)
+        try await LanguagePreferenceStore.save(.en, to: db)
+        let reloadedLang = await LanguagePreferenceStore.load(from: db)
+        XCTAssertEqual(reloadedLang, .en)
+        XCTAssertTrue(reloadedLang.isEnglish)
+
+        // 6. TUN UDP mapping/filtering canonical inbounds & password redaction for persistence
+        var host = AppleHostConfig(platform: .desktopMacOS)
+        host.desktop.enableTun = true
+        host.desktop.tunUdpMapping = "endpoint-independent"
+        host.desktop.tunUdpFiltering = "address-dependent"
+        host.desktop.lanPassword = "secret-lan-password"
+        let tunInbound = host.canonicalInbounds().first(where: { $0.type == "tun" })
+        XCTAssertEqual(tunInbound?.udpMapping, "endpoint-independent")
+        XCTAssertEqual(tunInbound?.udpFiltering, "address-dependent")
+        let redacted = host.redactingPasswordsForPersistence()
+        XCTAssertEqual(redacted.desktop.lanPassword, "")
+
+        // 7. HostConfigStore keeps lanPassword out of SQLite host_kv while recovering it via secret vault
+        let vault = WorkspaceSecretVault(backing: InMemorySecretBacking(), workspaceID: "test-host-lan")
+        let vaultedDB = NexusClientDatabase(rootDirectory: tmpDir, fileName: "host-lan.db", secretVault: vault)
+        defer { Task { await vaultedDB.close() } }
+        let hostStore = HostConfigStore(rootDirectory: tmpDir, database: vaultedDB)
+        _ = try await hostStore.save(host)
+        let rawHostKV = try await vaultedDB.getHostKV(HostConfigStore.hostKVKey) ?? ""
+        XCTAssertFalse(rawHostKV.contains("secret-lan-password"))
+        let reloadedHost = try await HostConfigStore(rootDirectory: tmpDir, database: vaultedDB).loadOrInit()
+        XCTAssertEqual(reloadedHost.desktop.lanPassword, "secret-lan-password")
     }
 }

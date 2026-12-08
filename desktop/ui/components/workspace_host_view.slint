@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
@@ -7,7 +8,6 @@ import { NexusButton } from "nexus_buttons.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { NexusSelect } from "nexus_select.slint";
 import { WorkspaceInboundsView } from "workspace_inbounds_view.slint";
-import { WorkspaceSyncCard, WorkspaceUdpProbeCard } from "workspace_sync_cards.slint";
 
 component ToggleOptionRow inherits VerticalLayout {
     in property <string> label;
@@ -43,10 +43,33 @@ component ToggleOptionRow inherits VerticalLayout {
     if root.show-divider : Rectangle { height: 1px; background: Theme.hairline-subtle; }
 }
 
-// Strictly KDL-unaware DNS & Inbounds view (FlClash Material You Bento, centered max-width 980px).
-export component WorkspaceHostPortableView inherits VerticalLayout {
+component RestartRequiredBanner inherits Rectangle {
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.warn-border;
+    background: Theme.warn-bg;
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 10px; padding-top: 8px; padding-bottom: 8px; spacing: 10px;
+        Text {
+            horizontal-stretch: 1; min-width: 0px;
+            text: ControlInspectState.restart-reasons-text != ""
+                ? I18n.t("变更需重启生效: ", "Restart required: ") + ControlInspectState.restart-reasons-text
+                : I18n.t("当前变更需重启核心生效", "Restart required to apply changes");
+            font-size: 12px; font-weight: 600; color: Theme.warn-fg;
+            vertical-alignment: center; overflow: elide;
+        }
+        NexusButton {
+            btn-height: 26px; warn: true;
+            label: I18n.t("立即重启", "Restart");
+            clicked => { ControlInspectState.restart-core(); }
+        }
+    }
+}
+
+// Dedicated Inbounds tab: TUN Mode | Local Inbounds (Mixed / HTTP / SOCKS5).
+export component WorkspaceInboundsPanel inherits VerticalLayout {
     in property <length> window-width: 1040px;
-    in-out property <int> sub-tab: 0; // 0: DNS | 1: Local Inbounds | 2: TUN Mode | 3: Sync & Probe
+    in-out property <int> sub-tab: 0; // 0: TUN Mode | 1: Local Inbounds
     callback copy-text(string);
     callback open-tun-auth();
 
@@ -58,22 +81,15 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
         spacing: Theme.space-sm;
 
         SlidingSegmentBar {
-            width: 392px;
-            options: [I18n.t("DNS", "DNS"), I18n.t("本地入站", "Inbounds"), I18n.t("TUN 模式", "TUN"), I18n.t("同步与检测", "Sync")];
+            width: 248px;
+            options: [I18n.t("TUN 模式", "TUN"), I18n.t("本地入站", "Local")];
             current-index: root.sub-tab;
             selected(i) => { root.sub-tab = i; sv.content-y = 0px; }
         }
 
         Rectangle { horizontal-stretch: 1; }
 
-        if root.sub-tab == 0 : NexusButton {
-            btn-height: 34px; primary: true;
-            has-icon: true; icon: @image-url("../icons/save.svg");
-            label: I18n.t("保存", "Save");
-            clicked => { WorkspaceState.apply-dns-config(); }
-        }
-
-        if root.sub-tab == 1 || root.sub-tab == 2 : NexusButton {
+        NexusButton {
             btn-height: 34px; primary: true;
             has-icon: true; icon: @image-url("../icons/save.svg");
             label: I18n.t("应用", "Apply");
@@ -99,133 +115,190 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
                 spacing: 14px;
                 alignment: start;
 
-                // Tab 0: Simple DNS (split into 2 FlClash Bento cards: Upstream + Resolution Options)
-                if root.sub-tab == 0 : VerticalLayout {
-                    spacing: 14px;
+                if ControlInspectState.restart-required : RestartRequiredBanner {}
 
-                    Rectangle {
-                        border-radius: Theme.radius-bento;
-                        border-width: 1px;
-                        border-color: Theme.card-border;
-                        background: Theme.card-surface;
-
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 12px;
-
-                            Text {
-                                text: I18n.t("上游解析", "Upstream Resolvers");
-                                font-size: 15px; font-weight: 800; color: Theme.text-primary;
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: I18n.t("初始 DNS", "Bootstrap"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-bootstrap; placeholder-text: "223.5.5.5"; }
-                                Text { text: I18n.t("策略", "Strategy"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusSelect {
-                                    width: 136px;
-                                    control-height: 34px;
-                                    mono: false;
-                                    options: ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"];
-                                    labels: [I18n.t("优先 IPv4", "Prefer IPv4"), I18n.t("优先 IPv6", "Prefer IPv6"), I18n.t("仅 IPv4", "IPv4 Only"), I18n.t("仅 IPv6", "IPv6 Only")];
-                                    display-text: WorkspaceState.dns-strategy == "prefer_ipv6"
-                                        ? I18n.t("优先 IPv6", "Prefer IPv6")
-                                        : WorkspaceState.dns-strategy == "ipv4_only"
-                                        ? I18n.t("仅 IPv4", "IPv4 Only")
-                                        : WorkspaceState.dns-strategy == "ipv6_only"
-                                        ? I18n.t("仅 IPv6", "IPv6 Only")
-                                        : I18n.t("优先 IPv4", "Prefer IPv4");
-                                    current-value <=> WorkspaceState.dns-strategy;
-                                }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: I18n.t("直连 DNS", "Direct DNS"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-direct; placeholder-text: "https://223.5.5.5/dns-query"; }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: I18n.t("代理 DNS", "Remote DNS"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-remote; placeholder-text: "https://1.1.1.1/dns-query"; }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: I18n.t("前置代理", "Detour"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusButton {
-                                    label: (WorkspaceState.dns-remote-detour-name == "" || WorkspaceState.dns-remote-detour-name == "Proxy")
-                                        ? I18n.t("默认", "Default") : WorkspaceState.dns-remote-detour-name;
-                                    clicked => { WorkspaceState.open-picker("dns-detour"); }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        border-radius: Theme.radius-bento;
-                        border-width: 1px;
-                        border-color: Theme.card-border;
-                        background: Theme.card-surface;
-
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 12px;
-
-                            Text {
-                                text: I18n.t("解析选项", "Resolution Options");
-                                font-size: 15px; font-weight: 800; color: Theme.text-primary;
-                            }
-
-                            Rectangle {
-                                border-radius: Theme.radius-block;
-                                background: Theme.well-bg;
-
-                                VerticalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 14px;
-                                    padding-top: 4px;
-                                    padding-bottom: 4px;
-
-                                    ToggleOptionRow { label: "FakeIP"; checked <=> WorkspaceState.dns-fakeip; }
-                                    ToggleOptionRow { label: I18n.t("屏蔽 AAAA", "Block AAAA"); checked <=> WorkspaceState.dns-block-aaaa; }
-                                    ToggleOptionRow { label: I18n.t("屏蔽 HTTPS / SVCB", "Block HTTPS / SVCB"); checked <=> WorkspaceState.dns-block-svcb; }
-                                    ToggleOptionRow { label: I18n.t("读取系统 Hosts", "Use System Hosts"); checked <=> WorkspaceState.dns-use-system-hosts; show-divider: false; }
-                                }
-                            }
-
-                            if WorkspaceState.dns-fakeip : HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: "FakeIP Pool"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-fakeip-v4; placeholder-text: "198.18.0.0/16"; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-fakeip-v6; placeholder-text: "fc00::/18"; }
-                            }
-
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { width: 88px; text: I18n.t("静态 Hosts", "Static Hosts"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
-                                NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-hosts-text; placeholder-text: "example.com=127.0.0.1"; }
-                            }
-                        }
-                    }
-                }
-
-                // Tab 1: Local Inbounds (Mixed, HTTP, SOCKS5) + Network & Runtime; Tab 2: TUN Mode
-                if root.sub-tab == 1 || root.sub-tab == 2 : WorkspaceInboundsView {
+                WorkspaceInboundsView {
                     grid-w: body.width;
-                    show-tun-only: root.sub-tab == 2;
+                    show-tun-only: root.sub-tab == 0;
                     copy-text(t) => { root.copy-text(t); }
                     open-tun-auth => { root.open-tun-auth(); }
                 }
+            }
+        }
 
-                // Tab 3: E2EE WebDAV Sync + UDP Probe
-                if root.sub-tab == 3 : VerticalLayout {
-                    spacing: 14px;
-                    WorkspaceSyncCard { grid-w: body.width; }
-                    WorkspaceUdpProbeCard { grid-w: body.width; }
+        NexusVScrollBar {
+            x: parent.width - self.width - 2px;
+            y: 4px;
+            height: max(0px, parent.height - 8px);
+            viewport-size: sv.visible-height;
+            content-size: sv.content-height;
+            scroll-pos <=> sv.content-y;
+        }
+    }
+}
+
+// Dedicated DNS tab: Upstream Resolvers, FakeIP, Resolution Options & DNS Query.
+export component WorkspaceDnsPanel inherits VerticalLayout {
+    in property <length> window-width: 1040px;
+    callback open-dns-inspect();
+
+    spacing: 14px;
+
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-right: 12px;
+        spacing: Theme.space-sm;
+
+        Text {
+            text: "DNS";
+            font-size: 20px; font-weight: 800; color: Theme.text-primary;
+            vertical-alignment: center;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        NexusButton {
+            btn-height: 34px;
+            has-icon: true; icon: @image-url("../icons/bolt.svg");
+            label: I18n.t("DNS 诊断", "DNS Query");
+            clicked => { root.open-dns-inspect(); }
+        }
+
+        NexusButton {
+            btn-height: 34px; primary: true;
+            has-icon: true; icon: @image-url("../icons/save.svg");
+            label: I18n.t("保存", "Save");
+            clicked => { WorkspaceState.apply-dns-config(); }
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+
+        sv := ScrollView {
+            width: 100%; height: 100%;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, body.preferred-height);
+
+            body := VerticalLayout {
+                x: 0px; y: 0px;
+                width: max(0px, sv.visible-width - 14px);
+                padding-bottom: 18px;
+                spacing: 14px;
+                alignment: start;
+
+                if ControlInspectState.restart-required : RestartRequiredBanner {}
+
+                Rectangle {
+                    border-radius: Theme.radius-bento;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    background: Theme.card-surface;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        Text {
+                            text: I18n.t("上游解析", "Upstream Resolvers");
+                            font-size: 15px; font-weight: 800; color: Theme.text-primary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("初始 DNS", "Bootstrap"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-bootstrap; placeholder-text: "223.5.5.5"; }
+                            Text { text: I18n.t("策略", "Strategy"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusSelect {
+                                width: 136px;
+                                control-height: 34px;
+                                mono: false;
+                                options: ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"];
+                                labels: [I18n.t("优先 IPv4", "Prefer IPv4"), I18n.t("优先 IPv6", "Prefer IPv6"), I18n.t("仅 IPv4", "IPv4 Only"), I18n.t("仅 IPv6", "IPv6 Only")];
+                                display-text: WorkspaceState.dns-strategy == "prefer_ipv6"
+                                    ? I18n.t("优先 IPv6", "Prefer IPv6")
+                                    : WorkspaceState.dns-strategy == "ipv4_only"
+                                    ? I18n.t("仅 IPv4", "IPv4 Only")
+                                    : WorkspaceState.dns-strategy == "ipv6_only"
+                                    ? I18n.t("仅 IPv6", "IPv6 Only")
+                                    : I18n.t("优先 IPv4", "Prefer IPv4");
+                                current-value <=> WorkspaceState.dns-strategy;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("直连 DNS", "Direct DNS"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-direct; placeholder-text: "https://223.5.5.5/dns-query"; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("远端 DNS", "Remote DNS"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-remote; placeholder-text: "https://1.1.1.1/dns-query"; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("前置出站", "Detour"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusButton {
+                                label: (WorkspaceState.dns-remote-detour-name == "" || WorkspaceState.dns-remote-detour-name == "Proxy")
+                                    ? I18n.t("默认", "Default") : WorkspaceState.dns-remote-detour-name;
+                                clicked => { WorkspaceState.open-picker("dns-detour"); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: Theme.radius-bento;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    background: Theme.card-surface;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        Text {
+                            text: I18n.t("解析选项", "Resolution Options");
+                            font-size: 15px; font-weight: 800; color: Theme.text-primary;
+                        }
+
+                        Rectangle {
+                            border-radius: Theme.radius-block;
+                            background: Theme.well-bg;
+
+                            VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+
+                                ToggleOptionRow { label: "FakeIP"; checked <=> WorkspaceState.dns-fakeip; }
+                                ToggleOptionRow { label: I18n.t("屏蔽 AAAA", "Block AAAA"); checked <=> WorkspaceState.dns-block-aaaa; }
+                                ToggleOptionRow { label: I18n.t("屏蔽 HTTPS / SVCB", "Block HTTPS / SVCB"); checked <=> WorkspaceState.dns-block-svcb; }
+                                ToggleOptionRow { label: I18n.t("读取系统 Hosts", "Use System Hosts"); checked <=> WorkspaceState.dns-use-system-hosts; show-divider: false; }
+                            }
+                        }
+
+                        if WorkspaceState.dns-fakeip : HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("FakeIP 网段", "FakeIP Pool"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-fakeip-v4; placeholder-text: "198.18.0.0/16"; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-fakeip-v6; placeholder-text: "fc00::/18"; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 88px; text: I18n.t("静态 Hosts", "Static Hosts"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                            NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.dns-hosts-text; placeholder-text: "example.com=127.0.0.1"; }
+                        }
+                    }
                 }
             }
         }

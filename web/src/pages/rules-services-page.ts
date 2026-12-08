@@ -18,8 +18,6 @@ import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
 import { sharedStyles } from '../styles.ts';
 import { extractDomainFromRule } from '../components/palette-logic.ts';
-import './dns-query-card.ts';
-import type { NexusDnsQueryCard } from './dns-query-card.ts';
 
 @customElement('nexus-rules-services-page')
 export class NexusRulesServicesPage extends LitElement {
@@ -213,17 +211,17 @@ export class NexusRulesServicesPage extends LitElement {
     const domain = extractDomainFromRule(rule);
     if (!domain) return;
     this.selectedRuleIndex = rule.index;
-    const dnsCard = this.shadowRoot?.querySelector<NexusDnsQueryCard>('nexus-dns-query-card');
-    dnsCard?.queryDomain(domain);
+    appStore.requestDnsQuery(domain);
   }
 
   render() {
     const list = this.filteredRules();
     const actions = Array.from(new Set(this.rules.map((r) => r.action.toLowerCase())));
     const hasFilter = this.search.trim().length > 0 || this.actionFilter !== 'all';
-    const routeCount = this.rules.filter(
-      (r) => r.action.toLowerCase() === 'route' && r.target.toLowerCase() !== 'direct',
-    ).length;
+    const routeCount = this.rules.filter((r) => {
+      const target = r.target.toLowerCase();
+      return r.action.toLowerCase() === 'route' && !['direct', 'bypass', 'reject', 'block'].includes(target);
+    }).length;
     const directCount = this.rules.filter((r) => {
       const a = r.action.toLowerCase();
       return r.target.toLowerCase() === 'direct' || a === 'direct' || a === 'bypass';
@@ -238,8 +236,6 @@ export class NexusRulesServicesPage extends LitElement {
             ${icons.refresh()} ${t('common.refresh')}
           </button>
         </div>
-
-        <nexus-dns-query-card></nexus-dns-query-card>
 
         ${this.error
           ? html`

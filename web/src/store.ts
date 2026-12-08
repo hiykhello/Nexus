@@ -47,7 +47,8 @@ type StoreEvent =
   | 'transport-change'
   | 'navigate'
   | 'open-palette'
-  | 'open-auth';
+  | 'open-auth'
+  | 'toast';
 
 export class AppStore extends EventTarget {
   status: StatusResponse | null = null;
@@ -78,6 +79,9 @@ export class AppStore extends EventTarget {
   private lastUp = 0;
   private lastDown = 0;
   private lastTs = 0;
+  private lastInstance = '';
+  private lastControlGen = '';
+  private hiddenPaused = false;
   private mediaQuery: MediaQueryList | null = null;
   private unsubAuth: (() => void)[] = [];
   private started = false;
@@ -88,24 +92,12 @@ export class AppStore extends EventTarget {
     this.resolvedTheme = resolveSystemTheme(this.themePref);
   }
 
-  get components(): RuntimeComponents | null {
-    return this.runtimeHealth.components;
-  }
-
-  get restartRequired(): boolean {
-    return this.runtimeHealth.restartRequired;
-  }
-
-  get restartReasons(): string[] {
-    return this.runtimeHealth.restartReasons;
-  }
-
-  get wsLive(): boolean {
-    return this.wsClient?.isLive ?? false;
-  }
-
+  get components(): RuntimeComponents | null { return this.runtimeHealth.components; }
+  get restartRequired(): boolean { return this.runtimeHealth.restartRequired; }
+  get restartReasons(): string[] { return this.runtimeHealth.restartReasons; }
+  get wsLive(): boolean { return this.wsClient?.isLive ?? false; }
   get shouldUseSseFallback(): boolean {
-    return this.streamTransport === 'sse' && !this.wsLive && !this.authRequired;
+    return this.streamTransport === 'sse' && !this.wsLive && !this.authRequired && !this.hiddenPaused;
   }
 
   start(): void {
@@ -117,12 +109,16 @@ export class AppStore extends EventTarget {
       this.mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
       this.mediaQuery.addEventListener('change', this.handleMediaChange);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
 
     this.unsubAuth.push(
       onAuthEvent('unauthorized', () => {
         this.authRequired = true;
         this.connectedSince = 0;
         this.streamState = 'unauthorized';
+        this.wsClient?.stop();
         this.sseFallback?.stop();
         this.emit('transport-change');
         this.emit('change');
@@ -133,7 +129,7 @@ export class AppStore extends EventTarget {
         this.streamTransport = 'ws';
         this.streamError = '';
         this.sseFallback?.stop();
-        this.wsClient?.restart();
+        if (!this.hiddenPaused) this.wsClient?.restart();
         void this.refreshMode();
         this.emit('transport-change');
         this.emit('change');
@@ -174,20 +170,28 @@ export class AppStore extends EventTarget {
       },
       onUnauthorized: notifyUnauthorized,
       onFallback: () => this.activateSseFallback(),
-      onRecovered: () => this.stopSseFallback(),
+      onRecovered: () => {
+        this.stopSseFallback();
+        void this.refreshMode();
+      },
     });
-    this.wsClient.start();
+    this.hiddenPaused = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!this.hiddenPaused) this.wsClient.start();
     void this.refreshMode();
   }
 
   stop(): void {
     if (!this.started) return;
     this.started = false;
+    this.hiddenPaused = false;
     this.wsClient?.stop();
     this.wsClient = null;
     this.sseFallback?.stop();
     this.sseFallback = null;
     this.mediaQuery?.removeEventListener('change', this.handleMediaChange);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     for (const fn of this.unsubAuth) fn();
     this.unsubAuth = [];
   }
@@ -226,20 +230,9 @@ export class AppStore extends EventTarget {
     return () => this.removeEventListener('ws-log', handler);
   }
 
-  setGroupsCache(groups: OutboundGroup[]): void {
-    this.latestGroups = groups;
-    this.emit('change');
-  }
-
-  setEndpointsCache(endpoints: EndpointStatusItem[]): void {
-    this.latestEndpoints = endpoints;
-    this.emit('change');
-  }
-
-  setRulesCache(rules: RuleItem[]): void {
-    this.latestRules = rules;
-    this.emit('change');
-  }
+  setGroupsCache(groups: OutboundGroup[]): void { this.latestGroups = groups; this.emit('change'); }
+  setEndpointsCache(endpoints: EndpointStatusItem[]): void { this.latestEndpoints = endpoints; this.emit('change'); }
+  setRulesCache(rules: RuleItem[]): void { this.latestRules = rules; this.emit('change'); }
 
   recordOnset(label: string, kind: OnsetKind, ts = Date.now()): void {
     const clean = label.trim().slice(0, 18) || kind;
@@ -257,41 +250,26 @@ export class AppStore extends EventTarget {
     this.onsetMarkers = this.onsetMarkers.filter((m) => m.ts >= minTs).slice(-MAX_ONSETS);
   }
 
-  requestNavigate(path: string): void {
-    this.dispatchEvent(new CustomEvent('navigate', { detail: path }));
-  }
-
-  requestOpenPalette(prefill = ''): void {
-    this.dispatchEvent(new CustomEvent('open-palette', { detail: prefill }));
-  }
-
-  requestOpenAuth(): void {
-    this.dispatchEvent(new CustomEvent('open-auth'));
+  requestNavigate(path: string): void { this.dispatchEvent(new CustomEvent('navigate', { detail: path })); }
+  requestOpenPalette(prefill = ''): void { this.dispatchEvent(new CustomEvent('open-palette', { detail: prefill })); }
+  requestOpenAuth(): void { this.dispatchEvent(new CustomEvent('open-auth')); }
+  notifyToast(message: string, kind: 'ok' | 'warn' | 'err' = 'ok'): void {
+    this.dispatchEvent(new CustomEvent('toast', { detail: { message, kind } }));
   }
 
   requestDnsQuery(domain: string): void {
     this.pendingDnsDomain = domain.trim();
     this.emit('change');
-    this.requestNavigate('/services');
+    this.requestNavigate('/dns');
   }
-
-  consumePendingDnsDomain(): string {
-    const val = this.pendingDnsDomain;
-    this.pendingDnsDomain = '';
-    return val;
-  }
+  consumePendingDnsDomain(): string { const v = this.pendingDnsDomain; this.pendingDnsDomain = ''; return v; }
 
   requestRuleFilter(rule: string): void {
     this.pendingRuleFilter = rule.trim();
     this.emit('change');
-    this.requestNavigate('/services');
+    this.requestNavigate('/routing');
   }
-
-  consumePendingRuleFilter(): string {
-    const val = this.pendingRuleFilter;
-    this.pendingRuleFilter = '';
-    return val;
-  }
+  consumePendingRuleFilter(): string { const v = this.pendingRuleFilter; this.pendingRuleFilter = ''; return v; }
 
   async refreshNow(): Promise<void> {
     try {
@@ -316,26 +294,10 @@ export class AppStore extends EventTarget {
     }
   }
 
-  setModeLocal(mode: ModeResponse): void {
-    this.mode = mode;
-    this.emit('change');
-  }
-
-  ingestHealth(h: HealthResponse): void {
-    this.runtimeHealth.ingestHealth(h);
-    this.emit('change');
-  }
-
-  applyReloadResponse(res: ReloadResponse): void {
-    this.runtimeHealth.applyReload(res, this.status);
-    this.emit('change');
-  }
-
-  applyOperation(op: OperationResponse): void {
-    this.runtimeHealth.applyOperation(op);
-    this.emit('change');
-  }
-
+  setModeLocal(mode: ModeResponse): void { this.mode = mode; this.emit('change'); }
+  ingestHealth(h: HealthResponse): void { this.runtimeHealth.ingestHealth(h); this.emit('change'); }
+  applyReloadResponse(res: ReloadResponse): void { this.runtimeHealth.applyReload(res, this.status); this.emit('change'); }
+  applyOperation(op: OperationResponse): void { this.runtimeHealth.applyOperation(op); this.emit('change'); }
   triggerReload(opts?: { maxPolls?: number; pollDelayMs?: number }): Promise<ReloadOutcome> {
     return runReloadWithPoll(this.runtimeHealth, this.status, () => this.emit('change'), opts);
   }
@@ -368,6 +330,13 @@ export class AppStore extends EventTarget {
   onOpenAuth(cb: () => void): () => void {
     this.addEventListener('open-auth', cb);
     return () => this.removeEventListener('open-auth', cb);
+  }
+
+  onToast(cb: (detail: { message: string; kind: 'ok' | 'warn' | 'err' }) => void): () => void {
+    const handler = (ev: Event) =>
+      cb((ev as CustomEvent<{ message: string; kind: 'ok' | 'warn' | 'err' }>).detail);
+    this.addEventListener('toast', handler);
+    return () => this.removeEventListener('toast', handler);
   }
 
   private activeWsChannels(): WsChannel[] {
@@ -419,6 +388,17 @@ export class AppStore extends EventTarget {
 
   private ingestStatus(s: StatusResponse): void {
     const now = Date.now();
+    const instanceChanged = Boolean(this.lastInstance && s.instance && s.instance !== this.lastInstance);
+    const genChanged = Boolean(
+      this.lastControlGen && s.control_generation && s.control_generation !== this.lastControlGen,
+    );
+    if (s.instance) this.lastInstance = s.instance;
+    if (s.control_generation) this.lastControlGen = s.control_generation;
+    if (instanceChanged) {
+      this.connectedSince = now;
+      this.lastTs = 0;
+    }
+
     const up = Number(s.upload_bytes_total || 0);
     const down = Number(s.download_bytes_total || 0);
     if (this.lastTs > 0 && now > this.lastTs) {
@@ -447,7 +427,33 @@ export class AppStore extends EventTarget {
     this.authRequired = false;
     this.streamError = '';
     this.emit('change');
+    if (instanceChanged || genChanged) {
+      void this.refreshMode();
+      this.emit('refresh');
+    }
   }
+
+  private handleVisibilityChange = (): void => {
+    if (!this.started || typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') {
+      if (this.hiddenPaused) return;
+      this.hiddenPaused = true;
+      this.lastTs = 0;
+      this.wsClient?.stop();
+      this.sseFallback?.stop();
+      this.emit('transport-change');
+      return;
+    }
+    if (!this.hiddenPaused) return;
+    this.hiddenPaused = false;
+    this.lastTs = 0;
+    if (!this.authRequired) {
+      this.streamTransport = 'ws';
+      this.wsClient?.start();
+      void this.refreshNow();
+    }
+    this.emit('transport-change');
+  };
 
   private handleMediaChange = (): void => {
     if (this.themePref === 'system') {

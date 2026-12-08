@@ -308,20 +308,34 @@ internal fun GroupMemberCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (member.overridden) {
-                    StatusPill(
-                        text = "手动",
-                        containerColor = ext.wellSurface,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Box(Modifier.size(1.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (member.protocol.isNotBlank()) {
+                        StatusPill(
+                            text = member.protocol.uppercase(),
+                            containerColor = ext.wellSurface,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            mono = true,
+                        )
+                    }
+                    if (member.overridden) {
+                        StatusPill(
+                            text = nxT("手动", "Manual"),
+                            containerColor = ext.wellSurface,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
+                    LatencyReadoutText(
+                        latencyMs = member.latencyMs,
+                        state = if (member.breakerOpen) "circuit_open" else member.state,
+                    )
                     if (onProbe != null) {
                         Box(
                             modifier = Modifier

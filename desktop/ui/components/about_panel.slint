@@ -10,6 +10,7 @@ import { TraySettingsCard } from "tray_settings_card.slint";
 import { StorageSettingsCard } from "storage_settings_card.slint";
 import { ShortcutsCard } from "shortcuts_card.slint";
 import { AdvancedRawConfigCard } from "advanced_raw_config_card.slint";
+import { WorkspaceSyncCard, WorkspaceUdpProbeCard } from "workspace_sync_cards.slint";
 
 component SpecRow inherits VerticalLayout {
     in property <string> label;
@@ -67,10 +68,19 @@ component AboutIdentityCard inherits Rectangle {
                 source: @image-url("../icons/nexus-prism.svg");
             }
 
-            Text {
-                horizontal-stretch: 1; min-width: 0px;
-                text: "Nexus"; font-size: 22px; font-weight: 800; letter-spacing: 0.2px;
-                color: Theme.text-primary; vertical-alignment: center;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "Nexus"; font-size: 22px; font-weight: 800; letter-spacing: 0.2px;
+                    color: Theme.text-primary;
+                }
+                Text {
+                    text: I18n.t("桌面端 · Slint", "Desktop · Slint");
+                    font-size: 12px; font-weight: 600; color: Theme.text-muted;
+                }
             }
         }
 
@@ -131,11 +141,11 @@ component AboutRuntimeCard inherits Rectangle {
                     label: I18n.t("健康", "Health");
                     value: !root.core-running ? "—"
                         : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
-                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy)
+                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy || !ControlInspectState.endpoints-healthy)
                             ? I18n.t("异常", "Issue")
                             : I18n.t("正常", "Healthy");
                     value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
-                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
+                        : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy || !ControlInspectState.endpoints-healthy) ? Theme.error-fg
                         : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
                 }
                 SpecRow {
@@ -190,11 +200,12 @@ export component AboutPanel inherits VerticalLayout {
 
         SlidingSegmentBar {
             horizontal-stretch: root.is-compact ? 1 : 0;
-            preferred-width: 488px;
-            max-width: root.is-compact ? 9999px : 528px;
+            preferred-width: 560px;
+            max-width: root.is-compact ? 9999px : 610px;
             options: [
                 I18n.t("外观", "Appearance"),
                 I18n.t("系统", "System"),
+                I18n.t("同步", "Sync"),
                 I18n.t("存储", "Storage"),
                 I18n.t("快捷键", "Shortcuts"),
                 I18n.t("高级", "Advanced"),
@@ -258,15 +269,21 @@ export component AboutPanel inherits VerticalLayout {
                     open-inbounds => { root.open-inbounds(); }
                 }
 
-                if root.active-subtab == 2 : StorageSettingsCard {}
+                if root.active-subtab == 2 : VerticalLayout {
+                    spacing: 14px;
+                    WorkspaceSyncCard { grid-w: settings-col.width; }
+                    WorkspaceUdpProbeCard { grid-w: settings-col.width; }
+                }
 
-                if root.active-subtab == 3 : ShortcutsCard {
+                if root.active-subtab == 3 : StorageSettingsCard {}
+
+                if root.active-subtab == 4 : ShortcutsCard {
                     window-width: root.window-width;
                 }
 
-                if root.active-subtab == 4 : AdvancedRawConfigCard {}
+                if root.active-subtab == 5 : AdvancedRawConfigCard {}
 
-                if root.active-subtab == 5 && root.about-two-col : HorizontalLayout {
+                if root.active-subtab == 6 && root.about-two-col : HorizontalLayout {
                     vertical-stretch: 0;
                     spacing: 14px;
                     AboutIdentityCard { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; }
@@ -276,7 +293,7 @@ export component AboutPanel inherits VerticalLayout {
                     }
                 }
 
-                if root.active-subtab == 5 && !root.about-two-col : VerticalLayout {
+                if root.active-subtab == 6 && !root.about-two-col : VerticalLayout {
                     vertical-stretch: 0;
                     spacing: 14px;
                     AboutIdentityCard {}

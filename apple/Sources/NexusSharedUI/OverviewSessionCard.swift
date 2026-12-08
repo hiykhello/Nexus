@@ -8,6 +8,8 @@ import NexusCoreBridge
 /// (never passive read-only status capsules).
 public struct OverviewSessionCard: View {
     public let activeSessions: UInt64
+    public let proxySessionCount: Int?
+    public let directSessionCount: Int?
     public let uploadTotalBytes: UInt64
     public let downloadTotalBytes: UInt64
     public let rulesCount: Int
@@ -24,9 +26,12 @@ public struct OverviewSessionCard: View {
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     public init(
         activeSessions: UInt64,
+        proxySessionCount: Int? = nil,
+        directSessionCount: Int? = nil,
         uploadTotalBytes: UInt64,
         downloadTotalBytes: UInt64,
         rulesCount: Int,
@@ -42,6 +47,8 @@ public struct OverviewSessionCard: View {
         onOpenInboundsSettings: (() -> Void)? = nil
     ) {
         self.activeSessions = activeSessions
+        self.proxySessionCount = proxySessionCount
+        self.directSessionCount = directSessionCount
         self.uploadTotalBytes = uploadTotalBytes
         self.downloadTotalBytes = downloadTotalBytes
         self.rulesCount = rulesCount
@@ -57,25 +64,32 @@ public struct OverviewSessionCard: View {
         self.onOpenInboundsSettings = onOpenInboundsSettings
     }
 
+    private var activeSessionsText: String {
+        if let p = proxySessionCount, let d = directSessionCount, activeSessions > 0, (p + d) > 0 {
+            return "\(activeSessions) (\(p)/\(d))"
+        }
+        return "\(activeSessions)"
+    }
+
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.bento, style: .continuous)
         let increased = contrast == .increased
 
         VStack(alignment: .leading, spacing: 10) {
-            Text("会话概况")
+            Text(nxL("会话概况", "Session", isEnglish: isEn))
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(Color.primary)
 
             VStack(spacing: 4) {
-                kvRow(label: "活跃连接", value: "\(activeSessions)", action: onOpenConnections)
+                kvRow(label: nxL("活跃连接", "Active", isEnglish: isEn), value: activeSessionsText, action: onOpenConnections)
                 kvRow(
-                    label: "本会话总计",
+                    label: nxL("本会话总计", "Session total", isEnglish: isEn),
                     value: "↑ \(NexusByteFormat.bytes(uploadTotalBytes))  ↓ \(NexusByteFormat.bytes(downloadTotalBytes))",
                     action: nil
                 )
                 kvRow(
-                    label: "规则规模",
-                    value: rulesCount > 0 ? "\(rulesCount) 条" : "--",
+                    label: nxL("规则规模", "Rules", isEnglish: isEn),
+                    value: rulesCount > 0 ? (isEn ? "\(rulesCount)" : "\(rulesCount) 条") : "--",
                     action: onOpenRouting
                 )
             }
@@ -89,7 +103,7 @@ public struct OverviewSessionCard: View {
             VStack(spacing: 8) {
                 if let onOpenTunSettings {
                     ActionIngressButton(
-                        title: "TUN 模式",
+                        title: nxL("TUN 模式", "TUN Mode", isEnglish: isEn),
                         summary: tunSummary,
                         active: tunEnabled,
                         dotColor: theme.signalEmerald,
@@ -107,8 +121,8 @@ public struct OverviewSessionCard: View {
                     )
                 } else if let onOpenRouting {
                     ActionIngressButton(
-                        title: "路由与 DNS",
-                        summary: rulesCount > 0 ? "\(rulesCount) 条" : "配置",
+                        title: nxL("路由与 DNS", "Routing & DNS", isEnglish: isEn),
+                        summary: rulesCount > 0 ? (isEn ? "\(rulesCount)" : "\(rulesCount) 条") : nxL("配置", "Configure", isEnglish: isEn),
                         active: rulesCount > 0,
                         dotColor: theme.accentFill,
                         action: onOpenRouting
@@ -230,7 +244,7 @@ public struct OverviewEmptyNodesStrip: View {
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
         HStack(spacing: 10) {
-            Text("暂无节点")
+            Text("暂无出站")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(theme.secondaryInk)
             Spacer(minLength: 8)
@@ -240,7 +254,7 @@ public struct OverviewEmptyNodesStrip: View {
                 }
             }
             .buttonStyle(NexusProminentButtonStyle())
-            Button("前往代理", action: onOpenProxies)
+            Button("前往出站", action: onOpenProxies)
                 .buttonStyle(.bordered)
         }
         .padding(.horizontal, 14)

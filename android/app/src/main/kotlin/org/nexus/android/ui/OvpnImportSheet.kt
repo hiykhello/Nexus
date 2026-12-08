@@ -141,7 +141,7 @@ internal fun OvpnImportSheet(
             OutlinedTextField(
                 value = nameHint,
                 onValueChange = { nameHint = it },
-                label = { Text("节点名称 (可选)") },
+                label = { Text("出站名称 (可选)") },
                 placeholder = { Text("例如 Office") },
                 shape = RoundedCornerShape(8.dp),
                 singleLine = true,

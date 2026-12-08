@@ -167,7 +167,7 @@ public struct CommandPaletteView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 NexusBentoSearchField(
-                    "搜索节点、命令或输入域名诊断…",
+                    "搜索出站、命令或输入域名诊断…",
                     text: $query,
                     accessibilityLabel: "命令搜索",
                     focus: $isQueryFocused,

@@ -1,4 +1,5 @@
 import {
+  classifyMemberProtocol,
   displayNameOrTag,
   getLatencyTier,
   groupLabel,
@@ -16,6 +17,8 @@ import {
 export interface TransitExitInfo {
   label: string;
   subtitle: string;
+  protocolLabel?: string;
+  isDefaultGroup?: boolean;
   memberTag?: string;
   groupTag?: string;
   rttMs?: number;
@@ -62,7 +65,7 @@ export function buildSmoothWavePaths(
   if (!hasSignal) {
     return { line: '', area: '', peak: 0, hasSignal: false };
   }
-  const count = Math.min(rawSamples.length, 28);
+  const count = Math.min(rawSamples.length, 60);
   const slice = rawSamples.slice(-count).map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
   const kernel = [0.12, 0.22, 0.32, 0.22, 0.12];
   const smoothed = slice.map((_, idx) => {
@@ -121,6 +124,14 @@ export function resolveTransitExit(
     return { label: labels.direct, subtitle: labels.direct };
   }
 
+  const isCanonicalDefault = (g: OutboundGroup): boolean => {
+    const n = g.name.trim().toLowerCase();
+    const d = (g.display_name ?? '').trim().toLowerCase();
+    return n === 'proxy' || n === 'default' || d === 'proxy' || d === 'default';
+  };
+  const protoOf = (m?: OutboundMember): string | undefined =>
+    m ? classifyMemberProtocol(m)?.label : undefined;
+
   const primary = groups[0] ?? null;
   if (activeMode === 'global') {
     const target = mode?.outbound?.trim() ?? '';
@@ -131,6 +142,8 @@ export function resolveTransitExit(
         return {
           label: groupSelectedLabel(asGroup) || groupLabel(asGroup),
           subtitle: groupLabel(asGroup),
+          protocolLabel: protoOf(active),
+          isDefaultGroup: isCanonicalDefault(asGroup),
           memberTag: active?.name,
           groupTag: asGroup.name,
           rttMs: active?.latency_ms,
@@ -145,6 +158,8 @@ export function resolveTransitExit(
           return {
             label: displayNameOrTag(mem.display_name, displayNameOrTag(mode?.outbound_display_name, mem.name)),
             subtitle: groupLabel(g),
+            protocolLabel: protoOf(mem),
+            isDefaultGroup: isCanonicalDefault(g),
             memberTag: mem.name,
             groupTag: g.name,
             rttMs: mem.latency_ms,
@@ -163,6 +178,8 @@ export function resolveTransitExit(
   return {
     label: groupSelectedLabel(primary) || labels.noGroup,
     subtitle: groupLabel(primary),
+    protocolLabel: protoOf(active),
+    isDefaultGroup: isCanonicalDefault(primary),
     memberTag: active?.name,
     groupTag: primary.name,
     rttMs: active?.latency_ms,

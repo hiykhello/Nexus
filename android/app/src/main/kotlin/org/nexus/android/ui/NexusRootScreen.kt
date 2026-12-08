@@ -5,11 +5,17 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -219,6 +225,13 @@ internal fun NexusRootScreen(
                             onExit = { scope.launch { diagnostic = workspaceActions.onExitRawConfig() } },
                         )
                     }
+                    if (running && liveRuntimeHealth.restartRequired && currentTab != NexusTab.OVERVIEW && !showSplitTunnel) {
+                        RuntimeHealthNoticeCard(
+                            health = liveRuntimeHealth,
+                            onRestartCore = onRestartVpn,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -241,7 +254,12 @@ internal fun NexusRootScreen(
                 bottom = innerPadding.calculateBottomPadding() + 16.dp,
             )
 
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 Box(modifier = Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
                     if (showSplitTunnel) {
                         val h = workspaceState.host
@@ -290,6 +308,7 @@ internal fun NexusRootScreen(
                                     onImportRawConfig = onImportRawConfig,
                                     onImportSubscription = onImportSubscription,
                                     onImportShareLink = onImportShareLink,
+                                    onProbeOutbound = onProbeOutbound,
                                     onRestartCore = onRestartVpn,
                                     onOpenProxies = { selectedTab = NexusTab.PROXIES.ordinal },
                                     onOpenRouting = { selectedTab = NexusTab.ROUTING.ordinal },
@@ -369,6 +388,7 @@ internal fun NexusRootScreen(
                                 )
 
                                 NexusTab.SETTINGS -> ConfigScreen(
+                                    running = running,
                                     diagnostic = diagnostic,
                                     onDiagnosticChange = { diagnostic = it },
                                     windowSizeClass = windowSizeClass,

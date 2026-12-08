@@ -126,12 +126,15 @@ export const overviewPageStyles = css`
   .action-nav-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
   .action-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--primary); }
   .action-dot.ok { background: var(--success); }
+  .action-dot.warn { background: var(--warn); }
   .action-nav-right {
     display: inline-flex; align-items: center; gap: 6px;
     font-size: 11.5px; font-weight: 600; color: var(--text-secondary);
   }
-  @media (max-width: 840px) {
+  @media (max-width: 1020px) {
     .overview-lower { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 840px) {
     .hero-top { flex-direction: column; align-items: stretch; gap: 14px; }
     .hero-meta-col { min-width: 0; border-top: 1px solid var(--hairline); padding-top: 12px; }
   }
@@ -203,7 +206,7 @@ export function renderHeroCard(p: {
             >
               <span class="truncate">${p.heroLabel}</span>
             </button>
-            <span class="hero-sub truncate">${p.subtitle}</span>
+            ${p.subtitle ? html`<span class="hero-sub truncate">${p.subtitle}</span>` : ''}
           </div>
         </div>
 
@@ -215,6 +218,8 @@ export function renderHeroCard(p: {
                   <button
                     type="button"
                     class="meta-val-btn mono tabular ${p.rttMs && p.rttMs > 0 ? `lat-${p.exitTier}` : 'muted'}"
+                    aria-label=${t('overview.probeLatency')}
+                    title=${t('overview.probeLatency')}
                     ?disabled=${p.busy}
                     @click=${p.onProbe}
                   >
@@ -258,6 +263,7 @@ export function renderSessionOverviewCard(p: {
   totalDown?: string | number;
   rulesCount: number;
   groupsCount: number;
+  diagDegraded?: boolean;
   onOpenConnections: () => void;
   onOpenRules: () => void;
   onOpenOutbounds: () => void;
@@ -277,8 +283,9 @@ export function renderSessionOverviewCard(p: {
 
         <div class="kv-row">
           <span class="kv-label">${t('overview.sessionTotal')}</span>
-          <span class="kv-value mono tabular">
-            ↑ ${formatBytes(p.totalUp ?? 0)}  ↓ ${formatBytes(p.totalDown ?? 0)}
+          <span class="kv-value mono tabular" style="gap:10px">
+            <span>↑ ${formatBytes(p.totalUp ?? 0)}</span>
+            <span>↓ ${formatBytes(p.totalDown ?? 0)}</span>
           </span>
         </div>
 
@@ -303,7 +310,7 @@ export function renderSessionOverviewCard(p: {
 
         <button type="button" class="action-nav-row" @click=${p.onOpenDiagnostics}>
           <span class="action-nav-left">
-            <span class="action-dot" aria-hidden="true"></span>
+            <span class="action-dot ${p.diagDegraded ? 'warn' : ''}" aria-hidden="true"></span>
             <span>${t('nav.diagnostics')}</span>
           </span>
           <span class="action-nav-right">›</span>

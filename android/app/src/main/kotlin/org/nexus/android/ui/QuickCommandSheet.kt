@@ -271,7 +271,7 @@ internal fun QuickCommandContent(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索节点、域名或 > 命令", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("搜索出站、域名或 > 命令", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -351,7 +351,7 @@ internal fun QuickCommandContent(
             if (nodeMatches.isNotEmpty()) {
                 item(key = "nodes_header", contentType = "nodes_header") {
                     Text(
-                        text = if (query.isBlank()) "切换节点" else "匹配节点 (${nodeMatches.size})",
+                        text = if (query.isBlank()) "切换出站" else "匹配出站 (${nodeMatches.size})",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -365,6 +365,7 @@ internal fun QuickCommandContent(
                     QuickCommandNodeRow(
                         match = match,
                         highlighted = highlightedIndex == globalIdx,
+                        showGroupPill = groups.size > 1,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             scope.launch { onSelectNode(match.groupTag, match.member.name); onDismiss() }
@@ -374,7 +375,7 @@ internal fun QuickCommandContent(
             } else if (!isDomain && !commandMode) {
                 item(key = "empty_match", contentType = "empty_match") {
                     Text(
-                        text = "无匹配节点",
+                        text = "无匹配出站",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp),

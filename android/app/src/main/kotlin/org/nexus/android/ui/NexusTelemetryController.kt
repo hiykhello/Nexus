@@ -26,8 +26,24 @@ import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.WsEvent
 import org.nexus.android.bridge.ipc.WsUpgradeRejectedException
 
-internal const val MAX_SPARKLINE_SAMPLES = 32
+internal const val MAX_SPARKLINE_SAMPLES = 60
 private const val MAX_RING_LOGS = 500
+
+/**
+ * Zero-copy circular list view over a preallocated [LongArray] so 1Hz telemetry ticks never
+ * allocate a new 60-element boxed `List<Long>` on the heap.
+ */
+private class RingLongSnapshot(
+    private val buf: LongArray,
+    private val head: Int,
+    override val size: Int,
+    private val generation: Int,
+) : AbstractList<Long>() {
+    override fun get(index: Int): Long = buf[(head + index) % size]
+    override fun equals(other: Any?): Boolean =
+        other is RingLongSnapshot && other.buf === buf && other.generation == generation
+    override fun hashCode(): Int = generation
+}
 
 @Stable
 internal class NexusTelemetryState(
@@ -39,11 +55,25 @@ internal class NexusTelemetryState(
     initialOnsetMarkers: List<SparklineOnset> = emptyList(),
     initialCachedGroups: List<OutboundGroupSnapshot> = emptyList(),
 ) {
+    private val ringCap = maxOf(initialDownloadSamples.size, initialUploadSamples.size, MAX_SPARKLINE_SAMPLES)
+    private val rxRing = LongArray(ringCap).also { arr ->
+        val n = minOf(initialDownloadSamples.size, ringCap)
+        val off = ringCap - n
+        for (i in 0 until n) arr[off + i] = initialDownloadSamples[i]
+    }
+    private val txRing = LongArray(ringCap).also { arr ->
+        val n = minOf(initialUploadSamples.size, ringCap)
+        val off = ringCap - n
+        for (i in 0 until n) arr[off + i] = initialUploadSamples[i]
+    }
+    private var ringHead = 0
+    private var ringGen = 0
+
     var metrics by mutableStateOf(initialMetrics)
     var downloadRateBps by mutableLongStateOf(initialDownloadSamples.lastOrNull() ?: 0L)
     var uploadRateBps by mutableLongStateOf(initialUploadSamples.lastOrNull() ?: 0L)
-    var downloadSamples by mutableStateOf(initialDownloadSamples)
-    var uploadSamples by mutableStateOf(initialUploadSamples)
+    var downloadSamples by mutableStateOf<List<Long>>(RingLongSnapshot(rxRing, 0, ringCap, 0))
+    var uploadSamples by mutableStateOf<List<Long>>(RingLongSnapshot(txRing, 0, ringCap, 0))
     var onsetMarkers by mutableStateOf(initialOnsetMarkers)
     var activeExit by mutableStateOf(initialActiveExit)
     var cachedGroups by mutableStateOf(initialCachedGroups)
@@ -54,6 +84,17 @@ internal class NexusTelemetryState(
     var wsLiveConnections by mutableStateOf<List<ActiveConnectionSnapshot>?>(null)
     var liveStatus by mutableStateOf<LiveStatusSnapshot?>(null)
 
+    fun pushRateSample(downRate: Long, upRate: Long) {
+        rxRing[ringHead] = downRate
+        txRing[ringHead] = upRate
+        ringHead = (ringHead + 1) % ringCap
+        ringGen++
+        downloadRateBps = downRate
+        uploadRateBps = upRate
+        downloadSamples = RingLongSnapshot(rxRing, ringHead, ringCap, ringGen)
+        uploadSamples = RingLongSnapshot(txRing, ringHead, ringCap, ringGen)
+    }
+
     fun recordOnset(label: String) {
         onsetMarkers = appendOnsetMarker(onsetMarkers, downloadSamples.size, label)
     }
@@ -62,8 +103,12 @@ internal class NexusTelemetryState(
         downloadRateBps = 0L
         uploadRateBps = 0L
         uptimeMs = 0L
-        downloadSamples = List(MAX_SPARKLINE_SAMPLES) { 0L }
-        uploadSamples = List(MAX_SPARKLINE_SAMPLES) { 0L }
+        rxRing.fill(0L)
+        txRing.fill(0L)
+        ringHead = 0
+        ringGen++
+        downloadSamples = RingLongSnapshot(rxRing, 0, ringCap, ringGen)
+        uploadSamples = RingLongSnapshot(txRing, 0, ringCap, ringGen)
         onsetMarkers = emptyList()
         activeExit = ActiveExitSummary()
         cachedGroups = emptyList()
@@ -91,6 +136,7 @@ internal class NexusTelemetryState(
                 memberDisplayName = nextMemberLabel,
                 latencyMs = sel?.latencyMs ?: -1L,
                 state = sel?.state ?: "unknown",
+                protocol = sel?.protocol.orEmpty(),
             )
         }
     }
@@ -186,10 +232,7 @@ internal fun rememberNexusTelemetryState(
                     val elapsedMs = (now - prevTimestampMs).coerceAtLeast(250L)
                     val downRate = ((latest.downloadBytes - prior.downloadBytes).coerceAtLeast(0L) * 1000L) / elapsedMs
                     val upRate = ((latest.uploadBytes - prior.uploadBytes).coerceAtLeast(0L) * 1000L) / elapsedMs
-                    state.downloadRateBps = downRate
-                    state.uploadRateBps = upRate
-                    state.downloadSamples = state.downloadSamples.drop(1) + downRate
-                    state.uploadSamples = state.uploadSamples.drop(1) + upRate
+                    state.pushRateSample(downRate, upRate)
                     state.onsetMarkers = shiftOnsetMarkers(state.onsetMarkers)
                 }
                 prevMetrics = latest

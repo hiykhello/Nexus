@@ -15,6 +15,7 @@ public enum RoutingSubtab: String, CaseIterable, Identifiable, Sendable {
 /// Renders normalized target titles everywhere and exposes Core-1:1 SimpleDNS settings.
 public struct RulesDnsView: View {
     @Binding public var subtab: RoutingSubtab
+    public let availableSubtabs: [RoutingSubtab]
     public let workspace: WorkspaceDocument
     public let rules: [RuleMetric]
     public let outboundMode: String
@@ -59,6 +60,7 @@ public struct RulesDnsView: View {
 
     public init(
         subtab: Binding<RoutingSubtab> = .constant(.schemes),
+        availableSubtabs: [RoutingSubtab] = RoutingSubtab.allCases,
         workspace: WorkspaceDocument = WorkspaceDocument(),
         rules: [RuleMetric],
         outboundMode: String = "rule",
@@ -85,6 +87,7 @@ public struct RulesDnsView: View {
         onClearAllCache: @escaping () -> Void
     ) {
         self._subtab = subtab
+        self.availableSubtabs = availableSubtabs.isEmpty ? RoutingSubtab.allCases : availableSubtabs
         self.workspace = workspace
         self.rules = rules
         self.outboundMode = outboundMode
@@ -129,11 +132,18 @@ public struct RulesDnsView: View {
         }
     }
 
+    private var effectiveSubtab: RoutingSubtab {
+        if availableSubtabs.contains(subtab) { return subtab }
+        return availableSubtabs.first ?? .schemes
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            routingSubtabBar
+            if availableSubtabs.count > 1 {
+                routingSubtabBar
+            }
 
-            switch subtab {
+            switch effectiveSubtab {
             case .schemes:
                 RoutingSchemesPane(
                     workspace: workspace,
@@ -212,8 +222,8 @@ public struct RulesDnsView: View {
         let increased = contrast == .increased
 
         return HStack(spacing: 3) {
-            ForEach(RoutingSubtab.allCases) { tab in
-                let isSelected = subtab == tab
+            ForEach(availableSubtabs) { tab in
+                let isSelected = effectiveSubtab == tab
                 Button {
                     subtab = tab
                 } label: {

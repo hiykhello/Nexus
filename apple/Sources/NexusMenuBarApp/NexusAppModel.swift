@@ -7,7 +7,7 @@ import NexusSharedUI
 @MainActor
 @Observable
 final class NexusAppModel {
-    static let compactMobileTabs: [AppSection] = AppSection.allCases
+    static let compactMobileTabs: [AppSection] = [.overview, .outbounds, .routing, .connections, .settings]
 
     static var appVersionLabel: String {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !version.isEmpty {
@@ -25,6 +25,7 @@ final class NexusAppModel {
     var pendingRuleDraftDomain: String?
     var pendingSettingsAnchor: String?
     var themePreset: NexusThemePreset = .system
+    var appLanguage: NexusAppLanguage = .system
     var showCommandPalette = false
     var commandPaletteInitialQuery = ""
     var isRunning = false
@@ -77,8 +78,8 @@ final class NexusAppModel {
     var coreMemoryMiB: Double?
     var rxRateBytesPerSec: Double = 0
     var txRateBytesPerSec: Double = 0
-    var rxHistory: [Double] = Array(repeating: 0, count: 24)
-    var txHistory: [Double] = Array(repeating: 0, count: 24)
+    var rxHistory: [Double] = Array(repeating: 0, count: 60)
+    var txHistory: [Double] = Array(repeating: 0, count: 60)
 
     var network = AppleNetworkSnapshot(
         interfaceName: nil,
@@ -96,7 +97,9 @@ final class NexusAppModel {
     var isLogPaused = false
 
     var groups: [OutboundGroupSnapshot] = []
+    var endpoints: [EndpointStatusSnapshot] = []
     var probingOutbounds: Set<String> = []
+    var refreshingSubscriptionIds: Set<String> = []
     var lastProbeBanner: String?
 
     var rules: [RuleMetric] = []
@@ -145,8 +148,10 @@ final class NexusAppModel {
     var logStreamTask: Task<Void, Never>?
     var elevationSaveTask: Task<Void, Never>?
     var themeSaveTask: Task<Void, Never>?
+    var languageSaveTask: Task<Void, Never>?
     var elevationSaveGeneration: UInt64 = 0
     var themeSaveGeneration: UInt64 = 0
+    var languageSaveGeneration: UInt64 = 0
     var isWebSocketActive = false
     var liveStreamGeneration: UInt64 = 0
     var outboundModeTransition = OptimisticTransition(initial: "rule")
@@ -206,6 +211,11 @@ final class NexusAppModel {
         if pendingSearchFocusSection == section {
             pendingSearchFocusSection = nil
         }
+    }
+
+    func openInbounds(anchor: String? = nil) {
+        pendingSettingsAnchor = anchor
+        selectedSection = .inbounds
     }
 
     func openSettings(anchor: String? = nil) {
@@ -268,6 +278,46 @@ final class NexusAppModel {
               let member = group.members.first(where: { $0.name == group.active })
         else { return nil }
         return GroupLatencySummary.effectiveLatency(member)
+    }
+
+    var activeExitProtocol: String? {
+        if let group = primaryGroup,
+           let member = group.members.first(where: { $0.name == group.active }),
+           let proto = member.protocolName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !proto.isEmpty {
+            let lower = proto.lowercased()
+            if lower != "direct" && lower != "block" && lower != "selector" && lower != "url-test" {
+                return proto.uppercased()
+            }
+        }
+        let targetRef = primaryGroup?.active ?? workspace.canonicalProxyGroup?.selectedTarget ?? ""
+        if !targetRef.isEmpty,
+           let ob = workspace.outbounds.first(where: { $0.tag == targetRef || $0.id == targetRef }) {
+            let proto = ob.node.protocolName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !proto.isEmpty { return proto.uppercased() }
+        }
+        return nil
+    }
+
+    var activeGroupCustomName: String? {
+        guard let group = primaryGroup else { return nil }
+        guard !NexusDisplayCopy.isCanonicalProxyGroup(tag: group.tag, displayName: group.displayName) else {
+            return nil
+        }
+        let title = NexusDisplayCopy.groupDisplayTitle(group)
+        return title.isEmpty ? nil : title
+    }
+
+    var directActiveSessionCount: Int {
+        connections.reduce(into: 0) { count, conn in
+            let out = conn.outbound.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let mode = conn.routeMode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if out == "direct" || mode == "direct" { count += 1 }
+        }
+    }
+
+    var proxyActiveSessionCount: Int {
+        max(0, connections.count - directActiveSessionCount)
     }
 
     var showDaemonManagementControls: Bool {

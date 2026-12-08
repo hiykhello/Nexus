@@ -14,10 +14,9 @@ import { OverlayFeedbackLayer } from "components/overlay_layer.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { StatusCard } from "components/status_card.slint";
 import { ProxiesPanel } from "components/proxies_panel.slint";
-import { SubscriptionsPanel } from "components/subscriptions_panel.slint";
 import { ConnectionsPanel } from "components/connections_panel.slint";
 import { WorkspaceRoutingDnsView } from "components/workspace_routing_dns_view.slint";
-import { WorkspaceHostPortableView } from "components/workspace_host_view.slint";
+import { WorkspaceInboundsPanel, WorkspaceDnsPanel } from "components/workspace_host_view.slint";
 import { LogsPanel } from "components/logs_panel.slint";
 import { RuleModalDialog } from "components/rule_dns_editor.slint";
 import { OutboundModalDialog } from "components/outbound_modal_dialog.slint";
@@ -36,8 +35,8 @@ export component AppWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 760px;
 
-    in-out property <int> active-tab: 0; // 0: Dashboard, 1: Proxies, 2: Subscriptions, 3: Routing, 4: DNS & Inbounds, 5: Connections, 6: Logs, 7: Settings
-    in-out property <int> host-subtab: 0;
+    in-out property <int> active-tab: 0; // 0: Overview, 1: Outbounds, 2: Inbounds, 3: Routing, 4: DNS, 5: Connections, 6: Logs, 7: Settings
+    in-out property <int> host-subtab: 0; // 0: TUN Mode | 1: Local Inbounds
     in-out property <int> settings-subtab: 0;
     in-out property <bool> rule-modal-open: false;
     in-out property <int> rule-modal-tab: 0;
@@ -62,6 +61,7 @@ export component AppWindow inherits Window {
     in-out property <bool> tun-enabled: false;
     in-out property <string> active-profile: "";
     in-out property <string> active-node: "";
+    in-out property <string> active-node-tag: "";
     in-out property <int> active-node-latency-ms: -1;
     in-out property <int> active-sessions: 0;
     in-out property <int> active-rule-count: 0;
@@ -152,6 +152,8 @@ export component AppWindow inherits Window {
             Palette.color-scheme = ColorScheme.dark;
         } else if (Theme.preference == ThemePreference.paper) {
             Palette.color-scheme = ColorScheme.light;
+        } else {
+            Palette.color-scheme = ColorScheme.unknown;
         }
     }
 
@@ -238,7 +240,7 @@ export component AppWindow inherits Window {
             }
             if (Shortcuts.matches(Shortcuts.open-rules, event)) {
                 root.outbound-modal-open = false;
-                if (root.rule-modal-open) { root.rule-modal-open = false; } else { root.rule-modal-tab = 0; root.rule-modal-open = true; }
+                if (root.rule-modal-open) { root.rule-modal-open = false; } else { root.rule-modal-tab = 2; root.rule-modal-open = true; }
                 return accept;
             }
             if (Shortcuts.matches(Shortcuts.reload-config, event)) { root.reload-config(); return accept; }
@@ -296,7 +298,7 @@ export component AppWindow inherits Window {
 
                         VerticalLayout {
                             padding-left: active-tab == 0 ? 0px : 20px;
-                            padding-right: active-tab == 0 ? 0px : (active-tab == 4 || active-tab == 7) ? 10px : 20px;
+                            padding-right: active-tab == 0 ? 0px : (active-tab == 2 || active-tab == 4 || active-tab == 7) ? 10px : 20px;
                             padding-top: active-tab == 0 ? 0px : 18px;
                             padding-bottom: active-tab == 0 ? 0px : 16px;
 
@@ -331,7 +333,7 @@ export component AppWindow inherits Window {
                                 vertical-stretch: 1;
                                 core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
                                 outbound-mode: root.outbound-mode;
-                                active-profile: root.active-profile; active-node: root.active-node;
+                                active-profile: root.active-profile; active-node: root.active-node; active-node-tag: root.active-node-tag;
                                 active-node-latency-ms: root.active-node-latency-ms; active-sessions: root.active-sessions;
                                 active-rule-count: root.active-rule-count;
                                 tun-enabled: root.tun-enabled;
@@ -340,12 +342,15 @@ export component AppWindow inherits Window {
                                 http-proxy-enabled: root.http-proxy-enabled; http-proxy-host: root.http-proxy-host; http-proxy-port: root.http-proxy-port;
                                 members: root.members;
                                 selected-group: root.selected-group;
+                                selected-group-name: root.selected-group-name;
+                                selected-group-canonical: root.selected-group-canonical;
                                 upload-total: root.upload-total; download-total: root.download-total;
                                 down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
                                 up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
                                 core-error-message: root.core-error-message; hero-state-override: root.hero-state-override;
                                 toggle-core => { root.toggle-core(); }
                                 switch-outbound-mode(m) => { root.switch-outbound-mode(m); }
+                                copy-text(t) => { root.copy-text(t); }
                                 copy-proxy-env => { root.copy-proxy-env(); }
                                 reload-config => { root.reload-config(); }
                                 probe-group(g) => { root.probe-group(g); }
@@ -353,8 +358,8 @@ export component AppWindow inherits Window {
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
                                 open-routing => { root.active-tab = 3; root.refresh-profiles(); }
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
-                                open-tun => { root.host-subtab = 2; root.active-tab = 4; }
-                                open-inbounds => { root.host-subtab = 1; root.active-tab = 4; }
+                                open-tun => { root.host-subtab = 0; root.active-tab = 2; }
+                                open-inbounds => { root.host-subtab = 1; root.active-tab = 2; }
                             }
 
                             if active-tab == 1 : ProxiesPanel {
@@ -383,22 +388,24 @@ export component AppWindow inherits Window {
                                 open-edit-group(id) => { root.rule-modal-open = false; root.outbound-modal-open = true; }
                             }
 
-                            if active-tab == 2 : SubscriptionsPanel {
-                                window-width: root.width; vertical-stretch: 1;
-                            }
-
-                            if active-tab == 3 : WorkspaceRoutingDnsView {
-                                window-width: root.width;
-                                vertical-stretch: 1;
-                                open-rule-simulator => { root.outbound-modal-open = false; root.rule-modal-tab = 0; root.rule-modal-open = true; }
-                            }
-
-                            if active-tab == 4 : WorkspaceHostPortableView {
+                            if active-tab == 2 : WorkspaceInboundsPanel {
                                 window-width: root.width;
                                 vertical-stretch: 1;
                                 sub-tab <=> root.host-subtab;
                                 copy-text(t) => { root.copy-text(t); }
                                 open-tun-auth => { root.settings-subtab = 1; root.active-tab = 7; }
+                            }
+
+                            if active-tab == 3 : WorkspaceRoutingDnsView {
+                                window-width: root.width;
+                                vertical-stretch: 1;
+                                open-rule-simulator => { root.outbound-modal-open = false; root.rule-modal-tab = 2; root.rule-modal-open = true; }
+                            }
+
+                            if active-tab == 4 : WorkspaceDnsPanel {
+                                window-width: root.width;
+                                vertical-stretch: 1;
+                                open-dns-inspect => { root.outbound-modal-open = false; root.rule-modal-tab = 4; root.rule-modal-open = true; }
                             }
 
                             if active-tab == 5 : ConnectionsPanel {
@@ -448,7 +455,7 @@ export component AppWindow inherits Window {
                                 tray-prefs-changed => { root.tray-prefs-changed(); }
                                 ui-prefs-changed => { root.ui-prefs-changed(); }
                                 grant-tun-privilege => { root.grant-tun-privilege(); } revoke-tun-privilege => { root.revoke-tun-privilege(); }
-                                open-inbounds => { root.host-subtab = 1; root.active-tab = 4; }
+                                open-inbounds => { root.host-subtab = 1; root.active-tab = 2; }
                             }
                         }
                         }

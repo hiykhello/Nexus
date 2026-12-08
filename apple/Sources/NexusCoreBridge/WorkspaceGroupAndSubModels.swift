@@ -175,7 +175,7 @@ public enum WorkspaceSubscriptionKind: String, Codable, Sendable, Equatable, Has
 
     public var badgeTitle: String {
         switch self {
-        case .nodeList: return "节点"
+        case .nodeList: return "出站"
         case .fullConfig: return "完整"
         }
     }

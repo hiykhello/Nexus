@@ -15,7 +15,8 @@ data class LiveRuleSnapshot(
         get() {
             val candidate = targetDisplayName.ifBlank { target }.trim()
             return when {
-                candidate.startsWith("ob_") -> "未命名节点"
+                candidate.equals("proxy", ignoreCase = true) || candidate.equals("grp_proxy", ignoreCase = true) -> "默认"
+                candidate.startsWith("ob_") -> "未命名出站"
                 candidate.startsWith("grp_") -> "未命名策略组"
                 else -> candidate
             }
@@ -71,13 +72,15 @@ data class RuntimeComponentsSnapshot(
     val listeners: ComponentHealthSnapshot = ComponentHealthSnapshot(),
     val dns: ComponentHealthSnapshot = ComponentHealthSnapshot(),
     val tun: ComponentHealthSnapshot = ComponentHealthSnapshot(),
+    val endpoints: ComponentHealthSnapshot = ComponentHealthSnapshot(),
 ) {
-    val allHealthy: Boolean get() = listeners.healthy && dns.healthy && tun.healthy
+    val allHealthy: Boolean get() = listeners.healthy && dns.healthy && tun.healthy && endpoints.healthy
 
     fun degradedSummaries(): List<String> = buildList {
         if (!listeners.healthy) add(formatComponent("入站", listeners))
         if (!dns.healthy) add(formatComponent("DNS ", dns))
         if (!tun.healthy) add(formatComponent("TUN ", tun))
+        if (!endpoints.healthy) add(formatComponent("端点", endpoints))
     }
 
     private fun formatComponent(label: String, item: ComponentHealthSnapshot): String = buildString {
@@ -363,14 +366,17 @@ object ControlToolsJsonParser {
             listeners = parseComponentHealth(obj.optJSONObject("listeners"), listenersFallbackCount),
             dns = parseComponentHealth(obj.optJSONObject("dns")),
             tun = parseComponentHealth(obj.optJSONObject("tun")),
+            endpoints = parseComponentHealth(obj.optJSONObject("endpoints")),
         )
     }
 
     private fun parseComponentHealth(obj: JSONObject?, defaultCount: Int = 0): ComponentHealthSnapshot {
         if (obj == null) return ComponentHealthSnapshot(count = defaultCount)
+        val state = obj.optString("state", "unknown").ifBlank { "unknown" }
+        val defaultHealthy = state.lowercase() !in setOf("error", "failed", "degraded", "unavailable", "down")
         return ComponentHealthSnapshot(
-            state = obj.optString("state", "unknown").ifBlank { "unknown" },
-            healthy = obj.optBoolean("healthy", true),
+            state = state,
+            healthy = if (obj.has("healthy") && !obj.isNull("healthy")) obj.optBoolean("healthy", defaultHealthy) else defaultHealthy,
             count = if (obj.has("count") && !obj.isNull("count")) obj.optInt("count", defaultCount) else defaultCount,
             detail = if (obj.isNull("detail")) "" else obj.optString("detail", ""),
         )

@@ -121,12 +121,16 @@ namespace desktop_ui_helpers {
             std::string tag = desktop::resolve_target_tag(ctx.doc, mid);
             if (tag.empty()) tag = mid;
             std::string disp = desktop::resolve_display_name(ctx.doc, mid, en);
+            std::string badge;
+            if (auto const* ob = desktop::find_outbound(ctx.doc, mid)) {
+                badge = !ob->node.tls.reality_public_key.empty() ? "REALITY" : upper_proto_badge(*ob);
+            }
             int lat = delays.contains(mid) ? delays[mid] : -1;
             if (lat > 0) ++healthy_cnt;
             samples.push_back({lat, lat == 0});
             bool const sel = (grp->selected_target == mid || grp->selected_target == tag);
             rows.push_back({
-                slint::SharedString(tag), slint::SharedString(disp),
+                slint::SharedString(tag), slint::SharedString(disp), slint::SharedString(badge),
                 slint::SharedString(lat > 0 ? "healthy" : (lat == 0 ? "timeout" : "unknown")),
                 lat, -1, false, sel, false, pins.contains(tag),
             });
@@ -202,16 +206,24 @@ namespace desktop_ui_helpers {
 
         std::string rail_kind(ws.get_proxy_rail_kind());
         std::string rail_id(ws.get_proxy_rail_id());
-        if (rail_kind != "group" && rail_kind != "scope") { rail_kind = "group"; rail_id = "grp_proxy"; }
-        if (rail_kind == "scope" && rail_id != "all" && rail_id != "manual" && !sub_names.contains(rail_id)) {
+        if (rail_kind != "group" && rail_kind != "scope" && rail_kind != "subscriptions") {
+            rail_kind = "group"; rail_id = "grp_proxy";
+        }
+        if (rail_kind == "scope" && rail_id != "all" && rail_id != "manual" && rail_id != "endpoints" && !sub_names.contains(rail_id)) {
             rail_id = "all";
             ws.set_proxy_rail_id(slint::SharedString("all"));
         }
         std::string const search_q = lower_ascii(std::string_view(ws.get_outbound_search()));
         std::string const sort_mode(ws.get_outbound_sort());
 
+        auto is_endpoint_protocol = [](std::string_view p) -> bool {
+            return p == "wireguard" || p == "tailscale" || p == "openvpn-client" || p == "openvpn-server"
+                || p == "openvpn" || p == "openconnect" || p == "masque-client" || p == "masque-server";
+        };
+
         std::vector<nexus_ui::WorkspaceProfileRow> all_rows, filt_rows;
         int manual_count = 0;
+        int endpoint_count = 0;
         std::string active_proto;
         all_rows.reserve(ctx.doc.outbounds.size());
         for (auto const& ob : ctx.doc.outbounds) {
@@ -219,6 +231,8 @@ namespace desktop_ui_helpers {
             ++sub_counts[eff_sub];
             bool const is_manual = (eff_sub == "manual" || !sub_names.contains(eff_sub));
             if (is_manual) ++manual_count;
+            bool const is_ep = is_endpoint_protocol(ob.node.protocol);
+            if (is_ep) ++endpoint_count;
             std::string badge = upper_proto_badge(ob);
             std::string endpoint = !ob.node.server.empty() ? std::format("{}:{}", ob.node.server, ob.node.port)
                 : (ob.node.protocol == "tailscale" ? (!ob.node.extra.ts_hostname.empty() ? ob.node.extra.ts_hostname : "tailscale")
@@ -229,7 +243,8 @@ namespace desktop_ui_helpers {
             auto d_it = delays.find(ob.id);
             bool const is_sel = (ob.id == proxy_sel);
             if (is_sel) {
-                active_proto = det_name.empty() ? badge : (badge + " → " + det_name);
+                std::string proto_sum = !ob.node.tls.reality_public_key.empty() ? (badge + " · REALITY") : badge;
+                active_proto = det_name.empty() ? std::move(proto_sum) : (proto_sum + " → " + det_name);
             }
             nexus_ui::WorkspaceProfileRow row{
                 slint::SharedString(ob.id), slint::SharedString(ob.tag), slint::SharedString(ob.name.empty() ? ob.id : ob.name),
@@ -238,7 +253,8 @@ namespace desktop_ui_helpers {
                 slint::SharedString(eff_sub), slint::SharedString(sub_it != sub_names.end() ? sub_it->second : ""),
                 d_it != delays.end() ? d_it->second : -1, ob.pinned, is_sel,
             };
-            bool scope_ok = (rail_kind != "scope") || rail_id == "all" || (rail_id == "manual" && is_manual) || (eff_sub == rail_id);
+            bool scope_ok = (rail_kind != "scope") || rail_id == "all" || (rail_id == "manual" && is_manual)
+                || (rail_id == "endpoints" && is_ep) || (eff_sub == rail_id);
             bool q_ok = search_q.empty() || lower_ascii(ob.name + " " + badge + " " + endpoint + " " + det_name).contains(search_q);
             if (scope_ok && q_ok) filt_rows.push_back(row);
             all_rows.push_back(std::move(row));
@@ -251,6 +267,7 @@ namespace desktop_ui_helpers {
             std::ranges::stable_sort(filt_rows, [](auto const& a, auto const& b) { return std::string_view(a.name) < std::string_view(b.name); });
         }
         ws.set_manual_outbound_count(manual_count);
+        ws.set_endpoint_outbound_count(endpoint_count);
         ws.set_active_outbound_proto(slint::SharedString(active_proto));
         sync_vector_model(*ctx.outbounds_model, all_rows);
         sync_vector_model(*ctx.filtered_outbounds_model, filt_rows);
@@ -279,6 +296,18 @@ namespace desktop_ui_helpers {
                 auto ymd = std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::sys_seconds{std::chrono::seconds{s.usage.expire_unix_sec}})};
                 if (ymd.ok()) exp = std::format("{:04d}-{:02d}-{:02d}", static_cast<int>(ymd.year()), static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()));
             }
+            std::string upd;
+            if (s.updated_at_ms > 0) {
+                auto tp = std::chrono::sys_seconds{std::chrono::seconds{s.updated_at_ms / 1000}};
+                auto dp = std::chrono::floor<std::chrono::days>(tp);
+                auto ymd = std::chrono::year_month_day{dp};
+                auto tod = std::chrono::hh_mm_ss{tp - dp};
+                if (ymd.ok()) {
+                    upd = std::format("{:02d}-{:02d} {:02d}:{:02d}",
+                        static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()),
+                        tod.hours().count(), tod.minutes().count());
+                }
+            }
             bool const d_brk = !s.default_detour_target.empty() && !desktop::find_outbound(ctx.doc, s.default_detour_target) && !desktop::find_group(ctx.doc, s.default_detour_target);
             std::string d_name = s.default_detour_target.empty() ? std::string{} : desktop::resolve_display_name(ctx.doc, s.default_detour_target, en);
             s_rows.push_back({
@@ -287,6 +316,7 @@ namespace desktop_ui_helpers {
                 slint::SharedString(s.full_config_mode.empty() ? "imported_graph" : s.full_config_mode),
                 slint::SharedString(s.url), sub_counts[s.id],
                 slint::SharedString(format_quota_human(used, s.usage.total_bytes)), ratio, slint::SharedString(exp),
+                slint::SharedString(upd),
                 slint::SharedString(s.default_detour_target), slint::SharedString(d_name), d_brk,
                 static_cast<int>(s.auto_update_minutes), slint::SharedString(s.include_regex),
                 slint::SharedString(s.exclude_regex), slint::SharedString(s.user_agent), s.enabled,

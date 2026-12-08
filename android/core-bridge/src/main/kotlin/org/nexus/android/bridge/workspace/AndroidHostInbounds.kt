@@ -156,11 +156,14 @@ internal object AndroidHostInbounds {
         val na = next.android
         val runModeChanged = pa.runMode != na.runMode
         val tunMtuChanged = pa.tunMtu != na.tunMtu
+        val tunPolicyChanged = pa.udpMapping != na.udpMapping ||
+            pa.udpFiltering != na.udpFiltering ||
+            pa.routeExcludeCidrs != na.routeExcludeCidrs
         val mixedChanged = pa.enableLocalProxy != na.enableLocalProxy || pa.localListen != na.localListen
         val httpChanged = pa.enableHttp != na.enableHttp || pa.httpListen != na.httpListen
         val socksChanged = pa.enableSocks != na.enableSocks || pa.socksListen != na.socksListen
         val allowLanChanged = pa.allowLan != na.allowLan
-        if (!runModeChanged && !tunMtuChanged && !mixedChanged && !httpChanged && !socksChanged && !allowLanChanged) {
+        if (!runModeChanged && !tunMtuChanged && !tunPolicyChanged && !mixedChanged && !httpChanged && !socksChanged && !allowLanChanged) {
             return next
         }
 
@@ -172,14 +175,17 @@ internal object AndroidHostInbounds {
         }
         val newProxyAllowLan = na.allowLan && (allowLanChanged || !hasExplicitAuthLan)
 
-        if (runModeChanged || tunMtuChanged) {
+        if (runModeChanged || tunMtuChanged || tunPolicyChanged) {
             val tunIndices = updated.indices.filter { updated[it].type.equals("tun", ignoreCase = true) }
             val clampedMtu = na.tunMtu.coerceIn(1280, 9000)
+            val normUdpMap = na.udpMapping.trim().lowercase().takeIf { it in VALID_UDP_NAT_BEHAVIORS && it.isNotEmpty() } ?: "address-port-dependent"
+            val normUdpFlt = na.udpFiltering.trim().lowercase().takeIf { it in VALID_UDP_NAT_BEHAVIORS }.orEmpty()
             if (tunIndices.isNotEmpty()) {
                 for (idx in tunIndices) {
                     var cur = updated[idx]
                     if (tunMtuChanged) cur = cur.copy(mtu = clampedMtu)
                     if (runModeChanged) cur = cur.copy(enabled = na.runMode == AndroidRunMode.VPN)
+                    if (tunPolicyChanged) cur = cur.copy(udpMapping = normUdpMap, udpFiltering = normUdpFlt, routeExclude = na.routeExcludeCidrs)
                     updated[idx] = cur
                 }
             } else if (na.runMode == AndroidRunMode.VPN) {
@@ -190,7 +196,9 @@ internal object AndroidHostInbounds {
                         type = "tun",
                         enabled = true,
                         mtu = clampedMtu,
-                        udpMapping = "address-port-dependent",
+                        routeExclude = na.routeExcludeCidrs,
+                        udpMapping = normUdpMap,
+                        udpFiltering = normUdpFlt,
                     ),
                 )
             }
@@ -266,13 +274,19 @@ internal object AndroidHostInbounds {
             return arr
         }
         if (android.runMode == AndroidRunMode.VPN) {
+            val normUdpMap = android.udpMapping.trim().lowercase().takeIf { it in VALID_UDP_NAT_BEHAVIORS && it.isNotEmpty() } ?: "address-port-dependent"
+            val normUdpFlt = android.udpFiltering.trim().lowercase().takeIf { it in VALID_UDP_NAT_BEHAVIORS }.orEmpty()
             arr.put(
                 JSONObject().apply {
                     put("tag", "tun-in")
                     put("type", "tun")
                     put("enabled", true)
                     put("mtu", android.tunMtu.coerceIn(1280, 9000))
-                    put("udp_mapping", "address-port-dependent")
+                    if (android.routeExcludeCidrs.isNotEmpty()) {
+                        put("route_exclude", WorkspaceJsonCodec.toJsonStringArray(android.routeExcludeCidrs))
+                    }
+                    put("udp_mapping", normUdpMap)
+                    if (normUdpFlt.isNotEmpty()) put("udp_filtering", normUdpFlt)
                 },
             )
         }

@@ -17,6 +17,7 @@ struct NexusMenuBarApp: App {
         ) {
             MenuBarPopoverView(model: model)
                 .nexusTheme(preset: model.themePreset)
+                .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
         }
         .menuBarExtraStyle(.window)
 
@@ -24,19 +25,26 @@ struct NexusMenuBarApp: App {
             DashboardView(model: model)
                 .frame(minWidth: 920, minHeight: 620)
                 .nexusTheme(preset: model.themePreset)
+                .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
         }
         .commands {
             CommandMenu("导航") {
                 Button("概览") { model.selectedSection = .overview }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("代理") { model.selectedSection = .proxies }
+                Button("出站") { model.selectedSection = .outbounds }
                     .keyboardShortcut("2", modifiers: .command)
-                Button("路由") { model.selectedSection = .routing }
+                Button("入站") { model.selectedSection = .inbounds }
                     .keyboardShortcut("3", modifiers: .command)
-                Button("流量") { model.selectedSection = .traffic }
+                Button("路由") { model.selectedSection = .routing }
                     .keyboardShortcut("4", modifiers: .command)
-                Button("设置") { model.selectedSection = .settings }
+                Button("DNS") { model.selectedSection = .dns }
                     .keyboardShortcut("5", modifiers: .command)
+                Button("连接") { model.selectedSection = .connections }
+                    .keyboardShortcut("6", modifiers: .command)
+                Button("日志") { model.selectedSection = .logs }
+                    .keyboardShortcut("7", modifiers: .command)
+                Button("设置") { model.selectedSection = .settings }
+                    .keyboardShortcut("8", modifiers: .command)
                 Divider()
                 Button("重载配置") { Task { await model.reloadConfig() } }
                     .keyboardShortcut("r", modifiers: .command)
@@ -51,6 +59,7 @@ struct NexusMenuBarApp: App {
             SettingsView(model: model)
                 .frame(minWidth: 520, idealWidth: 580, minHeight: 480)
                 .nexusTheme(preset: model.themePreset)
+                .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
         }
     }
 }
@@ -64,6 +73,7 @@ struct NexusMobileApp: App {
         WindowGroup {
             AdaptiveMobileRootView(model: model)
                 .nexusTheme(preset: model.themePreset)
+                .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
         }
         .commands {
             CommandMenu("导航") {
@@ -74,11 +84,43 @@ struct NexusMobileApp: App {
     }
 }
 
+private enum CompactMobileTab: String, CaseIterable, Identifiable {
+    case overview = "概览"
+    case outbounds = "出站"
+    case routing = "路由"
+    case monitor = "监控"
+    case settings = "设置"
+
+    var id: String { rawValue }
+
+    func localizedTitle(isEnglish: Bool) -> String {
+        switch self {
+        case .overview: isEnglish ? "Overview" : "概览"
+        case .outbounds: isEnglish ? "Outbounds" : "出站"
+        case .routing: isEnglish ? "Routing" : "路由"
+        case .monitor: isEnglish ? "Monitor" : "监控"
+        case .settings: isEnglish ? "Settings" : "设置"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview: "gauge.with.dots.needle.50percent"
+        case .outbounds: "arrow.triangle.branch"
+        case .routing: "list.bullet.rectangle"
+        case .monitor: "network"
+        case .settings: "gearshape"
+        }
+    }
+}
+
 private struct AdaptiveMobileRootView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     private var sidebarSelection: Binding<AppSection?> {
         Binding(
@@ -87,30 +129,53 @@ private struct AdaptiveMobileRootView: View {
         )
     }
 
+    private var compactTabSelection: Binding<CompactMobileTab> {
+        Binding(
+            get: {
+                switch model.selectedSection {
+                case .overview: return .overview
+                case .outbounds: return .outbounds
+                case .routing, .dns: return .routing
+                case .connections, .logs: return .monitor
+                case .settings, .inbounds: return .settings
+                }
+            },
+            set: { tab in
+                switch tab {
+                case .overview: model.selectedSection = .overview
+                case .outbounds: model.selectedSection = .outbounds
+                case .routing: model.selectedSection = (model.routingSubtab == .dns ? .dns : .routing)
+                case .monitor: model.selectedSection = (model.trafficSubtab == .logs ? .logs : .connections)
+                case .settings: model.selectedSection = .settings
+                }
+            }
+        )
+    }
+
     var body: some View {
         Group {
             if sizeClass == .regular {
                 NavigationSplitView {
                     List(AppSection.allCases, selection: sidebarSelection) { tab in
-                        Label(tab.rawValue, systemImage: tab.systemImage).tag(tab)
+                        Label(tab.localizedTitle(isEnglish: isEn), systemImage: tab.systemImage).tag(tab)
                     }
                     .navigationTitle("Nexus")
                 } detail: {
                     NavigationStack {
                         mobileSectionContainer(model.selectedSection)
-                            .navigationTitle(model.selectedSection.rawValue)
+                            .navigationTitle(model.selectedSection.localizedTitle(isEnglish: isEn))
                             .toolbar { mobileQuickSearchToolbar }
                     }
                 }
             } else {
-                TabView(selection: $model.selectedSection) {
-                    ForEach(AppSection.allCases) { tab in
+                TabView(selection: compactTabSelection) {
+                    ForEach(CompactMobileTab.allCases) { tab in
                         NavigationStack {
-                            mobileSectionContainer(tab)
-                                .navigationTitle(tab.rawValue)
+                            compactTabContainer(tab)
+                                .navigationTitle(tab.localizedTitle(isEnglish: isEn))
                                 .toolbar { mobileQuickSearchToolbar }
                         }
-                        .tabItem { Label(tab.rawValue, systemImage: tab.systemImage) }
+                        .tabItem { Label(tab.localizedTitle(isEnglish: isEn), systemImage: tab.systemImage) }
                         .tag(tab)
                     }
                 }
@@ -134,6 +199,10 @@ private struct AdaptiveMobileRootView: View {
                 onDismiss: { model.closeCommandPalette() }
             )
             .nexusTheme(preset: model.themePreset)
+            .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.handleScenePhaseChange(isActive: phase == .active)
         }
         .task {
             await model.refreshStatus()
@@ -156,6 +225,34 @@ private struct AdaptiveMobileRootView: View {
 
     @ViewBuilder
     private func mobileSectionContainer(_ tab: AppSection) -> some View {
+        sectionShell(hideOperationalBanners: tab == .overview || tab == .settings) {
+            mobileTabContent(tab)
+        }
+    }
+
+    @ViewBuilder
+    private func compactTabContainer(_ tab: CompactMobileTab) -> some View {
+        sectionShell(hideOperationalBanners: tab == .overview || tab == .settings) {
+            switch tab {
+            case .overview:
+                mobileTabContent(.overview)
+            case .outbounds:
+                mobileTabContent(.outbounds)
+            case .routing:
+                mobileRulesDnsView(subtab: $model.routingSubtab, availableSubtabs: RoutingSubtab.allCases)
+            case .monitor:
+                MobileTrafficLeaf(model: model)
+            case .settings:
+                SettingsView(model: model, includeInboundsAndTun: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionShell<Content: View>(
+        hideOperationalBanners: Bool,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         VStack(spacing: 0) {
             if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
                 ActionErrorBanner(
@@ -173,7 +270,16 @@ private struct AdaptiveMobileRootView: View {
                 )
                 .padding([.horizontal, .top])
             }
-            if tab != .overview && tab != .settings,
+            if !hideOperationalBanners && model.effectiveRestartRequired {
+                RuntimeHealthNoticeBanner(
+                    restartRequired: true,
+                    restartReasons: model.effectiveRestartReasons,
+                    components: model.runtimeComponents,
+                    onRestartCore: { Task { await model.restartService() } }
+                )
+                .padding([.horizontal, .top])
+            }
+            if !hideOperationalBanners,
                let err = model.actionErrorMessage,
                !err.isEmpty,
                err != model.storageErrorMessage {
@@ -190,7 +296,7 @@ private struct AdaptiveMobileRootView: View {
                 )
                 .padding([.horizontal, .top])
             }
-            mobileTabContent(tab)
+            content()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvasBackground.ignoresSafeArea())
@@ -210,6 +316,7 @@ private struct AdaptiveMobileRootView: View {
                         components: model.runtimeComponents,
                         cacheActionMessage: model.cacheActionMessage,
                         actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
+                        onRestartCore: { Task { await model.restartService() } },
                         onDismissError: { model.clearActionError() },
                         onRetryError: {
                             Task {
@@ -224,7 +331,7 @@ private struct AdaptiveMobileRootView: View {
                             onImportClipboard: { uri in Task { await model.importShareLink(uri) } },
                             onOpenProxies: {
                                 model.proxiesSubtab = .groups
-                                model.selectedSection = .proxies
+                                model.selectedSection = .outbounds
                             }
                         )
                     }
@@ -263,16 +370,17 @@ private struct AdaptiveMobileRootView: View {
                     .disabled(!model.isRunning)
                 }
             }
-        case .proxies:
+        case .outbounds:
             ProxiesGroupsView(
                 subtab: $model.proxiesSubtab,
                 groups: model.groups,
                 workspace: model.workspace,
                 probingOutbounds: model.probingOutbounds,
+                refreshingSubscriptionIds: model.refreshingSubscriptionIds,
                 lastProbeBanner: model.lastProbeBanner,
                 focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .proxies,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .proxies) },
+                shouldAutoFocusSearch: model.pendingSearchFocusSection == .outbounds,
+                onConsumeSearchFocus: { model.consumeSearchFocus(for: .outbounds) },
                 onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
                 onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
                 onProbeOutbound: { tag in Task { await model.probeOutbound(tag: tag) } },
@@ -286,155 +394,53 @@ private struct AdaptiveMobileRootView: View {
                 onTogglePinOutbound: { id in Task { await model.togglePinOutbound(id) } },
                 onSetOutboundDetour: { obId, targetId in Task { await model.setOutboundDetour(outboundId: obId, targetId: targetId) } },
                 onAddSubscription: { name, url, kind in Task { await model.addSubscription(name: name, url: url, kind: kind) } },
+                onEditSubscription: { sub in Task { await model.updateSubscription(sub) } },
                 onRefreshSubscription: { id in Task { await model.refreshSubscription(id) } },
                 onDeleteSubscription: { id in Task { await model.deleteSubscription(id) } }
             )
+        case .inbounds:
+            InboundsPane(model: model)
         case .routing:
-            RulesDnsView(
-                subtab: $model.routingSubtab,
-                workspace: model.workspace,
-                rules: model.rules,
-                outboundMode: model.outboundMode,
-                groups: model.effectiveGroups,
-                dnsResponse: model.dnsResponse,
-                dnsError: model.dnsError,
-                isQueryingDns: model.isQueryingDns,
-                cacheActionMessage: model.cacheActionMessage,
-                focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
-                pendingRuleDraftDomain: model.pendingRuleDraftDomain,
-                onConsumePendingRuleDraftDomain: { model.consumePendingRuleDraftDomain() },
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
-                onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
-                onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
-                onDuplicateScheme: { id in Task { await model.duplicateRoutingScheme(id) } },
-                onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
-                onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
-                onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
-                onRefreshRules: { await model.refreshRules() },
-                onQueryDns: { n, t, s in Task { await model.runDnsQuery(name: n, type: t, server: s) } },
-                onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
-                onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
-                onClearAllCache: { Task { await model.clearCache(scope: "all") } }
-            )
-        case .traffic:
-            MobileTrafficLeaf(model: model)
+            mobileRulesDnsView(subtab: $model.routingSubtab, availableSubtabs: [.schemes, .rules])
+        case .dns:
+            mobileRulesDnsView(subtab: .constant(.dns), availableSubtabs: [.dns])
+        case .connections:
+            NexusConnectionsLeaf(model: model)
+        case .logs:
+            NexusLogsLeaf(model: model)
         case .settings:
-            SettingsView(model: model)
+            SettingsView(model: model, includeInboundsAndTun: false)
         }
     }
-}
 
-private struct MobileTrafficLeaf: View {
-    @Bindable var model: NexusAppModel
-
-    var body: some View {
-        TrafficContainerView(
-            subtab: $model.trafficSubtab,
-            connections: model.connections,
-            selectedDetail: model.selectedConnectionDetail,
-            logs: model.logs,
-            logLevel: $model.logLevel,
-            logDomainFilter: $model.logDomainFilter,
-            logSearch: $model.logSearch,
-            isStreamingLogs: model.isLogStreaming,
-            isLogsPaused: model.isLogPaused,
-            focusSearchTrigger: model.searchFocusTrigger,
-            shouldAutoFocusSearch: model.pendingSearchFocusSection == .traffic,
-            onConsumeSearchFocus: { model.consumeSearchFocus(for: .traffic) },
-            onRefreshConnections: { Task { await model.refreshGroupsAndMetrics() } },
-            onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
-            onDismissConnectionDetail: { model.dismissConnectionDetail() },
-            onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
-            onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
-            onCloseAllConnections: { Task { await model.closeAllConnections() } },
-            onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
-            onRefreshLogs: { await model.refreshLogs() },
-            onClearLogs: { model.clearLogs() },
-            onToggleLogPause: { model.toggleLogPause() }
-        )
-    }
-}
-
-private struct MobileOverviewHeroLeaf: View {
-    var model: NexusAppModel
-    let compact: Bool
-
-    var body: some View {
-        let nonStorageError = model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage
-        CurrentOutboundCard(
-            activeProfileName: model.activeExitDisplayName,
-            activeRttMs: model.activeGroupRttMs,
-            isRunning: model.isRunning,
-            uptimeSeconds: model.uptimeSeconds,
+    private func mobileRulesDnsView(subtab: Binding<RoutingSubtab>, availableSubtabs: [RoutingSubtab]) -> some View {
+        RulesDnsView(
+            subtab: subtab,
+            availableSubtabs: availableSubtabs,
+            workspace: model.workspace,
+            rules: model.rules,
             outboundMode: model.outboundMode,
-            restartRequired: model.effectiveRestartRequired,
-            components: model.runtimeComponents,
-            hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
-            compact: compact,
-            onToggleRunning: { Task { await model.toggleRunning() } },
-            onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-            onProbeActive: {
-                if let g = model.effectiveGroups.first {
-                    Task { await model.probeGroup(group: g.tag) }
-                }
-            },
-            onOpenProxies: {
-                model.proxiesSubtab = .groups
-                model.selectedSection = .proxies
-            }
-        )
-    }
-}
-
-private struct MobileOverviewSessionLeaf: View {
-    var model: NexusAppModel
-    let compact: Bool
-
-    private var rulesTotal: Int {
-        if !model.rules.isEmpty { return model.rules.count }
-        return model.workspace.routingSchemes.first(where: { $0.id == model.workspace.activeRoutingSchemeId })?.rules.count
-            ?? model.workspace.routingSchemes.first?.rules.count
-            ?? 0
-    }
-
-    var body: some View {
-        OverviewSessionCard(
-            activeSessions: model.metrics.activeSessions,
-            uploadTotalBytes: model.metrics.uploadBytes,
-            downloadTotalBytes: model.metrics.downloadBytes,
-            rulesCount: rulesTotal,
-            tunEnabled: model.isRunning,
-            tunSummary: model.isRunning ? "已接管" : "待机",
-            showLocalInbounds: false,
-            compact: compact,
-            onOpenConnections: {
-                model.trafficSubtab = .connections
-                model.selectedSection = .traffic
-            },
-            onOpenRouting: {
-                model.routingSubtab = .schemes
-                model.selectedSection = .routing
-            },
-            onOpenTunSettings: {
-                model.openSettings(anchor: "tun")
-            }
-        )
-    }
-}
-
-private struct MobileOverviewMetricsLeaf: View {
-    var model: NexusAppModel
-    let compact: Bool
-
-    var body: some View {
-        OverviewMetricsSection(
-            isRunning: model.isRunning,
-            rxHistory: model.rxHistory,
-            txHistory: model.txHistory,
-            rxRateBytesPerSec: model.rxRateBytesPerSec,
-            txRateBytesPerSec: model.txRateBytesPerSec,
-            compact: compact
+            groups: model.effectiveGroups,
+            dnsResponse: model.dnsResponse,
+            dnsError: model.dnsError,
+            isQueryingDns: model.isQueryingDns,
+            cacheActionMessage: model.cacheActionMessage,
+            focusSearchTrigger: model.searchFocusTrigger,
+            shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
+            pendingRuleDraftDomain: model.pendingRuleDraftDomain,
+            onConsumePendingRuleDraftDomain: { model.consumePendingRuleDraftDomain() },
+            onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
+            onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
+            onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
+            onDuplicateScheme: { id in Task { await model.duplicateRoutingScheme(id) } },
+            onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
+            onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
+            onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
+            onRefreshRules: { await model.refreshRules() },
+            onQueryDns: { n, t, s in Task { await model.runDnsQuery(name: n, type: t, server: s) } },
+            onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
+            onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
+            onClearAllCache: { Task { await model.clearCache(scope: "all") } }
         )
     }
 }

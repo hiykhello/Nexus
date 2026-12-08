@@ -265,7 +265,7 @@ export interface ReloadResponse {
 export interface OperationResponse {
   id: number;
   action: string;
-  state: 'pending' | 'succeeded' | 'failed' | string;
+  state: 'pending' | 'succeeded' | 'failed' | 'restart_required' | string;
   control_generation: string;
   restart_required: boolean;
   restart_reasons: string[];

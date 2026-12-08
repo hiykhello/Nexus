@@ -108,14 +108,15 @@ internal fun RuntimeHealthNoticeCard(
     val accent = if (isDegraded) ext.danger else ext.warning
     val container = if (isDegraded) ext.dangerContainer else ext.warningContainer
     val title = when {
-        isDegraded && health.restartRequired -> "运行异常 · 需重启"
-        isDegraded -> "部分功能异常"
-        else -> "配置已变更 · 需重启"
+        isDegraded && health.restartRequired -> nxT("运行异常 · 需重启", "Degraded · Restart required")
+        isDegraded -> nxT("部分功能异常", "Component degraded")
+        else -> nxT("配置已变更 · 需重启", "Restart required")
     }
+    val reasonLabels = health.restartReasons.map { formatRestartReasonLocalized(it) }
     val reasonLine = buildString {
-        if (health.restartRequired && health.restartReasons.isNotEmpty()) {
-            append("涉及：")
-            append(health.restartReasons.joinToString("、") { formatRestartReasonLabel(it) })
+        if (health.restartRequired && reasonLabels.isNotEmpty()) {
+            append(if (LocalNexusLang.current) "Affected: " else "涉及：")
+            append(reasonLabels.joinToString(if (LocalNexusLang.current) ", " else "、"))
         }
         val degradedDetails = health.components.degradedSummaries()
         if (degradedDetails.isNotEmpty()) {
@@ -163,7 +164,7 @@ internal fun RuntimeHealthNoticeCard(
                         onClick = onRestartCore,
                         shape = RoundedCornerShape(8.dp),
                     ) {
-                        Text("立即重启", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(nxT("立即重启", "Restart"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -172,9 +173,10 @@ internal fun RuntimeHealthNoticeCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ComponentHealthChip("入站", health.components.listeners)
+                    ComponentHealthChip(nxT("入站", "Listeners"), health.components.listeners)
                     ComponentHealthChip("DNS", health.components.dns)
                     ComponentHealthChip("TUN", health.components.tun)
+                    ComponentHealthChip(nxT("端点", "Endpoints"), health.components.endpoints)
                 }
             }
         }
@@ -188,15 +190,15 @@ private fun ComponentHealthChip(
 ) {
     val ext = NexusTheme.colors
     val suffix = when {
-        component.state.equals("disabled", ignoreCase = true) -> "关闭"
-        component.healthy && component.count > 0 -> "${component.count} 个监听"
-        component.healthy -> "正常"
+        component.state.equals("disabled", ignoreCase = true) -> nxT("关闭", "Off")
+        component.healthy && component.count > 0 -> nxT("${component.count} 个监听", "${component.count} active")
+        component.healthy -> nxT("正常", "OK")
         else -> when (component.state.trim().lowercase()) {
-            "off", "stopped" -> "已停用"
-            "starting", "restarting" -> "启动中"
-            "unavailable", "missing" -> "不可用"
-            "error", "failed" -> "失败"
-            else -> "异常"
+            "off", "stopped" -> nxT("已停用", "Stopped")
+            "starting", "restarting" -> nxT("启动中", "Starting")
+            "unavailable", "missing" -> nxT("不可用", "Unavailable")
+            "error", "failed" -> nxT("失败", "Error")
+            else -> nxT("异常", "Degraded")
         }
     }
     StatusPill(

@@ -15,6 +15,7 @@ component SubscriptionBentoCard inherits Rectangle {
     in property <string> quota-text: "";
     in property <float> quota-ratio: 0.0;
     in property <string> expire-text: "";
+    in property <string> updated-at-text: "";
     in property <string> detour-name: "";
     in property <bool> detour-broken: false;
     in property <bool> updating: false;
@@ -65,7 +66,7 @@ component SubscriptionBentoCard inherits Rectangle {
                             padding-left: 9px;
                             padding-right: 9px;
                             Text {
-                                text: "\{root.node-count} " + I18n.t("节点", "nodes");
+                                text: "\{root.node-count} " + I18n.t("出站", "outbounds");
                                 font-size: 10.5px;
                                 font-weight: 700;
                                 font-family: Theme.mono-font;
@@ -189,13 +190,26 @@ component SubscriptionBentoCard inherits Rectangle {
             }
         }
 
-        // Subtle URL footer
-        Text {
-            text: root.url;
-            font-size: 11.5px;
-            font-family: Theme.mono-font;
-            color: Theme.text-muted;
-            overflow: elide;
+        // Subtle URL + updated timestamp footer
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.url;
+                font-size: 11.5px;
+                font-family: Theme.mono-font;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.updated-at-text != "" : Text {
+                text: I18n.t("更新 ", "Updated ") + root.updated-at-text;
+                font-size: 10.5px;
+                font-family: Theme.mono-font;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -397,6 +411,7 @@ export component SubscriptionsPanel inherits VerticalLayout {
                             quota-text: sub.quota-text;
                             quota-ratio: sub.quota-ratio;
                             expire-text: sub.expire-text;
+                            updated-at-text: sub.updated-at-text;
                             detour-name: sub.default-detour-name;
                             detour-broken: sub.default-detour-broken;
                             updating: WorkspaceState.sub-updating;

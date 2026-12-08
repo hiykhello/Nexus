@@ -4,11 +4,13 @@ import SwiftUI
 import NexusCoreBridge
 import NexusSharedUI
 
-/// Primary macOS Dashboard built with `NavigationSplitView` sidebar (canonical 5 tabs),
+/// Primary macOS Dashboard built with `NavigationSplitView` sidebar (8 Core-aligned domains),
 /// conditional top-level `RawConfigActiveBanner`, calm single-focal Overview, and global `⌘K` Palette.
 struct DashboardView: View {
     @Bindable var model: NexusAppModel
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     private var sidebarSelection: Binding<AppSection?> {
         Binding(
@@ -20,7 +22,7 @@ struct DashboardView: View {
     var body: some View {
         NavigationSplitView {
             List(AppSection.allCases, selection: sidebarSelection) { section in
-                Label(section.rawValue, systemImage: section.systemImage)
+                Label(section.localizedTitle(isEnglish: isEn), systemImage: section.systemImage)
                     .tag(section)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
@@ -53,6 +55,17 @@ struct DashboardView: View {
                     RawConfigActiveBanner(
                         configName: rawConfig.displayName,
                         onExit: { Task { await model.exitRawConfigMode() } }
+                    )
+                    .padding([.horizontal, .top])
+                }
+                if model.selectedSection != .overview,
+                   model.selectedSection != .settings,
+                   model.effectiveRestartRequired {
+                    RuntimeHealthNoticeBanner(
+                        restartRequired: true,
+                        restartReasons: model.effectiveRestartReasons,
+                        components: model.runtimeComponents,
+                        onRestartCore: { Task { await model.restartService() } }
                     )
                     .padding([.horizontal, .top])
                 }
@@ -125,6 +138,10 @@ struct DashboardView: View {
                 onDismiss: { model.closeCommandPalette() }
             )
             .nexusTheme(preset: model.themePreset)
+            .nexusLanguage(isEnglish: model.appLanguage.isEnglish)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            model.handleScenePhaseChange(isActive: phase != .background)
         }
         .task {
             await model.refreshStatus()
@@ -138,16 +155,17 @@ struct DashboardView: View {
         switch section {
         case .overview:
             OverviewPane(model: model)
-        case .proxies:
+        case .outbounds:
             ProxiesGroupsView(
                 subtab: $model.proxiesSubtab,
                 groups: model.groups,
                 workspace: model.workspace,
                 probingOutbounds: model.probingOutbounds,
+                refreshingSubscriptionIds: model.refreshingSubscriptionIds,
                 lastProbeBanner: model.lastProbeBanner,
                 focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .proxies,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .proxies) },
+                shouldAutoFocusSearch: model.pendingSearchFocusSection == .outbounds,
+                onConsumeSearchFocus: { model.consumeSearchFocus(for: .outbounds) },
                 onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
                 onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
                 onProbeOutbound: { tag in Task { await model.probeOutbound(tag: tag) } },
@@ -161,42 +179,54 @@ struct DashboardView: View {
                 onTogglePinOutbound: { id in Task { await model.togglePinOutbound(id) } },
                 onSetOutboundDetour: { obId, targetId in Task { await model.setOutboundDetour(outboundId: obId, targetId: targetId) } },
                 onAddSubscription: { name, url, kind in Task { await model.addSubscription(name: name, url: url, kind: kind) } },
+                onEditSubscription: { sub in Task { await model.updateSubscription(sub) } },
                 onRefreshSubscription: { id in Task { await model.refreshSubscription(id) } },
                 onDeleteSubscription: { id in Task { await model.deleteSubscription(id) } }
             )
+        case .inbounds:
+            InboundsPane(model: model)
         case .routing:
-            RulesDnsView(
-                subtab: $model.routingSubtab,
-                workspace: model.workspace,
-                rules: model.rules,
-                outboundMode: model.outboundMode,
-                groups: model.effectiveGroups,
-                dnsResponse: model.dnsResponse,
-                dnsError: model.dnsError,
-                isQueryingDns: model.isQueryingDns,
-                cacheActionMessage: model.cacheActionMessage,
-                focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
-                pendingRuleDraftDomain: model.pendingRuleDraftDomain,
-                onConsumePendingRuleDraftDomain: { model.consumePendingRuleDraftDomain() },
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
-                onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
-                onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
-                onDuplicateScheme: { id in Task { await model.duplicateRoutingScheme(id) } },
-                onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
-                onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
-                onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
-                onRefreshRules: { await model.refreshRules() },
-                onQueryDns: { name, type, srv in Task { await model.runDnsQuery(name: name, type: type, server: srv) } },
-                onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
-                onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
-                onClearAllCache: { Task { await model.clearCache(scope: "all") } }
-            )
-        case .traffic:
-            DashboardTrafficLeaf(model: model)
+            routingOrDnsView(subtab: $model.routingSubtab, availableSubtabs: [.schemes, .rules])
+        case .dns:
+            routingOrDnsView(subtab: .constant(.dns), availableSubtabs: [.dns])
+        case .connections:
+            NexusConnectionsLeaf(model: model)
+        case .logs:
+            NexusLogsLeaf(model: model)
         case .settings:
-            SettingsView(model: model)
+            SettingsView(model: model, includeInboundsAndTun: false)
         }
+    }
+
+    private func routingOrDnsView(subtab: Binding<RoutingSubtab>, availableSubtabs: [RoutingSubtab]) -> some View {
+        RulesDnsView(
+            subtab: subtab,
+            availableSubtabs: availableSubtabs,
+            workspace: model.workspace,
+            rules: model.rules,
+            outboundMode: model.outboundMode,
+            groups: model.effectiveGroups,
+            dnsResponse: model.dnsResponse,
+            dnsError: model.dnsError,
+            isQueryingDns: model.isQueryingDns,
+            cacheActionMessage: model.cacheActionMessage,
+            focusSearchTrigger: model.searchFocusTrigger,
+            shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
+            pendingRuleDraftDomain: model.pendingRuleDraftDomain,
+            onConsumePendingRuleDraftDomain: { model.consumePendingRuleDraftDomain() },
+            onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
+            onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
+            onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
+            onDuplicateScheme: { id in Task { await model.duplicateRoutingScheme(id) } },
+            onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
+            onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
+            onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
+            onRefreshRules: { await model.refreshRules() },
+            onQueryDns: { name, type, srv in Task { await model.runDnsQuery(name: name, type: type, server: srv) } },
+            onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
+            onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
+            onClearAllCache: { Task { await model.clearCache(scope: "all") } }
+        )
     }
 }
 
@@ -250,6 +280,7 @@ struct OverviewPane: View {
                     components: model.runtimeComponents,
                     cacheActionMessage: model.cacheActionMessage,
                     actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
+                    onRestartCore: { Task { await model.restartService() } },
                     onDismissError: { model.clearActionError() },
                     onRetryError: {
                         Task {
@@ -264,7 +295,7 @@ struct OverviewPane: View {
                         onImportClipboard: { uri in Task { await model.importShareLink(uri) } },
                         onOpenProxies: {
                             model.proxiesSubtab = .groups
-                            model.selectedSection = .proxies
+                            model.selectedSection = .outbounds
                         }
                     )
                 }
@@ -310,21 +341,22 @@ private struct OverviewHeroLeaf: View {
             isRunning: model.isRunning,
             uptimeSeconds: model.uptimeSeconds,
             outboundMode: model.outboundMode,
+            subtitleText: model.activeExitProtocol,
             listenSummary: primaryListen,
+            groupSummary: model.activeGroupCustomName,
+            routingSchemes: model.workspace.routingSchemes,
+            activeRoutingSchemeId: model.workspace.activeRoutingSchemeId,
             restartRequired: model.effectiveRestartRequired,
             components: model.runtimeComponents,
             hasError: !model.isRunning && (nonStorageError?.isEmpty == false),
             compact: false,
             onToggleRunning: { Task { await model.toggleRunning() } },
             onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
-            onProbeActive: {
-                if let g = model.effectiveGroups.first {
-                    Task { await model.probeGroup(group: g.tag) }
-                }
-            },
+            onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
+            onProbeActive: { Task { await model.probeActiveExit() } },
             onOpenProxies: {
                 model.proxiesSubtab = .groups
-                model.selectedSection = .proxies
+                model.selectedSection = .outbounds
             }
         )
     }
@@ -357,6 +389,8 @@ private struct OverviewSessionLeaf: View {
         let inb = inboundsInfo
         OverviewSessionCard(
             activeSessions: model.metrics.activeSessions,
+            proxySessionCount: model.proxyActiveSessionCount,
+            directSessionCount: model.directActiveSessionCount,
             uploadTotalBytes: model.metrics.uploadBytes,
             downloadTotalBytes: model.metrics.downloadBytes,
             rulesCount: rulesTotal,
@@ -368,49 +402,18 @@ private struct OverviewSessionLeaf: View {
             compact: false,
             onOpenConnections: {
                 model.trafficSubtab = .connections
-                model.selectedSection = .traffic
+                model.selectedSection = .connections
             },
             onOpenRouting: {
                 model.routingSubtab = .schemes
                 model.selectedSection = .routing
             },
             onOpenTunSettings: {
-                model.openSettings(anchor: "tun")
+                model.openInbounds(anchor: "tun")
             },
             onOpenInboundsSettings: {
-                model.openSettings(anchor: "inbounds")
+                model.openInbounds(anchor: "inbounds")
             }
-        )
-    }
-}
-
-private struct DashboardTrafficLeaf: View {
-    @Bindable var model: NexusAppModel
-
-    var body: some View {
-        TrafficContainerView(
-            subtab: $model.trafficSubtab,
-            connections: model.connections,
-            selectedDetail: model.selectedConnectionDetail,
-            logs: model.logs,
-            logLevel: $model.logLevel,
-            logDomainFilter: $model.logDomainFilter,
-            logSearch: $model.logSearch,
-            isStreamingLogs: model.isLogStreaming,
-            isLogsPaused: model.isLogPaused,
-            focusSearchTrigger: model.searchFocusTrigger,
-            shouldAutoFocusSearch: model.pendingSearchFocusSection == .traffic,
-            onConsumeSearchFocus: { model.consumeSearchFocus(for: .traffic) },
-            onRefreshConnections: { Task { await model.refreshGroupsAndMetrics() } },
-            onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
-            onDismissConnectionDetail: { model.dismissConnectionDetail() },
-            onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
-            onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
-            onCloseAllConnections: { Task { await model.closeAllConnections() } },
-            onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
-            onRefreshLogs: { await model.refreshLogs() },
-            onClearLogs: { model.clearLogs() },
-            onToggleLogPause: { model.toggleLogPause() }
         )
     }
 }

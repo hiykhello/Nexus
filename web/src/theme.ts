@@ -71,6 +71,7 @@ export const themeVarsCss = css`
     --inset: #272d2b;
     --hairline: #2a302e;
     --hairline-strong: #3b4441;
+    --control-border: #65716d;
     --overlay: #1e2322;
     --scrim: rgba(9, 12, 11, 0.68);
     --primary: #6e9c93;
@@ -97,6 +98,7 @@ export const themeVarsCss = css`
     --inset: #e6e9e8;
     --hairline: #e4e7e6;
     --hairline-strong: #cdd3d1;
+    --control-border: #87918e;
     --overlay: #ffffff;
     --scrim: rgba(15, 23, 20, 0.36);
     --primary: #4f6f69;
@@ -116,13 +118,13 @@ export const themeVarsCss = css`
     --warn: #b45309;
     --warn-soft: #fef3c7;
     --warn-border: rgba(180, 83, 9, 0.26);
-    --error: #dc2626;
+    --error: #b91c1c;
     --error-solid: #dc2626;
     --error-soft: #fee2e2;
     --error-border: rgba(220, 38, 38, 0.26);
     --lat-good-fg: #1d4ed8;
     --lat-good-bg: #dbeafe;
-    --lat-slow-fg: #c2410c;
+    --lat-slow-fg: #b4380a;
     --lat-slow-bg: #ffedd5;
     --text: #181c1b;
     --text-secondary: #4e5855;
@@ -137,6 +139,7 @@ export const themeVarsCss = css`
     --inset: #302a23;
     --hairline: #2f2922;
     --hairline-strong: #443b31;
+    --control-border: #73685c;
     --overlay: #24201c;
     --scrim: rgba(10, 9, 8, 0.72);
     --primary: #f59e0b;

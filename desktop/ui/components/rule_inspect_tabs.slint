@@ -70,9 +70,9 @@ export component LiveRulesTab inherits VerticalLayout {
             if ControlInspectState.live-rules.length > 0 : rlv := ListView {
                 vertical-stretch: 1;
                 for r[idx] in ControlInspectState.live-rules : Rectangle {
-                    property <bool> is-matched: ControlInspectState.matched-rule-index >= 0 && r.index == ControlInspectState.matched-rule-index;
-                    property <bool> is-domain-rule: r.summary != ""
-                        && (r.rule-type == "domain" || r.rule-type == "domain-suffix" || r.rule-type == "domain-keyword");
+                    property <bool> is-matched: ControlInspectState.matched-rule-index >= 0 && r.index == (ControlInspectState.matched-rule-index + 1);
+                    property <string> raw-tgt: r.target-display != "" ? r.target-display : (r.target != "" ? r.target : "-");
+                    property <string> norm-tgt: (raw-tgt == "proxy" || raw-tgt == "Proxy") ? I18n.t("默认", "Default") : raw-tgt;
                     width: rlv.visible-width;
                     height: 34px;
                     background: is-matched ? Theme.selected-bg : (Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg);
@@ -81,7 +81,7 @@ export component LiveRulesTab inherits VerticalLayout {
                     }
                     HorizontalLayout {
                         padding-left: 12px; padding-right: 12px; spacing: 8px;
-                        Text { width: 34px; text: "\{r.index + 1}"; font-size: 11px; font-family: Theme.mono-font; color: is-matched ? Theme.nav-active-fg : Theme.text-muted; font-weight: is-matched ? 700 : 400; vertical-alignment: center; }
+                        Text { width: 34px; text: "\{r.index}"; font-size: 11px; font-family: Theme.mono-font; color: is-matched ? Theme.nav-active-fg : Theme.text-muted; font-weight: is-matched ? 700 : 400; vertical-alignment: center; }
                         Text { width: 108px; text: r.rule-type; font-size: 11px; font-weight: 600; font-family: Theme.mono-font; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }
                         Text {
                             width: 64px; text: r.action; font-size: 11px; font-weight: 700; font-family: Theme.mono-font;
@@ -90,15 +90,15 @@ export component LiveRulesTab inherits VerticalLayout {
                         }
                         Text {
                             width: 84px;
-                            text: r.target-display != "" ? r.target-display : (r.target != "" ? r.target : "-");
+                            text: norm-tgt;
                             font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide;
                         }
                         Text { horizontal-stretch: 1; min-width: 0px; text: r.summary; font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
-                        if is-domain-rule : VerticalLayout {
+                        if r.probe-domain != "" : VerticalLayout {
                             alignment: center;
                             IconActionButton {
                                 size: 22px; icon: @image-url("../icons/search.svg"); label: I18n.t("诊断", "Diagnose");
-                                clicked => { CommandPaletteState.open-with-query(r.summary); }
+                                clicked => { CommandPaletteState.open-with-query(r.probe-domain); }
                             }
                         }
                     }

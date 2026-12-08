@@ -73,6 +73,7 @@ export component BentoRailItem inherits Rectangle {
 
 export component ProxyGridCard inherits Rectangle {
     in property <string> name;
+    in property <string> proto-badge: "";
     in property <string> subtitle: "";
     in property <int> latency-ms: -1;
     in property <string> state: "healthy";
@@ -80,12 +81,14 @@ export component ProxyGridCard inherits Rectangle {
     in property <bool> selected: false;
     in property <bool> pinned: false;
     in property <bool> show-pin: true;
+    in property <bool> probing: false;
     callback clicked();
     callback pin-clicked();
+    callback probe-clicked();
 
     property <bool> is-timeout: root.breaker-open
         || root.state == "timeout" || root.state == "unreachable"
-        || root.state == "unhealthy" || root.state == "error" || root.state == "failed";
+        || root.state == "unhealthy" || root.state == "error" || root.state == "failed" || root.state == "down";
 
     forward-focus: fs;
     height: 80px;
@@ -143,11 +146,24 @@ export component ProxyGridCard inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if root.show-pin && (root.pinned || ta.has-hover) : Rectangle {
-                width: 22px;
+            if root.show-pin : Rectangle {
+                forward-focus: pin-fs;
+                width: (root.pinned || ta.has-hover || pin-fs.has-focus) ? 22px : 0px;
                 height: 22px;
+                opacity: (root.pinned || ta.has-hover || pin-fs.has-focus) ? 1.0 : 0.0;
                 border-radius: 11px;
+                border-width: pin-fs.has-focus ? 1.5px : 0px;
+                border-color: Theme.accent;
                 background: root.pinned ? Theme.accent.with-alpha(0.16) : pin-ta.has-hover ? Theme.row-hover-bg : transparent;
+                accessible-role: button;
+                accessible-label: I18n.t("置顶", "Pin");
+                accessible-action-default => { root.pin-clicked(); }
+                pin-fs := FocusScope {
+                    key-pressed(ev) => {
+                        if (ev.text == Key.Return || ev.text == " ") { root.pin-clicked(); return accept; }
+                        reject
+                    }
+                }
                 pin-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pin-clicked(); } }
                 Image {
                     x: 5px; y: 5px; width: 12px; height: 12px;
@@ -172,7 +188,19 @@ export component ProxyGridCard inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 6px;
+            if root.proto-badge != "" : Rectangle {
+                horizontal-stretch: 0; width: mpb.preferred-width; height: 19px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.radius-xs; border-width: 1px; border-color: Theme.hairline-subtle; background: Theme.well-bg;
+                mpb := HorizontalLayout {
+                    padding-left: 6px; padding-right: 6px;
+                    Text {
+                        text: root.proto-badge; font-size: 9.5px; font-weight: 700;
+                        font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center;
+                    }
+                }
+            }
             Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
@@ -182,15 +210,29 @@ export component ProxyGridCard inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            Text {
-                text: root.latency-ms > 0 ? "\{root.latency-ms} ms"
-                    : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
-                font-size: 12px;
-                font-weight: 700;
-                font-family: Theme.mono-font;
-                color: root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
-                    : root.is-timeout ? Theme.error-fg : Theme.text-muted;
-                vertical-alignment: center;
+            Rectangle {
+                height: 22px;
+                border-radius: 6px;
+                background: lat-ta.has-hover ? Theme.inset-bg : transparent;
+                lat-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.probe-clicked(); }
+                }
+                HorizontalLayout {
+                    padding-left: 4px; padding-right: 4px;
+                    Text {
+                        text: root.probing ? "…"
+                            : root.latency-ms > 0 ? "\{root.latency-ms} ms"
+                            : root.is-timeout ? I18n.t("超时", "Timeout") : "--";
+                        font-size: 12px;
+                        font-weight: 700;
+                        font-family: Theme.mono-font;
+                        color: root.probing ? Theme.accent
+                            : root.latency-ms > 0 ? Theme.latency-fg(root.latency-ms, root.state)
+                            : root.is-timeout ? Theme.error-fg : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
     }
@@ -203,8 +245,10 @@ export component OutboundGridCard inherits Rectangle {
     in property <string> detour-name;
     in property <bool> detour-broken: false;
     in property <int> delay-ms: -1;
+    in property <bool> pinned: false;
     in property <bool> active: false;
     callback clicked();
+    callback pin-clicked();
     callback edit-clicked();
     callback share-clicked();
     callback delete-clicked();
@@ -289,6 +333,7 @@ export component OutboundGridCard inherits Rectangle {
                 color: root.delay-ms > 0 ? Theme.latency-fg(root.delay-ms, "healthy") : Theme.text-muted;
                 vertical-alignment: center;
             }
+            IconActionButton { size: 24px; icon: @image-url("../icons/pin.svg"); label: I18n.t("置顶", "Pin"); active: root.pinned; clicked => { root.pin-clicked(); } }
             IconActionButton { size: 24px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit"); clicked => { root.edit-clicked(); } }
             IconActionButton { size: 24px; icon: @image-url("../icons/copy.svg"); label: I18n.t("分享", "Share"); clicked => { root.share-clicked(); } }
             IconActionButton { size: 24px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true; clicked => { root.delete-clicked(); } }

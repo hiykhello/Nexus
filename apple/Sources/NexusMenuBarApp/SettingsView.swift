@@ -8,24 +8,42 @@ import NexusSharedUI
 /// Storage controls (`SettingsStorageSection`), and collapsed Advanced + Raw Config (`SettingsAdvancedSection`).
 struct SettingsView: View {
     @Bindable var model: NexusAppModel
+    var includeInboundsAndTun: Bool = true
     @State private var bearerTokenDraft: String = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
 
     var body: some View {
         ScrollViewReader { proxy in
             Form {
+                if model.effectiveRestartRequired {
+                    Section {
+                        RuntimeHealthNoticeBanner(
+                            restartRequired: true,
+                            restartReasons: model.effectiveRestartReasons,
+                            components: model.runtimeComponents,
+                            onRestartCore: { Task { await model.restartService() } }
+                        )
+                    }
+                    #if os(iOS)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    #endif
+                }
                 appearanceThemeSection
                     #if os(iOS)
                     .listRowBackground(theme.cardSurface)
                     #endif
-                #if os(macOS)
-                SettingsLocalInboundsSection(model: model)
-                #endif
-                SettingsTunSection(model: model)
-                    #if os(iOS)
-                    .listRowBackground(theme.cardSurface)
+                if includeInboundsAndTun {
+                    #if os(macOS)
+                    SettingsLocalInboundsSection(model: model)
                     #endif
+                    SettingsTunSection(model: model)
+                        #if os(iOS)
+                        .listRowBackground(theme.cardSurface)
+                        #endif
+                }
                 controlApiAndKeychainSection
                     #if os(iOS)
                     .listRowBackground(theme.cardSurface)
@@ -67,8 +85,8 @@ struct SettingsView: View {
     }
 
     private var appearanceThemeSection: some View {
-        Section("外观") {
-            Picker("主题", selection: Binding(
+        Section(nxL("外观", "Appearance", isEnglish: isEn)) {
+            Picker(nxL("主题", "Theme", isEnglish: isEn), selection: Binding(
                 get: { model.themePreset },
                 set: { model.setThemePreset($0) }
             )) {
@@ -79,6 +97,19 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             #if os(iOS)
             .sensoryFeedback(.selection, trigger: model.themePreset)
+            #endif
+
+            Picker(nxL("语言", "Language", isEnglish: isEn), selection: Binding(
+                get: { model.appLanguage },
+                set: { model.setAppLanguage($0) }
+            )) {
+                ForEach(NexusAppLanguage.allCases) { lang in
+                    Text(lang.displayTitle).tag(lang)
+                }
+            }
+            .pickerStyle(.segmented)
+            #if os(iOS)
+            .sensoryFeedback(.selection, trigger: model.appLanguage)
             #endif
         }
     }
@@ -92,7 +123,7 @@ struct SettingsView: View {
                 .font(.caption.monospaced())
             LabeledContent("重载配置", value: "⌘R")
                 .font(.caption.monospaced())
-            LabeledContent("切换视图", value: "⌘1 – ⌘5")
+            LabeledContent("切换视图", value: "⌘1 – ⌘8")
                 .font(.caption.monospaced())
         }
     }

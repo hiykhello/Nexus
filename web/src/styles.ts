@@ -97,7 +97,7 @@ export const sharedStyles = css`
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border: 1px solid var(--hairline);
+    border: 1px solid var(--control-border);
     background: var(--tone);
     color: var(--text);
     border-radius: 10px;
@@ -131,9 +131,9 @@ export const sharedStyles = css`
     color: var(--primary-fg);
   }
   button.danger {
-    color: var(--error);
+    color: #ffffff;
     border-color: transparent;
-    background: var(--error-soft);
+    background: var(--error-solid);
   }
   button.warn {
     color: var(--warn);
@@ -156,7 +156,7 @@ export const sharedStyles = css`
   }
   input,
   select {
-    border: 1px solid var(--hairline);
+    border: 1px solid var(--control-border);
     background: var(--tone);
     color: var(--text);
     border-radius: 10px;
@@ -182,7 +182,7 @@ export const sharedStyles = css`
     border-radius: 9px;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid var(--hairline);
+    border: 1px solid var(--control-border);
     background: var(--tone);
     color: var(--text-secondary);
     cursor: pointer;
@@ -315,7 +315,7 @@ export const sharedStyles = css`
       background: var(--primary-hover);
     }
     button.danger:hover:not(:disabled) {
-      border-color: var(--error-border);
+      background: #b91c1c;
     }
     button.warn:hover:not(:disabled) {
       background: var(--warn-soft);

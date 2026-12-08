@@ -96,6 +96,18 @@ extension HttpControlClient {
         return try Self.decodeReload(data)
     }
 
+    public func fetchOperation(id: UInt64) async throws -> ReloadOperationResult {
+        let (code, data) = try await sendRaw(method: "GET", path: "/v1/operations/\(id)")
+        guard code == 200 || code == 202 || code == 409 else {
+            throw HttpControlError.httpStatus(code, String(decoding: data, as: UTF8.self))
+        }
+        return try Self.decodeReload(data)
+    }
+
+    public func fetchEndpoints() async throws -> [EndpointStatusSnapshot] {
+        try Self.decodeEndpoints(try await send(method: "GET", path: "/v1/endpoints"))
+    }
+
     public func fetchEvents(cursor: UInt64 = 0) async throws -> ControlEventsSnapshot {
         try Self.decodeEvents(try await send(method: "GET", path: "/v1/events?cursor=\(cursor)"))
     }
@@ -224,5 +236,10 @@ extension HttpControlClient {
 
     public static func decodeEvents(_ data: Data) throws -> ControlEventsSnapshot {
         try JSONDecoder().decode(ControlEventsSnapshot.self, from: data)
+    }
+
+    public static func decodeEndpoints(_ data: Data) throws -> [EndpointStatusSnapshot] {
+        struct Envelope: Codable { let endpoints: [EndpointStatusSnapshot]? }
+        return try JSONDecoder().decode(Envelope.self, from: data).endpoints ?? []
     }
 }

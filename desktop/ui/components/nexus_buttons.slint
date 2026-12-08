@@ -22,17 +22,16 @@ export component NexusButton inherits Rectangle {
     horizontal-stretch: 0;
     height: root.btn-height;
     border-radius: 10px;
-    border-width: fs.has-focus ? 2px : (root.primary || root.subtle || !root.enabled) ? 0px : 1px;
+    border-width: fs.has-focus ? 2px : (root.primary || root.danger || root.subtle || !root.enabled) ? 0px : 1px;
     border-color:
-        fs.has-focus ? (root.primary ? Theme.text-primary : Theme.accent)
-        : root.danger ? Theme.error-border
+        fs.has-focus ? ((root.primary || root.danger) ? Theme.text-primary : Theme.accent)
         : root.warn ? Theme.warn-border
         : root.active ? Theme.selected-border
         : ta.has-hover ? Theme.control-border-hover-brush
         : Theme.hairline-subtle;
     background:
         !root.enabled ? transparent
-        : root.danger ? (ta.pressed ? Theme.error-fg.with-alpha(0.24) : ta.has-hover ? Theme.error-fg.with-alpha(0.16) : Theme.error-bg)
+        : root.danger ? (ta.pressed ? Theme.pill-danger-hover.darker(0.10) : ta.has-hover ? Theme.pill-danger-hover : Theme.pill-danger-bot)
         : root.warn ? (ta.pressed ? Theme.warn-fg.with-alpha(0.24) : ta.has-hover ? Theme.warn-fg.with-alpha(0.16) : Theme.warn-bg)
         : root.primary ? (ta.pressed ? Theme.pill-active-bot.darker(0.12) : ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot)
         : root.subtle
@@ -73,7 +72,7 @@ export component NexusButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    if fs.has-focus && root.primary : Rectangle {
+    if fs.has-focus && (root.primary || root.danger) : Rectangle {
         x: 2px;
         y: 2px;
         width: max(0px, parent.width - 4px);
@@ -96,7 +95,7 @@ export component NexusButton inherits Rectangle {
             source: root.icon;
             colorize:
                 !root.enabled ? Theme.text-muted
-                : root.danger ? Theme.error-fg
+                : root.danger ? Theme.pill-danger-fg
                 : root.warn ? Theme.warn-fg
                 : root.primary ? Theme.pill-active-fg
                 : root.subtle ? (root.active || ta.has-hover ? Theme.text-primary : Theme.text-secondary)
@@ -114,7 +113,7 @@ export component NexusButton inherits Rectangle {
                 : root.active ? 700 : 600;
             color:
                 !root.enabled ? Theme.text-muted
-                : root.danger ? Theme.error-fg
+                : root.danger ? Theme.pill-danger-fg
                 : root.warn ? Theme.warn-fg
                 : root.primary ? Theme.pill-active-fg
                 : root.subtle ? (root.active || ta.has-hover ? Theme.text-primary : Theme.text-secondary)

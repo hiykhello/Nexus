@@ -33,6 +33,12 @@ struct SettingsLocalInboundsSection: View {
             )
 
             Toggle("允许局域网连接", isOn: $model.hostConfig.desktop.allowLan)
+            if model.hostConfig.desktop.allowLan {
+                TextField("局域网用户名（可选）", text: $model.hostConfig.desktop.lanUsername)
+                    .font(.body.monospaced())
+                SecureField("局域网密码（可选，存入钥匙串）", text: $model.hostConfig.desktop.lanPassword)
+                    .font(.body.monospaced())
+            }
 
             HStack {
                 Button("重置默认端口") {
@@ -172,13 +178,26 @@ struct SettingsTunSection: View {
                 }
                 TextField("绑定物理网卡（留空自动）", text: $model.hostConfig.desktop.bindInterface)
                     .font(.body.monospaced())
+                udpMappingPicker
+                udpFilteringPicker
             }
             #endif
 
+            #if os(iOS)
+            Stepper(
+                value: $model.hostConfig.desktop.tunMtu,
+                in: 1280...AppleTunnelProfile.maxSafeMtu,
+                step: 64
+            ) {
+                LabeledContent("TUN MTU", value: "\(model.hostConfig.desktop.tunMtu)")
+                    .monospacedDigit()
+            }
+            .id("tun")
+            udpMappingPicker
+            udpFilteringPicker
+            #endif
+
             Toggle("自动网卡", isOn: $model.hostConfig.autoDetectInterface)
-                #if os(iOS)
-                .id("tun")
-                #endif
             #if os(macOS)
             Toggle("进程识别", isOn: $model.hostConfig.findProcess)
             #endif
@@ -194,7 +213,7 @@ struct SettingsTunSection: View {
                 in: 64...AppleHostConfig.maxIOSMaxEmittedOutbounds,
                 step: 64
             ) {
-                LabeledContent("节点上限", value: "\(model.hostConfig.maxEmittedOutbounds)")
+                LabeledContent("出站上限", value: "\(model.hostConfig.maxEmittedOutbounds)")
                     .monospacedDigit()
             }
             #endif
@@ -219,6 +238,24 @@ struct SettingsTunSection: View {
                 }
             }
             #endif
+        }
+    }
+
+    private var udpMappingPicker: some View {
+        Picker("UDP 映射", selection: $model.hostConfig.desktop.tunUdpMapping) {
+            Text("默认").tag("")
+            Text("端点无关 (EIM)").tag("endpoint-independent")
+            Text("地址相关 (ADM)").tag("address-dependent")
+            Text("地址端口相关 (APDM)").tag("address-port-dependent")
+        }
+    }
+
+    private var udpFilteringPicker: some View {
+        Picker("UDP 过滤", selection: $model.hostConfig.desktop.tunUdpFiltering) {
+            Text("默认").tag("")
+            Text("端点无关 (EIF)").tag("endpoint-independent")
+            Text("地址相关 (ADF)").tag("address-dependent")
+            Text("地址端口相关 (APDF)").tag("address-port-dependent")
         }
     }
 
@@ -257,6 +294,8 @@ struct SettingsTunSection: View {
         model.hostConfig.desktop.tunRouteExcludePrivate = true
         model.hostConfig.desktop.tunRouteExclude = []
         model.hostConfig.desktop.tunHttpProxyBypass = []
+        model.hostConfig.desktop.tunUdpMapping = ""
+        model.hostConfig.desktop.tunUdpFiltering = ""
     }
     #endif
 }

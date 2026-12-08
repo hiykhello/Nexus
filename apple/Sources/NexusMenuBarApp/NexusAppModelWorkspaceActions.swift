@@ -194,10 +194,7 @@ extension NexusAppModel {
     }
 
     func refreshSubscription(_ id: String) async {
-        guard let idx = workspace.subscriptions.firstIndex(where: { $0.id == id }) else { return }
-        var next = workspace
-        next.subscriptions[idx].updatedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        await saveWorkspaceDocument(next, successStatus: "订阅已更新")
+        await fetchAndRefreshSubscription(id)
     }
 
     func deleteSubscription(_ id: String) async {

@@ -2,6 +2,7 @@ import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import {
+  copyTextSafe,
   createLogsStream,
   formatErrorMessage,
   formatLogDomain,
@@ -27,7 +28,7 @@ import {
 } from './log-helpers.ts';
 
 const MAX_ENTRIES = 600;
-const CORE_LEVELS = ['error', 'warn', 'info', 'debug', 'trace'] as const;
+const CORE_LEVELS = ['off', 'fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
 
 @customElement('nexus-logs-page')
 export class NexusLogsPage extends LitElement {
@@ -291,13 +292,13 @@ export class NexusLogsPage extends LitElement {
   }
 
   private async copyText(text: string, target: 'all' | number): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyTextSafe(text)) {
       this.copiedTarget = target;
       if (this.copyTimer !== null) clearTimeout(this.copyTimer);
       this.copyTimer = setTimeout(() => { this.copiedTarget = null; this.copyTimer = null; }, 1400);
-    } catch {
-      // clipboard unavailable
+    } else {
+      this.toast = t('common.copyFailed');
+      this.toastKind = 'err';
     }
   }
 
@@ -326,7 +327,7 @@ export class NexusLogsPage extends LitElement {
               type="button"
               class="sm ${this.paused ? 'warn' : ''}"
               aria-pressed=${this.paused ? 'true' : 'false'}
-              @click=${() => (this.paused = !this.paused)}
+              @click=${() => { this.paused = !this.paused; if (!this.paused) void this.reloadStream(); }}
             >
               ${this.paused ? icons.play() : icons.pause()}
               ${this.paused ? t('common.resume') : t('common.pause')}
@@ -432,6 +433,7 @@ export class NexusLogsPage extends LitElement {
                 const el = ev.currentTarget as HTMLElement;
                 const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 36;
                 if (!atBottom && this.autoScroll) this.autoScroll = false;
+                else if (atBottom && !this.autoScroll) this.flushPendingAndScroll();
               }}
             >
               ${this.entries.length === 0

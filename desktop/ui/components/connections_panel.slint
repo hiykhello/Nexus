@@ -25,6 +25,7 @@ export component ConnectionsPanel inherits VerticalLayout {
     in property <string> upload-total: "0 B";
 
     in-out property <int> route-filter: 0; // 0: All | 1: Proxy | 2: Direct
+    private property <bool> confirm-close-all: false;
     private property <string> selected-id: "";
     private property <string> selected-proto: "";
     private property <string> selected-target: "";
@@ -118,25 +119,36 @@ export component ConnectionsPanel inherits VerticalLayout {
             }
         }
 
-        if root.is-wide : NexusButton {
+        if root.is-wide && !root.confirm-close-all : NexusButton {
             has-icon: true;
             icon: @image-url("../icons/close-all.svg");
             label: I18n.t("断开全部", "Close All");
             danger: true;
+            enabled: root.connections.length > 0;
+            clicked => { root.confirm-close-all = true; }
+        }
+
+        if !root.is-wide && !root.confirm-close-all : IconActionButton {
+            icon: @image-url("../icons/close-all.svg");
+            label: I18n.t("断开全部", "Close All");
+            danger: true;
+            enabled: root.connections.length > 0;
+            clicked => { root.confirm-close-all = true; }
+        }
+
+        if root.confirm-close-all : NexusButton {
+            label: I18n.t("确认断开", "Confirm");
+            danger: true;
             clicked => {
+                root.confirm-close-all = false;
                 root.clear-selection();
                 root.close-all-connections();
             }
         }
 
-        if !root.is-wide : IconActionButton {
-            icon: @image-url("../icons/close-all.svg");
-            label: I18n.t("断开全部", "Close All");
-            danger: true;
-            clicked => {
-                root.clear-selection();
-                root.close-all-connections();
-            }
+        if root.confirm-close-all : NexusButton {
+            label: I18n.t("取消", "Cancel");
+            clicked => { root.confirm-close-all = false; }
         }
 
         IconActionButton {

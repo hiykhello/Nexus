@@ -86,7 +86,7 @@ internal object WorkspaceJsonEncoder {
         put("sort_order", g.sortOrder)
     }
 
-    private fun encodeNode(n: NodeConfig): JSONObject = JSONObject().apply {
+    fun encodeNode(n: NodeConfig): JSONObject = JSONObject().apply {
         put("protocol", n.protocol)
         put("server", n.server)
         put("port", n.port)

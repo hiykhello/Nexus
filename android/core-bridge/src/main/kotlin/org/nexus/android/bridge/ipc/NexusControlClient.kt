@@ -135,6 +135,11 @@ class NexusControlClient(
         return if (reply.ok) ControlToolsJsonParser.parseStatus(reply.body) else null
     }
     suspend fun fetchOutboundsJson(): ControlReply = sendHttp("GET", "/v1/groups")
+    suspend fun fetchEndpointsJson(): ControlReply = sendHttp("GET", "/v1/endpoints")
+    suspend fun fetchEndpoints(): List<EndpointStatusSnapshot> {
+        val reply = fetchEndpointsJson()
+        return if (reply.ok) OutboundJsonParser.parseEndpoints(reply.body) else emptyList()
+    }
     suspend fun fetchModeJson(): ControlReply = sendHttp("GET", "/v1/mode")
     suspend fun fetchMode(): LiveModeSnapshot? {
         val reply = fetchModeJson()

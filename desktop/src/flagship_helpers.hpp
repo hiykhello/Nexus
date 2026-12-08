@@ -20,7 +20,7 @@ namespace desktop_ui_helpers {
     };
 
     inline auto is_timeout_member_state(std::string_view st) noexcept -> bool {
-        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed";
+        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "down" || st == "unhealthy";
     }
 
     inline auto compute_latency_spectrum(std::span<LatencySample const> samples) -> GroupLatencySpectrum {
@@ -309,7 +309,7 @@ namespace desktop_ui_helpers {
         auto bad = [](desktop::ComponentHealthSnapshot const& x) noexcept {
             return !x.healthy || x.state == "degraded" || x.state == "failed" || x.state == "error";
         };
-        return bad(c.listeners) || bad(c.dns) || bad(c.tun);
+        return bad(c.listeners) || bad(c.dns) || bad(c.tun) || bad(c.endpoints);
     }
 
     inline auto normalize_component_state(desktop::ComponentHealthSnapshot const& c) noexcept -> std::string_view {

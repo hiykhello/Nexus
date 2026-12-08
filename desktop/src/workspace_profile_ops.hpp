@@ -23,7 +23,7 @@ namespace desktop_ui_helpers {
         std::string cur_sub = "manual";
         if (std::string_view(ws.get_proxy_rail_kind()) == "scope") {
             std::string rid(ws.get_proxy_rail_id());
-            if (!rid.empty() && rid != "all" && rid != "manual") cur_sub = rid;
+            if (!rid.empty() && rid != "all" && rid != "manual" && rid != "endpoints") cur_sub = rid;
         }
         ws.set_editor_node_draft({
             slint::SharedString(""), slint::SharedString(cur_sub), slint::SharedString("vless"),

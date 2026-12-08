@@ -3,6 +3,7 @@ import { customElement, state } from 'lit/decorators.js';
 import { formatRate, paletteShortcutLabel, type ThemePreference } from './api.ts';
 import './auth-modal.ts';
 import './components/command-palette.ts';
+import { renderRestartBanner, runtimeHealthStyles } from './components/runtime-health.ts';
 import { icons } from './icons.ts';
 import { getLocale, onLocaleChange, t, toggleLocale, type I18nKey } from './i18n.ts';
 import { shellStyles } from './shell-styles.ts';
@@ -12,6 +13,7 @@ import './pages/overview-page.ts';
 import './pages/outbounds-page.ts';
 import './pages/connections-page.ts';
 import './pages/rules-services-page.ts';
+import './pages/dns-page.ts';
 import './pages/logs-page.ts';
 import './pages/diagnostics-page.ts';
 
@@ -26,9 +28,10 @@ const NAV_ITEMS: NavSpec[] = [
   { path: '/', key: '1', labelKey: 'nav.overview', icon: icons.overview },
   { path: '/outbounds', key: '2', labelKey: 'nav.outbounds', icon: icons.outbounds },
   { path: '/connections', key: '3', labelKey: 'nav.connections', icon: icons.connections },
-  { path: '/services', key: '4', labelKey: 'nav.rules', icon: icons.rules },
-  { path: '/logs', key: '5', labelKey: 'nav.logs', icon: icons.logs },
-  { path: '/diagnostics', key: '6', labelKey: 'nav.diagnostics', icon: icons.diagnostics },
+  { path: '/routing', key: '4', labelKey: 'nav.rules', icon: icons.rules },
+  { path: '/dns', key: '5', labelKey: 'nav.dns', icon: icons.globe },
+  { path: '/logs', key: '6', labelKey: 'nav.logs', icon: icons.logs },
+  { path: '/diagnostics', key: '7', labelKey: 'nav.diagnostics', icon: icons.diagnostics },
 ];
 
 const THEME_OPTIONS: ReadonlyArray<{
@@ -44,19 +47,23 @@ const THEME_OPTIONS: ReadonlyArray<{
 
 function normalizeRoutePath(pathname: string): string {
   const clean = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (clean === '/services' || clean === '/rules') return '/routing';
   return NAV_ITEMS.some((item) => item.path === clean) ? clean : '/';
 }
 
 @customElement('nexus-app')
 export class NexusApp extends LitElement {
-  static styles = [themeVarsCss, sharedStyles, shellStyles];
+  static styles = [themeVarsCss, sharedStyles, runtimeHealthStyles, shellStyles];
 
   @state() private routePath = normalizeRoutePath(window.location.pathname);
   @state() private authModalOpen = false;
   @state() private paletteOpen = false;
   @state() private paletteQuery = '';
+  @state() private globalToast = '';
+  @state() private globalToastKind: 'ok' | 'warn' | 'err' = 'ok';
 
   private unsubs: (() => void)[] = [];
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -77,6 +84,15 @@ export class NexusApp extends LitElement {
       appStore.onOpenAuth(() => {
         this.authModalOpen = true;
       }),
+      appStore.onToast(({ message, kind }) => {
+        this.globalToast = message;
+        this.globalToastKind = kind;
+        if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+        this.toastTimer = setTimeout(() => {
+          this.globalToast = '';
+          this.toastTimer = null;
+        }, 3800);
+      }),
       onLocaleChange(() => {
         this.syncTitle();
         this.requestUpdate();
@@ -88,6 +104,10 @@ export class NexusApp extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    if (this.toastTimer !== null) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
     window.removeEventListener('keydown', this.handleKeydown);
     window.removeEventListener('popstate', this.handlePopState);
     for (const u of this.unsubs) u();
@@ -163,7 +183,14 @@ export class NexusApp extends LitElement {
       this.paletteOpen = !this.paletteOpen;
       return;
     }
-    if (this.paletteOpen) return;
+    if (this.paletteOpen) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.paletteOpen = false;
+        this.paletteQuery = '';
+      }
+      return;
+    }
     if (ev.metaKey || ev.ctrlKey || ev.altKey || this.isTypingTarget(ev)) return;
 
     const match = NAV_ITEMS.find((n) => n.key === ev.key);
@@ -189,8 +216,11 @@ export class NexusApp extends LitElement {
         return html`<nexus-outbounds-page data-active-page></nexus-outbounds-page>`;
       case '/connections':
         return html`<nexus-connections-page data-active-page></nexus-connections-page>`;
+      case '/routing':
       case '/services':
         return html`<nexus-rules-services-page data-active-page></nexus-rules-services-page>`;
+      case '/dns':
+        return html`<nexus-dns-page data-active-page></nexus-dns-page>`;
       case '/logs':
         return html`<nexus-logs-page data-active-page></nexus-logs-page>`;
       case '/diagnostics':
@@ -257,7 +287,13 @@ export class NexusApp extends LitElement {
                 >
                   ${t(activeThemeOpt.shortKey)}
                 </button>
-                <button type="button" class="sm mob-btn" @click=${() => toggleLocale()}>
+                <button
+                  type="button"
+                  class="sm mob-btn"
+                  aria-label=${t('nav.switchLang')}
+                  title=${t('nav.switchLang')}
+                  @click=${() => toggleLocale()}
+                >
                   ${locale === 'zh' ? '中' : 'EN'}
                 </button>
                 <button
@@ -303,16 +339,20 @@ export class NexusApp extends LitElement {
           </nav>
 
           <div class="sidebar-foot">
-            <div class="mini-rates mono">
-              <span class="mini-rate-row" style="color:var(--nx-down)">
-                <span aria-hidden="true">↓</span>
-                <span class="rate-slot">${formatRate(appStore.downRate)}</span>
-              </span>
-              <span class="mini-rate-row" style="color:var(--nx-up)">
-                <span aria-hidden="true">↑</span>
-                <span class="rate-slot">${formatRate(appStore.upRate)}</span>
-              </span>
-            </div>
+            ${this.routePath !== '/' && this.routePath !== '/connections'
+              ? html`
+                  <div class="mini-rates mono">
+                    <span class="mini-rate-row" style="color:var(--nx-down)">
+                      <span aria-hidden="true">↓</span>
+                      <span class="rate-slot">${formatRate(appStore.downRate)}</span>
+                    </span>
+                    <span class="mini-rate-row" style="color:var(--nx-up)">
+                      <span aria-hidden="true">↑</span>
+                      <span class="rate-slot">${formatRate(appStore.upRate)}</span>
+                    </span>
+                  </div>
+                `
+              : ''}
 
             <div class="theme-segment" role="group" aria-label=${t('theme.label')}>
               ${THEME_OPTIONS.map(
@@ -332,7 +372,13 @@ export class NexusApp extends LitElement {
             </div>
 
             <div class="controls-row">
-              <button type="button" class="sm" @click=${() => toggleLocale()}>
+              <button
+                type="button"
+                class="sm"
+                aria-label=${t('nav.switchLang')}
+                title=${t('nav.switchLang')}
+                @click=${() => toggleLocale()}
+              >
                 ${icons.globe()} ${locale === 'zh' ? '中文' : 'EN'}
               </button>
               <button
@@ -353,6 +399,24 @@ export class NexusApp extends LitElement {
                   <span>${t('auth.banner')}</span>
                   <button type="button" class="primary sm" @click=${() => (this.authModalOpen = true)}>
                     ${icons.lock()} ${t('auth.openConfig')}
+                  </button>
+                </div>
+              `
+            : ''}
+          ${appStore.restartRequired
+            ? html`<div style="margin-bottom:14px">${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}</div>`
+            : ''}
+          ${this.globalToast
+            ? html`
+                <div class="toast ${this.globalToastKind}" role="status" aria-live="polite" style="margin-bottom:14px">
+                  <span>${this.globalToast}</span>
+                  <button
+                    type="button"
+                    class="ghost sm"
+                    aria-label=${t('common.dismiss')}
+                    @click=${() => (this.globalToast = '')}
+                  >
+                    ${icons.close()}
                   </button>
                 </div>
               `

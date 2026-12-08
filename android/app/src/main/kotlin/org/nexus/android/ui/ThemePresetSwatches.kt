@@ -36,21 +36,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.nexus.android.bridge.workspace.AndroidAppLanguage
 import org.nexus.android.bridge.workspace.AndroidThemePreset
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 import kotlin.math.roundToInt
 
-private val THEME_OPTIONS = listOf(
-    AndroidThemePreset.SYSTEM.wire to "跟随系统",
-    AndroidThemePreset.PAPER.wire to "浅色",
-    AndroidThemePreset.OBSIDIAN.wire to "深色",
-    AndroidThemePreset.STUDIO_AMBER.wire to "琥珀",
-)
-
 /**
  * Clean Material 3 theme segmented control (`跟随系统 | 浅色 | 深色 | 琥珀`) paired with
- * continuous `surfaceAlpha` (`50%..100%`) slider and API 31+ Material You Dynamic Color toggle.
+ * language selector (`跟随系统 | 中文 | EN`), continuous `surfaceAlpha` (`50%..100%`) slider,
+ * and API 31+ Material You Dynamic Color toggle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,15 +53,28 @@ internal fun ThemePresetSwatches(
     selectedPreset: AndroidThemePreset,
     dynamicColor: Boolean,
     surfaceAlpha: Float = 1.0f,
+    appLanguage: AndroidAppLanguage = AndroidAppLanguage.SYSTEM,
     onSelectPreset: (AndroidThemePreset) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onChangeSurfaceAlpha: (Float) -> Unit = {},
+    onSelectLanguage: ((AndroidAppLanguage) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
     val largeFont = LocalDensity.current.fontScale >= 1.5f
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val themeOptions = listOf(
+        AndroidThemePreset.SYSTEM.wire to nxT("跟随系统", "System"),
+        AndroidThemePreset.PAPER.wire to nxT("浅色", "Light"),
+        AndroidThemePreset.OBSIDIAN.wire to nxT("深色", "Dark"),
+        AndroidThemePreset.STUDIO_AMBER.wire to nxT("琥珀", "Amber"),
+    )
+    val languageOptions = listOf(
+        AndroidAppLanguage.SYSTEM.wire to nxT("跟随系统", "System"),
+        AndroidAppLanguage.ZH.wire to "中文",
+        AndroidAppLanguage.EN.wire to "English",
+    )
     val clampedSavedAlpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
     val sliderState = rememberSliderState(value = clampedSavedAlpha, trackRange = 0.50f..1.0f)
     var lastSteppedAlpha by remember(clampedSavedAlpha) { mutableFloatStateOf(clampedSavedAlpha) }
@@ -80,13 +88,13 @@ internal fun ThemePresetSwatches(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "主题",
+                text = nxT("主题", "Theme"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (largeFont) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    THEME_OPTIONS.chunked(2).forEach { pair ->
+                    themeOptions.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -129,9 +137,25 @@ internal fun ThemePresetSwatches(
                 }
             } else {
                 OpticalSegmentedControl(
-                    options = THEME_OPTIONS,
+                    options = themeOptions,
                     selectedKey = selectedPreset.wire,
                     onSelect = { key -> onSelectPreset(AndroidThemePreset.fromWire(key)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (onSelectLanguage != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = nxT("语言", "Language"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OpticalSegmentedControl(
+                    options = languageOptions,
+                    selectedKey = appLanguage.wire,
+                    onSelect = { key -> onSelectLanguage(AndroidAppLanguage.fromWire(key)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -154,7 +178,7 @@ internal fun ThemePresetSwatches(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "透明度",
+                            text = nxT("透明度", "Surface Opacity"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -203,7 +227,7 @@ internal fun ThemePresetSwatches(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "动态取色",
+                            text = nxT("动态取色", "Dynamic Color"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -212,7 +236,7 @@ internal fun ThemePresetSwatches(
                         )
                         if (!supportsDynamic) {
                             Text(
-                                text = "仅 Android 12+",
+                                text = nxT("仅 Android 12+", "Android 12+ only"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

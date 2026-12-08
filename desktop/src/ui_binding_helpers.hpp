@@ -76,7 +76,22 @@ namespace desktop_ui_helpers {
     }
 
     inline auto is_failed_node_state(std::string_view st) -> bool {
-        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "unhealthy";
+        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "unhealthy" || st == "down";
+    }
+
+    inline auto compact_live_proto_badge(std::string_view proto) -> std::string {
+        if (proto.empty()) return {};
+        if (proto == "hysteria2") return "HY2";
+        if (proto == "shadowsocks") return "SS";
+        if (proto == "shadowtls") return "STLS";
+        if (proto == "wireguard") return "WG";
+        if (proto == "tailscale") return "TS";
+        if (proto == "openvpn-client" || proto == "openvpn-server" || proto == "openvpn") return "OVPN";
+        if (proto == "openconnect") return "OC";
+        if (proto == "masque-client" || proto == "masque-server") return "MASQUE";
+        std::string out(proto);
+        for (char& c : out) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return out;
     }
 
     inline auto effective_node_latency(desktop::OutboundMemberSnapshot const& m) -> int {
@@ -90,6 +105,7 @@ namespace desktop_ui_helpers {
         std::string_view active_tag) -> void {
         if (groups.empty()) {
             ui.set_active_node(slint::SharedString(""));
+            ui.set_active_node_tag(slint::SharedString(""));
             ui.set_active_node_latency_ms(-1);
             return;
         }
@@ -98,15 +114,18 @@ namespace desktop_ui_helpers {
             if (g.tag == active_tag) { grp = &g; break; }
         }
         std::string node(grp->selected_label());
+        std::string node_tag = grp->active;
         int lat = -1;
         for (auto const& m : grp->members) {
             if (m.name == grp->active || (grp->active.empty() && m.selected)) {
                 node = std::string(m.label());
+                node_tag = m.name;
                 lat = effective_node_latency(m);
                 break;
             }
         }
         ui.set_active_node(slint::SharedString(node));
+        ui.set_active_node_tag(slint::SharedString(node_tag));
         ui.set_active_node_latency_ms(lat);
     }
 
@@ -126,6 +145,10 @@ namespace desktop_ui_helpers {
             cs.set_tun_state(slint::SharedString(normalize_component_state(m.components.tun)));
             cs.set_tun_healthy(m.components.tun.healthy);
             cs.set_tun_detail(slint::SharedString(m.components.tun.detail));
+            cs.set_endpoints_state(slint::SharedString(normalize_component_state(m.components.endpoints)));
+            cs.set_endpoints_healthy(m.components.endpoints.healthy);
+            cs.set_endpoints_count(static_cast<int>(m.components.endpoints.count));
+            cs.set_endpoints_detail(slint::SharedString(m.components.endpoints.detail));
         }
     }
 
@@ -154,6 +177,12 @@ namespace desktop_ui_helpers {
         cs.set_tun_state(slint::SharedString("disabled"));
         cs.set_tun_healthy(true);
         cs.set_tun_detail(slint::SharedString(""));
+        cs.set_endpoints_state(slint::SharedString("disabled"));
+        cs.set_endpoints_healthy(true);
+        cs.set_endpoints_count(0);
+        cs.set_endpoints_detail(slint::SharedString(""));
+        cs.set_conn_proxy_count(0);
+        cs.set_conn_direct_count(0);
     }
 
     inline auto apply_metrics_to_ui(
@@ -233,6 +262,7 @@ namespace desktop_ui_helpers {
                 ui_members.push_back({
                     slint::SharedString(m.name),
                     slint::SharedString(m.label()),
+                    slint::SharedString(compact_live_proto_badge(m.protocol)),
                     slint::SharedString(m.state),
                     static_cast<int>(m.latency_ms),
                     static_cast<int>(m.ewma_ms),
@@ -314,10 +344,10 @@ namespace desktop_ui_helpers {
                 if (m) {
                     auto const& cs = s->template global<nexus_ui::ControlInspectState>();
                     bool prev_deg = cs.get_runtime_health_available() &&
-                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy() || !cs.get_endpoints_healthy());
                     apply_metrics_to_ui(*s, *m, rate_tracker.record(m->upload_bytes, m->download_bytes));
                     bool next_deg = cs.get_runtime_health_available() &&
-                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy() || !cs.get_endpoints_healthy());
                     health_changed = (prev_deg != next_deg);
                     if (on_traffic_totals) on_traffic_totals(m->upload_bytes, m->download_bytes);
                 }

@@ -164,6 +164,9 @@ fun ConnectionsScreen(
                 val owner = fresh?.let { latestResolveOwner(it) }
                 if (selectedId == targetId) resolvedOwner = owner
             }
+        } else if (fromList != null) {
+            val prev = inspectedDetail!!
+            inspectedDetail = fromList.copy(routeRule = fromList.routeRule.ifEmpty { prev.routeRule }, processPath = fromList.processPath.ifEmpty { prev.processPath })
         }
     }
 
@@ -349,13 +352,7 @@ fun ConnectionsScreen(
         )
 
         if (isPaused) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StatusPill(text = "实时刷新已暂停", containerColor = ext.warningContainer, contentColor = ext.warning)
-            }
+            StatusPill(text = "实时刷新已暂停", containerColor = ext.warningContainer, contentColor = ext.warning)
         }
 
         // Zero-BoxWithConstraints master / on-demand list-detail workspace

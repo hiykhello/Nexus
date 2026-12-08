@@ -39,10 +39,8 @@ import org.nexus.android.bridge.workspace.WorkspaceGroup
 import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.ui.theme.NexusTheme
 
-private val PROXIES_SUB_TABS = listOf("策略组", "节点", "订阅")
-
 /**
- * Tab 2 — Proxies (`代理`): segmented switcher hosting `策略组 | 节点 | 订阅`.
+ * Tab 2 — Outbounds (`出站`): segmented switcher hosting `策略组 | 出站 | 订阅`.
  * 100% KDL-unaware normal flow.
  */
 @Composable
@@ -95,6 +93,7 @@ fun ProxiesScreen(
     val topPad = contentPadding.calculateTopPadding() + 8.dp
     val bottomPad = contentPadding.calculateBottomPadding()
 
+    val proxiesSubTabs = listOf(nxT("策略组", "Groups"), nxT("出站", "Outbounds"), nxT("订阅", "Feeds"))
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -102,7 +101,7 @@ fun ProxiesScreen(
             .imePadding(),
     ) {
         SegmentedSubTabBar(
-            tabs = PROXIES_SUB_TABS,
+            tabs = proxiesSubTabs,
             selectedIndex = subTab,
             onSelect = { subTab = it },
             modifier = Modifier.padding(start = startPad, end = endPad, top = topPad, bottom = 6.dp),
@@ -179,14 +178,34 @@ fun ProxiesScreen(
                                 scope.launch {
                                     isProbing = true
                                     val liveGroups = onFetchGroups()
-                                    val tag = liveGroups.firstOrNull()?.tag ?: workspaceState.selectorTag
-                                    val ok = onProbeGroup(tag)
-                                    if (ok) {
-                                        delay(650L)
-                                        liveLatencies = deriveLiveLatencies(onFetchGroups())
-                                        feedback = "测速完成"
+                                    val probeable = liveGroups.firstOrNull {
+                                        !it.mode.equals("selector", true) && !it.mode.equals("select", true)
+                                    }
+                                    if (probeable != null) {
+                                        val ok = onProbeGroup(probeable.tag)
+                                        if (ok) {
+                                            delay(650L)
+                                            liveLatencies = deriveLiveLatencies(onFetchGroups())
+                                            feedback = "测速完成"
+                                        } else {
+                                            feedback = "测速失败"
+                                        }
+                                    } else if (onProbeOutbound != null) {
+                                        val tags = liveGroups.flatMap { it.members }.map { it.name }.distinct().take(24)
+                                        val nextMap = liveLatencies.toMutableMap()
+                                        var anyOk = false
+                                        for (t in tags) {
+                                            val r = onProbeOutbound(t)
+                                            if (r.ok) {
+                                                anyOk = true
+                                                val bad = r.state.equals("timeout", true) || r.state.equals("unreachable", true) || r.state.equals("down", true) || r.state.equals("failed", true)
+                                                nextMap[t] = if (bad) 0L else r.latencyMs
+                                            }
+                                        }
+                                        liveLatencies = nextMap
+                                        feedback = if (anyOk) "测速完成" else "测速失败"
                                     } else {
-                                        feedback = "测速失败"
+                                        feedback = "无可测速组"
                                     }
                                     isProbing = false
                                 }

@@ -37,6 +37,7 @@ export struct WorkspaceSubRow {
     quota-text: string,
     quota-ratio: float,
     expire-text: string,
+    updated-at-text: string,
     default-detour-id: string,
     default-detour-name: string,
     default-detour-broken: bool,
@@ -91,10 +92,11 @@ export struct WorkspaceRawConfigRow {
 }
 
 export global WorkspaceState {
-    // Proxies Left Rail & Filtering State
-    in-out property <string> proxy-rail-kind: "group"; // "group" | "scope"
-    in-out property <string> proxy-rail-id: "grp_proxy"; // group.id | "all" | "manual" | <sub.id>
+    // Outbounds Left Rail & Filtering State
+    in-out property <string> proxy-rail-kind: "group"; // "group" | "scope" | "subscriptions"
+    in-out property <string> proxy-rail-id: "grp_proxy"; // group.id | "all" | "manual" | "endpoints" | "manage" | <sub.id>
     in property <int> manual-outbound-count: 0;
+    in property <int> endpoint-outbound-count: 0;
     in property <string> active-outbound-proto: "";
     in-out property <string> outbound-search: "";
     in-out property <string> outbound-sort: "default"; // "default" | "latency" | "name"

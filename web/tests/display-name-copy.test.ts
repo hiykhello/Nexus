@@ -39,12 +39,12 @@ import { ControlWsClient, type WsLike } from '../src/ws.ts';
 test('display-name helpers prefer display_name, mask internal ob_/grp_ IDs, and preserve readable legacy tags', () => {
   setLocale('en');
   assert.equal(displayNameOrTag('Tokyo Prime', 'ob_1a2b3c4d5e6f'), 'Tokyo Prime');
-  assert.equal(displayNameOrTag('   ', 'ob_1a2b3c4d5e6f'), 'Node');
+  assert.equal(displayNameOrTag('   ', 'ob_1a2b3c4d5e6f'), 'Outbound');
   assert.equal(displayNameOrTag(undefined, 'grp_001122334455'), 'Group');
   assert.equal(displayNameOrTag(undefined, 'direct'), 'direct');
 
   setLocale('zh');
-  assert.equal(displayNameOrTag('', 'ob_1a2b3c4d5e6f'), '节点');
+  assert.equal(displayNameOrTag('', 'ob_1a2b3c4d5e6f'), '出站');
   assert.equal(displayNameOrTag('', 'grp_001122334455'), '策略组');
   setLocale('en');
 
@@ -124,7 +124,7 @@ test('display-name helpers prefer display_name, mask internal ob_/grp_ IDs, and 
     outbound_display_name: 'HK Edge 01',
   };
   assert.equal(connectionOutboundLabel(connNamed), 'HK Edge 01');
-  assert.equal(connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined }), 'Node');
+  assert.equal(connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined }), 'Outbound');
   assert.equal(
     connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined, outbound: undefined }),
     'proxy',
@@ -462,7 +462,7 @@ test('format-labels localizes raw backend enums and sanitizes API errors cleanly
   assert.equal(formatRuleAction('direct'), '直连');
   assert.equal(formatRuleAction('reject'), '拦截');
   assert.equal(formatTargetLabel('direct'), '直连');
-  assert.equal(formatControlEvent('selector-changed'), '切换节点');
+  assert.equal(formatControlEvent('selector-changed'), '切换出站');
   assert.equal(formatCacheCleared('all'), '已清缓存');
   assert.equal(formatCacheCleared('rulesets'), '已清规则集');
   assert.equal(formatLogDomain('global'), '全部');

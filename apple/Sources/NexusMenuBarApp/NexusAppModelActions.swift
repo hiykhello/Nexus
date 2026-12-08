@@ -13,6 +13,8 @@ extension NexusAppModel {
         if rootDirectory == nil, let pending = elevationSaveTask { await pending.value }
         let themeGen = themeSaveGeneration
         if rootDirectory == nil, let pendingTheme = themeSaveTask { await pendingTheme.value }
+        let langGen = languageSaveGeneration
+        if rootDirectory == nil, let pendingLang = languageSaveTask { await pendingLang.value }
 
         let outcome = await ClientStorageGuard.loadOrBlock(
             rootDirectory: baseDir,
@@ -46,6 +48,10 @@ extension NexusAppModel {
         let savedTheme = await ThemePreferenceStore.load(from: db)
         if (rootDirectory != nil || themeSaveGeneration == themeGen), savedTheme != themePreset {
             themePreset = savedTheme
+        }
+        let savedLang = await LanguagePreferenceStore.load(from: db)
+        if (rootDirectory != nil || languageSaveGeneration == langGen), savedLang != appLanguage {
+            appLanguage = savedLang
         }
 
         let tel = snapshot.telemetry
@@ -232,9 +238,20 @@ extension NexusAppModel {
                 return .failed
             }
         }
+        let finalResult = reloadResult.isPending
+            ? await pollReloadUntilTerminal(reloadResult)
+            : reloadResult
+        if finalResult.isBusy {
+            actionErrorMessage = "重载正在进行，请稍后再试"
+            return .failed
+        }
+        if finalResult.isFailed {
+            actionErrorMessage = finalResult.detail.isEmpty ? "重载失败" : "重载失败：\(finalResult.detail)"
+            return .failed
+        }
         actionErrorMessage = nil
-        applyReloadResult(reloadResult)
-        if reloadResult.restartRequired {
+        applyReloadResult(finalResult)
+        if finalResult.restartRequired {
             return .restartRequired
         }
         // Defer orphan secret GC strictly until confirmed live apply (retaining previous generation).
@@ -330,16 +347,7 @@ extension NexusAppModel {
     }
 
     func probeGroup(group: String) async {
-        let title = groups.first(where: { $0.tag == group }).map { NexusDisplayCopy.groupDisplayTitle($0) }
-            ?? NexusDisplayCopy.groupDisplayTitle(tag: group, displayName: workspace.targetDisplayName(for: group))
-        do {
-            try await httpControl.probeGroup(tag: group)
-            actionErrorMessage = nil
-            lastProbeBanner = "已测速 · \(title)"
-        } catch {
-            lastProbeBanner = "测速失败 · \(title)"
-        }
-        await refreshGroupsAndMetrics()
+        await probeGroupWithSelectorFallback(group: group)
     }
 
     func probeOutbound(tag: String) async {

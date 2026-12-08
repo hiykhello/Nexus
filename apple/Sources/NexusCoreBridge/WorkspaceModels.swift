@@ -28,7 +28,7 @@ public enum WorkspaceOutboundKind: String, Codable, Sendable, Equatable, Hashabl
 
     public var badgeTitle: String {
         switch self {
-        case .protocol: return "节点"
+        case .protocol: return "出站"
         case .customKdl: return "自定义"
         }
     }
@@ -59,7 +59,7 @@ public struct WorkspaceOutbound: Codable, Sendable, Equatable, Identifiable {
 
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "未命名节点" : trimmed
+        return trimmed.isEmpty ? "未命名出站" : trimmed
     }
 
     public init(
@@ -272,7 +272,7 @@ public struct WorkspaceDocument: Codable, Sendable, Equatable {
         if let ob = outbounds.first(where: { $0.id == norm || $0.tag == norm }) { return ob.displayName }
         if norm.isEmpty { return "代理" }
         if norm.hasPrefix("grp_") { return "未命名策略组" }
-        if norm.hasPrefix("ob_") { return "未命名节点" }
+        if norm.hasPrefix("ob_") { return "未命名出站" }
         if norm.hasPrefix("raw_") { return "原始配置" }
         if norm.hasPrefix("sub_") { return "未命名订阅" }
         return norm

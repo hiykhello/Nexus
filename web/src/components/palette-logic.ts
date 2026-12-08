@@ -37,11 +37,12 @@ export function buildPaletteCommands(
     { id: 'theme:amber', label: tr('palette.cmd.theme', { name: tr('theme.amber') }), keywords: 'theme amber' },
     { id: 'theme:system', label: tr('palette.cmd.theme', { name: tr('theme.system') }), keywords: 'theme auto system' },
     { id: 'nav:/', label: tr('palette.cmd.nav', { page: tr('nav.overview') }), keywords: 'nav overview 1' },
-    { id: 'nav:/outbounds', label: tr('palette.cmd.nav', { page: tr('nav.outbounds') }), keywords: 'nav groups outbounds proxies 2' },
+    { id: 'nav:/outbounds', label: tr('palette.cmd.nav', { page: tr('nav.outbounds') }), keywords: 'nav outbounds groups endpoints 2' },
     { id: 'nav:/connections', label: tr('palette.cmd.nav', { page: tr('nav.connections') }), keywords: 'nav connections 3' },
-    { id: 'nav:/services', label: tr('palette.cmd.nav', { page: tr('nav.rules') }), keywords: 'nav rules dns 4' },
-    { id: 'nav:/logs', label: tr('palette.cmd.nav', { page: tr('nav.logs') }), keywords: 'nav logs 5' },
-    { id: 'nav:/diagnostics', label: tr('palette.cmd.nav', { page: tr('nav.diagnostics') }), keywords: 'nav diagnostics auth 6' },
+    { id: 'nav:/routing', label: tr('palette.cmd.nav', { page: tr('nav.rules') }), keywords: 'nav routing rules 4' },
+    { id: 'nav:/dns', label: tr('palette.cmd.nav', { page: tr('nav.dns') }), keywords: 'nav dns query fakeip 5' },
+    { id: 'nav:/logs', label: tr('palette.cmd.nav', { page: tr('nav.logs') }), keywords: 'nav logs 6' },
+    { id: 'nav:/diagnostics', label: tr('palette.cmd.nav', { page: tr('nav.diagnostics') }), keywords: 'nav diagnostics auth 7' },
   ];
 }
 

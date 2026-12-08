@@ -228,6 +228,7 @@ internal fun RoutingRulesPane(
     var rsFormat by rememberSaveable { mutableStateOf("srs") }
     var rsUrl by rememberSaveable { mutableStateOf("") }
     var rsIntervalMin by rememberSaveable { mutableStateOf("1440") }
+    var quickProbeInput by rememberSaveable { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OpticalCard(cornerRadius = 16.dp) {
@@ -236,21 +237,43 @@ internal fun RoutingRulesPane(
                     Button(onClick = onOpenAddRuleModal, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("添加规则")
+                        Text(nxT("添加规则", "Add Rule"))
                     }
                     if (onOpenDiagnostics != null) {
                         OutlinedButton(onClick = onOpenDiagnostics, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("规则诊断")
+                            Text(nxT("规则诊断", "Diagnostics"))
                         }
+                    }
+                }
+                if (onProbeDomain != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = quickProbeInput,
+                            onValueChange = { quickProbeInput = it },
+                            placeholder = { Text(nxT("输入域名或 IP 快速测试命中…", "Test domain or IP match…"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            shape = RoundedCornerShape(10.dp),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            enabled = quickProbeInput.trim().isNotEmpty(),
+                            onClick = { onProbeDomain(quickProbeInput.trim()) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(nxT("探测", "Test"), maxLines = 1) }
                     }
                 }
 
                 if (active.rules.isEmpty()) {
-                    Text("暂无规则", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(nxT("暂无规则", "No rules"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    active.rules.forEach { r ->
+                    active.rules.forEachIndexed { idx, r ->
                         val matchSummary = when {
                             r.domains.isNotEmpty() -> r.domains.joinToString(", ")
                             r.ips.isNotEmpty() -> r.ips.joinToString(", ")
@@ -293,7 +316,7 @@ internal fun RoutingRulesPane(
                                     modifier = rowMod,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
-                                    Text(matchSummary.ifBlank { "规则" }, style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("#${idx + 1} · ${matchSummary.ifBlank { "规则" }}", style = NexusNumericStyles.monoBadge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val scopeSuffix = buildString {
                                         append(formatRuleScopeLabel(r.scope))
                                         if (r.tlsFragment) append(" · TLS 分片")

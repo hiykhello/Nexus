@@ -5,6 +5,7 @@ export struct LiveRuleRow {
     target: string,
     target-display: string,
     summary: string,
+    probe-domain: string,
 }
 
 export struct DnsAnswerRow {
@@ -29,6 +30,12 @@ export global ControlInspectState {
     in property <string> tun-state: "disabled";
     in property <bool> tun-healthy: true;
     in property <string> tun-detail: "";
+    in property <string> endpoints-state: "disabled";
+    in property <bool> endpoints-healthy: true;
+    in property <int> endpoints-count: 0;
+    in property <string> endpoints-detail: "";
+    in property <int> conn-proxy-count: 0;
+    in property <int> conn-direct-count: 0;
 
     // GET /v1/rules live runtime rules inspector & matched-rule rail
     in property <[LiveRuleRow]> live-rules: [];

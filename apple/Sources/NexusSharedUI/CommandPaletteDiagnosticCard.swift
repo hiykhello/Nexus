@@ -220,7 +220,7 @@ internal struct CommandPaletteDiagnosticCard: View {
             return "默认"
         }
         if lower.hasPrefix("grp_") { return "策略组" }
-        if lower.hasPrefix("ob_") { return "节点" }
+        if lower.hasPrefix("ob_") { return "出站" }
         return NexusDisplayCopy.outboundTargetDisplayTitle(trimmed)
     }
 }

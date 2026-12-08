@@ -39,7 +39,7 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 private val LOG_LEVELS = listOf("trace", "error", "warn", "info", "debug")
-private val CORE_LOG_LEVELS = listOf("error", "warn", "info", "debug", "trace")
+private val CORE_LOG_LEVELS = listOf("off", "fatal", "error", "warn", "info", "debug", "trace")
 internal val LOG_DOMAIN_OPTIONS = listOf(
     "all" to "全部",
     "core" to "core",
@@ -54,8 +54,29 @@ internal val LOG_DOMAIN_OPTIONS = listOf(
     "state" to "state",
 )
 private val LOG_TIMESTAMP_REGEX = Regex("^(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?)\\s+(.*)$")
-private val LOG_LEVEL_TAG_REGEX = Regex("^\\[(error|warn|warning|info|debug|trace)]\\s*(.*)$", RegexOption.IGNORE_CASE)
+private val LOG_LEVEL_TAG_REGEX = Regex("^\\[(fatal|error|warn|warning|info|debug|trace)]\\s*(.*)$", RegexOption.IGNORE_CASE)
 private val LOG_DOMAIN_PREFIX_REGEX = Regex("^([a-zA-Z0-9_-]{2,20}):\\s+.*$")
+
+internal fun logLineMatchesThreshold(lineLower: String, threshold: String): Boolean {
+    val rank = when (threshold.trim().lowercase()) {
+        "error" -> 4
+        "warn", "warning" -> 3
+        "info" -> 2
+        "debug" -> 1
+        else -> 0
+    }
+    if (rank <= 0) return true
+    val entryRank = when {
+        lineLower.contains("[fatal]") -> 5
+        lineLower.contains("[error]") -> 4
+        lineLower.contains("[warn]") || lineLower.contains("[warning]") -> 3
+        lineLower.contains("[info]") -> 2
+        lineLower.contains("[debug]") -> 1
+        lineLower.contains("[trace]") -> 0
+        else -> 2
+    }
+    return entryRank >= rank
+}
 
 /**
  * Extracts normalized log domain prefix (e.g. `dns`, `route`, `quic`, `core`, `control`)
@@ -137,7 +158,7 @@ internal fun CoreLogLevelDropdownPill(
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
             Text(
-                text = "级别: ${currentLevel.uppercase()} ▾",
+                text = "${nxT("级别", "Core")}: ${currentLevel.uppercase()} ▾",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -178,12 +199,13 @@ internal fun LogLevelDropdownPill(
     onSelectLevel: (String) -> Unit,
 ) {
     val ext = NexusTheme.colors
+    val filterPrefix = nxT("筛选", "Filter")
     val (pillBg, pillFg, pillText) = when (selectedLevel) {
-        "error" -> Triple(ext.dangerContainer, ext.danger, "筛选: ERROR ▾")
-        "warn" -> Triple(ext.warningContainer, ext.warning, "筛选: WARN ▾")
-        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "筛选: INFO ▾")
-        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "筛选: DEBUG ▾")
-        else -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurface, "筛选: 全部 ▾")
+        "error" -> Triple(ext.dangerContainer, ext.danger, "$filterPrefix: ERROR ▾")
+        "warn" -> Triple(ext.warningContainer, ext.warning, "$filterPrefix: WARN ▾")
+        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "$filterPrefix: INFO ▾")
+        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "$filterPrefix: DEBUG ▾")
+        else -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurface, "$filterPrefix: ${nxT("全部", "ALL")} ▾")
     }
 
     Box {
@@ -267,10 +289,12 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
     var level = "LOG"
     LOG_LEVEL_TAG_REGEX.matchEntire(rest)?.let { m ->
         level = when (m.groupValues[1].lowercase()) {
+            "fatal" -> "FATAL"
             "error" -> "ERROR"
             "warn", "warning" -> "WARN"
             "info" -> "INFO"
-            "debug", "trace" -> "DEBUG"
+            "debug" -> "DEBUG"
+            "trace" -> "TRACE"
             else -> "LOG"
         }
         rest = m.groupValues[2]
@@ -292,10 +316,15 @@ internal fun LogLineRow(
     val ext = NexusTheme.colors
     val parsed = remember(line) { parseLogEntry(line) }
     val (badgeBg, badgeFg, rowBg) = when (parsed.level) {
-        "ERROR" -> Triple(ext.danger.copy(alpha = if (ext.isDark) 0.24f else 0.16f), ext.danger, ext.dangerContainer)
-        "WARN" -> Triple(ext.warning.copy(alpha = if (ext.isDark) 0.24f else 0.16f), ext.warning, ext.warningContainer)
+        "FATAL", "ERROR" -> Triple(ext.cardSurface, ext.danger, ext.dangerContainer)
+        "WARN" -> Triple(ext.cardSurface, ext.warning, ext.warningContainer)
         "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.wellSurface)
         else -> Triple(ext.insetSurface, ext.muted, ext.wellSurface)
+    }
+    val badgeBorder = when (parsed.level) {
+        "FATAL", "ERROR" -> BorderStroke(0.75.dp, ext.danger.copy(alpha = 0.45f))
+        "WARN" -> BorderStroke(0.75.dp, ext.warning.copy(alpha = 0.45f))
+        else -> null
     }
 
     val rowShape = RoundedCornerShape(12.dp)
@@ -322,6 +351,7 @@ internal fun LogLineRow(
                 modifier = Modifier.widthIn(min = 46.dp),
                 shape = RoundedCornerShape(999.dp),
                 color = badgeBg,
+                border = badgeBorder,
             ) {
                 Text(
                     text = parsed.level,
@@ -347,7 +377,7 @@ internal fun LogLineRow(
             Text(
                 text = parsed.message,
                 style = NexusNumericStyles.codeBlock,
-                color = if (parsed.level == "ERROR") ext.danger else MaterialTheme.colorScheme.onSurface,
+                color = if (parsed.level == "ERROR" || parsed.level == "FATAL") ext.danger else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             if (onCopy != null) {

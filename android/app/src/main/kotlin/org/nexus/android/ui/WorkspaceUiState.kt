@@ -47,10 +47,18 @@ internal fun resolveRuntimeHealthUi(
 
 internal fun formatRestartReasonLabel(reason: String): String = when (reason.trim().lowercase()) {
     "listeners", "inbounds" -> "监听入站"
-    "dns" -> "DNS 引擎"
+    "dns", "dns-listen", "dns-fakeip", "dns-root" -> "DNS 引擎"
     "tun" -> "TUN"
+    "endpoints" -> "端点"
     "workers" -> "工作线程"
     "control", "control_api" -> "控制接口"
+    "state" -> "状态存储"
+    "log" -> "日志配置"
+    "ntp" -> "NTP"
+    "services" -> "本地服务"
+    "routing" -> "路由"
+    "outbounds" -> "出站"
+    "certificate-provider" -> "证书提供者"
     else -> reason.trim().ifEmpty { "配置变更" }
 }
 

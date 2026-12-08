@@ -23,7 +23,7 @@ namespace desktop_ui_helpers {
             std::string name(trim_ascii_ws(std::string_view(name_s)));
             if (name.empty()) return;
             auto next_doc = ctx.doc;
-            auto id = "rs-" + desktop::sanitize_workspace_id(name) + "-" + std::to_string(next_doc.routing_schemes.size() + 1);
+            auto id = make_unique_scheme_id(next_doc.routing_schemes, name);
             next_doc.routing_schemes.push_back({.id = id, .name = name, .domain_strategy = "as-is", .default_target = "grp_proxy"});
             next_doc.active_routing_scheme_id = id;
             ++next_doc.revision;
@@ -36,10 +36,11 @@ namespace desktop_ui_helpers {
             if (!require_writable_db(ctx)) return;
             auto const* src = desktop::find_routing_scheme(ctx.doc, std::string_view(rid));
             if (!src) return;
+            bool const en = is_en_ui(ctx.ui);
             auto next_doc = ctx.doc;
             desktop::RoutingScheme copy = *src;
-            copy.id = "rs-" + desktop::sanitize_workspace_id(src->name) + "-" + std::to_string(next_doc.routing_schemes.size() + 1);
-            copy.name = src->name + " Copy";
+            copy.id = make_unique_scheme_id(next_doc.routing_schemes, src->name);
+            copy.name = src->name + tr(en, " 副本", " Copy");
             copy.source_subscription_id.clear();
             next_doc.routing_schemes.push_back(std::move(copy));
             next_doc.active_routing_scheme_id = next_doc.routing_schemes.back().id;
@@ -91,7 +92,7 @@ namespace desktop_ui_helpers {
             for (auto& rs : next_doc.routing_schemes) {
                 if (rs.id != next_doc.active_routing_scheme_id) continue;
                 desktop::RoutingRule r{};
-                r.id = "r-" + std::to_string(rs.rules.size() + 1);
+                r.id = make_unique_rule_id(rs.rules, "r-");
                 r.scope = std::string(g.get_rule_scope());
                 r.target = std::string(g.get_rule_target());
                 if (r.target.empty()) r.target = "grp_proxy";

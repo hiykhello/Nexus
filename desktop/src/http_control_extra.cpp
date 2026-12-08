@@ -64,6 +64,9 @@ namespace desktop {
                     m.name = json_get_string(mobj, "name");
                     m.display_name = json_get_string(mobj, "display_name");
                     m.state = json_get_string(mobj, "state");
+                    m.protocol = json_get_string(mobj, "protocol");
+                    if (m.protocol.empty()) m.protocol = json_get_string(mobj, "type");
+                    m.kind = json_get_string(mobj, "kind");
                     m.latency_ms = json_get_i64(mobj, "latency_ms", -1);
                     m.ewma_ms = json_get_i64(mobj, "ewma_ms", -1);
                     m.last_status = static_cast<int>(json_get_i64(mobj, "last_status", 0));

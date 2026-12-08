@@ -347,8 +347,8 @@ namespace desktop_ui_helpers {
                 trim_ascii_ws(form.endpoint_interface_name) != n.extra.endpoint_interface_name;
             if (structural_changed) {
                 return std::unexpected(is_en
-                    ? "Imported custom node: edit name, group, or detour only, or manage it in Settings → Advanced"
-                    : "已导入的自定义节点仅支持修改名称、分组或前置代理，如需修改请在「设置 → 高级」中编辑");
+                    ? "Imported custom node: edit name, subscription, or detour only, or manage it in Settings → Advanced"
+                    : "已导入的自定义节点仅支持修改名称、订阅或前置代理，如需修改请在「设置 → 高级」中编辑");
             }
             if (auto nm = trim_ascii_ws(form.tag); !nm.empty()) existing.name = std::string(nm);
             auto sub = trim_ascii_ws(form.sub_id);

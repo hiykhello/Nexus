@@ -14,6 +14,13 @@ object WorkspaceJsonCodec {
     fun decode(rawJson: String): WorkspaceDocument =
         WorkspaceJsonDecoder.decode(rawJson)
 
+    fun encodeNodeConfig(node: NodeConfig): String =
+        WorkspaceJsonEncoder.encodeNode(node).toString()
+
+    fun decodeNodeConfig(rawJson: String): NodeConfig =
+        runCatching { WorkspaceJsonDecoder.decodeNode(ExactJsonParser.parseObject(rawJson)) }
+            .getOrDefault(NodeConfig())
+
     internal fun encodeOutbound(ob: WorkspaceOutbound): JSONObject = WorkspaceJsonEncoder.encodeOutbound(ob)
     internal fun decodeOutbound(obj: JSONObject): WorkspaceOutbound = WorkspaceJsonDecoder.decodeOutbound(obj)
     internal fun decodeOutbound(rawJson: String): WorkspaceOutbound =

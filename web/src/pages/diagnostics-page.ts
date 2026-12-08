@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  copyTextSafe,
   formatControlEvent,
   formatErrorMessage,
   nexusApi,
@@ -10,7 +11,6 @@ import {
 } from '../api.ts';
 import {
   renderComponentHealthStrip,
-  renderRestartBanner,
   runtimeHealthStyles,
 } from '../components/runtime-health.ts';
 import { icons } from '../icons.ts';
@@ -116,11 +116,15 @@ export class NexusDiagnosticsPage extends LitElement {
   private async refresh(): Promise<void> {
     this.busy = true;
     try {
-      const [diag, health, evs] = await Promise.all([
+      const [diag, health, ev0] = await Promise.all([
         nexusApi.diagnostics(),
         nexusApi.health(),
         nexusApi.events(0).catch(() => null),
       ]);
+      const evs =
+        ev0 && ev0.latest > ev0.next
+          ? await nexusApi.events(Math.max(0, ev0.latest - 30)).catch(() => ev0)
+          : ev0;
       this.diag = diag;
       this.health = health;
       appStore.ingestHealth(health);
@@ -170,12 +174,12 @@ export class NexusDiagnosticsPage extends LitElement {
       recent_events: this.events,
       metrics_sample: this.metricsEnabled ? this.parsedMetricLines() : [],
     };
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+    if (await copyTextSafe(JSON.stringify(report, null, 2))) {
       this.copied = true;
       setTimeout(() => (this.copied = false), 1600);
-    } catch {
-      // clipboard unavailable
+    } else {
+      this.toast = t('common.copyFailed');
+      this.toastKind = 'err';
     }
   }
 
@@ -195,8 +199,6 @@ export class NexusDiagnosticsPage extends LitElement {
   render() {
     const metricLines = this.metricsEnabled ? this.parsedMetricLines() : [];
     const components = this.health?.components ?? appStore.components;
-    const restartRequired = this.health?.restart_required ?? appStore.restartRequired;
-    const restartReasons = this.health?.restart_reasons ?? appStore.restartReasons;
     const healthOk = this.health?.status === 'ok';
 
     return html`
@@ -228,7 +230,6 @@ export class NexusDiagnosticsPage extends LitElement {
           </div>
         </div>
 
-        ${renderRestartBanner(restartRequired, restartReasons)}
         ${renderComponentHealthStrip(components)}
 
         ${this.toast

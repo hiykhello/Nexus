@@ -93,6 +93,7 @@ public struct ConnectionsView: View {
                 || normOut.contains(q)
                 || conn.inbound.lowercased().contains(q)
                 || conn.target.lowercased().contains(q)
+                || conn.routeRule.lowercased().contains(q)
                 || conn.processPath.lowercased().contains(q)
                 || String(conn.destinationPort).contains(q)
         }

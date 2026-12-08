@@ -183,7 +183,7 @@ fun GroupsScreen(
                 .padding(start = startPad, end = endPad),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (isExpanded) {
+            if (isExpanded && groups.size > 1) {
                 LazyColumn(
                     state = railListState,
                     modifier = Modifier.width(248.dp).fillMaxHeight(),
@@ -216,7 +216,7 @@ fun GroupsScreen(
                 modifier = Modifier.weight(1f).fillMaxHeight().padding(top = topPad),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!isExpanded) {
+                if (!isExpanded && groups.size > 1) {
                     GroupChipRow(
                         groups = groups,
                         selectedTag = selectedTag,
@@ -273,12 +273,19 @@ fun GroupsScreen(
                         {
                             scope.launch {
                                 isProbing = true
-                                val ok = onProbeGroup(activeGroup.tag)
-                                emitFeedback(if (ok) "测速中…" else "测速失败")
-                                if (ok) {
-                                    delay(650L)
-                                    reload()
-                                    emitFeedback("${formatCanonicalGroupLabel(activeGroup.tag, activeGroup.displayName)} 测速完成")
+                                val isSel = activeGroup.mode.equals("selector", true) || activeGroup.mode.equals("select", true)
+                                val lbl = formatCanonicalGroupLabel(activeGroup.tag, activeGroup.displayName)
+                                if (isSel && onProbeOutbound != null && activeGroup.members.isNotEmpty()) {
+                                    emitFeedback("测速中…")
+                                    val probed = probeMembersSequentially(activeGroup.members.take(24), onProbeOutbound)
+                                    if (probed.isNotEmpty()) {
+                                        groups = applyMemberProbeMap(groups, activeGroup.tag, probed)
+                                        emitFeedback("$lbl 测速完成")
+                                    } else emitFeedback("测速失败")
+                                } else {
+                                    val ok = onProbeGroup(activeGroup.tag)
+                                    emitFeedback(if (ok) "测速中…" else "测速失败")
+                                    if (ok) { delay(650L); reload(); emitFeedback("$lbl 测速完成") }
                                 }
                                 isProbing = false
                             }
@@ -364,29 +371,16 @@ fun GroupsScreen(
                                                 try {
                                                     val res = onProbeOutbound(member.name)
                                                     if (res.ok) {
-                                                        groups = groups.map { grp ->
-                                                            grp.copy(
-                                                                members = grp.members.map { m ->
-                                                                    if (m.name == member.name) {
-                                                                        m.copy(
-                                                                            state = res.state,
-                                                                            latencyMs = if (res.state.equals("timeout", true) || res.state.equals("unreachable", true)) 0L else res.latencyMs,
-                                                                        )
-                                                                    } else m
-                                                                },
-                                                            )
-                                                        }
+                                                        val fail = isLatencyFailed(res.latencyMs, res.state)
+                                                        val nextMs = if (fail) 0L else res.latencyMs
+                                                        groups = applyMemberProbeMap(groups, activeGroup?.tag.orEmpty(), mapOf(member.name to (res.state to nextMs)))
                                                         val stateLabel = when (res.state.trim().lowercase()) {
-                                                            "healthy", "ok" -> "可用"
+                                                            "healthy", "ok", "up" -> "可用"
                                                             "timeout" -> "超时"
                                                             else -> "不可用"
                                                         }
-                                                        emitFeedback(
-                                                            if (res.latencyMs > 0L) "${member.label} ${res.latencyMs} ms" else "${member.label} $stateLabel",
-                                                        )
-                                                    } else {
-                                                        emitFeedback("${member.label} 测速失败")
-                                                    }
+                                                        emitFeedback(if (nextMs > 0L) "${member.label} $nextMs ms" else "${member.label} $stateLabel")
+                                                    } else emitFeedback("${member.label} 测速失败")
                                                 } finally {
                                                     probingMembers = probingMembers - member.name
                                                 }

@@ -114,7 +114,7 @@ fun maskInternalTargetId(raw: String): String {
         return t.split('/').joinToString("/") { part -> maskInternalTargetId(part) }
     }
     return when {
-        t.startsWith("ob_") -> "未命名节点"
+        t.startsWith("ob_") -> "未命名出站"
         t.startsWith("grp_") -> "未命名策略组"
         else -> t
     }

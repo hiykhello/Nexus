@@ -3,15 +3,15 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Subtab selector for the canonical `Proxies` (`代理`) tab (`Groups | Nodes | Subs`).
+/// Subtab selector for the canonical `Outbounds` (`出站`) tab (`Groups | Outbounds | Subs`).
 public enum ProxiesSubtab: String, CaseIterable, Identifiable, Sendable {
     case groups = "策略组"
-    case nodes = "节点"
+    case nodes = "出站"
     case subscriptions = "订阅"
     public var id: String { rawValue }
 }
 
-/// Cross-platform `Proxies` (`代理`) screen hosting `Groups | Nodes | Subs`.
+/// Cross-platform `Outbounds` (`出站`) screen hosting `Groups | Outbounds | Subs`.
 /// Renders `display_name` everywhere with `tag` fallback, supports standby SQLite projection when offline,
 /// and sends immutable `tag` over `PUT /v1/groups/{tag}` for 1ms hot-switching.
 public struct ProxiesGroupsView: View {
@@ -19,6 +19,7 @@ public struct ProxiesGroupsView: View {
     public let groups: [OutboundGroupSnapshot]
     public let workspace: WorkspaceDocument
     public let probingOutbounds: Set<String>
+    public let refreshingSubscriptionIds: Set<String>
     public let lastProbeBanner: String?
     public let focusSearchTrigger: Int
     public let shouldAutoFocusSearch: Bool
@@ -36,6 +37,7 @@ public struct ProxiesGroupsView: View {
     public let onTogglePinOutbound: (String) -> Void
     public let onSetOutboundDetour: (String, String) -> Void
     public let onAddSubscription: (String, String, WorkspaceSubscriptionKind) -> Void
+    public let onEditSubscription: ((WorkspaceSubscriptionItem) -> Void)?
     public let onRefreshSubscription: (String) -> Void
     public let onDeleteSubscription: (String) -> Void
 
@@ -56,6 +58,7 @@ public struct ProxiesGroupsView: View {
         groups: [OutboundGroupSnapshot],
         workspace: WorkspaceDocument = WorkspaceDocument(),
         probingOutbounds: Set<String> = [],
+        refreshingSubscriptionIds: Set<String> = [],
         lastProbeBanner: String? = nil,
         focusSearchTrigger: Int = 0,
         shouldAutoFocusSearch: Bool = false,
@@ -73,6 +76,7 @@ public struct ProxiesGroupsView: View {
         onTogglePinOutbound: @escaping (String) -> Void = { _ in },
         onSetOutboundDetour: @escaping (String, String) -> Void = { _, _ in },
         onAddSubscription: @escaping (String, String, WorkspaceSubscriptionKind) -> Void = { _, _, _ in },
+        onEditSubscription: ((WorkspaceSubscriptionItem) -> Void)? = nil,
         onRefreshSubscription: @escaping (String) -> Void = { _ in },
         onDeleteSubscription: @escaping (String) -> Void = { _ in }
     ) {
@@ -80,6 +84,7 @@ public struct ProxiesGroupsView: View {
         self.groups = groups
         self.workspace = workspace
         self.probingOutbounds = probingOutbounds
+        self.refreshingSubscriptionIds = refreshingSubscriptionIds
         self.lastProbeBanner = lastProbeBanner
         self.focusSearchTrigger = focusSearchTrigger
         self.shouldAutoFocusSearch = shouldAutoFocusSearch
@@ -97,6 +102,7 @@ public struct ProxiesGroupsView: View {
         self.onTogglePinOutbound = onTogglePinOutbound
         self.onSetOutboundDetour = onSetOutboundDetour
         self.onAddSubscription = onAddSubscription
+        self.onEditSubscription = onEditSubscription
         self.onRefreshSubscription = onRefreshSubscription
         self.onDeleteSubscription = onDeleteSubscription
     }
@@ -142,7 +148,7 @@ public struct ProxiesGroupsView: View {
         let resolvedGroups = computeEffectiveGroups()
         let currentActive = resolvedGroups.first(where: { $0.tag == selectedGroupTag }) ?? resolvedGroups.first
         VStack(alignment: .leading, spacing: 12) {
-            Picker("代理视图", selection: $subtab) {
+            Picker("出站视图", selection: $subtab) {
                 ForEach(ProxiesSubtab.allCases) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
@@ -169,7 +175,9 @@ public struct ProxiesGroupsView: View {
             case .subscriptions:
                 ProxiesSubscriptionsPane(
                     workspace: workspace,
+                    refreshingSubscriptionIds: refreshingSubscriptionIds,
                     onAddSubscription: onAddSubscription,
+                    onEditSubscription: onEditSubscription,
                     onRefreshSubscription: onRefreshSubscription,
                     onDeleteSubscription: onDeleteSubscription
                 )
@@ -303,9 +311,9 @@ public struct ProxiesGroupsView: View {
 
     private var searchField: some View {
         NexusBentoSearchField(
-            "搜索节点…",
+            "搜索出站…",
             text: $searchText,
-            accessibilityLabel: "搜索节点",
+            accessibilityLabel: "搜索出站",
             focus: $isSearchFocused
         )
     }

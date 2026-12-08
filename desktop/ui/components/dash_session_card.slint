@@ -18,10 +18,11 @@ component SessionKvRow inherits Rectangle {
     background: (root.clickable && ta.has-hover) ? Theme.well-bg : transparent;
     animate background { duration: Motion.fast; }
 
-    accessible-role: button;
-    accessible-enabled: root.clickable;
-    accessible-label: root.label + ": " + root.value;
-    accessible-action-default => { if (root.clickable) { root.clicked(); } }
+    if root.clickable : Rectangle {
+        accessible-role: button;
+        accessible-label: root.label + ": " + root.value;
+        accessible-action-default => { root.clicked(); }
+    }
 
     fs := FocusScope {
         enabled: root.clickable;
@@ -65,6 +66,7 @@ component SessionKvRow inherits Rectangle {
             source: @image-url("../icons/chevron-right.svg");
             colorize: ta.has-hover ? Theme.text-primary : Theme.text-muted;
         }
+        if !root.clickable : Rectangle { width: 12px; }
     }
 }
 
@@ -165,7 +167,11 @@ export component DashboardSessionCard inherits Rectangle {
     property <int> eff-rules: ControlInspectState.live-rules.length > 0
         ? ControlInspectState.live-rules.length
         : root.active-rule-count;
-    property <bool> eff-tun: root.tun-enabled || WorkspaceState.host-enable-tun;
+    property <bool> eff-tun: root.tun-enabled;
+    property <bool> has-conn-split: (ControlInspectState.conn-proxy-count + ControlInspectState.conn-direct-count) > 0;
+    property <string> conn-summary: root.has-conn-split
+        ? "\{root.active-sessions} (\{ControlInspectState.conn-proxy-count} / \{ControlInspectState.conn-direct-count})"
+        : "\{root.active-sessions}";
     property <int> inbound-proto-count:
         (root.mixed-enabled ? 1 : 0) + (root.socks-enabled ? 1 : 0) + (root.http-enabled ? 1 : 0);
     property <string> inbound-summary:
@@ -195,7 +201,7 @@ export component DashboardSessionCard inherits Rectangle {
 
         SessionKvRow {
             label: I18n.t("活跃连接", "Connections");
-            value: "\{root.active-sessions}";
+            value: root.conn-summary;
             clickable: true;
             clicked => { root.open-connections(); }
         }

@@ -9,6 +9,7 @@ namespace desktop_ui_helpers {
         double scale_top_kib = 8.0;
         std::string tx_area;
         std::string tx_line;
+        bool has_signal = false;
     };
 
     struct SplitRate {
@@ -195,6 +196,7 @@ namespace desktop_ui_helpers {
         std::string tx_dashed = wave_detail::emit_dashed_polyline(tx, capacity, width, height, y_scale, 7.5, 4.5);
         std::string tx_line = wave_detail::emit_solid_bezier(tx, capacity, width, height, y_scale);
         std::string tx_area = std::format("{} L {:.1f} {:.1f} L 0.0 {:.1f} Z", tx_line, width, height + 4.0, height + 4.0);
-        return {std::move(rx_area), std::move(rx_line), std::move(tx_dashed), top, std::move(tx_area), std::move(tx_line)};
+        bool const has_sig = (rx.max_h > 0.0 || tx.max_h > 0.0);
+        return {std::move(rx_area), std::move(rx_line), std::move(tx_dashed), top, std::move(tx_area), std::move(tx_line), has_sig};
     }
 }

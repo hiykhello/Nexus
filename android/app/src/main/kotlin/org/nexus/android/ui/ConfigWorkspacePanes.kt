@@ -85,6 +85,9 @@ internal fun OutboundKindBadge(outbound: WorkspaceOutbound, modifier: Modifier =
     StatusPill(text = badge, containerColor = bg, contentColor = fg, mono = true, modifier = modifier)
 }
 
+private fun isEndpointOutbound(ob: WorkspaceOutbound): Boolean =
+    ob.node.protocol.lowercase() in setOf("wireguard", "tailscale", "openvpn", "openvpn-client", "openconnect", "masque-client")
+
 internal fun filterAndSortOutbounds(
     outbounds: List<WorkspaceOutbound>,
     selectedSubTab: String,
@@ -99,6 +102,7 @@ internal fun filterAndSortOutbounds(
         val subOk = when (selectedSubTab) {
             "", "all" -> true
             "manual" -> effSub == "manual" || effSub !in knownSubIds
+            "endpoints" -> isEndpointOutbound(ob)
             else -> effSub == selectedSubTab
         }
         if (!subOk) return@filter false
@@ -184,9 +188,9 @@ internal fun LazyListScope.outboundsPillarItems(
     if (filtered.isEmpty()) {
         item(key = "nodes_empty", contentType = "empty") {
             EmptyStateCard(
-                title = "暂无节点",
+                title = "暂无出站",
                 iconRes = R.drawable.ic_nav_groups,
-                actionLabel = "新建节点",
+                actionLabel = "新建出站",
                 onAction = onCreateOutbound,
             )
         }
@@ -253,6 +257,7 @@ private fun NodesToolbarCard(
     val manualCount = remember(doc.outbounds, knownSubIds) {
         doc.outbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
     }
+    val endpointCount = remember(doc.outbounds) { doc.outbounds.count(::isEndpointOutbound) }
     val sortLabel = when (sortMode) {
         "latency" -> "按延迟"
         "name" -> "按名称"
@@ -266,7 +271,7 @@ private fun NodesToolbarCard(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("搜索出站…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -284,7 +289,7 @@ private fun NodesToolbarCard(
                 ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新建节点", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("新建出站", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 FilledTonalButton(
                     onClick = onImportClipboard,
@@ -312,6 +317,7 @@ private fun NodesToolbarCard(
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorChoiceChip("全部 (${doc.outbounds.size})", selected = selectedSubTab == "all" || selectedSubTab.isEmpty()) { onSelectSubTab("all") }
                 EditorChoiceChip("手动 ($manualCount)", selected = selectedSubTab == "manual") { onSelectSubTab("manual") }
+                EditorChoiceChip("端点 ($endpointCount)", selected = selectedSubTab == "endpoints") { onSelectSubTab("endpoints") }
                 doc.subscriptions.forEach { sub ->
                     val cnt = subCounts[sub.id] ?: 0
                     EditorChoiceChip("${sub.displayName} ($cnt)", selected = selectedSubTab == sub.id) { onSelectSubTab(sub.id) }
@@ -431,9 +437,7 @@ private fun OutboundListRow(
                     }
                 }
             }
-            if (outbound.kind == OutboundKind.PROTOCOL) {
-                CompactRowIconBtn(R.drawable.ic_edit, "编辑", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
-            }
+            CompactRowIconBtn(R.drawable.ic_edit, "编辑", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
             Box {
                 CompactRowIconBtn(R.drawable.ic_more_vert, "更多", MaterialTheme.colorScheme.onSurfaceVariant) { menuOpen = true }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

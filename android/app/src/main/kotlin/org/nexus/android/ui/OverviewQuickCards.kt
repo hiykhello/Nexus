@@ -56,7 +56,7 @@ internal fun shortOutboundBadge(ob: WorkspaceOutbound): String {
             else -> "SNELL"
         }
         "http-connect", "http" -> "HTTP"
-        "" -> "节点"
+        "" -> "出站"
         else -> p.uppercase()
     }
 }

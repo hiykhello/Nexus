@@ -2,10 +2,15 @@ package org.nexus.android.ui
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.nexus.android.bridge.ipc.ActiveConnectionSnapshot
+import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 
 /**
@@ -35,6 +40,7 @@ internal fun OverviewTabHost(
     onImportRawConfig: suspend (String) -> String,
     onImportSubscription: suspend (String, String) -> String,
     onImportShareLink: suspend (String) -> String,
+    onProbeOutbound: (suspend (String) -> OutboundProbeResult)? = null,
     onRestartCore: () -> Unit,
     onOpenProxies: () -> Unit,
     onOpenRouting: () -> Unit,
@@ -43,6 +49,8 @@ internal fun OverviewTabHost(
     onOpenTunSettings: () -> Unit = onOpenSettings,
     onOpenInboundSettings: () -> Unit = onOpenSettings,
 ) {
+    var probingExit by remember { mutableStateOf(false) }
+    val isEn = LocalNexusLang.current
     OverviewScreen(
         heroState = heroState,
         powerSave = powerSave,
@@ -97,6 +105,31 @@ internal fun OverviewTabHost(
         onOpenInboundSettings = onOpenInboundSettings,
         onsetMarkers = telemetry.onsetMarkers,
         runtimeHealth = liveRuntimeHealth,
+        isProbingExit = probingExit,
+        onProbeActiveExit = if (running && onProbeOutbound != null && telemetry.activeExit.memberName.isNotBlank()) {
+            {
+                if (!probingExit) {
+                    scope.launch {
+                        probingExit = true
+                        try {
+                            val exit = telemetry.activeExit
+                            val res = onProbeOutbound(exit.memberName)
+                            if (res.ok) {
+                                val fail = res.state.equals("timeout", true) || res.state.equals("unreachable", true) || res.state.equals("down", true) || res.state.equals("failed", true)
+                                val nextLat = if (fail) 0L else res.latencyMs
+                                telemetry.activeExit = exit.copy(latencyMs = nextLat, state = res.state)
+                                onSetDiagnostic(if (nextLat > 0L) "${exit.displayLabel} · ${nextLat} ms" else "${exit.displayLabel} · ${if (isEn) "Unavailable" else "不可用"}")
+                            } else {
+                                onSetDiagnostic(if (isEn) "Probe failed" else "测速失败")
+                            }
+                        } finally {
+                            probingExit = false
+                        }
+                    }
+                }
+            }
+        } else null,
+        onCopyListen = { addr -> onSetDiagnostic(if (isEn) "Copied $addr" else "已复制 $addr") },
         onRestartCore = onRestartCore,
     )
 }

@@ -10,7 +10,7 @@ export namespace desktop {
     };
 
     struct OutboundMemberSnapshot {
-        std::string name, display_name, state;
+        std::string name, display_name, state, protocol, kind;
         std::int64_t latency_ms = -1, ewma_ms = -1;
         int last_status = 0;
         bool selected = false, overridden = false, breaker_open = false;
@@ -81,6 +81,7 @@ export namespace desktop {
         ComponentHealthSnapshot listeners;
         ComponentHealthSnapshot dns;
         ComponentHealthSnapshot tun;
+        ComponentHealthSnapshot endpoints;
         bool has_components = false;
     };
 
@@ -342,6 +343,9 @@ export namespace desktop {
         }
         [[nodiscard]] auto groups(this HttpControlClient const& self) -> HttpReply {
             return self.request("GET", "/v1/groups");
+        }
+        [[nodiscard]] auto endpoints(this HttpControlClient const& self) -> HttpReply {
+            return self.request("GET", "/v1/endpoints");
         }
         [[nodiscard]] auto select_group(this HttpControlClient const& self,
                                         std::string_view tag,

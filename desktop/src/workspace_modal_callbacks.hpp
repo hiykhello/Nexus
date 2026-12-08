@@ -2,6 +2,31 @@
 #pragma once
 
 namespace desktop_ui_helpers {
+    inline auto make_unique_scheme_id(
+        std::vector<desktop::RoutingScheme> const& schemes,
+        std::string_view name) -> std::string {
+        std::string const base = "rs-" + desktop::sanitize_workspace_id(name);
+        auto exists = [&](std::string_view cand) {
+            return std::ranges::any_of(schemes, [&](auto const& s) { return s.id == cand; });
+        };
+        for (std::size_t n = 1;; ++n) {
+            std::string cand = base + "-" + std::to_string(n);
+            if (!exists(cand)) return cand;
+        }
+    }
+
+    inline auto make_unique_rule_id(
+        std::vector<desktop::RoutingRule> const& rules,
+        std::string_view prefix = "r-") -> std::string {
+        auto exists = [&](std::string_view cand) {
+            return std::ranges::any_of(rules, [&](auto const& r) { return r.id == cand; });
+        };
+        for (std::size_t n = rules.size() + 1;; ++n) {
+            std::string cand = std::string(prefix) + std::to_string(n);
+            if (!exists(cand)) return cand;
+        }
+    }
+
     inline auto bind_structured_modal_callbacks(WorkspaceUiContext& ctx) -> void {
         ctx.ui.on_add_outbound_node([&ctx](nexus_ui::OutboundNodeDraft d) {
             bool const en = is_en_ui(ctx.ui);
@@ -136,6 +161,7 @@ namespace desktop_ui_helpers {
                 push_toast(ctx.ui, built.error(), "error");
                 return;
             }
+            built->id = make_unique_rule_id(act->rules, "r-");
             act->rules.push_back(std::move(*built));
             ++next_doc.revision;
             if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
@@ -165,6 +191,7 @@ namespace desktop_ui_helpers {
                 push_toast(ctx.ui, built.error(), "error");
                 return;
             }
+            built->id = make_unique_rule_id(act->rules, "dns-");
             act->rules.push_back(std::move(*built));
             ++next_doc.revision;
             if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;

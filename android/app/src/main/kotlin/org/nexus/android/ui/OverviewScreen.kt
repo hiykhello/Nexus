@@ -1,5 +1,6 @@
 package org.nexus.android.ui
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -68,10 +69,14 @@ fun OverviewScreen(
     onOpenInboundSettings: () -> Unit = onOpenSettings,
     onsetMarkers: List<SparklineOnset> = emptyList(),
     runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
+    isProbingExit: Boolean = false,
+    onProbeActiveExit: (() -> Unit)? = null,
+    onCopyListen: ((String) -> Unit)? = null,
     onRestartCore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
     val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
@@ -96,10 +101,18 @@ fun OverviewScreen(
             errorDetail = errorDetail,
             outboundMode = outboundMode,
             listenSummary = primaryListen,
+            isExpanded = isExpanded,
+            isProbingExit = isProbingExit,
             onStartStop = onStartStop,
             onSwitchOutboundMode = onSwitchOutboundMode,
             onSelectRoutingScheme = onSelectRoutingScheme,
             onOpenProxies = onOpenProxies,
+            onProbeActiveExit = onProbeActiveExit,
+            onCopyListen = { addr ->
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("nexus-listen", addr))
+                onCopyListen?.invoke(addr)
+            },
             modifier = mod,
         )
     }
@@ -219,7 +232,7 @@ internal fun QuickOnboardingCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "暂无节点",
+                text = nxT("暂无出站", "No outbounds yet"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -236,7 +249,7 @@ internal fun QuickOnboardingCard(
             ) {
                 Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("导入", maxLines = 1)
+                Text(nxT("导入", "Import"), maxLines = 1)
             }
         }
     }

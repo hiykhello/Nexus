@@ -103,6 +103,7 @@ extension NexusAppModel {
             )
         }
         if let conns = try? await httpControl.connections() { connections = conns }
+        if let eps = try? await httpControl.fetchEndpoints() { endpoints = eps }
         if let snap = try? await httpControl.metrics() {
             metrics = snap
             recordThroughputSample(up: snap.uploadBytes, down: snap.downloadBytes)
@@ -184,6 +185,17 @@ extension NexusAppModel {
                     guard isStillCurrent() else { return }
                     if let previousGroup, let idx = groups.firstIndex(where: { $0.tag == group }) {
                         groups[idx] = previousGroup
+                        if !previousGroup.active.isEmpty {
+                            _ = await persistGroupSelectedTarget(
+                                groupTag: group,
+                                memberTag: previousGroup.active,
+                                expectedConfigMode: expectedConfigMode,
+                                expectedGroupID: expectedGroupID,
+                                selectionKey: key,
+                                expectedGeneration: gen,
+                                reportMissingGroupError: false
+                            )
+                        }
                     }
                     actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
                 }

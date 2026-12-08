@@ -153,7 +153,7 @@ public struct NexusThemeRootModifier: ViewModifier {
         )
         content
             .environment(\.nexusTheme, tokens)
-            .tint(tokens.accentFill)
+            .tint(tokens.isDark ? tokens.accentText : tokens.accentFill)
             .preferredColorScheme(preset.preferredColorScheme)
     }
 }

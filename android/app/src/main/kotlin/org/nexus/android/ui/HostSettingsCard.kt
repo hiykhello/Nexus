@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -71,6 +72,7 @@ internal fun HostSettingsCard(
     host: AndroidHostConfig,
     onUpdateHost: (AndroidHostConfig) -> Unit,
     onOpenSplitTunnel: (() -> Unit)? = null,
+    onFeedback: ((String) -> Unit)? = null,
     focusTarget: SettingsSectionTarget? = null,
     focusNonce: Int = 0,
     onConsumeFocus: () -> Unit = {},
@@ -79,6 +81,8 @@ internal fun HostSettingsCard(
     val ext = NexusTheme.colors
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isEn = LocalNexusLang.current
+    val largeFont = LocalDensity.current.fontScale >= 1.5f
     val reducedMotion = isReducedMotionEnabled()
     val expandSpec = expandVertically(tween(if (reducedMotion) 0 else 170, easing = NexusStrongEaseOut)) + fadeIn(tween(if (reducedMotion) 0 else 150))
     val shrinkSpec = shrinkVertically(tween(if (reducedMotion) 0 else 130, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110))
@@ -109,6 +113,7 @@ internal fun HostSettingsCard(
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         context.getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText("nexus-inbound", addr))
+        onFeedback?.invoke(if (isEn) "Copied $addr" else "已复制 $addr")
     }
 
     fun updateAndroid(transform: (AndroidHostSection) -> AndroidHostSection) {
@@ -127,7 +132,7 @@ internal fun HostSettingsCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "外观与网络",
+                text = nxT("外观与网络", "Appearance & Network"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -136,6 +141,7 @@ internal fun HostSettingsCard(
                 selectedPreset = a.themePreset,
                 dynamicColor = a.dynamicColor,
                 surfaceAlpha = a.surfaceAlpha,
+                appLanguage = a.appLanguage,
                 onSelectPreset = { preset -> updateAndroid { it.copy(themePreset = preset) } },
                 onToggleDynamicColor = { enabled -> updateAndroid { it.copy(dynamicColor = enabled) } },
                 onChangeSurfaceAlpha = { alpha ->
@@ -143,14 +149,15 @@ internal fun HostSettingsCard(
                         onUpdateHost(host.copy(android = host.android.copy(surfaceAlpha = alpha)))
                     }
                 },
+                onSelectLanguage = { lang -> updateAndroid { it.copy(appLanguage = lang) } },
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("运行模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(nxT("运行模式", "Run Mode"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OpticalSegmentedControl(
                     options = listOf(
                         AndroidRunMode.VPN.wire to "TUN",
-                        AndroidRunMode.PROXY_ONLY.wire to "仅代理",
+                        AndroidRunMode.PROXY_ONLY.wire to nxT("仅代理", "Proxy Only"),
                     ),
                     selectedKey = a.runMode.wire,
                     onSelect = { key -> updateAndroid { it.copy(runMode = AndroidRunMode.fromWire(key)) } },
@@ -159,12 +166,12 @@ internal fun HostSettingsCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("分应用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(nxT("分应用", "Per-App"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OpticalSegmentedControl(
                     options = listOf(
-                        AndroidPerAppMode.OFF.wire to "关闭",
-                        AndroidPerAppMode.EXCLUDE.wire to "排除",
-                        AndroidPerAppMode.INCLUDE.wire to "仅代理",
+                        AndroidPerAppMode.OFF.wire to nxT("关闭", "Off"),
+                        AndroidPerAppMode.EXCLUDE.wire to nxT("排除", "Bypass"),
+                        AndroidPerAppMode.INCLUDE.wire to nxT("仅代理", "Include"),
                     ),
                     selectedKey = a.perAppMode.wire,
                     onSelect = { key -> updateAndroid { it.copy(perAppMode = AndroidPerAppMode.fromWire(key)) } },
@@ -180,8 +187,8 @@ internal fun HostSettingsCard(
                         Icon(painterResource(R.drawable.ic_apps), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         val modeText = when (a.perAppMode) {
-                            AndroidPerAppMode.OFF -> "应用列表"
-                            AndroidPerAppMode.EXCLUDE, AndroidPerAppMode.INCLUDE -> "分应用 (${a.perAppPackages.size})"
+                            AndroidPerAppMode.OFF -> nxT("应用列表", "App List")
+                            AndroidPerAppMode.EXCLUDE, AndroidPerAppMode.INCLUDE -> nxT("分应用 (${a.perAppPackages.size})", "Per-App (${a.perAppPackages.size})")
                         }
                         Text(modeText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -194,7 +201,7 @@ internal fun HostSettingsCard(
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "本地入站",
+                        text = nxT("本地入站", "Local Inbounds"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -207,7 +214,7 @@ internal fun HostSettingsCard(
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Text(
-                            text = if (a.allowLan) "允许局域网" else "仅本机",
+                            text = if (a.allowLan) nxT("允许局域网", "Allow LAN") else nxT("仅本机", "Localhost"),
                             style = NexusNumericStyles.monoBadge,
                             fontWeight = FontWeight.Bold,
                             color = if (a.allowLan) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -261,7 +268,7 @@ internal fun HostSettingsCard(
                 }
                 AnimatedVisibility(visible = a.enableSocks, enter = expandSpec, exit = shrinkSpec) {
                     InboundListenEditRow(
-                        label = "SOCKS5 地址",
+                        label = "SOCKS5",
                         draft = socksDraft,
                         saved = a.socksListen,
                         defaultListen = "127.0.0.1:10806",
@@ -272,6 +279,15 @@ internal fun HostSettingsCard(
                             updateAndroid { it.copy(socksListen = "127.0.0.1:10806") }
                         },
                         onApply = { updateAndroid { it.copy(socksListen = socksDraft.trim()) } },
+                    )
+                }
+                if (a.enableLocalProxy || a.enableHttp || a.enableSocks) {
+                    LanAuthSection(
+                        hostConfig = host,
+                        onApplyAuth = { updated ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateHost(updated)
+                        },
                     )
                 }
             }
@@ -323,28 +339,30 @@ internal fun HostSettingsCard(
                             )
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        MTU_PRESETS.forEach { preset ->
-                            val active = a.tunMtu == preset
-                            val accent = MaterialTheme.colorScheme.primary
-                            Surface(
-                                onClick = { updateAndroid { it.copy(tunMtu = preset) } },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (active) accent else ext.wellSurface,
-                                border = if (!active) BorderStroke(0.75.dp, ext.hairline) else null,
-                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
+                    val presetRows = if (largeFont) MTU_PRESETS.chunked(2) else listOf(MTU_PRESETS)
+                    presetRows.forEach { rowPresets ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            rowPresets.forEach { preset ->
+                                val active = a.tunMtu == preset
+                                Surface(
+                                    onClick = { updateAndroid { it.copy(tunMtu = preset) } },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary else ext.wellSurface,
+                                    border = if (!active) BorderStroke(0.75.dp, ext.hairline) else null,
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
                                 ) {
-                                    Text(
-                                        text = "$preset",
-                                        style = NexusNumericStyles.monoBadge,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "$preset",
+                                            style = NexusNumericStyles.monoBadge,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -357,7 +375,7 @@ internal fun HostSettingsCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "TUN 详细选项",
+                            text = nxT("TUN 详细选项", "TUN Options"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -370,7 +388,7 @@ internal fun HostSettingsCard(
                             modifier = Modifier.minimumInteractiveComponentSize(),
                         ) {
                             Text(
-                                text = if (showTunDetails) "收起" else "详细调整",
+                                text = if (showTunDetails) nxT("收起", "Hide") else nxT("详细调整", "Details"),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -387,15 +405,22 @@ internal fun HostSettingsCard(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                HostToggleItem("排除本应用", a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
+                                HostToggleItem(nxT("排除本应用", "Exclude self"), a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                                HostToggleItem("允许绕过 TUN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
+                                HostToggleItem(nxT("允许绕过 TUN", "Allow bypass TUN"), a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                                HostToggleItem("绕过局域网", a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
+                                HostToggleItem(nxT("绕过局域网", "Bypass LAN"), a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                                 HostToggleItem("IPv6", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                                HostToggleItem("系统 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
+                                HostToggleItem(nxT("系统 HTTP 代理", "System HTTP proxy"), a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                                TunAdvancedRoutingSection(
+                                    host = a,
+                                    onApplyExcludeCidrs = { cidrs -> updateAndroid { it.copy(routeExcludeCidrs = cidrs) } },
+                                    onSelectUdpMapping = { m -> updateAndroid { it.copy(udpMapping = m) } },
+                                    onSelectUdpFiltering = { f -> updateAndroid { it.copy(udpFiltering = f) } },
+                                )
                             }
                         }
                     }
@@ -409,13 +434,13 @@ internal fun HostSettingsCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HostToggleItem("自动选择网卡", c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
+                    HostToggleItem(nxT("自动选择网卡", "Auto-detect interface"), c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("进程识别", c.findProcess) { v -> updateCommon { it.copy(findProcess = v) } }
+                    HostToggleItem(nxT("进程识别", "Find process"), c.findProcess) { v -> updateCommon { it.copy(findProcess = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("开机自启", a.autoStartOnBoot) { v -> updateAndroid { it.copy(autoStartOnBoot = v) } }
+                    HostToggleItem(nxT("开机自启", "Start on boot"), a.autoStartOnBoot) { v -> updateAndroid { it.copy(autoStartOnBoot = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem("息屏省电", a.dozePauseEnabled && a.screenOffPauseStats) { v ->
+                    HostToggleItem(nxT("息屏省电", "Doze power save"), a.dozePauseEnabled && a.screenOffPauseStats) { v ->
                         updateAndroid { it.copy(dozePauseEnabled = v, screenOffPauseStats = v) }
                     }
                 }

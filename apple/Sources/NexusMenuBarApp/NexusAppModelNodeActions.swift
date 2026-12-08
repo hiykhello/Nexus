@@ -4,28 +4,47 @@ import NexusCoreBridge
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case overview = "概览"
-    case proxies = "代理"
+    case outbounds = "出站"
+    case inbounds = "入站"
     case routing = "路由"
-    case traffic = "流量"
+    case dns = "DNS"
+    case connections = "连接"
+    case logs = "日志"
     case settings = "设置"
 
     var id: String { rawValue }
 
+    func localizedTitle(isEnglish: Bool) -> String {
+        switch self {
+        case .overview: isEnglish ? "Overview" : "概览"
+        case .outbounds: isEnglish ? "Outbounds" : "出站"
+        case .inbounds: isEnglish ? "Inbounds" : "入站"
+        case .routing: isEnglish ? "Routing" : "路由"
+        case .dns: "DNS"
+        case .connections: isEnglish ? "Connections" : "连接"
+        case .logs: isEnglish ? "Logs" : "日志"
+        case .settings: isEnglish ? "Settings" : "设置"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .overview: "gauge.with.dots.needle.50percent"
-        case .proxies: "arrow.triangle.branch"
+        case .outbounds: "arrow.triangle.branch"
+        case .inbounds: "arrow.down.to.line.compact"
         case .routing: "list.bullet.rectangle"
-        case .traffic: "network"
+        case .dns: "globe"
+        case .connections: "network"
+        case .logs: "text.alignleft"
         case .settings: "gearshape"
         }
     }
 
     var supportsSearchFocus: Bool {
         switch self {
-        case .proxies, .routing, .traffic:
+        case .outbounds, .routing, .connections, .logs:
             return true
-        case .overview, .settings:
+        case .overview, .inbounds, .dns, .settings:
             return false
         }
     }
@@ -121,7 +140,7 @@ extension NexusAppModel {
                 await applyWorkspaceAfterMutation(successStatus: status)
             }
         } catch {
-            actionErrorMessage = "节点校验失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "出站校验失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }
 

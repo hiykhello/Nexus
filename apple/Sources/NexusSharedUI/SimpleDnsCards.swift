@@ -13,6 +13,7 @@ internal struct SimpleDnsConfigCard: View {
     let onSave: (WorkspaceSimpleDnsConfig) -> Void
 
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let dnsStrategies = ["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"]
 
     private var fakeIpv6Valid: Bool {
@@ -50,7 +51,7 @@ internal struct SimpleDnsConfigCard: View {
                     Text("远端前置")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.secondaryInk)
-                        .frame(width: 68, alignment: .leading)
+                        .frame(minWidth: 68, alignment: .leading)
                     Button(action: onPickRemoteDetour) {
                         HStack(spacing: 4) {
                             Text(detourTitle).font(.caption.weight(.bold))
@@ -59,7 +60,7 @@ internal struct SimpleDnsConfigCard: View {
                         .foregroundStyle(theme.accentText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(theme.cardSurface, in: Capsule())
+                        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous))
                     }
                     .buttonStyle(NexusPillButtonStyle())
                     Spacer(minLength: 4)
@@ -139,18 +140,29 @@ internal struct SimpleDnsConfigCard: View {
         #endif
     }
 
+    @ViewBuilder
     private func dnsInputRow(label: String, placeholder: String, text: Binding<String>) -> some View {
-        HStack(spacing: 8) {
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.secondaryInk)
-                .frame(width: 68, alignment: .leading)
-            TextField(placeholder, text: text)
-                .textFieldStyle(.plain)
-                .font(.caption.monospaced())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(theme.cardSurface, in: Capsule())
+        let field = TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(.caption.monospaced())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous))
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryInk)
+                field
+            }
+        } else {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryInk)
+                    .frame(minWidth: 68, alignment: .leading)
+                field
+            }
         }
     }
 

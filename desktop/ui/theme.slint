@@ -121,10 +121,12 @@ export global Theme {
     out property <color> cmd-seg-active-fg: text-primary-color;
 
     // Dual-Series Telemetry Channels (Blue RX + Emerald TX for immediate visual separation)
-    out property <color> telemetry-down: dark ? #60a5fa : #2563eb;
-    out property <color> telemetry-down-soft: telemetry-down.with-alpha(dark ? 0.18 : 0.11);
-    out property <color> telemetry-up: dark ? #34d399 : #16a34a;
-    out property <color> telemetry-up-soft: telemetry-up.with-alpha(dark ? 0.18 : 0.11);
+    out property <color> telemetry-down: dark ? #60a5fa : #1d4ed8;
+    out property <color> telemetry-down-stroke: dark ? #60a5fa : #2563eb;
+    out property <color> telemetry-down-soft: telemetry-down-stroke.with-alpha(dark ? 0.18 : 0.11);
+    out property <color> telemetry-up: dark ? #34d399 : #15803d;
+    out property <color> telemetry-up-stroke: dark ? #34d399 : #16a34a;
+    out property <color> telemetry-up-soft: telemetry-up-stroke.with-alpha(dark ? 0.18 : 0.11);
 
     // Nexus Native 4-Tier Latency Palette (<80ms fast / <180ms good / <350ms mid / >=350ms slow)
     out property <color> lat-fast-fg: live-emerald;
@@ -160,6 +162,8 @@ export global Theme {
     out property <color> scrollbar-thumb: is-amber ? #5c5448 : dark ? #47524f : #b8c0bd;
 
     out property <color> pill-danger-bot: #dc2626;
+    out property <color> pill-danger-hover: #b91c1c;
+    out property <color> pill-danger-fg: #ffffff;
 
     out property <string> mono-font: "monospace";
     out property <color> row-bg: card-bg;
@@ -179,14 +183,14 @@ export global Theme {
     out property <color> warn-fg: dark ? #fbbf24 : #b45309;
     out property <color> warn-border: dark ? #f59e0b44 : #fde68a;
     out property <brush> error-bg: dark ? #f8717120 : #fee2e2;
-    out property <color> error-fg: dark ? #f87171 : #dc2626;
+    out property <color> error-fg: dark ? #f87171 : #b91c1c;
     out property <color> error-border: dark ? #f8717148 : #fecaca;
-    out property <color> offline-fg: is-amber ? #8a8277 : dark ? #646d80 : #8c94a6;
+    out property <color> offline-fg: is-amber ? #a89f92 : dark ? #8e9a96 : #5d6764;
 
     // Nexus native 4-tier latency classification (<80ms fast, <180ms good, <350ms mid, >=350ms slow, timeout red)
     public pure function latency-fg(ms: int, state: string) -> color {
         if (ms <= 0) {
-            return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed")
+            return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed" || state == "down")
                 ? error-fg : offline-fg;
         }
         if (ms < 80) { return lat-fast-fg; }
@@ -197,7 +201,7 @@ export global Theme {
 
     public pure function latency-bg(ms: int, state: string) -> color {
         if (ms <= 0) {
-            return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed")
+            return (state == "timeout" || state == "unreachable" || state == "error" || state == "failed" || state == "down")
                 ? (dark ? #f8717120 : #fee2e2) : inset-bg;
         }
         if (ms < 80) { return lat-fast-bg; }

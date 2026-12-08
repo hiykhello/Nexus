@@ -58,14 +58,14 @@ internal fun OverviewSessionCard(
     val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
     val tunActive = androidHost.runMode == AndroidRunMode.VPN
-    val tunSummary = if (tunActive) "MTU ${androidHost.tunMtu}" else "未开启"
+    val tunSummary = if (tunActive) "MTU ${androidHost.tunMtu}" else nxT("未开启", "Off")
 
     val protoCount = (if (androidHost.enableLocalProxy) 1 else 0) +
         (if (androidHost.enableHttp) 1 else 0) +
         (if (androidHost.enableSocks) 1 else 0)
     val inboundSummary = when {
-        protoCount == 0 -> "未开启"
-        protoCount > 1 -> "$protoCount 协议"
+        protoCount == 0 -> nxT("未开启", "Off")
+        protoCount > 1 -> nxT("$protoCount 协议", "$protoCount active")
         androidHost.enableLocalProxy -> ":${androidHost.localListen.substringAfterLast(':', "10808")}"
         androidHost.enableHttp -> ":${androidHost.httpListen.substringAfterLast(':', "10809")}"
         else -> ":${androidHost.socksListen.substringAfterLast(':', "10806")}"
@@ -82,7 +82,7 @@ internal fun OverviewSessionCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "会话概况",
+                text = nxT("会话概况", "Session"),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = scheme.onSurface,
@@ -90,20 +90,20 @@ internal fun OverviewSessionCard(
 
             Column(modifier = Modifier.fillMaxWidth()) {
                 SessionKvRow(
-                    label = "活跃连接",
+                    label = nxT("活跃连接", "Active"),
                     value = "$activeSessions",
                     onClick = onOpenTraffic,
                 )
 
                 SessionKvRow(
-                    label = "本会话总计",
+                    label = nxT("本会话总计", "Session total"),
                     value = "↑ ${formatTrafficBytes(uploadTotalBytes)}  ↓ ${formatTrafficBytes(downloadTotalBytes)}",
                     onClick = null,
                 )
 
                 SessionKvRow(
-                    label = "规则规模",
-                    value = if (rulesCount > 0) "$rulesCount 条" else "--",
+                    label = nxT("规则规模", "Rules"),
+                    value = if (rulesCount > 0) nxT("$rulesCount 条", "$rulesCount") else "--",
                     onClick = onOpenRouting,
                 )
             }
@@ -113,7 +113,7 @@ internal fun OverviewSessionCard(
             Spacer(modifier = Modifier.height(2.dp))
 
             ActionIngressButton(
-                title = "TUN 模式",
+                title = nxT("TUN 模式", "TUN Mode"),
                 summary = tunSummary,
                 active = tunActive,
                 dotColor = ext.success,

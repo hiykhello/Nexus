@@ -146,7 +146,7 @@ export component LogsPanel inherits VerticalLayout {
                 NexusSelect {
                     width: 116px;
                     prefix: I18n.t("级别", "Level");
-                    options: ["error", "warn", "info", "debug", "trace"];
+                    options: ["fatal", "error", "warn", "info", "debug", "trace", "off"];
                     current-value <=> root.log-level;
                     selected(lvl) => { root.apply-log-level(lvl); }
                 }
@@ -205,7 +205,7 @@ export component LogsPanel inherits VerticalLayout {
                     NexusSelect {
                         horizontal-stretch: 1;
                         prefix: I18n.t("级别", "Level");
-                        options: ["error", "warn", "info", "debug", "trace"];
+                        options: ["fatal", "error", "warn", "info", "debug", "trace", "off"];
                         current-value <=> root.log-level;
                         selected(lvl) => { root.apply-log-level(lvl); }
                     }
@@ -414,6 +414,20 @@ export component LogsPanel inherits VerticalLayout {
                                         text: entry.message; font-size: 12px; font-family: Theme.mono-font;
                                         color: Theme.text-primary; horizontal-stretch: 1; min-width: 0px;
                                         wrap: word-wrap; vertical-alignment: center;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconActionButton {
+                                            size: 24px;
+                                            icon: @image-url("../icons/copy.svg");
+                                            label: I18n.t("复制", "Copy");
+                                            clicked => {
+                                                let line = "[" + entry.level + "] [" + entry.domain + "] " + entry.message;
+                                                root.copy-text(line);
+                                                ToastState.push(I18n.t("已复制", "Copied"), "success");
+                                            }
+                                        }
                                     }
                                 }
                             }

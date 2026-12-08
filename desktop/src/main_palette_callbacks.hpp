@@ -81,26 +81,28 @@ namespace desktop_ui_helpers {
                             ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? tr(en, "需重启", "Pending") : "",
                             ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? "mid" : "muted", false, "restart 重启", 23);
             consider_action("open:rules", "action", cmd_tag, tr(en, "规则诊断", "Rule Test"), "", "Ctrl+Shift+R", "muted", false, "rules explain 诊断", 22);
-            consider_action("open:outbound", "action", cmd_tag, tr(en, "新建节点", "New Outbound"), "", "", "accent", false, "add outbound node 新建", 20);
+            consider_action("open:outbound", "action", cmd_tag, tr(en, "新建出站", "New Outbound"), "", "", "accent", false, "add outbound node endpoint 新建 出站 端点", 20);
 
             consider_action("theme:obsidian", "theme", thm_tag, tr(en, "深色", "Dark"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::Obsidian, "theme dark 深色", 10);
             consider_action("theme:paper", "theme", thm_tag, tr(en, "浅色", "Light"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::Paper, "theme light 浅色", 9);
             consider_action("theme:amber", "theme", thm_tag, tr(en, "琥珀", "Amber"), "", "", "mid", cur_theme == nexus_ui::ThemePreference::Amber, "theme amber 琥珀", 8);
             consider_action("theme:system", "theme", thm_tag, tr(en, "跟随系统", "System"), "", "", "muted", cur_theme == nexus_ui::ThemePreference::System, "theme system 跟随系统", 7);
 
-            consider_action("tab:0", "nav", nav_tag, tr(en, "仪表盘", "Dashboard"), "", "Ctrl+1", "muted", ui.get_active_tab() == 0, "dashboard 仪表盘", 5);
-            consider_action("tab:1", "nav", nav_tag, tr(en, "代理", "Proxies"), "", "Ctrl+2", "muted", ui.get_active_tab() == 1, "proxies groups nodes 代理 节点 策略组", 5);
-            consider_action("tab:2", "nav", nav_tag, tr(en, "订阅", "Subscriptions"), "", "Ctrl+3", "muted", ui.get_active_tab() == 2, "subscriptions 订阅", 4);
-            consider_action("tab:3", "nav", nav_tag, tr(en, "路由", "Routing"), "", "Ctrl+4", "muted", ui.get_active_tab() == 3, "routing rules schemes 路由 方案", 4);
-            consider_action("tab:4", "nav", nav_tag, tr(en, "DNS 与入站", "DNS & Inbounds"), "", "Ctrl+5", "muted", ui.get_active_tab() == 4, "dns inbounds tun 入站", 4);
+            consider_action("tab:0", "nav", nav_tag, tr(en, "概览", "Overview"), "", "Ctrl+1", "muted", ui.get_active_tab() == 0, "overview dashboard 概览 仪表盘", 5);
+            consider_action("tab:1", "nav", nav_tag, tr(en, "出站", "Outbounds"), "", "Ctrl+2", "muted", ui.get_active_tab() == 1, "outbounds proxies groups endpoints subscriptions 出站 策略组 端点 订阅", 5);
+            consider_action("tab:2", "nav", nav_tag, tr(en, "入站", "Inbounds"), "", "Ctrl+3", "muted", ui.get_active_tab() == 2, "inbounds tun mixed http socks 入站", 4);
+            consider_action("tab:3", "nav", nav_tag, tr(en, "路由", "Routing"), "", "Ctrl+4", "muted", ui.get_active_tab() == 3, "routing rules schemes 路由 方案 规则", 4);
+            consider_action("tab:4", "nav", nav_tag, "DNS", "", "Ctrl+5", "muted", ui.get_active_tab() == 4, "dns fakeip resolver 解析", 4);
             consider_action("tab:5", "nav", nav_tag, tr(en, "连接", "Connections"), "", "Ctrl+6", "muted", ui.get_active_tab() == 5, "connections 连接", 4);
             consider_action("tab:6", "nav", nav_tag, tr(en, "日志", "Logs"), "", "Ctrl+7", "muted", ui.get_active_tab() == 6, "logs 日志", 4);
-            consider_action("tab:7", "nav", nav_tag, tr(en, "设置", "Settings"), "", "Ctrl+8", "muted", ui.get_active_tab() == 7, "settings storage 设置 存储", 4);
+            consider_action("tab:7", "nav", nav_tag, tr(en, "设置", "Settings"), "", "Ctrl+8", "muted", ui.get_active_tab() == 7, "settings sync storage 设置 同步 存储", 4);
 
             if (!cmd_only) {
+                bool const multi_group = cached_groups.size() > 1;
                 for (auto const& g : cached_groups) {
                     bool const is_cur_grp = (g.tag == cur_grp);
                     std::string g_lbl = display_group_label(g.tag, g.label());
+                    std::string row_grp = multi_group ? g_lbl : std::string{};
                     int shown_in_empty = 0;
                     for (auto const& m : g.members) {
                         if (filter_q.empty()) {
@@ -117,7 +119,7 @@ namespace desktop_ui_helpers {
                         scored.push_back({s + (is_cur_grp ? 25 : 0) + (m.selected ? 15 : 0), {
                             slint::SharedString(g.tag + "::" + m.name),
                             slint::SharedString("node"),
-                            slint::SharedString(g_lbl),
+                            slint::SharedString(row_grp),
                             slint::SharedString(m_lbl),
                             slint::SharedString(""),
                             slint::SharedString(badge),
@@ -294,7 +296,7 @@ namespace desktop_ui_helpers {
                 else if (id == "flush:dns") ui.global<nexus_ui::ControlInspectState>().invoke_clear_dns_cache();
                 else if (id == "reload") ui.invoke_reload_config();
                 else if (id == "restart") ui.global<nexus_ui::ControlInspectState>().invoke_restart_core();
-                else if (id == "open:rules") { ui.set_outbound_modal_open(false); ui.set_rule_modal_tab(0); ui.set_rule_modal_open(true); }
+                else if (id == "open:rules") { ui.set_outbound_modal_open(false); ui.set_rule_modal_tab(2); ui.set_rule_modal_open(true); }
                 else if (id == "open:outbound") {
                     ui.global<nexus_ui::WorkspaceState>().invoke_request_new_outbound();
                     ui.set_rule_modal_open(false); ui.set_outbound_modal_open(true);

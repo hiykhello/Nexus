@@ -34,12 +34,12 @@ export component OutboundEndpointFields inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("本机私钥", "PrivKey"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: "Base64 Private Key"; }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("Base64 私钥", "Base64 Private Key"); }
         }
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("对端公钥", "PeerKey"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.wg-peer-pbk; placeholder-text: "Base64 Peer Public Key"; }
+            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.wg-peer-pbk; placeholder-text: I18n.t("Base64 对端公钥", "Base64 Peer Public Key"); }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -113,7 +113,7 @@ export component OutboundEndpointFields inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 6px;
-            Text { width: 62px; text: "TLS Auth"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            Text { width: 62px; text: I18n.t("TLS 认证", "TLS Auth"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusSelect {
                 width: 112px;
                 options: ["none", "tls-auth", "tls-crypt", "tls-crypt-v2"];
@@ -127,6 +127,19 @@ export component OutboundEndpointFields inherits VerticalLayout {
                 label: I18n.t("导入 .ovpn", "Import .ovpn");
                 clicked => { WorkspaceState.request-import-ovpn(); }
             }
+        }
+        if root.ep.ovpn-tls-auth-mode != "" && root.ep.ovpn-tls-auth-mode != "none" : HorizontalLayout {
+            spacing: 6px;
+            Text { width: 62px; text: I18n.t("静态密钥", "Static Key"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.ovpn-static-key-pem; placeholder-text: I18n.t("PEM 静态密钥", "Static key PEM"); edited(v) => { root.ep.ovpn-static-key-pem = v; } }
+            if root.ep.ovpn-tls-auth-mode == "tls-auth" : NexusInput { width: 48px; mono: true; text: root.ep.ovpn-key-direction; placeholder-text: "1"; edited(v) => { root.ep.ovpn-key-direction = v; } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { width: 62px; text: "MSSFix"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { width: 68px; mono: true; text: root.ep.ovpn-mss-fix; placeholder-text: "1450"; edited(v) => { root.ep.ovpn-mss-fix = v; } }
+            NexusSwitch { auto-toggle: false; text: I18n.t("忽略推送路由", "Route No-Pull"); checked: root.ep.ovpn-route-no-pull; toggled => { root.ep.ovpn-route-no-pull = !root.ep.ovpn-route-no-pull; } }
+            Rectangle { horizontal-stretch: 1; }
         }
     }
 
@@ -155,8 +168,13 @@ export component OutboundEndpointFields inherits VerticalLayout {
                 current-value: root.ep.oc-token-mode != "" ? root.ep.oc-token-mode : "none";
                 selected(v) => { root.ep.oc-token-mode = v == "none" ? "" : v; }
             }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.oc-token-secret; placeholder-text: "OTP / Cookie"; edited(v) => { root.ep.oc-token-secret = v; } }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.oc-token-secret; placeholder-text: I18n.t("OTP 密钥", "OTP secret"); edited(v) => { root.ep.oc-token-secret = v; } }
             NexusSwitch { auto-toggle: false; text: "DTLS"; checked: root.ep.oc-dtls; toggled => { root.ep.oc-dtls = !root.ep.oc-dtls; } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { width: 62px; text: "Cookie"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.oc-cookie; placeholder-text: I18n.t("可选会话 Cookie", "Optional session cookie"); edited(v) => { root.ep.oc-cookie = v; } }
         }
     }
 

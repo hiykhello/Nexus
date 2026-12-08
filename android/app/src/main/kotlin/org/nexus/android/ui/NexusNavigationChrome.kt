@@ -62,9 +62,9 @@ import org.nexus.android.ui.theme.NexusTheme
 
 internal enum class NexusTab(val label: String, @param:DrawableRes val iconRes: Int) {
     OVERVIEW("概览", R.drawable.ic_nav_overview),
-    PROXIES("代理", R.drawable.ic_nav_groups),
+    PROXIES("出站", R.drawable.ic_nav_groups),
     ROUTING("路由", R.drawable.ic_rule),
-    TRAFFIC("流量", R.drawable.ic_nav_connections),
+    TRAFFIC("监控", R.drawable.ic_nav_connections),
     SETTINGS("设置", R.drawable.ic_nav_config),
 }
 
@@ -111,11 +111,11 @@ internal fun NexusTopAppBar(
                 Text(
                     text = when {
                         showSplitTunnel -> when (perAppMode) {
-                            AndroidPerAppMode.INCLUDE -> "分应用代理"
-                            AndroidPerAppMode.EXCLUDE -> "分应用绕过"
-                            AndroidPerAppMode.OFF -> "分应用控制"
+                            AndroidPerAppMode.INCLUDE -> nxT("分应用代理", "Per-App Include")
+                            AndroidPerAppMode.EXCLUDE -> nxT("分应用绕过", "Per-App Bypass")
+                            AndroidPerAppMode.OFF -> nxT("分应用控制", "Per-App Apps")
                         }
-                        windowSizeClass == NexusWindowSizeClass.EXPANDED -> currentTab.label
+                        windowSizeClass == NexusWindowSizeClass.EXPANDED -> currentTab.localizedLabel()
                         else -> "Nexus"
                     },
                     fontWeight = FontWeight.ExtraBold,
@@ -155,11 +155,11 @@ internal fun NexusTopAppBar(
                     }
                     if (currentTab != NexusTab.OVERVIEW) {
                         val (pillBg, pillFg, pillLabel) = when (heroState) {
-                            HeroConnectionState.CONNECTED -> Triple(ext.successContainer, ext.success, "已连接")
-                            HeroConnectionState.STARTING -> Triple(ext.warningContainer, ext.warning, "连接中")
-                            HeroConnectionState.DEGRADED -> Triple(ext.warningContainer, ext.warning, "波动")
-                            HeroConnectionState.ERROR -> Triple(ext.dangerContainer, ext.danger, "异常")
-                            HeroConnectionState.STANDBY -> Triple(ext.mutedContainer, ext.muted, "未连接")
+                            HeroConnectionState.CONNECTED -> Triple(ext.successContainer, ext.success, nxT("已连接", "Live"))
+                            HeroConnectionState.STARTING -> Triple(ext.warningContainer, ext.warning, nxT("连接中", "Starting"))
+                            HeroConnectionState.DEGRADED -> Triple(ext.warningContainer, ext.warning, nxT("波动", "Degraded"))
+                            HeroConnectionState.ERROR -> Triple(ext.dangerContainer, ext.danger, nxT("异常", "Error"))
+                            HeroConnectionState.STANDBY -> Triple(ext.mutedContainer, ext.muted, nxT("未连接", "Idle"))
                         }
                         StatusPill(
                             text = pillLabel,
@@ -185,6 +185,7 @@ internal fun CompactBottomChrome(
         tonalElevation = 0.dp,
     ) {
         tabs.forEachIndexed { idx, tab ->
+            val tabLabel = tab.localizedLabel()
             NavigationBarItem(
                 selected = selectedTab == idx,
                 onClick = {
@@ -194,11 +195,11 @@ internal fun CompactBottomChrome(
                 icon = {
                     Icon(
                         painter = painterResource(tab.iconRes),
-                        contentDescription = tab.label,
+                        contentDescription = tabLabel,
                         modifier = Modifier.size(22.dp),
                     )
                 },
-                label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text(tabLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             )
         }
     }
@@ -267,6 +268,7 @@ internal fun MediumNavigationRail(
         } else null,
     ) {
         tabs.forEachIndexed { idx, tab ->
+            val tabLabel = tab.localizedLabel()
             NavigationRailItem(
                 selected = !showSplitTunnel && selectedTab == idx,
                 onClick = {
@@ -276,11 +278,11 @@ internal fun MediumNavigationRail(
                 icon = {
                     Icon(
                         painter = painterResource(tab.iconRes),
-                        contentDescription = tab.label,
+                        contentDescription = tabLabel,
                         modifier = Modifier.size(22.dp),
                     )
                 },
-                label = { Text(tab.label) },
+                label = { Text(tabLabel) },
             )
         }
     }
@@ -321,8 +323,9 @@ internal fun ExpandedDrawerContent(
                 )
             }
             tabs.forEachIndexed { idx, tab ->
+                val tabLabel = tab.localizedLabel()
                 NavigationDrawerItem(
-                    label = { Text(tab.label, fontWeight = FontWeight.SemiBold) },
+                    label = { Text(tabLabel, fontWeight = FontWeight.SemiBold) },
                     selected = !showSplitTunnel && selectedTab == idx,
                     onClick = { onSelectTab(idx) },
                     icon = {
@@ -362,7 +365,7 @@ internal fun ExpandedDrawerContent(
                                     .background(if (running) ext.success else ext.muted, CircleShape),
                             )
                             Text(
-                                text = if (running) "已连接" else "未连接",
+                                text = if (running) nxT("已连接", "Connected") else nxT("未连接", "Stopped"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,

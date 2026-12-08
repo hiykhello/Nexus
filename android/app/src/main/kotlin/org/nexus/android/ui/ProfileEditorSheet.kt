@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.bridge.workspace.NodeConfig
 import org.nexus.android.bridge.workspace.OutboundKind
+import org.nexus.android.bridge.workspace.WorkspaceJsonCodec
 import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.bridge.workspace.WorkspaceTags
@@ -80,7 +82,15 @@ internal fun ProfileEditorSheet(
                 ?: defaultSubId.takeIf { it != "all" && it != "manual" }.orEmpty(),
         )
     }
-    var nodeDraft by remember(editingOutbound) { mutableStateOf(editingOutbound?.node ?: NodeConfig()) }
+    val nodeSaver = remember {
+        Saver<NodeConfig, String>(
+            save = { WorkspaceJsonCodec.encodeNodeConfig(it) },
+            restore = { WorkspaceJsonCodec.decodeNodeConfig(it) },
+        )
+    }
+    var nodeDraft by rememberSaveable(editKey, stateSaver = nodeSaver) {
+        mutableStateOf(editingOutbound?.node ?: NodeConfig())
+    }
     var detourTarget by rememberSaveable(editKey) { mutableStateOf(editingOutbound?.detourTarget ?: "") }
     var showDetourPicker by rememberSaveable(editKey) { mutableStateOf(false) }
     var showOvpnImport by rememberSaveable(editKey) { mutableStateOf(false) }
@@ -109,7 +119,7 @@ internal fun ProfileEditorSheet(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (isEdit) "编辑节点" else "新建节点",
+                    text = if (isEdit) "编辑出站" else "新建出站",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),

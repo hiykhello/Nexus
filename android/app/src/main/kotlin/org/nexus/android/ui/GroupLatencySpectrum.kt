@@ -14,7 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
+import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.ui.theme.NexusExtendedColors
 import org.nexus.android.ui.theme.NexusTheme
 
@@ -67,6 +69,8 @@ fun isLatencyFailed(latencyMs: Long, state: String): Boolean {
     return s == "timeout" ||
         s == "unreachable" ||
         s == "error" ||
+        s == "down" ||
+        s == "failed" ||
         s == "circuit_open" ||
         latencyMs == 0L
 }
@@ -117,7 +121,8 @@ fun computeGroupLatencyStats(members: List<OutboundMemberSnapshot>): GroupLatenc
 
     for (i in members.indices) {
         val m = members[i]
-        when (classifyLatencyTier(m.latencyMs, m.state)) {
+        val effState = if (m.breakerOpen) "circuit_open" else m.state
+        when (classifyLatencyTier(m.latencyMs, effState)) {
             LatencyTier.FAILED -> bad++
             LatencyTier.UNPROBED -> unprobed++
             LatencyTier.FAST -> {
@@ -259,4 +264,32 @@ private fun DrawScope.drawSpectrumSlice(
         drawRect(color = color, topLeft = Offset(cursorX, 0f), size = Size(w, size.height))
     }
     return cursorX + w + if (appendGap) gapPx else 0f
+}
+
+internal suspend fun probeMembersSequentially(
+    members: List<OutboundMemberSnapshot>,
+    onProbeOutbound: suspend (String) -> OutboundProbeResult,
+): Map<String, Pair<String, Long>> {
+    val out = HashMap<String, Pair<String, Long>>()
+    for (m in members) {
+        val r = onProbeOutbound(m.name)
+        if (r.ok) {
+            val bad = isLatencyFailed(r.latencyMs, r.state)
+            out[m.name] = r.state to if (bad) 0L else r.latencyMs
+        }
+    }
+    return out
+}
+
+internal fun applyMemberProbeMap(
+    groups: List<OutboundGroupSnapshot>,
+    targetGroupTag: String,
+    probed: Map<String, Pair<String, Long>>,
+): List<OutboundGroupSnapshot> = groups.map { grp ->
+    if (targetGroupTag.isNotEmpty() && grp.tag != targetGroupTag) grp
+    else grp.copy(
+        members = grp.members.map { m ->
+            probed[m.name]?.let { (st, ms) -> m.copy(state = st, latencyMs = ms) } ?: m
+        },
+    )
 }

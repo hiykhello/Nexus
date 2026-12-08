@@ -58,10 +58,6 @@ export component PickerModal inherits Rectangle {
                     }
                     return accept;
                 }
-                if (ev.text == Key.Tab) {
-                    search-in.focus-input();
-                    return accept;
-                }
                 reject
             }
 
@@ -126,6 +122,9 @@ export component PickerModal inherits Rectangle {
                             property <bool> is-hl: idx == root.highlight-idx;
                             width: plv.visible-width;
                             height: 40px;
+                            accessible-role: list-item;
+                            accessible-label: item.label;
+                            accessible-action-default => { WorkspaceState.picker-toggle(item.id); }
                             background: item.selected ? Theme.selected-bg
                                 : (row-ta.has-hover || is-hl) ? Theme.row-hover-bg
                                 : Math.mod(idx, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg;

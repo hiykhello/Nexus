@@ -9,7 +9,7 @@ import {
   type OutboundGroup,
   type RouteMode,
 } from '../api.ts';
-import { renderRestartBanner, runtimeHealthStyles } from '../components/runtime-health.ts';
+import { hasDegradedComponent, runtimeHealthStyles } from '../components/runtime-health.ts';
 import { formatUptimeClock, resolveTransitExit } from '../components/telemetry-math.ts';
 import { renderSpeedCards, throughputChartStyles } from '../components/throughput-chart.ts';
 import { icons } from '../icons.ts';
@@ -37,13 +37,14 @@ export class NexusOverviewPage extends LitElement {
   @state() private toastKind: 'ok' | 'warn' | 'err' = 'ok';
 
   private unsubs: (() => void)[] = [];
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
 
   connectedCallback(): void {
     super.connectedCallback();
     this.groups = appStore.latestGroups;
     this.unsubs.push(
       appStore.subscribe(() => {
-        if (appStore.latestGroups.length > 0) this.groups = appStore.latestGroups;
+        this.groups = appStore.latestGroups;
         this.requestUpdate();
       }, 'change'),
       appStore.subscribe(() => void this.refreshMeta(), 'refresh'),
@@ -54,6 +55,10 @@ export class NexusOverviewPage extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    if (this.probeTimer !== null) {
+      clearTimeout(this.probeTimer);
+      this.probeTimer = null;
+    }
     for (const u of this.unsubs) u();
     this.unsubs = [];
   }
@@ -142,7 +147,9 @@ export class NexusOverviewPage extends LitElement {
     try {
       await nexusApi.probeGroup(group.name);
       this.showToast(t('outbounds.groupProbed', { group: groupLabel(group) }), 'ok');
-      setTimeout(() => {
+      if (this.probeTimer !== null) clearTimeout(this.probeTimer);
+      this.probeTimer = setTimeout(() => {
+        this.probeTimer = null;
         if (this.isConnected) void this.refreshMeta();
       }, 900);
     } catch (err) {
@@ -156,7 +163,7 @@ export class NexusOverviewPage extends LitElement {
     this.busy = true;
     try {
       const res = await nexusApi.probeOutbound(memberTag);
-      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms}ms)` : '';
+      const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms} ms)` : '';
       this.showToast(
         t('outbounds.nodeProbed', { node: label, state: formatNodeState(res.state), rtt }),
         res.state === 'up' ? 'ok' : 'err',
@@ -174,7 +181,8 @@ export class NexusOverviewPage extends LitElement {
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
     const stream = appStore.streamState;
     const connected = (stream === 'live' || stream === 'polling') && st !== null;
-    const statusCls = connected ? 'ok' : stream === 'connecting' ? 'warn' : 'err';
+    const degraded = connected && hasDegradedComponent(appStore.components);
+    const statusCls = degraded ? 'warn' : connected ? 'ok' : stream === 'connecting' ? 'warn' : 'err';
     const uptimeMs =
       st?.uptime_ms && st.uptime_ms > 0
         ? st.uptime_ms
@@ -182,7 +190,11 @@ export class NexusOverviewPage extends LitElement {
           ? Date.now() - appStore.connectedSince
           : 0;
     const uptimeText = connected ? formatUptimeClock(uptimeMs) : '';
-    const statusLabel = connected ? t('stream.live') : t(`stream.${stream}`);
+    const statusLabel = degraded
+      ? t('overview.heroDegraded')
+      : connected
+        ? t('stream.live')
+        : t(`stream.${stream}`);
 
     const exit = resolveTransitExit(appStore.mode, this.groups, {
       direct: t('overview.mode.direct'),
@@ -191,6 +203,14 @@ export class NexusOverviewPage extends LitElement {
       fallbackSub: t('outbounds.title'),
     });
     const heroLabel = !st && this.groups.length === 0 ? statusLabel : exit.label;
+    const heroSubtitle =
+      mode === 'direct'
+        ? t('overview.heroDirect')
+        : exit.protocolLabel
+          ? exit.protocolLabel
+          : this.groups.length > 1 && !exit.isDefaultGroup
+            ? exit.subtitle
+            : '';
     const primaryGroup = this.groups[0] ?? null;
 
     return html`
@@ -220,25 +240,23 @@ export class NexusOverviewPage extends LitElement {
             `
           : ''}
 
-        ${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}
-
         ${renderHeroCard({
           statusCls,
           statusLabel,
           heroLabel,
-          subtitle: exit.subtitle,
+          subtitle: heroSubtitle,
           mode,
           uptimeText,
           rttMs: mode !== 'direct' ? exit.rttMs : undefined,
           exitTier: exit.breakerOpen ? 'down' : getLatencyTier(exit.rttMs, exit.state),
           canProbeHero:
-            mode !== 'direct' && (isProbeableGroup(primaryGroup) || Boolean(exit.memberTag)),
+            mode !== 'direct' && (Boolean(exit.memberTag) || isProbeableGroup(primaryGroup)),
           authRequired: appStore.authRequired,
           busy: this.busy,
           reloading: this.reloading,
           onProbe: () => {
-            if (isProbeableGroup(primaryGroup)) void this.probeGroup(primaryGroup!);
-            else if (exit.memberTag) void this.probeActiveExit(exit.memberTag, exit.label);
+            if (exit.memberTag) void this.probeActiveExit(exit.memberTag, exit.label);
+            else if (isProbeableGroup(primaryGroup)) void this.probeGroup(primaryGroup!);
           },
           onReload: () => void this.doReload(),
           onSelectMode: (m) => void this.setMode(m),
@@ -259,8 +277,9 @@ export class NexusOverviewPage extends LitElement {
             totalDown: st?.download_bytes_total,
             rulesCount: appStore.latestRules.length,
             groupsCount: this.groups.length,
+            diagDegraded: degraded || appStore.restartRequired,
             onOpenConnections: () => appStore.requestNavigate('/connections'),
-            onOpenRules: () => appStore.requestNavigate('/services'),
+            onOpenRules: () => appStore.requestNavigate('/routing'),
             onOpenOutbounds: () => appStore.requestNavigate('/outbounds'),
             onOpenDiagnostics: () => appStore.requestNavigate('/diagnostics'),
           })}

@@ -182,6 +182,7 @@ export function formatErrorMessage(err: unknown, tr: Translator = t): string {
   if (status === 401 || low === 'unauthorized') return tr('err.unauthorized');
   if (status === 404 || low === 'not-found') return tr('err.notFound');
   if (low === 'reload-unavailable') return tr('overview.reloadRestartRequired');
+  if (low.endsWith('-unavailable') || low === 'unavailable') return tr('err.unavailable');
   if (status === 409 || low === 'reload-busy' || low.includes('busy')) return tr('err.busy');
   if (status === 400 || low.startsWith('invalid')) return tr('err.invalid');
   if (status === 408 || status === 504 || low.includes('timeout')) return tr('err.timeout');
@@ -195,4 +196,30 @@ export function paletteShortcutLabel(): string {
     if (/mac|iphone|ipad|ipod/i.test(plat)) return '⌘K';
   }
   return 'Ctrl+K';
+}
+
+export async function copyTextSafe(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to execCommand fallback on HTTP LAN origins
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
 }

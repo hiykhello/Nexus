@@ -14,8 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var controlHttpBaseUrl: String = "http://127.0.0.1:9090"
     private var ownerResolver: ConnectionOwnerResolver? = null
     private var askedNotificationPermission = false
+    private var pendingRunMode = AndroidRunMode.VPN
     private var pendingStartConfigPath: String? = null
     private var pendingFakeIpv6Pool: String = ""
     private var commandShortcutNonce by mutableIntStateOf(0)
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            launchVpnConsentOrStart()
+            if (pendingRunMode == AndroidRunMode.PROXY_ONLY) startVpnService() else launchVpnConsentOrStart()
         }
 
     private val exportBackupLauncher =
@@ -201,21 +202,20 @@ class MainActivity : ComponentActivity() {
 
             val themePreset = workspaceState.host.android.themePreset
             val effectiveDark = resolveEffectiveDarkTheme(themePreset, isSystemInDarkTheme())
-            SideEffect {
-                val barStyle = if (effectiveDark) {
-                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                }
+            val isEn = isEnglishLanguage(workspaceState.host.android.appLanguage)
+            LaunchedEffect(effectiveDark) {
+                val barStyle = if (effectiveDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 window.isNavigationBarContrastEnforced = false
             }
 
-            NexusTheme(
-                themePreset = themePreset,
-                dynamicColor = workspaceState.host.android.dynamicColor,
-                surfaceAlpha = workspaceState.host.android.surfaceAlpha,
-            ) {
+            CompositionLocalProvider(LocalNexusLang provides isEn) {
+                NexusTheme(
+                    themePreset = themePreset,
+                    dynamicColor = workspaceState.host.android.dynamicColor,
+                    surfaceAlpha = workspaceState.host.android.surfaceAlpha,
+                ) {
                 val running by NexusVpnService.runningState.collectAsStateWithLifecycle()
                 val tunnelState by NexusVpnService.tunnelState.collectAsStateWithLifecycle()
                 val startedAtMs by NexusVpnService.startedAtMs.collectAsStateWithLifecycle()
@@ -426,18 +426,18 @@ class MainActivity : ComponentActivity() {
                     logsStream = { since, level, search -> sseClient.streamLogs(since = since, level = level, search = search) },
                     onFetchLogs = { level, search ->
                         val reply = controlClient.fetchLogsJson(level = level, search = search, limit = 128)
-                        if (reply.ok) {
-                            OutboundJsonParser.parseLogs(reply.body).entries.map { e ->
-                                UiLogLine(seq = e.seq, text = "[${e.level}] ${e.domain}: ${e.message}")
-                            }
+                        if (reply.ok) OutboundJsonParser.parseLogs(reply.body).entries.map { e ->
+                            UiLogLine(seq = e.seq, text = "[${e.level}] ${e.domain}: ${e.message}")
                         } else emptyList()
                     },
                 )
+                }
             }
         }
     }
 
     private fun requestAndStartTunnel(runMode: AndroidRunMode) {
+        pendingRunMode = runMode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotificationPermission) {
             val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!granted) {

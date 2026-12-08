@@ -8,7 +8,9 @@ import desktop.workspace_models;
 import desktop.workspace_store;
 
 #include "../src/flagship_helpers.hpp"
+#include "../src/speed_wave.hpp"
 #include "../src/workspace_ui_helpers.hpp"
+#include "../src/workspace_form_builders.hpp"
 
 namespace {
     auto expect(bool cond, std::string_view msg) -> void {
@@ -168,6 +170,47 @@ namespace {
             "resolve_desktop_paths applies config_dir and cache_dir overrides");
         std::filesystem::remove_all(tmp_dir, ec);
     }
+
+    auto test_round3_gui_polish_invariants() -> void {
+        // 1. components.endpoints health parsed & reflected in runtime_has_degraded_component
+        auto m = desktop::parse_status_metrics_json(
+            R"({"active_sessions":1,"components":{"listeners":{"state":"running","healthy":true,"count":1},"dns":{"state":"running","healthy":true,"count":1},"tun":{"state":"disabled","healthy":true,"count":0},"endpoints":{"state":"degraded","healthy":false,"count":2,"detail":"wg0 down"}}})");
+        expect(m.has_value() && m->components.has_components && !m->components.endpoints.healthy && m->components.endpoints.count == 2,
+            "parse_status_metrics_json parses components.endpoints");
+        expect(desktop_ui_helpers::runtime_has_degraded_component(m->components),
+            "runtime_has_degraded_component detects degraded endpoints");
+
+        // 2. parse_outbounds_json extracts member protocol & kind
+        auto grps = desktop::parse_outbounds_json(
+            R"({"groups":[{"name":"proxy","mode":"selector","selected":"hk-1","members":[{"name":"hk-1","state":"up","protocol":"vless","kind":"outbound","latency_ms":42},{"name":"wg-0","state":"down","type":"wireguard","kind":"endpoint"}]}]})");
+        expect(grps.size() == 1 && grps[0].members.size() == 2, "parse_outbounds_json parses 2 members");
+        expect(grps[0].members[0].protocol == "vless" && grps[0].members[0].kind == "outbound", "member 0 protocol/kind parsed");
+        expect(grps[0].members[1].protocol == "wireguard" && grps[0].members[1].kind == "endpoint", "member 1 type/kind parsed");
+        expect(desktop_ui_helpers::is_timeout_member_state(grps[0].members[1].state), "down state classified as timeout/failed");
+
+        // 3. DualWavePaths.has_signal distinguishes idle zeros from live traffic
+        std::vector<double> idle(60, 0.0);
+        auto w0 = desktop_ui_helpers::build_dual_speed_wave_paths(idle, idle, 60, 8.0, 560.0, 172.0);
+        expect(!w0.has_signal, "idle 60-slot samples report has_signal=false");
+        std::vector<double> active = idle;
+        active.back() = 128.0;
+        auto w1 = desktop_ui_helpers::build_dual_speed_wave_paths(active, idle, 60, 8.0, 560.0, 172.0);
+        expect(w1.has_signal, "non-zero samples report has_signal=true");
+
+        // 4. Custom-node edit rejection uses Subscription terminology (never Group/分组)
+        desktop::OutboundItem custom{};
+        custom.id = "ob-c1"; custom.kind = "custom_kdl"; custom.custom_kdl = "outbound \"ob-c1\" {}";
+        custom.node.protocol = "openvpn-client"; custom.node.server = "1.2.3.4"; custom.node.port = 1194;
+        desktop_ui_helpers::OutboundFormDraft changed{};
+        changed.proto = "openvpn-client"; changed.host = "5.6.7.8"; changed.port = "1194";
+        std::unordered_set<std::string> ids{"ob-c1"};
+        auto err_zh = desktop_ui_helpers::apply_outbound_form_edit(custom, changed, ids, 1, false);
+        expect(!err_zh && err_zh.error().contains("订阅") && !err_zh.error().contains("分组"),
+            "ZH custom node edit error uses 订阅 and forbids 分组");
+        auto err_en = desktop_ui_helpers::apply_outbound_form_edit(custom, changed, ids, 1, true);
+        expect(!err_en && err_en.error().contains("subscription") && !err_en.error().contains("group"),
+            "EN custom node edit error uses subscription and forbids group");
+    }
 }
 
 auto main() -> int {
@@ -176,6 +219,7 @@ auto main() -> int {
         test_explain_rule_index_and_probe_domain();
         test_shortcuts_prefs_persistence();
         test_sanitized_path_errors_and_overrides();
+        test_round3_gui_polish_invariants();
         std::println("nexus-desktop-r2-gui-polish-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {

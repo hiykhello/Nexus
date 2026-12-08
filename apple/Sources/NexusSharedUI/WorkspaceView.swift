@@ -82,7 +82,7 @@ public struct ProxiesNodesPane: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    NexusBentoSearchField("搜索节点、协议、地址…", text: $searchText, accessibilityLabel: "搜索节点", focus: $isSearchFocused)
+                    NexusBentoSearchField("搜索出站、协议、地址…", text: $searchText, accessibilityLabel: "搜索出站", focus: $isSearchFocused)
                     Button {
                         newNodeInitialCategory = scopeFilter == "__endpoints__" ? .l3Endpoint : .proxy
                         showNewNodeSheet = true
@@ -123,14 +123,14 @@ public struct ProxiesNodesPane: View {
 
             if workspace.outbounds.isEmpty {
                 ContentUnavailableView {
-                    Label("暂无节点", systemImage: "tray")
+                    Label("暂无出站", systemImage: "tray")
                 } actions: {
                     HStack(spacing: 10) {
                         Button {
                             newNodeInitialCategory = .proxy
                             showNewNodeSheet = true
                         } label: {
-                            Label("新建节点", systemImage: "plus")
+                            Label("新建出站", systemImage: "plus")
                         }
                         .buttonStyle(NexusProminentButtonStyle())
 
@@ -146,7 +146,7 @@ public struct ProxiesNodesPane: View {
                 .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
             } else if filtered.isEmpty {
                 ContentUnavailableView {
-                    Label("无匹配节点", systemImage: "magnifyingglass")
+                    Label("无匹配出站", systemImage: "magnifyingglass")
                 } actions: {
                     Button("重置筛选") {
                         searchText = ""
@@ -176,12 +176,12 @@ public struct ProxiesNodesPane: View {
                             )
                             .contextMenu {
                                 if ob.kind == .protocol {
-                                    Button("编辑节点") { editingOutbound = ob }
+                                    Button("编辑出站") { editingOutbound = ob }
                                 }
                                 Button("设置前置") { detourPickerOutbound = ob }
-                                Button(ob.pinned ? "取消置顶" : "置顶节点") { onTogglePinOutbound(ob.id) }
+                                Button(ob.pinned ? "取消置顶" : "置顶出站") { onTogglePinOutbound(ob.id) }
                                 Divider()
-                                Button("删除节点", role: .destructive) { pendingDeleteOutbound = ob }
+                                Button("删除出站", role: .destructive) { pendingDeleteOutbound = ob }
                             }
                         }
                     }
@@ -259,7 +259,7 @@ public struct ProxiesNodesPane: View {
             )
         }
         .confirmationDialog(
-            "删除节点“\(pendingDeleteOutbound?.displayName ?? "")”？",
+            "删除出站“\(pendingDeleteOutbound?.displayName ?? "")”？",
             isPresented: Binding(
                 get: { pendingDeleteOutbound != nil },
                 set: { if !$0 { pendingDeleteOutbound = nil } }
@@ -406,7 +406,7 @@ private struct OutboundNodeRow: View {
                 systemImage: "pencil",
                 tint: theme.secondaryInk,
                 fill: theme.cardSurface,
-                tooltip: "编辑节点",
+                tooltip: "编辑出站",
                 action: onEdit
             )
         }
@@ -428,7 +428,7 @@ private struct OutboundNodeRow: View {
             systemImage: "trash",
             tint: theme.danger,
             fill: theme.danger.opacity(theme.pillFillOpacity),
-            tooltip: "删除节点",
+            tooltip: "删除出站",
             role: .destructive,
             action: onDelete
         )

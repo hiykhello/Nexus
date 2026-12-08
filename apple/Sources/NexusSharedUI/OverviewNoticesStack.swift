@@ -11,6 +11,7 @@ public struct OverviewNoticesStack: View {
     public let components: RuntimeComponentsSnapshot
     public let cacheActionMessage: String?
     public let actionErrorMessage: String?
+    public let onRestartCore: (() -> Void)?
     public let onDismissError: () -> Void
     public let onRetryError: (() -> Void)?
     @Environment(\.nexusTheme) private var theme
@@ -22,6 +23,7 @@ public struct OverviewNoticesStack: View {
         components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
         cacheActionMessage: String? = nil,
         actionErrorMessage: String? = nil,
+        onRestartCore: (() -> Void)? = nil,
         onDismissError: @escaping () -> Void = {},
         onRetryError: (() -> Void)? = nil
     ) {
@@ -31,6 +33,7 @@ public struct OverviewNoticesStack: View {
         self.components = components
         self.cacheActionMessage = cacheActionMessage
         self.actionErrorMessage = actionErrorMessage
+        self.onRestartCore = onRestartCore
         self.onDismissError = onDismissError
         self.onRetryError = onRetryError
     }
@@ -48,7 +51,8 @@ public struct OverviewNoticesStack: View {
                     RuntimeHealthNoticeBanner(
                         restartRequired: restartRequired,
                         restartReasons: restartReasons,
-                        components: components
+                        components: components,
+                        onRestartCore: onRestartCore
                     )
                 }
 
@@ -73,11 +77,25 @@ public struct OverviewNoticesStack: View {
 }
 
 /// Concise runtime-health / restart-required notice rendered ONLY when degraded or restart is needed.
-private struct RuntimeHealthNoticeBanner: View {
-    let restartRequired: Bool
-    let restartReasons: [String]
-    let components: RuntimeComponentsSnapshot
+public struct RuntimeHealthNoticeBanner: View {
+    public let restartRequired: Bool
+    public let restartReasons: [String]
+    public let components: RuntimeComponentsSnapshot
+    public let onRestartCore: (() -> Void)?
     @Environment(\.nexusTheme) private var theme
+    @Environment(\.nexusIsEnglish) private var isEn
+
+    public init(
+        restartRequired: Bool,
+        restartReasons: [String],
+        components: RuntimeComponentsSnapshot,
+        onRestartCore: (() -> Void)? = nil
+    ) {
+        self.restartRequired = restartRequired
+        self.restartReasons = restartReasons
+        self.components = components
+        self.onRestartCore = onRestartCore
+    }
 
     private var isDegraded: Bool { !components.allHealthy }
     private var accent: Color { isDegraded ? theme.danger : theme.warning }
@@ -86,20 +104,20 @@ private struct RuntimeHealthNoticeBanner: View {
         var parts: [String] = []
         if isDegraded {
             let degraded = components.degradedSummaries
-            parts.append(degraded.isEmpty ? "部分异常" : degraded.joined(separator: "、"))
+            parts.append(degraded.isEmpty ? nxL("部分异常", "Component degraded", isEnglish: isEn) : degraded.joined(separator: isEn ? ", " : "、"))
         }
         if restartRequired {
             if restartReasons.isEmpty {
-                parts.append("需重启生效")
+                parts.append(nxL("需重启生效", "Restart required", isEnglish: isEn))
             } else {
-                let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle).joined(separator: "、")
-                parts.append("需重启生效（\(names)）")
+                let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle).joined(separator: isEn ? ", " : "、")
+                parts.append(isEn ? "Restart required (\(names))" : "需重启生效（\(names)）")
             }
         }
         return parts.joined(separator: " · ")
     }
 
-    var body: some View {
+    public var body: some View {
         HStack(spacing: 8) {
             Image(systemName: isDegraded ? "exclamationmark.octagon.fill" : "arrow.clockwise.circle.fill")
                 .font(.caption.weight(.semibold))
@@ -110,11 +128,20 @@ private struct RuntimeHealthNoticeBanner: View {
                 .foregroundStyle(Color.primary)
                 .lineLimit(2)
             Spacer(minLength: 4)
+            if restartRequired, let onRestartCore {
+                Button(nxL("立即重启", "Restart", isEnglish: isEn), action: onRestartCore)
+                    .buttonStyle(.bordered)
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    #else
+                    .controlSize(.small)
+                    #endif
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(accent.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 #endif

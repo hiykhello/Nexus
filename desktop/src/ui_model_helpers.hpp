@@ -27,7 +27,7 @@ namespace desktop_ui_helpers {
     inline auto is_timeout_member_item(nexus_ui::OutboundMemberItem const& m) noexcept -> bool {
         if (m.latency_ms > 0) return false;
         std::string_view st(m.state);
-        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "unhealthy";
+        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "unhealthy" || st == "down";
     }
 
     inline auto member_sort_label(nexus_ui::OutboundMemberItem const& m) -> std::string {
@@ -176,6 +176,13 @@ namespace desktop_ui_helpers {
 
         auto sync_selected_to_ui(nexus_ui::AppWindow& ui) const -> void {
             auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+            int proxy_cnt = 0, direct_cnt = 0;
+            for (auto const& c : raw) {
+                if (c.outbound == "direct" || c.outbound == "DIRECT" || c.path == "direct") ++direct_cnt;
+                else ++proxy_cnt;
+            }
+            cs.set_conn_proxy_count(proxy_cnt);
+            cs.set_conn_direct_count(direct_cnt);
             if (selected_id.empty()) {
                 if (!cs.get_live_conn_id().empty()) cs.set_live_conn_id(slint::SharedString(""));
                 return;
@@ -292,7 +299,7 @@ namespace desktop_ui_helpers {
         std::string active_node(ui.get_active_node());
         auto const& cs = ui.global<nexus_ui::ControlInspectState>();
         bool comp_degraded = cs.get_runtime_health_available() &&
-            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy() || !cs.get_endpoints_healthy());
         bool degraded = running && (!std::string_view(ui.get_core_error_message()).empty()
             || comp_degraded || (!active_node.empty() && active_lat == 0));
 

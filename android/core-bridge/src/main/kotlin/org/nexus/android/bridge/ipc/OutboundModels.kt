@@ -9,6 +9,20 @@ data class OutboundMemberSnapshot(
     val latencyMs: Long,
     val selected: Boolean,
     val overridden: Boolean,
+    val protocol: String = "",
+    val kind: String = "",
+    val breakerOpen: Boolean = false,
+) {
+    val label: String get() = displayName.ifBlank { name }
+}
+
+data class EndpointStatusSnapshot(
+    val name: String,
+    val displayName: String = "",
+    val kind: String = "",
+    val state: String = "unknown",
+    val detail: String = "",
+    val addresses: List<String> = emptyList(),
 ) {
     val label: String get() = displayName.ifBlank { name }
 }
@@ -56,7 +70,23 @@ data class ActiveConnectionSnapshot(
     val durationMs: Long = 0L,
     val canClose: Boolean = false,
 ) {
-    val outboundLabel: String get() = outboundDisplayName.ifBlank { outbound.ifEmpty { path } }
+    val outboundLabel: String
+        get() = normalizeOutboundLabel(outboundDisplayName, outbound.ifEmpty { path })
+}
+
+internal fun normalizeOutboundLabel(displayName: String, raw: String): String {
+    val cleanDisplay = displayName.trim()
+    if (cleanDisplay.isNotEmpty()) {
+        return when (cleanDisplay.lowercase()) {
+            "proxy", "grp_proxy" -> "默认"
+            else -> cleanDisplay
+        }
+    }
+    val cleanRaw = raw.trim()
+    return when (cleanRaw.lowercase()) {
+        "proxy", "grp_proxy" -> "默认"
+        else -> cleanRaw.removePrefix("ob_").removePrefix("grp_").ifBlank { cleanRaw }
+    }
 }
 
 data class LogRingEntry(
@@ -173,6 +203,9 @@ object OutboundJsonParser {
                                     latencyMs = m.optLong("latency_ms", -1L),
                                     selected = isSelected,
                                     overridden = isSelected && manualOverride,
+                                    protocol = m.optString("type").ifEmpty { m.optString("protocol") },
+                                    kind = m.optString("kind", ""),
+                                    breakerOpen = m.optBoolean("breaker_open", false),
                                 ),
                             )
                         }
@@ -187,6 +220,37 @@ object OutboundJsonParser {
                         selectedDisplayName = selectedDisplayName,
                         manualOverride = manualOverride,
                         members = members,
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    fun parseEndpoints(jsonText: String): List<EndpointStatusSnapshot> = runCatching {
+        val root = JSONObject(jsonText)
+        val arr = root.optJSONArray("endpoints") ?: return@runCatching emptyList()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").ifEmpty { obj.optString("tag") }
+                if (name.isEmpty()) continue
+                val addrsArr = obj.optJSONArray("addresses")
+                val addrs = buildList {
+                    if (addrsArr != null) {
+                        for (j in 0 until addrsArr.length()) {
+                            val a = addrsArr.optString(j).trim()
+                            if (a.isNotEmpty()) add(a)
+                        }
+                    }
+                }
+                add(
+                    EndpointStatusSnapshot(
+                        name = name,
+                        displayName = obj.optString("display_name", ""),
+                        kind = obj.optString("kind").ifEmpty { obj.optString("type") },
+                        state = obj.optString("state", "unknown"),
+                        detail = obj.optString("detail").ifEmpty { obj.optString("last_error") },
+                        addresses = addrs,
                     ),
                 )
             }

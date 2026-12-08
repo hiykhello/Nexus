@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  copyTextSafe,
   formatCacheCleared,
   formatErrorMessage,
   getLatencyTier,
@@ -9,6 +10,7 @@ import {
   type DnsQueryResponse,
   type DnsRecordType,
 } from '../api.ts';
+import { hasFakeIpAnswer } from '../components/palette-logic.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -117,6 +119,7 @@ export class NexusDnsQueryCard extends LitElement {
   @state() private toastKind: 'ok' | 'err' = 'ok';
 
   private unsubs: (() => void)[] = [];
+  private queryAbort: AbortController | null = null;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -129,6 +132,8 @@ export class NexusDnsQueryCard extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.queryAbort?.abort();
+    this.queryAbort = null;
     for (const u of this.unsubs) u();
     this.unsubs = [];
   }
@@ -148,15 +153,18 @@ export class NexusDnsQueryCard extends LitElement {
 
   private async runQuery(): Promise<void> {
     const name = this.domain.trim();
-    if (!name || this.querying) return;
+    if (!name) return;
+    this.queryAbort?.abort();
+    const ctrl = new AbortController();
+    this.queryAbort = ctrl;
     this.querying = true;
     this.toast = '';
     try {
-      const resp = await nexusApi.dnsQuery({
-        name,
-        type: this.qtype,
-        server: this.server.trim() || undefined,
-      });
+      const resp = await nexusApi.dnsQuery(
+        { name, type: this.qtype, server: this.server.trim() || undefined },
+        ctrl.signal,
+      );
+      if (this.queryAbort !== ctrl) return;
       this.result = resp;
       const key = `${name}|${this.qtype}`;
       this.recent = [
@@ -164,10 +172,14 @@ export class NexusDnsQueryCard extends LitElement {
         ...this.recent.filter((r) => `${r.name}|${r.type}` !== key),
       ].slice(0, 5);
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       this.toast = formatErrorMessage(err);
       this.toastKind = 'err';
     } finally {
-      this.querying = false;
+      if (this.queryAbort === ctrl) {
+        this.queryAbort = null;
+        this.querying = false;
+      }
     }
   }
 
@@ -201,14 +213,14 @@ export class NexusDnsQueryCard extends LitElement {
   }
 
   private async copyAnswer(text: string, idx: number): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyTextSafe(text)) {
       this.copiedIdx = idx;
       setTimeout(() => {
         if (this.copiedIdx === idx) this.copiedIdx = -1;
       }, 1400);
-    } catch {
-      // clipboard unavailable
+    } else {
+      this.toast = t('common.copyFailed');
+      this.toastKind = 'err';
     }
   }
 
@@ -316,6 +328,7 @@ export class NexusDnsQueryCard extends LitElement {
                     <strong class="mono">${r.name}</strong>
                     <span class="badge accent">${r.type}</span>
                     <span class="badge ${rcodeClass}">${r.rcode_name}</span>
+                    ${hasFakeIpAnswer(r) ? html`<span class="badge warn">${t('palette.fakeip')}</span>` : ''}
                   </div>
                   <div class="row mono">
                     <span class="muted tabular">${t('dns.col.ttl')} ${r.ttl}s</span>

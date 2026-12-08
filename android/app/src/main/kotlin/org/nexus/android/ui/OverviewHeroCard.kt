@@ -63,6 +63,7 @@ data class ActiveExitSummary(
     val memberDisplayName: String = "",
     val latencyMs: Long = -1L,
     val state: String = "unknown",
+    val protocol: String = "",
 ) {
     val displayLabel: String get() = memberDisplayName.ifBlank { memberName }
     val groupLabel: String get() = formatCanonicalGroupLabel(groupTag, groupDisplayName)
@@ -89,10 +90,14 @@ internal fun FiveStateHeroCard(
     errorDetail: String,
     outboundMode: String = "rule",
     listenSummary: String = "",
+    isExpanded: Boolean = false,
+    isProbingExit: Boolean = false,
     onStartStop: () -> Unit,
     onSwitchOutboundMode: (String) -> Unit = {},
     onSelectRoutingScheme: (String) -> Unit = {},
     onOpenProxies: () -> Unit,
+    onProbeActiveExit: (() -> Unit)? = null,
+    onCopyListen: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
@@ -112,30 +117,36 @@ internal fun FiveStateHeroCard(
     }
 
     val statusTitle = when (heroState) {
-        HeroConnectionState.STANDBY -> "已停止"
-        HeroConnectionState.STARTING -> "连接中"
-        HeroConnectionState.CONNECTED -> if (powerSave) "已连接 · 省电" else "已连接"
-        HeroConnectionState.DEGRADED -> "线路波动"
-        HeroConnectionState.ERROR -> "连接异常"
+        HeroConnectionState.STANDBY -> nxT("已停止", "Stopped")
+        HeroConnectionState.STARTING -> nxT("连接中", "Starting")
+        HeroConnectionState.CONNECTED -> if (powerSave) nxT("已连接 · 省电", "Connected · Low Power") else nxT("已连接", "Connected")
+        HeroConnectionState.DEGRADED -> nxT("线路波动", "Degraded")
+        HeroConnectionState.ERROR -> nxT("连接异常", "Error")
     }
 
     val isDirect = isLive && outboundMode.equals("direct", ignoreCase = true)
     val focalTitle = when {
-        isDirect -> "直连"
+        isDirect -> nxT("直连", "Direct")
         isLive && activeExit.displayLabel.isNotEmpty() -> activeExit.displayLabel
         activeTargetTitle.isNotEmpty() -> activeTargetTitle
-        else -> "未选择"
+        else -> nxT("未选择", "Unselected")
     }
     val showRtt = isLive && !isDirect && (activeExit.latencyMs >= 0L || isLatencyFailed(activeExit.latencyMs, activeExit.state))
+    val customGroup = activeExit.groupLabel.takeIf { it.isNotBlank() && it != "默认" && !it.equals("Default", true) }.orEmpty()
+    val protoLabel = activeExit.protocol.trim().uppercase()
     val subLine = when {
         isError && errorDetail.isNotBlank() -> errorDetail
-        isDirect -> "直连出口"
-        isLive && uptimeMs > 0L -> buildString {
-            append(formatDurationClock(uptimeMs))
-            if (listenSummary.isNotBlank()) append(" · $listenSummary")
-        }
-        listenSummary.isNotBlank() -> listenSummary
-        else -> if (isLive) "核心运行中" else "待机"
+        isDirect -> nxT("直连出口", "Direct egress")
+        isExpanded -> buildList {
+            if (protoLabel.isNotEmpty()) add(protoLabel)
+            if (customGroup.isNotEmpty()) add(customGroup)
+        }.joinToString(" · ")
+        isLive -> buildList {
+            if (protoLabel.isNotEmpty()) add(protoLabel)
+            if (uptimeMs > 0L) add(formatDurationClock(uptimeMs))
+            if (listenSummary.isNotBlank()) add(listenSummary)
+        }.joinToString(" · ")
+        else -> listenSummary
     }
 
     val buttonBgTarget = when (heroState) {
@@ -159,10 +170,10 @@ internal fun FiveStateHeroCard(
     val circularPowerButton: @Composable () -> Unit = {
         val pwrInteraction = remember { MutableInteractionSource() }
         val actionDesc = when {
-            isStarting -> "连接中"
-            isError -> "重试连接"
-            isLive -> "断开连接"
-            else -> "启动连接"
+            isStarting -> nxT("连接中", "Starting")
+            isError -> nxT("重试连接", "Retry connection")
+            isLive -> nxT("断开连接", "Disconnect")
+            else -> nxT("启动连接", "Connect")
         }
         Surface(
             onClick = {
@@ -222,11 +233,25 @@ internal fun FiveStateHeroCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (showRtt) {
-                    LatencyReadoutText(
-                        latencyMs = activeExit.latencyMs,
-                        state = activeExit.state,
-                    )
+                if (showRtt && !isExpanded) {
+                    val canProbe = onProbeActiveExit != null && !isProbingExit
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .then(
+                                if (canProbe) Modifier.clickable(onClickLabel = nxT("测速", "Probe latency")) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onProbeActiveExit()
+                                } else Modifier,
+                            )
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        if (isProbingExit) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.6.dp, color = scheme.primary)
+                        } else {
+                            LatencyReadoutText(latencyMs = activeExit.latencyMs, state = activeExit.state)
+                        }
+                    }
                 }
             }
 
@@ -239,13 +264,80 @@ internal fun FiveStateHeroCard(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Text(
-                text = subLine,
-                style = if (isError) MaterialTheme.typography.bodySmall else NexusNumericStyles.monoBadge,
-                color = if (isError) ext.danger else ext.muted,
-                maxLines = if (isError) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (subLine.isNotEmpty()) {
+                val copyableListen = !isExpanded && !isError && !isDirect && listenSummary.isNotBlank() && onCopyListen != null
+                Text(
+                    text = subLine,
+                    style = if (isError) MaterialTheme.typography.bodySmall else NexusNumericStyles.monoBadge,
+                    color = if (isError) ext.danger else ext.muted,
+                    maxLines = if (isError) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (copyableListen) {
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClickLabel = nxT("复制监听地址", "Copy listen address")) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyListen(listenSummary)
+                            }
+                            .padding(vertical = 1.dp)
+                    } else Modifier,
+                )
+            }
+        }
+    }
+
+    val expandedTelemetryColumn: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (isLive && !isDirect) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .then(
+                            if (onProbeActiveExit != null && !isProbingExit) {
+                                Modifier.clickable(onClickLabel = nxT("测速", "Probe latency")) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onProbeActiveExit()
+                                }
+                            } else Modifier,
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    if (isProbingExit) {
+                        CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = scheme.primary)
+                    } else {
+                        LatencyReadoutText(latencyMs = activeExit.latencyMs, state = activeExit.state)
+                    }
+                }
+            }
+            if (listenSummary.isNotBlank()) {
+                Text(
+                    text = listenSummary,
+                    style = NexusNumericStyles.monoBadge,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .then(
+                            if (onCopyListen != null) Modifier.clickable(onClickLabel = nxT("复制监听地址", "Copy listen address")) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopyListen(listenSummary)
+                            } else Modifier,
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            if (isLive && uptimeMs > 0L) {
+                Text(
+                    text = formatDurationClock(uptimeMs),
+                    style = NexusNumericStyles.monoBadge,
+                    color = ext.muted,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
         }
     }
 
@@ -281,6 +373,7 @@ internal fun FiveStateHeroCard(
                 ) {
                     circularPowerButton()
                     focalBlock(Modifier.weight(1f))
+                    if (isExpanded) expandedTelemetryColumn()
                 }
             }
 
@@ -290,7 +383,7 @@ internal fun FiveStateHeroCard(
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
-                    text = "路由模式",
+                    text = nxT("路由模式", "Routing Mode"),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurfaceVariant,
@@ -307,7 +400,7 @@ internal fun FiveStateHeroCard(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         EmbeddedModeSegment(
-                            label = "规则",
+                            label = nxT("规则", "Rule"),
                             selected = !outboundMode.equals("global", true) && !outboundMode.equals("direct", true),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -316,7 +409,7 @@ internal fun FiveStateHeroCard(
                             modifier = Modifier.weight(1f),
                         )
                         EmbeddedModeSegment(
-                            label = "全局",
+                            label = nxT("全局", "Global"),
                             selected = outboundMode.equals("global", true),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -325,7 +418,7 @@ internal fun FiveStateHeroCard(
                             modifier = Modifier.weight(1f),
                         )
                         EmbeddedModeSegment(
-                            label = "直连",
+                            label = nxT("直连", "Direct"),
                             selected = outboundMode.equals("direct", true),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

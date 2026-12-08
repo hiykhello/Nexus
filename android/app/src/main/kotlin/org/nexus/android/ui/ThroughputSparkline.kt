@@ -87,10 +87,15 @@ fun ThroughputSparklineCard(
     val rxStroke = remember(rxStrokePx) { Stroke(width = rxStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
     val txStroke = remember(txStrokePx) { Stroke(width = txStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round) }
 
+    val uploadLabel = nxT("上传速率", "Upload")
+    val downloadLabel = nxT("下载速率", "Download")
     val a11ySummary = if (running) {
-        "上传 ${formatTrafficRate(uploadRateBps)}，下载 ${formatTrafficRate(downloadRateBps)}"
+        nxT(
+            "上传 ${formatTrafficRate(uploadRateBps)}，下载 ${formatTrafficRate(downloadRateBps)}",
+            "Upload ${formatTrafficRate(uploadRateBps)}, Download ${formatTrafficRate(downloadRateBps)}",
+        )
     } else {
-        "速率待机"
+        nxT("速率待机", "Idle")
     }
 
     Surface(
@@ -115,14 +120,14 @@ fun ThroughputSparklineCard(
                 ) {
                     DualRateHeaderItem(
                         arrow = "↑",
-                        label = "上传速率",
+                        label = uploadLabel,
                         rateBps = if (running) uploadRateBps else 0L,
                         tintFg = ext.telemetryUpload,
                         tintBg = ext.telemetryUploadContainer,
                     )
                     DualRateHeaderItem(
                         arrow = "↓",
-                        label = "下载速率",
+                        label = downloadLabel,
                         rateBps = if (running) downloadRateBps else 0L,
                         tintFg = ext.telemetryDownload,
                         tintBg = ext.telemetryDownloadContainer,
@@ -136,14 +141,14 @@ fun ThroughputSparklineCard(
                 ) {
                     DualRateHeaderItem(
                         arrow = "↑",
-                        label = "上传速率",
+                        label = uploadLabel,
                         rateBps = if (running) uploadRateBps else 0L,
                         tintFg = ext.telemetryUpload,
                         tintBg = ext.telemetryUploadContainer,
                     )
                     DualRateHeaderItem(
                         arrow = "↓",
-                        label = "下载速率",
+                        label = downloadLabel,
                         rateBps = if (running) downloadRateBps else 0L,
                         tintFg = ext.telemetryDownload,
                         tintBg = ext.telemetryDownloadContainer,

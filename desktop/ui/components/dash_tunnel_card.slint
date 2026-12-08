@@ -63,10 +63,11 @@ component HeroMetaRow inherits Rectangle {
     background: (root.clickable && ta.has-hover) ? Theme.well-bg : transparent;
     animate background { duration: Motion.fast; }
 
-    accessible-role: button;
-    accessible-enabled: root.clickable;
-    accessible-label: root.label + ": " + root.value;
-    accessible-action-default => { if (root.clickable) { root.clicked(); } }
+    if root.clickable : Rectangle {
+        accessible-role: button;
+        accessible-label: root.label + ": " + root.value;
+        accessible-action-default => { root.clicked(); }
+    }
 
     fs := FocusScope {
         enabled: root.clickable;
@@ -116,19 +117,24 @@ export component DashboardTunnelCard inherits Rectangle {
     in property <string> active-node: "";
     in property <int> active-node-latency-ms: -1;
     in property <string> listen-summary: "";
+    in property <string> selected-group-name: "";
+    in property <bool> selected-group-canonical: true;
     in property <string> core-error-message: "";
     in property <string> hero-state-override: "";
 
     callback toggle-core();
     callback switch-outbound-mode(string);
-    callback copy-proxy-env();
+    callback copy-listen();
     callback probe-active();
     callback open-proxies();
 
     property <bool> is-error: root.hero-state-override == "error" || root.core-error-message != "";
     property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
-        && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy);
+        && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy
+            || !ControlInspectState.tun-healthy || !ControlInspectState.endpoints-healthy);
     property <bool> needs-restart: root.core-running && ControlInspectState.restart-required;
+    property <bool> show-custom-group-meta: WorkspaceState.ws-groups.length > 1
+        && !root.selected-group-canonical && root.selected-group-name != "" && root.selected-group-name != "Proxy";
     property <string> exit-title:
         root.core-running && root.outbound-mode == "direct" ? I18n.t("直连", "Direct")
         : root.active-node != "" ? root.active-node
@@ -138,8 +144,7 @@ export component DashboardTunnelCard inherits Rectangle {
     property <string> tech-subtitle:
         root.is-error && root.core-error-message != "" ? root.core-error-message
         : root.core-running && root.outbound-mode == "direct" ? I18n.t("直连出口", "Direct egress")
-        : WorkspaceState.active-outbound-proto != "" ? WorkspaceState.active-outbound-proto
-        : root.core-running ? I18n.t("核心运行中", "Core active") : I18n.t("待机", "Standby");
+        : WorkspaceState.active-outbound-proto;
     property <length> power-sz: root.compact ? 56px : 64px;
 
     border-radius: Theme.radius-card;
@@ -311,7 +316,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
+                if root.tech-subtitle != "" : HorizontalLayout {
                     padding-left: 4px;
                     Text {
                         text: root.tech-subtitle;
@@ -346,13 +351,17 @@ export component DashboardTunnelCard inherits Rectangle {
                     value: root.listen-summary != "" ? root.listen-summary : "--";
                     value-color: root.listen-summary != "" ? Theme.text-primary-color : Theme.text-muted;
                     clickable: root.listen-summary != "";
-                    clicked => { root.copy-proxy-env(); }
+                    clicked => { root.copy-listen(); }
                 }
 
                 HeroMetaRow {
-                    label: I18n.t("时长", "Uptime");
-                    value: root.core-running && root.core-uptime != "" ? root.core-uptime : "--";
-                    value-color: root.core-running && root.core-uptime != "" ? Theme.text-secondary : Theme.text-muted;
+                    label: root.show-custom-group-meta ? I18n.t("策略", "Group") : I18n.t("时长", "Uptime");
+                    value: root.show-custom-group-meta ? root.selected-group-name
+                        : (root.core-running && root.core-uptime != "" ? root.core-uptime : "--");
+                    value-color: root.show-custom-group-meta ? Theme.text-primary-color
+                        : (root.core-running && root.core-uptime != "" ? Theme.text-secondary : Theme.text-muted);
+                    clickable: root.show-custom-group-meta;
+                    clicked => { root.open-proxies(); }
                 }
             }
         }
@@ -374,7 +383,13 @@ export component DashboardTunnelCard inherits Rectangle {
                 value: root.listen-summary != "" ? root.listen-summary : "--";
                 value-color: root.listen-summary != "" ? Theme.text-primary-color : Theme.text-muted;
                 clickable: root.listen-summary != "";
-                clicked => { root.copy-proxy-env(); }
+                clicked => { root.copy-listen(); }
+            }
+            HeroMetaRow {
+                horizontal-stretch: 1;
+                label: I18n.t("时长", "Up");
+                value: root.core-running && root.core-uptime != "" ? root.core-uptime : "--";
+                value-color: root.core-running && root.core-uptime != "" ? Theme.text-secondary : Theme.text-muted;
             }
         }
 

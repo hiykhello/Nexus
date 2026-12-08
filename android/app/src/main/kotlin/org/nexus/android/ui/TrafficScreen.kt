@@ -16,10 +16,8 @@ import kotlinx.coroutines.flow.Flow
 import org.nexus.android.bridge.ipc.ActiveConnectionSnapshot
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 
-private val TRAFFIC_SUB_TABS = listOf("连接", "日志")
-
 /**
- * Tab 4 — Traffic (`流量`): segmented switcher hosting `连接 | 日志`.
+ * Tab 4 — Monitor (`监控`): segmented switcher hosting `连接 | 日志`.
  */
 @Composable
 fun TrafficScreen(
@@ -72,7 +70,7 @@ fun TrafficScreen(
             .imePadding(),
     ) {
         SegmentedSubTabBar(
-            tabs = TRAFFIC_SUB_TABS,
+            tabs = listOf(nxT("连接", "Connections"), nxT("日志", "Logs")),
             selectedIndex = subTab,
             onSelect = onSelectSubTab,
             modifier = Modifier.padding(start = startPad, end = endPad, top = topPad, bottom = 6.dp),

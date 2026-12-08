@@ -137,7 +137,7 @@ internal fun GroupEditorSheet(
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EditorChoiceChip("不启用", selected = filterScope.isEmpty()) { filterScope = "" }
                 EditorChoiceChip("全部订阅", selected = filterScope == "*") { filterScope = "*" }
-                EditorChoiceChip("手动节点", selected = filterScope == "manual") { filterScope = "manual" }
+                EditorChoiceChip("手动出站", selected = filterScope == "manual") { filterScope = "manual" }
                 workspaceState.document.subscriptions.forEach { sub ->
                     EditorChoiceChip(sub.displayName, selected = filterScope == sub.id) { filterScope = sub.id }
                 }

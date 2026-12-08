@@ -17,7 +17,9 @@ internal enum LogSeverityFormatting {
     static func shortBadge(_ rawLevel: String) -> String {
         switch rawLevel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "all": return "全部"
-        case "error", "fatal": return "ERR"
+        case "off": return "OFF"
+        case "fatal": return "FTL"
+        case "error": return "ERR"
         case "warn", "warning": return "WRN"
         case "info": return "INF"
         case "debug": return "DBG"
@@ -31,6 +33,7 @@ internal enum LogSeverityFormatting {
 /// with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge and zero left edge vertical bars.
 internal struct LogRowCard: View {
     let entry: LogRingEntry
+    @State private var copied = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
@@ -73,6 +76,30 @@ internal struct LogRowCard: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(theme.secondaryInk)
                 .padding(.top, 2)
+
+            Button {
+                NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
+                copied = true
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(copied ? theme.signalEmerald : theme.secondaryInk)
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                    #else
+                    .frame(width: 22, height: 22)
+                    #endif
+            }
+            .buttonStyle(.plain)
+            .nexusTooltip(copied ? "已复制" : "复制此条")
+            .accessibilityLabel("复制日志")
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            copied = false
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

@@ -370,8 +370,16 @@ namespace desktop_ui_helpers {
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             if (g.get_udp_probe_busy()) return;
             std::string kind(kind_s);
-            std::string socks5 = (ctx.supervisor.running() && ctx.host.enable_mixed && !ctx.host.mixed_listen.empty())
-                ? normalize_socks5_probe_endpoint(ctx.host.mixed_listen) : std::string{};
+            std::string socks5;
+            if (ctx.supervisor.running()) {
+                if (ctx.host.enable_mixed && !ctx.host.mixed_listen.empty()) {
+                    socks5 = normalize_socks5_probe_endpoint(ctx.host.mixed_listen);
+                } else if (ctx.host.enable_socks && !ctx.host.socks_listen.empty()) {
+                    socks5 = normalize_socks5_probe_endpoint(ctx.host.socks_listen);
+                } else if (!ctx.host.second_local_listen.empty()) {
+                    socks5 = normalize_socks5_probe_endpoint(ctx.host.second_local_listen);
+                }
+            }
             g.set_udp_probe_busy(true);
             g.set_udp_probe_result(slint::SharedString(tr(en, "检测中…", "Checking…")));
             g.set_udp_probe_ok(true);

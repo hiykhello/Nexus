@@ -89,8 +89,8 @@ export async function runReloadWithPoll(
   const res = await nexusApi.reload();
   tracker.applyReload(res, currentStatus);
   onUpdate();
-  const maxPolls = opts?.maxPolls ?? 5;
-  const pollDelayMs = opts?.pollDelayMs ?? 180;
+  const maxPolls = opts?.maxPolls ?? 15;
+  const pollDelayMs = opts?.pollDelayMs ?? 250;
   if (!res.restart_required && res.state === 'pending' && res.operation_id) {
     for (let i = 0; i < maxPolls; i++) {
       await new Promise((r) => setTimeout(r, pollDelayMs));

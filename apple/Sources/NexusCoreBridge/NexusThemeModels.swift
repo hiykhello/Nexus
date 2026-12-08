@@ -58,6 +58,65 @@ public enum ThemePreferenceStore {
     }
 }
 
+/// Bilingual display language persisted strictly in local SQLite `host_kv` (zero `UserDefaults`).
+public enum NexusAppLanguage: String, Codable, Sendable, Equatable, Hashable, CaseIterable, Identifiable {
+    case system = "system"
+    case zh = "zh"
+    case en = "en"
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .zh: return "中文"
+        case .en: return "English"
+        }
+    }
+
+    public var isEnglish: Bool {
+        switch self {
+        case .en: return true
+        case .zh: return false
+        case .system:
+            let pref = Locale.preferredLanguages.first?.lowercased() ?? "zh"
+            return !pref.hasPrefix("zh")
+        }
+    }
+
+    public static func fromStored(_ raw: String) -> NexusAppLanguage {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "zh": return .zh
+        case "en": return .en
+        default: return .system
+        }
+    }
+}
+
+public enum LanguagePreferenceStore {
+    public static let hostKVKey = "ui_app_language"
+
+    public static func load(from database: NexusClientDatabase) async -> NexusAppLanguage {
+        guard let rawJSON = try? await database.getHostKV(hostKVKey),
+              let data = rawJSON.data(using: .utf8)
+        else {
+            return .system
+        }
+        if let decoded = try? JSONDecoder().decode(String.self, from: data) {
+            return NexusAppLanguage.fromStored(decoded)
+        }
+        return NexusAppLanguage.fromStored(rawJSON)
+    }
+
+    public static func save(_ language: NexusAppLanguage, to database: NexusClientDatabase) async throws {
+        let data = try JSONEncoder().encode(language.rawValue)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw NexusDatabaseError.invalidUTF8
+        }
+        try await database.setHostKV(hostKVKey, value: json)
+    }
+}
+
 /// Five-tier latency spectrum & P50 median statistics for an outbound policy group.
 public struct GroupLatencySummary: Sendable, Equatable {
     public let totalCount: Int
@@ -97,7 +156,7 @@ public struct GroupLatencySummary: Sendable, Equatable {
 
     public static func effectiveLatency(_ member: OutboundMemberSnapshot) -> Int64? {
         let lower = member.state.lowercased()
-        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
+        if member.breakerOpen || lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" || lower == "unreachable" {
             return nil
         }
         if let ewma = member.ewmaMs, ewma >= 0 { return ewma }
@@ -111,7 +170,7 @@ public struct GroupLatencySummary: Sendable, Equatable {
 
         for member in members {
             let lower = member.state.lowercased()
-            if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
+            if member.breakerOpen || lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" || lower == "unreachable" {
                 timeout += 1
                 continue
             }

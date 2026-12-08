@@ -182,6 +182,7 @@ internal fun CommandActionChip(
 internal fun QuickCommandNodeRow(
     match: QuickNodeMatch,
     highlighted: Boolean,
+    showGroupPill: Boolean = true,
     onClick: () -> Unit,
 ) {
     val ext = NexusTheme.colors
@@ -224,7 +225,9 @@ internal fun QuickCommandNodeRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            StatusPill(match.groupLabel, ext.wellSurface, scheme.onSurfaceVariant)
+            if (showGroupPill) {
+                StatusPill(match.groupLabel, ext.wellSurface, scheme.onSurfaceVariant)
+            }
             LatencyReadoutText(match.member.latencyMs, match.member.state)
         }
     }

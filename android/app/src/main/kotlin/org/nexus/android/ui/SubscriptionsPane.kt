@@ -44,6 +44,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val SUB_EXPIRE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+private val SUB_UPDATED_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
 /**
  * Workspace v2 Subscriptions Manager (Proxies -> 订阅).
@@ -97,7 +98,7 @@ internal fun SubscriptionsPane(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditorChoiceChip("节点订阅", kindWire == SubscriptionKind.NODE_LIST.wire) { kindWire = SubscriptionKind.NODE_LIST.wire }
+                    EditorChoiceChip("出站订阅", kindWire == SubscriptionKind.NODE_LIST.wire) { kindWire = SubscriptionKind.NODE_LIST.wire }
                     EditorChoiceChip("完整配置", kindWire == SubscriptionKind.FULL_CONFIG.wire) { kindWire = SubscriptionKind.FULL_CONFIG.wire }
                 }
 
@@ -237,13 +238,20 @@ private fun SubscriptionRowCard(
                         }
                     }
                     val meta = buildList {
-                        add("$nodeCount 节点")
+                        add("$nodeCount 出站")
                         if (sub.usage.expireUnixSec > 0L) {
                             add(
                                 Instant.ofEpochSecond(sub.usage.expireUnixSec)
                                     .atZone(ZoneId.systemDefault())
                                     .toLocalDate()
                                     .format(SUB_EXPIRE_FORMATTER),
+                            )
+                        }
+                        if (sub.updatedAtMs > 0L) {
+                            add(
+                                Instant.ofEpochMilli(sub.updatedAtMs)
+                                    .atZone(ZoneId.systemDefault())
+                                    .format(SUB_UPDATED_FORMATTER),
                             )
                         }
                         if (sub.autoUpdateMinutes > 0) add("每 ${sub.autoUpdateMinutes} 分")

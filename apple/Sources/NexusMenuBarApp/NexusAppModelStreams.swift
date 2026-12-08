@@ -1,5 +1,8 @@
 #if os(macOS) || os(iOS)
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 import NexusCoreBridge
 
 /// Live WebSocket/SSE stream lifecycle and 1Hz counter/structural snapshot updates for `NexusAppModel`.
@@ -186,8 +189,8 @@ extension NexusAppModel {
             rxRateBytesPerSec = dDown
             txHistory.append(dUp)
             rxHistory.append(dDown)
-            if txHistory.count > 24 { txHistory.removeFirst(txHistory.count - 24) }
-            if rxHistory.count > 24 { rxHistory.removeFirst(rxHistory.count - 24) }
+            if txHistory.count > 60 { txHistory.removeFirst(txHistory.count - 60) }
+            if rxHistory.count > 60 { rxHistory.removeFirst(rxHistory.count - 60) }
         }
         lastSampleUp = up
         lastSampleDown = down
@@ -198,6 +201,22 @@ extension NexusAppModel {
         if logs.last?.seq == entry.seq { return }
         logs.append(entry)
         if logs.count > 500 { logs.removeFirst(logs.count - 500) }
+    }
+
+    func handleScenePhaseChange(isActive: Bool) {
+        if isActive {
+            if isRunning { startLiveStreams() }
+            return
+        }
+        stopLiveStreams()
+        lastSampleAt = nil
+        let db = clientDatabase
+        Task {
+            try? await db.shrinkMemory()
+            #if canImport(Darwin)
+            malloc_zone_pressure_relief(nil, 0)
+            #endif
+        }
     }
 }
 #endif

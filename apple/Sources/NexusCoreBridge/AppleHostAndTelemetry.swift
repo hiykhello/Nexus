@@ -30,6 +30,8 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     public var tunRouteExcludePrivate: Bool
     public var tunHttpProxyEnabled: Bool
     public var tunHttpProxyBypass: [String]
+    public var tunUdpMapping: String
+    public var tunUdpFiltering: String
     public var bindInterface: String
     public var inet4BindAddress: String
     public var inet6BindAddress: String
@@ -57,6 +59,8 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         case tunRouteExcludePrivate = "tun_route_exclude_private"
         case tunHttpProxyEnabled = "tun_http_proxy_enabled"
         case tunHttpProxyBypass = "tun_http_proxy_bypass"
+        case tunUdpMapping = "tun_udp_mapping"
+        case tunUdpFiltering = "tun_udp_filtering"
         case bindInterface = "bind_interface"
         case inet4BindAddress = "inet4_bind_address"
         case inet6BindAddress = "inet6_bind_address"
@@ -89,6 +93,8 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         tunRouteExcludePrivate: Bool = true,
         tunHttpProxyEnabled: Bool = false,
         tunHttpProxyBypass: [String] = [],
+        tunUdpMapping: String = "",
+        tunUdpFiltering: String = "",
         bindInterface: String = "",
         inet4BindAddress: String = "",
         inet6BindAddress: String = ""
@@ -115,6 +121,8 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         self.tunRouteExcludePrivate = tunRouteExcludePrivate
         self.tunHttpProxyEnabled = tunHttpProxyEnabled
         self.tunHttpProxyBypass = tunHttpProxyBypass
+        self.tunUdpMapping = tunUdpMapping
+        self.tunUdpFiltering = tunUdpFiltering
         self.bindInterface = bindInterface
         self.inet4BindAddress = inet4BindAddress
         self.inet6BindAddress = inet6BindAddress
@@ -144,6 +152,8 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         self.tunRouteExcludePrivate = try c.decodeIfPresent(Bool.self, forKey: .tunRouteExcludePrivate) ?? true
         self.tunHttpProxyEnabled = try c.decodeIfPresent(Bool.self, forKey: .tunHttpProxyEnabled) ?? false
         self.tunHttpProxyBypass = try c.decodeIfPresent([String].self, forKey: .tunHttpProxyBypass) ?? []
+        self.tunUdpMapping = try c.decodeIfPresent(String.self, forKey: .tunUdpMapping) ?? ""
+        self.tunUdpFiltering = try c.decodeIfPresent(String.self, forKey: .tunUdpFiltering) ?? ""
         self.bindInterface = try c.decodeIfPresent(String.self, forKey: .bindInterface) ?? ""
         self.inet4BindAddress = try c.decodeIfPresent(String.self, forKey: .inet4BindAddress) ?? ""
         self.inet6BindAddress = try c.decodeIfPresent(String.self, forKey: .inet6BindAddress) ?? ""
@@ -321,7 +331,9 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         if platform == .iOS {
             return [AppleHostInboundConfig(
                 tag: "tun-in", type: "tun", enabled: true, deviceMode: "bridge",
-                mtu: AppleTunnelProfile.maxSafeMtu, udpMapping: "address-port-dependent"
+                mtu: AppleDesktopHostSection.normalizeTunMtu(desktop.tunMtu),
+                udpMapping: AppleHostInboundConfig.normalizedUdpMapping(desktop.tunUdpMapping) ?? "address-port-dependent",
+                udpFiltering: AppleHostInboundConfig.normalizedUdpMapping(desktop.tunUdpFiltering)
             )]
         }
         func makeProxyInbound(tag: String, type: String, listen: String, allowLan: Bool) -> AppleHostInboundConfig {
@@ -363,7 +375,9 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
                 tag: "tun-in", type: "tun", enabled: true, interfaceName: desktop.tunInterfaceName,
                 mtu: AppleDesktopHostSection.normalizeTunMtu(desktop.tunMtu), inet4Address: desktop.tunInet4, inet6Address: desktop.tunInet6,
                 autoRoute: desktop.tunAutoRoute, strictRoute: desktop.tunStrictRoute,
-                routeExcludePrivate: desktop.tunRouteExcludePrivate, routeExclude: desktop.tunRouteExclude
+                routeExcludePrivate: desktop.tunRouteExcludePrivate, routeExclude: desktop.tunRouteExclude,
+                udpMapping: AppleHostInboundConfig.normalizedUdpMapping(desktop.tunUdpMapping),
+                udpFiltering: AppleHostInboundConfig.normalizedUdpMapping(desktop.tunUdpFiltering)
             ))
         }
         return out
@@ -374,6 +388,15 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         copy.schemaVersion = Self.currentSchemaVersion
         copy.inbounds = canonicalInbounds()
         return try copy.encodeCanonicalJSON(pretty: pretty)
+    }
+
+    public func redactingPasswordsForPersistence() -> AppleHostConfig {
+        var copy = self
+        copy.desktop.lanPassword = ""
+        for idx in copy.inbounds.indices {
+            copy.inbounds[idx].password = ""
+        }
+        return copy
     }
 
     public func encodeCanonicalJSON(pretty: Bool = true) throws -> String {
@@ -394,19 +417,32 @@ public actor HostConfigStore {
         self.database = database ?? NexusClientDatabase(rootDirectory: rootDirectory)
     }
 
+    private nonisolated static func lanPasswordAccount(for vault: WorkspaceSecretVault) -> String {
+        "host/\(WorkspaceSecretVault.workspaceToken(for: vault.workspaceID))/lan_password"
+    }
+
     public func loadOrInit(defaultPlatform: AppleHostPlatform = AppleStoragePaths.defaultPlatform()) async throws -> AppleHostConfig {
         if let inflight = loadTask { return try await inflight.value }
         let db = database
         let task = Task<AppleHostConfig, Error> {
+            var loaded: AppleHostConfig
             if let raw = try await db.getHostKV(Self.hostKVKey),
                let data = raw.data(using: .utf8) {
-                return try JSONDecoder().decode(AppleHostConfig.self, from: data)
+                loaded = try JSONDecoder().decode(AppleHostConfig.self, from: data)
+            } else {
+                let initial = AppleHostConfig(platform: defaultPlatform)
+                let json = try initial.redactingPasswordsForPersistence().encodeCanonicalJSON(pretty: false)
+                let stored = try await db.setHostKVIfAbsent(Self.hostKVKey, value: json)
+                guard let storedData = stored.data(using: .utf8) else { throw WorkspaceSchemaError.invalidJSON }
+                loaded = try JSONDecoder().decode(AppleHostConfig.self, from: storedData)
             }
-            let initial = AppleHostConfig(platform: defaultPlatform)
-            let json = try initial.encodeCanonicalJSON(pretty: false)
-            let stored = try await db.setHostKVIfAbsent(Self.hostKVKey, value: json)
-            guard let storedData = stored.data(using: .utf8) else { throw WorkspaceSchemaError.invalidJSON }
-            return try JSONDecoder().decode(AppleHostConfig.self, from: storedData)
+            if loaded.desktop.lanPassword.isEmpty,
+               let vault = db.secretVault,
+               let secret = vault.backing.loadSecret(account: Self.lanPasswordAccount(for: vault)),
+               !secret.isEmpty {
+                loaded.desktop.lanPassword = secret
+            }
+            return loaded
         }
         loadTask = task
         defer { if loadTask == task { loadTask = nil } }
@@ -426,7 +462,15 @@ public actor HostConfigStore {
                 persisted.inbounds[idx].mtu = AppleHostInboundConfig.defaultMtu
             }
         }
-        let json = try persisted.encodeCanonicalJSON(pretty: false)
+        if let vault = database.secretVault {
+            let account = Self.lanPasswordAccount(for: vault)
+            if persisted.desktop.lanPassword.isEmpty {
+                vault.backing.deleteSecret(account: account)
+            } else {
+                _ = vault.backing.saveSecret(persisted.desktop.lanPassword, account: account)
+            }
+        }
+        let json = try persisted.redactingPasswordsForPersistence().encodeCanonicalJSON(pretty: false)
         try await database.setHostKV(Self.hostKVKey, value: json)
         return persisted
     }

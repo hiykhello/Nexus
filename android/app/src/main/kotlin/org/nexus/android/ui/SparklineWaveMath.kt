@@ -49,7 +49,7 @@ fun appendOnsetMarker(
     return (deduped + SparklineOnset(sampleIndex = slot, label = clean)).takeLast(MAX_SPARKLINE_ONSETS)
 }
 
-internal class WaveScratchBuffers(initialLen: Int = 40) {
+internal class WaveScratchBuffers(initialLen: Int = 72) {
     var padded = FloatArray(initialLen)
     var heights = FloatArray(initialLen)
     var slopes = FloatArray(initialLen)
