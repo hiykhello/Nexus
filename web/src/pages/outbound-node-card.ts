@@ -31,6 +31,9 @@ export const nodeCardStyles = css`
       background 140ms ease-out,
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
+  .node-card.switchable {
+    cursor: pointer;
+  }
   .node-card.selected {
     border-color: var(--primary-border);
     background: var(--primary-soft);
@@ -145,6 +148,9 @@ export const nodeCardStyles = css`
       background: var(--inset);
       border-color: var(--hairline-strong);
     }
+    .node-card.switchable:not(.selected):hover .node-select-btn {
+      color: var(--primary-text);
+    }
     .node-select-btn:hover:not(:disabled) {
       background: transparent;
       color: var(--primary-text);
@@ -187,14 +193,24 @@ export function renderOutboundNodeCard(p: {
           : t('outbounds.unprobed');
 
   return html`
-    <div class="node-card ${p.selected ? 'selected' : ''} ${p.canSwitch ? 'switchable' : ''}">
+    <div
+      class="node-card ${p.selected ? 'selected' : ''} ${p.canSwitch ? 'switchable' : ''}"
+      @click=${(e: Event) => {
+        if (!p.canSwitch || p.busy) return;
+        if ((e.target as HTMLElement | null)?.closest('button.probe-pill')) return;
+        p.onSelect();
+      }}
+    >
       <button
         type="button"
         class="node-select-btn"
         title=${label}
         aria-pressed=${p.selected ? 'true' : 'false'}
         ?disabled=${!p.canSwitch || p.busy}
-        @click=${() => p.canSwitch && !p.busy && p.onSelect()}
+        @click=${(e: Event) => {
+          e.stopPropagation();
+          if (p.canSwitch && !p.busy) p.onSelect();
+        }}
       >
         <span class="truncate">${label}</span>
         ${p.selected ? html`<span class="check-badge" aria-hidden="true">${icons.check(10)}</span>` : ''}
@@ -215,7 +231,10 @@ export function renderOutboundNodeCard(p: {
             aria-label="${t('outbounds.probeNode')}: ${label}"
             title=${t('outbounds.probeNode')}
             ?disabled=${p.probing}
-            @click=${() => p.onProbe()}
+            @click=${(e: Event) => {
+              e.stopPropagation();
+              p.onProbe();
+            }}
           >
             ${icons.bolt()} ${p.probing ? t('outbounds.probing') : ''}
           </button>

@@ -238,7 +238,12 @@ export class NexusConnectionsPage extends LitElement {
             <span class="badge tabular">${list.length} / ${this.connections.length}</span>
           </div>
           <div class="row">
-            <button type="button" class="sm" @click=${() => this.togglePause()}>
+            <button
+              type="button"
+              class="sm ${this.paused ? 'warn' : ''}"
+              aria-pressed=${this.paused ? 'true' : 'false'}
+              @click=${() => this.togglePause()}
+            >
               ${this.paused ? icons.play() : icons.pause()}
               ${this.paused ? t('common.resume') : t('common.pause')}
             </button>

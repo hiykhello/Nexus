@@ -260,7 +260,7 @@ export class NexusOverviewPage extends LitElement {
             rulesCount: appStore.latestRules.length,
             groupsCount: this.groups.length,
             onOpenConnections: () => appStore.requestNavigate('/connections'),
-            onOpenRules: () => appStore.requestNavigate('/rules'),
+            onOpenRules: () => appStore.requestNavigate('/services'),
             onOpenOutbounds: () => appStore.requestNavigate('/outbounds'),
             onOpenDiagnostics: () => appStore.requestNavigate('/diagnostics'),
           })}

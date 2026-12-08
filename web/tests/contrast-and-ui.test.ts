@@ -186,6 +186,11 @@ test('all 3 Sage-Neutral themes lock exact tonal tokens and meet WCAG contrast',
       contrastRatio(warn, blendOver(warnSoft, card)) >= 4.5,
       `${theme} warn pill on card must be >= 4.5:1`,
     );
+    assert.equal(v['--error-solid']?.toLowerCase(), '#dc2626', `${theme}.--error-solid token mismatch`);
+    assert.ok(
+      contrastRatio([255, 255, 255], rgb('--error-solid')) >= 4.5,
+      `${theme} white on --error-solid must be >= 4.5:1`,
+    );
   }
 });
 
@@ -447,9 +452,14 @@ test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions sta
   assert.equal(mainSrc.includes('theme-segment'), true);
 
   // Overview 1+2 golden 62:38 invariants + concentric 16/12/9 radii + ZERO TUN/LAN/Inbound/Memory/SystemProxy pills.
-  const overviewSrc =
-    readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8') +
-    readFileSync(new URL('../src/pages/overview-cards.ts', import.meta.url), 'utf8');
+  const overviewPageSrc = readFileSync(new URL('../src/pages/overview-page.ts', import.meta.url), 'utf8');
+  const overviewCardsSrc = readFileSync(new URL('../src/pages/overview-cards.ts', import.meta.url), 'utf8');
+  const overviewSrc = overviewPageSrc + overviewCardsSrc;
+  assert.equal(overviewPageSrc.includes("requestNavigate('/services')"), true);
+  assert.equal(overviewPageSrc.includes("requestNavigate('/rules')"), false);
+  assert.equal(overviewCardsSrc.includes('var(--error-solid)'), true);
+  assert.equal(overviewCardsSrc.includes('<span class="truncate">${p.heroLabel}</span>'), true);
+  assert.equal(overviewCardsSrc.includes('border-radius: 7px'), false);
   assert.equal(overviewSrc.includes('minmax(0, 62fr) minmax(0, 38fr)'), true);
   assert.equal(overviewSrc.includes('border-radius: 16px'), true);
   assert.equal(overviewSrc.includes('border-radius: 12px'), true);

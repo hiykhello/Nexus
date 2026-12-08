@@ -53,6 +53,7 @@ export const themeVarsCss = css`
     --warn-soft: rgba(245, 158, 11, 0.14);
     --warn-border: rgba(245, 158, 11, 0.34);
     --error: #f87171;
+    --error-solid: #dc2626;
     --error-soft: rgba(239, 68, 68, 0.14);
     --error-border: rgba(248, 113, 113, 0.34);
     --lat-good-fg: #60a5fa;
@@ -116,6 +117,7 @@ export const themeVarsCss = css`
     --warn-soft: #fef3c7;
     --warn-border: rgba(180, 83, 9, 0.26);
     --error: #dc2626;
+    --error-solid: #dc2626;
     --error-soft: #fee2e2;
     --error-border: rgba(220, 38, 38, 0.26);
     --lat-good-fg: #1d4ed8;

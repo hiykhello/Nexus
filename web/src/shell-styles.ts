@@ -283,6 +283,15 @@ export const shellStyles = css`
       white-space: nowrap;
       font-size: 13px;
     }
+    nav a.active::before {
+      left: 50%;
+      top: auto;
+      bottom: 2px;
+      transform: translateX(-50%);
+      width: 20px;
+      height: 2px;
+      border-radius: 1px;
+    }
     main {
       padding: 14px max(14px, env(safe-area-inset-right))
         max(22px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));

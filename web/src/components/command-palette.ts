@@ -39,7 +39,8 @@ export class NexusCommandPalette extends LitElement {
       .backdrop { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; overscroll-behavior: contain; transition: opacity 150ms ease-out; }
       .panel { width: min(588px, 100%); max-height: 78dvh; background: var(--overlay); border: 1px solid var(--hairline); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; transition: opacity 170ms cubic-bezier(0.23, 1, 0.32, 1), transform 170ms cubic-bezier(0.23, 1, 0.32, 1); }
       @starting-style { .backdrop { opacity: 0; } .panel { opacity: 0; transform: scale(0.97); } }
-      .input-row { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); }
+      .input-row { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); transition: border-color 140ms ease-out; }
+      .input-row:focus-within { border-bottom-color: var(--primary-border); }
       .input-row input { flex: 1; min-width: 0; border: none; background: transparent; border-radius: 0; padding: 4px 2px; font-size: 14px; color: var(--text); }
       .input-row input:focus-visible { outline: none; }
       .diag-card { margin: 12px 14px 4px; padding: 12px 14px; border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 7px; }

@@ -44,7 +44,7 @@ export const sharedStyles = css`
   .col { display: flex; flex-direction: column; gap: 10px; }
   h1 {
     margin: 0;
-    font-size: 20px;
+    font-size: 22px;
     font-weight: 800;
     letter-spacing: -0.02em;
     text-wrap: balance;
@@ -134,6 +134,11 @@ export const sharedStyles = css`
     color: var(--error);
     border-color: transparent;
     background: var(--error-soft);
+  }
+  button.warn {
+    color: var(--warn);
+    border-color: var(--warn-border);
+    background: var(--warn-soft);
   }
   button.ghost {
     background: transparent;
@@ -311,6 +316,10 @@ export const sharedStyles = css`
     }
     button.danger:hover:not(:disabled) {
       border-color: var(--error-border);
+    }
+    button.warn:hover:not(:disabled) {
+      background: var(--warn-soft);
+      border-color: var(--warn);
     }
     button.ghost:hover:not(:disabled) {
       background: var(--tone);

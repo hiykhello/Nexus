@@ -53,6 +53,7 @@ test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay 
   assert.equal(connsSrc.includes('bento-bar'), true);
   assert.equal(connsSrc.includes('bento-panel'), true);
   assert.equal(connsSrc.includes('<table'), false);
+  assert.equal(connsSrc.includes("this.paused ? 'warn' : ''"), true);
   assert.equal(drawerSrc.includes('resolveConnectionRuleAction'), false);
   assert.equal(drawerSrc.includes('color:var(--down)'), true);
   assert.equal(drawerSrc.includes('background:var(--down)'), true);
@@ -76,6 +77,9 @@ test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 10px borde
   assert.equal(logsSrc.includes('border: 1px solid var(--hairline)'), true);
   assert.equal(logsSrc.includes('formatLevelPill'), true);
   assert.equal(logsSrc.includes('border-left'), false);
+  assert.equal(logsSrc.includes("this.paused ? 'warn' : ''"), true);
+  assert.equal(logsSrc.includes('log-copy'), true);
+  assert.equal(logsSrc.includes('formatLogPlainLines([e])'), true);
 });
 
 test('rules, diagnostics, DNS query card, and auth modal follow concentric 16/12/10 border-first invariants', () => {
@@ -120,6 +124,7 @@ test('command palette renders concentric 16/12/10 radii and normalizes canonical
   assert.equal(paletteSrc.includes('border-radius: 26px'), false);
   assert.equal(paletteSrc.includes('group-pill'), true);
   assert.equal(paletteSrc.includes('border-left'), false);
+  assert.equal(paletteSrc.includes('.input-row:focus-within { border-bottom-color: var(--primary-border); }'), true);
 
   const groups: OutboundGroup[] = [
     {
@@ -155,4 +160,26 @@ test('command palette renders concentric 16/12/10 radii and normalizes canonical
   const zhDiag = resolveDiagOutbound(previewRuleMatch('api.example.com', rules, 'rule'), groups);
   assert.equal(zhDiag?.groupLabel, '默认');
   setLocale('en');
+});
+
+test('GUI polish fixes keep h1 scale, warn button, mobile nav indicator, node full-card click, and hero de-dup locked', () => {
+  assert.equal(/h1\s*\{[^}]*font-size:\s*22px/.test(sharedStyles.cssText), true);
+  assert.equal(sharedStyles.cssText.includes('button.warn'), true);
+
+  const shellSrc = readWebSrc('shell-styles.ts');
+  assert.equal(/@media \(max-width: 860px\)[\s\S]*nav a\.active::before[\s\S]*height:\s*2px/.test(shellSrc), true);
+
+  const overviewCardsSrc = readWebSrc('pages/overview-cards.ts');
+  const heroMetaBlock = overviewCardsSrc.slice(
+    overviewCardsSrc.indexOf('<div class="hero-meta-col">'),
+    overviewCardsSrc.indexOf('<div class="mode-section">'),
+  );
+  assert.equal(heroMetaBlock.includes("overview.mode"), false);
+  assert.equal(overviewCardsSrc.includes('kv-chevron'), true);
+
+  const nodeCardSrc = readWebSrc('pages/outbound-node-card.ts');
+  assert.equal(nodeCardSrc.includes('.node-card.switchable'), true);
+  assert.equal(nodeCardSrc.includes('cursor: pointer'), true);
+  assert.equal(nodeCardSrc.includes('e.stopPropagation()'), true);
+  assert.equal(nodeCardSrc.includes("closest('button.probe-pill')"), true);
 });

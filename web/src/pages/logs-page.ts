@@ -40,7 +40,7 @@ export class NexusLogsPage extends LitElement {
         display: flex; flex-direction: column; gap: 6px; padding: 2px;
       }
       .log-row {
-        display: grid; grid-template-columns: 54px 66px 48px 72px minmax(0, 1fr); gap: 8px;
+        display: grid; grid-template-columns: 54px 66px 48px 72px minmax(0, 1fr) auto; gap: 8px;
         align-items: center; padding: 8px 12px; border-radius: 10px;
         background: var(--tone); border: 1px solid var(--hairline); line-height: 1.45;
         content-visibility: auto; contain-intrinsic-size: auto 38px;
@@ -51,10 +51,15 @@ export class NexusLogsPage extends LitElement {
         font-size: 11px; font-weight: 600; color: var(--text-secondary);
         background: var(--card); border: 1px solid var(--hairline); border-radius: 9px; padding: 2px 8px; text-align: center;
       }
+      .log-copy { padding: 4px 6px; border-radius: 8px; color: var(--text-muted); flex-shrink: 0; }
+      .log-copy.ok { color: var(--success); }
       .jump-pill { position: absolute; right: 12px; bottom: 12px; z-index: 5; transition: none; }
-      @media (hover: hover) and (pointer: fine) { .log-row:hover { background: var(--inset); border-color: var(--hairline-strong); } }
+      @media (hover: hover) and (pointer: fine) {
+        .log-row:hover { background: var(--inset); border-color: var(--hairline-strong); }
+        .log-row:hover .log-copy:not(.ok) { color: var(--text-secondary); }
+      }
       .msg { color: var(--text); word-break: break-word; }
-      @media (max-width: 720px) { .log-row { grid-template-columns: 48px 46px minmax(0, 1fr); } .hide-sm { display: none; } }
+      @media (max-width: 720px) { .log-row { grid-template-columns: 48px 46px minmax(0, 1fr) auto; } .hide-sm { display: none; } }
     `,
   ];
 
@@ -67,7 +72,7 @@ export class NexusLogsPage extends LitElement {
   @state() private paused = false;
   @state() private autoScroll = true;
   @state() private pendingCount = 0;
-  @state() private copied = false;
+  @state() private copiedTarget: 'all' | number | null = null;
   @state() private toast = '';
   @state() private toastKind: 'ok' | 'err' = 'ok';
 
@@ -78,6 +83,7 @@ export class NexusLogsPage extends LitElement {
   private reloadToken = 0;
   private unsubs: (() => void)[] = [];
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -110,10 +116,8 @@ export class NexusLogsPage extends LitElement {
     this.stopStream();
     this.releaseLogsChannel?.();
     this.releaseLogsChannel = null;
-    if (this.searchTimer !== null) {
-      clearTimeout(this.searchTimer);
-      this.searchTimer = null;
-    }
+    if (this.searchTimer !== null) { clearTimeout(this.searchTimer); this.searchTimer = null; }
+    if (this.copyTimer !== null) { clearTimeout(this.copyTimer); this.copyTimer = null; }
     for (const u of this.unsubs) u();
     this.unsubs = [];
   }
@@ -286,11 +290,12 @@ export class NexusLogsPage extends LitElement {
     }
   }
 
-  private async copyLogs(): Promise<void> {
+  private async copyText(text: string, target: 'all' | number): Promise<void> {
     try {
-      await navigator.clipboard.writeText(formatLogPlainLines(this.entries));
-      this.copied = true;
-      setTimeout(() => (this.copied = false), 1400);
+      await navigator.clipboard.writeText(text);
+      this.copiedTarget = target;
+      if (this.copyTimer !== null) clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => { this.copiedTarget = null; this.copyTimer = null; }, 1400);
     } catch {
       // clipboard unavailable
     }
@@ -317,7 +322,12 @@ export class NexusLogsPage extends LitElement {
             <span class="badge tabular">${this.entries.length + this.pendingCount}</span>
           </div>
           <div class="row">
-            <button type="button" class="sm" @click=${() => (this.paused = !this.paused)}>
+            <button
+              type="button"
+              class="sm ${this.paused ? 'warn' : ''}"
+              aria-pressed=${this.paused ? 'true' : 'false'}
+              @click=${() => (this.paused = !this.paused)}
+            >
               ${this.paused ? icons.play() : icons.pause()}
               ${this.paused ? t('common.resume') : t('common.pause')}
             </button>
@@ -325,15 +335,17 @@ export class NexusLogsPage extends LitElement {
               type="button"
               class="chip ${this.autoScroll ? 'active' : ''}"
               aria-pressed=${this.autoScroll ? 'true' : 'false'}
-              @click=${() => {
-                if (this.autoScroll) this.autoScroll = false;
-                else this.flushPendingAndScroll();
-              }}
+              @click=${() => { if (this.autoScroll) this.autoScroll = false; else this.flushPendingAndScroll(); }}
             >
               ${t('logs.autoscroll')}
             </button>
-            <button type="button" class="sm" ?disabled=${this.entries.length === 0} @click=${() => void this.copyLogs()}>
-              ${icons.copy()} ${this.copied ? t('common.copied') : t('common.copy')}
+            <button
+              type="button"
+              class="sm"
+              ?disabled=${this.entries.length === 0}
+              @click=${() => void this.copyText(formatLogPlainLines(this.entries), 'all')}
+            >
+              ${icons.copy()} ${this.copiedTarget === 'all' ? t('common.copied') : t('common.copy')}
             </button>
             <button type="button" class="sm" ?disabled=${this.entries.length === 0} @click=${() => downloadLogSnapshot(this.entries)}>
               ${icons.download()} ${t('common.export')}
@@ -348,14 +360,7 @@ export class NexusLogsPage extends LitElement {
           ? html`
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
                 <span>${this.toast}</span>
-                <button
-                  type="button"
-                  class="ghost sm"
-                  aria-label=${t('common.dismiss')}
-                  @click=${() => (this.toast = '')}
-                >
-                  ${icons.close()}
-                </button>
+                <button type="button" class="ghost sm" aria-label=${t('common.dismiss')} @click=${() => (this.toast = '')}>${icons.close()}</button>
               </div>
             `
           : ''}
@@ -387,28 +392,15 @@ export class NexusLogsPage extends LitElement {
                 void this.reloadStream();
               }}
             >
-              ${LOG_DOMAINS.map(
-                (d) =>
-                  html`<option value=${d}>
-                    ${t('logs.domainPrefix', { domain: formatLogDomain(d) })}
-                  </option>`,
-              )}
+              ${LOG_DOMAINS.map((d) => html`<option value=${d}>${t('logs.domainPrefix', { domain: formatLogDomain(d) })}</option>`)}
             </select>
             <select
               aria-label=${t('logs.coreLevelLabel')}
               .value=${activeCoreLevel}
-              @change=${(e: Event) => {
-                void this.updateCoreLevel((e.target as HTMLSelectElement).value);
-              }}
+              @change=${(e: Event) => void this.updateCoreLevel((e.target as HTMLSelectElement).value)}
             >
               <option value="" ?selected=${!activeCoreLevel} disabled>${t('logs.coreLevel')}</option>
-              ${CORE_LEVELS.map(
-                (lvl) => html`
-                  <option value=${lvl} ?selected=${activeCoreLevel === lvl}>
-                    ${t('logs.coreLevel')}: ${lvl.toUpperCase()}
-                  </option>
-                `,
-              )}
+              ${CORE_LEVELS.map((lvl) => html`<option value=${lvl} ?selected=${activeCoreLevel === lvl}>${t('logs.coreLevel')}: ${lvl.toUpperCase()}</option>`)}
             </select>
           </div>
 
@@ -420,10 +412,7 @@ export class NexusLogsPage extends LitElement {
                   type="button"
                   class="chip ${this.level === lvl ? 'active' : ''}"
                   aria-pressed=${this.level === lvl ? 'true' : 'false'}
-                  @click=${() => {
-                    this.level = lvl;
-                    void this.reloadStream();
-                  }}
+                  @click=${() => { this.level = lvl; void this.reloadStream(); }}
                 >
                   ${lvl === 'all' ? t('common.all') : lvl.toUpperCase()}
                   ${cnt !== null && cnt > 0 ? html`<span class="muted tabular">${cnt}</span>` : ''}
@@ -468,20 +457,19 @@ export class NexusLogsPage extends LitElement {
                           ${formatLogDomain(e.domain)}
                         </span>
                         <span class="msg">${e.message}</span>
+                        <button
+                          type="button"
+                          class="ghost log-copy ${this.copiedTarget === e.seq ? 'ok' : ''}"
+                          aria-label=${this.copiedTarget === e.seq ? t('common.copied') : `${t('common.copy')} #${e.seq}`}
+                          title=${this.copiedTarget === e.seq ? t('common.copied') : t('common.copy')}
+                          @click=${() => void this.copyText(formatLogPlainLines([e]), e.seq)}
+                        >${this.copiedTarget === e.seq ? icons.check(13) : icons.copy()}</button>
                       </div>
                     `,
                   )}
             </div>
             ${!this.autoScroll
-              ? html`
-                  <button
-                    type="button"
-                    class="primary sm jump-pill"
-                    @click=${() => this.flushPendingAndScroll()}
-                  >
-                    ${t('logs.jumpLatest')}${this.pendingCount > 0 ? ` (+${this.pendingCount})` : ''}
-                  </button>
-                `
+              ? html`<button type="button" class="primary sm jump-pill" @click=${() => this.flushPendingAndScroll()}>${t('logs.jumpLatest')}${this.pendingCount > 0 ? ` (+${this.pendingCount})` : ''}</button>`
               : ''}
           </div>
         </section>

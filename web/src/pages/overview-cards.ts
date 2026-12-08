@@ -28,7 +28,7 @@ export const overviewPageStyles = css`
     background: var(--primary-solid); color: var(--primary-fg);
     transition: background 140ms ease-out, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
-  button.hero-cta.err { background: var(--error); color: #ffffff; }
+  button.hero-cta.err { background: var(--error-solid); color: #ffffff; }
   button.hero-cta.warn {
     background: var(--tone); color: var(--text-secondary); border: 1.5px solid var(--hairline-strong);
   }
@@ -50,7 +50,8 @@ export const overviewPageStyles = css`
   .hero-status.warn .status-dot { background: var(--warn); }
   .hero-status.err .status-dot { background: var(--error); }
   button.hero-exit-btn {
-    align-self: flex-start; max-width: 100%; border: none; background: transparent;
+    align-self: flex-start; max-width: 100%; min-width: 0; justify-content: flex-start;
+    border: none; background: transparent; text-align: left;
     padding: 2px 4px; margin: -2px -4px; border-radius: 6px;
     font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; color: var(--text);
   }
@@ -58,7 +59,7 @@ export const overviewPageStyles = css`
     font-size: 12px; color: var(--text-muted);
   }
   .hero-meta-col {
-    display: flex; flex-direction: column; gap: 5px; min-width: 184px; flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 8px; min-width: 184px; flex-shrink: 0;
   }
   .meta-row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -105,11 +106,15 @@ export const overviewPageStyles = css`
   .kv-row,
   button.kv-row-btn {
     width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    min-height: 30px; padding: 2px 4px; border-radius: 7px; border: none; background: transparent;
+    min-height: 30px; padding: 3px 6px; border-radius: 9px; border: none; background: transparent;
     font-size: 12.5px; color: var(--text); text-align: left;
   }
   .kv-label { color: var(--text-secondary); font-weight: 400; }
-  .kv-value { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .kv-value {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;
+  }
+  .kv-chevron { color: var(--text-muted); font-weight: 600; }
   .session-divider { height: 1px; background: var(--hairline); margin: auto 0 2px; }
   .session-actions { display: flex; flex-direction: column; gap: 8px; }
   button.action-nav-row {
@@ -139,9 +144,10 @@ export const overviewPageStyles = css`
   }
   @media (hover: hover) and (pointer: fine) {
     button.hero-cta:hover:not(:disabled) { background: var(--primary-hover); transform: scale(1.025); }
-    button.hero-cta.err:hover:not(:disabled) { background: var(--error); opacity: 0.92; }
+    button.hero-cta.err:hover:not(:disabled) { background: var(--error-solid); opacity: 0.92; }
     button.hero-cta.warn:hover:not(:disabled) { background: var(--inset); }
     button.hero-exit-btn:hover, button.meta-val-btn:hover, button.kv-row-btn:hover { background: var(--tone); }
+    button.kv-row-btn:hover .kv-chevron { color: var(--text-secondary); }
     button.mode-pill:hover:not(:disabled):not(.active) { background: var(--inset); color: var(--text); }
     button.mode-pill.active:hover:not(:disabled) { background: var(--primary-hover); }
     button.action-nav-row:hover { background: var(--inset); border-color: var(--hairline-strong); }
@@ -191,11 +197,11 @@ export function renderHeroCard(p: {
             </span>
             <button
               type="button"
-              class="hero-exit-btn truncate"
+              class="hero-exit-btn"
               title=${p.heroLabel}
               @click=${p.onOpenOutbounds}
             >
-              ${p.heroLabel}
+              <span class="truncate">${p.heroLabel}</span>
             </button>
             <span class="hero-sub truncate">${p.subtitle}</span>
           </div>
@@ -216,10 +222,6 @@ export function renderHeroCard(p: {
                   </button>
                 `
               : html`<span class="meta-val mono tabular muted">--</span>`}
-          </div>
-          <div class="meta-row">
-            <span class="meta-label">${t('overview.mode')}</span>
-            <span class="meta-val">${t(`overview.mode.${p.mode}`)}</span>
           </div>
           <div class="meta-row">
             <span class="meta-label">${t('overview.uptime')}</span>
@@ -268,7 +270,9 @@ export function renderSessionOverviewCard(p: {
       <div class="kv-list">
         <button type="button" class="kv-row-btn" @click=${p.onOpenConnections}>
           <span class="kv-label">${t('nav.connections')}</span>
-          <span class="kv-value mono tabular">${p.activeSessions}</span>
+          <span class="kv-value mono tabular">
+            ${p.activeSessions}<span class="kv-chevron" aria-hidden="true">›</span>
+          </span>
         </button>
 
         <div class="kv-row">
@@ -280,7 +284,9 @@ export function renderSessionOverviewCard(p: {
 
         <button type="button" class="kv-row-btn" @click=${p.onOpenRules}>
           <span class="kv-label">${t('rules.tableTitle')}</span>
-          <span class="kv-value mono tabular">${p.rulesCount > 0 ? p.rulesCount : '--'}</span>
+          <span class="kv-value mono tabular">
+            ${p.rulesCount > 0 ? p.rulesCount : '--'}<span class="kv-chevron" aria-hidden="true">›</span>
+          </span>
         </button>
       </div>
 
