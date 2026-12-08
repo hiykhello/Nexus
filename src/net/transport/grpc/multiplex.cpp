@@ -81,7 +81,7 @@ namespace grpc {
                 free_slots.clear();
                 ready_accept.clear();
                 pending_reclaim.clear();
-                if (id_to_slot.bucket_count() > 128) id_to_slot.rehash(0);
+                if (id_to_slot.capacity() > 128) decltype(id_to_slot){}.swap(id_to_slot);
                 return;
             }
             if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {

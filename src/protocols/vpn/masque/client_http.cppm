@@ -104,7 +104,8 @@ export namespace masque::detail {
                 if (error != ngtcp2::err_stream_id_blocked) co_return std::unexpected(HttpError::transport);
                 client.driver_.changed().clear();
                 if (linked.stop_requested()) co_return std::unexpected(HttpError::transport);
-                auto [wait_error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
+                auto [wait_error] = co_await net::OperationToken(
+                    corosio::timeout(client.driver_.changed().wait(), deadline), linked);
                 if (wait_error || !client.driver_.running()) co_return std::unexpected(HttpError::transport);
             }
             struct Release {
@@ -169,7 +170,8 @@ export namespace masque::detail {
                 if (response.complete) co_return std::move(response.result);
                 client.driver_.changed().clear();
                 if (linked.stop_requested()) break;
-                auto [error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
+                auto [error] = co_await net::OperationToken(
+                    corosio::timeout(client.driver_.changed().wait(), deadline), linked);
                 if (error || !client.driver_.running()) break;
             }
             co_return std::unexpected(response.rejected ? HttpError::response : HttpError::transport);
