@@ -40,7 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -412,55 +414,37 @@ private fun DrawerRateRow(
 
 @Composable
 internal fun NexusPrismMark(modifier: Modifier = Modifier) {
-    val isDark = NexusTheme.colors.isDark
-    val scheme = MaterialTheme.colorScheme
-    val primary = scheme.primary
-    val secondary = scheme.secondary
-    val primaryContainer = scheme.primaryContainer
-    val onPrimaryContainer = scheme.onPrimaryContainer
-    val onPrimary = scheme.onPrimary
     Box(
         modifier = modifier.drawWithCache {
-            val (w, h) = size.width to size.height
-            val apex = Offset(w * 0.50f, h * 0.06f)
-            val left = Offset(w * 0.09f, h * 0.78f)
-            val right = Offset(w * 0.91f, h * 0.78f)
-            val center = Offset(w * 0.50f, h * 0.59f)
-            val leftFacet = Path().apply { moveTo(apex.x, apex.y); lineTo(left.x, left.y); lineTo(center.x, center.y); close() }
-            val rightFacet = Path().apply { moveTo(apex.x, apex.y); lineTo(center.x, center.y); lineTo(right.x, right.y); close() }
-            val baseFacet = Path().apply { moveTo(left.x, left.y); lineTo(center.x, center.y); lineTo(right.x, right.y); lineTo(w * 0.50f, h * 0.96f); close() }
-            val ridges = Path().apply { moveTo(apex.x, apex.y); lineTo(center.x, center.y); moveTo(left.x, left.y); lineTo(center.x, center.y); lineTo(right.x, right.y) }
-            val glowCenter = Offset(w * 0.50f, h * 0.56f)
-            val glowBrush = Brush.radialGradient(
-                0.0f to primary.copy(alpha = if (isDark) 0.30f else 0.16f),
-                0.65f to primaryContainer.copy(alpha = if (isDark) 0.14f else 0.08f),
-                1.0f to Color.Transparent,
-                center = glowCenter,
-                radius = w * 0.62f,
-            )
-            val leftBrush = if (isDark) {
-                Brush.linearGradient(listOf(onPrimaryContainer, primary), start = apex, end = left)
-            } else {
-                Brush.linearGradient(listOf(primary, secondary), start = apex, end = left)
-            }
-            val rightBrush = if (isDark) {
-                Brush.linearGradient(listOf(primary, primaryContainer), start = apex, end = right)
-            } else {
-                Brush.linearGradient(listOf(primary.copy(alpha = 0.78f), primary), start = apex, end = right)
-            }
-            val baseBrush = if (isDark) {
-                Brush.linearGradient(listOf(secondary, primaryContainer), start = left, end = right)
-            } else {
-                Brush.linearGradient(listOf(secondary, onPrimaryContainer), start = left, end = right)
-            }
-            val ridgeStroke = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val ridgeColor = if (isDark) onPrimaryContainer.copy(alpha = 0.68f) else onPrimary.copy(alpha = 0.82f)
+            val s = minOf(size.width, size.height) / 512f
+            val ox = (size.width - 512f * s) * 0.5f
+            val oy = (size.height - 512f * s) * 0.5f
+            fun pt(x: Float, y: Float) = Offset(ox + x * s, oy + y * s)
+
+            val plateTopLeft = pt(16f, 16f); val plateSize = Size(480f * s, 480f * s); val plateR = CornerRadius(116f * s)
+            val rimTopLeft = pt(18f, 18f); val rimSize = Size(476f * s, 476f * s); val rimR = CornerRadius(114f * s)
+            val bgBrush = Brush.linearGradient(0f to Color(0xFF223632), 0.52f to Color(0xFF172422), 1f to Color(0xFF0F1917), start = pt(102f, 0f), end = pt(410f, 512f))
+            val glowBrush = Brush.radialGradient(0f to Color(0x4D7CB0A6), 0.55f to Color(0x144F6F69), 1f to Color.Transparent, center = pt(328f, 102f), radius = 330f * s)
+            val rimBrush = Brush.linearGradient(listOf(Color(0x8AA4CFC6), Color(0x385E857D), Color(0x3D84B0A7)), start = pt(256f, 18f), end = pt(256f, 494f))
+            val bridgeBrush = Brush.linearGradient(0f to Color(0xFFB6E3D9), 0.52f to Color(0xFF77ABA0), 1f to Color(0xFF527B73), start = pt(150f, 158f), end = pt(362f, 354f))
+            val shadowBrush = Brush.linearGradient(listOf(Color(0x8509110F), Color.Transparent), start = pt(180f, 200f), end = pt(218f, 200f))
+            val pillarBrush = Brush.linearGradient(listOf(Color(0xFFF8FBFA), Color(0xFFD2DFDB)), start = pt(132f, 128f), end = pt(168f, 384f))
+            val orbCenter = pt(362f, 158f)
+            val orbBrush = Brush.linearGradient(0f to Color(0xFF8AF2C8), 0.48f to Color(0xFF34D399), 1f to Color(0xFF149E71), start = pt(346f, 130f), end = pt(378f, 186f))
+            val bridgePath = Path().apply { moveTo(ox + 150f * s, oy + 158f * s); lineTo(ox + 362f * s, oy + 354f * s); lineTo(ox + 362f * s, oy + 248f * s) }
+            val shadowPath = Path().apply { moveTo(ox + 180f * s, oy + 144.9f * s); lineTo(ox + 218f * s, oy + 180f * s); lineTo(ox + 218f * s, oy + 261.7f * s); lineTo(ox + 180f * s, oy + 226.6f * s); close() }
+            val bridgeStroke = Stroke(width = 60f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val rimStroke = Stroke(width = maxOf(0.8f, 3.5f * s))
+            val pillarTopLeft = pt(120f, 128f); val pillarSize = Size(60f * s, 256f * s); val pillarR = CornerRadius(30f * s)
+
             onDrawBehind {
-                drawCircle(brush = glowBrush, radius = w * 0.62f, center = glowCenter)
-                drawPath(leftFacet, brush = leftBrush)
-                drawPath(rightFacet, brush = rightBrush)
-                drawPath(baseFacet, brush = baseBrush)
-                drawPath(ridges, color = ridgeColor, style = ridgeStroke)
+                drawRoundRect(brush = bgBrush, topLeft = plateTopLeft, size = plateSize, cornerRadius = plateR)
+                drawRoundRect(brush = glowBrush, topLeft = plateTopLeft, size = plateSize, cornerRadius = plateR)
+                drawRoundRect(brush = rimBrush, topLeft = rimTopLeft, size = rimSize, cornerRadius = rimR, style = rimStroke)
+                drawPath(path = bridgePath, brush = bridgeBrush, style = bridgeStroke)
+                drawPath(path = shadowPath, brush = shadowBrush)
+                drawRoundRect(brush = pillarBrush, topLeft = pillarTopLeft, size = pillarSize, cornerRadius = pillarR)
+                drawCircle(brush = orbBrush, radius = 31f * s, center = orbCenter)
             }
         },
     )
