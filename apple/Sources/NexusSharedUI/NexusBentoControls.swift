@@ -40,6 +40,9 @@ public struct NexusBentoSearchField: View {
             inputField
                 .textFieldStyle(.plain)
                 .font(.subheadline)
+                #if os(iOS)
+                .padding(.vertical, 10)
+                #endif
                 .accessibilityLabel(accessibilityLabel)
 
             if !text.isEmpty {
@@ -50,16 +53,25 @@ public struct NexusBentoSearchField: View {
                         .font(.caption)
                         .foregroundStyle(theme.secondaryInk)
                         #if os(iOS)
-                        .frame(minWidth: 32, minHeight: 32)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                        #else
+                        .frame(width: 20, height: 20)
+                        .contentShape(Circle())
                         #endif
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NexusPillButtonStyle())
                 .accessibilityLabel("清空搜索")
             }
         }
+        #if os(iOS)
+        .frame(minHeight: 44)
+        .padding(.leading, 12)
+        .padding(.trailing, text.isEmpty ? 12 : 2)
+        #else
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        #endif
         .background(theme.wellSurface, in: shape)
         .overlay(
             shape.strokeBorder(

@@ -23,7 +23,7 @@ public struct CommandPaletteAction: Identifiable, Equatable, Sendable {
 /// FlClash Material You Bento `⌘K` Command & Inline Domain Diagnostic Palette:
 /// - `26pt` Bento sheet card over `canvasBackground`
 /// - `18pt` tonal diagnostic card with capsule pills
-/// - `14pt` tonal result rows (zero sharp left accent bar)
+/// - `12pt` tonal result rows (zero sharp left accent bar)
 /// - Normalizes canonical `proxy` / `"Proxy"` group labels to `"默认"`
 public struct CommandPaletteView: View {
     public let initialQuery: String
@@ -283,7 +283,7 @@ public struct CommandPaletteView: View {
                             } label: {
                                 entryRowCard(row.entry, isHighlighted: isHighlighted)
                             }
-                            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 14))
+                            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.tile))
                             .id(row.id)
                         }
                     }
@@ -298,7 +298,7 @@ public struct CommandPaletteView: View {
     }
 
     private func entryRowCard(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
         let increased = contrast == .increased
         let borderColor: Color = isHighlighted
             ? theme.accentFill

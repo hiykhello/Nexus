@@ -161,16 +161,19 @@ public struct ProxyNodeCard: View {
                     if onProbe != nil {
                         Color.clear
                             #if os(iOS)
-                            .frame(width: 36, height: 20)
+                            .frame(width: 34, height: 20)
                             #else
-                            .frame(width: 28, height: 18)
+                            .frame(width: 24, height: 18)
                             #endif
                             .accessibilityHidden(true)
-                    } else if !resolvedSubtitle.isEmpty {
+                    }
+
+                    if !resolvedSubtitle.isEmpty {
                         Text(resolvedSubtitle)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
                     Spacer(minLength: 4)
@@ -179,6 +182,7 @@ public struct ProxyNodeCard: View {
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(rttTint)
                         .lineLimit(1)
+                        .layoutPriority(1)
                 }
             }
             .padding(.leading, 14)
@@ -242,7 +246,11 @@ public struct ProxyNodeCard: View {
             }
         }
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .accessibilityLabel("\(memberTitle)，延迟 \(latencyText)")
+        .accessibilityLabel(
+            resolvedSubtitle.isEmpty
+                ? "\(memberTitle)，延迟 \(latencyText)"
+                : "\(memberTitle)，\(resolvedSubtitle)，延迟 \(latencyText)"
+        )
     }
 }
 

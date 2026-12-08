@@ -78,7 +78,12 @@ public struct OverviewMetricsSection: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .padding(compact ? 16 : 20)
-        .frame(maxWidth: .infinity, minHeight: compact ? nil : 256, alignment: .topLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: compact ? nil : 256,
+            maxHeight: compact ? nil : .infinity,
+            alignment: .topLeading
+        )
         .background(theme.cardSurface, in: shape)
         .overlay(
             shape.strokeBorder(

@@ -237,7 +237,7 @@ public struct RulesDnsView: View {
                     .foregroundStyle(isSelected ? theme.accentFillInk : theme.secondaryInk)
                     .frame(maxWidth: .infinity)
                     #if os(iOS)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     #else
                     .frame(minHeight: 34)
                     #endif
@@ -247,7 +247,7 @@ public struct RulesDnsView: View {
                     )
                     .contentShape(pillShape)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.control))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }

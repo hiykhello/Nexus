@@ -119,7 +119,7 @@ public struct ConnectionDetailCard: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 Spacer(minLength: 4)
-                Text("\(detail.durationMs) ms")
+                Text(ConnectionDurationFormat.format(detail.durationMs))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(theme.secondaryInk)
                     .padding(.horizontal, 8)

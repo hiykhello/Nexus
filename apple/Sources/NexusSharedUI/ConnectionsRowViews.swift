@@ -3,6 +3,29 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
+/// Pure human-readable connection duration formatter (`480 ms`, `1.2s`, `04:12`, `1h 05m`).
+internal enum ConnectionDurationFormat {
+    static func format(_ durationMs: UInt64) -> String {
+        if durationMs < 1000 {
+            return "\(durationMs) ms"
+        }
+        if durationMs < 59_950 {
+            let tenths = (durationMs + 50) / 100
+            return "\(tenths / 10).\(tenths % 10)s"
+        }
+        let totalSeconds = durationMs >= 60_000 ? durationMs / 1000 : 60
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let seconds = totalSeconds % 60
+        let mm = minutes < 10 ? "0\(minutes)" : "\(minutes)"
+        if hours > 0 {
+            return "\(hours)h \(mm)m"
+        }
+        let ss = seconds < 10 ? "0\(seconds)" : "\(seconds)"
+        return "\(mm):\(ss)"
+    }
+}
+
 /// Semantic outbound pill shared between connection row cards and connection detail views:
 /// localizes `direct` -> `直连` (Signal Emerald), `block`/`reject` -> `拦截` (Danger),
 /// and normalizes canonical `proxy` / `"Proxy"` -> `默认`.
@@ -84,7 +107,7 @@ internal struct ConnectionRowCard: View {
     }
 
     private var metadataLine: String {
-        var parts: [String] = [inboundText, "\(conn.durationMs) ms"]
+        var parts: [String] = [inboundText, ConnectionDurationFormat.format(conn.durationMs)]
         let rule = conn.routeRule.trimmingCharacters(in: .whitespacesAndNewlines)
         if !rule.isEmpty {
             parts.append(rule)

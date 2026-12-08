@@ -24,6 +24,8 @@ public struct CurrentOutboundCard: View {
     public let onProbeActive: (() -> Void)?
     public let onOpenProxies: (() -> Void)?
 
+    @State private var copiedListen: Bool = false
+    @State private var listenCopyNonce: Int = 0
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
@@ -157,6 +159,12 @@ public struct CurrentOutboundCard: View {
                 lineWidth: increased ? 1.5 : 0.75
             )
         )
+        .task(id: listenCopyNonce) {
+            guard listenCopyNonce > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            copiedListen = false
+        }
     }
 
     @ViewBuilder
@@ -211,7 +219,7 @@ public struct CurrentOutboundCard: View {
                 Button(action: onOpenProxies) {
                     titleLabel.contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
                 .accessibilityHint("轻点查看或切换节点")
             } else {
                 titleLabel
@@ -225,23 +233,32 @@ public struct CurrentOutboundCard: View {
     }
 
     private var rightTelemetryColumn: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 2) {
+            let canProbe = isRunning && !isDirectActive && onProbeActive != nil
             metaRow(
                 label: "延迟",
                 value: (isRunning && !isDirectActive && (activeRttMs ?? -1) >= 0) ? "\(activeRttMs ?? 0) ms" : "--",
                 valueColor: (isRunning && !isDirectActive && (activeRttMs ?? -1) >= 0)
                     ? theme.rttColor(latencyMs: activeRttMs, state: "up")
                     : theme.secondaryInk,
+                accessibilityHint: canProbe ? "轻点测速当前节点" : nil,
+                tooltip: canProbe ? "点击测速当前节点" : nil,
                 action: (isRunning && !isDirectActive) ? onProbeActive : nil
             )
-            metaRow(
-                label: (listenSummary?.isEmpty == false) ? "监听" : "模式",
-                value: (listenSummary?.isEmpty == false)
-                    ? (listenSummary ?? "--")
-                    : NexusDisplayCopy.outboundModeTitle(normalizedMode),
-                valueColor: Color.primary,
-                action: (listenSummary?.isEmpty == false) ? { NexusByteFormat.copyToClipboard(listenSummary ?? "") } : nil
-            )
+            if let listen = listenSummary, !listen.isEmpty {
+                metaRow(
+                    label: "监听",
+                    value: copiedListen ? "已复制" : listen,
+                    valueColor: copiedListen ? theme.signalEmerald : Color.primary,
+                    accessibilityHint: "轻点复制监听地址",
+                    tooltip: copiedListen ? "已复制监听地址" : "点击复制监听地址",
+                    action: {
+                        NexusByteFormat.copyToClipboard(listen)
+                        copiedListen = true
+                        listenCopyNonce &+= 1
+                    }
+                )
+            }
             metaRow(
                 label: "时长",
                 value: (isRunning && uptimeSeconds > 0) ? NexusDisplayCopy.uptimeText(seconds: uptimeSeconds) : "--",
@@ -252,7 +269,15 @@ public struct CurrentOutboundCard: View {
     }
 
     @ViewBuilder
-    private func metaRow(label: String, value: String, valueColor: Color, action: (() -> Void)?) -> some View {
+    private func metaRow(
+        label: String,
+        value: String,
+        valueColor: Color,
+        accessibilityHint: String? = nil,
+        tooltip: String? = nil,
+        action: (() -> Void)?
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         let row = HStack(spacing: 10) {
             Text(label)
                 .font(.caption)
@@ -263,11 +288,15 @@ public struct CurrentOutboundCard: View {
                 .foregroundStyle(valueColor)
                 .lineLimit(1)
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .contentShape(shape)
 
         if let action {
             Button(action: action) { row }
-                .buttonStyle(.plain)
+                .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
+                .nexusTooltip(tooltip ?? "")
+                .accessibilityHint(accessibilityHint ?? "")
         } else {
             row
         }
@@ -302,14 +331,14 @@ private struct EmbeddedModeSelector: View {
                         .foregroundStyle(active ? theme.accentFillInk : theme.secondaryInk)
                         .frame(maxWidth: .infinity)
                         #if os(iOS)
-                        .frame(minHeight: 38)
+                        .frame(minHeight: 44)
                         #else
                         .frame(minHeight: 32)
                         #endif
                         .background(active ? theme.accentFill : Color.clear, in: pillShape)
                         .contentShape(pillShape)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.control))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: activeMode)
                 .accessibilityAddTraits(active ? [.isSelected] : [])
             }

@@ -146,7 +146,11 @@ private struct NexusPillButtonBody: View {
     var body: some View {
         configuration.label
             #if os(macOS)
-            .background(isHovered ? theme.hoverSurface : Color.clear, in: Capsule())
+            .overlay(
+                Capsule()
+                    .fill(isHovered ? theme.hoverSurface.opacity(0.45) : Color.clear)
+                    .allowsHitTesting(false)
+            )
             .onHover { isHovered = $0 }
             #elseif os(iOS)
             .frame(minHeight: 44)

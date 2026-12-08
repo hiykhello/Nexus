@@ -18,6 +18,7 @@ struct SettingsLocalInboundsSection: View {
                 isEnabled: $model.hostConfig.desktop.enableMixed,
                 listen: $model.hostConfig.desktop.mixedListen
             )
+            .id("inbounds")
             inboundProtocolRow(
                 title: "HTTP",
                 defaultListen: "127.0.0.1:10809",
@@ -105,6 +106,7 @@ struct SettingsTunSection: View {
         Section("TUN 模式") {
             #if os(macOS)
             Toggle("启用 TUN", isOn: $model.hostConfig.desktop.enableTun)
+                .id("tun")
             Picker("接管方式", selection: $model.backend) {
                 ForEach(AppleTunnelBackend.allCases, id: \.self) { item in
                     Text(item.displayName).tag(item)
@@ -123,18 +125,21 @@ struct SettingsTunSection: View {
                 HStack(spacing: 6) {
                     ForEach(Self.macMtuPresets, id: \.self) { preset in
                         let isSelected = model.hostConfig.desktop.tunMtu == preset
-                        Button("\(preset)") {
+                        Button {
                             model.hostConfig.desktop.tunMtu = preset
+                        } label: {
+                            Text("\(preset)")
+                                .font(.caption.weight(isSelected ? .bold : .semibold).monospacedDigit())
+                                .foregroundStyle(isSelected ? theme.accentFillInk : theme.secondaryInk)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(
+                                    isSelected ? theme.accentFill : theme.wellSurface,
+                                    in: Capsule()
+                                )
                         }
-                        .font(.caption.weight(isSelected ? .bold : .semibold).monospacedDigit())
-                        .foregroundStyle(isSelected ? theme.accentFillInk : theme.secondaryInk)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(
-                            isSelected ? theme.accentFill : theme.wellSurface,
-                            in: Capsule()
-                        )
                         .buttonStyle(NexusPillButtonStyle())
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                     Spacer(minLength: 4)
                     Button("默认参数") {
@@ -171,6 +176,9 @@ struct SettingsTunSection: View {
             #endif
 
             Toggle("自动网卡", isOn: $model.hostConfig.autoDetectInterface)
+                #if os(iOS)
+                .id("tun")
+                #endif
             #if os(macOS)
             Toggle("进程识别", isOn: $model.hostConfig.findProcess)
             #endif

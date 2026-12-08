@@ -117,7 +117,12 @@ public struct OverviewSessionCard: View {
             }
         }
         .padding(compact ? 16 : 20)
-        .frame(maxWidth: .infinity, minHeight: compact ? nil : 256, alignment: .topLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: compact ? nil : 256,
+            maxHeight: compact ? nil : .infinity,
+            alignment: .topLeading
+        )
         .background(theme.cardSurface, in: shape)
         .overlay(
             shape.strokeBorder(
@@ -148,11 +153,12 @@ public struct OverviewSessionCard: View {
         if let action {
             Button(action: action) {
                 row
+                    #if os(iOS)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    #endif
             }
-            .buttonStyle(.plain)
-            #if os(iOS)
-            .frame(minHeight: 36)
-            #endif
+            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 6))
         } else {
             row
         }
@@ -241,6 +247,109 @@ public struct OverviewEmptyNodesStrip: View {
         .padding(.vertical, 10)
         .background(theme.cardSurface, in: shape)
         .overlay(shape.strokeBorder(theme.hairlineBorder, lineWidth: 0.75))
+    }
+}
+
+/// Responsive proportional `62:38` two-column `Layout` for Overview bottom cards:
+/// - Matches both card heights side-by-side when proposed width `>= stackBelowWidth` and `!forceStack`
+/// - Stacks vertically below `stackBelowWidth` (default `840pt`) or under Accessibility Dynamic Type
+public struct OverviewGoldenSplitLayout: Layout, Sendable {
+    public let leadingRatio: CGFloat
+    public let spacing: CGFloat
+    public let stackBelowWidth: CGFloat
+    public let forceStack: Bool
+
+    public init(
+        leadingRatio: CGFloat = 0.62,
+        spacing: CGFloat = 16,
+        stackBelowWidth: CGFloat = 840,
+        forceStack: Bool = false
+    ) {
+        self.leadingRatio = leadingRatio
+        self.spacing = spacing
+        self.stackBelowWidth = stackBelowWidth
+        self.forceStack = forceStack
+    }
+
+    private func shouldStack(for width: CGFloat?) -> Bool {
+        if forceStack { return true }
+        guard let width, width.isFinite else { return false }
+        return width < stackBelowWidth
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let finiteWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        if subviews.count != 2 || shouldStack(for: finiteWidth) {
+            var totalHeight: CGFloat = 0
+            var maxWidth: CGFloat = 0
+            let childProposal = ProposedViewSize(width: finiteWidth, height: nil)
+            for (index, subview) in subviews.enumerated() {
+                let size = subview.sizeThatFits(childProposal)
+                maxWidth = max(maxWidth, size.width)
+                totalHeight += size.height
+                if index > 0 { totalHeight += spacing }
+            }
+            return CGSize(width: finiteWidth ?? maxWidth, height: totalHeight)
+        }
+
+        let totalWidth = finiteWidth ?? stackBelowWidth
+        let availableWidth = max(0, totalWidth - spacing)
+        let clampedRatio = min(0.8, max(0.2, leadingRatio))
+        let leadingWidth = floor(availableWidth * clampedRatio)
+        let trailingWidth = max(0, availableWidth - leadingWidth)
+
+        let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: leadingWidth, height: nil))
+        let trailingSize = subviews[1].sizeThatFits(ProposedViewSize(width: trailingWidth, height: nil))
+        return CGSize(width: totalWidth, height: max(leadingSize.height, trailingSize.height))
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        if subviews.count != 2 || shouldStack(for: bounds.width) {
+            var y = bounds.minY
+            let childProposal = ProposedViewSize(width: bounds.width, height: nil)
+            for (index, subview) in subviews.enumerated() {
+                if index > 0 { y += spacing }
+                let size = subview.sizeThatFits(childProposal)
+                subview.place(
+                    at: CGPoint(x: bounds.minX, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: bounds.width, height: size.height)
+                )
+                y += size.height
+            }
+            return
+        }
+
+        let availableWidth = max(0, bounds.width - spacing)
+        let clampedRatio = min(0.8, max(0.2, leadingRatio))
+        let leadingWidth = floor(availableWidth * clampedRatio)
+        let trailingWidth = max(0, availableWidth - leadingWidth)
+
+        let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: leadingWidth, height: nil))
+        let trailingSize = subviews[1].sizeThatFits(ProposedViewSize(width: trailingWidth, height: nil))
+        let rowHeight = max(leadingSize.height, trailingSize.height)
+
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: leadingWidth, height: rowHeight)
+        )
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + leadingWidth + spacing, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: trailingWidth, height: rowHeight)
+        )
     }
 }
 #endif

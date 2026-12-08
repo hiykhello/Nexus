@@ -31,6 +31,7 @@ internal enum LogSeverityFormatting {
 /// with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge and zero left edge vertical bars.
 internal struct LogRowCard: View {
     let entry: LogRingEntry
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     private var isErrorSeverity: Bool {
@@ -42,6 +43,7 @@ internal struct LogRowCard: View {
         let tint = theme.logLevelColor(entry.level)
         let badge = LogSeverityFormatting.shortBadge(entry.level)
         let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let increased = contrast == .increased
 
         HStack(alignment: .top, spacing: 8) {
             Text(badge)
@@ -83,6 +85,12 @@ internal struct LogRowCard: View {
             }
         )
         .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 }
 #endif

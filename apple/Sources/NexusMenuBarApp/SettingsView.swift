@@ -9,44 +9,61 @@ import NexusSharedUI
 struct SettingsView: View {
     @Bindable var model: NexusAppModel
     @State private var bearerTokenDraft: String = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusTheme) private var theme
 
     var body: some View {
-        Form {
-            appearanceThemeSection
-                #if os(iOS)
-                .listRowBackground(theme.cardSurface)
+        ScrollViewReader { proxy in
+            Form {
+                appearanceThemeSection
+                    #if os(iOS)
+                    .listRowBackground(theme.cardSurface)
+                    #endif
+                #if os(macOS)
+                SettingsLocalInboundsSection(model: model)
                 #endif
-            #if os(macOS)
-            SettingsLocalInboundsSection(model: model)
-            #endif
-            SettingsTunSection(model: model)
-                #if os(iOS)
-                .listRowBackground(theme.cardSurface)
+                SettingsTunSection(model: model)
+                    #if os(iOS)
+                    .listRowBackground(theme.cardSurface)
+                    #endif
+                controlApiAndKeychainSection
+                    #if os(iOS)
+                    .listRowBackground(theme.cardSurface)
+                    #endif
+                #if os(macOS)
+                keyboardShortcutsSection
                 #endif
-            controlApiAndKeychainSection
-                #if os(iOS)
-                .listRowBackground(theme.cardSurface)
-                #endif
-            #if os(macOS)
-            keyboardShortcutsSection
-            #endif
-            SettingsStorageSection(model: model)
-                #if os(iOS)
-                .listRowBackground(theme.cardSurface)
-                #endif
-            SettingsAdvancedSection(model: model)
-                #if os(iOS)
-                .listRowBackground(theme.cardSurface)
-                #endif
+                SettingsStorageSection(model: model)
+                    #if os(iOS)
+                    .listRowBackground(theme.cardSurface)
+                    #endif
+                SettingsAdvancedSection(model: model)
+                    #if os(iOS)
+                    .listRowBackground(theme.cardSurface)
+                    #endif
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(theme.canvasBackground)
+            .safeAreaInset(edge: .bottom) {
+                saveFooterBar
+            }
+            .task { await model.loadWorkspaceState() }
+            .task(id: model.pendingSettingsAnchor) {
+                guard let anchor = model.pendingSettingsAnchor else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let targetAnchor = UnitPoint(x: 0.5, y: 0.1)
+                if reduceMotion {
+                    proxy.scrollTo(anchor, anchor: targetAnchor)
+                } else {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(anchor, anchor: targetAnchor)
+                    }
+                }
+                model.pendingSettingsAnchor = nil
+            }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .background(theme.canvasBackground)
-        .safeAreaInset(edge: .bottom) {
-            saveFooterBar
-        }
-        .task { await model.loadWorkspaceState() }
     }
 
     private var appearanceThemeSection: some View {

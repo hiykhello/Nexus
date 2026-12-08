@@ -181,20 +181,11 @@ struct MenuBarPopoverView: View {
                 let sectionLabel = isSoleCanonicalDefault ? "节点" : NexusDisplayCopy.groupDisplayTitle(group)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(sectionLabel)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.secondaryInk)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        if let rtt = model.activeGroupRttMs, rtt >= 0 {
-                            Text("\(rtt) ms")
-                                .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(theme.rttColor(latencyMs: rtt, state: model.isRunning ? "up" : "idle"))
-                                .accessibilityLabel("延迟 \(rtt) 毫秒")
-                        }
-                    }
+                    Text(sectionLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
 
                     Picker("当前出站", selection: Binding(
                         get: { group.active },
@@ -241,7 +232,7 @@ struct MenuBarPopoverView: View {
                     .background(theme.cardSurface, in: Capsule())
                     .overlay(Capsule().strokeBorder(theme.hairlineBorder, lineWidth: 0.75))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NexusPillButtonStyle())
 
             Spacer(minLength: 8)
 
@@ -255,7 +246,7 @@ struct MenuBarPopoverView: View {
                     .padding(.vertical, 7)
                     .background(theme.danger.opacity(theme.pillFillOpacity), in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NexusPillButtonStyle())
         }
         .padding(.top, 2)
     }

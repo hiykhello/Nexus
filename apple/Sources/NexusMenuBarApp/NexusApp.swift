@@ -201,7 +201,6 @@ private struct AdaptiveMobileRootView: View {
         switch tab {
         case .overview:
             let isCompact = sizeClass != .regular
-            let sideBySideTopRow = !isCompact && !dynamicTypeSize.isAccessibilitySize
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     OverviewNoticesStack(
@@ -233,17 +232,13 @@ private struct AdaptiveMobileRootView: View {
                     // Card 1: Full-Width Hero Control Card (Power + Focal Node + Embedded Mode Bar)
                     MobileOverviewHeroLeaf(model: model, compact: isCompact)
 
-                    // Bottom Row: Dual-Series Throughput Chart + Session & TUN/Routing Card
-                    if sideBySideTopRow {
-                        Grid(alignment: .top, horizontalSpacing: 16, verticalSpacing: 16) {
-                            GridRow {
-                                MobileOverviewMetricsLeaf(model: model, compact: false)
-                                    .gridCellColumns(3)
-                                MobileOverviewSessionLeaf(model: model, compact: false)
-                                    .gridCellColumns(2)
-                            }
-                        }
-                    } else {
+                    // Bottom Golden 62:38 Row: Dual-Series Throughput Chart + Session & TUN/Routing Card
+                    OverviewGoldenSplitLayout(
+                        leadingRatio: 0.62,
+                        spacing: isCompact ? 14 : 16,
+                        stackBelowWidth: 840,
+                        forceStack: isCompact || dynamicTypeSize.isAccessibilitySize
+                    ) {
                         MobileOverviewMetricsLeaf(model: model, compact: isCompact)
                         MobileOverviewSessionLeaf(model: model, compact: isCompact)
                     }
@@ -422,7 +417,7 @@ private struct MobileOverviewSessionLeaf: View {
                 model.selectedSection = .routing
             },
             onOpenTunSettings: {
-                model.selectedSection = .settings
+                model.openSettings(anchor: "tun")
             }
         )
     }

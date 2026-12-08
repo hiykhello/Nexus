@@ -272,21 +272,15 @@ struct OverviewPane: View {
                 // Card 1: Full-Width Hero Control Card (Power + Focal Node + 3 Telemetry Rows + Embedded Mode Bar)
                 OverviewHeroLeaf(model: model)
 
-                // Bottom Golden ~62:38 Row: Unified Dual-Series Throughput Chart + Session & TUN/Inbound Card
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: 14) {
-                        OverviewLiveMetricsLeaf(model: model)
-                        OverviewSessionLeaf(model: model)
-                    }
-                } else {
-                    Grid(alignment: .top, horizontalSpacing: 16, verticalSpacing: 16) {
-                        GridRow {
-                            OverviewLiveMetricsLeaf(model: model)
-                                .gridCellColumns(3)
-                            OverviewSessionLeaf(model: model)
-                                .gridCellColumns(2)
-                        }
-                    }
+                // Bottom Golden 62:38 Row: Unified Dual-Series Throughput Chart + Session & TUN/Inbound Card
+                OverviewGoldenSplitLayout(
+                    leadingRatio: 0.62,
+                    spacing: 16,
+                    stackBelowWidth: 840,
+                    forceStack: dynamicTypeSize.isAccessibilitySize
+                ) {
+                    OverviewLiveMetricsLeaf(model: model)
+                    OverviewSessionLeaf(model: model)
                 }
             }
             .frame(maxWidth: 1080)
@@ -381,10 +375,10 @@ private struct OverviewSessionLeaf: View {
                 model.selectedSection = .routing
             },
             onOpenTunSettings: {
-                model.selectedSection = .settings
+                model.openSettings(anchor: "tun")
             },
             onOpenInboundsSettings: {
-                model.selectedSection = .settings
+                model.openSettings(anchor: "inbounds")
             }
         )
     }

@@ -113,7 +113,7 @@ public struct OutboundModeBar: View {
             }
             .frame(maxWidth: .infinity)
             #if os(iOS)
-            .frame(minHeight: compact ? 38 : 44)
+            .frame(minHeight: 44)
             #else
             .frame(minHeight: compact ? 32 : 38)
             #endif

@@ -302,10 +302,12 @@ public struct ProxiesGroupsView: View {
     }
 
     private var searchField: some View {
-        TextField("搜索…", text: $searchText)
-            .textFieldStyle(.roundedBorder)
-            .focused($isSearchFocused)
-            .accessibilityLabel("搜索节点")
+        NexusBentoSearchField(
+            "搜索节点…",
+            text: $searchText,
+            accessibilityLabel: "搜索节点",
+            focus: $isSearchFocused
+        )
     }
 
     private var sortToggle: some View {

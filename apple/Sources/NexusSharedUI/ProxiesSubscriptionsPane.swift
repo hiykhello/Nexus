@@ -18,6 +18,7 @@ public struct ProxiesSubscriptionsPane: View {
     @State private var draftURL: String = ""
     @State private var draftKind: WorkspaceSubscriptionKind = .nodeList
     @State private var pendingDeleteSub: WorkspaceSubscriptionItem?
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -102,7 +103,9 @@ public struct ProxiesSubscriptionsPane: View {
     }
 
     private var addSubscriptionSheet: some View {
-        NavigationStack {
+        let inputShape = RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous)
+        let increased = contrast == .increased
+        return NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 12) {
                     NexusBentoInsetGroup {
@@ -114,7 +117,13 @@ public struct ProxiesSubscriptionsPane: View {
                                 .textFieldStyle(.plain)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(theme.cardSurface, in: inputShape)
+                                .overlay(
+                                    inputShape.strokeBorder(
+                                        increased ? theme.strongBorder : theme.hairlineBorder,
+                                        lineWidth: increased ? 1.5 : 0.75
+                                    )
+                                )
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -126,7 +135,13 @@ public struct ProxiesSubscriptionsPane: View {
                                 .font(.caption.monospaced())
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(theme.cardSurface, in: inputShape)
+                                .overlay(
+                                    inputShape.strokeBorder(
+                                        increased ? theme.strongBorder : theme.hairlineBorder,
+                                        lineWidth: increased ? 1.5 : 0.75
+                                    )
+                                )
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -152,6 +167,12 @@ public struct ProxiesSubscriptionsPane: View {
                             }
                             .padding(3)
                             .background(theme.cardSurface, in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    increased ? theme.strongBorder : theme.hairlineBorder,
+                                    lineWidth: increased ? 1.5 : 0.75
+                                )
+                            )
                         }
                     }
                 }

@@ -23,6 +23,7 @@ final class NexusAppModel {
     var pendingSearchFocusSection: AppSection?
     var searchFocusTrigger: Int = 0
     var pendingRuleDraftDomain: String?
+    var pendingSettingsAnchor: String?
     var themePreset: NexusThemePreset = .system
     var showCommandPalette = false
     var commandPaletteInitialQuery = ""
@@ -205,6 +206,11 @@ final class NexusAppModel {
         if pendingSearchFocusSection == section {
             pendingSearchFocusSection = nil
         }
+    }
+
+    func openSettings(anchor: String? = nil) {
+        pendingSettingsAnchor = anchor
+        selectedSection = .settings
     }
 
     func normalizeCompactSelection() {
