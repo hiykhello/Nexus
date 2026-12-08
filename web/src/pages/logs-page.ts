@@ -41,18 +41,18 @@ export class NexusLogsPage extends LitElement {
       }
       .log-row {
         display: grid; grid-template-columns: 54px 66px 48px 72px minmax(0, 1fr); gap: 8px;
-        align-items: center; padding: 8px 12px; border-radius: 14px;
-        background: var(--tone); border: 1px solid transparent; line-height: 1.45;
+        align-items: center; padding: 8px 12px; border-radius: 10px;
+        background: var(--tone); border: 1px solid var(--hairline); line-height: 1.45;
         content-visibility: auto; contain-intrinsic-size: auto 38px;
-        transition: background 140ms ease-out;
+        transition: background 140ms ease-out, border-color 140ms ease-out;
       }
       .sev-pill { justify-content: center; min-width: 44px; padding: 3px 7px; letter-spacing: 0.03em; }
       .log-domain {
         font-size: 11px; font-weight: 600; color: var(--text-secondary);
-        background: var(--card); border-radius: 999px; padding: 2px 8px; text-align: center;
+        background: var(--card); border: 1px solid var(--hairline); border-radius: 9px; padding: 2px 8px; text-align: center;
       }
       .jump-pill { position: absolute; right: 12px; bottom: 12px; z-index: 5; transition: none; }
-      @media (hover: hover) and (pointer: fine) { .log-row:hover { background: var(--inset); } }
+      @media (hover: hover) and (pointer: fine) { .log-row:hover { background: var(--inset); border-color: var(--hairline-strong); } }
       .msg { color: var(--text); word-break: break-word; }
       @media (max-width: 720px) { .log-row { grid-template-columns: 48px 46px minmax(0, 1fr); } .hide-sm { display: none; } }
     `,

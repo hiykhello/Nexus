@@ -466,6 +466,9 @@ test('format-labels localizes raw backend enums and sanitizes API errors cleanly
   assert.equal(formatCacheCleared('all'), '已清缓存');
   assert.equal(formatCacheCleared('rulesets'), '已清规则集');
   assert.equal(formatLogDomain('global'), '全部');
+  assert.equal(formatLogDomain('tls'), 'TLS');
+  assert.equal(formatLogDomain('quic'), 'QUIC');
+  assert.equal(formatLogDomain('tun'), 'TUN');
   assert.equal(formatErrorMessage(new ApiError('unauthorized: bad', 401, 'unauthorized')), '需要认证');
   assert.equal(formatErrorMessage(new ApiError('reload-busy: wait', 409, 'reload-busy')), '操作进行中');
 

@@ -141,7 +141,7 @@ export const runtimeHealthStyles = css`
     align-items: center;
     gap: 6px;
     padding: 5px 11px;
-    border-radius: 999px;
+    border-radius: 9px;
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -178,7 +178,7 @@ export const runtimeHealthStyles = css`
     justify-content: space-between;
     gap: 10px 14px;
     padding: 12px 16px;
-    border-radius: 22px;
+    border-radius: 12px;
     background: var(--warn-soft);
     border: 1px solid var(--warn-border);
     color: var(--warn);

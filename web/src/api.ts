@@ -127,14 +127,6 @@ export function getLatencyTier(ms: number | null | undefined, state?: string): L
   return 'slow';
 }
 
-export function latencyBars(ms: number | null | undefined): number {
-  if (ms === undefined || ms === null || ms <= 0) return 0;
-  if (ms < 80) return 4;
-  if (ms < 180) return 3;
-  if (ms < 350) return 2;
-  return 1;
-}
-
 function encodeQuery(pairs: Array<[string, string]>): string {
   return pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
 }

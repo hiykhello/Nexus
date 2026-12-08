@@ -1,22 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { ApiError, getBearerToken, nexusApi, onAuthEvent, setBearerToken } from '../src/api.ts';
+import { ApiError, getBearerToken, getLatencyTier, nexusApi, onAuthEvent, setBearerToken } from '../src/api.ts';
 import {
-  filterPaletteItems,
-  hasFakeIpAnswer,
-  isFakeIpAddress,
-  previewRuleMatch,
-  resolveDiagOutbound,
-  type PaletteCommand,
+  filterPaletteItems, hasFakeIpAnswer, isFakeIpAddress,
+  previewRuleMatch, resolveDiagOutbound, type PaletteCommand,
 } from '../src/components/palette-logic.ts';
 import { runtimeHealthStyles } from '../src/components/runtime-health.ts';
-import { getLatencyTier } from '../src/api.ts';
 import {
-  buildSmoothWavePaths,
-  formatChartAriaSummary,
-  formatUptimeClock,
-  splitRateParts,
+  buildSmoothWavePaths, formatChartAriaSummary, formatUptimeClock, splitRateParts,
 } from '../src/components/telemetry-math.ts';
 import { throughputChartStyles } from '../src/components/throughput-chart.ts';
 import { setLocale, t } from '../src/i18n.ts';
@@ -38,32 +30,16 @@ function parseColor(raw: string): Rgba {
   const hex = /^#([0-9a-f]{6})$/.exec(s);
   if (hex) {
     const n = hex[1];
-    return [
-      Number.parseInt(n.slice(0, 2), 16),
-      Number.parseInt(n.slice(2, 4), 16),
-      Number.parseInt(n.slice(4, 6), 16),
-      1,
-    ];
+    return [parseInt(n.slice(0, 2), 16), parseInt(n.slice(2, 4), 16), parseInt(n.slice(4, 6), 16), 1];
   }
   const rgba = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/.exec(s);
-  if (rgba) {
-    return [
-      Number(rgba[1]),
-      Number(rgba[2]),
-      Number(rgba[3]),
-      rgba[4] !== undefined ? Number(rgba[4]) : 1,
-    ];
-  }
+  if (rgba) return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] !== undefined ? Number(rgba[4]) : 1];
   throw new Error(`Unsupported color token: ${raw}`);
 }
 
 function blendOver(fg: Rgba, bg: Rgb): Rgb {
   const a = fg[3];
-  return [
-    fg[0] * a + bg[0] * (1 - a),
-    fg[1] * a + bg[1] * (1 - a),
-    fg[2] * a + bg[2] * (1 - a),
-  ];
+  return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
 }
 
 function relLum(rgb: Rgb): number {
@@ -194,7 +170,9 @@ test('all 3 Sage-Neutral themes lock exact tonal tokens and meet WCAG contrast',
       assert.ok(secCr >= 4.5, `${theme} secondary text on ${name} must be >= 4.5:1, got ${secCr.toFixed(2)}`);
     }
 
+    const down = rgb('--down');
     assert.ok(contrastRatio(textMuted, card) >= 4.5, `${theme} muted on card must be >= 4.5:1`);
+    assert.ok(contrastRatio(down, card) >= 4.5 && contrastRatio(down, tone) >= 4.5, `${theme} --down AA failed`);
     assert.ok(contrastRatio(primaryFg, primarySolid) >= 3.5, `${theme} primary CTA contrast failed`);
     assert.ok(
       contrastRatio(primaryText, blendOver(primarySoft, card)) >= 4.5,
@@ -434,11 +412,12 @@ test('chart ARIA includes onset labels, paired theme-color metas sync, and log m
 
 test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions stay locked', () => {
   assert.equal(runtimeHealthStyles.cssText.includes('opacity: 0.72'), false);
+  assert.equal(runtimeHealthStyles.cssText.includes('border-radius: 12px'), true);
   assert.equal(throughputChartStyles.cssText.includes('.rate-badge'), true);
   assert.equal(throughputChartStyles.cssText.includes('border-radius: 16px'), true);
-  assert.equal(sharedStyles.cssText.includes('border-radius: 24px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 16px'), true);
   assert.equal(sharedStyles.cssText.includes('min-width: 12ch'), true);
-  assert.equal(sharedStyles.cssText.includes('.byte-slot'), true);
+  assert.equal(sharedStyles.cssText.includes('.byte-slot'), false);
   assert.equal(sharedStyles.cssText.includes('.nowrap'), true);
 
   // Seamless sidebar sharing page ground (--page), 12px nav active pill with accent indicator, NO vertical border-right.
@@ -447,11 +426,13 @@ test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions sta
   assert.equal(shellStyles.cssText.includes('env(safe-area-inset-right)'), true);
   assert.equal(shellStyles.cssText.includes('border-right'), false);
   assert.equal(shellStyles.cssText.includes('border-radius: 12px'), true);
+  assert.equal(shellStyles.cssText.includes('border-radius: 999px'), false);
 
-  // Hard Prohibition: ZERO half-width background latency bars (.lat-meter).
+  // Hard Prohibition: ZERO half-width background latency bars (.lat-meter); crisp 12px border-first node cards + 3px selected stripe.
   assert.equal(nodeCardStyles.cssText.includes('lat-meter'), false);
-  assert.equal(nodeCardStyles.cssText.includes('border-radius: 16px'), true);
-  assert.equal(nodeCardStyles.cssText.includes('1.5px solid transparent'), true);
+  assert.equal(nodeCardStyles.cssText.includes('border-radius: 12px'), true);
+  assert.equal(nodeCardStyles.cssText.includes('1px solid var(--hairline)'), true);
+  assert.equal(nodeCardStyles.cssText.includes('inset 3px 0 0 var(--primary)'), true);
   assert.equal(nodeCardStyles.cssText.includes('.check-badge'), true);
 
   // Hard Prohibition: ZERO miniature theme swatch drawings; clean 4-segment pill theme bar.
@@ -481,6 +462,8 @@ test('One-screen 1+2 blueprint CSS, layout invariants, and hard prohibitions sta
   // Outbounds Bento layout preserving Nexus native latency spectrum & P50 readout (no node-card lat-meter).
   const outboundsSrc = readFileSync(new URL('../src/pages/outbounds-page.ts', import.meta.url), 'utf8');
   assert.equal(outboundsSrc.includes('group-tabs-bar'), true);
+  assert.equal(outboundsSrc.includes('border-radius: 10px'), true);
+  assert.equal(outboundsSrc.includes('.bento-panel {'), false);
   assert.equal(outboundsSrc.includes('latency-spectrum'), true);
   assert.equal(outboundsSrc.includes('lat-meter'), false);
 

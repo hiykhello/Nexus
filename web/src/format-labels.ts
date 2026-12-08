@@ -79,8 +79,11 @@ const LOG_DOMAIN_KEYS: Record<string, I18nKey> = {
   global: 'common.all',
   core: 'logs.domain.core',
   net: 'logs.domain.net',
+  tls: 'logs.domain.tls',
+  quic: 'logs.domain.quic',
   dns: 'logs.domain.dns',
   route: 'logs.domain.route',
+  tun: 'logs.domain.tun',
   proxy: 'logs.domain.proxy',
   control: 'logs.domain.control',
   state: 'logs.domain.state',
@@ -169,9 +172,7 @@ export function formatLogDomain(domain: string | undefined, tr: Translator = t):
   const k = (domain ?? '').trim().toLowerCase();
   if (!k) return '-';
   const key = LOG_DOMAIN_KEYS[k];
-  if (key) return tr(key);
-  if (k === 'tls' || k === 'quic' || k === 'tun') return k.toUpperCase();
-  return humanizeFallback(k);
+  return key ? tr(key) : humanizeFallback(k);
 }
 
 export function formatErrorMessage(err: unknown, tr: Translator = t): string {

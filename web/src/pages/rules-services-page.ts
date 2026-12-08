@@ -37,9 +37,9 @@ export class NexusRulesServicesPage extends LitElement {
         justify-content: space-between;
         gap: 12px;
         padding: 11px 14px;
-        border-radius: 16px;
+        border-radius: 12px;
         background: var(--tone);
-        border: 1.5px solid transparent;
+        border: 1px solid var(--hairline);
         transition:
           background 140ms ease-out,
           border-color 140ms ease-out;
@@ -98,13 +98,14 @@ export class NexusRulesServicesPage extends LitElement {
         justify-content: space-between;
         gap: 10px;
         padding: 12px 14px;
-        border-radius: 16px;
+        border-radius: 12px;
         background: var(--tone);
-        border: 1px solid transparent;
+        border: 1px solid var(--hairline);
       }
       @media (hover: hover) and (pointer: fine) {
         .rule-card.clickable:hover:not(.rule-hit) {
           background: var(--inset);
+          border-color: var(--hairline-strong);
         }
       }
       @media (max-width: 720px) {
@@ -371,7 +372,7 @@ export class NexusRulesServicesPage extends LitElement {
                 <div class="tonal-inset row mono muted" style="gap:10px">
                   <span style="color:var(--upload)">↑ ${formatBytes(this.ssmStats?.uplinkBytes ?? 0)}</span>
                   <span>·</span>
-                  <span style="color:var(--primary)">↓ ${formatBytes(this.ssmStats?.downlinkBytes ?? 0)}</span>
+                  <span style="color:var(--down)">↓ ${formatBytes(this.ssmStats?.downlinkBytes ?? 0)}</span>
                   <span>·</span>
                   <span>TCP ${this.ssmStats?.tcpSessions ?? 0} / UDP ${this.ssmStats?.udpSessions ?? 0}</span>
                 </div>

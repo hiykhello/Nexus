@@ -14,7 +14,7 @@ export const shellStyles = css`
     left: 12px;
     z-index: 200;
     padding: 8px 14px;
-    border-radius: 999px;
+    border-radius: 10px;
     background: var(--primary-solid);
     color: var(--primary-fg);
     font-size: 13px;
@@ -77,7 +77,7 @@ export const shellStyles = css`
     width: 100%;
     justify-content: space-between;
     padding: 8px 13px;
-    border-radius: 999px;
+    border-radius: 10px;
     background: var(--card);
     border: 1px solid var(--hairline);
     color: var(--text-muted);
@@ -92,7 +92,7 @@ export const shellStyles = css`
   .mob-btn {
     padding: 5px 9px;
     font-size: 11.5px;
-    border-radius: 999px;
+    border-radius: 10px;
   }
   nav {
     display: flex;
@@ -144,7 +144,7 @@ export const shellStyles = css`
     flex-direction: column;
     gap: 4px;
     padding: 10px 12px;
-    border-radius: 18px;
+    border-radius: 12px;
     background: var(--card);
     border: 1px solid var(--hairline);
     font-size: 11.5px;
@@ -161,7 +161,7 @@ export const shellStyles = css`
     gap: 3px;
     background: var(--tone);
     border: 1px solid var(--hairline);
-    border-radius: 999px;
+    border-radius: 12px;
     padding: 3px;
   }
   button.theme-seg-btn {
@@ -169,7 +169,7 @@ export const shellStyles = css`
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-secondary);
-    border-radius: 999px;
+    border-radius: 9px;
     padding: 5px 2px;
     font-size: 11px;
     font-weight: 600;
@@ -189,7 +189,7 @@ export const shellStyles = css`
   .controls-row button {
     padding: 7px 8px;
     font-size: 11.5px;
-    border-radius: 999px;
+    border-radius: 10px;
     background: var(--card);
     border: 1px solid var(--hairline);
   }
@@ -211,7 +211,7 @@ export const shellStyles = css`
     gap: 10px;
     margin-bottom: 16px;
     padding: 12px 16px;
-    border-radius: 22px;
+    border-radius: 12px;
     background: var(--warn-soft);
     border: 1px solid var(--warn-border);
     color: var(--warn);

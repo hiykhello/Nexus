@@ -24,7 +24,7 @@ export const connectionDrawerStyles = css`
   .drawer-card { display: flex; flex-direction: column; gap: 14px; }
   .drawer-meta {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 18px;
-    border-radius: 18px; background: var(--tone); border: 1px solid var(--hairline);
+    border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline);
     padding: 14px 16px; font-size: 13px;
   }
   .kv { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -33,11 +33,14 @@ export const connectionDrawerStyles = css`
   .conn-list { display: flex; flex-direction: column; gap: 8px; }
   .conn-row {
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    padding: 12px 14px; border-radius: 16px; background: var(--tone);
-    border: 1.5px solid transparent; cursor: pointer;
+    padding: 12px 14px; border-radius: 12px; background: var(--tone);
+    border: 1px solid var(--hairline); cursor: pointer;
     transition: background 140ms ease-out, border-color 140ms ease-out;
   }
-  .conn-row.selected { background: var(--primary-soft); border-color: var(--primary); }
+  .conn-row.selected {
+    background: var(--primary-soft); border-color: var(--primary-border);
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
   .conn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
   .conn-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .conn-target { font-size: 13.5px; font-weight: 700; color: var(--text); min-width: 0; }
@@ -50,7 +53,7 @@ export const connectionDrawerStyles = css`
   .traffic-bar { display: flex; height: 3px; width: 100%; border-radius: 999px; background: var(--inset); overflow: hidden; }
   .traffic-bar span { height: 100%; flex-shrink: 0; }
   @media (hover: hover) and (pointer: fine) {
-    .conn-row:hover:not(.selected) { background: var(--inset); }
+    .conn-row:hover:not(.selected) { background: var(--inset); border-color: var(--hairline-strong); }
   }
   @media (max-width: 780px) {
     .conn-row { flex-direction: column; align-items: stretch; gap: 10px; }
@@ -79,7 +82,7 @@ export function renderConnectionKpis(p: {
       </div>
       <div class="kpi-card">
         <span class="kpi-label">
-          <span style="color:var(--primary)" aria-hidden="true">↓</span>
+          <span style="color:var(--down)" aria-hidden="true">↓</span>
           ${t('connections.sort.down')}
         </span>
         <span class="kpi-value mono">${formatBytes(p.totalDown)}</span>
@@ -151,11 +154,11 @@ export function renderConnectionRow(p: {
       <div class="conn-side">
         <div class="conn-traffic">
           <div class="conn-rates mono">
-            <span style="color:var(--primary)">↓ ${formatBytes(c.download_bytes)}</span>
+            <span style="color:var(--down)">↓ ${formatBytes(c.download_bytes)}</span>
             <span style="color:var(--upload)">↑ ${formatBytes(c.upload_bytes)}</span>
           </div>
           <div class="traffic-bar" aria-hidden="true">
-            <span style="width:${downPct}%;background:var(--primary)"></span>
+            <span style="width:${downPct}%;background:var(--down)"></span>
             <span style="width:${upPct}%;background:var(--upload)"></span>
           </div>
         </div>
@@ -242,7 +245,7 @@ export function renderConnectionDrawer(
         <div class="kv">
           <span class="kv-label">${t('connections.col.traffic')}</span>
           <span class="kv-val mono">
-            <span style="color:var(--primary)">↓ ${formatBytes(d.download_bytes)}</span>
+            <span style="color:var(--down)">↓ ${formatBytes(d.download_bytes)}</span>
             <span class="muted"> / </span>
             <span style="color:var(--upload)">↑ ${formatBytes(d.upload_bytes)}</span>
           </span>

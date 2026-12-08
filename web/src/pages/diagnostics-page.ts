@@ -34,7 +34,7 @@ export class NexusDiagnosticsPage extends LitElement {
         flex-direction: column;
         gap: 4px;
         padding: 12px 14px;
-        border-radius: 16px;
+        border-radius: 12px;
         background: var(--tone);
         border: 1px solid var(--hairline);
         min-width: 0;
@@ -64,13 +64,14 @@ export class NexusDiagnosticsPage extends LitElement {
         justify-content: space-between;
         gap: 10px;
         padding: 9px 12px;
-        border-radius: 14px;
+        border-radius: 10px;
         background: var(--tone);
+        border: 1px solid var(--hairline);
       }
       .metrics-pre {
         margin: 0;
         padding: 14px 16px;
-        border-radius: 16px;
+        border-radius: 12px;
         background: var(--tone);
         border: 1px solid var(--hairline);
         max-height: 300px;

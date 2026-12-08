@@ -6,7 +6,6 @@ import {
   formatBytes,
   formatDuration,
   getLatencyTier,
-  latencyBars,
 } from '../src/api.ts';
 import { getLocale, setLocale, t, toggleLocale } from '../src/i18n.ts';
 import { ManagedStream, SseParser } from '../src/sse.ts';
@@ -48,9 +47,6 @@ test('formatters and 5-tier latency classification match design thresholds', () 
   assert.equal(getLatencyTier(500, 'up'), 'slow');
   assert.equal(getLatencyTier(null, 'down'), 'down');
   assert.equal(getLatencyTier(undefined, 'not-probed'), 'unprobed');
-  assert.equal(latencyBars(50), 4);
-  assert.equal(latencyBars(400), 1);
-  assert.equal(latencyBars(null), 0);
 });
 
 test('i18n toggles locales and interpolates parameters cleanly', () => {

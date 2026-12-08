@@ -25,18 +25,26 @@ test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay 
   assert.equal(connectionOutboundTone('reject'), 'err');
   assert.equal(connectionOutboundTone('ob_123456'), 'accent');
 
-  // Shared Bento KPI / bar / panel primitives
+  // Shared concentric Bento KPI / bar / panel primitives (16px outer, 12px inset, 10px controls, 9px chips)
   assert.equal(sharedStyles.cssText.includes('.bento-4'), true);
   assert.equal(sharedStyles.cssText.includes('.kpi-card'), true);
-  assert.equal(sharedStyles.cssText.includes('border-radius: 22px'), true);
-  assert.equal(sharedStyles.cssText.includes('border-radius: 26px'), true);
-  assert.equal(sharedStyles.cssText.includes('border-radius: 18px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 16px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 12px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 10px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 9px'), true);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 26px'), false);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 24px'), false);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 22px'), false);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 18px'), false);
+  assert.equal(sharedStyles.cssText.includes('border-radius: 999px'), false);
 
-  // Drawer uses 18px tonal inset metadata group and 16px connection rows without invented rule mutation buttons.
+  // Drawer uses 12px tonal inset metadata group, 12px hairline connection rows, and var(--down) blue download semantics.
   assert.equal(connectionDrawerStyles.cssText.includes('.drawer-meta'), true);
-  assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 18px'), true);
+  assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 12px'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('.conn-row'), true);
-  assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 16px'), true);
+  assert.equal(connectionDrawerStyles.cssText.includes('border: 1px solid var(--hairline)'), true);
+  assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 18px'), false);
+  assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 16px'), false);
   assert.equal(connectionDrawerStyles.cssText.includes('.rule-pill-track'), false);
 
   const connsSrc = readWebSrc('pages/connections-page.ts');
@@ -46,9 +54,13 @@ test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay 
   assert.equal(connsSrc.includes('bento-panel'), true);
   assert.equal(connsSrc.includes('<table'), false);
   assert.equal(drawerSrc.includes('resolveConnectionRuleAction'), false);
+  assert.equal(drawerSrc.includes('color:var(--down)'), true);
+  assert.equal(drawerSrc.includes('background:var(--down)'), true);
+  assert.equal(drawerSrc.includes('color:var(--primary)'), false);
+  assert.equal(drawerSrc.includes('background:var(--primary)'), false);
 });
 
-test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 14px tonal rows without left-edge bars', () => {
+test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 10px border-first rows without left-edge bars', () => {
   assert.equal(formatLevelPill('error'), 'ERR');
   assert.equal(formatLevelPill('fatal'), 'ERR');
   assert.equal(formatLevelPill('warn'), 'WRN');
@@ -59,45 +71,53 @@ test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 14px tonal
   const logsSrc = readWebSrc('pages/logs-page.ts');
   assert.equal(logsSrc.includes('bento-bar'), true);
   assert.equal(logsSrc.includes('bento-panel'), true);
-  assert.equal(logsSrc.includes('border-radius: 14px'), true);
+  assert.equal(logsSrc.includes('border-radius: 10px'), true);
+  assert.equal(logsSrc.includes('border-radius: 9px'), true);
+  assert.equal(logsSrc.includes('border: 1px solid var(--hairline)'), true);
   assert.equal(logsSrc.includes('formatLevelPill'), true);
   assert.equal(logsSrc.includes('border-left'), false);
 });
 
-test('rules, diagnostics, DNS query card, and auth modal follow FlClash Bento visual invariants', () => {
+test('rules, diagnostics, DNS query card, and auth modal follow concentric 16/12/10 border-first invariants', () => {
   const rulesSrc = readWebSrc('pages/rules-services-page.ts');
   assert.equal(rulesSrc.includes('bento-panel'), true);
   assert.equal(rulesSrc.includes('.rule-card'), true);
-  assert.equal(rulesSrc.includes('border-radius: 16px'), true);
+  assert.equal(rulesSrc.includes('border-radius: 12px'), true);
+  assert.equal(rulesSrc.includes('border: 1px solid var(--hairline)'), true);
   assert.equal(rulesSrc.includes('var(--primary-soft)'), true);
   assert.equal(rulesSrc.includes('var(--primary-border)'), true);
+  assert.equal(rulesSrc.includes('color:var(--down)'), true);
+  assert.equal(rulesSrc.includes('color:var(--primary)'), false);
   assert.equal(rulesSrc.includes('border-left'), false);
   assert.equal(rulesSrc.includes('<table'), false);
 
   const diagSrc = readWebSrc('pages/diagnostics-page.ts');
   assert.equal(diagSrc.includes('bento-panel'), true);
   assert.equal(diagSrc.includes('.diag-tile'), true);
-  assert.equal(diagSrc.includes('border-radius: 16px'), true);
-  assert.equal(diagSrc.includes('border-radius: 14px'), true);
+  assert.equal(diagSrc.includes('border-radius: 12px'), true);
+  assert.equal(diagSrc.includes('border-radius: 10px'), true);
   assert.equal(diagSrc.includes('<table'), false);
 
   const dnsSrc = readWebSrc('pages/dns-query-card.ts');
   assert.equal(dnsSrc.includes('bento-panel'), true);
-  assert.equal(dnsSrc.includes('border-radius: 16px'), true);
+  assert.equal(dnsSrc.includes('border-radius: 12px'), true);
+  assert.equal(dnsSrc.includes('border-radius: 10px'), true);
   assert.equal(dnsSrc.includes('getLatencyTier'), true);
   assert.equal(dnsSrc.includes('<table'), false);
 
   const authSrc = readWebSrc('auth-modal.ts');
-  assert.equal(authSrc.includes('border-radius: 26px'), true);
   assert.equal(authSrc.includes('border-radius: 16px'), true);
+  assert.equal(authSrc.includes('border-radius: 10px'), true);
+  assert.equal(authSrc.includes('border-radius: 26px'), false);
   assert.equal(authSrc.includes('token-input'), true);
 });
 
-test('command palette renders Bento radii and normalizes canonical proxy/Proxy groups to Default/默认', () => {
+test('command palette renders concentric 16/12/10 radii and normalizes canonical proxy/Proxy groups to Default/默认', () => {
   const paletteSrc = readWebSrc('components/command-palette.ts');
-  assert.equal(paletteSrc.includes('border-radius: 26px'), true);
-  assert.equal(paletteSrc.includes('border-radius: 18px'), true);
-  assert.equal(paletteSrc.includes('border-radius: 14px'), true);
+  assert.equal(paletteSrc.includes('border-radius: 16px'), true);
+  assert.equal(paletteSrc.includes('border-radius: 12px'), true);
+  assert.equal(paletteSrc.includes('border-radius: 10px'), true);
+  assert.equal(paletteSrc.includes('border-radius: 26px'), false);
   assert.equal(paletteSrc.includes('group-pill'), true);
   assert.equal(paletteSrc.includes('border-left'), false);
 

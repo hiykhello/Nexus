@@ -10,7 +10,6 @@ import {
 } from '../src/components/runtime-health.ts';
 import {
   computeGroupSpectrum,
-  computeRelativeMeterScale,
   mapOnsetMarkersToX,
   resolveTransitExit,
 } from '../src/components/telemetry-math.ts';
@@ -91,7 +90,7 @@ test('AppStore applies resolved theme, CSS color-scheme, and meta theme-color to
   }
 });
 
-test('computeGroupSpectrum computes 5-tier counts, P50 median, and relative meter scaling', () => {
+test('computeGroupSpectrum computes 5-tier counts and P50 median accurately', () => {
   const stats = computeGroupSpectrum([
     { name: 'hk-1', state: 'up', latency_ms: 40 },
     { name: 'jp-1', state: 'up', latency_ms: 120 },
@@ -107,12 +106,6 @@ test('computeGroupSpectrum computes 5-tier counts, P50 median, and relative mete
   assert.equal(stats.p50, 165); // avg(120, 210)
   assert.equal(stats.maxHealthy, 420);
   assert.deepEqual(stats.counts, { fast: 1, good: 1, mid: 1, slow: 1, down: 2, unprobed: 1 });
-
-  assert.equal(computeRelativeMeterScale(420, 420, true), 1);
-  assert.equal(computeRelativeMeterScale(210, 420, true), 0.5);
-  assert.equal(computeRelativeMeterScale(10, 420, true), 0.06); // clamped floor
-  assert.equal(computeRelativeMeterScale(null, 420, true), 0);
-  assert.equal(computeRelativeMeterScale(50, 420, false), 0);
 });
 
 test('AppStore onset markers record, cap at 12, prune against history, and map to SVG X', () => {

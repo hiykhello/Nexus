@@ -10,12 +10,14 @@ export const latencySpectrumStyles = css`
     gap: 10px;
     width: 100%;
     padding: 8px 14px;
-    border-radius: 14px;
+    border-radius: 10px;
     background: var(--tone);
+    border: 1px solid var(--hairline);
   }
   .spec-wrap.compact {
     padding: 0;
     background: transparent;
+    border: none;
   }
   .spec-bar {
     flex: 1;

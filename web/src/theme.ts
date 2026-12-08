@@ -25,37 +25,9 @@ export function themeColorScheme(resolved: ResolvedTheme): 'light' | 'dark' {
 
 export const themeVarsCss = css`
   :host {
-    --nx-bg: var(--page);
-    --nx-sidebar: var(--page);
-    --nx-surface: var(--card);
-    --nx-well: var(--tone);
-    --nx-inset: var(--inset);
-    --nx-row-hover: var(--row-hover);
-    --nx-overlay: var(--overlay);
-    --nx-scrim: var(--scrim);
-    --nx-border: var(--hairline);
-    --nx-border-strong: var(--hairline-strong);
-    --nx-text: var(--text);
-    --nx-text-secondary: var(--text-secondary);
-    --nx-muted: var(--text-muted);
-    --nx-accent: var(--primary-solid);
-    --nx-accent-text: var(--primary-text);
-    --nx-accent-hover: var(--primary-hover);
-    --nx-accent-soft: var(--primary-soft);
-    --nx-accent-border: var(--primary-border);
-    --nx-accent-fg: var(--primary-fg);
     --nx-signal: var(--success);
     --nx-down: var(--down);
     --nx-up: var(--upload);
-    --nx-ok-fg: var(--success);
-    --nx-ok-bg: var(--success-soft);
-    --nx-ok-border: var(--success-border);
-    --nx-warn-fg: var(--warn);
-    --nx-warn-bg: var(--warn-soft);
-    --nx-warn-border: var(--warn-border);
-    --nx-err-fg: var(--error);
-    --nx-err-bg: var(--error-soft);
-    --nx-err-border: var(--error-border);
     --nx-lat-fast-fg: var(--success);
     --nx-lat-fast-bg: var(--success-soft);
     --nx-lat-good-fg: var(--lat-good-fg);
@@ -88,7 +60,6 @@ export const themeVarsCss = css`
     --lat-slow-fg: #fb923c;
     --lat-slow-bg: rgba(251, 146, 60, 0.16);
     --wave-fill-opacity: 0.18;
-    --motif-opacity: 0.65;
   }
 
   :host,
@@ -99,7 +70,6 @@ export const themeVarsCss = css`
     --inset: #272d2b;
     --hairline: #2a302e;
     --hairline-strong: #3b4441;
-    --row-hover: #232927;
     --overlay: #1e2322;
     --scrim: rgba(9, 12, 11, 0.68);
     --primary: #6e9c93;
@@ -126,7 +96,6 @@ export const themeVarsCss = css`
     --inset: #e6e9e8;
     --hairline: #e4e7e6;
     --hairline-strong: #cdd3d1;
-    --row-hover: #eef1f0;
     --overlay: #ffffff;
     --scrim: rgba(15, 23, 20, 0.36);
     --primary: #4f6f69;
@@ -157,7 +126,6 @@ export const themeVarsCss = css`
     --text-secondary: #4e5855;
     --text-muted: #5d6764;
     --wave-fill-opacity: 0.12;
-    --motif-opacity: 0.72;
   }
 
   :host([data-theme='amber']) {
@@ -167,7 +135,6 @@ export const themeVarsCss = css`
     --inset: #302a23;
     --hairline: #2f2922;
     --hairline-strong: #443b31;
-    --row-hover: #2b2620;
     --overlay: #24201c;
     --scrim: rgba(10, 9, 8, 0.72);
     --primary: #f59e0b;

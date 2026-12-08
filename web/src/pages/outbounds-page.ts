@@ -50,20 +50,16 @@ export class NexusOutboundsPage extends LitElement {
       .group-tabs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       button.group-pill {
         border: 1px solid var(--hairline); background: var(--card); color: var(--text-secondary);
-        padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+        padding: 7px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
       }
       button.group-pill.active {
-        background: var(--primary-soft); border-color: transparent;
+        background: var(--primary-soft); border-color: var(--primary-border);
         color: var(--primary-text); font-weight: 700;
       }
       .pill-count { font-size: 11.5px; opacity: 0.78; }
-      .bento-panel {
-        background: var(--card); border: 1px solid var(--hairline);
-        border-radius: 26px; padding: 20px 22px;
-      }
       .node-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
       @media (max-width: 1024px) { .node-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      @media (max-width: 640px) { .bento-panel { padding: 16px 18px; } .node-grid { grid-template-columns: 1fr; } }
+      @media (max-width: 640px) { .node-grid { grid-template-columns: 1fr; } }
       @media (hover: hover) and (pointer: fine) {
         button.group-pill:hover:not(:disabled):not(.active) { background: var(--tone); color: var(--text); }
         button.group-pill.active:hover:not(:disabled) { background: var(--primary-soft); }

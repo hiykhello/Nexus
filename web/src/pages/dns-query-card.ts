@@ -54,7 +54,7 @@ export class NexusDnsQueryCard extends LitElement {
         margin-top: 14px;
         background: var(--tone);
         border: 1px solid var(--hairline);
-        border-radius: 16px;
+        border-radius: 12px;
         padding: 14px 16px;
         display: flex;
         flex-direction: column;
@@ -71,7 +71,7 @@ export class NexusDnsQueryCard extends LitElement {
         justify-content: space-between;
         gap: 10px;
         padding: 10px 12px;
-        border-radius: 14px;
+        border-radius: 10px;
         background: var(--card);
         border: 1px solid var(--hairline);
       }

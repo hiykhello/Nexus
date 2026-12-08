@@ -23,17 +23,18 @@ export const nodeCardStyles = css`
     gap: 10px;
     min-height: 82px;
     padding: 13px 14px;
-    border-radius: 16px;
+    border-radius: 12px;
     background: var(--tone);
-    border: 1.5px solid transparent;
+    border: 1px solid var(--hairline);
     transition:
       border-color 140ms ease-out,
       background 140ms ease-out,
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .node-card.selected {
-    border-color: var(--primary);
+    border-color: var(--primary-border);
     background: var(--primary-soft);
+    box-shadow: inset 3px 0 0 var(--primary);
   }
   .node-select-btn {
     width: 100%;
@@ -86,14 +87,16 @@ export const nodeCardStyles = css`
     font-size: 10.5px;
     font-weight: 700;
     padding: 2px 7px;
-    border-radius: 999px;
+    border-radius: 9px;
     background: var(--card);
+    border: 1px solid var(--hairline);
     color: var(--text-secondary);
     letter-spacing: 0.02em;
     white-space: nowrap;
   }
   .proto-tag.l3 {
     background: var(--primary-soft);
+    border-color: transparent;
     color: var(--primary-text);
   }
   .node-delay {
@@ -104,8 +107,9 @@ export const nodeCardStyles = css`
   button.probe-pill {
     padding: 4px 8px;
     min-height: 26px;
-    border-radius: 999px;
+    border-radius: 9px;
     background: var(--card);
+    border: 1px solid var(--hairline);
     color: var(--text-secondary);
     font-size: 11px;
     font-weight: 600;
@@ -122,7 +126,7 @@ export const nodeCardStyles = css`
     justify-content: space-between;
     gap: 10px;
     padding: 14px;
-    border-radius: 16px;
+    border-radius: 12px;
     background: var(--tone);
     border: 1px solid var(--hairline);
   }
@@ -139,6 +143,7 @@ export const nodeCardStyles = css`
   @media (hover: hover) and (pointer: fine) {
     .node-card.switchable:not(.selected):hover {
       background: var(--inset);
+      border-color: var(--hairline-strong);
     }
     .node-select-btn:hover:not(:disabled) {
       background: transparent;

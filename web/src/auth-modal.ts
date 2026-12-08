@@ -33,7 +33,7 @@ export class NexusAuthModal extends LitElement {
       .modal-icon {
         width: 34px;
         height: 34px;
-        border-radius: 999px;
+        border-radius: 10px;
         background: var(--primary-soft);
         color: var(--primary-text);
         display: inline-flex;
@@ -54,7 +54,7 @@ export class NexusAuthModal extends LitElement {
         overscroll-behavior: contain;
         background: var(--overlay);
         border: 1px solid var(--hairline);
-        border-radius: 26px;
+        border-radius: 16px;
         padding: 22px 24px;
         display: flex;
         flex-direction: column;
@@ -65,7 +65,7 @@ export class NexusAuthModal extends LitElement {
       }
       .token-input {
         width: 100%;
-        border-radius: 16px;
+        border-radius: 10px;
         background: var(--tone);
         border: 1px solid var(--hairline);
         padding: 11px 14px;

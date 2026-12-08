@@ -37,15 +37,15 @@ export class NexusCommandPalette extends LitElement {
     sharedStyles,
     css`
       .backdrop { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: min(11dvh, 78px) 14px 16px; z-index: 120; overscroll-behavior: contain; transition: opacity 150ms ease-out; }
-      .panel { width: min(588px, 100%); max-height: 78dvh; background: var(--overlay); border: 1px solid var(--hairline); border-radius: 26px; display: flex; flex-direction: column; overflow: hidden; transition: opacity 170ms cubic-bezier(0.23, 1, 0.32, 1), transform 170ms cubic-bezier(0.23, 1, 0.32, 1); }
+      .panel { width: min(588px, 100%); max-height: 78dvh; background: var(--overlay); border: 1px solid var(--hairline); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; transition: opacity 170ms cubic-bezier(0.23, 1, 0.32, 1), transform 170ms cubic-bezier(0.23, 1, 0.32, 1); }
       @starting-style { .backdrop { opacity: 0; } .panel { opacity: 0; transform: scale(0.97); } }
       .input-row { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); }
       .input-row input { flex: 1; min-width: 0; border: none; background: transparent; border-radius: 0; padding: 4px 2px; font-size: 14px; color: var(--text); }
       .input-row input:focus-visible { outline: none; }
-      .diag-card { margin: 12px 14px 4px; padding: 12px 14px; border-radius: 18px; background: var(--tone); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 7px; }
+      .diag-card { margin: 12px 14px 4px; padding: 12px 14px; border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 7px; }
       .diag-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
       .list { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
-      .item { width: 100%; border: 1.5px solid transparent; background: transparent; color: var(--text); border-radius: 14px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 600; transition: background 120ms ease-out, border-color 120ms ease-out; }
+      .item { width: 100%; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 10px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; font-size: 13px; font-weight: 600; transition: background 120ms ease-out, border-color 120ms ease-out; }
       .item:active:not(:disabled) { transform: none; }
       .item.active { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary-text); }
       .item-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }

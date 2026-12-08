@@ -240,16 +240,6 @@ export function computeGroupSpectrum(
   };
 }
 
-export function computeRelativeMeterScale(
-  ms: number | null | undefined,
-  maxHealthy: number,
-  isHealthy: boolean,
-): number {
-  if (!isHealthy || ms === null || ms === undefined || ms <= 0) return 0;
-  const denom = Math.max(maxHealthy, 250);
-  return Math.min(1, Math.max(0.06, ms / denom));
-}
-
 export function mapOnsetMarkersToX(
   markers: OnsetMarker[],
   history: RateSample[],

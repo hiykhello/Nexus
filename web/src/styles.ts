@@ -10,18 +10,17 @@ export const sharedStyles = css`
   ::selection { background: var(--primary-soft); color: var(--text); }
   .page { display: flex; flex-direction: column; gap: 16px; }
   .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-  .bento-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
   .bento-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .bento-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
   @media (max-width: 900px) {
     .bento-2 { grid-template-columns: 1fr; }
     .bento-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 24px; padding: 18px 20px; }
-  .bento-panel { background: var(--card); border: 1px solid var(--hairline); border-radius: 26px; padding: 20px 22px; }
-  .bento-bar { background: var(--card); border: 1px solid var(--hairline); border-radius: 22px; padding: 14px 16px; }
+  .card { background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; padding: 18px 20px; }
+  .bento-panel { background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; padding: 20px 22px; }
+  .bento-bar { background: var(--card); border: 1px solid var(--hairline); border-radius: 16px; padding: 14px 16px; }
   .kpi-card {
-    background: var(--card); border: 1px solid var(--hairline); border-radius: 22px;
+    background: var(--card); border: 1px solid var(--hairline); border-radius: 16px;
     padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
   }
   .kpi-label {
@@ -33,7 +32,7 @@ export const sharedStyles = css`
     color: var(--text); font-variant-numeric: tabular-nums;
   }
   .kpi-sub { font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .tonal-inset { background: var(--tone); border: 1px solid var(--hairline); border-radius: 18px; padding: 14px 16px; }
+  .tonal-inset { background: var(--tone); border: 1px solid var(--hairline); border-radius: 12px; padding: 14px 16px; }
   @media (max-width: 640px) {
     .bento-panel { padding: 16px 18px; }
     .kpi-card { padding: 14px 15px; }
@@ -59,31 +58,12 @@ export const sharedStyles = css`
     color: var(--text-secondary);
     scroll-margin-top: 16px;
   }
-  .metric {
-    font-size: 26px;
-    font-weight: 800;
-    letter-spacing: -0.025em;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.15;
-  }
   .tabular {
     font-variant-numeric: tabular-nums;
   }
   .rate-slot {
     display: inline-block;
     min-width: 12ch;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .byte-slot {
-    display: inline-block;
-    min-width: 10ch;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .num-col {
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -117,10 +97,10 @@ export const sharedStyles = css`
     align-items: center;
     justify-content: center;
     gap: 6px;
-    border: 1px solid transparent;
+    border: 1px solid var(--hairline);
     background: var(--tone);
     color: var(--text);
-    border-radius: 999px;
+    border-radius: 10px;
     padding: 8px 14px;
     font-size: 12.5px;
     font-weight: 600;
@@ -163,7 +143,7 @@ export const sharedStyles = css`
   button.sm {
     padding: 6px 12px;
     font-size: 12px;
-    border-radius: 999px;
+    border-radius: 10px;
   }
   button:disabled {
     opacity: 0.48;
@@ -174,7 +154,7 @@ export const sharedStyles = css`
     border: 1px solid var(--hairline);
     background: var(--tone);
     color: var(--text);
-    border-radius: 999px;
+    border-radius: 10px;
     padding: 8px 14px;
     font-size: 13px;
     font-family: inherit;
@@ -189,48 +169,27 @@ export const sharedStyles = css`
   input::placeholder {
     color: var(--text-muted);
   }
-  .segmented {
-    display: inline-flex;
-    background: var(--tone);
-    border: 1px solid var(--hairline);
-    border-radius: 999px;
-    padding: 3px;
-    gap: 3px;
-  }
-  .segmented button {
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-secondary);
-    padding: 6px 14px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .segmented button.active {
-    background: var(--primary-solid);
-    border-color: transparent;
-    color: var(--primary-fg);
-  }
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     padding: 6px 12px;
-    border-radius: 999px;
+    border-radius: 9px;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid transparent;
+    border: 1px solid var(--hairline);
     background: var(--tone);
     color: var(--text-secondary);
     cursor: pointer;
     transition:
       background 140ms ease-out,
+      border-color 140ms ease-out,
       color 140ms ease-out,
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .chip.active {
     background: var(--primary-soft);
-    border-color: transparent;
+    border-color: var(--primary-border);
     color: var(--primary-text);
     font-weight: 700;
   }
@@ -239,7 +198,7 @@ export const sharedStyles = css`
     align-items: center;
     gap: 5px;
     padding: 3px 9px;
-    border-radius: 999px;
+    border-radius: 9px;
     font-size: 11px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
@@ -311,7 +270,7 @@ export const sharedStyles = css`
     justify-content: space-between;
     gap: 10px;
     padding: 10px 14px;
-    border-radius: 16px;
+    border-radius: 12px;
     font-size: 13px;
     font-weight: 600;
     border: 1px solid var(--hairline);
@@ -332,13 +291,6 @@ export const sharedStyles = css`
     background: var(--error-soft);
     color: var(--error);
   }
-  .table-wrap { overflow-x: auto; overscroll-behavior: contain; border-radius: 16px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
-  th { color: var(--text-muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
-  tbody tr:last-child td { border-bottom: none; }
-  tbody tr.clickable { cursor: pointer; }
-  tbody tr.selected { background: var(--primary-soft); }
   .empty-state {
     display: flex;
     flex-direction: column;
@@ -364,16 +316,9 @@ export const sharedStyles = css`
       background: var(--tone);
       color: var(--text);
     }
-    .segmented button:hover:not(:disabled):not(.active) {
-      background: var(--inset);
-      color: var(--text);
-    }
     .chip:hover:not(.active) {
       background: var(--inset);
       color: var(--text);
-    }
-    tbody tr.clickable:hover {
-      background: var(--row-hover);
     }
   }
   @media (pointer: coarse) {
@@ -383,8 +328,7 @@ export const sharedStyles = css`
       min-height: 44px;
     }
     button,
-    .chip,
-    .segmented button {
+    .chip {
       min-height: 44px;
     }
     button.ghost.sm,
