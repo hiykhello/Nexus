@@ -1,5 +1,6 @@
 package org.nexus.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,7 +78,7 @@ internal fun SubscriptionsPane(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalCard(cornerRadius = 26.dp) {
+        OpticalCard(cornerRadius = 16.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -89,7 +90,7 @@ internal fun SubscriptionsPane(
                     if (editingSubId.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { resetForm() },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         ) { Text("取消") }
                     }
@@ -101,13 +102,13 @@ internal fun SubscriptionsPane(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(subName, { subName = it }, label = { Text("名称") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.38f))
-                    OutlinedTextField(subUrl, { subUrl = it }, label = { Text("订阅链接") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.62f))
+                    OutlinedTextField(subName, { subName = it }, label = { Text("名称") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.38f))
+                    OutlinedTextField(subUrl, { subUrl = it }, label = { Text("订阅链接") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.62f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(incRegex, { incRegex = it }, label = { Text("包含正则") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.36f))
-                    OutlinedTextField(excRegex, { excRegex = it }, label = { Text("排除正则") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.36f))
-                    OutlinedTextField(autoMin, { autoMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.32f))
+                    OutlinedTextField(incRegex, { incRegex = it }, label = { Text("包含正则") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.36f))
+                    OutlinedTextField(excRegex, { excRegex = it }, label = { Text("排除正则") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.36f))
+                    OutlinedTextField(autoMin, { autoMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.32f))
                 }
 
                 PickerTriggerRow(
@@ -117,10 +118,10 @@ internal fun SubscriptionsPane(
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(userAgent, { userAgent = it }, label = { Text("User-Agent") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(userAgent, { userAgent = it }, label = { Text("User-Agent") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(1f))
                     Button(
                         enabled = subUrl.isNotBlank() && !state.isRefreshingSub,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                             val existing = state.document.subscriptions.firstOrNull { it.id == editingSubId }
@@ -214,7 +215,7 @@ private fun SubscriptionRowCard(
     onDelete: () -> Unit,
 ) {
     val ext = NexusTheme.colors
-    OpticalCard(cornerRadius = 26.dp) {
+    OpticalCard(cornerRadius = 16.dp) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -255,7 +256,7 @@ private fun SubscriptionRowCard(
                 OutlinedButton(
                     enabled = !busy,
                     onClick = onRefresh,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 ) { Text("更新") }
                 IconButton(onClick = onDelete) {
@@ -273,8 +274,9 @@ private fun SubscriptionRowCard(
                 val rem = (total - used).coerceAtLeast(0L)
                 val quotaColor = quotaTierColor(classifyQuotaTier(used, total), ext)
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(

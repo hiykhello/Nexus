@@ -263,8 +263,6 @@ internal fun SampleRootPreview(
             previewDownloadSamples = if (running) PREVIEW_SAMPLE_DL else List(12) { 0L },
             previewUploadSamples = if (running) PREVIEW_SAMPLE_UL else List(12) { 0L },
             previewActiveExit = if (running) PREVIEW_SAMPLE_EXIT else ActiveExitSummary(),
-            previewQuickNodes = if (running) PREVIEW_SAMPLE_GROUPS.first().members else emptyList(),
-            previewMemoryText = if (running) "9.4 MB" else "6.2 MB",
             previewOnsetMarkers = if (running) listOf(SparklineOnset(sampleIndex = 14, label = "HK-01")) else emptyList(),
             previewCachedGroups = if (running) PREVIEW_SAMPLE_GROUPS else emptyList(),
         )

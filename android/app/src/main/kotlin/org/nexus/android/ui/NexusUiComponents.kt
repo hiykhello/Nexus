@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
@@ -39,7 +38,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -114,8 +112,8 @@ fun OpticalSegmentedControl(
     val reducedMotion = isReducedMotionEnabled()
     val count = options.size.coerceAtLeast(1)
     val selectedIdx = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
-    val pillShape = RoundedCornerShape(999.dp)
-    val slotShape = RoundedCornerShape(999.dp)
+    val trackShape = RoundedCornerShape(12.dp)
+    val slotShape = RoundedCornerShape(9.dp)
     val activeFill = MaterialTheme.colorScheme.primary
     val activeInk = MaterialTheme.colorScheme.onPrimary
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
@@ -131,17 +129,19 @@ fun OpticalSegmentedControl(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = pillShape,
+        shape = trackShape,
         color = ext.wellSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp)
+                .padding(3.dp)
                 .drawWithCache {
                     val slotW = size.width / count.toFloat()
                     val h = size.height
-                    val cr = CornerRadius(h * 0.5f, h * 0.5f)
+                    val radiusPx = 9.dp.toPx()
+                    val cr = CornerRadius(radiusPx, radiusPx)
                     onDrawBehind {
                         val idx = animatedIndexState.value.coerceIn(0f, (count - 1).toFloat())
                         val left = slotW * idx
@@ -233,85 +233,6 @@ fun StatusPill(
     }
 }
 
-/**
- * Unified 5-tier semantic latency pill + unprobed state:
- * - Unprobed: Neutral "未测速"
- * - Failed (timeout/error/unreachable/circuit_open/0ms): Danger "超时"
- * - <80ms: Emerald
- * - 80..179ms: Cobalt
- * - 180..349ms: Amber
- * - >=350ms: Slow Orange
- */
-@Composable
-fun LatencyBadge(
-    latencyMs: Long,
-    state: String,
-    modifier: Modifier = Modifier,
-) {
-    val ext = NexusTheme.colors
-    val tier = classifyLatencyTier(latencyMs, state)
-    val bg = latencyTierContainerColor(tier, ext)
-    val fg = latencyTierContentColor(tier, ext)
-    val label = when (tier) {
-        LatencyTier.UNPROBED -> "未测速"
-        LatencyTier.FAILED -> "超时"
-        else -> "$latencyMs ms"
-    }
-    StatusPill(
-        text = label,
-        containerColor = bg,
-        contentColor = fg,
-        mono = tier != LatencyTier.UNPROBED && tier != LatencyTier.FAILED,
-        modifier = modifier,
-    )
-}
-
-/**
- * 4-bar ascending optical signal strength indicator aligned with unified 5-tier latency colors.
- */
-@Composable
-fun SignalBarsIndicator(
-    latencyMs: Long,
-    state: String,
-    modifier: Modifier = Modifier,
-) {
-    val ext = NexusTheme.colors
-    val tier = classifyLatencyTier(latencyMs, state)
-    val activeBars = when (tier) {
-        LatencyTier.FAST -> 4
-        LatencyTier.GOOD -> 3
-        LatencyTier.MEDIUM -> 2
-        LatencyTier.SLOW -> 1
-        LatencyTier.FAILED, LatencyTier.UNPROBED -> 0
-    }
-    val activeColor = latencyTierContentColor(tier, ext)
-    val inactiveColor = if (tier == LatencyTier.FAILED) {
-        ext.danger.copy(alpha = 0.24f)
-    } else {
-        ext.muted.copy(alpha = 0.28f)
-    }
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        SignalBarSlice(height = 4.dp, color = if (activeBars >= 1) activeColor else inactiveColor)
-        SignalBarSlice(height = 7.dp, color = if (activeBars >= 2) activeColor else inactiveColor)
-        SignalBarSlice(height = 10.dp, color = if (activeBars >= 3) activeColor else inactiveColor)
-        SignalBarSlice(height = 13.dp, color = if (activeBars >= 4) activeColor else inactiveColor)
-    }
-}
-
-@Composable
-private fun SignalBarSlice(height: Dp, color: Color) {
-    Box(
-        modifier = Modifier
-            .width(3.dp)
-            .height(height)
-            .background(color = color, shape = RoundedCornerShape(1.5.dp)),
-    )
-}
-
 @Composable
 fun EmptyStateCard(
     title: String,
@@ -323,7 +244,7 @@ fun EmptyStateCard(
 ) {
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 26.dp,
+        cornerRadius = 16.dp,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
@@ -360,7 +281,8 @@ fun EmptyStateCard(
                 Spacer(Modifier.height(4.dp))
                 FilledTonalButton(
                     onClick = onAction,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(actionLabel)
                 }

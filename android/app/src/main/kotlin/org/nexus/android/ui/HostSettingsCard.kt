@@ -96,7 +96,7 @@ internal fun HostSettingsCard(
         onUpdateHost(host.copy(common = transform(host.common)))
     }
 
-    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+    OpticalCard(cornerRadius = 16.dp, modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -148,9 +148,9 @@ internal fun HostSettingsCard(
                 if (onOpenSplitTunnel != null) {
                     OutlinedButton(
                         onClick = onOpenSplitTunnel,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_apps), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -173,8 +173,10 @@ internal fun HostSettingsCard(
                     )
                     Surface(
                         onClick = { updateAndroid { it.copy(allowLan = !it.allowLan) } },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = if (a.allowLan) MaterialTheme.colorScheme.primary else ext.wellSurface,
+                        border = if (!a.allowLan) BorderStroke(0.75.dp, ext.hairline) else null,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Text(
                             text = if (a.allowLan) "允许局域网" else "仅本机",
@@ -263,8 +265,9 @@ internal fun HostSettingsCard(
                     )
                     Surface(
                         onClick = { updateAndroid { it.copy(tunMtu = (it.tunMtu - 100).coerceIn(1280, 9000)) } },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = ext.wellSurface,
+                        border = BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Text(
@@ -277,8 +280,9 @@ internal fun HostSettingsCard(
                     }
                     Surface(
                         onClick = { updateAndroid { it.copy(tunMtu = (it.tunMtu + 100).coerceIn(1280, 9000)) } },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = ext.wellSurface,
+                        border = BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Text(
@@ -296,9 +300,10 @@ internal fun HostSettingsCard(
                         val accent = MaterialTheme.colorScheme.primary
                         Surface(
                             onClick = { updateAndroid { it.copy(tunMtu = preset) } },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(9.dp),
                             color = if (active) accent else ext.wellSurface,
-                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 44.dp),
+                            border = if (!active) BorderStroke(0.75.dp, ext.hairline) else null,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
                         ) {
                             Row(
                                 modifier = Modifier.padding(vertical = 9.dp),
@@ -330,8 +335,10 @@ internal fun HostSettingsCard(
                     )
                     Surface(
                         onClick = { showTunDetails = !showTunDetails },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = ext.wellSurface,
+                        border = BorderStroke(0.75.dp, ext.hairline),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
                         Text(
                             text = if (showTunDetails) "收起" else "详细调整",
@@ -345,8 +352,9 @@ internal fun HostSettingsCard(
 
                 AnimatedVisibility(visible = showTunDetails) {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = ext.wellSurface,
+                        border = BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -365,8 +373,9 @@ internal fun HostSettingsCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = ext.wellSurface,
+                border = BorderStroke(0.75.dp, ext.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -430,7 +439,7 @@ private fun InboundListenEditRow(
                 value = draft,
                 onValueChange = onDraftChange,
                 label = { Text(label) },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
@@ -450,7 +459,7 @@ private fun InboundListenEditRow(
             }
             OutlinedButton(
                 enabled = draft.trim().isNotEmpty() && draft.trim() != saved,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
                 onClick = onApply,

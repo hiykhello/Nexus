@@ -132,9 +132,9 @@ internal fun NexusTopAppBar(
                             Surface(
                                 onClick = onOpenQuickCommand,
                                 modifier = Modifier.minimumInteractiveComponentSize(),
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = ext.wellSurface,
-                                border = BorderStroke(1.dp, ext.hairlineStrong),
+                                border = BorderStroke(0.75.dp, ext.hairlineStrong),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -250,10 +250,10 @@ internal fun MediumNavigationRail(
                     } else {
                         Icon(
                             painter = painterResource(
-                                when {
-                                    heroState == HeroConnectionState.ERROR -> R.drawable.ic_refresh
-                                    isLive -> R.drawable.ic_stop
-                                    else -> R.drawable.ic_play
+                                if (heroState == HeroConnectionState.ERROR) {
+                                    R.drawable.ic_refresh
+                                } else {
+                                    R.drawable.ic_power
                                 },
                             ),
                             contentDescription = if (isLive) "断开" else "连接",
@@ -344,7 +344,7 @@ internal fun ExpandedDrawerContent(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = ext.cardSurface,
-                    border = BorderStroke(1.dp, ext.hairline),
+                    border = BorderStroke(0.75.dp, ext.hairline),
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
@@ -413,6 +413,12 @@ private fun DrawerRateRow(
 @Composable
 internal fun NexusPrismMark(modifier: Modifier = Modifier) {
     val isDark = NexusTheme.colors.isDark
+    val scheme = MaterialTheme.colorScheme
+    val primary = scheme.primary
+    val secondary = scheme.secondary
+    val primaryContainer = scheme.primaryContainer
+    val onPrimaryContainer = scheme.onPrimaryContainer
+    val onPrimary = scheme.onPrimary
     Box(
         modifier = modifier.drawWithCache {
             val (w, h) = size.width to size.height
@@ -426,17 +432,29 @@ internal fun NexusPrismMark(modifier: Modifier = Modifier) {
             val ridges = Path().apply { moveTo(apex.x, apex.y); lineTo(center.x, center.y); moveTo(left.x, left.y); lineTo(center.x, center.y); lineTo(right.x, right.y) }
             val glowCenter = Offset(w * 0.50f, h * 0.56f)
             val glowBrush = Brush.radialGradient(
-                0.0f to Color(0xFF38BDF8).copy(alpha = if (isDark) 0.42f else 0.24f),
-                0.65f to Color(0xFF10B981).copy(alpha = if (isDark) 0.14f else 0.08f),
+                0.0f to primary.copy(alpha = if (isDark) 0.30f else 0.16f),
+                0.65f to primaryContainer.copy(alpha = if (isDark) 0.14f else 0.08f),
                 1.0f to Color.Transparent,
                 center = glowCenter,
                 radius = w * 0.62f,
             )
-            val leftBrush = Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF2563EB), Color(0xFF1D4ED8)), start = apex, end = left)
-            val rightBrush = Brush.linearGradient(listOf(Color(0xFF60A5FA), Color(0xFF10B981), Color(0xFF059669)), start = apex, end = right)
-            val baseBrush = Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF0EA5E9), Color(0xFF10B981)), start = left, end = right)
+            val leftBrush = if (isDark) {
+                Brush.linearGradient(listOf(onPrimaryContainer, primary), start = apex, end = left)
+            } else {
+                Brush.linearGradient(listOf(primary, secondary), start = apex, end = left)
+            }
+            val rightBrush = if (isDark) {
+                Brush.linearGradient(listOf(primary, primaryContainer), start = apex, end = right)
+            } else {
+                Brush.linearGradient(listOf(primary.copy(alpha = 0.78f), primary), start = apex, end = right)
+            }
+            val baseBrush = if (isDark) {
+                Brush.linearGradient(listOf(secondary, primaryContainer), start = left, end = right)
+            } else {
+                Brush.linearGradient(listOf(secondary, onPrimaryContainer), start = left, end = right)
+            }
             val ridgeStroke = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val ridgeColor = Color.White.copy(alpha = if (isDark) 0.72f else 0.85f)
+            val ridgeColor = if (isDark) onPrimaryContainer.copy(alpha = 0.68f) else onPrimary.copy(alpha = 0.82f)
             onDrawBehind {
                 drawCircle(brush = glowBrush, radius = w * 0.62f, center = glowCenter)
                 drawPath(leftFacet, brush = leftBrush)

@@ -99,9 +99,9 @@ internal fun ThemePresetSwatches(
                                             onSelectPreset(AndroidThemePreset.fromWire(wire))
                                         }
                                     },
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(9.dp),
                                     color = if (isSel) scheme.primaryContainer else ext.wellSurface,
-                                    border = if (isSel) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)) else null,
+                                    border = if (isSel) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)) else BorderStroke(0.75.dp, ext.hairline),
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -136,8 +136,9 @@ internal fun ThemePresetSwatches(
         }
 
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(12.dp),
             color = ext.wellSurface,
+            border = BorderStroke(0.75.dp, ext.hairline),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

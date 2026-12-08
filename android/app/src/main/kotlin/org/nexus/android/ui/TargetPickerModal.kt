@@ -126,8 +126,9 @@ internal fun PickerTriggerRow(
     val ext = NexusTheme.colors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(10.dp),
         color = ext.wellSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
         modifier = modifier.fillMaxWidth().minimumInteractiveComponentSize().heightIn(min = 48.dp),
     ) {
         Row(

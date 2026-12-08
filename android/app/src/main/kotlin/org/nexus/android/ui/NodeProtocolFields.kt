@@ -307,8 +307,9 @@ internal fun EditorChoiceChip(label: String, selected: Boolean, onClick: () -> U
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(9.dp),
         color = if (selected) scheme.primary else ext.wellSurface,
+        border = if (!selected) BorderStroke(0.75.dp, ext.hairline) else null,
         modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 38.dp),
     ) {
         Text(

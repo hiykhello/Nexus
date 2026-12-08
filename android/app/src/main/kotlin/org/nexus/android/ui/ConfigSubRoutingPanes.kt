@@ -36,9 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,16 +85,16 @@ internal fun RoutingSchemesPane(
     var showDefaultTargetPicker by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalCard(cornerRadius = 26.dp) {
+        OpticalCard(cornerRadius = 16.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("路由方案", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
                 doc.routingSchemes.forEach { scheme ->
                     val isSelected = scheme.id == active.id
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else ext.wellSurface,
-                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -110,7 +107,7 @@ internal fun RoutingSchemesPane(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 52.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable { scope.launch { onFeedback(actions.onSelectRoutingScheme(scheme.id)) } }
                                     .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
@@ -150,13 +147,13 @@ internal fun RoutingSchemesPane(
                         value = newSchemeName,
                         onValueChange = { newSchemeName = it },
                         placeholder = { Text("方案名称") },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(10.dp),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     FilledTonalButton(
                         enabled = newSchemeName.isNotBlank(),
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                         onClick = {
                             val n = newSchemeName.trim()
@@ -170,7 +167,7 @@ internal fun RoutingSchemesPane(
             }
         }
 
-        OpticalCard(cornerRadius = 26.dp) {
+        OpticalCard(cornerRadius = 16.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PickerTriggerRow(
                     label = "默认出站",
@@ -233,16 +230,16 @@ internal fun RoutingRulesPane(
     var rsIntervalMin by rememberSaveable { mutableStateOf("1440") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpticalCard(cornerRadius = 26.dp) {
+        OpticalCard(cornerRadius = 16.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenAddRuleModal, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Button(onClick = onOpenAddRuleModal, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                         Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("添加规则")
                     }
                     if (onOpenDiagnostics != null) {
-                        OutlinedButton(onClick = onOpenDiagnostics, shape = RoundedCornerShape(999.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        OutlinedButton(onClick = onOpenDiagnostics, shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("规则诊断")
@@ -267,8 +264,9 @@ internal fun RoutingRulesPane(
                         val isDirectTarget = targetLabel == "直连" || r.target.equals("direct", ignoreCase = true)
                         val probeDomain = remember(r.domains) { extractProbeDomainFromRule(r) }
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = ext.wellSurface,
+                            border = BorderStroke(0.75.dp, ext.hairline),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -284,8 +282,8 @@ internal fun RoutingRulesPane(
                                 val rowMod = if (probeDomain != null && onProbeDomain != null) {
                                     Modifier
                                         .weight(1f)
-                                        .heightIn(min = 44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(9.dp))
                                         .clickable { onProbeDomain(probeDomain) }
                                         .padding(horizontal = 4.dp, vertical = 4.dp)
                                 } else {
@@ -330,7 +328,7 @@ internal fun RoutingRulesPane(
             }
         }
 
-        OpticalCard(cornerRadius = 26.dp) {
+        OpticalCard(cornerRadius = 16.dp) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("规则集", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -338,14 +336,14 @@ internal fun RoutingRulesPane(
                     EditorChoiceChip("nxmm", rsFormat == "nxmm") { rsFormat = "nxmm" }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(rsTag, { rsTag = it }, label = { Text("标签") }, placeholder = { Text("geosite-cn") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.42f))
-                    OutlinedTextField(rsUrl, { rsUrl = it }, label = { Text("规则集 URL") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.58f))
+                    OutlinedTextField(rsTag, { rsTag = it }, label = { Text("标签") }, placeholder = { Text("geosite-cn") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.42f))
+                    OutlinedTextField(rsUrl, { rsUrl = it }, label = { Text("规则集 URL") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.58f))
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.5f))
+                    OutlinedTextField(rsIntervalMin, { rsIntervalMin = it.filter(Char::isDigit) }, label = { Text("更新间隔 (分)") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.5f))
                     FilledTonalButton(
                         enabled = rsTag.isNotBlank() && rsUrl.isNotBlank(),
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(0.5f).heightIn(min = 48.dp),
                         onClick = {
@@ -365,8 +363,9 @@ internal fun RoutingRulesPane(
 
                 doc.ruleSets.forEach { rs ->
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = ext.wellSurface,
+                        border = BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

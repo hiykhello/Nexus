@@ -69,13 +69,13 @@ internal fun AdvancedRawConfigCard(
         editingRawId?.let { id -> doc.rawConfigs.firstOrNull { it.id == id } }
     }
 
-    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+    OpticalCard(cornerRadius = 16.dp, modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("高级 · 原始配置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 FilledTonalButton(
                     onClick = { editingRawId = null; showEditor = true },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 ) { Text("新增") }
             }
@@ -86,8 +86,9 @@ internal fun AdvancedRawConfigCard(
                 doc.rawConfigs.forEach { rc ->
                     val active = rc.id == activeRawId
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (active) ext.warningContainer else ext.wellSurface,
+                        border = BorderStroke(0.75.dp, if (active) ext.warning.copy(alpha = 0.45f) else ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -115,13 +116,13 @@ internal fun AdvancedRawConfigCard(
                             if (active) {
                                 OutlinedButton(
                                     onClick = { scope.launch { onFeedback(actions.onExitRawConfig()) } },
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) { Text("退出") }
                             } else {
                                 FilledTonalButton(
                                     onClick = { scope.launch { onFeedback(actions.onActivateRawConfig(rc.id)) } },
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) { Text("启用") }
                             }
@@ -194,7 +195,7 @@ private fun RawConfigEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("名称") },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -203,12 +204,17 @@ private fun RawConfigEditorSheet(
                 onValueChange = { kdl = it },
                 label = { Text("配置内容") },
                 textStyle = NexusNumericStyles.codeBlock,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 minLines = 7,
                 maxLines = 14,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Surface(shape = RoundedCornerShape(18.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ext.wellSurface,
+                border = BorderStroke(0.75.dp, ext.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditorSwitchRow("未验证", untrusted) { untrusted = it }
                     HorizontalDivider(color = ext.hairline)
@@ -217,7 +223,7 @@ private fun RawConfigEditorSheet(
             }
             Button(
                 enabled = kdl.isNotBlank(),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onClick = {
                     val item = RawConfigItem(

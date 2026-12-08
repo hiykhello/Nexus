@@ -3,13 +3,10 @@ package org.nexus.android.ui
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.nexus.android.bridge.ipc.ActiveConnectionSnapshot
-import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
-import org.nexus.android.bridge.workspace.WorkspaceDefaults
 
 /**
  * Leaf host scoping 1Hz Overview telemetry reads (`uptimeMs`, `metrics`, `downloadRateBps`,
@@ -27,34 +24,23 @@ internal fun OverviewTabHost(
     workspaceActions: WorkspaceUiActions,
     telemetry: NexusTelemetryState,
     liveRuntimeHealth: RuntimeHealthUi,
-    excludedCount: Int,
-    perAppMode: AndroidPerAppMode,
     diagnostic: String,
     errorDetail: String,
-    isProbingOverview: Boolean,
     windowSizeClass: NexusWindowSizeClass,
     contentPadding: PaddingValues,
     scope: CoroutineScope,
     onSetDiagnostic: (String) -> Unit,
-    onSetProbingOverview: (Boolean) -> Unit,
     onStartStop: () -> Unit,
     onSwitchOutboundMode: suspend (String) -> String,
     onImportRawConfig: suspend (String) -> String,
     onImportSubscription: suspend (String, String) -> String,
     onImportShareLink: suspend (String) -> String,
-    onSelectMember: suspend (String, String) -> Boolean,
-    onFetchGroups: suspend () -> List<OutboundGroupSnapshot>,
-    onProbeGroup: suspend (String) -> Boolean,
-    onClearCache: suspend () -> Boolean,
     onRestartCore: () -> Unit,
     onOpenProxies: () -> Unit,
     onOpenRouting: () -> Unit,
     onOpenTraffic: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSplitTunnel: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
 ) {
-    val dnsCfg = workspaceState.document.dns
     OverviewScreen(
         heroState = heroState,
         powerSave = powerSave,
@@ -63,16 +49,12 @@ internal fun OverviewTabHost(
         outboundMode = outboundMode,
         hasAnyOutbound = workspaceState.hasAnyOutbound,
         activeExit = telemetry.activeExit,
-        quickNodes = telemetry.quickNodes,
         workspaceState = workspaceState,
-        isProbing = isProbingOverview,
         metrics = telemetry.metrics,
         downloadRateBps = telemetry.downloadRateBps,
         uploadRateBps = telemetry.uploadRateBps,
         downloadSamples = telemetry.downloadSamples,
         uploadSamples = telemetry.uploadSamples,
-        excludedCount = excludedCount,
-        perAppMode = perAppMode,
         diagnostic = diagnostic,
         errorDetail = errorDetail,
         windowSizeClass = windowSizeClass,
@@ -105,58 +87,13 @@ internal fun OverviewTabHost(
                 onOpenProxies()
             }
         },
-        onSelectQuickNode = { node ->
-            val tag = telemetry.activeExit.groupTag.ifEmpty { return@OverviewScreen }
-            scope.launch {
-                val ok = onSelectMember(tag, node.name)
-                onSetDiagnostic(if (ok) "已切换 ${node.label}" else "切换失败")
-                if (ok) {
-                    telemetry.recordOnset(node.label)
-                    telemetry.applyPrimaryGroups(onFetchGroups(), tag)
-                }
-            }
-        },
-        onSelectWorkspaceOutbound = { outboundId ->
-            scope.launch {
-                onSetDiagnostic(
-                    workspaceActions.onSelectGroupTarget(
-                        WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID,
-                        outboundId,
-                    ),
-                )
-            }
-        },
-        onProbeActiveGroup = {
-            val tag = telemetry.activeExit.groupTag.ifEmpty { return@OverviewScreen }
-            scope.launch {
-                onSetProbingOverview(true)
-                val ok = onProbeGroup(tag)
-                if (ok) {
-                    delay(650L)
-                    telemetry.applyPrimaryGroups(onFetchGroups(), tag)
-                    onSetDiagnostic("测速完成")
-                } else {
-                    onSetDiagnostic("测速失败")
-                }
-                onSetProbingOverview(false)
-            }
-        },
-        onClearCache = { scope.launch { onSetDiagnostic(if (onClearCache()) "缓存已清理" else "清理失败") } },
         onOpenProxies = onOpenProxies,
         onOpenRouting = onOpenRouting,
         onOpenTraffic = onOpenTraffic,
         onOpenSettings = onOpenSettings,
-        onOpenSplitTunnel = onOpenSplitTunnel,
-        onOpenDiagnostics = onOpenDiagnostics,
-        runMode = workspaceState.host.android.runMode,
-        bypassLan = workspaceState.host.android.bypassLan,
-        fakeIpEnabled = dnsCfg.mode == "simple" && dnsCfg.simple.fakeIpEnabled,
         onsetMarkers = telemetry.onsetMarkers,
         runtimeHealth = liveRuntimeHealth,
         onRestartCore = onRestartCore,
-        onUpdateHostSection = { next ->
-            scope.launch { onSetDiagnostic(workspaceActions.onUpdateHost(workspaceState.host.copy(android = next))) }
-        },
     )
 }
 

@@ -33,12 +33,6 @@ import org.nexus.android.bridge.ipc.ComponentHealthSnapshot
 import org.nexus.android.ui.theme.NexusTheme
 import kotlin.math.roundToInt
 
-internal fun sampleRuntimeMemoryText(): String {
-    val rt = Runtime.getRuntime()
-    val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
-    return formatTrafficBytes(used)
-}
-
 /**
  * Nexus 2-segment proportion bar:
  * 8dp full-pill rounded bar rendered directly in the Draw phase (`drawBehind`) with smooth

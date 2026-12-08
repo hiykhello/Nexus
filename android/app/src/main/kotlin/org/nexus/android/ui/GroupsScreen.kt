@@ -115,7 +115,6 @@ fun GroupsScreen(
         val tag = activeGroup?.tag ?: return@remember null
         workspaceState?.document?.groups?.firstOrNull { it.tag == tag || it.id == tag }
     }
-    val activeStats = remember(activeGroup) { computeGroupLatencyStats(activeGroup?.members.orEmpty()) }
     val filteredMembers = remember(activeGroup, searchQuery, sortMode, hideTimeout) {
         val raw = activeGroup?.members.orEmpty()
         val q = searchQuery.trim().lowercase()
@@ -238,7 +237,7 @@ fun GroupsScreen(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
@@ -300,9 +299,9 @@ fun GroupsScreen(
                 if (onFeedback == null && feedback.isNotEmpty()) {
                     val ext = NexusTheme.colors
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = ext.wellSurface,
-                        border = BorderStroke(1.dp, ext.hairline),
+                        border = BorderStroke(0.75.dp, ext.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
@@ -347,7 +346,6 @@ fun GroupsScreen(
                             GroupMemberCard(
                                 member = member,
                                 isProbing = probingThis,
-                                groupMaxHealthyMs = activeStats.maxHealthyMs,
                                 onSelect = {
                                     val g = activeGroup?.tag ?: return@GroupMemberCard
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -430,7 +428,7 @@ private fun StandbyGroupsList(
             item(key = "standby_groups_bar", contentType = "standby_groups_bar") {
                 Button(
                     onClick = onAddGroup,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
@@ -447,7 +445,7 @@ private fun StandbyGroupsList(
             val selectedLabel = grp.selectedTarget.takeIf { it.isNotBlank() }
                 ?.let { workspaceState.document.resolveTargetName(it) }
                 ?: "自动"
-            OpticalCard(cornerRadius = 24.dp) {
+            OpticalCard(cornerRadius = 16.dp) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val groupTitle = formatCanonicalGroupLabel(grp.tag, grp.displayName)

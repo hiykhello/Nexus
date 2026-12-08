@@ -41,7 +41,6 @@ import org.nexus.android.bridge.ipc.LiveStatusSnapshot
 import org.nexus.android.bridge.ipc.LogRingEntry
 import org.nexus.android.bridge.ipc.MetricsSummary
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
-import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.bridge.ipc.WsEvent
 import org.nexus.android.bridge.vpn.VpnTunnelState
@@ -102,8 +101,6 @@ internal fun NexusRootScreen(
     previewDownloadSamples: List<Long>? = null,
     previewUploadSamples: List<Long>? = null,
     previewActiveExit: ActiveExitSummary? = null,
-    previewQuickNodes: List<OutboundMemberSnapshot>? = null,
-    previewMemoryText: String? = null,
     previewOnsetMarkers: List<SparklineOnset>? = null,
     previewCachedGroups: List<OutboundGroupSnapshot>? = null,
 ) {
@@ -122,7 +119,6 @@ internal fun NexusRootScreen(
     var showQuickCommand by rememberSaveable { mutableStateOf(false) }
     var quickCommandInitialQuery by rememberSaveable { mutableStateOf("") }
     var diagnostic by remember { mutableStateOf("") }
-    var isProbingOverview by remember { mutableStateOf(false) }
 
     LaunchedEffect(externalToast) {
         if (externalToast.isNotBlank()) {
@@ -163,8 +159,6 @@ internal fun NexusRootScreen(
         previewDownloadSamples = previewDownloadSamples,
         previewUploadSamples = previewUploadSamples,
         previewActiveExit = previewActiveExit,
-        previewQuickNodes = previewQuickNodes,
-        previewMemoryText = previewMemoryText,
         previewOnsetMarkers = previewOnsetMarkers,
         previewCachedGroups = previewCachedGroups,
     )
@@ -280,32 +274,22 @@ internal fun NexusRootScreen(
                                     workspaceActions = workspaceActions,
                                     telemetry = telemetry,
                                     liveRuntimeHealth = liveRuntimeHealth,
-                                    excludedCount = excludedPackages.size,
-                                    perAppMode = perAppMode,
                                     diagnostic = diagnostic,
                                     errorDetail = lastError,
-                                    isProbingOverview = isProbingOverview,
                                     windowSizeClass = windowSizeClass,
                                     contentPadding = screenPadding,
                                     scope = scope,
                                     onSetDiagnostic = { diagnostic = it },
-                                    onSetProbingOverview = { isProbingOverview = it },
                                     onStartStop = { onStartStop(running) },
                                     onSwitchOutboundMode = onSwitchOutboundMode,
                                     onImportRawConfig = onImportRawConfig,
                                     onImportSubscription = onImportSubscription,
                                     onImportShareLink = onImportShareLink,
-                                    onSelectMember = onSelectMember,
-                                    onFetchGroups = onFetchGroups,
-                                    onProbeGroup = onProbeGroup,
-                                    onClearCache = onClearCache,
                                     onRestartCore = onRestartVpn,
                                     onOpenProxies = { selectedTab = NexusTab.PROXIES.ordinal },
                                     onOpenRouting = { selectedTab = NexusTab.ROUTING.ordinal },
                                     onOpenTraffic = { selectedTab = NexusTab.TRAFFIC.ordinal },
                                     onOpenSettings = { selectedTab = NexusTab.SETTINGS.ordinal },
-                                    onOpenSplitTunnel = { showSplitTunnel = true },
-                                    onOpenDiagnostics = { showDiagnostics = true },
                                 )
 
                                 NexusTab.PROXIES -> ProxiesScreen(

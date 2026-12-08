@@ -99,9 +99,9 @@ internal fun AndroidInboundProtoTile(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(12.dp),
         color = bg,
-        border = if (active) BorderStroke(1.5.dp, borderCol) else null,
+        border = BorderStroke(if (active) 1.5.dp else 0.75.dp, borderCol),
         modifier = modifier.heightIn(min = 60.dp).tactilePress(interaction, pressedScale = 0.96f),
     ) {
         Column(

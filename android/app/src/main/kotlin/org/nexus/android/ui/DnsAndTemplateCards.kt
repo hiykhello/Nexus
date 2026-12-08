@@ -1,5 +1,6 @@
 package org.nexus.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -89,15 +90,15 @@ internal fun DnsConfigurationCard(
         state.document.resolveTargetName(remoteDetour)
     }
 
-    OpticalCard(cornerRadius = 26.dp) {
+    OpticalCard(cornerRadius = 16.dp) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("DNS 设置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(bootstrap, { bootstrap = it }, label = { Text("引导 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.45f))
-                OutlinedTextField(directDns, { directDns = it }, label = { Text("直连 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(0.55f))
+                OutlinedTextField(bootstrap, { bootstrap = it }, label = { Text("引导 DNS") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.45f))
+                OutlinedTextField(directDns, { directDns = it }, label = { Text("直连 DNS") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(0.55f))
             }
-            OutlinedTextField(remoteDns, { remoteDns = it }, label = { Text("远程 DNS") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(remoteDns, { remoteDns = it }, label = { Text("远程 DNS") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
 
             PickerTriggerRow(
                 label = "远程前置",
@@ -111,18 +112,23 @@ internal fun DnsConfigurationCard(
                 }
             }
 
-            Surface(shape = RoundedCornerShape(18.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ext.wellSurface,
+                border = BorderStroke(0.75.dp, ext.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     EditorSwitchRow("FakeIP", fakeIp) { fakeIp = it }
                     if (fakeIp) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(fakeV4, { fakeV4 = it }, label = { Text("IPv4 池") }, shape = RoundedCornerShape(14.dp), singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(fakeV4, { fakeV4 = it }, label = { Text("IPv4 池") }, shape = RoundedCornerShape(10.dp), singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(
                                 fakeV6,
                                 { fakeV6 = it },
                                 label = { Text("IPv6 池") },
                                 placeholder = { Text("fc00::/18") },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
@@ -142,13 +148,13 @@ internal fun DnsConfigurationCard(
                 onValueChange = { hostsText = it },
                 label = { Text("静态 Hosts") },
                 placeholder = { Text("router.local=192.168.1.1") },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Button(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onClick = {
                     val resolvedV6 = fakeV6.trim().ifEmpty { "fc00::/18" }

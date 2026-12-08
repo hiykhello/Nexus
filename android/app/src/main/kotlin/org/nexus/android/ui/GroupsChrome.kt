@@ -76,9 +76,9 @@ internal fun GroupChipRow(
                     .minimumInteractiveComponentSize()
                     .heightIn(min = 40.dp)
                     .tactilePress(chipInteraction, pressedScale = 0.97f),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = if (isSel) primary else ext.cardSurface,
-                border = if (!isSel) BorderStroke(0.5.dp, ext.hairline) else null,
+                border = if (!isSel) BorderStroke(0.75.dp, ext.hairline) else null,
             ) {
                 Box(
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
@@ -119,8 +119,9 @@ internal fun GroupFilterToolbar(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = ext.insetSurface,
+            shape = RoundedCornerShape(12.dp),
+            color = ext.wellSurface,
+            border = BorderStroke(0.75.dp, ext.hairline),
         ) {
             Row(
                 modifier = Modifier.padding(3.dp),
@@ -136,7 +137,7 @@ internal fun GroupFilterToolbar(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .heightIn(min = 38.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(if (active) ext.cardSurface else Color.Transparent)
                             .clickable {
                                 if (!active) {
@@ -165,7 +166,7 @@ internal fun GroupFilterToolbar(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleHideTimeout()
             },
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(9.dp),
             leadingIcon = if (hideTimeout) {
                 {
                     Icon(
@@ -208,7 +209,7 @@ internal fun GroupFilterToolbar(
                 },
                 enabled = !isProbing,
                 modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 44.dp),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
             ) {
                 Row(
@@ -248,9 +249,9 @@ internal fun GroupFilterToolbar(
                     onResetAuto()
                 },
                 modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 44.dp),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(9.dp),
                 color = ext.warningContainer,
-                border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
+                border = BorderStroke(0.75.dp, ext.warning.copy(alpha = 0.45f)),
             ) {
                 Box(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

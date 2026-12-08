@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -90,7 +91,7 @@ internal fun WebDavSyncCard(
         }
     }
 
-    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+    OpticalCard(cornerRadius = 16.dp, modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("WebDAV 同步", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -101,7 +102,7 @@ internal fun WebDavSyncCard(
                 onValueChange = { url = it },
                 label = { Text("服务器地址") },
                 placeholder = { Text("https://dav.example.com/nexus/", maxLines = 1) },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -110,7 +111,7 @@ internal fun WebDavSyncCard(
                     value = username,
                     onValueChange = { username = it },
                     label = { Text("用户名") },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -118,7 +119,7 @@ internal fun WebDavSyncCard(
                     value = deviceLabel,
                     onValueChange = { deviceLabel = it },
                     label = { Text("设备名") },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.85f),
                 )
@@ -127,13 +128,13 @@ internal fun WebDavSyncCard(
                 OutlinedSecureTextField(
                     state = passwordState,
                     label = { Text("密码") },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedSecureTextField(
                     state = passphraseState,
                     label = { Text("加密口令") },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -150,23 +151,24 @@ internal fun WebDavSyncCard(
                 FilledTonalButton(
                     enabled = !state.isSyncing && url.isNotBlank() && passphraseState.text.isNotBlank(),
                     onClick = { persistDraftIfChanged { onFeedback(actions.onPushWebDav(false)) } },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text(if (state.isSyncing) "同步中…" else "上传", maxLines = 1) }
                 OutlinedButton(
                     enabled = !state.isSyncing && url.isNotBlank() && passphraseState.text.isNotBlank(),
                     onClick = { persistDraftIfChanged { onFeedback(actions.onPullWebDav(false)) } },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("下载", maxLines = 1) }
             }
 
             state.syncConflict?.let { conflict ->
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = ext.warningContainer,
+                    border = BorderStroke(0.75.dp, ext.warning.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,14 +195,14 @@ internal fun WebDavSyncCard(
                             FilledTonalButton(
                                 enabled = !state.isSyncing,
                                 onClick = { persistDraftIfChanged { onFeedback(actions.onPullWebDav(true)) } },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) { Text("保留远端", maxLines = 1) }
                             OutlinedButton(
                                 enabled = !state.isSyncing,
                                 onClick = { persistDraftIfChanged { onFeedback(actions.onPushWebDav(true)) } },
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) { Text("覆盖远端", maxLines = 1) }
                         }
                     }
@@ -223,7 +225,7 @@ internal fun UdpProbeCard(
     val scope = rememberCoroutineScope()
     val ext = NexusTheme.colors
 
-    OpticalCard(cornerRadius = 26.dp, modifier = modifier.fillMaxWidth()) {
+    OpticalCard(cornerRadius = 16.dp, modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("UDP / NAT 检测", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -239,17 +241,18 @@ internal fun UdpProbeCard(
                     OutlinedButton(
                         enabled = !state.isProbingUdp,
                         onClick = { scope.launch { onFeedback(actions.onRunUdpProbe(kind)) } },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) { Text(kind.label, maxLines = 1) }
                 }
             }
             state.udpProbeResult?.let { res ->
                 val accent = if (res.ok) ext.success else ext.danger
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(

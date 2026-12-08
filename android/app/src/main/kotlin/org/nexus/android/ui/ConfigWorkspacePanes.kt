@@ -260,14 +260,14 @@ private fun NodesToolbarCard(
         else -> "默认排序"
     }
 
-    OpticalCard(cornerRadius = 26.dp) {
+    OpticalCard(cornerRadius = 16.dp) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -278,9 +278,9 @@ private fun NodesToolbarCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onCreateOutbound,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -288,9 +288,9 @@ private fun NodesToolbarCard(
                 }
                 FilledTonalButton(
                     onClick = onImportClipboard,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
@@ -300,9 +300,9 @@ private fun NodesToolbarCard(
                     OutlinedButton(
                         enabled = !state.isRefreshingSub,
                         onClick = onRefreshSubs,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier.heightIn(min = 46.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_refresh), "更新订阅", Modifier.size(16.dp))
                     }
@@ -341,14 +341,27 @@ private fun OutboundListRow(
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = 12.dp,
         borderColor = if (active) primary else ext.hairline,
-        borderWidth = if (active) 1.5.dp else 0.5.dp,
+        borderWidth = if (active) 1.5.dp else 0.75.dp,
         accentTint = if (active) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (active) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = primary,
+                                topLeft = Offset.Zero,
+                                size = Size(3.dp.toPx(), size.height),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -356,9 +369,9 @@ private fun OutboundListRow(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect() }
-                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = if (active) 15.dp else 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(

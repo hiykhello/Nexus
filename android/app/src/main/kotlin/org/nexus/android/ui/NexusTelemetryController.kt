@@ -23,7 +23,6 @@ import org.nexus.android.bridge.ipc.LiveStatusSnapshot
 import org.nexus.android.bridge.ipc.LogRingEntry
 import org.nexus.android.bridge.ipc.MetricsSummary
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
-import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.ipc.WsEvent
 import org.nexus.android.bridge.ipc.WsUpgradeRejectedException
 
@@ -36,8 +35,6 @@ internal class NexusTelemetryState(
     initialDownloadSamples: List<Long>,
     initialUploadSamples: List<Long>,
     initialActiveExit: ActiveExitSummary,
-    initialQuickNodes: List<OutboundMemberSnapshot>,
-    initialMemoryText: String,
     initialUptimeMs: Long,
     initialOnsetMarkers: List<SparklineOnset> = emptyList(),
     initialCachedGroups: List<OutboundGroupSnapshot> = emptyList(),
@@ -49,9 +46,7 @@ internal class NexusTelemetryState(
     var uploadSamples by mutableStateOf(initialUploadSamples)
     var onsetMarkers by mutableStateOf(initialOnsetMarkers)
     var activeExit by mutableStateOf(initialActiveExit)
-    var quickNodes by mutableStateOf(initialQuickNodes)
     var cachedGroups by mutableStateOf(initialCachedGroups)
-    var memoryText by mutableStateOf(initialMemoryText)
     var uptimeMs by mutableLongStateOf(initialUptimeMs)
     var ringLogs by mutableStateOf<List<UiLogLine>>(emptyList())
     var logsSseActive by mutableStateOf(false)
@@ -71,7 +66,6 @@ internal class NexusTelemetryState(
         uploadSamples = List(MAX_SPARKLINE_SAMPLES) { 0L }
         onsetMarkers = emptyList()
         activeExit = ActiveExitSummary()
-        quickNodes = emptyList()
         cachedGroups = emptyList()
         logsSseActive = false
         wsActive = false
@@ -98,7 +92,6 @@ internal class NexusTelemetryState(
                 latencyMs = sel?.latencyMs ?: -1L,
                 state = sel?.state ?: "unknown",
             )
-            quickNodes = primary.members.take(6)
         }
     }
 
@@ -131,8 +124,6 @@ internal fun rememberNexusTelemetryState(
     previewDownloadSamples: List<Long>? = null,
     previewUploadSamples: List<Long>? = null,
     previewActiveExit: ActiveExitSummary? = null,
-    previewQuickNodes: List<OutboundMemberSnapshot>? = null,
-    previewMemoryText: String? = null,
     previewOnsetMarkers: List<SparklineOnset>? = null,
     previewCachedGroups: List<OutboundGroupSnapshot>? = null,
 ): NexusTelemetryState {
@@ -141,8 +132,6 @@ internal fun rememberNexusTelemetryState(
         previewDownloadSamples,
         previewUploadSamples,
         previewActiveExit,
-        previewQuickNodes,
-        previewMemoryText,
         previewOnsetMarkers,
         previewCachedGroups,
     ) {
@@ -151,8 +140,6 @@ internal fun rememberNexusTelemetryState(
             initialDownloadSamples = previewDownloadSamples ?: List(MAX_SPARKLINE_SAMPLES) { 0L },
             initialUploadSamples = previewUploadSamples ?: List(MAX_SPARKLINE_SAMPLES) { 0L },
             initialActiveExit = previewActiveExit ?: ActiveExitSummary(),
-            initialQuickNodes = previewQuickNodes ?: emptyList(),
-            initialMemoryText = previewMemoryText ?: sampleRuntimeMemoryText(),
             initialUptimeMs = if (running && startedAtMs > 0L) (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L) else 0L,
             initialOnsetMarkers = previewOnsetMarkers ?: emptyList(),
             initialCachedGroups = previewCachedGroups ?: emptyList(),
@@ -209,7 +196,6 @@ internal fun rememberNexusTelemetryState(
                 prevTimestampMs = now
                 if (groupTick % 5 == 0) {
                     state.applyPrimaryGroups(latestFetchGroups())
-                    state.memoryText = sampleRuntimeMemoryText()
                 }
                 groupTick++
             }

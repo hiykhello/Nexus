@@ -24,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -63,7 +66,7 @@ internal fun GroupSummaryStrip(
 
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
+        cornerRadius = 16.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -165,9 +168,9 @@ internal fun GroupRailCard(
     val primary = MaterialTheme.colorScheme.primary
     val stats = remember(group) { computeGroupLatencyStats(group.members) }
     OpticalCard(
-        cornerRadius = 20.dp,
+        cornerRadius = 12.dp,
         borderColor = if (selected) primary else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 0.5.dp,
+        borderWidth = if (selected) 1.5.dp else 0.75.dp,
         accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
         onClick = onClick,
     ) {
@@ -219,14 +222,13 @@ internal fun GroupRailCard(
 }
 
 /**
- * FlClash 2-Column Proxy Bento Card (20dp corners, tonal highlight + check circle, calm delay readout).
+ * Border-first Proxy Node Card (`12dp` corners, `0.75dp` hairline, crisp `3dp` left primary accent stripe when selected).
  */
 @Composable
 internal fun GroupMemberCard(
     member: OutboundMemberSnapshot,
     onSelect: () -> Unit,
     isProbing: Boolean = false,
-    groupMaxHealthyMs: Long = 0L,
     onProbe: (() -> Unit)? = null,
 ) {
     val ext = NexusTheme.colors
@@ -235,9 +237,9 @@ internal fun GroupMemberCard(
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = 12.dp,
         borderColor = if (selected) primary else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 0.5.dp,
+        borderWidth = if (selected) 1.5.dp else 0.75.dp,
         accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f) else Color.Transparent,
         onClick = if (!selected) onSelect else null,
     ) {
@@ -245,7 +247,20 @@ internal fun GroupMemberCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 86.dp)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .then(
+                    if (selected) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = primary,
+                                topLeft = Offset.Zero,
+                                size = Size(3.dp.toPx(), size.height),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(start = if (selected) 15.dp else 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(

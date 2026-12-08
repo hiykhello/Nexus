@@ -1,5 +1,6 @@
 package org.nexus.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +41,7 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 /**
- * FlClash Material You Bento Connections KPI Card (`26dp` card hosting `18dp` inner tonal stat tiles).
+ * Border-first Connections KPI Card (`16dp` outer card hosting `12dp` inner tonal stat tiles).
  */
 @Composable
 internal fun ConnectionsKpiStrip(
@@ -63,7 +64,7 @@ internal fun ConnectionsKpiStrip(
 
     OpticalCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 26.dp,
+        cornerRadius = 16.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(10.dp),
@@ -120,8 +121,9 @@ private fun BentoKpiTile(
     val ext = NexusTheme.colors
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(12.dp),
         color = ext.wellSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 9.dp else 11.dp, vertical = 10.dp),
@@ -159,7 +161,7 @@ private fun BentoKpiTile(
 }
 
 /**
- * FlClash Rounded Bento Connection Card (`20dp` radius, soft tonal pills, zero harsh dividers).
+ * Border-first Connection Card (`12dp` radius, `0.75dp` hairline, soft tonal pills).
  */
 @Composable
 internal fun ConnectionItemCard(
@@ -184,9 +186,9 @@ internal fun ConnectionItemCard(
 
     OpticalCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = 12.dp,
         borderColor = if (selected) primary else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 0.5.dp,
+        borderWidth = if (selected) 1.5.dp else 0.75.dp,
         accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.09f) else Color.Transparent,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -198,7 +200,7 @@ internal fun ConnectionItemCard(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 58.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onInspect)
                         .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = if (shareFrac > 0f) 6.dp else 11.dp),
                     verticalAlignment = Alignment.CenterVertically,

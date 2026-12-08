@@ -131,8 +131,9 @@ fun ConnectionDetailContent(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(12.dp),
             color = ext.wellSurface,
+            border = BorderStroke(0.75.dp, ext.hairline),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
@@ -170,8 +171,9 @@ fun ConnectionDetailContent(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(12.dp),
             color = ext.wellSurface,
+            border = BorderStroke(0.75.dp, ext.hairline),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
@@ -217,8 +219,9 @@ fun ConnectionDetailContent(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(12.dp),
             color = ext.wellSurface,
+            border = BorderStroke(0.75.dp, ext.hairline),
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NexusProportionBar(
@@ -249,7 +252,7 @@ fun ConnectionDetailContent(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDiagnoseHost(ruleHost)
                             },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
                             Icon(painter = painterResource(R.drawable.ic_search), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -264,7 +267,7 @@ fun ConnectionDetailContent(
                             val outbound = if (ruleTargetMode == "direct") "direct" else "proxy"
                             onCreateRule(ruleHost, action, outbound)
                         },
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     ) {
                         Icon(painter = painterResource(R.drawable.ic_rule), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -280,7 +283,7 @@ fun ConnectionDetailContent(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 color = ext.successContainer,
-                border = BorderStroke(1.dp, ext.success.copy(alpha = 0.4f)),
+                border = BorderStroke(0.75.dp, ext.success.copy(alpha = 0.45f)),
             ) {
                 Text(
                     text = actionFeedback,
@@ -305,8 +308,9 @@ fun ConnectionDetailContent(
                     enabled = perAppAction.enabled,
                     interactionSource = bypassInteraction,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactilePress(bypassInteraction, pressedScale = 0.96f),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 10.dp),
@@ -334,8 +338,9 @@ fun ConnectionDetailContent(
                 Surface(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -355,7 +360,7 @@ fun ConnectionDetailContent(
                 },
                 interactionSource = closeInteraction,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).tactilePress(closeInteraction, pressedScale = 0.96f),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = ext.dangerContainer,
             ) {
                 Row(

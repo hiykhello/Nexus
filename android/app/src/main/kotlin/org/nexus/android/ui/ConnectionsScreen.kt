@@ -256,7 +256,7 @@ fun ConnectionsScreen(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("搜索…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -335,7 +335,7 @@ fun ConnectionsScreen(
                     },
                     enabled = connections.isNotEmpty(),
                     modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (connections.isNotEmpty()) ext.dangerContainer else ext.wellSurface,
                 ) {
                     Box(
@@ -441,7 +441,7 @@ fun ConnectionsScreen(
                             .padding(start = 14.dp, bottom = bottomPad + 8.dp),
                     ) {
                         OpticalCard(
-                            cornerRadius = 26.dp,
+                            cornerRadius = 16.dp,
                             borderColor = primary.copy(alpha = 0.45f),
                         ) {
                             ConnectionDetailContent(

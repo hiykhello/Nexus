@@ -29,9 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,9 +51,9 @@ internal fun DomainDiagnosticCard(
     val hasFakeIp = dns?.answers?.any { isFakeIpAddress(it.data) } == true
     val pillPad = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(12.dp),
         color = ext.cardSurface,
-        border = BorderStroke(0.5.dp, ext.hairline),
+        border = BorderStroke(0.75.dp, ext.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -120,13 +117,13 @@ internal fun DomainDiagnosticCard(
             ) {
                 OutlinedButton(
                     onClick = { onCreateRule("route", "direct") },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     contentPadding = pillPad,
                     modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp),
                 ) { Text("设为直连", maxLines = 1) }
                 FilledTonalButton(
                     onClick = { onCreateRule("route", "proxy") },
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -137,7 +134,7 @@ internal fun DomainDiagnosticCard(
                 if (hasFakeIp && running) {
                     OutlinedButton(
                         onClick = onFlushFakeIp,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(10.dp),
                         contentPadding = pillPad,
                         modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp),
                     ) { Text("刷新 FakeIP", maxLines = 1) }
@@ -159,9 +156,13 @@ internal fun CommandActionChip(
     val emphasize = selected || highlighted
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(9.dp),
         color = if (emphasize) scheme.primary else ext.wellSurface,
-        border = if (highlighted) BorderStroke(2.dp, scheme.primary) else null,
+        border = when {
+            highlighted -> BorderStroke(1.5.dp, scheme.primary)
+            !emphasize -> BorderStroke(0.75.dp, ext.hairline)
+            else -> null
+        },
         modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp),
     ) {
         Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
@@ -197,12 +198,12 @@ internal fun QuickCommandNodeRow(
         else -> ext.hairline
     }
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(10.dp),
         color = bg,
-        border = BorderStroke(if (highlighted || sel) 1.5.dp else 0.5.dp, borderColor),
+        border = BorderStroke(if (highlighted || sel) 1.5.dp else 0.75.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
         Row(

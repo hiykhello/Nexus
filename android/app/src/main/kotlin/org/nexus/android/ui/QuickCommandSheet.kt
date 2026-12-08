@@ -112,9 +112,9 @@ internal fun QuickCommandSheet(
     } else {
         Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.5.dp, NexusTheme.colors.hairlineStrong),
+                border = BorderStroke(0.75.dp, NexusTheme.colors.hairlineStrong),
                 modifier = Modifier.padding(24.dp).widthIn(max = 560.dp).fillMaxWidth(),
             ) { body() }
         }
@@ -283,7 +283,7 @@ internal fun QuickCommandContent(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { executeHighlighted() }),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f).focusRequester(focusRequester),
             )
             IconButton(onClick = onDismiss) {

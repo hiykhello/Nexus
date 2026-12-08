@@ -1,15 +1,8 @@
 package org.nexus.android.ui
 
 import android.content.ClipboardManager
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,10 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.nexus.android.R
 import org.nexus.android.bridge.ipc.MetricsSummary
-import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
-import org.nexus.android.bridge.workspace.AndroidHostSection
-import org.nexus.android.bridge.workspace.AndroidPerAppMode
-import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.ui.theme.NexusTheme
 
 @Composable
@@ -55,16 +43,12 @@ fun OverviewScreen(
     outboundMode: String,
     hasAnyOutbound: Boolean,
     activeExit: ActiveExitSummary,
-    quickNodes: List<OutboundMemberSnapshot>,
     workspaceState: WorkspaceUiState = WorkspaceUiState(),
-    isProbing: Boolean,
     metrics: MetricsSummary,
     downloadRateBps: Long,
     uploadRateBps: Long,
     downloadSamples: List<Long>,
     uploadSamples: List<Long>,
-    excludedCount: Int,
-    perAppMode: AndroidPerAppMode = AndroidPerAppMode.EXCLUDE,
     diagnostic: String,
     errorDetail: String,
     windowSizeClass: NexusWindowSizeClass,
@@ -73,28 +57,17 @@ fun OverviewScreen(
     onSwitchOutboundMode: (String) -> Unit,
     onSelectRoutingScheme: (String) -> Unit = {},
     onQuickPasteImport: (String) -> Unit,
-    onSelectQuickNode: (OutboundMemberSnapshot) -> Unit,
-    onSelectWorkspaceOutbound: (String) -> Unit = {},
-    onProbeActiveGroup: () -> Unit,
-    onClearCache: () -> Unit,
     onOpenProxies: () -> Unit,
     onOpenRouting: () -> Unit = onOpenProxies,
     onOpenTraffic: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSplitTunnel: () -> Unit,
-    onOpenDiagnostics: (() -> Unit)? = null,
-    runMode: AndroidRunMode = AndroidRunMode.VPN,
-    bypassLan: Boolean = true,
-    fakeIpEnabled: Boolean = false,
     onsetMarkers: List<SparklineOnset> = emptyList(),
     runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
     onRestartCore: (() -> Unit)? = null,
-    onUpdateHostSection: ((AndroidHostSection) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
     val listState = rememberLazyListState()
-    val reducedMotion = isReducedMotionEnabled()
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
     val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
     val activeScheme = workspaceState.activeRoutingScheme
@@ -133,9 +106,6 @@ fun OverviewScreen(
             uploadRateBps = uploadRateBps,
             downloadSamples = downloadSamples,
             uploadSamples = uploadSamples,
-            downloadTotalBytes = metrics.downloadBytes,
-            uploadTotalBytes = metrics.uploadBytes,
-            activeSessions = metrics.activeSessions,
             onsetMarkers = onsetMarkers,
             onClick = onOpenTraffic,
             modifier = mod,
@@ -178,8 +148,9 @@ fun OverviewScreen(
         if (diagnostic.isNotEmpty()) {
             item(key = "diagnostic_notice", contentType = "diagnostic") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = ext.wellSurface,
+                    border = BorderStroke(0.75.dp, ext.hairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -229,6 +200,7 @@ internal fun QuickOnboardingCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = ext.wellSurface,
+        border = BorderStroke(0.75.dp, ext.hairline),
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
