@@ -29,6 +29,7 @@ export { Theme, Shortcuts, I18n, Motion, LayoutMetrics, TooltipState, ToastState
 
 export component AppWindow inherits Window {
     title: "Nexus";
+    icon: @image-url("icons/nexus-prism.svg");
     background: Theme.is-translucent ? transparent : Theme.surface-bg;
     min-width: 780px;
     min-height: 560px;

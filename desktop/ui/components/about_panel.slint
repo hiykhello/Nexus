@@ -61,14 +61,10 @@ component AboutIdentityCard inherits Rectangle {
             vertical-stretch: 0;
             spacing: 14px;
 
-            Rectangle {
-                width: 52px; height: 52px; border-radius: Theme.radius-md;
-                border-width: 1px; border-color: Theme.selected-border;
-                background: Theme.accent-soft;
-                Image {
-                    x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                    width: 28px; height: 28px; source: @image-url("../icons/nexus-prism.svg");
-                }
+            Image {
+                width: 52px;
+                height: 52px;
+                source: @image-url("../icons/nexus-prism.svg");
             }
 
             Text {

@@ -266,17 +266,17 @@ export component Sidebar inherits Rectangle {
             height: 38px;
 
             Image {
-                x: root.eff-collapsed ? (parent.width - self.width) / 2 : 10px;
+                x: root.eff-collapsed ? (parent.width - self.width) / 2 : 8px;
                 y: (parent.height - self.height) / 2;
-                width: 22px;
-                height: 22px;
+                width: 26px;
+                height: 26px;
                 source: @image-url("../icons/nexus-prism.svg");
             }
 
             if !root.eff-collapsed : Text {
-                x: 38px;
+                x: 42px;
                 y: 0px;
-                width: max(0px, parent.width - 44px);
+                width: max(0px, parent.width - 48px);
                 height: 100%;
                 text: "Nexus";
                 font-size: 16px;

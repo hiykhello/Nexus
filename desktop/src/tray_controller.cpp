@@ -36,33 +36,61 @@ namespace desktop {
             return sv == "1" || sv == "true" || sv == "TRUE" || sv == "yes" || sv == "YES";
         }
 
-        // Renders an anti-aliased 32x32 Optical Precision prism badge in ARGB32 network byte order.
+        // Renders an anti-aliased 32x32 Sage-Neutral Monolith N-Bridge badge in ARGB32 byte order.
         auto render_prism_icon_argb32(TrayState state) -> std::array<std::uint8_t, 32 * 32 * 4> {
             struct Rgb { float r, g, b; };
-            Rgb hi{148.f, 163.f, 184.f}, lo{71.f, 85.f, 105.f}; // Slate (offline)
-            if (state == TrayState::running) { hi = {52.f, 211.f, 153.f}; lo = {5.f, 150.f, 105.f}; }
-            else if (state == TrayState::tun_active) { hi = {56.f, 189.f, 248.f}; lo = {2.f, 132.f, 199.f}; }
-            else if (state == TrayState::degraded) { hi = {251.f, 191.f, 36.f}; lo = {217.f, 119.f, 6.f}; }
+            auto lerp = [](Rgb a, Rgb b, float t) -> Rgb {
+                return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+            };
+            auto sd_seg = [](float px, float py, float ax, float ay, float bx, float by) -> float {
+                float const vx = px - ax, vy = py - ay, dx = bx - ax, dy = by - ay;
+                float const h = std::clamp((vx * dx + vy * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+                return std::hypot(vx - dx * h, vy - dy * h);
+            };
+            auto sd_rbox = [](float px, float py, float b, float r) -> float {
+                float const qx = std::abs(px) - b + r, qy = std::abs(py) - b + r;
+                return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - r;
+            };
+            Rgb const bg_hi{34.f, 54.f, 50.f}, bg_lo{15.f, 25.f, 23.f}, rim_c{155.f, 199.f, 190.f};
+            Rgb pillar_c{244.f, 248.f, 247.f}, bridge_hi{182.f, 227.f, 217.f}, bridge_lo{82.f, 123.f, 115.f}, orb_c{52.f, 211.f, 153.f};
+            if (state == TrayState::offline) {
+                pillar_c = {203.f, 213.f, 210.f}; bridge_hi = {148.f, 163.f, 160.f}; bridge_lo = {94.f, 109.f, 105.f}; orb_c = {148.f, 163.f, 184.f};
+            } else if (state == TrayState::tun_active) {
+                bridge_hi = {147.f, 213.f, 248.f}; bridge_lo = {56.f, 149.f, 184.f}; orb_c = {56.f, 189.f, 248.f};
+            } else if (state == TrayState::degraded) {
+                bridge_hi = {252.f, 211.f, 77.f}; bridge_lo = {180.f, 83.f, 9.f}; orb_c = {251.f, 191.f, 36.f};
+            }
 
             std::array<std::uint8_t, 32 * 32 * 4> buf{};
             auto u8 = [](float v) { return static_cast<std::uint8_t>(std::clamp(std::lround(v), 0l, 255l)); };
             for (int y = 0; y < 32; ++y) {
                 for (int x = 0; x < 32; ++x) {
-                    float const u = (static_cast<float>(x) + 0.5f) / 16.0f - 1.0f;
-                    float const v = (static_cast<float>(y) + 0.5f) / 16.0f - 1.0f;
-                    float const d = std::abs(u) + std::abs(v);
-                    float const alpha = std::clamp((0.90f - d) * 14.0f, 0.0f, 1.0f);
+                    float const px = (static_cast<float>(x) + 0.5f) * 16.0f;
+                    float const py = (static_cast<float>(y) + 0.5f) * 16.0f;
+                    float const bd = sd_rbox(px - 256.0f, py - 256.0f, 240.0f, 116.0f);
+                    float const alpha = std::clamp(0.5f - bd / 16.0f, 0.0f, 1.0f);
                     if (alpha <= 0.004f) continue;
-                    float const f = std::clamp(0.5f + (u + v) * 0.42f, 0.0f, 1.0f);
-                    float const ring = std::clamp(1.0f - std::abs(d - 0.44f) * 16.0f, 0.0f, 1.0f);
-                    float const core = (state != TrayState::offline) ? std::clamp((0.20f - d) * 16.0f, 0.0f, 1.0f) : 0.0f;
-                    float const rim = std::clamp((d - 0.78f) * 12.0f, 0.0f, 1.0f) * 0.25f;
-                    float const glow = std::clamp(ring * 0.85f + core * 0.95f + rim, 0.0f, 1.0f);
+
+                    Rgb col = lerp(bg_hi, bg_lo, std::clamp(py / 512.0f, 0.0f, 1.0f));
+                    float const rim = std::clamp(1.0f - std::abs(bd + 14.0f) / 14.0f, 0.0f, 1.0f) * 0.32f;
+                    col = lerp(col, rim_c, rim);
+
+                    float const d_br = std::min(sd_seg(px, py, 150.f, 158.f, 362.f, 354.f), sd_seg(px, py, 362.f, 354.f, 362.f, 252.f)) - 34.f;
+                    if (float const ca = std::clamp(0.5f - d_br / 16.0f, 0.0f, 1.0f); ca > 0.0f) {
+                        Rgb br = lerp(bridge_hi, bridge_lo, std::clamp((px - 150.f) / 212.f, 0.0f, 1.0f));
+                        if (px > 180.f && px < 224.f) br = lerp(br, {9.f, 17.f, 15.f}, (1.0f - (px - 180.f) / 44.f) * 0.42f);
+                        col = lerp(col, br, ca);
+                    }
+                    float const d_pl = sd_seg(px, py, 150.f, 158.f, 150.f, 354.f) - 34.f;
+                    if (float const ca = std::clamp(0.5f - d_pl / 16.0f, 0.0f, 1.0f); ca > 0.0f) col = lerp(col, pillar_c, ca);
+                    float const d_ob = std::hypot(px - 362.f, py - 158.f) - 38.f;
+                    if (float const ca = std::clamp(0.5f - d_ob / 16.0f, 0.0f, 1.0f); ca > 0.0f) col = lerp(col, orb_c, ca);
+
                     std::size_t const off = static_cast<std::size_t>((y * 32 + x) * 4);
                     buf[off + 0] = u8(alpha * 255.0f);
-                    buf[off + 1] = u8((hi.r * (1.f - f) + lo.r * f) * (1.f - glow) + 255.f * glow);
-                    buf[off + 2] = u8((hi.g * (1.f - f) + lo.g * f) * (1.f - glow) + 255.f * glow);
-                    buf[off + 3] = u8((hi.b * (1.f - f) + lo.b * f) * (1.f - glow) + 255.f * glow);
+                    buf[off + 1] = u8(col.r);
+                    buf[off + 2] = u8(col.g);
+                    buf[off + 3] = u8(col.b);
                 }
             }
             return buf;
