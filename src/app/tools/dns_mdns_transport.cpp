@@ -10,12 +10,13 @@ import dns.message;
 
 namespace cli {
     namespace {
-        auto make_mdns_nxdomain(dns::Question const& question, std::uint16_t id)
+        auto make_mdns_nxdomain(dns::Question const& question, std::uint16_t id, bool edns = false)
             -> std::expected<dns::Response, dns::detail::UdpError> {
             auto wire = dns::make_query(id, question);
             if (!wire) return std::unexpected(dns::detail::UdpError::invalid_query);
             (*wire)[2] = 0x81;
             (*wire)[3] = 0x83;
+            if (edns) { (*wire)[11] = 1; wire->insert(wire->end(), {0x00, 0x00, 0x29, 0x04, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}); }
             auto parsed = dns::parse_owned_response(std::move(*wire), id, question);
             if (!parsed) return std::unexpected(dns::detail::UdpError::protocol);
             return std::move(*parsed);
@@ -93,7 +94,7 @@ namespace cli {
         }
 
         auto build_mdns_standard_response(dns::Question const& question, std::uint16_t id,
-            std::span<dns::mdns::MdnsRecord const> records) -> std::expected<std::optional<dns::Response>, dns::detail::UdpError> {
+            std::span<dns::mdns::MdnsRecord const> records, bool edns = false) -> std::expected<std::optional<dns::Response>, dns::detail::UdpError> {
             auto wire = dns::make_query(id, question);
             if (!wire) return std::unexpected(dns::detail::UdpError::invalid_query);
             (*wire)[2] = 0x81;
@@ -122,6 +123,7 @@ namespace cli {
             if (count == 0) return std::optional<dns::Response>{};
             (*wire)[6] = static_cast<std::uint8_t>(count >> 8);
             (*wire)[7] = static_cast<std::uint8_t>(count & 0xff);
+            if (edns) { (*wire)[11] = 1; wire->insert(wire->end(), {0x00, 0x00, 0x29, 0x04, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}); }
             auto parsed = dns::parse_owned_response(std::move(*wire), id, question);
             if (!parsed) return std::unexpected(dns::detail::UdpError::protocol);
             return std::optional<dns::Response>{std::move(*parsed)};
@@ -145,7 +147,7 @@ namespace cli {
                 using Error = dns::detail::UdpError;
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 if (!dns::mdns::is_mdns_name(query.question.name))
-                    co_return make_mdns_nxdomain(query.question, id);
+                    co_return make_mdns_nxdomain(query.question, id, query.edns.has_value());
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
 
                 auto req = dns::make_query(0, query.question);
@@ -181,7 +183,9 @@ namespace cli {
                     if (rx_err)
                         co_return std::unexpected(capy::is_timeout(rx_err) ? Error::timeout : Error::transport);
                     if (peer.port() != 5353) continue;
-                    auto built = convert_mdns_response(query.question, id, std::span(rx).first(rx_n));
+                    auto parsed_mdns = dns::mdns::parse_mdns_response(std::span(rx).first(rx_n));
+                    if (!parsed_mdns) continue;
+                    auto built = build_mdns_standard_response(query.question, id, *parsed_mdns, query.edns.has_value());
                     if (!built) co_return std::unexpected(built.error());
                     if (!*built) continue;
                     co_return std::move(**built);

@@ -267,4 +267,28 @@ namespace dns {
         response=std::move(*reparsed);
         return keepalive;
     }
+
+    auto edns_options_allowed(Response const& response, bool allow_ecs, bool require_ecs) noexcept -> bool {
+        if (!response.edns) return !require_ecs;
+        if (!response.edns->option_count) return !require_ecs;
+        auto opt = std::ranges::find(response.records, std::uint16_t{41}, &Record::type);
+        if (opt == response.records.end() || opt->data_offset > response.wire.size() ||
+            opt->data_length > response.wire.size() - opt->data_offset)
+            return false;
+        auto options = std::span(response.wire).subspan(opt->data_offset, opt->data_length);
+        std::size_t ecs_count = 0;
+        for (std::size_t pos = 0; pos < options.size();) {
+            if (options.size() - pos < 4) return false;
+            auto code = get16(options, pos);
+            auto len = get16(options, pos + 2);
+            if (len > options.size() - (pos + 4)) return false;
+            if (code == 8) {
+                if (!allow_ecs || ++ecs_count > 1) return false;
+            } else if (code != edns_option_cookie && code != edns_option_padding && code != edns_option_ede) {
+                return false;
+            }
+            pos += 4 + len;
+        }
+        return !require_ecs || ecs_count == 1;
+    }
 }

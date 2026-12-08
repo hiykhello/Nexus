@@ -102,17 +102,14 @@ export namespace dns::detail {
                     edns_active=false;
                     continue;
                 }
-                if (response->edns ? (!edns_active || response->edns->version || response->edns->flags || response->edns->option_count>(subnet_ ? 1u : 0u))
-                                   : (edns_active && !subnet_))
+                if (response->edns ? (!edns_active || response->edns->version ||
+                    (response->edns->flags & ~0x8000u) || !edns_options_allowed(*response, subnet_.has_value()))
+                    : (edns_active && !subnet_))
                     co_return std::unexpected(ResolveError::protocol);
                 if(subnet_) {
                     QueryMessage query{*id,0x0100,question,{}};
-                    if(!set_query_client_subnet(query,subnet_) || !validate_response_ecs(query,*response))co_return std::unexpected(ResolveError::protocol);
-                    if(response->edns && response->edns->option_count) {
-                        auto opt=std::ranges::find(response->records,std::uint16_t{41},[](auto const& x) noexcept { return x.type; });
-                        if(opt==response->records.end() || opt->data_length<4 || response->wire[opt->data_offset]!=0 || response->wire[opt->data_offset+1]!=8)
-                            co_return std::unexpected(ResolveError::protocol);
-                    }
+                    if(!set_query_client_subnet(query,subnet_) || !validate_response_ecs(query,*response))
+                        co_return std::unexpected(ResolveError::protocol);
                 }
                 auto save_negative_ttl = [&](std::string_view name) {
                     auto value=negative_ttl(*response,name);

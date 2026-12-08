@@ -44,10 +44,11 @@ int main(int argc, char** argv) {
     if (d::parse_local_resolv("nameserver fe80::1%eth0\n") || d::parse_local_resolv("nameserver bad\n") ||
         d::parse_local_resolv("options attempts:0\nnameserver 1.1.1.1\n") || d::parse_local_resolv("search only.test\n") ||
         d::parse_local_resolv(std::string(1024*1024+1,'x'))) return 3;
-    auto hosts=d::parse_local_hosts("127.0.0.1 LOCALHOST local.alias # comment\n::1 localhost\n192.0.2.2 my.test\n");
+    auto hosts=d::parse_local_hosts("127.0.0.1 LOCALHOST local.alias # comment\nfe80::1%lo0 localhost\n::1 localhost\n192.0.2.2 my.test\n");
     if (!hosts || hosts->size()!=4 || (*hosts)[0].name!="localhost" || (*hosts)[1].name!="local.alias" ||
         !(*hosts)[2].address.ipv6 || (*hosts)[3].address.address[0]!=192) return 4;
-    if (d::parse_local_hosts("bad host.test\n") || d::parse_local_hosts("127.0.0.1 bad..name\n")) return 5;
+    if (d::parse_local_hosts("bad host.test\n") || d::parse_local_hosts("127.0.0.1 bad..name\n") ||
+        d::parse_local_hosts("notip%lo0 bad.test\n") || d::parse_local_hosts("fe80::1% bad.test\n")) return 5;
     std::string many; for (int i=0;i<4097;++i) many+="127.0.0.1 a.test\n";
     auto full=d::parse_local_hosts(many);
     if (full || full.error()!=d::LocalConfigError::too_many_records) return 6;

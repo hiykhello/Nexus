@@ -8,7 +8,7 @@ namespace dns {
         if (query.size()<12 || query.size()>512) return std::unexpected(FakeIpDnsError::malformed);
         auto get16=[&](std::size_t i) { return static_cast<std::uint16_t>((unsigned{query[i]}<<8)|query[i+1]); };
         auto flags=get16(2);
-        if ((flags & ~0x0100u)!=0 || get16(4)!=1 || get16(6)!=0 || get16(8)!=0 || get16(10)>1)
+        if ((flags & ~0x0130u)!=0 || get16(4)!=1 || get16(6)!=0 || get16(8)!=0 || get16(10)>1)
             return std::unexpected(FakeIpDnsError::unsupported);
         std::size_t pos=12, wire_name=1;
         std::string domain;
@@ -22,7 +22,7 @@ namespace dns {
             if (!domain.empty()) domain.push_back('.');
             for (std::size_t i=0;i<length;++i) {
                 auto c=query[pos++];
-                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-'))
+                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' || c=='_'))
                     return std::unexpected(FakeIpDnsError::invalid_name);
                 domain.push_back(static_cast<char>(c));
             }
@@ -35,9 +35,11 @@ namespace dns {
             if (query.size()!=pos) return std::unexpected(FakeIpDnsError::malformed);
             return Query{std::move(domain),pos,{}};
         }
-        if (query.size()-pos!=11) return std::unexpected(FakeIpDnsError::malformed);
+        if (query.size()-pos<11) return std::unexpected(FakeIpDnsError::malformed);
+        auto const opt_rdlen=get16(pos+9);
+        if (query.size()-pos!=11u+opt_rdlen) return std::unexpected(FakeIpDnsError::malformed);
         if (query[pos]!=0 || get16(pos+1)!=41 || get16(pos+3)<512 ||
-            query[pos+5]!=0 || query[pos+6]!=0 || get16(pos+7)!=0 || get16(pos+9)!=0)
+            query[pos+5]!=0 || query[pos+6]!=0 || (get16(pos+7) & ~0x8000u)!=0)
             return std::unexpected(FakeIpDnsError::unsupported);
         return Query{std::move(domain),pos,std::min<std::uint16_t>(get16(pos+3),1232)};
     }

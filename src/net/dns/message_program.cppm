@@ -427,6 +427,11 @@ export namespace dns {
                 }
 #ifdef NEXUS_DNS_FAKEIP
                 if (auto* publisher=upstreams_[step->server].fakeip; publisher && step->action==policy::DnsAction::route) {
+                    if (publisher->suppresses_ipv6(query)) {
+                        auto nodata=synthetic_message(query,policy::PredefinedResponse{.rcode=0});
+                        if (!nodata) co_return std::unexpected(Error::protocol);
+                        co_return RunOutcome{std::move(*nodata),false};
+                    }
                     if (auto wire=publisher->query_wire(query)) {
                         if (walk.nodata_ip_server() && query.question.klass==1 &&
                             (query.question.type==1 || query.question.type==28)) {

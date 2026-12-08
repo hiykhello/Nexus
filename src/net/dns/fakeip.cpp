@@ -11,7 +11,7 @@ namespace dns {
             std::size_t out=0, label=0;
             for (unsigned char c:input) {
                 if (c=='.') { if (!label || label>63) return {}; label=0; storage[out++]='.'; continue; }
-                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-')) return {};
+                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' || c=='_')) return {};
                 ++label;
                 storage[out++]=c>='A' && c<='Z' ? static_cast<char>(c+('a'-'A')) : static_cast<char>(c);
             }

@@ -153,6 +153,10 @@ namespace cli {
                 (*wire)[6] = static_cast<std::uint8_t>(answer_count >> 8);
                 (*wire)[7] = static_cast<std::uint8_t>(answer_count & 0xff);
             }
+            if (query.edns) {
+                (*wire)[11] = 1;
+                wire->insert(wire->end(), {0x00, 0x00, 0x29, 0x04, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+            }
             auto parsed = dns::parse_owned_response(std::move(*wire), id, query.question);
             if (!parsed) return std::unexpected(dns::detail::UdpError::protocol);
             return std::move(*parsed);

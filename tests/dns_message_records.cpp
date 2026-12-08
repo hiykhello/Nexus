@@ -125,11 +125,17 @@ auto main() -> int {
     if (!extended_result || extended_result->rcode != 4095 || !extended_result->edns ||
         extended_result->edns->version != 2 || extended_result->edns->flags != 0x8000) return 55;
     auto options = opt; options[opt_offset + 9] = 0; options[opt_offset + 10] = 7;
-    options.insert(options.end(), {0, 15, 0, 3, 0, 1, 2});
+    options.insert(options.end(), {0, 99, 0, 3, 0, 1, 2});
     auto option_result = d::parse_response(options, 0x1234, question);
     if (!option_result || !option_result->edns || option_result->edns->option_count != 1) return 48;
     options[opt_offset + 5] = 0;
     if (d::parse_addresses(options, 0x1234, question, true)) return 58;
+    auto ede_opt = options; ede_opt[opt_offset + 12] = 15; ede_opt[opt_offset + 7] = 0x80;
+    if (!d::parse_addresses(ede_opt, 0x1234, question, true)) return 65;
+    auto pad_opt = options; pad_opt[opt_offset + 12] = 12;
+    if (!d::parse_addresses(pad_opt, 0x1234, question, true)) return 66;
+    auto cookie_opt = options; cookie_opt[opt_offset + 12] = 10;
+    if (!d::parse_addresses(cookie_opt, 0x1234, question, true)) return 67;
     for (std::size_t i = opt_offset; i < options.size(); ++i)
         if (d::parse_response(std::span(options).first(i), 0x1234, question)) return 56;
     auto malformed_option = options; malformed_option[opt_offset + 14] = 4;

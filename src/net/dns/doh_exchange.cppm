@@ -56,8 +56,11 @@ export namespace dns::doh_detail {
 
             auto field(std::string_view name,std::string_view value) noexcept -> bool {
                 value=http::trim_header_ows(value);
-                if (ascii_equal(name,"content-type"))
-                    return !std::exchange(content_type,true) && ascii_equal(value,media_type);
+                if (ascii_equal(name,"content-type")) {
+                    auto semi = value.find(';');
+                    auto base = http::trim_header_ows(semi == std::string_view::npos ? value : value.substr(0, semi));
+                    return !std::exchange(content_type,true) && ascii_equal(base,media_type);
+                }
                 if (ascii_equal(name,"content-encoding"))
                     return !std::exchange(encoding,true) && ascii_equal(value,"identity");
                 if (ascii_equal(name,"content-length")) {

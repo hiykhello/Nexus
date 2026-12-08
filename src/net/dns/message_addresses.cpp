@@ -35,16 +35,12 @@ namespace dns {
         auto response = parse_response(data, id, expected);
         if (!response) return std::unexpected(response.error());
         if (response->rcode != (negative ? 3 : 0) || (response->edns && (!accept_edns || response->edns->version ||
-            response->edns->flags || response->edns->option_count>(subnet ? 1u : 0u))))
+            (response->edns->flags & ~0x8000u) || !edns_options_allowed(*response, subnet.has_value()))))
             return std::unexpected(MessageError::unsupported);
         if(subnet) {
             QueryMessage query{id,0x0100,expected,{}};
-            if(!set_query_client_subnet(query,subnet) || !validate_response_ecs(query,*response))return std::unexpected(MessageError::mismatch);
-            if(response->edns && response->edns->option_count) {
-                auto opt=std::ranges::find(response->records,std::uint16_t{41},&Record::type);
-                if(opt==response->records.end() || opt->data_length<4 || get16(response->wire,opt->data_offset)!=8)
-                    return std::unexpected(MessageError::unsupported);
-            }
+            if(!set_query_client_subnet(query,subnet) || !validate_response_ecs(query,*response))
+                return std::unexpected(MessageError::mismatch);
         }
         auto encoded = encode_name(expected.name);
         std::size_t offset = 0;

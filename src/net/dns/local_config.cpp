@@ -111,6 +111,16 @@ namespace dns {
         std::vector<LocalHost> result;
         auto parsed=lines(input,[&](auto const& items) -> std::expected<void,LocalConfigError> {
             if (items.size()<2) return {};
+            if (auto pct = items[0].find('%'); pct != std::string_view::npos) {
+                auto base = items[0].substr(0, pct);
+                auto zone = items[0].substr(pct + 1);
+                auto base_ip = address(base);
+                bool valid_zone = !zone.empty() && std::ranges::all_of(zone, [](unsigned char c) noexcept {
+                    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+                });
+                if (base_ip && base_ip->ipv6 && valid_zone) return {};
+                return std::unexpected(LocalConfigError::invalid_address);
+            }
             auto ip=address(items[0]); if (!ip) return std::unexpected(LocalConfigError::invalid_address);
             for (auto item:std::span(items).subspan(1)) {
                 auto host=name(item); if (!host) return std::unexpected(LocalConfigError::invalid_name);

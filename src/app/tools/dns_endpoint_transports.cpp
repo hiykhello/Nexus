@@ -45,6 +45,7 @@ namespace cli {
             auto wire = dns::make_query(id, query.question);
             if (!wire) return std::unexpected(dns::detail::UdpError::invalid_query);
             (*wire)[2] = 0x81; (*wire)[3] = 0x83;
+            if (query.edns) { (*wire)[11] = 1; wire->insert(wire->end(), {0x00, 0x00, 0x29, 0x04, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}); }
             auto parsed = dns::parse_owned_response(std::move(*wire), id, query.question);
             return parsed ? std::expected<dns::Response, dns::detail::UdpError>(std::move(*parsed))
                           : std::unexpected(dns::detail::UdpError::protocol);
@@ -85,6 +86,7 @@ namespace cli {
                 }
             }
             (*wire)[6] = static_cast<std::uint8_t>(count >> 8); (*wire)[7] = static_cast<std::uint8_t>(count & 0xff);
+            if (query.edns) { (*wire)[11] = 1; wire->insert(wire->end(), {0x00, 0x00, 0x29, 0x04, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}); }
             auto parsed = dns::parse_owned_response(std::move(*wire), id, query.question);
             return parsed ? std::expected<dns::Response, dns::detail::UdpError>(std::move(*parsed))
                           : std::unexpected(dns::detail::UdpError::protocol);

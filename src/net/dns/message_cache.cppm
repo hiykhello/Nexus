@@ -404,12 +404,7 @@ export namespace dns {
             Key k=std::move(pending_.at(*idx).key);pending_.erase(*idx);
             if(response.flags&0x0200 || !validate_response_ecs(query,response))return;
             bool ecs=query.edns && query.edns->options.size()==1 && query.edns->options[0].code==8;
-            if(ecs) {
-                if(!response.edns || response.edns->option_count!=1)return;
-                auto opt=std::ranges::find(response.records,std::uint16_t{41},[](auto const& x) noexcept { return x.type; });
-                if(opt==response.records.end() || opt->data_length<4 || opt->data_offset>response.wire.size() ||
-                    opt->data_length>response.wire.size()-opt->data_offset || response.wire[opt->data_offset]!=0 || response.wire[opt->data_offset+1]!=8)return;
-            } else if(response.edns && response.edns->option_count)return;
+            if(!edns_options_allowed(response, ecs, ecs)) return;
             auto ttl=ResponseCache::lifetime(response,query.question);
             auto h=hash_key(k);
             if(auto old=entries_.find(h,[&](Entry const& value){return same(value.key,k);})) erase_idx(*old);

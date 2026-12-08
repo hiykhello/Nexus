@@ -109,7 +109,7 @@ export namespace dns_shared {
         typename Cache::Reader* reader_;
         FlightGroup& group_;
         FlightOwner<Cache>& owner_;
-        std::optional<CoalescedCachedResolver<Cache>> active_;
+        std::array<std::optional<CoalescedCachedResolver<Cache>>, 2> active_;
         d::detail::AddressStrategy strategy_;
         bool tcp_, edns_, coordinated_refresh_, started_ = false, canceled_ = false;
         std::optional<d::ClientSubnet> subnet_;
@@ -127,7 +127,7 @@ export namespace dns_shared {
               disable_cache_(cache_policy.value_or(d::detail::FamilyCachePolicy{disable_cache, disable_cache})),
               protection_(std::move(protection)) {}
         CoalescedDualResolver(CoalescedDualResolver const&) = delete;
-        auto cancel() noexcept -> void { canceled_ = true; if (active_) active_->cancel(); }
+        auto cancel() noexcept -> void { canceled_ = true; for (auto& slot : active_) if (slot) slot->cancel(); }
     private:
         auto try_lookup_one(io::endpoint upstream, std::uint64_t view, std::string_view name, std::uint16_t type,
             std::uint64_t now) -> std::optional<FlightGroup::Result> {
@@ -191,24 +191,39 @@ export namespace dns_shared {
             d::detail::AddressAnswers<Full> answers;
             auto types = d::detail::address_types(strategy_);
             auto count = d::detail::address_type_count(strategy_);
-            for (unsigned i = 0; i < count; ++i) {
-                auto const iter_tp = i == 0 ? tp : Clock::now();
-                if (iter_tp >= deadline) co_return std::unexpected(Error::timeout);
-                auto const iter_ms = std::chrono::duration_cast<std::chrono::milliseconds>(iter_tp.time_since_epoch()).count();
-                auto const iter_now = iter_ms < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(iter_ms);
-                FlightGroup::Result result = std::unexpected(Error::state);
-                if (auto hit = try_lookup_one(upstream, view, name, types[i], iter_now)) {
-                    result = std::move(*hit);
-                } else {
-                    active_.emplace(context_, cache_, reader_, group_, owner_, coordinated_refresh_);
-                    FlightGroup::Key key{{view, name, types[i]}, upstream, tcp_, edns_, !disable_cache_[types[i] == 1 ? 0 : 1]};
-                    key.subnet = subnet_;
-                    key.protection = protection_;
-                    result = co_await active_->resolve(std::move(key), deadline);
-                    active_.reset();
+            auto const now_ms = [&] {
+                auto const ms = std::chrono::duration_cast<std::chrono::milliseconds>(tp.time_since_epoch()).count();
+                return ms < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(ms);
+            }();
+            std::array<std::optional<FlightGroup::Result>, 2> results;
+            for (unsigned i = 0; i < count; ++i)
+                results[i] = try_lookup_one(upstream, view, name, types[i], now_ms);
+            auto run_slot = [&](unsigned idx) -> capy::task<capy::results<FlightGroup::Result>> {
+                active_[idx].emplace(context_, cache_, reader_, group_, owner_, coordinated_refresh_);
+                FlightGroup::Key key{{view, name, types[idx]}, upstream, tcp_, edns_, !disable_cache_[types[idx] == 1 ? 0 : 1]};
+                key.subnet = subnet_;
+                key.protection = protection_;
+                auto res = co_await active_[idx]->resolve(std::move(key), deadline);
+                active_[idx].reset();
+                co_return capy::results<FlightGroup::Result>{std::error_code{}, std::move(res)};
+            };
+            if (count == 2 && !results[0] && !results[1]) {
+                auto [ec, r0, r1] = co_await capy::when_all(run_slot(0), run_slot(1));
+                (void)ec;
+                results[0] = std::move(r0);
+                results[1] = std::move(r1);
+            } else {
+                for (unsigned i = 0; i < count; ++i) {
+                    if (results[i]) continue;
+                    if (Clock::now() >= deadline) co_return std::unexpected(Error::timeout);
+                    auto [ec, r] = co_await run_slot(i);
+                    (void)ec;
+                    results[i] = std::move(r);
                 }
-                if (canceled_) co_return std::unexpected(Error::canceled);
-                auto added = answers.add(std::move(result));
+            }
+            if (canceled_) co_return std::unexpected(Error::canceled);
+            for (unsigned i = 0; i < count; ++i) {
+                auto added = answers.add(std::move(*results[i]));
                 if (!added) co_return std::unexpected(added.error());
             }
             auto result = answers.finish();
