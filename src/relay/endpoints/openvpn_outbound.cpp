@@ -82,7 +82,6 @@ namespace relay {
                     ? co_await resolve_bootstrap_owned(s, context, dns, *cfg.bootstrap_index, remote.host, remote.port, deadline)
                     : co_await resolve_local_owned(s, context, dns, remote.host, remote.port, deadline);
                 if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
-                auto const& ep = eps->front();
                 resolved_outer_excludes.clear(); resolved_peers.clear();
                 auto record_peer = [&](net::UdpEndpoint const& u) {
                     if (u.port == 0) return;
@@ -90,24 +89,41 @@ namespace relay {
                     if (auto c = raw_l3_detail::udp_host_cidr(u); !c.empty() && !std::ranges::contains(resolved_outer_excludes, c))
                         resolved_outer_excludes.push_back(std::move(c));
                 };
-                resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep);
                 if (!use_tcp) {
-                    udp.emplace(context);
-                    if (net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) { udp.reset(); co_return false; }
-                    udp_target = ep; record_peer(traffic_endpoint(ep));
+                    bool prepared = false;
+                    for (auto const& ep : *eps) {
+                        if (stopped || s.closed || Clock::now() >= deadline) co_return false;
+                        udp.emplace(context);
+                        if (!net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) {
+                            udp_target = ep; resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep); record_peer(traffic_endpoint(ep));
+                            prepared = true; break;
+                        }
+                        udp.reset();
+                    }
+                    if (!prepared) co_return false;
                 } else if (via) {
-                    net::UdpEndpoint detour_peer{}; std::vector<net::UdpEndpoint> detour_peers;
-                    detour_session = std::make_unique<Session>(context);
-                    detour_session->dns = s.dns; detour_session->local_dns = s.local_dns; detour_session->route_snapshot = s.route_snapshot;
-                    detour_session->tunnel_factories = s.tunnel_factories; detour_session->direct_tcp_options = s.direct_tcp_options;
-                    detour_session->physical_peer = &detour_peer; detour_session->physical_peers = &detour_peers;
-                    detour_tunnel = (*via)(*detour_session, context, false);
-                    auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
-                    detour_session->physical_peer = nullptr; detour_session->physical_peers = nullptr;
-                    if (connected != TunnelConnectResult::connected) co_return false;
-                    for (auto const& dp : detour_peers) record_peer(dp);
-                    if (detour_peers.empty() && detour_peer.port != 0) record_peer(detour_peer);
-                    if (detour_peer.port != 0) resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
+                    bool connected_any = false;
+                    for (auto const& ep : *eps) {
+                        if (stopped || s.closed || Clock::now() >= deadline) co_return false;
+                        net::UdpEndpoint detour_peer{}; std::vector<net::UdpEndpoint> detour_peers;
+                        detour_session = std::make_unique<Session>(context);
+                        detour_session->dns = s.dns; detour_session->local_dns = s.local_dns; detour_session->route_snapshot = s.route_snapshot;
+                        detour_session->tunnel_factories = s.tunnel_factories; detour_session->direct_tcp_options = s.direct_tcp_options;
+                        detour_session->physical_peer = &detour_peer; detour_session->physical_peers = &detour_peers;
+                        detour_tunnel = (*via)(*detour_session, context, false);
+                        auto connected = detour_tunnel ? co_await detour_tunnel->connect_until(ep, deadline) : TunnelConnectResult::failed;
+                        detour_session->physical_peer = nullptr; detour_session->physical_peers = nullptr;
+                        if (connected == TunnelConnectResult::connected) {
+                            resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(ep);
+                            for (auto const& dp : detour_peers) record_peer(dp);
+                            if (detour_peers.empty() && detour_peer.port != 0) record_peer(detour_peer);
+                            if (detour_peer.port != 0) resolved_outer_cidr = raw_l3_detail::udp_host_cidr(detour_peer);
+                            connected_any = true; break;
+                        }
+                        if (detour_tunnel) { detour_tunnel->cancel(); detour_tunnel.reset(); }
+                        detour_session.reset();
+                    }
+                    if (!connected_any) co_return false;
                 } else {
                     tcp.emplace(context); bool prep_failed = false;
                     platform::TcpSocketOptions opts = cfg.tcp_options; opts.binding = binding;
@@ -424,8 +440,7 @@ namespace relay {
                   dns_config_gen(endpoints::current_vpn_dns_config_generation()) {}
 
             ~OpenVpnProfile() {
-                if (!password.empty())
-                    crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(password.data()), password.size()));
+                if (!password.empty()) crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(password.data()), password.size()));
                 if (static_key) crypto::cleanse(std::span<std::uint8_t>(*static_key));
             }
 
@@ -479,8 +494,7 @@ namespace relay {
             auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));
             profile->dns_config_gen = config_generation;
             auto noop_seed = [](OpenVpnHost&) {};
-            return RawL3Session(std::make_unique<raw_l3_detail::RawL3Runner<OpenVpnProfile, OpenVpnHost, decltype(noop_seed)>>(
-                std::move(profile), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, noop_seed));
+            return RawL3Session(std::make_unique<raw_l3_detail::RawL3Runner<OpenVpnProfile, OpenVpnHost, decltype(noop_seed)>>(std::move(profile), std::move(callbacks), cfg.tcp_options.binding, cfg.connect_timeout_ms, noop_seed));
         }
     }
 }

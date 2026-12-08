@@ -114,19 +114,12 @@ namespace relay {
                 stop_.request_stop(); if (rpc_) rpc_->cancel(); if (relay_) relay_->cancel();
                 if (ready_ && relay_local_) session_.client.cancel();
             }
-            auto connect(corosio::endpoint endpoint) -> capy::task<TunnelConnectResult> { return connect_until(endpoint, session_.started + std::chrono::milliseconds(profile_.timeout)); }
             auto connect_until(corosio::endpoint endpoint, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start(endpoint, false, deadline); }
             auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 return start(corosio::endpoint(corosio::ipv4_address{}, port), false, deadline, domain);
             }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_xudp() const noexcept -> bool { return true; }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::xudp}; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start({}, true, deadline); }
-            auto connect_xudp_until(Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start({}, true, deadline); }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { return start({}, true, Clock::now() + std::chrono::milliseconds(profile_.timeout)); }
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || stop_.stop_requested()) co_return false;
                 co_return co_await relay_->write(bytes);

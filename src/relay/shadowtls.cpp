@@ -135,20 +135,11 @@ namespace relay {
                 else if (socket_) socket_->cancel();
                 else lower_.cancel();
             }
-            auto connect(io::endpoint) -> capy::task<TunnelConnectResult> {
-                co_return co_await start(session_.started + std::chrono::milliseconds(profile_.timeout_ms));
-            }
             auto connect_until(io::endpoint, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 co_return co_await start(deadline);
             }
             auto packet_transport() const noexcept -> net::PacketTransport { return {}; }
             auto connect_packets(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || !stream_) co_return false;
                 auto ok = co_await stream_->send(bytes);
@@ -196,7 +187,7 @@ namespace relay {
         auto profile = std::make_unique<StlsProfile>(
             std::string(host), port, std::move(*pass), std::move(*tls), *fp, bootstrap, timeout_ms, options, strict_tls13);
         auto* borrowed = profile.get();
-        return TunnelFactory{
+        TunnelFactory factory{
             [profile = std::move(profile)](Session& s, io::io_context& ctx, bool relay_local, TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
                 auto const& physical = inherited ? *inherited : profile->options;
                 if (physical.tcp_fast_open.value_or(false))
@@ -208,5 +199,7 @@ namespace relay {
                 return pro::make_proxy<TunnelFacade, StlsTunnel<Carrier::detour>>(s, ctx, detour, *borrowed, relay_local);
             },
             std::nullopt, options.configured()};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
+        return factory;
     }
 }

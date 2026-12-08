@@ -439,20 +439,6 @@ namespace relay {
         l3_detail::attach_l3_factory_lifecycle(factory, profile); return factory;
     }
 
-    auto make_wireguard_factory(std::string_view host, std::uint16_t port, std::string_view private_key_file,
-        std::string_view peer_public_key_file, std::optional<std::string_view> preshared_key_file,
-        bool has_v4, std::array<std::uint8_t, 4> local_v4, bool has_v6, std::array<std::uint8_t, 16> local_v6,
-        bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu, std::uint16_t keepalive_s,
-        std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options) -> std::expected<TunnelFactory, std::string> {
-        config::WireGuardEndpoint cfg{.host = std::string(host), .port = port, .private_key_file = std::string(private_key_file),
-            .peer_public_key_file = std::string(peer_public_key_file),
-            .preshared_key_file = (preshared_key_file && !preshared_key_file->empty())
-                ? std::optional<std::string>(std::string(*preshared_key_file)) : std::nullopt,
-            .local_v4 = local_v4, .has_v4 = has_v4, .local_v6 = local_v6, .has_v6 = has_v6, .reserved = reserved, .warp = warp,
-            .keepalive_s = keepalive_s, .connect_timeout_ms = timeout_ms, .bootstrap_index = bootstrap, .tcp_options = std::move(options)};
-        cfg.l3.mtu = mtu; return make_wireguard_factory(cfg);
-    }
-
     namespace endpoints {
         auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
             -> std::expected<RawL3Session, std::string> {

@@ -262,7 +262,6 @@ namespace relay {
             using Conn = typename Worker::Conn;
             Session& session_;
             Worker& worker_;
-            std::uint32_t timeout_ms_;
             bool relay_local_, ready_ = false;
             std::stop_source stop_;
             std::optional<typename Pool::Lease> lease_;
@@ -302,15 +301,12 @@ namespace relay {
                 co_return TunnelConnectResult::connected;
             }
         public:
-            SshTunnel(Session& s, Worker& w, std::uint32_t timeout_ms, bool relay_local)
-                : session_(s), worker_(w), timeout_ms_(timeout_ms), relay_local_(relay_local) {}
+            SshTunnel(Session& s, Worker& w, bool relay_local)
+                : session_(s), worker_(w), relay_local_(relay_local) {}
             auto cancel() noexcept -> void {
                 stop_.request_stop();
                 if (channel_) channel_->cancel();
                 if (ready_ && relay_local_) session_.client.cancel();
-            }
-            auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> {
-                return connect_until(ep, session_.started + std::chrono::milliseconds(timeout_ms_));
             }
             auto connect_until(corosio::endpoint ep, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
                 if (!valid_destination(ep)) co_return TunnelConnectResult::failed;
@@ -321,13 +317,7 @@ namespace relay {
                 co_return co_await open_target(domain, port, dl);
             }
             auto packet_transport() const noexcept -> net::PacketTransport { return {}; }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto has_xudp() const noexcept -> bool { return false; }
             auto connect_packets(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || stop_.stop_requested()) co_return false;
                 auto ok = co_await channel_->send(bytes);
@@ -399,14 +389,14 @@ namespace relay {
         TunnelFactory factory{
             [profile = std::move(profile)](Session& session, corosio::io_context& context, bool local, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
                 if (auto* fast = ssh_find_cached<2>(*profile, context))
-                    return pro::make_proxy<TunnelFacade, SshTunnel<2>>(session, *fast, profile->timeout_ms, local);
+                    return pro::make_proxy<TunnelFacade, SshTunnel<2>>(session, *fast, local);
                 auto* worker = ssh_find_cached<0>(*profile, context);
-                return worker ? pro::make_proxy<TunnelFacade, SshTunnel<0>>(session, *worker, profile->timeout_ms, local) : pro::proxy<TunnelFacade>{};
+                return worker ? pro::make_proxy<TunnelFacade, SshTunnel<0>>(session, *worker, local) : pro::proxy<TunnelFacade>{};
             },
             timeout_ms,
             [borrowed](Session& session, corosio::io_context& context, TunnelFactory const&, bool local) -> pro::proxy<TunnelFacade> {
                 auto* worker = ssh_find_cached<1>(*borrowed, context);
-                return worker ? pro::make_proxy<TunnelFacade, SshTunnel<1>>(session, *worker, borrowed->timeout_ms, local) : pro::proxy<TunnelFacade>{};
+                return worker ? pro::make_proxy<TunnelFacade, SshTunnel<1>>(session, *worker, local) : pro::proxy<TunnelFacade>{};
             },
             std::nullopt,
             options.configured() || fast_open

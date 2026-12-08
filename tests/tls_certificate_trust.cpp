@@ -1,4 +1,5 @@
 import std;
+import crypto;
 import tls.certificate_trust;
 namespace t = tls;
 using Bytes = std::vector<std::uint8_t>;
@@ -346,6 +347,28 @@ int main() {
             bad_pin || bad_pin.error() != t::CertificateTrustError::invalid_input ||
             bad_large || bad_large.error() != t::CertificateTrustError::invalid_input)
             return 39;
+
+        // Pin-only leaf verification allows self-signed/unanchored leaf certs when leaf cert or SPKI SHA-256 matches
+        // and the leaf is within its validity window, while rejecting expired/wrong/non-leaf pins.
+        auto sha256_arr = [](View data) {
+            auto d = crypto::digest(crypto::Hash::sha256, data);
+            std::array<std::uint8_t, 32> out{};
+            if (d && d->size() == 32) std::ranges::copy(*d, out.begin());
+            return out;
+        };
+        auto const leaf_cert_pin = sha256_arr(server);
+        auto const leaf_spki_pin = sha256_arr(*server_spki);
+        auto const inter_cert_pin = sha256_arr(intermediate);
+        auto const wrong_pin = sha256_arr(root);
+        std::array<std::array<std::uint8_t, 32>, 1> cert_pins{leaf_cert_pin}, spki_pins{leaf_spki_pin},
+            inter_pins{inter_cert_pin}, wrong_pins{wrong_pin};
+        if (!t::verify_server_certificate_chain(leaf_only, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), valid_time, cert_pins) ||
+            !t::verify_server_certificate_chain(leaf_only, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), valid_time, spki_pins) ||
+            t::verify_server_certificate_chain(leaf_only, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), 0, cert_pins) ||
+            t::verify_server_certificate_chain(leaf_only, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), 2000000000, cert_pins) ||
+            t::verify_server_certificate_chain(leaf_only, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), valid_time, wrong_pins) ||
+            t::verify_server_certificate_chain(chain, wrong_anchor, t::PeerNameKind::dns, dns("server.example"), valid_time, inter_pins))
+            return 42;
     }
     std::cout << "TLS certificate trust, identity, purpose, cache, SPKI pin and time passed\n";
 }

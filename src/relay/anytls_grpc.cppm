@@ -215,7 +215,6 @@ namespace relay::anytls_grpc {
         using Connection = typename Factory::Connection;
         Session& session_;
         Client& client_;
-        std::uint32_t timeout_;
         bool relay_local_, ready_ = false;
         std::stop_source stop_;
         std::optional<typename Client::Lease> lease_;
@@ -237,16 +236,13 @@ namespace relay::anytls_grpc {
             co_return TunnelConnectResult::connected;
         }
     public:
-        Tunnel(Session& s, Client& c, std::uint32_t timeout, bool local)
-            : session_(s), client_(c), timeout_(timeout), relay_local_(local) {}
+        Tunnel(Session& s, Client& c, bool local)
+            : session_(s), client_(c), relay_local_(local) {}
         auto cancel() noexcept -> void {
             stop_.request_stop();
             if (channel_) channel_->cancel();
             else if (lease_) lease_->connection().cancel();
             if (ready_ && relay_local_) session_.client.cancel();
-        }
-        auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> {
-            return connect_until(ep, session_.started + std::chrono::milliseconds(timeout_));
         }
         auto connect_until(corosio::endpoint ep, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
             a::Address addr; addr.port = ep.port();
@@ -260,17 +256,11 @@ namespace relay::anytls_grpc {
             return start(addr, dl);
         }
         auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, {}, true}; }
-        auto has_uot() const noexcept -> bool { return true; }
-        auto has_xudp() const noexcept -> bool { return false; }
         auto connect_packets(Clock::time_point dl) -> capy::task<TunnelConnectResult> {
             a::Address addr{net::ProxyAddressFamily::domain, {}, static_cast<std::uint8_t>(uot::v2_destination.size()), 443};
             std::ranges::copy(uot::v2_destination, addr.bytes.begin());
             return start(addr, dl);
         }
-        auto connect_uot_until(Clock::time_point dl) { return connect_packets(dl); }
-        auto connect_uot() { return connect_packets(Clock::now() + std::chrono::milliseconds(timeout_)); }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto send(std::span<std::uint8_t const> b) -> capy::task<bool> {
             if (!ready_ || stop_.stop_requested()) co_return false;
             auto ok = co_await channel_->send(b);
@@ -306,12 +296,12 @@ namespace relay::anytls_grpc {
         auto* borrowed = profile.get();
         TunnelFactory factory{[profile = std::move(profile)](Session& session, corosio::io_context& context, bool local, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
             if (auto* fast = grpc_pool::find_cached(*profile, Mode::fast_open, context))
-                return pro::make_proxy<TunnelFacade, Tunnel>(session, fast->client, profile->timeout, local);
+                return pro::make_proxy<TunnelFacade, Tunnel>(session, fast->client, local);
             auto* worker = grpc_pool::find_cached(*profile, Mode::physical, context);
-            return worker ? pro::make_proxy<TunnelFacade, Tunnel>(session, worker->client, profile->timeout, local) : pro::proxy<TunnelFacade>{};
+            return worker ? pro::make_proxy<TunnelFacade, Tunnel>(session, worker->client, local) : pro::proxy<TunnelFacade>{};
         }, timeout, [borrowed](Session& session, corosio::io_context& context, TunnelFactory const&, bool local) -> pro::proxy<TunnelFacade> {
             auto* worker = grpc_pool::find_cached(*borrowed, Mode::layered, context);
-            return worker ? pro::make_proxy<TunnelFacade, Tunnel>(session, worker->client, borrowed->timeout, local) : pro::proxy<TunnelFacade>{};
+            return worker ? pro::make_proxy<TunnelFacade, Tunnel>(session, worker->client, local) : pro::proxy<TunnelFacade>{};
         }, std::nullopt, need_direct};
         factory.pinned_egress = PinnedEgress::from(borrowed->options.binding);
         factory.start_context = [borrowed](OutboundContext const& environment, TunnelFactory const* detour, bool direct) {

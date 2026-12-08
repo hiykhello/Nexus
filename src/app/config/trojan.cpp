@@ -260,6 +260,8 @@ namespace config {
                              !parse_quic_ech_field(field, result.ech))
                         return error("unsupported or duplicate "+label+" TLS field");
                 }
+                if (!exchange && fingerprint_defaults_pq(result.fingerprint))
+                    result.key_exchange=TlsKeyExchange::x25519_mlkem768;
                 if ((result.ech.dns || !result.ech.config_file.empty()) && result.fingerprint==TlsFingerprint::tls12)
                     return error(label+" ECH requires TLS 1.3");
                 if (result.fingerprint==TlsFingerprint::tls12 &&

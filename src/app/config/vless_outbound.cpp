@@ -137,6 +137,8 @@ namespace config {
                         verify_seen=true;
                     } else if (!parse_quic_ech_field(field,parsed_tls_extras.ech)) return error("unsupported vless tls node: " + field.name);
                 }
+                if (!key_exchange_seen && fingerprint_defaults_pq(result.fingerprint))
+                    result.key_exchange=TlsKeyExchange::x25519_mlkem768;
                 if (!name_seen || (reality_seen ? (ca_seen || verify_seen || !parsed_tls_extras.certificate_sha256.empty()) : !verify_seen))
                     return error("invalid vless tls authentication configuration");
                 if (reality_seen && (parsed_tls_extras.ech.dns || !parsed_tls_extras.ech.config_file.empty()))

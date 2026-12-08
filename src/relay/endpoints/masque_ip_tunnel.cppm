@@ -247,10 +247,6 @@ namespace relay::masque_detail {
             if (udp_) { host_->mux.close_udp(*udp_); udp_.reset(); }
         }
 
-        auto connect(io::endpoint dst) -> capy::task<TunnelConnectResult> {
-            return connect_until(dst, Clock::now() + std::chrono::milliseconds(profile_->timeout));
-        }
-
         auto connect_until(io::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (!co_await host_->ensure_started(session_, dns_, deadline))
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
@@ -374,11 +370,5 @@ namespace relay::masque_detail {
             udp_ = host_->mux.open_udp();
             co_return udp_ ? TunnelConnectResult::connected : TunnelConnectResult::failed;
         }
-        auto has_uot() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
     };
 }

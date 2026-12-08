@@ -149,7 +149,7 @@ export namespace cli {
                         a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour &&
                         a.bootstrap_index == b.bootstrap_index && a.detour_index == b.detour_index &&
                         a.connect_timeout_ms == b.connect_timeout_ms && a.tcp_options == b.tcp_options &&
-                        a.tcp_fast_open == b.tcp_fast_open && a.http_obfs == b.http_obfs && a.reuse == b.reuse &&
+                        a.tcp_fast_open == b.tcp_fast_open && a.reuse == b.reuse &&
                         a.obfs_host == b.obfs_host && a.obfs_uri == b.obfs_uri && a.multiplex == b.multiplex;
                 }, [](auto const& x) { return x.detour_index; }, [](auto const& x) { return x.bootstrap_index; })) != 0) return r > 0;
             if ((r = chk(running.shadowtls_outbounds, candidate.shadowtls_outbounds,

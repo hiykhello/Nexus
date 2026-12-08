@@ -15,7 +15,7 @@ namespace config {
             if (node.tag || !node.arguments.empty() || !node.properties.empty() || node.children.empty())
                 return std::nullopt;
             TcpProxyTls result;
-            bool verified=false,fp_seen=false,frag_seen=false;
+            bool verified=false,kx_seen=false,fp_seen=false,frag_seen=false;
             for (auto const& field:node.children) {
                 auto value=scalar(field);
                 if (field.name=="server-name" && result.server_name.empty() && value && endpoint_name(*value))
@@ -24,6 +24,13 @@ namespace config {
                     result.ca_file=*value;
                 else if (field.name=="certificate-sha256") {
                     if (!parse_certificate_sha256(field,result.certificate_sha256)) return std::nullopt;
+                }
+                else if (field.name=="key-exchange" && !kx_seen && value) {
+                    if (*value=="x25519") result.key_exchange=TlsKeyExchange::x25519;
+                    else if (*value=="x25519-mlkem768") result.key_exchange=TlsKeyExchange::x25519_mlkem768;
+                    else if (*value=="x25519-mlkem768-only") result.key_exchange=TlsKeyExchange::x25519_mlkem768_only;
+                    else return std::nullopt;
+                    kx_seen=true;
                 }
                 else if (field.name=="fingerprint" && !fp_seen && value) {
                     auto fp=parse_tls_fingerprint(*value);
@@ -41,7 +48,11 @@ namespace config {
                     verified=true;
                 else if (!parse_quic_ech_field(field,result.ech)) return std::nullopt;
             }
-            if (!verified || result.server_name.empty()) return std::nullopt;
+            if (!kx_seen && fingerprint_defaults_pq(result.fingerprint))
+                result.key_exchange=TlsKeyExchange::x25519_mlkem768;
+            if (!verified || result.server_name.empty() ||
+                (result.fingerprint==TlsFingerprint::tls12 && result.key_exchange!=TlsKeyExchange::x25519))
+                return std::nullopt;
             return result;
         }
     }

@@ -108,10 +108,6 @@ namespace relay::tcp_proxy_detail {
 
         ~TcpProxyTunnel() { if (udp_) cancel(); }
 
-        auto connect(corosio::endpoint target) -> capy::task<TunnelConnectResult> {
-            return connect_until(target, session_.started + std::chrono::milliseconds(profile_.timeout_ms));
-        }
-
         auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             co_return co_await connect_until(corosio::endpoint(corosio::ipv4_address{}, port), deadline, domain);
         }
@@ -277,13 +273,6 @@ namespace relay::tcp_proxy_detail {
                 co_return TunnelConnectResult::connected;
             }
         }
-
-        auto has_uot() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
     };
 
     template<class TlsOps>
@@ -360,6 +349,7 @@ namespace relay::tcp_proxy_detail {
             },
             std::nullopt, config.tcp_options.configured()};
         factory.packet_dual_family = config.udp;
+        factory.pinned_egress = PinnedEgress::from(config.tcp_options.binding);
         outbounds.push_back(std::move(factory));
         if (config.bootstrap_index && (!max_bootstrap_index || *config.bootstrap_index > *max_bootstrap_index))
             max_bootstrap_index = config.bootstrap_index;

@@ -142,7 +142,7 @@ export namespace config {
         SnellV6Mode mode=SnellV6Mode::default_shaped;SnellObfsMode obfs_mode=SnellObfsMode::none;
         std::optional<std::string> user_file,bootstrap_resolver,detour;
         std::optional<std::size_t> bootstrap_index,detour_index;std::uint32_t connect_timeout_ms=10000;TcpSocketOptions tcp_options;
-        std::optional<bool> tcp_fast_open;bool http_obfs=false,reuse=false;std::string obfs_host,obfs_uri; std::optional<MultiplexConfig> multiplex;
+        std::optional<bool> tcp_fast_open;bool reuse=false;std::string obfs_host,obfs_uri; std::optional<MultiplexConfig> multiplex;
     };
     struct NamedSnellOutbound {std::string name;SnellOutbound config;};
     struct Hysteria2Outbound {PasswordTlsOutbound connection;Hysteria2Transport transport;};
@@ -192,7 +192,7 @@ export namespace config {
     };
     struct NamedMasqueOutbound {std::string name;MasqueOutbound config;};
     enum class TcpProxyProtocol { socks5, http_connect };
-    struct TcpProxyTls { std::string server_name,ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256; TlsFingerprint fingerprint = TlsFingerprint::native; QuicEchOptions ech{}; OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn; };
+    struct TcpProxyTls { std::string server_name,ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256; TlsKeyExchange key_exchange = TlsKeyExchange::x25519; TlsFingerprint fingerprint = TlsFingerprint::native; QuicEchOptions ech{}; OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn; };
     struct TcpProxyOutbound {
         TcpProxyProtocol protocol=TcpProxyProtocol::socks5;
         bool udp=false;

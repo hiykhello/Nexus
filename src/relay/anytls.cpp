@@ -42,10 +42,6 @@ namespace relay {
         using Connected=tls::detail::ConnectResult;
         using Mode=tls::detail::TransportMode;
         struct Worker;
-        auto next_anytls_profile_id() noexcept -> std::uint64_t {
-            static std::atomic<std::uint64_t> counter{1};
-            return counter.fetch_add(1, std::memory_order_relaxed);
-        }
         struct Profile {
             std::string host;
             std::uint16_t port;
@@ -59,8 +55,7 @@ namespace relay {
             std::optional<httpupgrade::Profile> transport;
             quic_ech::Profile ech;
             std::mutex mutex;
-            std::uint64_t id = next_anytls_profile_id();
-            std::atomic<std::uint64_t> workers_epoch{1};
+            WorkerEpoch workers_epoch;
             std::vector<std::unique_ptr<Worker>> physical;
             std::vector<std::unique_ptr<Worker>> layered;
             std::vector<std::unique_ptr<Worker>> fast;
@@ -163,33 +158,8 @@ namespace relay {
             return nullptr;
         }
         auto find_cached(Profile& profile,Mode mode,corosio::io_context& context) noexcept -> Worker* {
-            struct CacheSlot {
-                std::uint64_t profile_id = 0;
-                corosio::io_context const* ctx = nullptr;
-                std::uint64_t epoch = 0;
-                Mode mode = Mode::physical;
-                Worker* worker = nullptr;
-            };
-            thread_local std::array<CacheSlot, 4> cache{};
-            thread_local std::size_t next_slot = 0;
-            auto const epoch = profile.workers_epoch.load(std::memory_order_acquire);
-            for (auto const& e : cache) {
-                if (e.profile_id == profile.id && e.mode == mode && e.ctx == &context && e.epoch == epoch)
-                    return e.worker;
-            }
-            Worker* worker = nullptr;
-            std::uint64_t cached_epoch = 0;
-            {
-                std::lock_guard lock(profile.mutex);
-                worker = find(profile, mode, context);
-                cached_epoch = profile.workers_epoch.load(std::memory_order_relaxed);
-            }
-            auto* dst = &cache[next_slot++ & 3];
-            for (auto& e : cache) {
-                if (e.profile_id == profile.id && e.mode == mode && e.ctx == &context) { dst = &e; break; }
-            }
-            *dst = CacheSlot{profile.id, &context, cached_epoch, mode, worker};
-            return worker;
+            return cached_worker_ptr<Worker>(profile.workers_epoch, profile.mutex, &context, mode,
+                [&]() noexcept { return find(profile, mode, context); });
         }
         auto initialize(Profile& profile,Mode mode,OutboundContext const& environment,TunnelFactory const* detour,bool direct) -> bool {
             std::lock_guard lock(profile.mutex);
@@ -203,7 +173,7 @@ namespace relay {
             auto worker=std::make_unique<Worker>(environment,profile,detour,direct ? *environment.direct_options : profile.options,mode,std::move(*padding));
             worker->client.start();
             if (!append) *slot=std::move(worker); else entries.push_back(std::move(worker));
-            profile.workers_epoch.fetch_add(1, std::memory_order_release);
+            profile.workers_epoch.bump();
             return true;
         }
         auto stop(Profile& profile,corosio::io_context& context) noexcept -> void {
@@ -212,9 +182,16 @@ namespace relay {
                 {
                     std::lock_guard lock(profile.mutex);
                     worker=find(profile,mode,context);
-                    if (worker) profile.workers_epoch.fetch_add(1, std::memory_order_release);
+                    if (worker) profile.workers_epoch.bump();
                 }
                 if (worker) worker->client.stop();
+            }
+        }
+        auto reap(Profile& profile,corosio::io_context& context) noexcept -> void {
+            for (auto mode : {Mode::physical,Mode::layered,Mode::fast_open}) {
+                Worker* worker=nullptr;
+                { std::lock_guard lock(profile.mutex); worker=find(profile,mode,context); }
+                if (worker) worker->client.reap();
             }
         }
         auto drained(Profile& profile,corosio::io_context& context) noexcept -> bool {
@@ -230,7 +207,7 @@ namespace relay {
                 for (auto& worker:slots(profile,mode)) if (worker && &worker->environment.context==&context) {
                     if (!worker->client.drained()) std::terminate();
                     worker.reset();
-                    profile.workers_epoch.fetch_add(1, std::memory_order_release);
+                    profile.workers_epoch.bump();
                     break;
                 }
         }
@@ -239,7 +216,6 @@ namespace relay {
             using Connection=typename Factory::Connection;
             Session& session_;
             Client& client_;
-            std::uint32_t timeout_;
             bool relay_local_,ready_=false;
             std::stop_source stop_;
             std::optional<typename Client::Lease> lease_;
@@ -257,16 +233,13 @@ namespace relay {
                 co_return TunnelConnectResult::connected;
             }
         public:
-            Tunnel(Session& session,Client& client,std::uint32_t timeout,bool relay_local)
-                : session_(session),client_(client),timeout_(timeout),relay_local_(relay_local) {}
+            Tunnel(Session& session,Client& client,bool relay_local)
+                : session_(session),client_(client),relay_local_(relay_local) {}
             auto cancel() noexcept -> void {
                 stop_.request_stop();
                 if (channel_) channel_->cancel();
                 else if (lease_) lease_->connection().cancel();
                 if (ready_ && relay_local_) session_.client.cancel();
-            }
-            auto connect(corosio::endpoint endpoint) -> capy::task<TunnelConnectResult> {
-                return connect_until(endpoint,session_.started+std::chrono::milliseconds(timeout_));
             }
             auto connect_until(corosio::endpoint endpoint,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 a::Address address; address.port=endpoint.port();
@@ -285,17 +258,11 @@ namespace relay {
                 return start(address,deadline);
             }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed,{},true}; }
-            auto has_uot() const noexcept -> bool { return true; }
-            auto has_xudp() const noexcept -> bool { return false; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 a::Address address{net::ProxyAddressFamily::domain,{},static_cast<std::uint8_t>(uot::v2_destination.size()),443};
                 std::ranges::copy(uot::v2_destination,address.bytes.begin());
                 return start(address,deadline);
             }
-            auto connect_uot_until(Clock::time_point deadline) { return connect_packets(deadline); }
-            auto connect_uot() { return connect_packets(Clock::now()+std::chrono::milliseconds(timeout_)); }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || stop_.stop_requested()) co_return false;
                 auto sent=co_await channel_->send(bytes);
@@ -370,19 +337,21 @@ namespace relay {
         auto* borrowed=profile.get();
         TunnelFactory factory{[profile=std::move(profile)](Session& session,corosio::io_context& context,bool local,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
             if (auto* fast = find_cached(*profile, Mode::fast_open, context))
-                return pro::make_proxy<TunnelFacade,Tunnel>(session,fast->client,profile->timeout,local);
+                return pro::make_proxy<TunnelFacade,Tunnel>(session,fast->client,local);
             auto* worker = find_cached(*profile, Mode::physical, context);
-            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,worker->client,profile->timeout,local) : pro::proxy<TunnelFacade>{};
+            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,worker->client,local) : pro::proxy<TunnelFacade>{};
         },timeout,[borrowed](Session& session,corosio::io_context& context,TunnelFactory const&,bool local) -> pro::proxy<TunnelFacade> {
             auto* worker = find_cached(*borrowed, Mode::layered, context);
-            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,worker->client,borrowed->timeout,local) : pro::proxy<TunnelFacade>{};
+            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,worker->client,local) : pro::proxy<TunnelFacade>{};
         },std::nullopt,options.configured() || fast_open};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
         factory.start_context=[borrowed](OutboundContext const& environment,TunnelFactory const* detour,bool direct) {
             auto fast=direct && environment.direct_options ? environment.direct_options->tcp_fast_open.value_or(false) : borrowed->fast_open;
             return detour ? initialize(*borrowed,Mode::layered,environment,detour,direct) :
                 initialize(*borrowed,fast ? Mode::fast_open : Mode::physical,environment,nullptr,direct);
         };
         factory.stop_context=[borrowed](corosio::io_context& context) noexcept { stop(*borrowed,context); };
+        factory.reap_context=[borrowed](corosio::io_context& context) noexcept { reap(*borrowed,context); };
         factory.quiesced_context=[borrowed](corosio::io_context& context) noexcept { return drained(*borrowed,context); };
         factory.finish_context=[borrowed](corosio::io_context& context) noexcept { finish(*borrowed,context); };
         return factory;

@@ -258,16 +258,27 @@ namespace tls {
             if (!matched) return std::unexpected(CertificateTrustError::verification_failed);
             return {};
         };
+        auto verify_leaf_pin_only = [&]() -> std::expected<void, CertificateTrustError> {
+            if (pins.empty()) return std::unexpected(CertificateTrustError::verification_failed);
+            auto* leaf = certs[0].get();
+            if (X509_cmp_time_posix(X509_get0_notBefore(leaf), now) >= 0 ||
+                X509_cmp_time_posix(X509_get0_notAfter(leaf), now) <= 0)
+                return std::unexpected(CertificateTrustError::verification_failed);
+            return check_pins([]() { return std::size_t{1}; }, [leaf](std::size_t) { return leaf; });
+        };
         if (os_delegated) {
             int const san_ok = (kind == PeerNameKind::dns)
                 ? X509_check_host(certs[0].get(), reinterpret_cast<char const*>(name.data()), name.size(),
                                   X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, nullptr)
                 : X509_check_ip(certs[0].get(), name.data(), name.size(), 0);
-            if (san_ok != 1)
-                return std::unexpected(san_ok < 0 ? CertificateTrustError::crypto_error
-                                                  : CertificateTrustError::verification_failed);
+            if (san_ok < 0) return std::unexpected(CertificateTrustError::crypto_error);
+            if (san_ok != 1) return verify_leaf_pin_only();
             auto os_res = detail::verify_server_certificate_chain_os(chain, kind, name, now);
-            if (!os_res) return std::unexpected(os_res.error());
+            if (!os_res) {
+                if (os_res.error() == CertificateTrustError::verification_failed && !pins.empty())
+                    return verify_leaf_pin_only();
+                return std::unexpected(os_res.error());
+            }
             if (pins.empty()) return {};
             if (os_res->empty() || os_res->size() > 32) return std::unexpected(CertificateTrustError::verification_failed);
             std::vector<Cert> verified_certs;
@@ -312,9 +323,13 @@ namespace tls {
             (kind == PeerNameKind::dns ? X509_VERIFY_PARAM_set1_host(param, reinterpret_cast<char const*>(name.data()), name.size())
                                        : X509_VERIFY_PARAM_set1_ip(param, name.data(), name.size())) != 1)
             return std::unexpected(CertificateTrustError::crypto_error);
-        if (X509_verify_cert(ctx.get()) != 1) return std::unexpected(
-            X509_STORE_CTX_get_error(ctx.get())==X509_V_ERR_OUT_OF_MEM || backend_errors.allocation_failed() ?
-                CertificateTrustError::crypto_error : CertificateTrustError::verification_failed);
+        if (X509_verify_cert(ctx.get()) != 1) {
+            auto const err = X509_STORE_CTX_get_error(ctx.get());
+            if (err == X509_V_ERR_OUT_OF_MEM || backend_errors.allocation_failed())
+                return std::unexpected(CertificateTrustError::crypto_error);
+            if (!pins.empty()) return verify_leaf_pin_only();
+            return std::unexpected(CertificateTrustError::verification_failed);
+        }
         if (!pins.empty()) {
             auto* verified=X509_STORE_CTX_get0_chain(ctx.get());
             if (!verified) return std::unexpected(CertificateTrustError::crypto_error);

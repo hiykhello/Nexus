@@ -289,7 +289,9 @@ namespace relay {
         } else if (cfg.http_version == config::HttpProxyVersion::h3) alpn.push_back("h3");
         else if (cfg.http_version == config::HttpProxyVersion::auto_h2) { alpn.push_back("h2"); alpn.push_back("http/1.1"); }
         else alpn.push_back("h2");
-        auto tls_id = tls::ClientProfile::load(cfg.tls->server_name, cfg.tls->ca_file, 0x001d, false, alpn);
+        auto tls_id = tls::ClientProfile::load(cfg.tls->server_name, cfg.tls->ca_file,
+            cfg.tls->key_exchange == config::TlsKeyExchange::x25519 ? std::uint16_t{0x001d} : std::uint16_t{0x11ec},
+            cfg.tls->key_exchange == config::TlsKeyExchange::x25519_mlkem768_only, alpn);
         if (!tls_id) return std::unexpected(tls_id.error());
         tls_id->certificate_pins = cfg.tls->certificate_sha256;
         tls_id->tls_fragment = {

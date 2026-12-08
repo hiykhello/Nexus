@@ -47,6 +47,14 @@ export namespace config {
     [[nodiscard]] inline auto tls_fingerprint_name(TlsFingerprint value) noexcept -> std::string_view {
         return utility::tls_fingerprint_id_name(value);
     }
+    [[nodiscard]] inline constexpr auto fingerprint_defaults_pq(TlsFingerprint fp) noexcept -> bool {
+        switch (fp) {
+        case TlsFingerprint::chrome: case TlsFingerprint::edge: case TlsFingerprint::firefox:
+        case TlsFingerprint::safari: case TlsFingerprint::ios: case TlsFingerprint::android:
+        case TlsFingerprint::random: return true;
+        default: return false;
+        }
+    }
 
     enum class NaiveProtocol : std::uint8_t { h2, h3, both };
     enum class HttpProxyVersion : std::uint8_t { h1, auto_h2, h2, h3 };

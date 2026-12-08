@@ -64,6 +64,8 @@ namespace config {
                     return error("unsupported or duplicate NaiveProxy TLS field");
                 }
             }
+            if (!kx_seen && fingerprint_defaults_pq(cfg.fingerprint))
+                cfg.key_exchange = TlsKeyExchange::x25519_mlkem768;
             if (!verify || cfg.server_name.empty())
                 return error("NaiveProxy requires authenticated TLS with server-name and verify #true");
             if ((cfg.ech.dns || !cfg.ech.config_file.empty()) && cfg.fingerprint == TlsFingerprint::tls12)

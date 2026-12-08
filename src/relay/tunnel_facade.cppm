@@ -16,7 +16,6 @@ import :types;
 
 namespace relay {
     enum class TunnelConnectResult { connected, retryable, failed, timeout };
-    PRO_DEF_MEM_DISPATCH(TunnelConnect, connect);
     PRO_DEF_MEM_DISPATCH(TunnelConnectUntil, connect_until);
     PRO_DEF_MEM_DISPATCH(TunnelConnectDomainMember, connect_domain);
     struct TunnelConnectDomain : TunnelConnectDomainMember {
@@ -30,12 +29,6 @@ namespace relay {
             co_return TunnelConnectResult::failed;
         }
     };
-    PRO_DEF_MEM_DISPATCH(TunnelConnectUot, connect_uot);
-    PRO_DEF_MEM_DISPATCH(TunnelConnectUotUntil, connect_uot_until);
-    PRO_DEF_MEM_DISPATCH(TunnelHasUot, has_uot);
-    PRO_DEF_MEM_DISPATCH(TunnelConnectXudp, connect_xudp);
-    PRO_DEF_MEM_DISPATCH(TunnelConnectXudpUntil, connect_xudp_until);
-    PRO_DEF_MEM_DISPATCH(TunnelHasXudp, has_xudp);
     PRO_DEF_MEM_DISPATCH(TunnelSend, send);
     PRO_DEF_MEM_DISPATCH(TunnelRead, read);
     PRO_DEF_MEM_DISPATCH(TunnelUpload, upload);
@@ -59,15 +52,8 @@ namespace relay {
         ::add_convention<TunnelPacketTransport, net::PacketTransport() const noexcept>
         ::add_convention<TunnelConnectPackets, capy::task<TunnelConnectResult>(Clock::time_point),
             capy::task<TunnelConnectResult>(net::ProxyAddress const&, Clock::time_point)>
-        ::add_convention<TunnelConnect, capy::task<TunnelConnectResult>(io::endpoint)>
         ::add_convention<TunnelConnectUntil, capy::task<TunnelConnectResult>(io::endpoint, Clock::time_point)>
         ::add_convention<TunnelConnectDomain, capy::task<TunnelConnectResult>(std::string_view, std::uint16_t, Clock::time_point)>
-        ::add_convention<TunnelConnectUot, capy::task<TunnelConnectResult>()>
-        ::add_convention<TunnelConnectUotUntil, capy::task<TunnelConnectResult>(Clock::time_point)>
-        ::add_convention<TunnelHasUot, bool() const noexcept>
-        ::add_convention<TunnelConnectXudp, capy::task<TunnelConnectResult>()>
-        ::add_convention<TunnelConnectXudpUntil, capy::task<TunnelConnectResult>(Clock::time_point)>
-        ::add_convention<TunnelHasXudp, bool() const noexcept>
         ::add_convention<TunnelSend, capy::task<bool>(std::span<std::uint8_t const>)>
         ::add_convention<TunnelRead, capy::task<std::expected<std::size_t, std::string>>(std::span<std::uint8_t>)>
         ::add_convention<TunnelUpload, capy::task<bool>()>

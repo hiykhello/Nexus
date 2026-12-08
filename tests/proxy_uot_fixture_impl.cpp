@@ -38,7 +38,7 @@ namespace relay {
             if (!factory) { result=2; co_return; }
             session.tunnel=(*factory)(session,context);
             struct Reset { Session& session; ~Reset() { session.tunnel={}; } } reset{session};
-            if (co_await session.tunnel->connect_uot()!=TunnelConnectResult::connected) { result=3; co_return; }
+            if (co_await session.tunnel->connect_packets(Clock::now()+std::chrono::seconds(10))!=TunnelConnectResult::connected) { result=3; co_return; }
             uot::Address target{}; target.family=uot::Family::ipv4; target.length=4; target.bytes[0]=127; target.bytes[3]=1; target.port=static_cast<std::uint16_t>(port);
             auto request=uot::encode_request({false,target});
             std::array<std::uint8_t,1> payload{'x'};
@@ -62,7 +62,7 @@ namespace relay {
             if (!factory) { result=2; co_return; }
             session.tunnel=(*factory)(session,context);
             struct Reset { Session& session; ~Reset() { session.tunnel={}; } } reset{session};
-            if (co_await session.tunnel->connect_uot()!=TunnelConnectResult::connected) { result=3; co_return; }
+            if (co_await session.tunnel->connect_packets(Clock::now()+std::chrono::seconds(10))!=TunnelConnectResult::connected) { result=3; co_return; }
             uot::Address target{}; target.family=uot::Family::ipv4; target.length=4; target.bytes[0]=127; target.bytes[3]=reverse ? 2 : 1; target.port=static_cast<std::uint16_t>(target_port);
             auto request=uot::encode_request({false,target});
             if (!request || !co_await session.tunnel->send(*request)) { result=4; co_return; }
@@ -104,7 +104,7 @@ namespace relay {
             if (!factory) { result=2; co_return; }
             session.tunnel=(*factory)(session,context);
             struct Reset { Session& session; ~Reset() { session.tunnel = {}; } } reset{session};
-            if (co_await session.tunnel->connect_uot()!=TunnelConnectResult::connected) { result=3; co_return; }
+            if (co_await session.tunnel->connect_packets(Clock::now()+std::chrono::seconds(10))!=TunnelConnectResult::connected) { result=3; co_return; }
             uot::Address target{}; target.family=uot::Family::ipv4; target.length=4;
             target.bytes[0]=127; target.bytes[3]=1; target.port=static_cast<std::uint16_t>(target_port);
             auto request=uot::encode_request({connected,target});

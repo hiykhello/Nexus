@@ -116,21 +116,16 @@ namespace relay::naive_in_detail {
             pa.length = static_cast<std::uint8_t>(std::min<std::size_t>(255, target.host.size()));
             std::copy_n(target.host.begin(), pa.length, pa.bytes.begin());
         }
-        net::DatagramFraming framing{};
-        if (pt.kind == net::PacketTransportKind::framed) {
-            framing = pt.framing;
-            if (co_await child.tunnel->connect_packets(pa, until) != TunnelConnectResult::connected) {
-                co_await send_h3_status(h, "502", {}, until); co_return;
-            }
-        } else if (child.tunnel->has_uot()) {
-            framing = {net::AddressWire::uot, false, false};
-            if (co_await child.tunnel->connect_uot_until(until) != TunnelConnectResult::connected) {
-                co_await send_h3_status(h, "502", {}, until); co_return;
-            }
+        if (pt.kind != net::PacketTransportKind::framed) {
+            co_await send_h3_status(h, "502", {}, until); co_return;
+        }
+        auto framing = pt.framing;
+        if (co_await child.tunnel->connect_packets(pa, until) != TunnelConnectResult::connected) {
+            co_await send_h3_status(h, "502", {}, until); co_return;
+        }
+        if (pt.needs_uot_request) {
             auto req = uot::encode_request({false, pa});
             if (!req || !co_await child.tunnel->send(*req)) { co_await send_h3_status(h, "502", {}, until); co_return; }
-        } else {
-            co_await send_h3_status(h, "502", {}, until); co_return;
         }
         auto* st_raw = h.state();
         if (!st_raw) co_return;

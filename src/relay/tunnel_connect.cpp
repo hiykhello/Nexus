@@ -67,8 +67,10 @@ namespace relay {
         }
         TunnelConnectResult result=TunnelConnectResult::failed;
         if (mode==TunnelChainMode::tcp) result=co_await session.tunnel->connect_until(destination,deadline);
-        else if (mode==TunnelChainMode::uot && session.tunnel->has_uot()) result=co_await session.tunnel->connect_uot_until(deadline);
-        else if (mode==TunnelChainMode::xudp && session.tunnel->has_xudp()) result=co_await session.tunnel->connect_xudp_until(deadline);
+        else if (mode==TunnelChainMode::uot && session.tunnel->packet_transport().needs_uot_request)
+            result=co_await session.tunnel->connect_packets(deadline);
+        else if (mode==TunnelChainMode::xudp && session.tunnel->packet_transport().kind==net::PacketTransportKind::xudp)
+            result=co_await session.tunnel->connect_packets(deadline);
         else if (mode==TunnelChainMode::packets) result=co_await session.tunnel->connect_packets(deadline);
         if (session.closed) co_return TunnelConnectResult::failed;
         if (result==TunnelConnectResult::connected) guard.done=true;

@@ -102,7 +102,6 @@ namespace relay {
             DnsSlot local_dns_, ech_dns_;
             std::optional<std::size_t> bootstrap_;
             std::optional<io::endpoint> static_endpoint_;
-            std::uint32_t timeout_ms_;
             bool relay_local_, starting_ = false;
             TcpSocketOptions tcp_options_{};
             LowerConnector lower_{};
@@ -301,20 +300,20 @@ namespace relay {
 
         public:
             VlessTunnel(Session& session, io::io_context& context, Profile const& profile,
-                        std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, bool relay_local,
+                        std::optional<std::size_t> bootstrap, bool relay_local,
                         TcpSocketOptions const& options, bool fast_open, std::optional<io::endpoint> static_endpoint = {},
                         quic_ech::Profile const* ech = nullptr)
                 : session_(session), context_(context), profile_(profile), ech_(ech),
                   mode_(fast_open ? Mode::fast_open : Mode::physical),
-                  bootstrap_(bootstrap), static_endpoint_(static_endpoint), timeout_ms_(timeout_ms), relay_local_(relay_local), tcp_options_(options) {}
-            VlessTunnel(Session& session, pro::proxy<TunnelFacade>&& lower, Profile const& profile, std::uint32_t timeout_ms)
+                  bootstrap_(bootstrap), static_endpoint_(static_endpoint), relay_local_(relay_local), tcp_options_(options) {}
+            VlessTunnel(Session& session, pro::proxy<TunnelFacade>&& lower, Profile const& profile)
                 : session_(session), context_(static_cast<io::io_context&>(session.client.context())), profile_(profile), mode_(Mode::layered),
-                  timeout_ms_(timeout_ms), relay_local_(true), lower_{std::move(lower)} {}
+                  relay_local_(true), lower_{std::move(lower)} {}
             VlessTunnel(Session& session, io::io_context& context, TunnelFactory const& detour, Profile const& profile,
-                        std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, bool relay_local,
+                        std::optional<std::size_t> bootstrap, bool relay_local,
                         quic_ech::Profile const* ech = nullptr)
                 : session_(session), context_(context), profile_(profile), ech_(ech), mode_(Mode::layered),
-                  bootstrap_(bootstrap), timeout_ms_(timeout_ms), relay_local_(relay_local),
+                  bootstrap_(bootstrap), relay_local_(relay_local),
                   lower_{{}, &context, &detour, profile.host, profile.port, bootstrap} {}
 #ifdef NEXUS_TEST_TUNNEL_PROFILE
             ~VlessTunnel() { nexus_test_tunnel_profile_destroy(); }
@@ -329,19 +328,12 @@ namespace relay {
                 if (fast_) fast_->cancel();
                 lower_.cancel();
             }
-            auto connect(io::endpoint destination) -> capy::task<TunnelConnectResult> {
-                return connect_until(destination, session_.started + std::chrono::milliseconds(timeout_ms_));
-            }
             auto connect_until(io::endpoint destination, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 co_return co_await capy::run(stop_.get_token())(start(destination, false, deadline));
             }
             auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 co_return co_await capy::run(stop_.get_token())(start({}, false, deadline, domain_request(profile_, domain, port)));
             }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_xudp() const noexcept -> bool { return !profile_.packetaddr && !profile_.fixed_udp; }
             auto packet_transport() const noexcept -> net::PacketTransport { return packet_format(profile_); }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (profile_.fixed_udp) co_return TunnelConnectResult::failed;
@@ -352,12 +344,6 @@ namespace relay {
                 auto request = fixed_request(profile_, peer);
                 if (!request) co_return TunnelConnectResult::failed;
                 co_return co_await capy::run(stop_.get_token())(start({}, true, deadline, std::move(request)));
-            }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> {
-                return connect_xudp_until(Clock::now() + std::chrono::milliseconds(timeout_ms_));
-            }
-            auto connect_xudp_until(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                co_return has_xudp() ? co_await connect_packets(deadline) : TunnelConnectResult::failed;
             }
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if ((!relay_ && !vision_relay_) || stop_.stop_requested()) co_return false;
@@ -407,7 +393,7 @@ namespace relay {
         auto shared = std::make_unique<OwnedProfile>(std::move(*profile), std::nullopt, timeout_ms);
         return TunnelLayerFactory{[profile = std::move(shared)](Session& session, pro::proxy<TunnelFacade>&& lower) {
             if (!lower) return pro::proxy<TunnelFacade>{};
-            return pro::make_proxy<TunnelFacade, VlessTunnel>(session, std::move(lower), profile->value, profile->timeout_ms);
+            return pro::make_proxy<TunnelFacade, VlessTunnel>(session, std::move(lower), profile->value);
         }};
     }
 
@@ -457,11 +443,11 @@ namespace relay {
             bool tfo = inherited ? inherited->tcp_fast_open.value_or(false) : fast_open;
             auto boot = profile->bootstrap();
             return pro::make_proxy<TunnelFacade, VlessTunnel>(session, context, profile->value, boot,
-                profile->timeout_ms, relay_local, inherited ? *inherited : profile->effective_tcp_options(), tfo,
+                relay_local, inherited ? *inherited : profile->effective_tcp_options(), tfo,
                 boot ? std::nullopt : parse_static_endpoint(profile->value.host, profile->value.port), profile->ech.get());
         }, timeout_ms, [layer_profile](Session& session, io::io_context& context, TunnelFactory const& detour, bool relay_local) {
             return pro::make_proxy<TunnelFacade, VlessTunnel>(session, context, detour, layer_profile->value,
-                layer_profile->bootstrap(), layer_profile->timeout_ms, relay_local, layer_profile->ech.get());
+                layer_profile->bootstrap(), relay_local, layer_profile->ech.get());
         }, std::nullopt, tcp_options.configured() || fast_open};
         factory.packet_dual_family = packetaddr; factory.packet_fixed_peer = fixed_udp;
         factory.pinned_egress = PinnedEgress::from(tcp_options.binding); return factory;

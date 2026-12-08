@@ -17,7 +17,7 @@ namespace relay {
         };
         auto run(Session& session,corosio::io_context& context,TunnelFactory const& factory,std::array<std::uint16_t,2> ports,int& result) -> capy::task<> {
             session.tunnel=factory(session,context);
-            if (!session.tunnel || !session.tunnel->has_xudp() || co_await session.tunnel->connect_xudp()!=TunnelConnectResult::connected) { result=2; co_return; }
+            if (!session.tunnel || session.tunnel->packet_transport().kind!=net::PacketTransportKind::xudp || co_await session.tunnel->connect_packets(Clock::now()+std::chrono::seconds(10))!=TunnelConnectResult::connected) { result=2; co_return; }
             Stream stream{session.tunnel}; xudp::ClientIo client(stream,2);
             std::array<std::array<std::uint8_t,3>,2> messages{{{1,2,3},{4,5,6}}};
             for (std::size_t i=0;i<2;++i) {

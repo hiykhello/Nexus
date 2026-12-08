@@ -84,9 +84,9 @@ namespace relay::snell_detail {
         }
     };
 
-    [[nodiscard]] inline auto effective_obfs(config::SnellObfsMode mode, bool http_obfs) noexcept -> snell::ObfsMode {
+    [[nodiscard]] inline auto effective_obfs(config::SnellObfsMode mode) noexcept -> snell::ObfsMode {
         if (mode == config::SnellObfsMode::tls) return snell::ObfsMode::tls;
-        if (mode == config::SnellObfsMode::http || http_obfs) return snell::ObfsMode::http;
+        if (mode == config::SnellObfsMode::http) return snell::ObfsMode::http;
         return snell::ObfsMode::none;
     }
 

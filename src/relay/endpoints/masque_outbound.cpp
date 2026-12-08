@@ -162,17 +162,6 @@ namespace relay {
                 pooled_fresh_ = true;
                 co_return TunnelConnectResult::connected;
             }
-            auto acquire_pooled(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                auto const* ech_ptr = resolved_ech_ ? &*resolved_ech_ : nullptr;
-                if (auto entry = pool_->find_reusable(resolved_peer_, ech_ptr, binding_, idle_limit())) {
-                    ++entry->active_streams;
-                    pooled_entry_ = std::move(entry);
-                    connection_ = pooled_entry_->conn;
-                    pooled_fresh_ = false;
-                    co_return TunnelConnectResult::connected;
-                }
-                co_return co_await dial_pooled(deadline);
-            }
 
         public:
             MasqueTunnel(Session& s, io::io_context& ctx, MasqueOutProfile& p,
@@ -192,7 +181,6 @@ namespace relay {
                     connection_->stop();
                 }
             }
-            auto connect(io::endpoint) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto connect_until(io::endpoint, Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto packet_transport() const noexcept -> net::PacketTransport {
                 return {net::PacketTransportKind::framed, {}, false};
@@ -214,24 +202,37 @@ namespace relay {
                 if (canceled_ || session_.closed || !ech || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 if (!lower_ && !binding_.network) {
-                    resolved_peer_ = eps->front();
                     resolved_ech_ = *ech;
                     pool_ = profile_.get_udp_pool(context_);
-                    auto connected = co_await acquire_pooled(deadline);
-                    launched_ = connected == TunnelConnectResult::connected;
-                    co_return connected;
+                    auto const* ech_ptr = resolved_ech_ ? &*resolved_ech_ : nullptr;
+                    for (auto const& ep : *eps) {
+                        if (auto entry = pool_->find_reusable(ep, ech_ptr, binding_, idle_limit())) {
+                            resolved_peer_ = ep;
+                            ++entry->active_streams; pooled_entry_ = std::move(entry);
+                            connection_ = pooled_entry_->conn; pooled_fresh_ = false; launched_ = true;
+                            co_return TunnelConnectResult::connected;
+                        }
+                    }
+                    TunnelConnectResult last = TunnelConnectResult::failed;
+                    for (auto const& ep : *eps) {
+                        if (canceled_ || session_.closed || Clock::now() >= deadline)
+                            co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                        resolved_peer_ = ep;
+                        last = co_await dial_pooled(deadline);
+                        if (last == TunnelConnectResult::connected) { launched_ = true; co_return last; }
+                    }
+                    co_return last;
                 }
-                auto connected=co_await start_masque_connection(session_,context_,profile_,binding_,lower_,eps->front(),
-                    *ech ? &**ech : nullptr,deadline,canceled_,connection_);
-                launched_=connected==TunnelConnectResult::connected;
-                co_return connected;
+                TunnelConnectResult last = TunnelConnectResult::failed;
+                for (auto const& ep : *eps) {
+                    if (canceled_ || session_.closed || Clock::now() >= deadline)
+                        co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                    last = co_await start_masque_connection(session_, context_, profile_, binding_, lower_, ep,
+                        *ech ? &**ech : nullptr, deadline, canceled_, connection_);
+                    if (last == TunnelConnectResult::connected) { launched_ = true; co_return last; }
+                }
+                co_return last;
             }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
 
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (canceled_ || !launched_) co_return false;

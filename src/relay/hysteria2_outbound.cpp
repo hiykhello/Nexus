@@ -209,9 +209,6 @@ namespace relay {
                 dns_.cancel();if (channel_) channel_->cancel();if (node_ && !pooled_node_) node_->stop();
                 if (ready_ && relay_local_) session_.client.cancel();
             }
-            auto connect(corosio::endpoint destination) -> capy::task<TunnelConnectResult> {
-                return connect_until(destination,session_.started+std::chrono::milliseconds(profile_.timeout));
-            }
             auto connect_domain(std::string_view domain,std::uint16_t port,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 return connect_tcp(std::string(domain)+":"+std::to_string(port),deadline);
             }
@@ -273,8 +270,6 @@ namespace relay {
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
             }
             auto packet_transport() const noexcept -> net::PacketTransport {return profile_.udp ? net::PacketTransport{net::PacketTransportKind::framed,{},false} : net::PacketTransport{};}
-            auto has_uot() const noexcept -> bool {return false;}
-            auto has_xudp() const noexcept -> bool {return false;}
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (!profile_.udp || ready_ || node_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
                 auto endpoints=profile_.bootstrap ? co_await resolve_bootstrap_owned(session_,worker_.env.context,dns_,*profile_.bootstrap,profile_.host,profile_.port,deadline) :
@@ -297,10 +292,6 @@ namespace relay {
                 }
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
             }
-            auto connect_uot_until(Clock::time_point deadline) {return connect_packets(deadline);}
-            auto connect_uot() {return connect_packets(Clock::now()+std::chrono::milliseconds(profile_.timeout));}
-            auto connect_xudp_until(Clock::time_point deadline) {return connect_packets(deadline);}
-            auto connect_xudp() {return connect_packets(Clock::now()+std::chrono::milliseconds(profile_.timeout));}
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || canceled_) co_return false;
                 if (udp_) {
@@ -467,8 +458,10 @@ namespace relay {
             reap_worker(true);
         };
         factory.quiesced_context=[borrowed](corosio::io_context& context) noexcept {
-            Worker* worker=nullptr;{std::lock_guard lock(borrowed->mutex);worker=find(*borrowed,true,context);}
-            return !worker || worker->quiesced();
+            std::lock_guard lock(borrowed->mutex);
+            auto* phys=find(*borrowed,false,context);
+            auto* lay=find(*borrowed,true,context);
+            return (!phys || phys->quiesced()) && (!lay || lay->quiesced());
         };
         factory.finish_context=[borrowed](corosio::io_context& context) noexcept {finish(*borrowed,false,context);finish(*borrowed,true,context);};
         return factory;

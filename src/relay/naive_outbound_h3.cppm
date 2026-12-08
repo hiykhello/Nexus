@@ -325,15 +325,8 @@ namespace relay::naive_out_detail {
             if (stream_) stream_->release();
             if (ready_ && relay_local_) session_.client.cancel();
         }
-        auto connect(corosio::endpoint dst) -> capy::task<TunnelConnectResult> { return connect_until(dst, session_.started + std::chrono::milliseconds(profile_.timeout_ms)); }
         auto connect_until(corosio::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return connect_auth(format_authority(dst), deadline); }
         auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return connect_auth(format_domain_authority(domain, port), deadline); }
-        auto has_uot() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto packet_transport() const noexcept -> net::PacketTransport {
             return worker_.enable_datagrams ? net::PacketTransport{net::PacketTransportKind::framed, {}, false} : net::PacketTransport{};
         }

@@ -99,7 +99,6 @@ namespace config {
                 auto m = v ? parse_snell_obfs_mode(*v) : std::nullopt;
                 if (obfs_seen || !m) return error("Snell obfs-mode must be none, http, or tls");
                 cfg.obfs_mode = *m;
-                cfg.http_obfs = (*m == SnellObfsMode::http);
                 obfs_seen = true;
             } else if (c.name == "mode") {
                 auto v = scalar(c);
@@ -160,7 +159,6 @@ namespace config {
                 auto m = v ? parse_snell_obfs_mode(*v) : std::nullopt;
                 if (obfs_seen || !m) return error("Snell obfs-mode must be none, http, or tls");
                 out.obfs_mode = *m;
-                out.http_obfs = (*m == SnellObfsMode::http);
                 obfs_seen = true;
             } else if (c.name == "mode") {
                 auto v = scalar(c);

@@ -47,7 +47,9 @@ namespace relay {
                 auto protocols = custom_protocols.empty()
                     ? std::span<std::string_view const>(default_protocols)
                     : std::span<std::string_view const>(custom_protocols);
-                auto identity = tls::ClientProfile::load(tls_cfg.server_name, tls_cfg.ca_file, 0x001d, false, protocols);
+                auto identity = tls::ClientProfile::load(tls_cfg.server_name, tls_cfg.ca_file,
+                    tls_cfg.key_exchange == config::TlsKeyExchange::x25519 ? std::uint16_t{0x001d} : std::uint16_t{0x11ec},
+                    tls_cfg.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only, protocols);
                 if (!identity) return std::unexpected(identity.error());
                 identity->certificate_pins = tls_cfg.certificate_sha256;
                 identity->tls_fragment = {

@@ -161,7 +161,6 @@ namespace relay::snell_detail {
                 stop_.request_stop(); dns_.cancel(); relay_.cancel();
                 if (lower_) lower_->cancel(); if (fast_) fast_->cancel(); if (tcp_) tcp_->cancel();
             }
-            auto connect(corosio::endpoint target) -> capy::task<TunnelConnectResult> { return connect_until(target, session_.started + std::chrono::milliseconds(profile_.timeout)); }
             auto connect_until(corosio::endpoint target, Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start(target, deadline, false); }
             auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) { return start(corosio::endpoint(corosio::ipv4_address{}, port), deadline, false, domain); }
             auto start(corosio::endpoint target, Clock::time_point deadline, bool packets, std::string_view domain = {}) -> capy::task<TunnelConnectResult> {
@@ -184,12 +183,6 @@ namespace relay::snell_detail {
             auto download() { return relay_.download(); }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, {}, false}; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start({}, deadline, true); }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         };
 
         class SnellV6Node {
@@ -326,7 +319,6 @@ namespace relay::snell_detail {
                 stop_.request_stop(); if (packet_tunnel_) packet_tunnel_->cancel();
                 if (lease_ && !finished_) { auto node = lease_->hold(); finished_ = node->finish(); if (!finished_) node->cancel(); }
             }
-            auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(worker_.profile.timeout)); }
             auto connect_domain(std::string_view d, std::uint16_t p, Clock::time_point dl) { return connect_until(corosio::endpoint(corosio::ipv4_address{}, p), dl, d); }
             auto connect_until(corosio::endpoint endpoint, Clock::time_point deadline, std::string_view domain = {}) -> capy::task<TunnelConnectResult> {
                 if (starting_ || ready_ || packet_tunnel_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
@@ -393,16 +385,11 @@ namespace relay::snell_detail {
             auto upload() -> capy::task<bool> { return relay_dir(true); }
             auto download() -> capy::task<bool> { return relay_dir(false); }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, {}, false}; }
-            auto has_uot() const noexcept -> bool { return false; } auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         };
     }
 
     auto make_snell_v6_factory(config::SnellOutbound const& cfg) -> std::expected<TunnelFactory, std::string> {
-        if (effective_obfs(cfg.obfs_mode, cfg.http_obfs) != snell::ObfsMode::none ||
+        if (effective_obfs(cfg.obfs_mode) != snell::ObfsMode::none ||
             !cfg.obfs_host.empty() || !cfg.obfs_uri.empty())
             return std::unexpected("Snell v6 does not support obfs options");
         std::optional<std::string_view> user;
@@ -429,6 +416,7 @@ namespace relay::snell_detail {
             }
             return pro::make_proxy<TunnelFacade, SnellV6DirectTunnel>(SnellMode::layered, s, c, *borrowed, local, borrowed->options, &detour);
         }, std::nullopt, cfg.tcp_options.configured() || fast_open};
+        factory.pinned_egress = PinnedEgress::from(cfg.tcp_options.binding);
         if (reuse) {
             factory.start_context = [borrowed, fast_open](OutboundContext const& env, TunnelFactory const* detour, bool direct) {
                 auto fast = direct && env.direct_options ? env.direct_options->tcp_fast_open.value_or(false) : fast_open;
@@ -436,6 +424,13 @@ namespace relay::snell_detail {
                     : v6_initialize(*borrowed, fast ? SnellMode::fast_open : SnellMode::physical, env, nullptr, direct);
             };
             factory.stop_context = [borrowed](corosio::io_context& c) noexcept { v6_stop(*borrowed, c); };
+            factory.reap_context = [borrowed](corosio::io_context& c) noexcept {
+                for (auto m : {SnellMode::physical, SnellMode::layered, SnellMode::fast_open}) {
+                    SnellV6Worker* w = nullptr;
+                    { std::lock_guard lock(borrowed->mutex); w = v6_find(*borrowed, m, c); }
+                    if (w) w->pool.reap(Clock::time_point::max());
+                }
+            };
             factory.quiesced_context = [borrowed](corosio::io_context& c) noexcept {
                 std::lock_guard lock(borrowed->mutex);
                 return std::ranges::none_of(std::array{SnellMode::physical, SnellMode::layered, SnellMode::fast_open},

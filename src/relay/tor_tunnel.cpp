@@ -82,10 +82,6 @@ namespace relay {
             TorTunnel(Session& session, corosio::io_context& context, TorProfile& profile, bool relay_local) noexcept
                 : session_(session), context_(context), profile_(profile), relay_local_(relay_local) {}
 
-            auto connect(corosio::endpoint target) -> capy::task<TunnelConnectResult> {
-                return connect_until(target, session_.started + std::chrono::milliseconds(profile_.timeout_ms));
-            }
-
             auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline)
                 -> capy::task<TunnelConnectResult> {
                 co_return co_await connect_until(corosio::endpoint(corosio::ipv4_address{}, port), deadline, domain);
@@ -210,12 +206,6 @@ namespace relay {
 
             auto packet_transport() const noexcept -> net::PacketTransport { return {}; }
             auto connect_packets(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         };
     }
 

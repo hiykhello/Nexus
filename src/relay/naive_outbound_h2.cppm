@@ -353,9 +353,6 @@ namespace relay::naive_out_detail {
             if (h1_conn_) h1_conn_->cancel();
             if (ready_ && relay_local_) session_.client.cancel();
         }
-        auto connect(corosio::endpoint dst) -> capy::task<TunnelConnectResult> {
-            return connect_until(dst, session_.started + std::chrono::milliseconds(profile_.timeout_ms));
-        }
         auto connect_until(corosio::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             return connect_auth(format_authority(dst), deadline);
         }
@@ -364,12 +361,6 @@ namespace relay::naive_out_detail {
         }
         auto packet_transport() const noexcept -> net::PacketTransport { return {}; }
         auto connect_packets(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_uot() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
 
         auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
             if (!ready_ || canceled_) co_return false;

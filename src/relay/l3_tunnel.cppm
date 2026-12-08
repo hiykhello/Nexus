@@ -49,7 +49,6 @@ namespace relay::l3_detail {
     class L3Tunnel {
         Session& session_;
         std::shared_ptr<Host> host_;
-        std::uint32_t timeout_ms_;
         DnsSlot dns_;
         std::shared_ptr<L3Mux::TcpFlow> tcp_;
         std::shared_ptr<L3Mux::UdpFlow> udp_;
@@ -59,8 +58,8 @@ namespace relay::l3_detail {
         bool canceled_ = false;
 
     public:
-        L3Tunnel(Session& session, std::shared_ptr<Host> host, std::uint32_t timeout_ms, bool relay_local)
-            : session_(session), host_(std::move(host)), timeout_ms_(timeout_ms), relay_local_(relay_local) {}
+        L3Tunnel(Session& session, std::shared_ptr<Host> host, std::uint32_t, bool relay_local)
+            : session_(session), host_(std::move(host)), relay_local_(relay_local) {}
 
         ~L3Tunnel() { cancel(); }
 
@@ -69,10 +68,6 @@ namespace relay::l3_detail {
             dns_.cancel();
             if (tcp_) { host_->mux.close_tcp(*tcp_); tcp_.reset(); }
             if (udp_) { host_->mux.close_udp(*udp_); udp_.reset(); }
-        }
-
-        auto connect(io::endpoint dst) -> capy::task<TunnelConnectResult> {
-            return connect_until(dst, Clock::now() + std::chrono::milliseconds(timeout_ms_));
         }
 
         auto connect_until(io::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
@@ -204,12 +199,6 @@ namespace relay::l3_detail {
             udp_ = host_->mux.open_udp();
             co_return udp_ ? TunnelConnectResult::connected : TunnelConnectResult::failed;
         }
-        auto has_uot() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
     };
 
     template<class Profile>

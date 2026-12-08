@@ -271,15 +271,13 @@ namespace relay {
             flow->tunnel = factory(flow->session, ctx, false);
             if (!flow->tunnel) co_return;
             auto pt = flow->tunnel->packet_transport();
-            if (pt.kind == net::PacketTransportKind::framed) {
-                flow->framing = pt.framing;
-                if (co_await flow->tunnel->connect_packets(target_addr_, deadline) != TunnelConnectResult::connected) co_return;
-            } else if (flow->tunnel->has_uot()) {
-                flow->framing = {net::AddressWire::uot, false, false};
-                if (co_await flow->tunnel->connect_uot_until(deadline) != TunnelConnectResult::connected) co_return;
+            if (pt.kind != net::PacketTransportKind::framed) co_return;
+            flow->framing = pt.framing;
+            if (co_await flow->tunnel->connect_packets(target_addr_, deadline) != TunnelConnectResult::connected) co_return;
+            if (pt.needs_uot_request) {
                 auto req = uot::encode_request({false, target_addr_});
                 if (!req || !co_await flow->tunnel->send(*req)) co_return;
-            } else co_return;
+            }
             flow->session.select_traffic_path(ConnectPath::tunnel);
             flow->connected = true;
             auto writer = [&]() -> capy::task<capy::results<>> {

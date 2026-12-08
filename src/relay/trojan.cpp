@@ -112,9 +112,6 @@ namespace relay {
                 connector_.cancel();
                 if (ready_ && relay_local_) session_.client.cancel();
             }
-            auto connect(corosio::endpoint endpoint) -> capy::task<TunnelConnectResult> {
-                return connect_until(endpoint,session_.started+std::chrono::milliseconds(profile_.timeout_ms));
-            }
             auto connect_until(corosio::endpoint endpoint,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 return start(endpoint,false,deadline);
             }
@@ -122,14 +119,8 @@ namespace relay {
                 -> capy::task<TunnelConnectResult> {
                 return start(corosio::endpoint(corosio::ipv4_address{},port),false,deadline,domain);
             }
-            auto has_uot() const noexcept -> bool { return false; }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed,trojan::datagram_framing,false}; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> { return start({},true,deadline); }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         private:
             auto start(corosio::endpoint endpoint,bool packets,Clock::time_point deadline,
                        std::string_view domain={}) -> capy::task<TunnelConnectResult> {
@@ -251,12 +242,14 @@ namespace relay {
         auto static_ep = bootstrap ? std::nullopt : parse_static_endpoint(host, port);
         auto profile=std::make_unique<Profile>(std::string(host),port,std::move(*key),std::move(*shaped),bootstrap,timeout_ms,options,fast_open,std::move(hu_prof),static_ep,std::move(*ech_profile));
         auto* layered=profile.get();
-        return TunnelFactory{[profile=std::move(profile)](Session& session,corosio::io_context& context,bool relay_local,TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
+        TunnelFactory factory{[profile=std::move(profile)](Session& session,corosio::io_context& context,bool relay_local,TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
             auto mode=(inherited ? inherited->tcp_fast_open.value_or(false) : profile->fast_open) ?
                 tls::detail::TransportMode::fast_open : tls::detail::TransportMode::physical;
             return pro::make_proxy<TunnelFacade,Tunnel>(session,context,*profile,relay_local,mode,context,Resolver{session,context,*profile},profile->tls,inherited ? *inherited : profile->options);
         },timeout_ms,[layered](Session& session,corosio::io_context& context,TunnelFactory const& detour,bool relay_local) {
             return pro::make_proxy<TunnelFacade,Tunnel>(session,context,*layered,relay_local,context,layered->tls,std::in_place,session,context,detour,*layered);
         },std::nullopt,options.configured() || fast_open};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
+        return factory;
     }
 }

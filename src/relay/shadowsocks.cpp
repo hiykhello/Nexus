@@ -77,18 +77,14 @@ namespace relay {
             std::unique_ptr<NativeShadowsocksPackets> packets_;
             std::stop_source stop_;
             bool starting_=false,relay_local_=true;
-            std::uint32_t timeout_ms_;
         public:
-            ShadowsocksLayer(Session& session,pro::proxy<TunnelFacade>&& lower,Profile const& profile,std::uint32_t timeout_ms)
-                : session_(session),lower_{std::move(lower)},stream_{lower_.tunnel},socket_(stream_),profile_(profile),timeout_ms_(timeout_ms) {}
+            ShadowsocksLayer(Session& session,pro::proxy<TunnelFacade>&& lower,Profile const& profile)
+                : session_(session),lower_{std::move(lower)},stream_{lower_.tunnel},socket_(stream_),profile_(profile) {}
             ShadowsocksLayer(Session& session,io::io_context& context,TunnelFactory const& detour,Profile const& profile,
-                             std::optional<std::size_t> bootstrap,std::uint32_t timeout_ms,bool relay_local)
+                             std::optional<std::size_t> bootstrap,bool relay_local)
                 : session_(session),lower_{{},&context,&detour,profile.host,profile.port,bootstrap},
-                  stream_{lower_.tunnel},socket_(stream_),profile_(profile),relay_local_(relay_local),timeout_ms_(timeout_ms) {}
+                  stream_{lower_.tunnel},socket_(stream_),profile_(profile),relay_local_(relay_local) {}
             auto cancel() noexcept -> void { stop_.request_stop(); if (packets_) packets_->cancel(); if (relay_) relay_->cancel(); lower_.cancel(); }
-            auto connect(io::endpoint destination) -> capy::task<TunnelConnectResult> {
-                return connect_until(destination,session_.started+std::chrono::milliseconds(timeout_ms_));
-            }
             auto connect_until(io::endpoint destination,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 AddressBuf address;
                 if (destination.address().is_v4()) {
@@ -109,28 +105,20 @@ namespace relay {
                 address.push_back(static_cast<std::uint8_t>(port));
                 co_return co_await capy::run(stop_.get_token())(start(address,deadline));
             }
-            auto has_uot() const noexcept -> bool { return profile_.udp_over_tcp; }
             auto packet_transport() const noexcept -> net::PacketTransport { return profile_.packet_transport(); }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                if (!profile_.udp_native) co_return co_await connect_uot_until(deadline);
+                if (!profile_.udp_native) {
+                    if (!profile_.udp_over_tcp) co_return TunnelConnectResult::failed;
+                    AddressBuf address;
+                    address.push_back(3); address.push_back(static_cast<std::uint8_t>(uot::v2_destination.size()));
+                    for (auto b : uot::v2_destination) address.push_back(static_cast<std::uint8_t>(b));
+                    address.push_back(0); address.push_back(0);
+                    co_return co_await capy::run(stop_.get_token())(start(address,deadline));
+                }
                 if (packets_ || relay_ || starting_ || stop_.stop_requested() || !lower_.factory)
                     co_return TunnelConnectResult::failed;
                 packets_=std::make_unique<NativeShadowsocksPackets>(session_,*lower_.context,profile_,profile_.tcp_options.binding,lower_.factory);
                 co_return co_await packets_->start(deadline);
-            }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> {
-                return connect_uot_until(Clock::now()+std::chrono::milliseconds(timeout_ms_));
-            }
-            auto connect_uot_until(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                if (!profile_.udp_over_tcp) co_return TunnelConnectResult::failed;
-                AddressBuf address;
-                address.push_back(3); address.push_back(static_cast<std::uint8_t>(uot::v2_destination.size()));
-                for (auto b : uot::v2_destination) address.push_back(static_cast<std::uint8_t>(b));
-                address.push_back(0); address.push_back(0);
-                co_return co_await capy::run(stop_.get_token())(start(address,deadline));
             }
         private:
             auto start(AddressBuf address,Clock::time_point deadline) -> coro::quitter<TunnelConnectResult> {
@@ -175,20 +163,17 @@ namespace relay {
             DnsSlot local_dns_; std::unique_ptr<net::FastOpenStream> fast_; std::optional<Remote> remote_;
             std::unique_ptr<RemoteRelay> relay_;
             std::unique_ptr<NativeShadowsocksPackets> packets_;
-            std::optional<std::size_t> bootstrap_; std::stop_source stop_; std::uint32_t timeout_ms_;
+            std::optional<std::size_t> bootstrap_; std::stop_source stop_;
             bool relay_local_;
             TcpSocketOptions const& tcp_options_;
         public:
-            ShadowsocksTunnel(Session& session,io::io_context& context,Profile const& profile,std::optional<std::size_t> bootstrap,std::uint32_t timeout_ms,bool relay_local,TcpSocketOptions const& options)
-                : session_(session),context_(context),profile_(profile),bootstrap_(bootstrap),timeout_ms_(timeout_ms),relay_local_(relay_local),tcp_options_(options) {}
+            ShadowsocksTunnel(Session& session,io::io_context& context,Profile const& profile,std::optional<std::size_t> bootstrap,bool relay_local,TcpSocketOptions const& options)
+                : session_(session),context_(context),profile_(profile),bootstrap_(bootstrap),relay_local_(relay_local),tcp_options_(options) {}
 #ifdef NEXUS_TEST_TUNNEL_PROFILE
             ~ShadowsocksTunnel() { nexus_test_tunnel_profile_destroy(); }
 #endif
             auto cancel() noexcept -> void {
                 stop_.request_stop(); local_dns_.cancel(); if (packets_) packets_->cancel(); if (relay_) relay_->cancel(); if (remote_) remote_->cancel();
-            }
-            auto connect(io::endpoint destination) -> capy::task<TunnelConnectResult> {
-                return connect_until(destination,session_.started+std::chrono::milliseconds(timeout_ms_));
             }
             // A caller constructing a chain supplies the shared absolute deadline.
             auto connect_until(io::endpoint destination,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
@@ -211,27 +196,19 @@ namespace relay {
                 address.push_back(static_cast<std::uint8_t>(port));
                 co_return co_await capy::run(stop_.get_token())(connect_impl(address,deadline));
             }
-            auto has_uot() const noexcept -> bool { return profile_.udp_over_tcp; }
             auto packet_transport() const noexcept -> net::PacketTransport { return profile_.packet_transport(); }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                if (!profile_.udp_native) co_return co_await connect_uot_until(deadline);
+                if (!profile_.udp_native) {
+                    if (!profile_.udp_over_tcp) co_return TunnelConnectResult::failed;
+                    AddressBuf address;
+                    address.push_back(3); address.push_back(static_cast<std::uint8_t>(uot::v2_destination.size()));
+                    for (auto b : uot::v2_destination) address.push_back(static_cast<std::uint8_t>(b));
+                    address.push_back(0); address.push_back(0);
+                    co_return co_await capy::run(stop_.get_token())(connect_impl(address,deadline));
+                }
                 if (packets_ || remote_ || stop_.stop_requested()) co_return TunnelConnectResult::failed;
                 packets_=std::make_unique<NativeShadowsocksPackets>(session_,context_,profile_,tcp_options_.binding);
                 co_return co_await packets_->start(deadline);
-            }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> {
-                return connect_uot_until(Clock::now()+std::chrono::milliseconds(timeout_ms_));
-            }
-            auto connect_uot_until(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                if (!profile_.udp_over_tcp) co_return TunnelConnectResult::failed;
-                AddressBuf address;
-                address.push_back(3); address.push_back(static_cast<std::uint8_t>(uot::v2_destination.size()));
-                for (auto b : uot::v2_destination) address.push_back(static_cast<std::uint8_t>(b));
-                address.push_back(0); address.push_back(0);
-                co_return co_await capy::run(stop_.get_token())(connect_impl(address,deadline));
             }
         private:
             auto connect_impl(AddressBuf address, Clock::time_point deadline) -> coro::quitter<TunnelConnectResult> {
@@ -320,7 +297,7 @@ namespace relay {
         auto profile=std::make_unique<Profile>("",0,key,udp_over_tcp,std::nullopt,timeout_ms);
         return TunnelLayerFactory{[profile=std::move(profile)](Session& session,pro::proxy<TunnelFacade>&& lower) {
             if (!lower) return pro::proxy<TunnelFacade>{};
-            return pro::make_proxy<TunnelFacade,ShadowsocksLayer>(session,std::move(lower),*profile,profile->timeout_ms);
+            return pro::make_proxy<TunnelFacade,ShadowsocksLayer>(session,std::move(lower),*profile);
         }};
     }
     auto make_shadowsocks_factory(std::string_view host,std::uint16_t port,std::span<std::uint8_t const> key,std::optional<std::size_t> bootstrap,bool udp_over_tcp,std::uint32_t timeout_ms,TcpSocketOptions tcp_options,bool fast_open,
@@ -347,12 +324,13 @@ namespace relay {
         auto factory=TunnelFactory{[profile=std::move(profile),fast_open](Session& session,io::io_context& context,bool relay_local,TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
             if (profile->timeout_ms>10000)
                 session.handshake_deadline=std::max(session.handshake_deadline,session.started+std::chrono::milliseconds(profile->timeout_ms)+std::chrono::seconds(1));
-            if (inherited ? inherited->tcp_fast_open.value_or(false) : fast_open) return pro::make_proxy<TunnelFacade,ShadowsocksTunnel<true>>(session,context,*profile,profile->bootstrap,profile->timeout_ms,relay_local,inherited ? *inherited : profile->tcp_options);
-            return pro::make_proxy<TunnelFacade,ShadowsocksTunnel<false>>(session,context,*profile,profile->bootstrap,profile->timeout_ms,relay_local,inherited ? *inherited : profile->tcp_options);
+            if (inherited ? inherited->tcp_fast_open.value_or(false) : fast_open) return pro::make_proxy<TunnelFacade,ShadowsocksTunnel<true>>(session,context,*profile,profile->bootstrap,relay_local,inherited ? *inherited : profile->tcp_options);
+            return pro::make_proxy<TunnelFacade,ShadowsocksTunnel<false>>(session,context,*profile,profile->bootstrap,relay_local,inherited ? *inherited : profile->tcp_options);
         },timeout_ms,[layer_profile](Session& session,io::io_context& context,TunnelFactory const& detour,bool relay_local) {
-            return pro::make_proxy<TunnelFacade,ShadowsocksLayer>(session,context,detour,*layer_profile,layer_profile->bootstrap,layer_profile->timeout_ms,relay_local);
+            return pro::make_proxy<TunnelFacade,ShadowsocksLayer>(session,context,detour,*layer_profile,layer_profile->bootstrap,relay_local);
         },std::nullopt,tcp_options.configured() || fast_open};
         factory.packet_dual_family=udp_native;
+        factory.pinned_egress = PinnedEgress::from(tcp_options.binding);
         return factory;
     }
 }

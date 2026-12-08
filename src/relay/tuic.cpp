@@ -155,11 +155,9 @@ namespace relay {
         };
 
         struct TuicProfile {
-            static auto next_id() noexcept -> std::uint64_t { static std::atomic<std::uint64_t> c{1}; return c.fetch_add(1, std::memory_order_relaxed); }
-            std::uint64_t id = next_id();
             std::string host; std::uint16_t port = 0; std::optional<std::size_t> bootstrap; std::uint32_t timeout = 10000;
             std::unique_ptr<tuic::ClientProfile> client; TcpSocketOptions options; quic_ech::Profile ech;
-            std::mutex mutex; std::atomic<std::uint64_t> workers_epoch{1}; std::vector<std::shared_ptr<TuicWorker>> workers;
+            std::mutex mutex; WorkerEpoch workers_epoch; std::vector<std::shared_ptr<TuicWorker>> workers;
             ~TuicProfile() { for (auto& w : workers) w.reset(); }
         };
 
@@ -169,37 +167,20 @@ namespace relay {
         }
 
         auto acquire_worker(TuicProfile& profile, io::io_context& context) -> std::shared_ptr<TuicWorker> {
-            struct CacheSlot { std::uint64_t id = 0; io::io_context const* ctx = nullptr; std::uint64_t epoch = 0; std::weak_ptr<TuicWorker> worker; };
-            thread_local std::array<CacheSlot, 4> cache{};
-            thread_local std::size_t next_slot = 0;
-            auto const epoch = profile.workers_epoch.load(std::memory_order_acquire);
-            for (auto const& e : cache) {
-                if (e.id == profile.id && e.ctx == &context && e.epoch == epoch) {
-                    if (auto w = e.worker.lock(); w && !w->retired()) return w;
-                    break;
+            std::shared_ptr<TuicWorker> retired;
+            auto current = cached_worker_weak<TuicWorker>(profile.workers_epoch, profile.mutex, &context, 0, [&]() {
+                auto slot = std::ranges::find_if(profile.workers, [&](auto const& w) { return w && &w->context == &context; });
+                if (slot == profile.workers.end()) return std::pair<std::shared_ptr<TuicWorker>, std::uint64_t>{{}, profile.workers_epoch.load_locked()};
+                std::uint64_t ep = profile.workers_epoch.load_locked();
+                if ((*slot)->retired()) {
+                    retired = std::exchange(*slot, std::make_shared<TuicWorker>(context, *profile.client, (*slot)->binding));
+                    ep = profile.workers_epoch.bump();
                 }
-            }
-            std::shared_ptr<TuicWorker> retired, current;
-            std::uint64_t cached_epoch = 0;
-            {
-                std::lock_guard lock(profile.mutex);
-                auto slot = std::ranges::find_if(profile.workers, [&](auto const& worker) { return worker && &worker->context == &context; });
-                if (slot == profile.workers.end()) return {};
-                auto& worker = **slot;
-                if (worker.retired()) {
-                    retired = std::exchange(*slot, std::make_shared<TuicWorker>(context, *profile.client, worker.binding));
-                    cached_epoch = profile.workers_epoch.fetch_add(1, std::memory_order_release) + 1;
-                } else cached_epoch = profile.workers_epoch.load(std::memory_order_relaxed);
-                current = *slot;
-            }
+                return std::pair<std::shared_ptr<TuicWorker>, std::uint64_t>{*slot, ep};
+            }, [](TuicWorker const& w) noexcept { return !w.retired(); });
             if (retired) {
                 retired->retire_when_idle = true;
                 if (!retired->active_tunnels && !retired->starting) retired->stop();
-            }
-            if (current) {
-                auto* dst = &cache[next_slot++ & 3];
-                for (auto& e : cache) if (e.id == profile.id && e.ctx == &context) { dst = &e; break; }
-                *dst = CacheSlot{profile.id, &context, cached_epoch, current};
             }
             return current;
         }
@@ -260,7 +241,6 @@ namespace relay {
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
                 auto ech = co_await profile_.ech.resolve(session_, worker_->context, dns_, profile_.bootstrap, profile_.port, deadline);
                 if (canceled_ || session_.closed || !ech) co_return TunnelConnectResult::failed;
-                auto const peer = endpoints->front();
                 auto const* ech_ptr = *ech ? &**ech : nullptr;
                 while (worker_->starting && !canceled_ && !session_.closed && !worker_->stopping) {
                     worker_->changed.clear();
@@ -271,7 +251,7 @@ namespace relay {
                 if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
                 if (worker_->started || worker_->retire_when_idle) {
                     if (!worker_->retire_when_idle && worker_->current && worker_->client().active() &&
-                        worker_->current->matches(peer, ech_ptr)) {
+                        std::ranges::any_of(*endpoints, [&](auto const& ep) { return worker_->current->matches(ep, ech_ptr); })) {
                         if (session_.physical_peer && worker_->current->recorded_peer.port != 0)
                             *session_.physical_peer = worker_->current->recorded_peer;
                         co_return TunnelConnectResult::connected;
@@ -293,7 +273,14 @@ namespace relay {
                         worker.changed.set();
                     }
                 } gate{*worker_};
-                co_return co_await worker_->authenticate(session_, peer, deadline, ech_ptr, profile_.ech, profile_.port, canceled_);
+                TunnelConnectResult last = TunnelConnectResult::failed;
+                for (auto const& peer : *endpoints) {
+                    if (canceled_ || session_.closed || worker_->stopping) co_return TunnelConnectResult::failed;
+                    if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
+                    last = co_await worker_->authenticate(session_, peer, deadline, ech_ptr, profile_.ech, profile_.port, canceled_);
+                    if (last == TunnelConnectResult::connected) co_return last;
+                }
+                co_return last;
             }
 
         public:
@@ -331,7 +318,6 @@ namespace relay {
                 if (!ch || canceled_ || session_.closed) co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 channel_ = std::move(*ch); ready_ = true; co_return TunnelConnectResult::connected;
             }
-            auto connect(io::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(profile_.timeout)); }
             auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, {}, false}; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (canceled_ || session_.closed || Clock::now() >= deadline)
@@ -341,12 +327,6 @@ namespace relay {
                 if (!assoc_) co_return TunnelConnectResult::failed;
                 ready_ = true; co_return TunnelConnectResult::connected;
             }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
 
             auto send(std::span<std::uint8_t const> bytes) -> capy::task<bool> {
                 if (!ready_ || canceled_) co_return false;
@@ -468,18 +448,18 @@ namespace relay {
             auto slot = std::ranges::find_if(borrowed->workers, [](auto const& w) { return !w; });
             auto w = std::make_shared<TuicWorker>(env.context, *borrowed->client, binding);
             if (slot != borrowed->workers.end()) *slot = std::move(w); else borrowed->workers.push_back(std::move(w));
-            borrowed->workers_epoch.fetch_add(1, std::memory_order_release);
+            borrowed->workers_epoch.bump();
             return true;
         };
         factory.stop_context = [borrowed](io::io_context& ctx) noexcept {
             std::shared_ptr<TuicWorker> w;
-            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.fetch_add(1, std::memory_order_release); }
+            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.bump(); }
             if (w) w->stop();
         };
         factory.reap_context = [borrowed](io::io_context& ctx) noexcept {
             bool const force = network_change_reap_active();
             std::shared_ptr<TuicWorker> w;
-            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.fetch_add(1, std::memory_order_release); }
+            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.bump(); }
             if (w && (force || w->current)) { w->retire_when_idle = true; if (force || (!w->active_tunnels && !w->starting)) w->stop(); }
         };
         factory.quiesced_context = [borrowed](io::io_context& ctx) noexcept {
@@ -491,7 +471,7 @@ namespace relay {
             std::shared_ptr<TuicWorker> removed;
             std::lock_guard lock(borrowed->mutex);
             for (auto& slot : borrowed->workers)
-                if (slot && &slot->context == &ctx) { removed = std::move(slot); borrowed->workers_epoch.fetch_add(1, std::memory_order_release); break; }
+                if (slot && &slot->context == &ctx) { removed = std::move(slot); borrowed->workers_epoch.bump(); break; }
         };
         return factory;
     }

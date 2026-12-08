@@ -291,21 +291,12 @@ namespace relay {
                 if (ready_ && relay_local_) session_.client.cancel();
             }
 
-            auto connect(io::endpoint ep) -> capy::task<TunnelConnectResult> {
-                return connect_until(ep, session_.started + std::chrono::milliseconds(profile_.inner->timeout_ms));
-            }
             auto connect_until(io::endpoint ep, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
                 return open_stream(false, false, make_addr(ep, {}), dl);
             }
             auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
                 return open_stream(false, false, make_addr(io::endpoint(io::ipv4_address{}, port), domain), dl);
             }
-            auto has_uot() const noexcept -> bool { return false; }
-            auto has_xudp() const noexcept -> bool { return false; }
-            auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-            auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto packet_transport() const noexcept -> net::PacketTransport {
                 if (profile_.cfg.only_tcp) {
                     if (fallback_) return fallback_->packet_transport();
@@ -468,7 +459,7 @@ namespace relay {
         };
         out.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
             auto* w = profile->find(ctx);
-            bool ok = !w || w->quiesced();
+            bool ok = !w || w->drained();
             if (profile->inner->quiesced_context) ok = ok && profile->inner->quiesced_context(ctx);
             return ok;
         };

@@ -87,19 +87,12 @@ namespace relay {
                 Args&&... args)
                 :session_(session),profile_(profile),relay_local_(local),stream_(session,context,profile,options,std::forward<Args>(args)...),
                   client_(stream_),relay_(session.client,client_,[this]{session_.touched=Clock::now();},local) {}
-            auto connect(corosio::endpoint target) {return connect_until(target,Clock::now()+std::chrono::milliseconds(profile_.timeout));}
             auto connect_until(corosio::endpoint target,Clock::time_point until) -> capy::task<TunnelConnectResult> {return start(target,{},false,until);}
             auto connect_domain(std::string_view name,std::uint16_t port,Clock::time_point until) {
                 return start(corosio::endpoint(corosio::ipv4_address{},port),name,false,until);
             }
-            auto has_uot() const noexcept -> bool {return false;}
-            auto connect_uot() -> capy::task<TunnelConnectResult> {co_return TunnelConnectResult::failed;}
-            auto connect_uot_until(Clock::time_point) {return connect_uot();}
-            auto has_xudp() const noexcept -> bool {return true;}
             auto packet_transport() const noexcept -> net::PacketTransport {return {net::PacketTransportKind::xudp};}
             auto connect_packets(Clock::time_point until) {return start({}, {},true,until);}
-            auto connect_xudp_until(Clock::time_point until) {return connect_packets(until);}
-            auto connect_xudp() {return connect_packets(Clock::now()+std::chrono::milliseconds(profile_.timeout));}
             auto send(std::span<std::uint8_t const> data) -> capy::task<bool> {co_return ready_ && co_await relay_.write(data);}
             auto read(std::span<std::uint8_t> data) -> capy::task<std::expected<std::size_t,std::string>> {
                 if (ready_) if (auto result=co_await relay_.read(data)) co_return *result;

@@ -164,6 +164,8 @@ namespace config {
                     } else if (parse_quic_ech_field(tc, out.ech)) {
                     } else return error("unsupported MASQUE client tls field: " + tc.name);
                 }
+                if (!kx_s && fingerprint_defaults_pq(out.fingerprint))
+                    out.key_exchange = TlsKeyExchange::x25519_mlkem768;
                 tls_s = true;
             } else if (c.name == "local-address" || c.name == "address") {
                 if (c.tag || !c.properties.empty() || !c.children.empty() || c.arguments.empty())

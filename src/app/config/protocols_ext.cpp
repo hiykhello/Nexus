@@ -117,6 +117,8 @@ namespace config {
                 else if (!parse_quic_ech_field(field, ech))
                     return error("unsupported or duplicate " + std::string(label) + " TLS field");
             }
+            if (!kx_seen && fingerprint_defaults_pq(fp))
+                exchange = TlsKeyExchange::x25519_mlkem768;
             if (!verify || sni.empty())
                 return error(std::string(label) + " requires authenticated TLS");
             if (remote_public_key_spki && !remote_public_key_spki->empty()) {

@@ -155,23 +155,14 @@ namespace relay::trojan_grpc {
             if (rpc_) rpc_->cancel();
             if (ready_ && relay_local_) session_.client.cancel();
         }
-        auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> {
-            return connect_until(ep, session_.started + std::chrono::milliseconds(worker_.profile.timeout_ms));
-        }
         auto connect_until(corosio::endpoint ep, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
             return start(ep, false, dl);
         }
         auto connect_domain(std::string_view dom, std::uint16_t port, Clock::time_point dl) -> capy::task<TunnelConnectResult> {
             return start(corosio::endpoint(corosio::ipv4_address{}, port), false, dl, dom);
         }
-        auto has_uot() const noexcept -> bool { return false; }
         auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, trojan::datagram_framing, false}; }
         auto connect_packets(Clock::time_point dl) -> capy::task<TunnelConnectResult> { return start({}, true, dl); }
-        auto has_xudp() const noexcept -> bool { return false; }
-        auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_uot_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
-        auto connect_xudp_until(Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
         auto send(std::span<std::uint8_t const> b) -> capy::task<bool> {
             if (!ready_ || stop_.stop_requested()) co_return false;
             auto ok = co_await client_->send(b);

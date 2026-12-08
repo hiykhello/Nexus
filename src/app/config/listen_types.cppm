@@ -118,7 +118,6 @@ export namespace config {
         std::uint8_t version = 5;
         SnellV6Mode mode = SnellV6Mode::default_shaped;
         SnellObfsMode obfs_mode = SnellObfsMode::none;
-        bool http_obfs = false;
         std::optional<std::string> user_file;
         std::vector<SnellInboundUser> users;
         std::uint32_t replay_window_seconds = 60;

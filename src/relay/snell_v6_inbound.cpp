@@ -221,7 +221,7 @@ namespace relay::snell_detail {
 
     auto make_snell_v6_inbound_factory(config::SnellInbound const& cfg, std::shared_ptr<SnellReplayRegistry> registry)
         -> std::expected<InboundFactory, std::string> {
-        if (effective_obfs(cfg.obfs_mode, cfg.http_obfs) != snell::ObfsMode::none)
+        if (effective_obfs(cfg.obfs_mode) != snell::ObfsMode::none)
             return std::unexpected("Snell v6 inbound does not support obfs options");
         if (!cfg.replay_window_seconds || cfg.replay_window_seconds > 86400)
             return std::unexpected("invalid Snell replay window");

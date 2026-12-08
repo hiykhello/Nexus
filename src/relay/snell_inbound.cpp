@@ -323,7 +323,7 @@ namespace relay {
         if (!registry) return std::unexpected("Snell replay registry is required");
         if (cfg.version == 6) return snell_detail::make_snell_v6_inbound_factory(cfg, std::move(registry));
         if (cfg.version != 5) return std::unexpected("unsupported Snell inbound version (expected 5 or 6)");
-        auto obfs = snell_detail::effective_obfs(cfg.obfs_mode, cfg.http_obfs);
+        auto obfs = snell_detail::effective_obfs(cfg.obfs_mode);
         auto credential = snell_detail::load_v5_server_credential(cfg);
         if (!credential) return std::unexpected(credential.error());
         auto caches = registry->acquire_caches(credential->psk(), cfg.replay_window_seconds, cfg.replay_cache_capacity);
@@ -338,18 +338,5 @@ namespace relay {
                                   Session& session, corosio::io_context& context, rules::RouteProgram const& policy) {
             return serve(session, context, policy, *profile);
         }};
-    }
-
-    auto make_snell_inbound_factory(
-        std::string_view psk, std::optional<std::string_view> user, std::uint32_t window,
-        std::shared_ptr<SnellReplayRegistry> registry, bool http_obfs) -> std::expected<InboundFactory, std::string> {
-        config::SnellInbound cfg{};
-        cfg.psk_file = std::string(psk);
-        cfg.version = 5;
-        cfg.http_obfs = http_obfs;
-        cfg.obfs_mode = http_obfs ? config::SnellObfsMode::http : config::SnellObfsMode::none;
-        if (user) cfg.user_file = std::string(*user);
-        cfg.replay_window_seconds = window;
-        return make_snell_inbound_factory(cfg, std::move(registry));
     }
 }

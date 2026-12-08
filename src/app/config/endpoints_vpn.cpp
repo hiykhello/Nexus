@@ -106,6 +106,7 @@ namespace config {
                 return error("unsupported " + std::string(label) + " tls field: " + c.name);
             }
         }
+        if (!kx_s && fingerprint_defaults_pq(fp)) kx = TlsKeyExchange::x25519_mlkem768;
         if (client_cert.has_value() != client_key.has_value())
             return error(std::string(label) + " client-cert-file and client-key-file must be set together");
         return {};

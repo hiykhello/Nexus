@@ -342,5 +342,13 @@ routing { final "edge"; }
         config::parse_kdl(std::string("schema-version 1\nrole \"client\"\ncontrol http-listen=\"127.0.0.1:9090\" max-peer-out-bytes=1024\ninbounds { socks5 \"s\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\n") + base_tail)) {
         std::cerr << "out-of-range replay-cache-capacity or max-peer-out-bytes accepted\n"; return 1;
     }
+    auto const pq_chrome = config::parse_kdl(replace(vless_config, "verify #true", "verify #true; fingerprint \"chrome\""));
+    auto const pq_chrome_override = config::parse_kdl(replace(vless_config, "verify #true", "verify #true; fingerprint \"chrome\"; key-exchange \"x25519\""));
+    auto const pq_native = config::parse_kdl(vless_config);
+    if (!pq_chrome || pq_chrome->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519_mlkem768 ||
+        !pq_chrome_override || pq_chrome_override->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519 ||
+        !pq_native || pq_native->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519) {
+        std::cerr << "browser fingerprint PQ key-exchange default check failed\n"; return 1;
+    }
     std::cout << "Tunnel protocol KDL configuration validation passed\n";
 }
