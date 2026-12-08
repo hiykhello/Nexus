@@ -129,10 +129,6 @@ namespace desktop_ui_helpers {
                     push_group_models(desktop::parse_outbounds_json(reply.body), "");
             });
         });
-        ctx.ui.on_choose_group([&ctx, push_group_models](slint::SharedString tag) {
-            push_group_models(ctx.cached_groups, std::string(tag));
-        });
-
         // 1ms live PUT /v1/groups/{tag} on BOTH TUN and Non-TUN + optimistic UI & rollback on HTTP failure!
         ctx.ui.on_select_member([&ctx, push_group_models](slint::SharedString group, slint::SharedString member) {
             bool const en = is_en_ui(ctx.ui);

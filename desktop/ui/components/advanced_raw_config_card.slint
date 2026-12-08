@@ -49,7 +49,9 @@ export component AdvancedRawConfigCard inherits VerticalLayout {
 
             for rc in WorkspaceState.raw-configs : Rectangle {
                 height: 46px;
-                border-radius: 16px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: rc.active ? Theme.warn-border : Theme.hairline-subtle;
                 background: rc.active ? Theme.warn-bg : Theme.well-bg;
 
                 HorizontalLayout {

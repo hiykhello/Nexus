@@ -15,9 +15,9 @@ component InboundProtoCard inherits Rectangle {
     in-out property <string> listen: "";
     callback copy-clicked(string);
 
-    border-radius: 18px;
-    border-width: root.enabled ? 1.5px : 0px;
-    border-color: root.enabled ? Theme.accent : transparent;
+    border-radius: Theme.radius-md;
+    border-width: root.enabled ? 1.5px : 1px;
+    border-color: root.enabled ? Theme.accent : Theme.hairline-subtle;
     background: root.enabled ? Theme.accent-soft : Theme.well-bg;
     animate background { duration: Motion.fast; }
     animate border-color { duration: Motion.fast; }
@@ -87,9 +87,9 @@ component MtuPresetButton inherits Rectangle {
     preferred-width: 0px;
     min-width: 54px;
     height: 34px;
-    border-radius: 17px;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: Theme.accent;
+    border-radius: 10px;
+    border-width: fs.has-focus ? 2px : root.active ? 0px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (ta.has-hover ? Theme.hairline-strong : Theme.hairline-subtle);
     background: root.active
         ? Theme.pill-active-bot
         : ta.pressed ? Theme.control-fill-pressed
@@ -227,7 +227,9 @@ export component WorkspaceInboundsView inherits VerticalLayout {
             }
 
             Rectangle {
-                border-radius: 16px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.hairline-subtle;
                 background: Theme.well-bg;
                 VerticalLayout {
                     padding-left: 14px;
@@ -381,7 +383,9 @@ export component WorkspaceInboundsView inherits VerticalLayout {
                 }
 
                 Rectangle {
-                    border-radius: 16px;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.hairline-subtle;
                     background: Theme.well-bg;
                     HorizontalLayout {
                         padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
@@ -422,7 +426,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
             Text { text: I18n.t("网络与运行", "Network & Runtime"); font-size: 15px; font-weight: 800; color: Theme.text-primary; }
 
             Rectangle {
-                border-radius: 16px; background: Theme.well-bg;
+                border-radius: Theme.radius-md; border-width: 1px; border-color: Theme.hairline-subtle; background: Theme.well-bg;
                 HorizontalLayout {
                     padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
                     FlexboxLayout {

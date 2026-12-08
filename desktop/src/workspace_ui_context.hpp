@@ -44,8 +44,6 @@ namespace desktop_ui_helpers {
             std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>();
         std::shared_ptr<slint::VectorModel<nexus_ui::WorkspaceProfileRow>> filtered_outbounds_model =
             std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>();
-        std::shared_ptr<slint::VectorModel<nexus_ui::WorkspaceProfileRow>> dash_outbounds_model =
-            std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>();
         std::shared_ptr<slint::VectorModel<nexus_ui::WorkspaceGroupRow>> ws_groups_model =
             std::make_shared<slint::VectorModel<nexus_ui::WorkspaceGroupRow>>();
         std::shared_ptr<slint::VectorModel<nexus_ui::WorkspaceSubRow>> subscriptions_model =
@@ -67,7 +65,6 @@ namespace desktop_ui_helpers {
         ws.set_picker_items(ctx.picker_model);
         ws.set_outbounds(ctx.outbounds_model);
         ws.set_filtered_outbounds(ctx.filtered_outbounds_model);
-        ws.set_dash_outbounds(ctx.dash_outbounds_model);
         ws.set_ws_groups(ctx.ws_groups_model);
         ws.set_subscriptions(ctx.subscriptions_model);
         ws.set_routing_schemes(ctx.routing_schemes_model);

@@ -73,9 +73,9 @@ component RuleToneSegment inherits Rectangle {
     preferred-width: 0px;
     min-width: 0px;
     height: 30px;
-    border-radius: 15px;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: fs.has-focus ? Theme.accent : transparent;
+    border-radius: Theme.radius-sm;
+    border-width: fs.has-focus ? 2px : root.active ? 1px : 0px;
+    border-color: fs.has-focus ? Theme.accent : root.active ? Theme.card-border : transparent;
     background:
         root.active ? Theme.cmd-seg-active-bg
         : ta.has-hover ? Theme.row-hover-bg
@@ -250,7 +250,9 @@ export component ConnectionInspectorCard inherits Rectangle {
 
         // Traffic Distribution Tonal Block
         if root.has-selection : Rectangle {
-            border-radius: 16px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: Theme.hairline-subtle;
             background: Theme.well-bg;
 
             VerticalLayout {
@@ -279,8 +281,10 @@ export component ConnectionInspectorCard inherits Rectangle {
 
             Rectangle {
                 height: 36px;
-                border-radius: 18px;
-                background: Theme.inset-bg;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.hairline-subtle;
+                background: Theme.well-bg;
 
                 HorizontalLayout {
                     padding: 3px;

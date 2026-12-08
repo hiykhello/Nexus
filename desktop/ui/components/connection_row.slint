@@ -36,9 +36,9 @@ export component ConnectionRow inherits Rectangle {
         y: 4px;
         width: max(0px, parent.width - 28px);
         height: 58px;
-        border-radius: 16px;
-        border-width: root.is-selected ? 1.5px : 0px;
-        border-color: root.is-selected ? Theme.accent : transparent;
+        border-radius: Theme.radius-md;
+        border-width: root.is-selected ? 1.5px : 1px;
+        border-color: root.is-selected ? Theme.accent : Theme.hairline-subtle;
         background:
             root.is-selected ? Theme.accent-soft
             : conn-ta.pressed ? Theme.control-fill-pressed

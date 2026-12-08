@@ -172,20 +172,15 @@ namespace desktop_ui_helpers {
         auto const& wave = ui.global<nexus_ui::TelemetryWaveState>();
         wave.set_rx_area(slint::SharedString(rate.rx_area));
         wave.set_rx_line(slint::SharedString(rate.rx_line));
-        wave.set_tx_dashed_line(slint::SharedString(rate.tx_dashed_line));
         wave.set_tx_area(slint::SharedString(rate.tx_area));
         wave.set_tx_line(slint::SharedString(rate.tx_line));
         wave.set_scale_peak_text(slint::SharedString(rate.scale_peak));
-        wave.set_has_onset(rate.has_onset);
-        wave.set_onset_ratio(rate.onset_ratio);
-        wave.set_onset_label(slint::SharedString(rate.onset_label));
         apply_runtime_health_to_ui(ui, m);
     }
 
     inline auto clear_telemetry_ui(nexus_ui::AppWindow& ui) -> void {
         clear_runtime_health_ui(ui);
         ui.set_core_uptime(slint::SharedString(""));
-        ui.set_core_memory_text(slint::SharedString("--"));
         ui.set_active_sessions(0);
         ui.set_upload_rate(slint::SharedString("0.0 KB/s"));
         ui.set_download_rate(slint::SharedString("0.0 KB/s"));
@@ -198,13 +193,9 @@ namespace desktop_ui_helpers {
         auto const& wave = ui.global<nexus_ui::TelemetryWaveState>();
         wave.set_rx_area(slint::SharedString(""));
         wave.set_rx_line(slint::SharedString(""));
-        wave.set_tx_dashed_line(slint::SharedString(""));
         wave.set_tx_area(slint::SharedString(""));
         wave.set_tx_line(slint::SharedString(""));
         wave.set_scale_peak_text(slint::SharedString("8.0 KB/s"));
-        wave.set_has_onset(false);
-        wave.set_onset_ratio(-1.0f);
-        wave.set_onset_label(slint::SharedString(""));
     }
 
     inline auto push_toast(nexus_ui::AppWindow const& ui, std::string const& msg, std::string_view tone = "info") -> void {
@@ -222,24 +213,6 @@ namespace desktop_ui_helpers {
         std::string_view sort_mode = "default",
         std::unordered_set<std::string> const* pinned_members = nullptr) -> void {
         cached_groups = std::move(snapshot);
-        std::vector<nexus_ui::OutboundGroupItem> ui_groups;
-        ui_groups.reserve(cached_groups.size());
-        for (auto const& g : cached_groups) {
-            int active_lat = -1;
-            for (auto const& m : g.members) {
-                if (m.name == g.active || m.selected) { active_lat = effective_node_latency(m); break; }
-            }
-            ui_groups.push_back({
-                slint::SharedString(g.tag),
-                slint::SharedString(g.label()),
-                slint::SharedString(g.mode),
-                slint::SharedString(g.active),
-                slint::SharedString(g.selected_label()),
-                !g.manual_override,
-                active_lat,
-                static_cast<int>(g.members.size()),
-            });
-        }
         if (active_tag.empty() && !cached_groups.empty()) active_tag = cached_groups.front().tag;
         auto group_pins = extract_group_pins(active_tag, pinned_members);
         std::vector<nexus_ui::OutboundMemberItem> ui_members;
@@ -278,9 +251,7 @@ namespace desktop_ui_helpers {
         ui.set_active_group_auto(active_auto);
         ui.set_active_group_healthy(healthy_cnt);
         ui.set_active_group_total(total_cnt);
-        sync_vector_model(*member_models.groups, ui_groups);
         member_models.replace(ui_members, member_filter, sort_mode);
-        ui.set_active_group_fastest_ms(member_models.fastest_latency_ms());
         ui.global<nexus_ui::TelemetryWaveState>().set_spectrum({
             spec.fast_ratio, spec.good_ratio, spec.mid_ratio, spec.slow_ratio, spec.timeout_ratio,
             spec.p50_ms, spec.max_ms, spec.has_data,

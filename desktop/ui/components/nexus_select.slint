@@ -53,9 +53,12 @@ export component NexusSelect inherits Rectangle {
     vertical-stretch: 0;
     height: root.control-height;
     min-width: 72px;
-    border-radius: root.control-height / 2;
-    border-width: sel-focus.has-focus ? 2px : 0px;
-    border-color: sel-focus.has-focus ? Theme.accent : transparent;
+    border-radius: 10px;
+    border-width: sel-focus.has-focus ? 2px : 1px;
+    border-color:
+        sel-focus.has-focus ? Theme.accent
+        : sel-ta.has-hover && root.enabled ? Theme.hairline-strong
+        : Theme.well-border;
     background:
         !root.enabled ? Theme.well-bg
         : sel-ta.pressed ? Theme.control-fill-pressed
@@ -181,7 +184,7 @@ export component NexusSelect inherits Rectangle {
             }
 
             Rectangle {
-                border-radius: Theme.radius-block;
+                border-radius: Theme.radius-md;
                 border-width: 1px;
                 border-color: Theme.popup-border;
                 background: Theme.overlay-bg;
@@ -201,7 +204,7 @@ export component NexusSelect inherits Rectangle {
                             property <bool> is-current: opt == root.current-value;
                             property <bool> is-highlighted: idx == root.highlight-idx && popup-focus.has-focus;
                             height: 30px;
-                            border-radius: 12px;
+                            border-radius: 8px;
                             background:
                                 is-current ? Theme.nav-active-bg
                                 : (item-ta.has-hover || is-highlighted) ? Theme.nav-hover-bg
@@ -258,9 +261,9 @@ export component CollapsibleSection inherits Rectangle {
 
     forward-focus: hdr-fs;
     vertical-stretch: 0;
-    border-radius: Theme.radius-block;
-    border-width: hdr-fs.has-focus ? 2px : 0px;
-    border-color: hdr-fs.has-focus ? Theme.accent : transparent;
+    border-radius: Theme.radius-md;
+    border-width: hdr-fs.has-focus ? 2px : 1px;
+    border-color: hdr-fs.has-focus ? Theme.accent : Theme.hairline-subtle;
     background: Theme.well-bg;
 
     VerticalLayout {

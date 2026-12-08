@@ -45,10 +45,6 @@ export global Theme {
     out property <color> live-emerald-soft: dark ? #10b98122 : #dcfce7;
     out property <color> live-emerald-border: dark ? #34d39952 : #86efac;
 
-    // Error / Warning semantic accents
-    out property <color> rule-vermilion: dark ? #f87171 : #dc2626;
-    out property <color> rule-vermilion-soft: dark ? #f8717122 : #fee2e2;
-
     // Calm Sage-Neutral Default Accent + User Presets
     out property <color> accent:
         accent-preset == AccentPreset.ocean ? (dark ? #7aa2ff : #3b6ef6)
@@ -104,9 +100,7 @@ export global Theme {
     out property <color> control-fill: well-bg-solid;
     out property <color> control-fill-hover: inset-bg-solid;
     out property <color> control-fill-pressed: is-amber ? #38322a : dark ? #2f3634 : #dce1df;
-    out property <brush> control-border-brush: is-amber ? #342e27 : dark ? #2c3331 : #dfe3e2;
     out property <brush> control-border-hover-brush: is-amber ? #4a4238 : dark ? #3d4644 : #c8cfcd;
-    out property <brush> accent-control-border: pill-active-bot;
     out property <color> input-bottom-rest: is-amber ? #5c5246 : dark ? #47524f : #c5ccc9;
 
     // Calm Narrow Navigation Rail (shares neutral canvas with crisp 1px border)
@@ -163,7 +157,6 @@ export global Theme {
     out property <color> scrollbar-thumb: is-amber ? #5c5448 : dark ? #47524f : #b8c0bd;
 
     out property <color> pill-danger-bot: #dc2626;
-    out property <color> pill-direct-bot: #15803d;
 
     out property <string> mono-font: "monospace";
     out property <color> row-bg: card-bg;
@@ -210,14 +203,6 @@ export global Theme {
         return lat-slow-bg;
     }
 
-    public pure function latency-bars(ms: int) -> int {
-        if (ms <= 0) { return 0; }
-        if (ms < 80) { return 4; }
-        if (ms < 180) { return 3; }
-        if (ms < 350) { return 2; }
-        return 1;
-    }
-
     // 4px Spacing Scale & Concentric Corner Radii (outer = inner + pad: 16 / 12 / 9)
     out property <length> space-xs: 4px;
     out property <length> space-sm: 8px;
@@ -227,7 +212,7 @@ export global Theme {
     out property <length> radius-xs: 6px;
     out property <length> radius-sm: 9px;
     out property <length> radius-md: 12px;
-    out property <length> radius-block: 14px;
+    out property <length> radius-block: 12px;
     out property <length> radius-card: 16px;
     out property <length> radius-bento: 16px;
 }

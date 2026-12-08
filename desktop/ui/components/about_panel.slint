@@ -62,7 +62,8 @@ component AboutIdentityCard inherits Rectangle {
             spacing: 14px;
 
             Rectangle {
-                width: 52px; height: 52px; border-radius: 18px;
+                width: 52px; height: 52px; border-radius: Theme.radius-md;
+                border-width: 1px; border-color: Theme.selected-border;
                 background: Theme.accent-soft;
                 Image {
                     x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;

@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
-import { OutboundGroupItem, OutboundMemberItem } from "../types.slint";
+import { OutboundMemberItem } from "../types.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { DashboardSessionCard } from "dash_session_card.slint";
 import { DashboardTrafficCard } from "dash_traffic_card.slint";
@@ -30,10 +30,8 @@ export component StatusCard inherits Rectangle {
     in property <bool> http-proxy-enabled: false;
     in property <string> http-proxy-host: "127.0.0.1";
     in property <string> http-proxy-port: "10809";
-    in property <[OutboundGroupItem]> groups: [];
     in property <[OutboundMemberItem]> members: [];
     in property <string> selected-group: "";
-    in property <bool> groups-probing: false;
     in property <string> upload-total: "0 B";
     in property <string> download-total: "0 B";
     in property <string> down-speed-value: "0.0";
@@ -48,8 +46,6 @@ export component StatusCard inherits Rectangle {
     callback copy-proxy-env();
     callback reload-config();
     callback probe-group(string);
-    callback select-member(string, string);
-    callback choose-group(string);
     callback import-clipboard();
     callback open-connections();
     callback open-profiles();
@@ -204,7 +200,6 @@ export component StatusCard inherits Rectangle {
                     horizontal-stretch: 38;
                     preferred-width: 0px;
                     min-width: 0px;
-                    core-running: root.core-running;
                     active-sessions: root.active-sessions;
                     active-rule-count: root.active-rule-count;
                     upload-total: root.upload-total;
@@ -237,7 +232,6 @@ export component StatusCard inherits Rectangle {
             if root.is-compact : DashboardSessionCard {
                 vertical-stretch: 0;
                 compact: true;
-                core-running: root.core-running;
                 active-sessions: root.active-sessions;
                 active-rule-count: root.active-rule-count;
                 upload-total: root.upload-total;

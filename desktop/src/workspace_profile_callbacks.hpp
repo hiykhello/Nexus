@@ -31,10 +31,6 @@ namespace desktop_ui_helpers {
             sync_workspace_to_ui(ctx);
         });
 
-        ws.on_set_dash_sub_filter([&ctx](slint::SharedString sub) {
-            ctx.ui.global<nexus_ui::WorkspaceState>().set_dash_sub_tab(sub);
-            sync_workspace_to_ui(ctx);
-        });
         ws.on_set_outbound_search([&ctx](slint::SharedString q) {
             ctx.ui.global<nexus_ui::WorkspaceState>().set_outbound_search(q);
             sync_workspace_to_ui(ctx);

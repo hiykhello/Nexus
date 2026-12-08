@@ -139,7 +139,6 @@ namespace desktop_ui_helpers {
         ctx.ui.set_active_group_healthy(healthy_cnt);
         ctx.ui.set_active_group_total(static_cast<int>(ids.size()));
         ctx.member_models->replace(rows, std::string_view(ctx.ui.get_member_filter()), std::string_view(ctx.ui.get_member_sort()));
-        ctx.ui.set_active_group_fastest_ms(ctx.member_models->fastest_latency_ms());
         ctx.ui.global<nexus_ui::TelemetryWaveState>().set_spectrum({
             spec.fast_ratio, spec.good_ratio, spec.mid_ratio, spec.slow_ratio, spec.timeout_ratio,
             spec.p50_ms, spec.max_ms, spec.has_data,
@@ -208,15 +207,10 @@ namespace desktop_ui_helpers {
             rail_id = "all";
             ws.set_proxy_rail_id(slint::SharedString("all"));
         }
-        std::string dash_filter(ws.get_dash_sub_tab());
-        if (!dash_filter.empty() && dash_filter != "all" && dash_filter != "manual" && !sub_names.contains(dash_filter)) {
-            dash_filter = "all";
-            ws.set_dash_sub_tab(slint::SharedString("all"));
-        }
         std::string const search_q = lower_ascii(std::string_view(ws.get_outbound_search()));
         std::string const sort_mode(ws.get_outbound_sort());
 
-        std::vector<nexus_ui::WorkspaceProfileRow> all_rows, filt_rows, dash_rows;
+        std::vector<nexus_ui::WorkspaceProfileRow> all_rows, filt_rows;
         int manual_count = 0;
         std::string active_proto;
         all_rows.reserve(ctx.doc.outbounds.size());
@@ -245,10 +239,8 @@ namespace desktop_ui_helpers {
                 d_it != delays.end() ? d_it->second : -1, ob.pinned, is_sel,
             };
             bool scope_ok = (rail_kind != "scope") || rail_id == "all" || (rail_id == "manual" && is_manual) || (eff_sub == rail_id);
-            bool dash_ok = dash_filter.empty() || dash_filter == "all" || (dash_filter == "manual" && is_manual) || (eff_sub == dash_filter);
             bool q_ok = search_q.empty() || lower_ascii(ob.name + " " + badge + " " + endpoint + " " + det_name).contains(search_q);
             if (scope_ok && q_ok) filt_rows.push_back(row);
-            if (dash_ok) dash_rows.push_back(row);
             all_rows.push_back(std::move(row));
         }
         if (sort_mode == "latency") {
@@ -262,7 +254,6 @@ namespace desktop_ui_helpers {
         ws.set_active_outbound_proto(slint::SharedString(active_proto));
         sync_vector_model(*ctx.outbounds_model, all_rows);
         sync_vector_model(*ctx.filtered_outbounds_model, filt_rows);
-        sync_vector_model(*ctx.dash_outbounds_model, dash_rows);
 
         std::vector<nexus_ui::WorkspaceGroupRow> g_rows;
         g_rows.reserve(ctx.doc.groups.size());
@@ -335,7 +326,6 @@ namespace desktop_ui_helpers {
                 });
             }
             ctx.ui.set_active_rule_count(static_cast<int>(act_rs->rules.size()));
-            ctx.ui.set_active_routing_name(slint::SharedString(act_rs->name));
             ws.set_active_scheme_id(slint::SharedString(act_rs->id));
             ws.set_active_scheme_name(slint::SharedString(act_rs->name));
             ws.set_routing_domain_strategy(slint::SharedString(act_rs->domain_strategy.empty() ? "as-is" : act_rs->domain_strategy));
@@ -426,8 +416,6 @@ namespace desktop_ui_helpers {
             [&](bool v) { ctx.ui.set_socks_proxy_enabled(v); }, [&](auto v) { ctx.ui.set_socks_proxy_host(v); }, [&](auto v) { ctx.ui.set_socks_proxy_port(v); });
         sync_ep(ctx.host.enable_http, ctx.host.http_listen,
             [&](bool v) { ctx.ui.set_http_proxy_enabled(v); }, [&](auto v) { ctx.ui.set_http_proxy_host(v); }, [&](auto v) { ctx.ui.set_http_proxy_port(v); });
-        ctx.ui.set_lan_share_enabled(ctx.host.allow_lan || !ctx.host.lan_listen.empty());
-        ctx.ui.set_lan_share_subtitle(slint::SharedString(ctx.host.allow_lan ? "0.0.0.0" : ctx.host.lan_listen));
         sync_storage_paths_to_ui(ctx);
     }
 }

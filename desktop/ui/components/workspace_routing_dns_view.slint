@@ -330,9 +330,9 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
 
                         Rectangle {
                             x: 14px; y: 4px; width: max(0px, parent.width - 28px); height: 52px;
-                            border-radius: 16px;
-                            border-width: is-matched ? 1.5px : 0px;
-                            border-color: is-matched ? Theme.accent : transparent;
+                            border-radius: Theme.radius-md;
+                            border-width: is-matched ? 1.5px : 1px;
+                            border-color: is-matched ? Theme.accent : Theme.hairline-subtle;
                             background: is-matched ? Theme.accent-soft : Theme.well-bg;
                             animate background { duration: Motion.fast; }
 
@@ -444,7 +444,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                         width: rslv.visible-width; height: 60px;
 
                         Rectangle {
-                            x: 14px; y: 4px; width: max(0px, parent.width - 28px); height: 52px; border-radius: 16px; background: Theme.well-bg;
+                            x: 14px; y: 4px; width: max(0px, parent.width - 28px); height: 52px; border-radius: Theme.radius-md; border-width: 1px; border-color: Theme.hairline-subtle; background: Theme.well-bg;
                             HorizontalLayout {
                                 padding-left: 14px; padding-right: 12px; spacing: 10px;
                                 Text { width: 132px; text: rs.tag; font-size: 12.5px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-primary; vertical-alignment: center; overflow: elide; }

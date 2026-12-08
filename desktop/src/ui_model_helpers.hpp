@@ -35,10 +35,8 @@ namespace desktop_ui_helpers {
         return lower_ascii(sv);
     }
 
-    // Slint 1.19 live FilterModel + SortModel pipeline for proxy group members & persistent groups model
+    // Slint 1.19 live FilterModel + SortModel pipeline for proxy group members
     struct MemberModelPipeline {
-        std::shared_ptr<slint::VectorModel<nexus_ui::OutboundGroupItem>> groups =
-            std::make_shared<slint::VectorModel<nexus_ui::OutboundGroupItem>>();
         std::shared_ptr<slint::VectorModel<nexus_ui::OutboundMemberItem>> raw =
             std::make_shared<slint::VectorModel<nexus_ui::OutboundMemberItem>>();
         std::shared_ptr<std::string> filter_lc = std::make_shared<std::string>();
@@ -86,16 +84,6 @@ namespace desktop_ui_helpers {
         auto set_filter(std::string_view filter) -> void { *filter_lc = lower_ascii(filter); filtered->reset(); }
         auto set_sort(std::string_view sort) -> void { *sort_mode = sort.empty() ? "default" : std::string(sort); sorted->reset(); }
         auto set_hide_timeout(bool hide) -> void { *hide_timeout = hide; filtered->reset(); }
-
-        [[nodiscard]] auto fastest_latency_ms() const -> int {
-            int best = -1;
-            for (std::size_t i = 0; i < raw->row_count(); ++i) {
-                if (auto row = raw->row_data(i); row && row->latency_ms > 0) {
-                    if (best <= 0 || row->latency_ms < best) best = row->latency_ms;
-                }
-            }
-            return best;
-        }
     };
 
     inline auto format_duration_human(std::uint64_t ms) -> std::string {

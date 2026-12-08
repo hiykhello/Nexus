@@ -14,9 +14,12 @@ component LiveStreamToggle inherits Rectangle {
     forward-focus: fs;
     horizontal-stretch: 0;
     height: 32px;
-    border-radius: 16px;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: fs.has-focus ? Theme.accent : transparent;
+    border-radius: 10px;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent
+        : !ControlInspectState.logs-stream-enabled ? Theme.hairline-subtle
+        : ControlInspectState.logs-stream-connected ? Theme.live-emerald-border
+        : Theme.selected-border;
     background: !ControlInspectState.logs-stream-enabled ? Theme.well-bg
         : ControlInspectState.logs-stream-connected ? Theme.live-emerald-soft
         : Theme.accent-soft;
@@ -321,7 +324,11 @@ export component LogsPanel inherits VerticalLayout {
                             x: 14px;
                             y: 3px;
                             width: max(0px, parent.width - 28px);
-                            border-radius: 14px;
+                            border-radius: Theme.radius-md;
+                            border-width: 1px;
+                            border-color: entry.level == "error" ? Theme.error-border
+                                : entry.level == "warn" ? Theme.warn-border
+                                : Theme.hairline-subtle;
                             background: entry.level == "error" ? Theme.error-bg
                                 : entry.level == "warn" ? Theme.warn-bg
                                 : Theme.well-bg;

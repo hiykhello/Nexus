@@ -77,7 +77,7 @@ export component WorkspaceSyncCard inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
         if WorkspaceState.sync-conflict-active : Rectangle {
-            border-radius: 16px; background: Theme.warn-bg;
+            border-radius: Theme.radius-md; border-width: 1px; border-color: Theme.warn-border; background: Theme.warn-bg;
             VerticalLayout {
                 padding: 14px; spacing: 10px;
                 Text {
@@ -154,7 +154,9 @@ export component WorkspaceUdpProbeCard inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
         if WorkspaceState.udp-probe-result != "" : Rectangle {
-            border-radius: 16px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: WorkspaceState.udp-probe-ok ? Theme.success-border : Theme.error-border;
             background: WorkspaceState.udp-probe-ok ? Theme.success-bg : Theme.error-bg;
             HorizontalLayout {
                 padding: 12px;

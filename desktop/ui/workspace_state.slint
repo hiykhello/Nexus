@@ -94,7 +94,6 @@ export global WorkspaceState {
     // Proxies Left Rail & Filtering State
     in-out property <string> proxy-rail-kind: "group"; // "group" | "scope"
     in-out property <string> proxy-rail-id: "grp_proxy"; // group.id | "all" | "manual" | <sub.id>
-    in-out property <string> dash-sub-tab: "all";
     in property <int> manual-outbound-count: 0;
     in property <string> active-outbound-proto: "";
     in-out property <string> outbound-search: "";
@@ -154,7 +153,6 @@ export global WorkspaceState {
     // Workspace v2 Collections
     in property <[WorkspaceProfileRow]> outbounds: [];
     in property <[WorkspaceProfileRow]> filtered-outbounds: [];
-    in property <[WorkspaceProfileRow]> dash-outbounds: [];
     in property <[WorkspaceGroupRow]> ws-groups: [];
     in property <[WorkspaceSubRow]> subscriptions: [];
     in property <[WorkspaceRoutingRow]> routing-schemes: [];
@@ -287,7 +285,6 @@ export global WorkspaceState {
 
     // Callbacks
     callback select-proxy-rail(string, string); // kind ("group"|"scope"), id
-    callback set-dash-sub-filter(string);
     callback set-outbound-search(string);
     callback cycle-outbound-sort();
     callback select-outbound(string);

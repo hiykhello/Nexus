@@ -78,7 +78,6 @@ auto main(int argc, char** argv) -> int {
     desktop_ui_helpers::MemberModelPipeline member_models;
     desktop_ui_helpers::ConnectionsModelPipeline conn_models;
     desktop_ui_helpers::LogsModelPipeline log_models;
-    ui->set_groups(member_models.groups);
     ui->set_members(member_models.sorted);
     ui->set_connections(conn_models.model);
     ui->set_logs(log_models.model);
@@ -136,17 +135,6 @@ auto main(int argc, char** argv) -> int {
     };
     ui->set_tray_native_active(tray.native_backend_active());
 
-    auto sync_perf_ui = [&] {
-        auto app_priv = desktop::current_process_memory_bytes();
-        ui->set_app_memory_text(slint::SharedString(app_priv > 0 ? desktop_ui_helpers::format_bytes_human(app_priv) : "--"));
-        if (supervisor.running()) {
-            auto core_priv = supervisor.memory_bytes();
-            ui->set_core_memory_text(slint::SharedString(core_priv > 0 ? desktop_ui_helpers::format_bytes_human(core_priv) : "--"));
-        } else {
-            ui->set_core_memory_text(slint::SharedString("--"));
-        }
-    };
-
     auto record_traffic_totals = [&](std::uint64_t up_total, std::uint64_t down_total) {
         if (!client_db) return;
         std::int64_t up_d = up_total >= last_ledger_up ? static_cast<std::int64_t>(up_total - last_ledger_up) : 0;
@@ -182,7 +170,6 @@ auto main(int argc, char** argv) -> int {
     };
 
     on_window_shown = [&] {
-        sync_perf_ui();
         if (supervisor.running()) {
             poll_telemetry(std::string_view(ui->get_active_node()).empty());
             if (ui->get_active_tab() == 5 && !ui->get_connections_paused()) ui->invoke_refresh_connections();
@@ -282,25 +269,6 @@ auto main(int argc, char** argv) -> int {
     });
     ui->on_ui_prefs_changed(persist_prefs);
     ui->global<nexus_ui::Shortcuts>().on_shortcuts_changed(persist_prefs);
-    ui->on_clear_cache([&] {
-        bool en = is_en_ui(*ui);
-        bool const core_up = supervisor.running();
-        worker.post([&, weak_ui, en, core_up, db = client_db.get()] {
-            bool ok = true;
-            std::string err;
-            if (core_up) {
-                auto reply = http_ctrl.clear_cache();
-                ok = reply.ok;
-                if (!ok) err = desktop_ui_helpers::sanitize_http_error(reply.status_code, reply.body, en);
-            }
-            desktop::reclaim_process_memory(db);
-            auto msg = ok ? tr(en, "缓存已清除", "Cache cleared") : (tr(en, "清除失败: ", "Clear failed: ") + err);
-            on_ui_thread(weak_ui, [&sync_perf_ui, ok, msg = std::move(msg)](auto& s) {
-                sync_perf_ui();
-                desktop_ui_helpers::push_toast(*s, msg, ok ? "success" : "error");
-            });
-        });
-    });
 
     desktop_ui_helpers::DesktopCallbacksContext cb_ctx{
         *ui, weak_ui, worker, probe_worker, supervisor, http_ctrl, client_db.get(), ws_ctx,
@@ -339,12 +307,10 @@ auto main(int argc, char** argv) -> int {
         return slint::CloseRequestResponse::HideWindow;
     });
 
-    sync_perf_ui();
     slint::Timer startup_trim_timer;
     startup_trim_timer.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(2500), [&] {
-        worker.post([db = client_db.get(), weak_ui, &sync_perf_ui] {
+        worker.post([db = client_db.get()] {
             desktop::reclaim_process_memory(db);
-            on_ui_thread(weak_ui, [&sync_perf_ui](auto&) { sync_perf_ui(); });
         });
     });
 
@@ -378,7 +344,6 @@ auto main(int argc, char** argv) -> int {
             if (core_up && ui->get_tray_show_speed() && (++hidden_metrics_tick % 5 == 0)) poll_telemetry(false);
             return;
         }
-        sync_perf_ui();
         inspect_ctrl.sync_log_stream(core_up);
         if (core_up) {
             if (!ui->get_core_error_message().empty()) ui->set_core_error_message(slint::SharedString(""));

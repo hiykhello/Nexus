@@ -53,10 +53,10 @@ export component SlidingSegmentBar inherits Rectangle {
     vertical-stretch: 0;
     min-width: 0px;
     height: root.bar-height;
-    border-radius: root.bar-height / 2;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: Theme.accent;
-    background: Theme.inset-bg;
+    border-radius: Theme.radius-md;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : Theme.hairline-subtle;
+    background: Theme.well-bg;
 
     fs := FocusScope {
         key-pressed(ev) => {
@@ -77,7 +77,9 @@ export component SlidingSegmentBar inherits Rectangle {
         y: 3px;
         width: root.seg-w;
         height: max(0px, parent.height - 6px);
-        border-radius: max(6px, (parent.height - 6px) / 2);
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.card-border;
         background: Theme.cmd-seg-active-bg;
         animate x { duration: Motion.normal; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
     }
@@ -91,7 +93,7 @@ export component SlidingSegmentBar inherits Rectangle {
             min-width: 0px;
             preferred-width: 0px;
             horizontal-stretch: 1;
-            border-radius: max(6px, (root.bar-height - 6px) / 2);
+            border-radius: Theme.radius-sm;
             background: !is-active && seg-ta.has-hover ? Theme.row-hover-bg : transparent;
 
             accessible-role: tab;
@@ -141,9 +143,12 @@ export component NexusInput inherits Rectangle {
     vertical-stretch: 0;
     height: root.input-height;
     min-width: root.borderless ? 44px : 56px;
-    border-radius: root.search-icon ? root.input-height / 2 : 12px;
-    border-width: ti.has-focus ? 1.5px : 0px;
-    border-color: ti.has-focus ? Theme.accent : transparent;
+    border-radius: 10px;
+    border-width: ti.has-focus ? 1.5px : root.borderless ? 0px : 1px;
+    border-color:
+        ti.has-focus ? Theme.accent
+        : in-ta.has-hover && root.enabled ? Theme.hairline-strong
+        : Theme.well-border;
     background:
         !root.enabled ? Theme.well-bg
         : root.borderless

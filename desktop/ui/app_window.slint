@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { OutboundGroupItem, OutboundMemberItem, LogLineItem, ActiveConnectionItem, RouteRuleDraft, DnsRuleDraft, OutboundNodeDraft } from "types.slint";
+import { OutboundMemberItem, LogLineItem, ActiveConnectionItem, RouteRuleDraft, DnsRuleDraft, OutboundNodeDraft } from "types.slint";
 import { CommandPaletteState, GroupSpectrumStats, PaletteItem, TelemetryWaveState } from "command_palette_state.slint";
 import { ControlInspectState } from "control_inspect_state.slint";
 import { ToastState, TooltipState } from "feedback.slint";
@@ -63,13 +63,11 @@ export component AppWindow inherits Window {
     in-out property <string> active-node: "";
     in-out property <int> active-node-latency-ms: -1;
     in-out property <int> active-sessions: 0;
-    in-out property <string> active-routing-name: "";
     in-out property <int> active-rule-count: 0;
     in-out property <string> upload-rate: "0.0 KB/s";
     in-out property <string> download-rate: "0.0 KB/s";
     in-out property <string> upload-total: "0 B";
     in-out property <string> download-total: "0 B";
-    in-out property <[OutboundGroupItem]> groups: [];
     in-out property <[OutboundMemberItem]> members: [];
     in-out property <string> selected-group: "proxy";
     in-out property <string> selected-group-name: "";
@@ -78,7 +76,6 @@ export component AppWindow inherits Window {
     in-out property <bool> active-group-auto: false;
     in-out property <int> active-group-healthy: 0;
     in-out property <int> active-group-total: 0;
-    in-out property <int> active-group-fastest-ms: -1;
     in-out property <string> member-filter: "";
     in-out property <string> member-sort: "default";
     in-out property <bool> hide-timeout: false;
@@ -116,23 +113,17 @@ export component AppWindow inherits Window {
     in-out property <bool> tun-persistent-granted: false;
     in-out property <bool> tun-can-persist: true;
     in-out property <bool> tun-privilege-busy: false;
-    in-out property <string> app-memory-text: "--";
-    in-out property <string> core-memory-text: "--";
     in-out property <string> down-speed-value: "0.0";
     in-out property <string> down-speed-unit: "KB/s";
     in-out property <string> up-speed-value: "0.0";
     in-out property <string> up-speed-unit: "KB/s";
-    in-out property <bool> lan-share-enabled: false;
-    in-out property <string> lan-share-subtitle: "";
 
     callback toggle-core(); callback switch-outbound-mode(string); callback toggle-system-proxy(bool);
     callback toggle-tun(bool);
-    callback toggle-mixed-port(bool); callback toggle-http-port(bool); callback toggle-socks-port(bool);
-    callback toggle-lan-share(bool);
     callback grant-tun-privilege(); callback revoke-tun-privilege(); callback reload-config();
-    callback clear-cache(); callback copy-text(string); callback copy-proxy-env();
+    callback copy-text(string); callback copy-proxy-env();
     callback tray-prefs-changed(); callback ui-prefs-changed();
-    callback choose-group(string); callback filter-members(string); callback sort-members(string);
+    callback filter-members(string); callback sort-members(string);
     callback hide-timeout-changed(bool);
     callback toggle-pin-member(string, string); callback select-member(string, string);
     callback reset-group-auto(string); callback probe-group(string); callback refresh-groups();
@@ -342,8 +333,8 @@ export component AppWindow inherits Window {
                                 mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-host: root.mixed-proxy-host; mixed-proxy-port: root.mixed-proxy-port;
                                 socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-host: root.socks-proxy-host; socks-proxy-port: root.socks-proxy-port;
                                 http-proxy-enabled: root.http-proxy-enabled; http-proxy-host: root.http-proxy-host; http-proxy-port: root.http-proxy-port;
-                                groups: root.groups; members: root.members;
-                                selected-group: root.selected-group; groups-probing: root.groups-probing;
+                                members: root.members;
+                                selected-group: root.selected-group;
                                 upload-total: root.upload-total; download-total: root.download-total;
                                 down-speed-value: root.down-speed-value; down-speed-unit: root.down-speed-unit;
                                 up-speed-value: root.up-speed-value; up-speed-unit: root.up-speed-unit;
@@ -353,8 +344,6 @@ export component AppWindow inherits Window {
                                 copy-proxy-env => { root.copy-proxy-env(); }
                                 reload-config => { root.reload-config(); }
                                 probe-group(g) => { root.probe-group(g); }
-                                select-member(g, m) => { root.select-member(g, m); }
-                                choose-group(t) => { root.choose-group(t); }
                                 import-clipboard => { WorkspaceState.import-clipboard-uris(); }
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
                                 open-routing => { root.active-tab = 3; root.refresh-profiles(); }
