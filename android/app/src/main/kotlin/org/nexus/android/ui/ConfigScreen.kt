@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.ui.theme.NexusTheme
+
+enum class SettingsSectionTarget {
+    TUN,
+    LOCAL_INBOUNDS,
+}
 
 /**
  * Tab 5 — Settings (`设置`):
@@ -59,6 +65,9 @@ fun ConfigScreen(
     onOpenDiagnostics: (() -> Unit)? = null,
     workspaceState: WorkspaceUiState = WorkspaceUiState(),
     workspaceActions: WorkspaceUiActions = WorkspaceUiActions(),
+    focusTarget: SettingsSectionTarget? = null,
+    focusNonce: Int = 0,
+    onConsumeFocus: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -68,6 +77,11 @@ fun ConfigScreen(
 
     val primaryListState = rememberLazyListState()
     val secondaryListState = rememberLazyListState()
+    LaunchedEffect(focusTarget, focusNonce) {
+        if (focusTarget != null && focusNonce > 0 && primaryListState.firstVisibleItemIndex > 1) {
+            primaryListState.scrollToItem(1)
+        }
+    }
     val diagnosticError = diagnostic.contains("失败") || diagnostic.contains("拒绝") || diagnostic.contains("错误") || diagnostic.contains("无效")
 
     val diagnosticBanner: @Composable () -> Unit = {
@@ -130,6 +144,9 @@ fun ConfigScreen(
                         host = workspaceState.host,
                         onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                         onOpenSplitTunnel = onOpenSplitTunnel,
+                        focusTarget = focusTarget,
+                        focusNonce = focusNonce,
+                        onConsumeFocus = onConsumeFocus,
                     )
                 }
                 item(key = "storage", contentType = "storage") {
@@ -172,8 +189,8 @@ fun ConfigScreen(
                     item(key = "diag_btn", contentType = "diag_btn") {
                         OutlinedButton(
                             onClick = onOpenDiagnostics,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -205,6 +222,9 @@ fun ConfigScreen(
                     host = workspaceState.host,
                     onUpdateHost = { next -> scope.launch { onDiagnosticChange(workspaceActions.onUpdateHost(next)) } },
                     onOpenSplitTunnel = onOpenSplitTunnel,
+                    focusTarget = focusTarget,
+                    focusNonce = focusNonce,
+                    onConsumeFocus = onConsumeFocus,
                 )
             }
             item(key = "storage", contentType = "storage") {
@@ -239,8 +259,8 @@ fun ConfigScreen(
                 item(key = "diag_btn", contentType = "diag_btn") {
                     OutlinedButton(
                         onClick = onOpenDiagnostics,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_search), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))

@@ -3,12 +3,15 @@ package org.nexus.android.ui
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +64,8 @@ fun OverviewScreen(
     onOpenRouting: () -> Unit = onOpenProxies,
     onOpenTraffic: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTunSettings: () -> Unit = onOpenSettings,
+    onOpenInboundSettings: () -> Unit = onOpenSettings,
     onsetMarkers: List<SparklineOnset> = emptyList(),
     runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
     onRestartCore: (() -> Unit)? = null,
@@ -108,6 +113,7 @@ fun OverviewScreen(
             uploadSamples = uploadSamples,
             onsetMarkers = onsetMarkers,
             onClick = onOpenTraffic,
+            fillHeight = isExpanded,
             modifier = mod,
         )
     }
@@ -122,6 +128,8 @@ fun OverviewScreen(
             onOpenTraffic = onOpenTraffic,
             onOpenRouting = onOpenRouting,
             onOpenSettings = onOpenSettings,
+            onOpenTunSettings = onOpenTunSettings,
+            onOpenInboundSettings = onOpenInboundSettings,
             modifier = mod,
         )
     }
@@ -170,12 +178,14 @@ fun OverviewScreen(
         if (isExpanded) {
             item(key = "expanded_lower_pair", contentType = "expanded_lower_pair") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    trafficSection(Modifier.weight(0.62f))
-                    sessionSection(Modifier.weight(0.38f))
+                    trafficSection(Modifier.weight(0.62f).fillMaxHeight())
+                    sessionSection(Modifier.weight(0.38f).fillMaxHeight())
                 }
             }
         } else {

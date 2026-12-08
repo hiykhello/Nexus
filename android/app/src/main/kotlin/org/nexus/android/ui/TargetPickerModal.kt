@@ -199,7 +199,7 @@ internal fun SingleTargetPickerModal(
                 placeholder = { Text("搜索...") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 singleLine = true,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
@@ -294,7 +294,7 @@ internal fun MultiTargetPickerModal(
                 placeholder = { Text("搜索...") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                 singleLine = true,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(

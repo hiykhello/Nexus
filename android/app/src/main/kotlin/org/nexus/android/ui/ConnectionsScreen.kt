@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -36,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -119,6 +120,7 @@ fun ConnectionsScreen(
     var actionFeedback by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var isPaused by rememberSaveable { mutableStateOf(false) }
+    var showCloseAllConfirm by rememberSaveable { mutableStateOf(false) }
 
     val connections = if (isPaused) {
         pausedSnapshot ?: wsConnections ?: polledConnections
@@ -195,35 +197,38 @@ fun ConnectionsScreen(
     val activeDetail = inspectedDetail ?: filtered.firstOrNull { it.id == selectedId }
 
     val dismissDetail: () -> Unit = {
-        selectedId = -1L
-        inspectedDetail = null
-        resolvedOwner = null
-        actionFeedback = ""
+        selectedId = -1L; inspectedDetail = null; resolvedOwner = null; actionFeedback = ""
     }
 
-    val refreshNow: () -> Unit = {
-        scope.launch {
-            val fresh = latestFetch()
-            polledConnections = fresh
-            if (isPaused) pausedSnapshot = fresh
-        }
+    suspend fun reloadConnections() {
+        val fresh = latestFetch()
+        polledConnections = fresh
+        if (isPaused) pausedSnapshot = fresh
     }
+
+    val refreshNow: () -> Unit = { scope.launch { reloadConnections() } }
 
     val closeSingle: (Long) -> Unit = { id ->
         scope.launch {
             if (onCloseConnection(id)) {
                 if (selectedId == id) dismissDetail()
-                val fresh = latestFetch()
-                polledConnections = fresh
-                if (isPaused) pausedSnapshot = fresh
+                reloadConnections()
+            }
+        }
+    }
+
+    val closeAllConfirmed: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            if (onCloseAllConnections()) {
+                dismissDetail()
+                reloadConnections()
             }
         }
     }
 
     val createRule: (String, String, String) -> Unit = { host, action, outbound ->
-        scope.launch {
-            actionFeedback = onCreateRuleFromConnection(host, action, outbound)
-        }
+        scope.launch { actionFeedback = onCreateRuleFromConnection(host, action, outbound) }
     }
 
     val bypassApp: (String) -> Unit = { pkg ->
@@ -300,17 +305,7 @@ fun ConnectionsScreen(
             if (windowSizeClass == NexusWindowSizeClass.COMPACT) {
                 FilledTonalIconButton(
                     enabled = connections.isNotEmpty(),
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        scope.launch {
-                            if (onCloseAllConnections()) {
-                                dismissDetail()
-                                val fresh = latestFetch()
-                                polledConnections = fresh
-                                if (isPaused) pausedSnapshot = fresh
-                            }
-                        }
-                    },
+                    onClick = { showCloseAllConfirm = true },
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = ext.dangerContainer,
                         contentColor = ext.danger,
@@ -320,19 +315,7 @@ fun ConnectionsScreen(
                 }
             } else {
                 Surface(
-                    onClick = {
-                        if (connections.isNotEmpty()) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch {
-                                if (onCloseAllConnections()) {
-                                    dismissDetail()
-                                    val fresh = latestFetch()
-                                    polledConnections = fresh
-                                    if (isPaused) pausedSnapshot = fresh
-                                }
-                            }
-                        }
-                    },
+                    onClick = { if (connections.isNotEmpty()) showCloseAllConfirm = true },
                     enabled = connections.isNotEmpty(),
                     modifier = Modifier.minimumInteractiveComponentSize().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(10.dp),
@@ -487,5 +470,26 @@ fun ConnectionsScreen(
             )
             Spacer(Modifier.size(16.dp))
         }
+    }
+
+    if (showCloseAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCloseAllConfirm = false },
+            title = { Text("断开全部连接？") },
+            text = {
+                Text(
+                    if (connections.isNotEmpty()) "将立即终止当前 ${connections.size} 条活跃会话。"
+                    else "将立即终止当前所有活跃会话。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCloseAllConfirm = false; closeAllConfirmed() }) {
+                    Text("全部断开", color = ext.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseAllConfirm = false }) { Text("取消") }
+            },
+        )
     }
 }

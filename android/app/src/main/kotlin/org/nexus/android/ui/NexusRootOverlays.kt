@@ -160,7 +160,7 @@ internal fun ActiveRawConfigTopBar(
             )
             OutlinedButton(
                 onClick = onExit,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Text("退出", style = MaterialTheme.typography.labelMedium)

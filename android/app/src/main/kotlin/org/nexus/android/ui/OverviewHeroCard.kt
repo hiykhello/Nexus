@@ -34,7 +34,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,7 +74,7 @@ internal fun shouldStackHeroHeader(fontScale: Float, isError: Boolean): Boolean 
 /**
  * Full-width Hero Control Card (`16dp` border-first card):
  * - Left circular `60dp` power anchor + middle status dot / bold clickable node / terse subtitle
- * - Embedded concentric `路由模式` segmented bar (`12dp` well -> `9dp` active pill, `>= 44dp` touch target)
+ * - Embedded concentric `路由模式` segmented bar (`12dp` well -> `9dp` active pill, `>= 48dp` touch target)
  * - Conditional routing scheme quick selector shown ONLY when >= 2 schemes exist
  */
 @Composable
@@ -138,13 +141,13 @@ internal fun FiveStateHeroCard(
     val buttonBgTarget = when (heroState) {
         HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.primary
         HeroConnectionState.STARTING -> scheme.primaryContainer
-        HeroConnectionState.ERROR -> ext.danger
+        HeroConnectionState.ERROR -> scheme.error
         HeroConnectionState.STANDBY -> ext.wellSurface
     }
     val buttonFgTarget = when (heroState) {
         HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED -> scheme.onPrimary
         HeroConnectionState.STARTING -> scheme.onPrimaryContainer
-        HeroConnectionState.ERROR -> Color.White
+        HeroConnectionState.ERROR -> scheme.onError
         HeroConnectionState.STANDBY -> scheme.onSurfaceVariant
     }
 
@@ -368,7 +371,12 @@ private fun EmbeddedModeSegment(
         shape = RoundedCornerShape(9.dp),
         color = if (selected) scheme.primary else Color.Transparent,
         contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-        modifier = modifier.heightIn(min = 42.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                this.selected = selected
+                role = Role.Tab
+            },
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(

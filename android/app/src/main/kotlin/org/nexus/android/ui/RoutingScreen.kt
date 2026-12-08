@@ -70,9 +70,10 @@ fun RoutingScreen(
 
         if (feedback.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = ext.wellSurface,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                border = BorderStroke(0.75.dp, ext.hairline),
+                modifier = Modifier.fillMaxWidth().padding(start = startPad, end = endPad, top = 4.dp, bottom = 4.dp),
             ) {
                 Text(
                     text = feedback,

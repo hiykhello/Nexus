@@ -40,6 +40,8 @@ internal fun OverviewTabHost(
     onOpenRouting: () -> Unit,
     onOpenTraffic: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTunSettings: () -> Unit = onOpenSettings,
+    onOpenInboundSettings: () -> Unit = onOpenSettings,
 ) {
     OverviewScreen(
         heroState = heroState,
@@ -91,6 +93,8 @@ internal fun OverviewTabHost(
         onOpenRouting = onOpenRouting,
         onOpenTraffic = onOpenTraffic,
         onOpenSettings = onOpenSettings,
+        onOpenTunSettings = onOpenTunSettings,
+        onOpenInboundSettings = onOpenInboundSettings,
         onsetMarkers = telemetry.onsetMarkers,
         runtimeHealth = liveRuntimeHealth,
         onRestartCore = onRestartCore,

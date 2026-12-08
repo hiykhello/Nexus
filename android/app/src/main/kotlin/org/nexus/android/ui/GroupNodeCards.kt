@@ -11,14 +11,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -260,11 +260,18 @@ internal fun GroupMemberCard(
                         Modifier
                     },
                 )
-                .padding(start = if (selected) 15.dp else 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                .padding(
+                    start = if (selected) 15.dp else 14.dp,
+                    end = if (onProbe != null) 4.dp else 14.dp,
+                    top = 12.dp,
+                    bottom = if (onProbe != null) 2.dp else 12.dp,
+                ),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = if (onProbe != null) 10.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -295,7 +302,9 @@ internal fun GroupMemberCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (onProbe != null) 2.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -311,23 +320,27 @@ internal fun GroupMemberCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     LatencyReadoutText(latencyMs = member.latencyMs, state = member.state)
                     if (onProbe != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ext.wellSurface,
+                        Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .minimumInteractiveComponentSize()
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(CircleShape)
                                 .semantics {
-                                    contentDescription = "单节点测速"
+                                    contentDescription = if (isProbing) "测速中" else "单节点测速"
                                     role = Role.Button
                                 }
                                 .clickable(enabled = !isProbing, onClick = onProbe),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .background(ext.wellSurface, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 if (isProbing) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(13.dp),

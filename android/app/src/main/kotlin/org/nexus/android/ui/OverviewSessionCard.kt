@@ -51,6 +51,8 @@ internal fun OverviewSessionCard(
     onOpenTraffic: () -> Unit,
     onOpenRouting: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTunSettings: () -> Unit = onOpenSettings,
+    onOpenInboundSettings: () -> Unit = onOpenSettings,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
@@ -86,23 +88,25 @@ internal fun OverviewSessionCard(
                 color = scheme.onSurface,
             )
 
-            SessionKvRow(
-                label = "活跃连接",
-                value = "$activeSessions",
-                onClick = onOpenTraffic,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SessionKvRow(
+                    label = "活跃连接",
+                    value = "$activeSessions",
+                    onClick = onOpenTraffic,
+                )
 
-            SessionKvRow(
-                label = "本会话总计",
-                value = "↑ ${formatTrafficBytes(uploadTotalBytes)}  ↓ ${formatTrafficBytes(downloadTotalBytes)}",
-                onClick = null,
-            )
+                SessionKvRow(
+                    label = "本会话总计",
+                    value = "↑ ${formatTrafficBytes(uploadTotalBytes)}  ↓ ${formatTrafficBytes(downloadTotalBytes)}",
+                    onClick = null,
+                )
 
-            SessionKvRow(
-                label = "规则规模",
-                value = if (rulesCount > 0) "$rulesCount 条" else "--",
-                onClick = onOpenRouting,
-            )
+                SessionKvRow(
+                    label = "规则规模",
+                    value = if (rulesCount > 0) "$rulesCount 条" else "--",
+                    onClick = onOpenRouting,
+                )
+            }
 
             Spacer(modifier = Modifier.height(2.dp))
             HorizontalDivider(thickness = 0.75.dp, color = ext.hairline)
@@ -113,7 +117,7 @@ internal fun OverviewSessionCard(
                 summary = tunSummary,
                 active = tunActive,
                 dotColor = ext.success,
-                onClick = onOpenSettings,
+                onClick = onOpenTunSettings,
             )
 
             ActionIngressButton(
@@ -121,7 +125,7 @@ internal fun OverviewSessionCard(
                 summary = inboundSummary,
                 active = protoCount > 0,
                 dotColor = scheme.primary,
-                onClick = onOpenSettings,
+                onClick = onOpenInboundSettings,
             )
         }
     }
@@ -133,10 +137,12 @@ private fun SessionKvRow(
     value: String,
     onClick: (() -> Unit)?,
 ) {
+    val ext = NexusTheme.colors
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (onClick != null) Modifier.heightIn(min = 48.dp) else Modifier)
             .clip(RoundedCornerShape(8.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -158,6 +164,14 @@ private fun SessionKvRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (onClick != null) {
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = ext.muted,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 

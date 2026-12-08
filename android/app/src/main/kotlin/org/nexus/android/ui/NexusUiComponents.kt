@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -162,6 +167,10 @@ fun OpticalSegmentedControl(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(slotShape)
+                        .semantics {
+                            this.selected = selected
+                            role = Role.Tab
+                        }
                         .clickable(enabled = enabled && !selected) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(key)
@@ -181,6 +190,23 @@ fun OpticalSegmentedControl(
             }
         }
     }
+}
+
+@Composable
+internal fun SegmentedSubTabBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = remember(tabs) { tabs.mapIndexed { idx, label -> idx.toString() to label } }
+    val safeIndex = selectedIndex.coerceIn(0, tabs.lastIndex.coerceAtLeast(0))
+    OpticalSegmentedControl(
+        options = options,
+        selectedKey = safeIndex.toString(),
+        onSelect = { key -> key.toIntOrNull()?.let(onSelect) },
+        modifier = modifier,
+    )
 }
 
 /**

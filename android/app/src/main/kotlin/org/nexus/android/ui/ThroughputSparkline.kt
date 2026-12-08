@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +58,7 @@ fun ThroughputSparklineCard(
     uploadSamples: List<Long>,
     onsetMarkers: List<SparklineOnset> = emptyList(),
     onClick: (() -> Unit)? = null,
+    fillHeight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
@@ -101,7 +104,7 @@ fun ThroughputSparklineCard(
             .semantics { contentDescription = a11ySummary },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            modifier = (if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (largeFont) {
@@ -161,7 +164,10 @@ fun ThroughputSparklineCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(144.dp)
+                    .then(
+                        if (fillHeight) Modifier.heightIn(min = 144.dp).weight(1f)
+                        else Modifier.height(144.dp),
+                    )
                     .clipToBounds()
                     .drawWithCache {
                         val baselineY = size.height - 1f

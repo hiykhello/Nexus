@@ -2,6 +2,7 @@ package org.nexus.android.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,10 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -139,7 +137,7 @@ internal fun CoreLogLevelDropdownPill(
             color = MaterialTheme.colorScheme.primaryContainer,
         ) {
             Text(
-                text = "${currentLevel.uppercase()} ▾",
+                text = "级别: ${currentLevel.uppercase()} ▾",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -151,7 +149,7 @@ internal fun CoreLogLevelDropdownPill(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             CORE_LOG_LEVELS.forEach { lvl ->
@@ -181,11 +179,11 @@ internal fun LogLevelDropdownPill(
 ) {
     val ext = NexusTheme.colors
     val (pillBg, pillFg, pillText) = when (selectedLevel) {
-        "error" -> Triple(ext.dangerContainer, ext.danger, "ERROR ▾")
-        "warn" -> Triple(ext.warningContainer, ext.warning, "WARN ▾")
-        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "INFO ▾")
-        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "DEBUG ▾")
-        else -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurface, "全部 ▾")
+        "error" -> Triple(ext.dangerContainer, ext.danger, "筛选: ERROR ▾")
+        "warn" -> Triple(ext.warningContainer, ext.warning, "筛选: WARN ▾")
+        "info" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, "筛选: INFO ▾")
+        "debug" -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, "筛选: DEBUG ▾")
+        else -> Triple(ext.insetSurface, MaterialTheme.colorScheme.onSurface, "筛选: 全部 ▾")
     }
 
     Box {
@@ -208,7 +206,7 @@ internal fun LogLevelDropdownPill(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { onExpandedChange(false) },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             LOG_LEVELS.forEach { lvl ->
@@ -287,7 +285,10 @@ private fun parseLogEntry(raw: String): ParsedLogEntry {
 }
 
 @Composable
-internal fun LogLineRow(line: String) {
+internal fun LogLineRow(
+    line: String,
+    onCopy: ((String) -> Unit)? = null,
+) {
     val ext = NexusTheme.colors
     val parsed = remember(line) { parseLogEntry(line) }
     val (badgeBg, badgeFg, rowBg) = when (parsed.level) {
@@ -297,9 +298,17 @@ internal fun LogLineRow(line: String) {
         else -> Triple(ext.insetSurface, ext.muted, ext.wellSurface)
     }
 
+    val rowShape = RoundedCornerShape(12.dp)
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onCopy != null) Modifier.heightIn(min = 48.dp) else Modifier)
+            .clip(rowShape)
+            .then(
+                if (onCopy != null) Modifier.clickable(onClickLabel = "复制日志") { onCopy(line) }
+                else Modifier,
+            ),
+        shape = rowShape,
         color = rowBg,
     ) {
         Row(
@@ -341,6 +350,14 @@ internal fun LogLineRow(line: String) {
                 color = if (parsed.level == "ERROR") ext.danger else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
+            if (onCopy != null) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = null,
+                    tint = ext.muted,
+                    modifier = Modifier.padding(top = 2.dp).size(14.dp),
+                )
+            }
         }
     }
 }

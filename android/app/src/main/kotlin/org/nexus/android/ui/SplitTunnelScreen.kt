@@ -281,7 +281,7 @@ fun SplitTunnelScreen(
             value = filter,
             onValueChange = { filter = it },
             placeholder = { Text("搜索应用", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(10.dp),
             leadingIcon = {
                 Icon(
                     painter = painterResource(R.drawable.ic_search),

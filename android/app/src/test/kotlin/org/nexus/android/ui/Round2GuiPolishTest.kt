@@ -78,6 +78,7 @@ class Round2GuiPolishTest {
         assertWcagAa("Paper Hero Standby onPrimary", scheme.onPrimary, scheme.primary)
         assertWcagAa("Paper Hero Starting onPrimaryContainer", scheme.onPrimaryContainer, scheme.primaryContainer)
         assertWcagAa("Paper Hero Connected onSurface on well", scheme.onSurface, well)
+        assertWcagAa("Paper Hero Error onError on error", scheme.onError, scheme.error)
         assertWcagAa("Paper Hero Error danger on container", ext.danger, ext.dangerContainer)
     }
 
@@ -86,6 +87,7 @@ class Round2GuiPolishTest {
         assertWcagAa("Obsidian EditorChoiceChip selected", ObsidianDarkColorScheme.onPrimaryContainer, ObsidianDarkColorScheme.primaryContainer)
         assertWcagAa("Obsidian Hero Standby onPrimary", ObsidianDarkColorScheme.onPrimary, ObsidianDarkColorScheme.primary)
         assertWcagAa("Obsidian Hero Connected onSurface on well", ObsidianDarkColorScheme.onSurface, ObsidianExtendedBase.wellSurface)
+        assertWcagAa("Obsidian Hero Error onError on error", ObsidianDarkColorScheme.onError, ObsidianDarkColorScheme.error)
         assertWcagAa("Obsidian Hero Error danger on container", ObsidianExtendedBase.danger, ObsidianExtendedBase.dangerContainer)
         assertWcagAa("Obsidian muted on inset", ObsidianExtendedBase.muted, ObsidianExtendedBase.insetSurface)
         assertWcagAa("Obsidian success on container", ObsidianExtendedBase.success, ObsidianExtendedBase.successContainer)
@@ -94,6 +96,7 @@ class Round2GuiPolishTest {
         assertWcagAa("Amber EditorChoiceChip selected", StudioAmberDarkColorScheme.onPrimaryContainer, StudioAmberDarkColorScheme.primaryContainer)
         assertWcagAa("Amber onPrimary on primary", StudioAmberDarkColorScheme.onPrimary, StudioAmberDarkColorScheme.primary)
         assertWcagAa("Amber Hero Connected onSurface on well", StudioAmberDarkColorScheme.onSurface, StudioAmberExtendedBase.wellSurface)
+        assertWcagAa("Amber Hero Error onError on error", StudioAmberDarkColorScheme.onError, StudioAmberDarkColorScheme.error)
         assertWcagAa("Amber Hero Error danger on container", StudioAmberExtendedBase.danger, StudioAmberExtendedBase.dangerContainer)
         assertWcagAa("Amber protocolTls on container", StudioAmberExtendedBase.protocolTls, StudioAmberExtendedBase.protocolTlsContainer)
     }

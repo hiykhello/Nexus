@@ -1,7 +1,8 @@
 package org.nexus.android.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,10 +43,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.ui.theme.NexusTheme
@@ -68,6 +73,8 @@ fun LogsScreen(
     modifier: Modifier = Modifier,
 ) {
     val ext = NexusTheme.colors
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var pauseAutoScroll by rememberSaveable { mutableStateOf(false) }
     var selectedDomain by rememberSaveable { mutableStateOf("all") }
@@ -75,9 +82,27 @@ fun LogsScreen(
     var coreLevelMenuExpanded by remember { mutableStateOf(false) }
     var activeCoreLevel by rememberSaveable(coreLogLevel) { mutableStateOf(coreLogLevel) }
     var coreLevelNote by remember { mutableStateOf("") }
+    var copyFeedbackNonce by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val isAtBottom by remember(listState) { derivedStateOf { !listState.canScrollForward } }
     var isUserDragging by remember { mutableStateOf(false) }
+
+    val onCopyLogLine: (String) -> Unit = remember(context, haptic) {
+        { text ->
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            context.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("nexus-log", text))
+            coreLevelNote = "已复制日志"
+            copyFeedbackNonce++
+        }
+    }
+
+    LaunchedEffect(copyFeedbackNonce) {
+        if (copyFeedbackNonce > 0) {
+            delay(2_000L)
+            if (coreLevelNote == "已复制日志") coreLevelNote = ""
+        }
+    }
 
     val visibleLogs = remember(logs, logSearch, logLevel, selectedDomain) {
         val q = logSearch.trim().lowercase()
@@ -140,7 +165,7 @@ fun LogsScreen(
                 onValueChange = onLogSearchChange,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(10.dp),
                 placeholder = { Text("搜索…") },
                 leadingIcon = {
                     Icon(
@@ -204,8 +229,9 @@ fun LogsScreen(
 
         if (coreLevelNote.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = ext.wellSurface,
+                border = BorderStroke(0.75.dp, ext.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -235,9 +261,9 @@ fun LogsScreen(
         } else {
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = ext.cardSurface,
-                border = BorderStroke(0.5.dp, ext.hairline),
+                border = BorderStroke(0.75.dp, ext.hairline),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     FlowRow(
@@ -334,7 +360,7 @@ fun LogsScreen(
                             key = { it.seq },
                             contentType = { "log_line" },
                         ) { entry ->
-                            LogLineRow(line = entry.text)
+                            LogLineRow(line = entry.text, onCopy = onCopyLogLine)
                         }
                     }
                 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,17 +16,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.nexus.android.R
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
@@ -127,6 +135,58 @@ internal fun AndroidInboundProtoTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+internal fun InboundListenEditRow(
+    label: String,
+    draft: String,
+    saved: String,
+    defaultListen: String,
+    onDraftChange: (String) -> Unit,
+    onCopy: () -> Unit,
+    onResetDefault: () -> Unit,
+    onApply: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                label = { Text(label) },
+                shape = RoundedCornerShape(10.dp),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onCopy,
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+                Icon(painterResource(R.drawable.ic_copy), contentDescription = "复制地址", modifier = Modifier.size(18.dp))
+            }
+            if (draft.trim() != defaultListen || saved.trim() != defaultListen) {
+                IconButton(
+                    onClick = onResetDefault,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = "恢复默认端口", modifier = Modifier.size(18.dp))
+                }
+            }
+            OutlinedButton(
+                enabled = draft.trim().isNotEmpty() && draft.trim() != saved,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+                onClick = onApply,
+            ) {
+                Text("应用")
+            }
         }
     }
 }

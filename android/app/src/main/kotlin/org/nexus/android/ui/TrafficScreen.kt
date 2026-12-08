@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -56,15 +57,19 @@ fun TrafficScreen(
     modifier: Modifier = Modifier,
 ) {
     val layoutDirection = LocalLayoutDirection.current
-    val startPad = contentPadding.calculateStartPadding(layoutDirection) + 16.dp
-    val endPad = contentPadding.calculateEndPadding(layoutDirection) + 16.dp
+    val insetStart = contentPadding.calculateStartPadding(layoutDirection)
+    val insetEnd = contentPadding.calculateEndPadding(layoutDirection)
+    val startPad = insetStart + 16.dp
+    val endPad = insetEnd + 16.dp
     val topPad = contentPadding.calculateTopPadding() + 8.dp
     val bottomPad = contentPadding.calculateBottomPadding()
+    val childPadding = PaddingValues(start = insetStart, end = insetEnd, top = 4.dp, bottom = bottomPad)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .consumeWindowInsets(contentPadding),
+            .consumeWindowInsets(contentPadding)
+            .imePadding(),
     ) {
         SegmentedSubTabBar(
             tabs = TRAFFIC_SUB_TABS,
@@ -91,7 +96,7 @@ fun TrafficScreen(
                 onBypassPackage = onBypassPackage,
                 onDiagnoseHost = onDiagnoseHost,
                 windowSizeClass = windowSizeClass,
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad),
+                contentPadding = childPadding,
                 downloadRateBps = downloadRateBps,
                 uploadRateBps = uploadRateBps,
                 modifier = Modifier.weight(1f),
@@ -105,7 +110,7 @@ fun TrafficScreen(
                 onLogLevelChange = onLogLevelChange,
                 onRefreshLogs = onRefreshLogs,
                 onShareLogs = onShareLogs,
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad),
+                contentPadding = childPadding,
                 running = running,
                 sseStreaming = sseStreaming,
                 coreLogLevel = coreLogLevel,

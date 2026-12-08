@@ -118,6 +118,8 @@ internal fun NexusRootScreen(
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var showQuickCommand by rememberSaveable { mutableStateOf(false) }
     var quickCommandInitialQuery by rememberSaveable { mutableStateOf("") }
+    var settingsFocusTarget by rememberSaveable { mutableStateOf<SettingsSectionTarget?>(null) }
+    var settingsFocusNonce by rememberSaveable { mutableIntStateOf(0) }
     var diagnostic by remember { mutableStateOf("") }
 
     LaunchedEffect(externalToast) {
@@ -224,7 +226,10 @@ internal fun NexusRootScreen(
                     CompactBottomChrome(
                         tabs = tabs,
                         selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it },
+                        onSelectTab = { idx ->
+                            settingsFocusTarget = null
+                            selectedTab = idx
+                        },
                     )
                 }
             },
@@ -289,7 +294,20 @@ internal fun NexusRootScreen(
                                     onOpenProxies = { selectedTab = NexusTab.PROXIES.ordinal },
                                     onOpenRouting = { selectedTab = NexusTab.ROUTING.ordinal },
                                     onOpenTraffic = { selectedTab = NexusTab.TRAFFIC.ordinal },
-                                    onOpenSettings = { selectedTab = NexusTab.SETTINGS.ordinal },
+                                    onOpenSettings = {
+                                        settingsFocusTarget = null
+                                        selectedTab = NexusTab.SETTINGS.ordinal
+                                    },
+                                    onOpenTunSettings = {
+                                        settingsFocusTarget = SettingsSectionTarget.TUN
+                                        settingsFocusNonce++
+                                        selectedTab = NexusTab.SETTINGS.ordinal
+                                    },
+                                    onOpenInboundSettings = {
+                                        settingsFocusTarget = SettingsSectionTarget.LOCAL_INBOUNDS
+                                        settingsFocusNonce++
+                                        selectedTab = NexusTab.SETTINGS.ordinal
+                                    },
                                 )
 
                                 NexusTab.PROXIES -> ProxiesScreen(
@@ -359,6 +377,9 @@ internal fun NexusRootScreen(
                                     onOpenDiagnostics = { showDiagnostics = true },
                                     workspaceState = workspaceState,
                                     workspaceActions = workspaceActions,
+                                    focusTarget = settingsFocusTarget,
+                                    focusNonce = settingsFocusNonce,
+                                    onConsumeFocus = { settingsFocusTarget = null },
                                 )
                             }
                         }
@@ -378,7 +399,11 @@ internal fun NexusRootScreen(
         heroState = heroState,
         downloadRateProvider = { telemetry.downloadRateBps },
         uploadRateProvider = { telemetry.uploadRateBps },
-        onSelectTab = { idx -> showSplitTunnel = false; selectedTab = idx },
+        onSelectTab = { idx ->
+            showSplitTunnel = false
+            settingsFocusTarget = null
+            selectedTab = idx
+        },
         onStartStop = { onStartStop(running) },
         onOpenQuickCommand = { quickCommandInitialQuery = ""; showQuickCommand = true },
         scaffoldContent = scaffoldContent,
