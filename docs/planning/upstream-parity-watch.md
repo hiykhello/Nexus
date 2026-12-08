@@ -34,7 +34,7 @@
 
 | 上游仓库 | 跟踪分支 | 当前水位 Commit | 已落地对照基线 | 待追踪候选项（验证稳定后直修接入） |
 | --- | --- | --- | --- | --- |
-| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `10f38883`（2026-12-06） | 7 类顶层 `endpoints`、全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、FakeIP 瞬时写入重试、切网清理活跃 UDP 与 DHCP DNS 绑定、入站 UDP 缓冲调优、DoH2/DoH3/Naive H3 连接池硬化 | 新版 Android/Apple NE 睡眠恢复、Tailscale 重认证交互 |
+| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `10f38883`（2026-12-08 复核） | 7 类顶层 `endpoints`、全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、FakeIP 瞬时写入重试与 TUN FakeIP UDP 代理、EDNS0 标准选项与并发双栈 DNS、`RuntimeRouteMode` 隔离、默认 PQ 浏览器指纹与 pin-only 叶证书验证、Windows Wintun 事件唤醒与即时关闭唤醒 | 新版 Android/Apple NE 睡眠恢复、Tailscale 重认证交互 |
 | **SagerNet/sing-tun** | `dev` | `95b95fdb`（2026-12-06） | 全平台 TUN、`ENOBUFS`/`ENOMEM`/`EINTR` 全链路可恢复读/写、`nftables` `NFT_EXPR_BITWISE` 掩码保留外部 `fwmark`、link-local 绕过与 `include_uids`/路由过滤优先于 53 端口劫持、禁止伪造 FakeIP ICMP 回包 | `strict_route` 禁用协议族不可达规则演进 |
 | **XTLS/Xray-core** | `main` | `919d0ae8`（2026-11-30） | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片；底层已备 `ML-KEM-768` 与 `ML-DSA-44/65/87` 原语 | `FinalMask` 正交外层流量遮罩、REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`） |
 | **MetaCubeX/mihomo** | `Alpha` | `88001617`（2026-12-04） | Clash YAML 导入、Provider 刷新、FakeIP 热重载保活、Linux `/proc` `ENOENT`/`ESRCH` 安全扫描、DERP WebSocket 101 严格校验、ShadowTLS v3 多记录 PQ ClientHello、TUIC ECH 重试、切网取消在途 DNS 查询 | `Alpha` 分支后续增量与桌面代理绕过边角 |
@@ -102,3 +102,11 @@
 16. **直连 UDP 每流有界 `(domain, port)` 缓存**（`Hysteria2 #1728`）：新增 `net::UdpDomainCache`（16 项 LRU、30s TTL、路由/切网版本同步与发送失败失效），接入 `stream_datagrams::Server` 与 SOCKS5 `udp_ordered()`。
 17. **Tailscale 停机窗口拦截与完整状态清理**（`Tailscale f1f5ef11 / 717ac8d7`）：`MapSink`/`control_application::run` 检查 `stopping`、`Device::closed_` 拒收停机后 `install`、`Runtime::cancel_all` 同步取消 `/key` 连接与退避定时器、失败唤醒待决 `/machine/set-dns`。
 18. **Tailscale DERP `CallMeMaybe` 与未知端点动态 NAT 穿透**（`Tailscale 87e4d400`）：`discovery.cppm` 实现 `CallMeMaybe`（`0x03`）编解码并经 DERP 对端点未知的 peer 限速发送，`Device::deliver_relay` 拦截分发 Disco 帧，`Paths::receive` 先验签解密再接纳有效新源 Ping。
+
+## 六、Round 3 全量比对与直修记录（2026-12-08）
+
+对照 `SagerNet/sing-box` 全链路 DNS、TUN、路由模式、TLS 与代理协议边界完成第三轮实查并直修落地（提交 `5a1c165`、`5d46b67`、`ed6f9dd`）：
+
+1. **DNS EDNS0、FakeIP、DoH 与双栈并发**（`5a1c165`）：响应校验与缓存放行常见标准服务端 EDNS0 选项（`COOKIE=10`、`PADDING=12`、`EDE=15`）及 `DO=1`（仍拒绝未知选项与错配 ECS）；本地合成传输（`hosts`/`mdns`/本地 `tailscale`）回显最小 OPT 记录；FakeIP 接受 `AD|CD`/下划线/`DO=1`/入站 EDNS0 并在未配 `ipv6-pool` 时对 `AAAA` 返回合成 `NOERROR/NODATA`；本地 hosts 跳过合法带作用域链路本地 IPv6；DoH 剥离 `Content-Type` 附加参数；`CoalescedDualResolver` 改用 `capy::when_all` 并发执行 `A`/`AAAA` 解析（实测 25ms RTT 场景冷解析延迟 `-49.3%`）。
+2. **路由模式一致性、TUN FakeIP UDP 代理、嗅探与跨平台唤醒**（`5d46b67`）：`RuntimeRouteMode` 在 `select`/健康选路/在线 TUN 重载间保持单一共享指针并挂载至 `endpoint_server`，跨模式切换/重启保留显式 `global-outbound` 并在变更时清空 DNS 缓存，防止 `hijack-dns` 场景下规则级选项泄漏到 `global`/`direct` 模式；支持 IP 目标 TCP 的 `sniff`+`resolve`、纯 UDP 嗅探跳过 TCP 预读、服务端先发端口保留既有嗅探字段；补齐 `TunHost`/`TunFakeIp` 完整 FakeIP UDP 代理出站（含 UoT 封帧、回包地址重写、进程元数据与流量路由记录）与 `find-process` 生效；在 TCP worker、`TunHost`、`Hysteria2Host`、`TuicHost` 全量接入 `TrafficRegistry::set_close_wake` 即时关闭唤醒，并以 Wintun 读事件 + `capy::BoundWake<corosio::io_context>` 替代 Windows `TunEventWait` 空桩。
+3. **默认 PQ 浏览器指纹、pin-only 叶证书验证与协议收口**（`ed6f9dd`）：浏览器/随机 uTLS 指纹未显式指定 `key-exchange` 时默认启用 `X25519MLKEM768`，HTTP CONNECT 与 Naive TLS 尊重配置的 `key-exchange`；`certificate_trust.cpp` 支持自签/无锚叶证书的 pin-only 叶证书/SPKI SHA-256 验证并强制校验有效期（拒绝过期、错钉与仅中间证书命中）；修正固定 UDP 入站与 H3 `CONNECT-UDP` 的 UoT 请求封帧、Mux/H2Mux 停机排空屏障、TUIC/MASQUE/OpenVPN 多候选端点遍历及 Hysteria 2 物理/分层双层静默检查，并统一接入 `WorkerEpoch`/`reap_context`/`pinned_egress` 同时裁剪 22 组死隧道存根。

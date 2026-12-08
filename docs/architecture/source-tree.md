@@ -20,7 +20,7 @@ Nexus/
 ├── tests/                     # 单元/夹具/E2E 验证套件与 mcpp 隔离测试
 ├── mcpp/                      # 目标平台视图与嵌入式消费者包
 ├── scripts/                   # 行数门禁、代码生成、Web 嵌入与多端打包脚本
-├── desktop/                   # Linux/macOS/Windows Slint C++26 桌面端
+├── desktop/                   # Linux/macOS/Windows Slint C++26 桌面端（零虚派发 / 零 Pimpl / 零 OS 宏）
 ├── android/                   # Android App 与 Kotlin CoreBridge
 ├── apple/                     # macOS/iOS Swift 6 Package 与 MenuBar/Tunnel App
 ├── web/                       # Web 控制台前端工程
@@ -33,7 +33,7 @@ Nexus/
 
 ### Layer 1 · `src/base/`（基础设施与平台原语）
 - **独立 mcpp 叶子包**：
-  - `src/base/containers/`（`containers`）：`inplace_vector`、`byte_ring`、`ring_queue`、`flat_hash_map`、`flat_id_map`、`lru_slab`、`cache_index`、`containers::erase`。
+  - `src/base/containers/`（`containers`）：`inplace_vector`、`byte_ring`、`ring_queue`、`swiss_group`、`flat_hash_map`（`FlatHashMap` / `FlatStringMap`）、`flat_hash_set`、`flat_id_map`、`lru_slab`、`cache_index`、`containers::erase`。
   - `src/base/functional/`（`functional`）：`function_ref`、`move_only_function`、`copyable_function`。
   - `src/base/utility/`（`utility`）：`atomic_shared_ptr`、`scope_exit`、`secure_zero`、`tls_fingerprint`。
   - `src/base/encoding/`（`encoding`）：`base64`、`base64_key`、`endian`、`hex`、`json`。
@@ -63,7 +63,7 @@ Nexus/
 - `src/app/config/`：主配置 KDL 2.0 解析与严格校验（`schema-version 1`）。
 - `src/app/provider/`：外部订阅转换（`sing-box` JSON / `.ovpn`）与四端 Workspace v2 合成与端到端加密同步。
 - `src/app/control_api/`：本地 `NEXUS/1` IPC、`/v1/*` HTTP REST/SSE/WebSocket 控制面、OpenMetrics `/metrics` 与嵌入式 Web 控制台资源。
-- `src/app/tools/`：CLI 子命令、C ABI 导出（`core_c_api.cpp`）、多后端运行时编排（`proxy_run.cppm`）、`OpenVpnServerRuntime` 与统一 `EndpointSystemTunRuntime`。
+- `src/app/tools/`：CLI 子命令、C ABI 导出（`core_c_api.cpp`）、多后端运行时编排（`proxy_run.cppm`）、跨平台 TUN 公共运行态与事件唤醒（`tun_device_runtime_common.cppm`、`tun_event_wait_{linux,posix,windows}.*`）、`OpenVpnServerRuntime` 与统一 `EndpointSystemTunRuntime`。
 
 ---
 

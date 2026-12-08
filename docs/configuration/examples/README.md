@@ -32,7 +32,7 @@ dns {
 
 - `final` 可省略（默认首个服务器）；`udp`/`tcp` 默认端口 53，UDP 截断自动回退 TCP。
 - 域名型上游须通过 `domain-resolver` 指定显式引导服务器，启动前检查缺失引用与循环依赖；数值地址不得声明 `domain-resolver`。
-- `strategy` 支持 `prefer_ipv4`、`prefer_ipv6`、`ipv4_only` 与 `ipv6_only`；`disable-cache #true` 可禁用显式上游缓存；`edns #true` 为显式 UDP/TCP 上游启用无选项 1232B EDNS(0)。
+- `strategy` 支持 `prefer_ipv4`、`prefer_ipv6`、`ipv4_only` 与 `ipv6_only`（双栈查询并发执行）；`disable-cache #true` 可禁用显式上游缓存；`edns #true` 启用 1232B EDNS(0)（响应校验放行常见标准服务端选项 `COOKIE=10`/`PADDING=12`/`EDE=15` 与 `DO=1`，`hosts`/`mdns`/本地 `tailscale` 自动回显最小 OPT 记录）。
 
 ## 3. 成对 Client / Server 示例
 
@@ -42,7 +42,7 @@ dns {
 - [paired/server.kdl](paired/server.kdl)：对应的 VLESS/TLS 入站、受限 `direct` 出站与目标拒绝规则。
 - [paired/rules/blocked.kdl](paired/rules/blocked.kdl) 与 [paired/rules/private.kdl](paired/rules/private.kdl)：谓词规则集（`schema-version 2`）。
 
-部署前须替换文档占位域名/地址（`edge.example.net`、`192.0.2.*`）并自行生成、保护对应 `0600` 凭据文件（UUID、TLS 证书与私钥、控制面 token）；仓库不随附真实凭据。TLS 出站默认采用 X25519，可配置 `key-exchange "x25519-mlkem768"`（支持回退 X25519）或 `"x25519-mlkem768-only"`；在 `vless` / `shadowsocks` 等出站中可通过 `bootstrap-resolver` 指定节点域名解析器。
+部署前须替换文档占位域名/地址（`edge.example.net`、`192.0.2.*`）并自行生成、保护对应 `0600` 凭据文件（UUID、TLS 证书与私钥、控制面 token）；仓库不随附真实凭据。未设指纹或使用 `native` 时 TLS 出站默认采用 `x25519`，配置浏览器/随机 `fingerprint` 且省略 `key-exchange` 时默认启用后量子 `"x25519-mlkem768"`（可显式设为 `"x25519"` 或 `"x25519-mlkem768-only"`）；在 `vless` / `shadowsocks` 等出站中可通过 `bootstrap-resolver` 指定节点域名解析器。
 
 ### Trojan 成对示例（`trojan/`）
 

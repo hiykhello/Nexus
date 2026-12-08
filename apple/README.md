@@ -20,16 +20,18 @@
     - `PeerCodeSignVerifier`：macOS 阶段 A 特权 Daemon 的纵深安全验签边界（校验 `getpeereid` UID、`LOCAL_PEERPID` 与 `csops` `CS_VALID | CS_RUNTIME` + 20 字节 CDHash 及配置文件 SHA-256 摘要）；
     - `NetworkPathWatcher`：基于 `Network.framework` `NWPathMonitor` 监控真实物理网口（过滤自身 `utunX`）、计费/受限状态并推送 `network-change`；
     - `TunnelSettingsBuilder`、`UtunPassthroughAdapter` & `NexusPacketTunnelProvider`：生成 `NEPacketTunnelNetworkSettings`（双栈地址、排除私网与 `224.0.0.251/32` mDNS/AirDrop 保护、`NEDNSSettings` `matchDomains = [""]`、可选 `NEProxySettings` HTTP/HTTPS 代理）并承载 `< 50 MiB` 内存纪律下的扩展生命周期；
-    - `DaemonManager` & `LoginItemManager`：统一封装阶段 A（`SMAppService.daemon` 持久授权 / 按次提权，策略持久化于 SQLite `host_kv`，零 `UserDefaults`）与阶段 B（`NETunnelProviderManager`）生命周期。
+    - `DaemonManager` & `LoginItemManager`：封装阶段 A（`SMAppService.daemon` 持久授权 / 按次 AppleScript 提权，策略持久化于 SQLite `host_kv`，零 `UserDefaults`）与开机自启（`SMAppService.mainApp`），并声明 `AppleTunnelBackend.networkExtension` 模式以衔接 Xcode 阶段 B System Extension。
 - `NexusSharedUI`（跨 macOS / iOS 共享原生极简 SwiftUI 组件）：
-  - `NexusThemeEnvironment` & `NexusThemeComponents`（四档外观主题：跟随系统 / 浅色 / 深色 / 琥珀，静谧灰绿 WCAG AA 双色通道、原生分段主题选择器、4 档语义延迟胶囊、Signal Emerald 状态指示与 `ActionErrorBanner`）、`CommandPaletteView`（`⌘K` 全局命令与内联域名诊断面板）、`LatencySpectrumBar`（策略组 5 档延迟光谱条 + P50、单 50% 基准线双轨吞吐折线与连接流量占比微条）、`OverviewHeaderControls`、`OverviewMetricsCard`、`OverviewSessionCard` & `OverviewNoticesStack`（一屏 `1+2` 主控英雄卡、双轨波形与会话概况/直达按钮）、`ProxiesGroupsView`、`WorkspaceView`、`NodeEndpointEditorSheet` & `NodeEndpointFormSections`（全协议代理节点与 5 类 L3 端点手动编辑及 `.ovpn` 文件/文本导入）、`RulesDnsView`、`ConnectionsView` & `ConnectionDetailCard` 与 `LogsPane`。
+  - `NexusThemeEnvironment` & `NexusThemeComponents`（四档外观主题：跟随系统 / 浅色 / 深色 / 琥珀，静谧灰绿 WCAG AA 双色通道、`NexusBrandMark` 品牌标识、原生分段主题选择器、4 档语义延迟胶囊、Signal Emerald 状态指示与 `ActionErrorBanner`）、`CommandPaletteView`（`⌘K` 全局命令与内联域名诊断面板）、`LatencySpectrumBar`（策略组 4 段语义延迟光谱条与 `TrafficShareMicroBar` 流量占比微条）、`OverviewHeaderControls`、`OverviewMetricsCard`（`DualSeriesAreaSparkline` 双轨平滑曲线波形与基线网格）、`OverviewSessionCard`（`OverviewGoldenSplitLayout` 62:38 等高黄金分割布局、`< 840pt` 自动堆叠与设置页 TUN/入站跳转）& `OverviewNoticesStack`（一屏 `1+2` 主控英雄卡）、`ProxiesGroupsView`、`WorkspaceView`、`NodeEndpointEditorSheet` & `NodeEndpointFormSections`（全协议代理节点与 5 类 L3 端点手动编辑及 `.ovpn` 文件/文本导入）、`RulesDnsView`、`ConnectionsView` & `ConnectionDetailCard` 与 `LogsPane`（iOS `>= 44pt` 触控热区与逐行日志复制）。
 - `NexusMenuBarApp`（macOS 菜单栏常驻应用 + iOS/iPadOS 自适应主壳）：
-  - `NexusAppModel`、`NexusAppModelActions`、`NexusAppModelWorkspaceActions`、`NexusAppModelNodeActions` & `NexusAppModelPalette`（`@MainActor @Observable` 统一状态、应用容器静默目录管理、主题偏好 `host_kv` 持久化与多路复用 WS/SSE 生命周期）、`MenuBarPopoverView`（极简原生菜单栏面板：状态与开关、模式分段切换、当前节点选择与主窗口/退出入口）、`DashboardView`（`NavigationSplitView` + `⌘K` 命令面板 / `⌘F` 页内查找 / `⌘R` / `⌘1..5`）、`SettingsView`（原生分段主题切换/本地代理/开机自启/TUN/钥匙串访问密钥/存储与折叠高级区）与 `NexusApp`。
+  - `NexusAppModel`、`NexusAppModelActions`、`NexusAppModelWorkspaceActions`、`NexusAppModelNodeActions` & `NexusAppModelPalette`（`@MainActor @Observable` 统一状态、应用容器静默目录管理、主题偏好 `host_kv` 持久化与多路复用 WS/SSE 生命周期）、`MenuBarPopoverView`（极简原生菜单栏面板：状态与开关、模式分段切换、当前节点选择与主窗口/退出入口）、`DashboardView`（`NavigationSplitView` + `⌘K` 命令面板 / `⌘F` 页内查找 / `⌘R` / `⌘1..5`）、`SettingsView`（原生分段主题切换/本地代理/开机自启/TUN/钥匙串访问密钥/存储、基于 `ScrollViewReader` 的 TUN/入站锚点跳转与折叠高级区）与 `NexusApp`。
 
-## 在 macOS 上运行单测与构建
+## 在 macOS 上运行单测、构建与打包
 
 ```bash
 ./scripts/build-apple.sh
+# 打包 macOS 发行包时自动生成 AppIcon.icns：
+./scripts/package-macos-release.sh
 ```
 
 > 正式分发 `NEPacketTunnelProvider` System Extension（阶段 B）需在 Xcode 工程中配置 App Group、`com.apple.developer.networking.networkextension` entitlement 与 Developer ID / App Store 签名。

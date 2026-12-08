@@ -27,4 +27,4 @@ Hello 最终 key share、扩展顺序和 padding 确定后才计算 binder；PSK
 
 ## 验证与成本边界
 
-独立互操作与单元测试覆盖双散列 binder/票据参考核验、OpenSSL 双端与 Go 五组密钥交换的认证与 1-RTT 恢复、直接握手与 HRR、服务端拒票后的完整 PKI 回退、坏 binder/索引/散列/SNI/ALPN/凭据/过期负例，以及分配失败后同缓存新 owner 恢复。普通无恢复路径保持既有对象布局不变；当前协议层明确不启用 0-RTT early data，也不向对端通告未支持的 `early_data` 能力。QUIC 1-RTT 恢复接口见[QUIC 会话恢复](quic-resumption.md)。
+独立互操作与单元测试覆盖双散列 binder/票据参考核验、OpenSSL 双端与 Go 五组密钥交换的认证与 1-RTT 恢复、直接握手与 HRR、服务端拒票后的完整 PKI 回退、坏 binder/索引/散列/SNI/ALPN/凭据/过期负例，以及分配失败后同缓存新 owner 恢复。普通无恢复路径保持既有对象布局不变；当前协议层明确不启用 0-RTT early data，也不向对端通告未支持的 `early_data` 能力。QUIC 1-RTT / 0-RTT 恢复接口见[QUIC 会话恢复](quic-resumption.md)。

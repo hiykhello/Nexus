@@ -12,7 +12,7 @@
 
 [反查、嗅探和动作时序](routing-metadata.md)记录元数据来源隔离、规则语义边界与验收步骤。
 
-[配置规范](../configuration/spec.md)定义了有序主规则对具名规则集的引用语法；[控制面](control-api.md)负责展示已提交代次与 selector 操作，不改变本引擎的匹配顺序。
+[配置规范](../configuration/spec.md)定义了有序主规则对具名规则集的引用语法；[控制面](control-api.md)负责展示已提交代次、策略组选择与运行期路由模式（`RuntimeRouteMode`），不改变本引擎在 `rule` 模式下的匹配顺序。
 
 ## 字段流水线与顺序
 
@@ -41,7 +41,7 @@
 
 优先评估由明确的 owner 管理快照和读者生命周期；必须满足[共享所有权规范](../development/cpp-guidelines.md#共享所有权)后，才考虑使用 `std::atomic<std::shared_ptr<const Snapshot>>` 做 release-store/acquire-load。C++ 标准不保证该原子特化无锁，引用计数及析构也有开销。也可评估 epoch/RCU 或 hazard pointer：每个读者必须注册，协程跨线程挂起仍是活跃读者，旧代仅在最后借用结束后回收。监控长请求阻塞回收、限制同时存活的代次数及内存，处理 ABA、热更并发和关闭时回收；不能只原子替换裸指针后立即释放旧表。
 
-出站 selector 可有独立的原子选择状态；配置代次发布时核验选择对象与成员仍有效，明确已建立连接是否保持原出口。规则快照与 selector 更新的线性化范围要定义，不能暗示所有控制面与网络配置一次全局原子提交。
+出站 selector 与运行期路由模式（`RuntimeRouteMode`）拥有独立的原子状态：`RuntimeRouteMode` 在 `select`、健康选路与热重载（含在线 TUN 重载）期间保持单一共享指针（仅全量监听器换代时新建代次）并同步挂载至 `endpoint_server`，跨模式切换/重启保留显式 `global-outbound`，在活动模式或全局出站变更时自动清空 DNS 与反查缓存；在启用 `hijack-dns` 的 `global`/`direct` 模式下，规则级 `route-options`、直连整形、地址/端口覆写、`sniff_override_destination` 与非劫持超时严格隔离，绝不泄漏到 `global`/`direct` 流量。配置代次发布时核验选择对象与成员仍有效，明确已建立连接是否保持原出口。规则快照与 selector 更新的线性化范围要定义，不能暗示所有控制面与网络配置一次全局原子提交。
 
 ## 验收
 

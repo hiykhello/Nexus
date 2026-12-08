@@ -5,7 +5,7 @@ Nexus 自研完整的 TLS 1.3 / TLS 1.2 协议状态机与现代浏览器指纹�
 相关专题文档：
 - 浏览器指纹单一真源与离线审计：[uTLS 指纹引擎](utls-engine.md)
 - TLS 1.3 PSK_DHE 1-RTT 会话恢复：[TLS 会话恢复](tls-resumption.md)
-- QUIC 1-RTT 恢复：[QUIC 会话恢复](quic-resumption.md)
+- QUIC 1-RTT / 0-RTT 恢复：[QUIC 会话恢复](quic-resumption.md)
 - Linux 内核记录层卸载：[Linux kTLS 设计](ktls.md)
 - 密码学底座边界：[BoringSSL libcrypto 底座](boringssl-libcrypto.md)
 
@@ -13,8 +13,8 @@ Nexus 自研完整的 TLS 1.3 / TLS 1.2 协议状态机与现代浏览器指纹�
 
 | 层次 | 职责 |
 | --- | --- |
-| 密码学原语（`crypto`） | 封装静态 BoringSSL `libcrypto` 的随机数、SHA-256/384、HKDF、HMAC、AES-128/256-GCM、ChaCha20-Poly1305、X25519、ECDHE、RSA-PSS、ECDSA、Ed25519、ML-KEM-768 与 ML-DSA-44/65/87 |
-| 证书与身份验证（`tls.certificate_trust` / `tls.certificate_verify`） | 解析 PEM 信任包（支持系统信任根与显式 `ca-file`）及 DER 证书链，按显式时间与 SAN（DNS/IP，不回退 CN）执行严格链验证与签名核验，并支持 `cert-sha256` 指纹钉扎与证书热重载 |
+| 密码学原语（`crypto`） | 封装静态 BoringSSL `libcrypto` 的随机数、SHA-256/384、HKDF、HMAC、AES-128/256-GCM、ChaCha20-Poly1305、X25519、ECDHE、RSA-PSS、ECDSA、Ed25519、ML-KEM-768 与 ML-DSA-44/65/87（热路径优先使用栈分配 `EVP_AEAD_CTX_init` / `EVP_MD_CTX_init` / `HMAC_CTX_init` / `CBB_init_fixed`） |
+| 证书与身份验证（`tls.certificate_trust` / `tls.certificate_verify`） | 解析 PEM 信任包（支持系统信任根与显式 `ca-file`）及 DER 证书链，按显式时间与 SAN（DNS/IP，不回退 CN）执行严格链验证与签名核验；支持 `certificate-sha256`（端点别名 `peer-fingerprint`）叶证书 / SPKI 指纹钉扎与 pin-only 叶证书验证（无锚/自签叶证书命中叶指纹且在 `notBefore`/`notAfter` 有效期内方可通过，明确拒绝过期、错钉或仅中间证书命中）以及证书热重载 |
 | TLS 协议核心（`tls.*`） | 无 I/O 记录分帧（`record_stream`）、加密记录层（`record`）、有界握手分帧（`handshake`）、增量摘要（`transcript`）、密钥调度（`schedule`）、握手状态机（`client_session_handshake` / `server_handshake`）、`KeyUpdate`、`close_notify` 与告警处理 |
 | 浏览器指纹编排（`tls.browser_profiles` / `tls.fingerprint`） | 数据驱动构造真实 ClientHello（套件、扩展顺序、GREASE、padding、证书压缩、ALPS、GREASE ECH、TrustAnchors 与多槽 KeyShare） |
 | 扩展协议适配 | REALITY 编译期握手认证适配（`reality.client` / `reality.server`）、QUIC 加密级别密钥导出与传输参数接口、ECH 加密 ClientHello |
@@ -31,7 +31,7 @@ Nexus 自研完整的 TLS 1.3 / TLS 1.2 协议状态机与现代浏览器指纹�
 ### 2. 后量子密钥交换与签名
 
 - **混合密钥交换 `X25519MLKEM768`（[RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)，组 ID `0x11ec`）**：客户端与服务端均已支持直接握手与 HelloRetryRequest 重试；客户端 share 为 ML-KEM-768 公钥（1184B）拼接 X25519 公钥（32B），服务端 share 为 ML-KEM-768 密文（1088B）拼接 X25519 公钥（32B），64B 组合密钥送入标准密钥调度。ML-KEM 解封的隐式拒绝不作为认证依据，篡改密文会在后续记录解密与 Finished 校验阶段失败终止。
-- **多槽初始 KeyShare 与后量子签名**：支持最多 3 槽初始真实 KeyShare（覆盖 Firefox `X25519MLKEM768 + X25519 + P-256`）与基于 BoringSSL 的 `ML-DSA-44/65/87`（`0x0904`/`0x0905`/`0x0906`）`CertificateVerify` 签发与验签。
+- **多槽初始 KeyShare、浏览器指纹默认 PQ 与后量子签名**：支持最多 3 槽初始真实 KeyShare（覆盖 Firefox `X25519MLKEM768 + X25519 + P-256`）与基于 BoringSSL 的 `ML-DSA-44/65/87`（`0x0904`/`0x0905`/`0x0906`）`CertificateVerify` 签发与验签。配置浏览器或随机 uTLS `fingerprint`（`chrome`/`edge`/`firefox`/`safari`/`ios`/`android`/`random`）且未显式指定 `key-exchange` 时，自动默认启用 `X25519MLKEM768`（显式配置 `key-exchange "x25519"` 可覆盖）；HTTP CONNECT 与 NaiveProxy TLS 均尊重配置的 `key-exchange`，不再硬编码 X25519。
 
 ### 3. REALITY 与自定义认证钩子
 

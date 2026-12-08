@@ -16,7 +16,7 @@
 
 - **固定归档与精确补丁**：源码提交、SHA-256 校验和及跨平台汇编文件清单均由 `3rdparty/mcpp-index/pkgs/b/boringssl-crypto.lua` 与 `mcpp.lock` 统一固定，仅编译静态 `crypto` 目标。精确补丁 `3rdparty/patches/boringssl/mcpp-exact.patch` 确保 `x509_pubkey_changed` 在清理不支持算法错误时保留本地内存分配失败诊断。
 - **升级维护策略**：BoringSSL 上游不承诺长期 ABI 稳定，项目通过定期显式更新锁定提交与校验和跟进安全修复，并复跑全量密码向量与 TLS 互通测试。
-- **接口封装**：原始 BoringSSL C/C++ API 严格收敛于 `boringssl`（`3rdparty/modules/boringssl.cppm`）与 `crypto`（`src/base/crypto/`）内部，业务模块绝不直接接触裸 BoringSSL 句柄或宏定义。对象以 RAII 管理，依据函数返回值即刻转换为 `std::expected` 错误码，敏感密钥材料（私钥、共享秘密、派生密钥、kTLS blob）均为不可复制对象，移动后使源失效并在析构时通过 `crypto::cleanse`（`utility::secure_zero`）擦除。
+- **接口封装**：原始 BoringSSL C/C++ API 严格收敛于 `boringssl`（`3rdparty/modules/boringssl.cppm`）与 `crypto`（`src/base/crypto/`）内部，业务模块绝不直接接触裸 BoringSSL 句柄或宏定义。对象以 RAII 管理，依据函数返回值即刻转换为 `std::expected` 错误码，敏感密钥材料（私钥、共享秘密、派生密钥、kTLS blob）均为不可复制对象，移动后使源失效并在析构时通过 `crypto::cleanse`（`utility::secure_zero`）擦除；单次 AEAD、摘要/HMAC 快照及 ML-KEM-768 公钥序列化热路径（`src/base/crypto/crypto.cpp`、`mlkem.cpp`）直接采用栈上初始化原语（`EVP_AEAD_CTX_init`、`EVP_MD_CTX_init`、`HMAC_CTX_init`、`CBB_init_fixed`）配合 RAII 清理守卫，消除按操作堆分配。
 - **单密码库静态链接**：禁止任何传递依赖或平台适配层额外引入系统 OpenSSL 或第二份 BoringSSL，通过构建锁定与产物符号审计保证链接图纯净。
 
 ## `crypto` 模块原语约定

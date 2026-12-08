@@ -11,7 +11,7 @@
 统一使用 **Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules** 工具链能力，不为兼容旧工具链退回过时写法。项目不启用 `-freflection` / `<meta>`；配置与规则集的元数据映射统一采用显式静态表分发与 `hiykhello/glaze-kdl` 标准路径（`GLZ_REFLECTION26 = 0`）。
 
 基础词汇与高性能容器收拢在独立叶子包中：
-- `containers`（`src/base/containers/`）：`containers::inplace_vector`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab`、`cache_index`
+- `containers`（`src/base/containers/`）：`containers::inplace_vector`、`ring_queue`、`byte_ring`、`FlatHashMap` / `FlatStringMap`、`FlatHashSet`、`flat_id_map`、`lru_slab`、`cache_index`（访问器使用 C++23 显式对象参数 `this Self&` 与 `std::has_single_bit` 去重）
 - `functional`（`src/base/functional/`）：`functional::function_ref`、`functional::move_only_function`、`functional::copyable_function`
 - `utility`（`src/base/utility/`）：跨平台通用基础工具与指纹解析辅助
 
@@ -42,7 +42,7 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 ## 多态与静态分发
 
-项目自有的动态多态接口使用 `ngcpp/proxy` facade，明确所需能力、对象所有权、生命周期和异常保证。禁止在项目自有设计中以虚函数和继承实现动态多态，包括自定义虚接口及其覆写实现。对第三方已有虚接口进行必要适配时遵循外部接口要求。编译期可确定的能力优先用模板与 concept 表达，单签名回调按下文选择。
+项目自有的动态多态接口使用 `ngcpp/proxy` facade 或小对象函数指针表，明确所需能力、对象所有权、生命周期和异常保证。禁止在项目自有设计（涵盖 `src/` 与 `desktop/src/`，CI 强制校验零虚派发、零 `struct/class Impl` Pimpl 与零 OS `#if`）中以虚函数和继承实现动态多态，包括自定义虚接口及其覆写实现（如桌面端已将 `AsyncWorker` 与 `NativeTraySession` 收敛为 48 字节 SBO 与非虚平台钩子）。对第三方已有虚接口进行必要适配时遵循外部接口要求。编译期可确定的能力优先用模板与 concept 表达，单签名回调按下文选择。
 
 建模类型关系时先考虑组合，以成员对象表达持有和协作；当继承能清晰表达关系且不引入虚分派时，允许普通的非虚继承。不为了避免普通继承而引入不必要的类型擦除。
 
@@ -94,7 +94,7 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 热路径与有界队列的容器选择需兼顾容量上限与分配成本：
 - 编译期确定容量上限的小列表与扩展集合，使用 `containers::inplace_vector<T, N>`，优先调用 `try_push_back` / `try_emplace_back` 以显式处理满容量而不分配堆内存。
 - 运行时确定上限的有界队列与缓冲区，使用 `containers::ring_queue` 或 `containers::byte_ring`，显式返回满队/背压结果；单所有者结构无需引入无锁并发队列。
-- 需要高频增删与稳定查找的内部映射/LRU 结构，优先选用 `containers::flat_hash_map`、`containers::flat_id_map`、`containers::lru_slab` 与 `containers::cache_index`。
+- 需要高频增删与稳定查找的内部映射/LRU 结构，优先选用连续内存开放寻址的 `containers::FlatHashMap`、`containers::FlatStringMap`、`containers::FlatHashSet`、`containers::flat_id_map`、`containers::lru_slab` 与 `containers::cache_index`（替代节点式 `std::unordered_map`）。
 
 ## 结果检查与错误类型
 
@@ -120,7 +120,7 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 ## 协程与 facade 边界
 
-异步操作使用 `capy::task<T>` 建模，并显式表达成功与失败：底层 Corosio 传输边界使用 `capy::results<...>`（携带 `std::error_code`），协议与运行时边界转换为子系统 `std::expected<T, Error>` 或显式状态结构。
+异步操作使用 `capy::task<T>` 建模，并显式表达成功与失败：底层 Corosio 传输边界使用 `capy::results<...>`（携带 `std::error_code`），协议与运行时边界转换为子系统 `std::expected<T, Error>` 或显式状态结构。拨号、半关闭复位与全量流读写统一使用 `corosio::connect`、`corosio::socket_option::linger(true, 0)` 与 `capy::read` / `read_at_least` / `write`；将 `corosio::timeout` / `async_event::wait()` 与 `std::stop_source` 组合时优先使用零协程帧 `net::OperationToken`（`src/net/socket/operation_token.cppm`）；密码学单次操作热路径优先使用栈分配 BoringSSL 上下文（`EVP_AEAD_CTX_init`、`EVP_MD_CTX_init`、`HMAC_CTX_init`、`CBB_init_fixed`）。
 
 任务取消与超时须明确区分，由调用场景决定是否记为业务错误。协程所有者在析构前须确保取消信号已传播且挂起任务已排空，避免悬垂借用。
 

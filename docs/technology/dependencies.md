@@ -37,6 +37,11 @@
 - **HTTP/2**：采用无网络 I/O 的 [nghttp2](https://github.com/nghttp2/nghttp2)（`1.71.0`）静态核心库，支撑 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 与 `http-client-h2`，不引入其工具/示例及其附带 TLS/事件循环依赖。详见[HTTP 架构](../architecture/http.md)。
 - **QUIC 与 HTTP/3**：采用无网络 I/O 的 [ngtcp2](https://github.com/ngtcp2/ngtcp2)（`1.26.0`）与 [nghttp3](https://github.com/ngtcp2/nghttp3)（`1.19.0`）静态核心库，配合自研 TLS 引擎与共享 UDP 传输层支撑 Hysteria 2（含独立维护的 Brutal 拥塞控制与 PMTUD 重启补丁）、TUIC v5、Naive H3、MASQUE 与 DoQ/DoH3。详见[QUIC 依赖边界](../build/quic-dependencies.md)。
 
+## 桌面端外围依赖（与独立内核解耦）
+
+- **SQLite 3**（`3.55.0`，vendored 源码位于 `3rdparty/vendor/sqlite3/`，独立打包为 `desktop/sqlite3/`）：仅由桌面客户端 `nexus-desktop-bridge` 链接用于 Workspace v2 本地存储，独立内核 `nexus` 保持零数据库依赖。
+- **Slint C++ SDK**（`1.19.1`，recipe：`3rdparty/mcpp-index/pkgs/s/slint-cpp-sdk.lua`，锁定于 `desktop/mcpp.lock`）：仅导出纯 `extern "C"` Rust FFI，供 `nexus-desktop` GUI 构建。
+
 ## 依赖锁定与模块封装规范
 
 1. 每个第三方依赖均在 `3rdparty/mcpp-index/` 中声明固定源码归档 URL、SHA-256 校验和及补丁清单，并经 `mcpp.lock` 锁定，支持离线构建与安全审计。

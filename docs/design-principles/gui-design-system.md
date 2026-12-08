@@ -21,14 +21,14 @@
   3. **严禁在首页放置「局域网」开关**（以及低频入站明细卡、内存读数）：`局域网`、端口监听与高级网络项属于设置/入站页，不得污染首页。
   4. **严禁绘制主题微型预览图（Theme Swatch Previews）**：主题切换统一使用干净的原生分段控件或下拉选择（`跟随系统 | 浅色 | 深色 | 琥珀`），禁止画迷你窗口/色卡插画。
   5. **严禁在首页放置被动/纯展示型「系统代理」「TUN」「入站」状态胶囊**：首页不得堆砌无意义的只读状态徽标；同时必须提供清晰的 **`TUN 模式` 与 `Mixed / HTTP / SOCKS5` 详细调整入口按钮与完整参数面板**（协议独立开关、监听地址复制与默认端口重置、MTU 平台安全预设、路由接管/排除网段、独立 UDP 映射与回包过滤、局域网开关，并严格遵守各平台 MTU 上限与凭据隔离红线）。
-- **视觉克制**：单屏聚焦核心操作，减少不必要的嵌套圆角框、无意义分隔符与装饰性徽标；优先采用各平台原生组件与排版体系，完整支持浅/深色、WCAG 2.1 AA 对比度（正文 `>= 4.5:1`，边界 `>= 3.0:1`）、`200%` 字号缩放、触控热区（Android `>= 48dp` / iOS `>= 44pt`）与系统 `Reduced Motion`。
+- **视觉克制与品牌一致性**：四端统一采用重绘后的 **Sage-Neutral Monolith N-Bridge** 品牌图标与托盘/启动器徽标，单屏聚焦核心操作，减少不必要的嵌套圆角框、无意义分隔符与装饰性徽标；优先采用各平台原生组件与排版体系，完整支持浅/深色、WCAG 2.1 AA 对比度（正文 `>= 4.5:1`，边界 `>= 3.0:1`，危险/停用主按钮统一采用 AA 实色红如 Web `--error-solid: #dc2626` 与 Android M3 `scheme.error`/`onError`）、`200%` 字号缩放、触控热区（Android `>= 48dp` / iOS `>= 44pt`）与系统 `Reduced Motion`。
 - **稳态交互**：增量刷新不复位列表滚动位置与焦点；节点/模式切换乐观反馈并在失败时精确回滚；高频数值使用 `tabular-nums` 防抖动。
 
 ## 3. 渲染性能与内存红线
 
 - **严禁 `animate drop-shadow-blur`**：禁止逐帧动画化模糊半径（防止 Skia 离屏模糊纹理缓存暴涨），卡片/列表行/按钮不使用高开销重阴影与常驻 60fps `animation-tick()`；窗口隐藏至托盘或后台时暂停高频采样。
 - **平台硬约束**：
-  - **Desktop（Slint v1.19 + C++26）**：保持硬件加速与统一 Release 优化（`-Oz` + LTO，即 `opt = "z"`）；`desktop/src/` 严禁 OS `#if` 与 `struct/class Impl`。
+  - **Desktop（Slint v1.19.1 + C++26）**：保持硬件加速与统一 Release 优化（`-Oz` + LTO，即 `opt = "z"`）；`desktop/src/` 严禁 OS `#if`、`struct/class Impl` 与自有虚函数分发（采用 48 字节 SBO `AsyncWorker` 与非虚 `NativeTraySession` 平台钩子）。
   - **Apple（Swift 6 + SwiftUI）**：最低目标 macOS 14 / iOS 17；严禁 `UserDefaults` / `@AppStorage`（偏好落盘本地 `host_kv`）与滥用 `.compositingGroup()`。
   - **Android（Compose M3 Adaptive）**：全链路 Edge-to-Edge 与 IME Insets，避免在 1Hz 渲染/组合热路径中产生堆分配。
   - **Web（Lit 3）**：内置产物总大小严格 **`<= 62 KiB gzip`**，严格 CSP（`script-src 'self'; object-src 'none'; frame-ancestors 'none'`）。

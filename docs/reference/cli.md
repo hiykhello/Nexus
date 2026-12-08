@@ -279,7 +279,7 @@ nexus control <socket-path | pipe-name> [--server-uid <uid>] <subcommand> [args.
 | 子命令 | 说明 |
 | --- | --- |
 | `status` | 查看实例 ID、控制代次、监听器状态、活动连接数、累计上下行字节、组当前选择及网络代次。 |
-| `mode [<rule\|global\|direct> [<outbound>]]` | 查询或切换全局路由模式（`global` 模式可同时指定目标出站标签）。 |
+| `mode [<rule\|global\|direct> [<outbound>]]` | 查询或切换全局路由模式（`global` 模式可同时指定目标出站标签；跨切换/重启保留显式 `global-outbound`，变更模式或全局出站时自动清空活动 DNS 缓存）。 |
 | `connections <listener-idx> [after-id]` | 分页列出指定监听器的活动连接（每页最多 96 条）。 |
 | `connection show <id>` | 查询单个活动连接的全链路详情（对应 IPC 线规命令 `connection <id>`）。 |
 | `close <listener-idx> <id> [gen [instance]]` | 关闭指定监听器下的单个会话；附带 `gen`/`instance` 可防跨代误杀。 |
@@ -342,7 +342,7 @@ nexus generate ech-keypair [--public-name <hostname>]
 | `reality-keypair` | X25519 私钥与公钥（Base64URL，供 VLESS REALITY 使用）。 |
 | `wg-keypair` | WireGuard Curve25519 私钥与公钥（标准 Base64）。 |
 | `ss2022-key [16\|32]` | Shadowsocks 2022 密钥（16 字节供 `2022-blake3-aes-128-gcm`；默认 32 字节供 `aes-256-gcm` / `chacha20-poly1305`）。 |
-| `tls-selfsigned` | 自签名 ECDSA/Ed25519 证书与私钥 PEM（默认 `--cn` 与 `--days` 由内置安全默认值提供）。 |
+| `tls-selfsigned` | 自签名 ECDSA/Ed25519 证书与私钥 PEM（默认 `--cn` 与 `--days` 由内置安全默认值提供；显式 `--days` 严格校验范围为 `1..36500`，非法输入返回退出码 `2`）。 |
 | `ech-keypair` | TLS Encrypted Client Hello（ECH）服务端 HPKE 私钥与客户端 ECHConfigList（Base64）。 |
 
 ---

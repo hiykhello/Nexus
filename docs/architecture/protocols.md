@@ -18,7 +18,7 @@ HTTP/1.1 及其 HTTPS 组合由 Nexus 自研，HTTP/2 与 HTTP/3 分别基于无
 
 Trojan 的 `trojan` feature 提供 TLS 1.2/1.3 上的 TCP/UDP 客户端和服务端、密码文件认证、DNS/流量上下文与混合 detour，双后端已完成双向互通、分片/合包、空包、TLS 身份拒绝、半关闭与队满恢复验证。
 
-AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、有序子流路由与 UoT v2 已接入双后端生产构建。其 FIN 表示整个逻辑流关闭，不沿用普通 TCP 的独立半关闭语义；池拥有独立传输状态并按 worker、身份和配置代次隔离，客户端元数据默认留空。
+AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、有序子流路由与 UoT v2 已接入双后端生产构建。其 FIN 表示整个逻辑流关闭，不沿用普通 TCP 的独立半关闭语义；池与流表采用 `containers::FlatHashMap` 与 `WorkerEpoch` / `reap_context` / `pinned_egress` 管理，拥有独立传输状态并按 worker、身份和配置代次隔离，客户端元数据默认留空。
 
 ## 分离的职责
 
@@ -45,7 +45,7 @@ AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、�
 
 ## 数据面能力契约
 
-建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 `ngcpp/proxy`（`4.1.0`）的窄 facade，不要求全部对象支持一个巨型接口。
+建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 `ngcpp/proxy`（`4.1.0`）的窄 facade（已移除历史单参 `connect` 与旧 UoT/XUDP 独立存根，流连接统一经 `connect_until` / `connect_domain`，数据报/UoT/XUDP 统一经 `packet_transport()` / `connect_packets()`，并修正固定 UDP 入站与 H3 `CONNECT-UDP` 的 UoT 请求封帧），不要求全部对象支持一个巨型接口。
 
 数据报接口必须说明边界、来源/目标、最大负载、截断、顺序、可靠性及返回路径。UDP 经流封装需要明确编码与会话策略，不能直接把包写成连续字节；只有字节流能力的出口不能声称承接任意 L3 包。
 
@@ -57,7 +57,7 @@ AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、�
 - 连接已确认、可提前写入或仍需确认的状态；TLS/协议 early data 的重放限制不能被连接优化隐去。
 - 半关闭、取消、deadline、会话寿命及必要的协议封装器。
 
-普通转发器管理公平性、背压、计数和终止；协议 framing/加密包装器在其生命期继续工作。复用协议由 parent session 拥有承载、认证、池与预算，逻辑子流独立路由/关闭；不能把一条底层连接误算成单个业务会话。见[性能设计](performance.md)。
+普通转发器管理公平性、背压、计数和终止；协议 framing/加密包装器在其生命期继续工作。复用协议由 parent session 拥有承载、认证、池与预算，逻辑子流独立路由/关闭（Mux / H2Mux 停机经 `!reaper_active_ && quiesced()` 排空屏障确保后台回收协程完整退出；AnyTLS、Snell、Trojan、Shadowsocks、ShadowTLS、TUIC 与 TCP 代理工厂统一接入 `reap_context` / `pinned_egress` / `WorkerEpoch` 缓存；Snell 内部移除冗余 `http_obfs` 布尔字段并统一收敛至 `obfs-mode`）；不能把一条底层连接误算成单个业务会话。见[性能设计](performance.md)。
 
 ## 组合与依赖图
 
@@ -77,7 +77,7 @@ TLS、WebSocket、HTTP/2、QUIC、复用不是任意顺序叠加的通用积木�
 
 出站明确区分业务目标、代理服务器目标和下一跳。detour 注入下层连接器，节点 hostname 通过指定 bootstrap/DNS 视图解析；不要让出站重新调用顶层路由而产生自循环。启动前检查出口链、DNS 引导和 endpoint 依赖图；运行时仍携带链路身份与深度限制，见[DNS 设计](dns.md)。
 
-策略模块的启动期依赖图接受使用者到依赖的多条边，拒绝越界和循环，并返回依赖优先的顺序。配置已联合校验 DNS 引导和 SS/VLESS/Trojan detour，服务器 API 可在停止后原子替换出站依赖集。detour 在下层字节流或数据报通道上复用既有协议握手，整条链共用一次绝对期限；节点解析不重新执行业务路由。候选重试、失败隔离与完整覆盖见 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 与 [配置规范](../configuration/spec.md)。
+策略模块的启动期依赖图接受使用者到依赖的多条边，拒绝越界和循环，并返回依赖优先的顺序。配置已联合校验 DNS 引导和 SS/VLESS/Trojan detour，服务器 API 可在停止后原子替换出站依赖集。detour 在下层字节流或数据报通道上复用既有协议握手，整条链共用一次绝对期限；节点解析不重新执行业务路由，TUIC、MASQUE 与 OpenVPN 出站拨号按解析顺序遍历全部候选端点，Hysteria 2 停机静默检查同时覆盖物理与分层 worker。候选重试、失败隔离与完整覆盖见 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 与 [配置规范](../configuration/spec.md)。
 
 selector/健康策略输出当前目标出口的受控引用或快照，和实际协议出口分开；选择操作不创建新协议类型。设备/长期隧道若同时接收与发送，由一个 endpoint owner 管理状态，暴露相应能力，避免入出两实例各自启动同一设备。
 

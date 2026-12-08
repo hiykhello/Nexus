@@ -73,7 +73,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 
 ## 4. 规则索引与缓存
 
-配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。平铺型 `schema-version 2` / `kind "predicate"` KDL 规则集在 `src/net/rules/kdl.cpp` 走零 DOM 单遍扫描快路径（遇嵌套逻辑、转义或非法语法无缝回退 Glaze 全量解析）；`RouteProgram::compile()` 与 `Matcher::compile_raw(RuleSet&&)`（`src/net/rules/program.cpp`、`matcher.cpp`）以移动语义单次规范化、在构树后即刻释放中间规则向量，并对已建立 `local_any_indexes_` 的大规模规则集指令按需跳过全局重复索引与排序，同步压缩冷启动耗时、常驻 RSS 与峰值 HWM。TLS 服务端证书链验签路径（`src/net/tls/certificate_trust.cpp`）基于不可变 `SharedTrustAnchors` 维护无锁 `thread_local` `X509_STORE` 缓存，消除每连接重复 `d2i_X509` 解析与信任库重建。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
+配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。平铺型 `schema-version 2` / `kind "predicate"` KDL 规则集在 `src/net/rules/kdl.cpp` 走零 DOM 单遍扫描快路径（遇嵌套逻辑、转义或非法语法无缝回退 Glaze 全量解析）；`RouteProgram::compile()` 与 `Matcher::compile_raw(RuleSet&&)`（`src/net/rules/program.cpp`、`matcher.cpp`）以移动语义单次规范化、在构树后即刻释放中间规则向量，并对已建立 `local_any_indexes_` 的大规模规则集指令按需跳过全局重复索引与排序，同步压缩冷启动耗时、常驻 RSS 与峰值 HWM。TLS 服务端证书链验签路径（`src/net/tls/certificate_trust.cpp`）基于不可变 `SharedTrustAnchors` 维护无锁 `thread_local` `X509_STORE` 缓存，消除每连接重复 `d2i_X509` 解析与信任库重建；密码学热路径（`src/base/crypto/crypto.cpp`、`mlkem.cpp`）全面改用栈分配 BoringSSL 上下文（`EVP_AEAD_CTX_init`、`EVP_MD_CTX_init`、`HMAC_CTX_init`、`CBB_init_fixed`），消除单次加解密、摘要与 ML-KEM 公钥序列化的堆分配。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
 
 首个命中与信息不足语义始终优先于索引加速；缓存按代次隔离配置变化，DNS TTL、负缓存、同键合并及乐观后台刷新见[DNS 设计](dns.md)，批写阈值与持久化边界见[缓存与状态](state-and-cache.md)。
 
@@ -84,7 +84,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 - **多节点配置与出站结构紧凑化**（`src/base/utility/utility.cppm`、`src/app/config/config.cppm`、`src/app/config/config.cpp`、`src/relay/tunnel_facade.cppm`、`src/app/config/reload.cpp`）：
   - 对 `VlessOutbound`、`PasswordTlsOutbound`、`vless::detail::ClientProfile` 与 `TunnelFactory` 中的低频可选字段使用 `utility::IndirectOptional` 与 `IndirectMoveOnlyFunction` 装箱，控制大规模节点订阅场景下的单节点常驻内存占用；
   - 通过 `utility::SharedString` 驻留重复的 `uuid_file` / `ca_file` 路径并在出站构建批次内复用文件读取；
-  - 校验阶段使用哈希集合实现线性查重，重载标识将大体积节点定义收敛为 BLAKE3 摘要并在启动装配完成后释放原始重载源文本。
+  - 校验与运行时映射全面收口至开放寻址 SIMD 容器：`config` 名称表迁移至 `containers::FlatStringMap`，gRPC、smux、AnyTLS 与 DoH H2 池的节点式整型映射迁移至 `containers::FlatHashMap`（消除每条流节点堆分配），MASQUE HTTP/3 采用零协程帧 `net::OperationToken`，并裁剪 `TunnelFacade` 7 项历史约定与 22 组死隧道存根方法；重载标识将大体积节点定义收敛为 BLAKE3 摘要并在启动装配完成后释放原始重载源文本。
 - **每线程空闲池回收与 `mimalloc` 页面归还**（`src/base/platform/socket_protect.cpp`、`src/relay/server_runtime.cpp`、`src/app/tools/proxy_run.cppm`）：
   - `platform::register_thread_reclaim_hook` 提供零堆分配的 `thread_local` 回收钩子注册表，涵盖流转发缓冲池（`src/net/socket/stream_relay.cppm`）、数据报收发 Slab（`src/net/socket/datagram_driver.cppm`）、TLS 应用 I/O 缓冲池（`src/net/tls/corosio_application_io.cppm`）、Shadowsocks 流缓冲池（`src/protocols/proxy/shadowsocks/corosio_client.cppm`）、SOCKS5 UDP 回复 scratch（`src/protocols/proxy/socks5/udp_alias_relay.cpp`）及回退 splice 管道池（`src/relay/session_splice_linux.cpp`）。
   - Worker 常规轮询按 `500 ms` TTL 清理 `DirectBufferPool` 与 `SplicePipePool`；当活跃会话清零且本地空闲池排空持续 `250 ms`（空闲稳态），或处于启动阶段切换、网络切换及内存压力回收（`apply_memory_reclaim`）时，调用 `platform::reclaim_allocator_memory(true)` 依次触发全部线程局部回收钩子，并经弱 ELF 符号 `nexus_mimalloc_collect` 执行 `mi_collect(true)` 将空闲堆页归还操作系统。
@@ -94,6 +94,6 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 
 ## 运行时边界
 
-Corosio 负责异步 I/O 与执行器调度，自研状态机负责协议处理；凡绕过 Corosio 直接调用原生系统调用的路径（如 `splice`、`recvmmsg`/`sendmmsg`/`UDP_GRO`/`UDP_GSO`、`::sendto`），均须明确就绪通知、FD 所有权与取消归属，杜绝重复接管同一描述符。日志在会话层关联上下文，热路径仅做计数与限频汇总，所有加速路径均不得绕过流量统计与配额核算。
+Corosio 负责异步 I/O 与执行器调度（统一使用 `corosio::connect`、`corosio::socket_option::linger(true, 0)` 与 `capy::read` / `write` 等标准原语，移除手工 `SO_LINGER` 辅助），自研状态机负责协议处理；凡绕过 Corosio 直接调用原生系统调用的路径（如 `splice`、`recvmmsg`/`sendmmsg`/`UDP_GRO`/`UDP_GSO`、`::sendto`），均须明确就绪通知、FD 所有权与取消归属，杜绝重复接管同一描述符。日志在会话层关联上下文，热路径仅做计数与限频汇总，所有加速路径均不得绕过流量统计与配额核算。
 
 Linux 专属内核 bypass、conntrack 判定复用与策略路由见[平台设计](../platform/linux/networking.md)。

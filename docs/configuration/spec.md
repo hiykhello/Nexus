@@ -32,7 +32,7 @@
 | 限额项 | 上限 | 说明 |
 | --- | --- | --- |
 | 单个配置文件 / 合并文档体积 | `8 MiB` | `max_config_bytes` |
-| 入站数量（`inbounds`） | `16` | 单实例最多声明 16 个入站 |
+| 入站数量（`inbounds`） | `256` | 单实例最多声明 256 个入站 |
 | 隧道出站 / 端点数量（`outbounds` / `endpoints`） | `65535` | `max_tunnel_outbounds` |
 | 路由规则 / 规则集数量 | `65535` | 单条规则集输入上限 `256 MiB` |
 | DNS 服务器 / DNS 视图 / 具名 HTTP 客户端 | `64` / `64` / `4096` | `dns.servers`、`dns.view`、`http-clients` |
@@ -91,7 +91,7 @@
 | `trojan` | TCP + 流内 UDP | 密码认证、`tls`、传输 `ws`/`httpupgrade`/`grpc`、`fallback`/`masquerade` | `trojan` |
 | `anytls` | TCP + 子流复用 | 密码认证、`tls`、支持叠加 `ws`/`httpupgrade`/`grpc` | `anytls` |
 | `hysteria2` | QUIC TCP + UDP | 密码认证、`obfs "salamander"`、`brutal` 带宽上限、`masquerade` | `hy2-cli` |
-| `snell` | Snell **v5 / v6** TCP + UDP | `version 5\|6`、`psk-file`、`user-file`/`userkey-file` 或多用户 `users { user "<name>" user-file="..." }`（最多 1024）、`replay-window-seconds`；v5 支持 `obfs-mode "none"\|"http"\|"tls"`；v6 支持 `mode "default"\|"unshaped"\|"unsafe-raw"` | `snell` |
+| `snell` | Snell **v5 / v6** TCP + UDP | `version 5\|6`、`psk-file`、`user-file`/`userkey-file` 或多用户 `users { user "<name>" user-file="..." }`（最多 65535）、`replay-window-seconds`；v5 支持 `obfs-mode "none"\|"http"\|"tls"`；v6 支持 `mode "default"\|"unshaped"\|"unsafe-raw"` | `snell` |
 | `masque` | HTTP/3 `CONNECT-UDP` | `authority`、`authentication { bearer-file ... }`、`allow`（L3 `CONNECT-IP` 服务端已统一至顶层 `endpoints { masque-server }`） | `masque-cli` |
 | `naive` | H2 / H3 `CONNECT` + `CONNECT-UDP` | Basic 认证、`tls`、双向 `padding` 抗流量分析填充 | `naive` |
 | `shadowtls` | ShadowTLS v3 TCP | 外层伪装 TLS 握手（`handshake` cover 服务）+ 内层载荷透传 | `shadowtls-proxy` |
@@ -125,7 +125,7 @@
 | `snell` | Snell **v4 / v6** TCP + UDP | `server`、`version 4\|6`、`psk-file`、`user-file`/`userkey-file`；v4 支持 `obfs-mode`/`obfs "none"\|"http"\|"tls"` + `obfs-host` + `obfs-uri`（仅 HTTP）；v6 支持 `mode "default"\|"unshaped"\|"unsafe-raw"`（禁止 `obfs-*`）；`reuse`、`tcp-fast-open`、`multiplex` | `snell` |
 | `shadowtls` | ShadowTLS v3 TCP 承载 | `server`、`password-file`、`strict-tls13`、`tls`（常作为下层 `detour`） | `shadowtls-proxy` |
 | `socks5` | SOCKS5 TCP + UDP | `server`、可选认证、`udp #true` | 基础图 |
-| `http-connect` | HTTP/1.1/2/3 CONNECT | `server`、可选 Basic 认证、`http-version`、`tls` | 基础图 / `http-connect-tls` |
+| `http-connect` | HTTP/1.1/2/3 CONNECT | `server`、可选 Basic 认证、`http-version`、`tls`（支持 `key-exchange` 与浏览器指纹默认 PQ） | 基础图 / `http-connect-tls` |
 | `masque` | HTTP/3 `CONNECT-UDP` 代理 | `server`、`authority`、`protocol`、`path`、`header`、`authentication { bearer-file ... }`、`tls`（含 ECH 与独立 SPKI 公钥固定 `remote-public-key`） | `masque-outbound` |
 | `ssh` | SSHv2 `direct-tcpip` 多路复用 | `server`、`user`、`password-file`/`private-key-file`、`host-key-sha256`、`cipher` | `ssh` |
 
@@ -146,7 +146,7 @@
 ### 共享拨号、TLS 与多路复用（`multiplex`）
 
 - **链式拨号与拨号选项**：`detour "<tag>"`（加载期检测环）、`bind-interface`、`inet4-bind-address`、`inet6-bind-address`、`routing-mark`、`netns`、`protect-path`、`connect-timeout-ms`、`tcp-fast-open`、`multipath-tcp`、`tcp-keepalive`、`domain-resolver` / `bootstrap-resolver`。
-- **客户端 TLS**：`server-name`、`ca-file`、`verify #true`、`certificate-sha256` / `peer-fingerprint`、`alpn`、`fingerprint`（uTLS）、`key-exchange`、`ech-config-file` / `ech-dns #true`（RFC 9849）、`tls-fragment`、客户端 mTLS（`client-cert-file` + `client-key-file`），以及 MASQUE 独立 SPKI 公钥固定 `remote-public-key`（PEM 或 Base64 SPKI，上限 16 KiB，恒定时间比对叶证书公钥并跳过 WebPKI CA 链，与 `ca-file`/`certificate-sha256`/ECH 互斥）。
+- **客户端 TLS**：`server-name`、`ca-file`、`verify #true`、`certificate-sha256`（端点别名 `peer-fingerprint`，支持无锚/自签叶证书的 pin-only 验证：匹配叶证书或叶 SPKI SHA-256 且严格校验 `notBefore`/`notAfter` 有效期，明确拒绝过期、错钉或仅中间证书命中）、`alpn`、`fingerprint`（uTLS；配置 `chrome`/`edge`/`firefox`/`safari`/`ios`/`android`/`random` 且省略 `key-exchange` 时默认启用 `"x25519-mlkem768"`，显式 `key-exchange "x25519"` 可覆盖；HTTP CONNECT 与 Naive TLS 均尊重配置的 `key-exchange`）、`key-exchange`、`ech-config-file` / `ech-dns #true`（RFC 9849）、`tls-fragment`、客户端 mTLS（`client-cert-file` + `client-key-file`），以及 MASQUE 独立 SPKI 公钥固定 `remote-public-key`（PEM 或 Base64 SPKI，上限 16 KiB，恒定时间比对叶证书公钥并跳过 WebPKI CA 链，与 `ca-file`/`certificate-sha256`/ECH 互斥）。
 - **多路复用（`multiplex`）**：仅支持 **`smux`**（别名 `smux-v2`）与 **`h2mux`**（`max-connections`、`min-streams`、`padding`）。
 
 ### 4 种策略组（`selector` / `fallback` / `url-test` / `load-balance`）
@@ -171,10 +171,9 @@
 | 字段 | 说明 |
 | --- | --- |
 | `final "<tag>"` | **必填**。未命中任何规则时的默认出站、端点或策略组标签。 |
-| `global-outbound "<tag>"` | 可选。控制面切为 `global` 模式时的默认目标标签。 |
-| `find-process #bool` | 开启本机连接进程路径/名称查询（按需执行，受 20ms 预算保护）。 |
-| `default-http-client "<tag>"` | 远程规则集的默认具名 HTTP 客户端（位于顶层 `http-clients`）。 |
-| `rulesets { ... }` | 具名规则集（`local`/`remote`/`inline`；格式：`kdl`/`beve`/`srs`/`nxmm`/`json`/`domain-list`/`ipcidr-list`/`classical`/`adguard`）。 |
+| `global-outbound "<tag>"` | 可选。控制面切为 `global` 模式时的默认目标标签（跨模式切换与重启保留；切换活动模式或全局出站自动清空 DNS 缓存；在启用 `hijack-dns` 的 `global`/`direct` 模式下，规则级 `route-options`、直连整形、地址/端口覆写与非劫持超时不会泄漏）。 |
+| `find-process #bool` | 开启本机连接进程路径/名称查询（按需执行，受 20ms 预算保护；同时作用于 TUN TCP/UDP 归属查询并填充 TUN UDP 代理流的进程元数据与流量路由记录）。 |
+| `rulesets { ... }` | 具名规则集（`local`/`remote`/`inline`；格式：`kdl`/`beve`/`srs`/`nxmm`/`json`/`domain-list`/`ipcidr-list`/`classical`/`adguard`；默认具名 HTTP 客户端统一在顶层 `http-clients { default "<tag>" }` 声明，见 [§12](#12-http-clientsproxy-providerscertificate-providers-与-services)）。 |
 | `sub-rule "<name>" { - ... }` | 命名可复用子规则块，主 `rules` 中通过 `- sub-rule "<name>"` 调用。 |
 | `rules [sniff-timeout-ms=300] [unknown="skip"\|"pause"] [udp=#true] { - ... }` | 按声明顺序求值的路由规则列表。 |
 
@@ -185,8 +184,8 @@
 | `route` | `- rule-set "gfw" to="proxy"`（`to="..."` 为 `action="route" outbound="..."` 简写；目标可为叶出站、策略组或可路由端点） |
 | `bypass` | `- ip-is-private action="bypass" [outbound="direct"]`（直连放行；可选显式指定 `outbound` 及连接选项） |
 | `reject` | `- rule-set "ads" action="reject" method="default"\|"drop" [no-drop=#bool]` |
-| `sniff` | `- inbound "tun" action="sniff" [sniffer="..."] [sniff-timeout-ms=300] [override-destination=#bool]` |
-| `resolve` | `- inbound "tun" action="resolve" [server="dns-direct"] [strategy="prefer_ipv4"] [disable-cache=#bool] [rewrite-ttl=<s>] [client-subnet="<cidr>"]` |
+| `sniff` | `- inbound "tun" action="sniff" [sniffer="..."] [sniff-timeout-ms=300] [override-destination=#bool]`（纯 UDP 嗅探器跳过 TCP 预读；服务端先发端口保留既有嗅探字段） |
+| `resolve` | `- inbound "tun" action="resolve" [server="dns-direct"] [strategy="prefer_ipv4"] [disable-cache=#bool] [rewrite-ttl=<s>] [client-subnet="<cidr>"]`（支持与 `sniff` 组合用于 IP 目标 TCP 连接：回退按 `sniffed_domain` 解析并仅在解析成功后清除 `input.ip`） |
 | `route-options` | `- domain-suffix "example.org" action="route-options" tls-record-fragment=#true [fallback-delay="300ms"] [override-address="..."] [override-port=443] [tcp-prefix="..."]`（**`fallback-delay` 必须为 `<= 60s` 的持续时间字符串**，拒绝纯数字） |
 | `hijack-dns` | `- protocol "dns" action="hijack-dns"`（劫持 53 端口 DNS 流量至内置 DNS 引擎） |
 | 特殊条目 | `- sub-rule "<name>"`、`- final "<tag>"` |
@@ -213,15 +212,15 @@
 ### 核心配置项与规则动作
 
 - **默认、视图与监听**：`default "<server>"`（拨号默认解析器）、`final "<server>"`（规则兜底）、`view "<name>" final="<server>" { ... }`（最多 64 个）、`listen host="127.0.0.1" port=5353`。
-- **FakeIP（`dns-fakeip`）**：`fake-ip server="fakeip-pool" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60`（IPv4 前缀须在 `/16../30`，IPv6 须为 ULA `fc00::/7` 或 RFC 6666 `100::/64` 且前缀不长于 `/96`）。
-- **策略与缓存**：`strategy "prefer_ipv4"|"prefer_ipv6"|"ipv4_only"|"ipv6_only"`、`optimistic-cache-seconds`（`1..3600`）、`disable-cache #bool`、`edns #bool`、`cache-flush-interval-ms`（`1000..3600000`）、`reverse-mapping #bool`。（`independent-cache` 已彻底移除。）
+- **FakeIP（`dns-fakeip`）**：`fake-ip server="fakeip-pool" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60`（IPv4 前缀须在 `/16../30`，IPv6 须为 ULA `fc00::/7` 或 RFC 6666 `100::/64` 且前缀不长于 `/96`；接受 `AD`/`CD` 标志、下划线标签、`DO=1` 与入站 EDNS0 选项；省略 `ipv6-pool` 时对 `AAAA` 查询直接返回合成 `NOERROR/NODATA` 以防双栈客户端泄露或超时）。
+- **策略与缓存**：`strategy "prefer_ipv4"|"prefer_ipv6"|"ipv4_only"|"ipv6_only"`（双栈 `CoalescedDualResolver` 通过 `capy::when_all` 并发查询 `A`/`AAAA`）、`optimistic-cache-seconds`（`1..3600`）、`disable-cache #bool`、`edns #bool`（允许常见标准服务端 EDNS0 选项 `COOKIE=10`/`PADDING=12`/`EDE=15` 与 `DO=1` 并拒绝未知选项及错配 ECS；`hosts`/`mdns`/本地 `tailscale` 回显最小 OPT 记录；`hosts` 跳过合法带作用域的链路本地 IPv6 如 `fe80::1%lo0`；DoH 校验自动剥离 `Content-Type` 附加参数）、`cache-flush-interval-ms`（`1000..3600000`）、`reverse-mapping #bool`。（`independent-cache` 已彻底移除。）
 - **DNS 规则（`dns.rules`）**：支持 `route`（简写 `to="<server>"`）、`reject`、`predefined`、`route-options`（`client-subnet`/`rewrite-ttl`/`timeout-ms`）、`evaluate` + `match-response=#true`（`dns-response`）、`race` / `speculative` 竞速与 `mode="logical"` 复合逻辑；规则谓词额外支持 **`dns-server-address`** 与 **`dns-search-domain`**。
 
 ---
 
 ## 8. `tun` 虚拟网卡与透明路由
 
-在 `inbounds` 中声明 `tun ["<name>"] { ... }`（需 `tun-inbound` 特性），提供用户态 **Routed L4 TUN** 转发。（L3 MASQUE `CONNECT-IP` 已统一移至顶层 `endpoints { masque-client }`；已彻底移除旧字段 `endpoint-independent-nat`、`gso`、`vnet-hdr`、`connect-ip-outbound` 与 `connect-ip-route`。）
+在 `inbounds` 中声明 `tun ["<name>"] { ... }`（需 `tun-inbound` 特性），提供用户态 **Routed L4 TUN** 转发（完整支持 FakeIP UDP 代理出站、UoT 封帧与别名回包地址重写）。（L3 MASQUE `CONNECT-IP` 已统一移至顶层 `endpoints { masque-client }`；已彻底移除旧字段 `endpoint-independent-nat`、`gso`、`vnet-hdr`、`connect-ip-outbound` 与 `connect-ip-route`。）
 
 | 分组 | 字段与说明 |
 | --- | --- |

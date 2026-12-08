@@ -26,7 +26,7 @@ Linux 路由式 TUN（`tun-inbound`、`tun-host-dns`）按实例分配独立 mar
 
 ## 3. Windows、Apple 与 Android 边界
 
-- **Windows（Wintun）**：通过 Wintun 提供 L3 包设备，结合 IP Helper 管理接口与路由；物理出站使用 `IP_UNICAST_IF` / IPv6 对应接口绑定或特定 `/32`·`/128` 物理路由绕行（Windows 路由按最长前缀优先匹配，仅调 metric 无法绕过更具体前缀）。
+- **Windows（Wintun）**：通过 Wintun 提供 L3 包设备，读包唤醒经 `TunEventWait`（`WintunGetReadWaitEvent` + `capy::BoundWake<corosio::io_context>`）即时驱动事件循环，并与其他平台共用 `cli.tun_device_runtime_common` 路由规划与失败回滚辅助；结合 IP Helper 管理接口与路由，物理出站使用 `IP_UNICAST_IF` / IPv6 对应接口绑定或特定 `/32`·`/128` 物理路由绕行（Windows 路由按最长前缀优先匹配，仅调 metric 无法绕过更具体前缀）。
 - **macOS / iOS（Network Extension）**：Apple 客户端通过 `NEPacketTunnelProvider` 与 `NEPacketTunnelNetworkSettings` 声明隧道地址、included/excluded routes 与 DNS，由 `NexusCoreBridge` 嵌入核心运行并响应 `NetworkPathWatcher` 路径变化；若在独立 CLI 场景使用原生 `utun`，须显式配合独立路由与清理策略。
 - **Android（免 Root `VpnService`）**：由 `NexusVpnService` 创建 TUN 并通过 UDS `SCM_RIGHTS` / `device-fd` 交付给无特权侧车进程，所有物理出站与直连加密 DNS 统一经 `protect-path` 回调 `VpnService.protect()` 防环回，详见[Android 免 Root 指南](android/non-root-integration-guide.md)。
 

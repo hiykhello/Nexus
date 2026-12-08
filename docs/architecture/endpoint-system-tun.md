@@ -22,7 +22,7 @@
 
 ## 2. 核心抽象：`EndpointSystemTunDevice`（`packet.endpoint_tun`）
 
-位于 `src/net/tun/`（模块 `packet.endpoint_tun`，实现置于 `src/net/packet/endpoint_tun_{plan,linux,darwin,windows,stub}.cpp`），由 `[target.'cfg(...)'.build]` 按目标平台条件编译，零业务层宏污染：
+位于 `src/net/tun/`（模块 `packet.endpoint_tun`，实现置于 `src/net/packet/endpoint_tun_{plan,linux_net,linux_nonet,darwin,windows,stub}.cpp`），由 `[target.'cfg(...)'.build]` 按目标平台条件编译，零业务层宏污染：
 
 ```text
 EndpointConfig ─▶ RoutePlan (地址/包含路由/排除路由)
@@ -69,7 +69,7 @@ EndpointConfig ─▶ RoutePlan (地址/包含路由/排除路由)
 
 1. **运行时托管（`src/app/tools/`）**：
    - `EndpointSystemTunRuntime`（`cli.endpoint_system_tun`）统一托管客户端系统态端点（`wireguard`、`tailscale`、`openvpn-client`、`openconnect`）；
-   - `MasqueTunRuntime` 与 `MasqueIpServer` 升级至 `EndpointSystemTunDevice`，消除 Linux 独占限制；
+   - `MasqueTunRuntime` 与 `MasqueIpServer` 升级至 `EndpointSystemTunDevice`，消除 Linux 独占限制；MASQUE 与 OpenVPN 出站拨号按解析候选顺序遍历全部端点（MASQUE 同时复用连接池）；
    - `OpenVpnServerRuntime`（`openvpn-server system #true`）通过 `OpenVpnServerHost::send_ip_to_dest` 与租赁池按目的 IP O(1) 查找并跨三平台驱动系统 TUN；
    - `Tailscale` 后台网络工作线程 `TunApplyWorker` 基于 `EndpointSystemTunDevice` 实现，移除 Linux `netlink`/`epoll` 硬绑定。
 2. **统一重载兼容性契约（`system_endpoints_reload_compatible`）**：

@@ -57,7 +57,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 - **远端与传输**：`server`（单远端）或 `servers`（最多 `32` 个远端，支持按项覆盖 `transport`）、`remote-random #bool`、`transport "udp"|"tcp"`、`connect-timeout-ms`、`detour`、`bootstrap-resolver`。
 - **加密与控制通道认证**：
   - `cipher` / `data-ciphers`：仅支持现代 AEAD（`"aes-256-gcm"`、`"aes-128-gcm"`、`"chacha20-poly1305"`；历史 CBC / LZO / LZ4 / L2 `tap` 明确拒绝）。
-  - `tls { ... }`：`server-name`、`ca-file`、`verify #true`、`certificate-sha256` / `peer-fingerprint`、`key-exchange`、`fingerprint`、`alpn`、`tls-fragment`，以及客户端双向 mTLS 凭据 `client-cert-file` + `client-key-file`。
+  - `tls { ... }`：`server-name`、`ca-file`、`verify #true`、`certificate-sha256` / `peer-fingerprint`（支持自签/无锚叶证书的 pin-only 叶指纹/SPKI 校验并严格校验有效期）、`key-exchange`（配置浏览器/随机 `fingerprint` 且省略时默认 `"x25519-mlkem768"`）、`fingerprint`、`alpn`、`tls-fragment`，以及客户端双向 mTLS 凭据 `client-cert-file` + `client-key-file`。
   - 静态控制密钥：`tls-auth-mode "none"|"tls-auth"|"tls-crypt"|"tls-crypt-v2"`、`static-key-file`、`key-direction`（`-1` / `0` / `1` / `"bidirectional"`）、`tls-auth-sha1 #bool`。
   - 口令认证：`authentication { username "..."; password-file "..."; }` 或同级 `username` + `password-file`（可与 mTLS 双因素组合）。
 - **密钥轮换与会话控制**：`reneg-sec`（默认 `3600`，`CONTROL_SOFT_RESET_V1` 双槽在线平滑轮换）、`reneg-bytes`、`reneg-pkts`、`mss-fix`（`0` 或 `576..1500`）、`pull-filter "accept"|"ignore"|"reject" "<prefix>"`、`route-no-pull #bool`、`explicit-exit-notify`（布尔或 `0..10`）、`local-address`、`keepalive` / `keepalive-s`。
@@ -78,7 +78,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 ### 2.6 `masque-client`（`CONNECT-IP` L3 客户端，可路由）
 
 - **目标与协议**：`server`、`authority`、`version 1|2|3`（默认 `3`）、`disable-version-fallback #bool`、`path`（默认 `"/.well-known/masque/ip/*/*/"`）、`protocol`（默认 `"connect-ip"`）、`header` / `headers`、`native-bytes #bool`。
-- **认证与 TLS**：`authentication`（`bearer-file` 或 `username` + `password-file`）、`tls`（支持 `server-name`、`ca-file`、`verify #true`、`certificate-sha256` / `peer-fingerprint`、独立 SPKI 公钥固定 `remote-public-key`、`key-exchange`、`fingerprint`、`alpn`、ECH）。
+- **认证与 TLS**：`authentication`（`bearer-file` 或 `username` + `password-file`）、`tls`（支持 `server-name`、`ca-file`、`verify #true`、`certificate-sha256` / `peer-fingerprint` 含 pin-only 叶证书有效期校验、独立 SPKI 公钥固定 `remote-public-key`、`key-exchange` 含浏览器指纹默认 PQ、`fingerprint`、`alpn`、ECH）。
 - **路由与超时**：`local-address` / `address`、`advertise-routes` / `advertise-route`、`handshake-timeout-ms`、`idle-timeout-ms`、`connect-timeout-ms`、`detour`、`bootstrap-resolver`。
 
 ### 2.7 `masque-server`（`CONNECT-IP` L3 服务端）

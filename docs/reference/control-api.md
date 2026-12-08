@@ -183,6 +183,7 @@ control socket="/run/nexus/control.sock" \
 
 - **GET 响应（`200 OK`）**：`{"mode": "rule", "outbound": "proxy-auto", "outbound_display_name": "自动优选"}`（`outbound_display_name` 仅配置了 `display-name` 时输出）。
 - **PUT 请求体**：`{"mode": "rule" | "global" | "direct", "outbound": "<可选出站标签>"}`
+- **副作用与不变量**：切换活动模式或全局出站会自动清空运行期 DNS 与反查缓存（监听器、`endpoint_server` 与 `LiveDnsQueryHub`），并在跨模式切换/重启时保留显式 `global-outbound`；在启用 `hijack-dns` 的 `global`/`direct` 模式下，规则级 `route-options`、覆写与非劫持超时不会泄漏。
 - **状态码**：`200 OK`、`400 invalid-body` / `invalid-mode`、`404 unknown-outbound`、`409 Conflict`。
 
 ```sh

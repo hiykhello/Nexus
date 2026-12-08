@@ -29,7 +29,7 @@ Nexus 将指纹命名、浏览器线特征数据与握手编排彻底解耦为�
 | `ios` | `ios-26.3` | `ios-14`, `ios-18`, `ios-26`, `ios-26.3` | 对齐 iOS 26 WebKit / `Network.framework`（与 Safari 26.3 TLS 栈一致） |
 | `android` | `android-16` | `android-11`, `android-16` | 现代 Conscrypt TLS 1.3 + AEAD TLS 1.2 套件序、PQ 混合曲线支持与固定扩展序 |
 
-另有非浏览器策略：`native`、`tls13-grease`、`tls13-randomized`、`random`（从各浏览器与随机形态池中按 CSPRNG 抽样）以及显式 `tls12`（仅限支持的 TCP 出站）。
+另有非浏览器策略：`native`、`tls13-grease`、`tls13-randomized`、`random`（从各浏览器与随机形态池中按 CSPRNG 抽样）以及显式 `tls12`（仅限支持的 TCP 出站）。当出站或 L3 端点配置上述浏览器/随机指纹（`chrome`/`edge`/`firefox`/`safari`/`ios`/`android`/`random`）且未显式指定 `key-exchange` 时，配置层通过 `config::fingerprint_defaults_pq()` 自动将 `key-exchange` 默认设为 `X25519MLKEM768`（显式 `key-exchange "x25519"` 可覆盖），且 HTTP 代理（`tcp_proxy_tls.cpp`）与 NaiveProxy（`naive.cpp`）TLS 均按该配置驱动密钥交换。
 
 ---
 

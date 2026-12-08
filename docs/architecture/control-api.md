@@ -38,6 +38,7 @@ flowchart LR
   - `control-generation` 随每次成功重载或策略组发布递增，进程重启生成全新 `instance` ID。本地 IPC 的 `select` / `close` 可携带 `control-generation` 与 `instance`，不匹配即返回 `stale-generation`。
   - 配置 `selector-state-directory` 时，策略组手动选择经目录独占锁 → 编译候选路由 → 临时文件同步 → 原子替换 `selectors.state` → 发布内存选择，确保异常中断不会留下半写状态。
   - `POST /v1/reload` / IPC `reload` 仅重载启动时锚定的主配置，绝不接受外部传入任意路径或远程 URL；涉及不可热重载边界的变更返回结构化 `restart_required` 与 `restart_reasons[]` 并完整保留旧运行时。
+  - 运行期路由模式（`RuntimeRouteMode`）在 `select`、健康选路与在线 TUN 重载间保持单一共享指针并挂载至 `endpoint_server`，跨模式切换/重启保留显式 `global-outbound`，变更活动模式或全局出站时自动清空 DNS 与反查缓存；`close` / 策略组会话关闭经 `TrafficRegistry::set_close_wake` 触发即时跨线程唤醒。
 
 ---
 
@@ -50,7 +51,7 @@ flowchart LR
 - **分协议交付边界**：
   - **TCP**：直连按成功部分写入计数；代理出站按完整写操作计数；预读与 TFO 前缀只计一次；普通 HTTP 正向代理计实际转发的 HTTP 应用消息。
   - **UDP**：计完整转交的 payload，按逻辑关联汇总（覆盖单关联多目标）。
-  - **CONNECT-IP / TUN**：CONNECT-IP 计完整承载 IP 包；MASQUE 服务端下行在 Capsule 确认后累加；TUN 转发按入队与 socket 写入交付边界计数，不重复计算重传 TCP payload。
+  - **CONNECT-IP / TUN**：CONNECT-IP 计完整承载 IP 包；MASQUE 服务端下行在 Capsule 确认后累加；TUN 转发（含 TUN UDP 代理流与 FakeIP UDP 代理流，均写入流量路由记录与进程元数据）按入队与 socket 写入交付边界计数，不重复计算重传 TCP payload。
 
 ### 快照一致性与 `SIGUSR1` 本机快照
 

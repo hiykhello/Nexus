@@ -4,10 +4,10 @@ Nexus DNS 子系统提供内部地址解析、DNS 代理消息交换、多视图
 
 ## 1. 上游传输与本地解析
 
-- **多协议上游**：支持 `local`、UDP、TCP、DoT（`dns-tls`）、DoH 1.1/2（`dns-https`）、DoQ（`dns-quic`）、DoH/3（`dns-https3`）、FakeIP（`dns-fakeip`）、`predefined`、`resolved`、`dhcp`（`dns-dhcp`）与 `mdns`（`dns-mdns`）。加密传输统一复用自研 TLS 1.3/1.2 与证书信任边界，不引入额外 TLS 依赖。
-- **异步 `local` 快照解析**：进程级后台线程每秒采集 `/etc/hosts` 与 `/etc/resolv.conf` 的有界不可变快照；进行中的查询固定起始快照，新查询使用最新快照。数字地址与 hosts 优先，其余名称向快照中的 nameserver 发起可取消的异步 UDP/TCP 查询（支持最多 6 个搜索域与 `ndots` 顺序），热路径不再调用阻塞式系统 `getaddrinfo`。
-- **报文校验与 EDNS(0)**：遵循 [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035) 与 [RFC 6891](https://datatracker.ietf.org/doc/html/rfc6891)，支持单问题递归查询、有界响应解析（4096B / 128 RR）、压缩指针边界校验、16 跳 CNAME 链防环检测、随机事务 ID 与来源端点匹配；UDP 收到匹配 `TC` 截断标志时在同一绝对 deadline 内自动回退 TCP。显式上游支持无选项 EDNS(0)（1232B），遇到无 OPT 的 `FORMERR` 时更换事务 ID 回退普通 DNS 重试。
-- **双栈查询语义**：`DualAddressResolver` 在统一绝对期限内组合 A 与 AAAA 查询，单族 `NODATA` 允许另一族成功，拒绝规范名冲突、前正后 `NXDOMAIN` 或超过 64 个候选地址的异常答复。
+- **多协议上游**：支持 `local`、UDP、TCP、DoT（`dns-tls`）、DoH 1.1/2（`dns-https`，响应校验在匹配 `application/dns-message` 前自动剥离 `; charset=...` 等 `Content-Type` 参数）、DoQ（`dns-quic`）、DoH/3（`dns-https3`）、FakeIP（`dns-fakeip`）、`predefined`、`resolved`、`dhcp`（`dns-dhcp`）与 `mdns`（`dns-mdns`）。加密传输统一复用自研 TLS 1.3/1.2 与证书信任边界，不引入额外 TLS 依赖。
+- **异步 `local` 快照解析**：进程级后台线程每秒采集 `/etc/hosts` 与 `/etc/resolv.conf` 的有界不可变快照；进行中的查询固定起始快照，新查询使用最新快照。数字地址与 hosts 优先（解析 `/etc/hosts` 时跳过合法带作用域的链路本地 IPv6 行如 `fe80::1%lo0`，同时保持对畸形条目的严格拒绝），其余名称向快照中的 nameserver 发起可取消的异步 UDP/TCP 查询（支持最多 6 个搜索域与 `ndots` 顺序），热路径不再调用阻塞式系统 `getaddrinfo`。
+- **报文校验与 EDNS(0)**：遵循 [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035) 与 [RFC 6891](https://datatracker.ietf.org/doc/html/rfc6891)，支持单问题递归查询、有界响应解析（4096B / 128 RR）、压缩指针边界校验、16 跳 CNAME 链防环检测、随机事务 ID 与来源端点匹配；UDP 收到匹配 `TC` 截断标志时在同一绝对 deadline 内自动回退 TCP。EDNS(0)（1232B）在响应校验与缓存中放行常见标准服务端选项（`COOKIE=10`、`PADDING=12`、`EDE=15`）与 `DO=1`，同时继续拒绝未知选项与不匹配的 ECS；本地合成传输（`hosts`、`mdns`、本地 `tailscale`）收到 EDNS 查询时回显最小 OPT 记录（不放宽网络上游的缺失 OPT 校验），显式上游遇到无 OPT 的 `FORMERR` 时更换事务 ID 回退普通 DNS 重试。
+- **双栈并发查询语义**：`CoalescedDualResolver`（`src/net/dns-shared/group_coalesced_resolve.cppm`）在统一绝对期限内通过 `capy::when_all` **并发**发起 `A` 与 `AAAA` 查询（带双槽取消语义），单族 `NODATA` 允许另一族成功，拒绝规范名冲突、前正后 `NXDOMAIN` 或超过 64 个候选地址的异常答复。
 
 ## 2. 职责与处理链路
 
@@ -38,7 +38,7 @@ flowchart LR
 
 - **多维缓存键**：缓存按规范化 `QNAME`、`QTYPE`、`QCLASS` 与解析视图身份分键（ECS 纳入前缀与作用域隔离）；不将事务 ID 或请求方特有传输字段混入可复用缓存。
 - **TTL 与负缓存（[RFC 2308](https://www.rfc-editor.org/rfc/rfc2308.html)）**：正缓存按 CNAME 链与目标 RRset 的最小 TTL 扣除解析耗时并随单调时钟递减，零 TTL 不缓存。具备覆盖终点的 authority SOA 时按 `min(SOA.TTL, SOA.MINIMUM)`（受链 TTL 与 600 秒上限约束）缓存 `NXDOMAIN`/`NODATA`；超时、`SERVFAIL`、`REFUSED` 等临时错误独立短期退避，绝不冒充 `NXDOMAIN`。
-- **防旧值复活屏障**：每次外部查询登记代次令牌；较新的正答复、确定否定答复或视图清空会立即令同键更早的在途查询令牌失效，防止慢查询在更新或清空后将过期记录重新写回缓存。
+- **防旧值复活屏障**：每次外部查询登记代次令牌；较新的正答复、确定否定答复、运行期切换路由模式（`rule`/`global`/`direct`）或显式 `global-outbound` 触发的缓存清空都会立即令同键更早的在途查询令牌失效，防止慢查询在更新或清空后将过期记录重新写回缓存。
 - **同键合并**：同语义键的前台未命中共享单次上游查询，同时每个等待者保留各自独立的 deadline 与取消语义；首个等待者取消不会中断其余等待者，服务停机时统一取消并排空在途查询。
 
 ## 5. 乐观缓存（Serve-Stale）状态模型

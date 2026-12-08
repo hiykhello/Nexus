@@ -1,6 +1,6 @@
 # Fake-IP 分配池与连接嗅探
 
-启用 `dns-fakeip` 特性后，Nexus 统一管理专用 DNS 监听、双栈 IPv4/IPv6 FakeIP 分配池与持久化重启隔离状态（`state.fakeip`），完整接入 SOCKS5、Mixed、透明 TCP（`redirect`/`tproxy`）、Linux UDP TPROXY 与路由式 TUN。Fake-IP 是发给客户端的短期合成地址令牌：代理拨号前先通过权威映射反查原始域名，再经对应 DNS 视图解析真实目标地址，绝不将 Fake-IP 发送到公网。完整配置与边界见[配置规范](../configuration/spec.md)与[支持矩阵](../planning/proxy-kernel-support-matrix.md)。
+启用 `dns-fakeip` 特性后，Nexus 统一管理专用 DNS 监听、双栈 IPv4/IPv6 FakeIP 分配池与持久化重启隔离状态（`state.fakeip`），完整接入 SOCKS5、Mixed、透明 TCP（`redirect`/`tproxy`）、Linux UDP TPROXY 与路由式 TUN（含 `TunHost`/`TunFakeIp` 全功能 FakeIP UDP 代理出站、`UdpAliasFlow` UoT 封帧、回包源地址重写、进程元数据与流量路由记录）。Fake-IP 是发给客户端的短期合成地址令牌：代理拨号前先通过权威映射反查原始域名，再经对应 DNS 视图解析真实目标地址，绝不将 Fake-IP 发送到公网。完整配置与边界见[配置规范](../configuration/spec.md)与[支持矩阵](../planning/proxy-kernel-support-matrix.md)。
 
 ## 1. 视图隔离与热重载
 
@@ -15,7 +15,7 @@
   1. 无活动连接引用（`pin == 0`），且无未完成发送的待发 DNS 应答 pin；
   2. 此前发给客户端的对外 TTL 加上传播与时钟缓冲已彻底过期；
   3. 持久恢复与代次策略允许复用。
-- **池满与未知地址策略**：无合格可复用槽位时向 DNS 客户端返回 `SERVFAIL` 并计数，绝不强行抢占已发布地址；流量目的地址落入任何已登记或历史保留 Fake-IP 范围但无有效映射时一律拒绝，绝不将其当作普通公网 IP 直连，同时在拨号候选过滤阶段拒绝所有落入 Fake-IP 空间的解析结果以防回环。
+- **池满、查询兼容性与未知地址策略**：FakeIP 查询接受 `AD`/`CD` 标志位、下划线（`_`）域名标签、`DO=1` 与入站 EDNS0 选项；当未配置 `ipv6-pool` 时对 `AAAA` 查询直接返回合成 `NOERROR/NODATA`，避免双栈客户端向真实上游泄露或等待超时。无合格可复用槽位时向 DNS 客户端返回 `SERVFAIL` 并计数，绝不强行抢占已发布地址；流量目的地址落入任何已登记或历史保留 Fake-IP 范围但无有效映射时一律拒绝，绝不将其当作普通公网 IP 直连，同时在拨号候选过滤阶段拒绝所有落入 Fake-IP 空间的解析结果以防回环。
 
 ## 3. 崩溃恢复与持久化策略
 
@@ -37,6 +37,6 @@ Core 通过 `fakeip-crash-mode` 提供两种明确的持久保证模型：
 | 明文 HTTP/1.1（`sniff.http`） | `Host` 或绝对 URI authority | 校验头大小与字段上限；绝对目标与 `Host` 冲突或为数值地址时按无域名处理 |
 | UDP / QUIC | QUIC Initial 等数据报元数据 | 独立有界识别，无法解析或加密时保留原 IP 目标 |
 
-- **无损预读重放与默认 `metadata-only`**：嗅探受字节数、报文数与绝对超时上限保护，消费的流字节或数据报在后续拨号成功后按原序精确重放一次。默认仅更新路由元数据而不改写真实拨号 IP；仅在显式配置覆盖目标时才按嗅探域名重新解析并对所有真实候选地址复查访问策略。
+- **无损预读重放、`sniff` + `resolve` 与默认 `metadata-only`**：嗅探受字节数、报文数与绝对超时上限保护，消费的流字节或数据报在后续拨号成功后按原序精确重放一次；纯 UDP 嗅探器自动跳过 TCP 预读，服务端先发端口保留先前嗅探字段。默认仅更新路由元数据而不改写真实拨号 IP；以 IP 为目标的 TCP 连接支持 `sniff` + `resolve`（回退按 `sniffed_domain` 解析并仅在解析成功后清除 `input.ip`），仅在显式配置覆盖目标时才按嗅探域名重新解析并对所有真实候选地址复查访问策略。
 
 验证覆盖见[验证体系与实机基线](../planning/validation.md#2-dns-与持久状态验证)。

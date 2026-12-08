@@ -13,10 +13,10 @@
 | 包目录 / 模块组 | 职责 |
 | --- | --- |
 | `3rdparty/modules/`（`blake3`、`boringssl`、`capy`、`corosio`、`glaze`、`nghttp2`、`ngtcp2`、`nghttp3`） | 封装并导出各第三方库的所需 C++/C ABI 接口；`corosio` 支持 Linux `uring`/`epoll`、Darwin `kqueue` 与 Windows `iocp` |
-| `src/base/containers/`（`containers.*`） | 固定容量 `inplace_vector`（含 `erase`/`erase_if`）、`byte_ring`、`ring_queue`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index` |
+| `src/base/containers/`（`containers.*`） | 固定容量 `inplace_vector`（含 `erase`/`erase_if`）、`byte_ring`、`ring_queue`、`swiss_group`、`flat_hash_map`（含 `FlatHashMap` / `FlatStringMap`）、`flat_hash_set`、`flat_id_map`、`lru_slab` 与 `cache_index` |
 | `src/base/functional/`（`functional`） | 基于 `proxy.v4` 的 `function_ref`、`move_only_function` 与 `copyable_function` |
-| `src/base/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit` 与跨平台常量栅栏清零 `secure_zero` |
-| `src/base/encoding/`（`encoding.*`） | Base64 编解码与 SS-2022 密钥解码 |
+| `src/base/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit`、跨平台常量栅栏清零 `secure_zero` 与 `tls_fingerprint` |
+| `src/base/encoding/`（`encoding.*`） | `base64`（含 `decode_base64_pem`）、`base64_key`（SS-2022 密钥解码）、`endian`、`hex` 与 `json` |
 | `src/base/platform/`（`platform.*`） | OS 文件、IP 地址、进程归属、Unix Socket、网络选择、Netlink/resolved 与平台后端 |
 | `src/base/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM 原语包装 |
 | `src/`（`protocols`） | 传输协议（TLS/uTLS、HTTP/1/2/3、QUIC、VLESS、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、SSH、Naive 等）、Logging 与 State |
