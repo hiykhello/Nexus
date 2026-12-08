@@ -273,10 +273,8 @@ namespace tls {
                 });
                 if (!suite_ok) continue;
 
-                EVP_HPKE_KEY hpke_key;
-                EVP_HPKE_KEY_zero(&hpke_key);
-                struct KeyGuard { EVP_HPKE_KEY* k; ~KeyGuard() { EVP_HPKE_KEY_cleanup(k); } } kg{&hpke_key};
-                if (!EVP_HPKE_KEY_init(&hpke_key, EVP_hpke_x25519_hkdf_sha256(),
+                bssl::ScopedEVP_HPKE_KEY hpke_key;
+                if (!EVP_HPKE_KEY_init(hpke_key.get(), EVP_hpke_x25519_hkdf_sha256(),
                                        entry.private_key.data(), entry.private_key.size()))
                     continue;
 
@@ -284,7 +282,7 @@ namespace tls {
                 info.insert(info.end(), entry.config_wire.begin(), entry.config_wire.end());
                 std::unique_ptr<EVP_HPKE_CTX, decltype(&EVP_HPKE_CTX_free)> ctx(EVP_HPKE_CTX_new(), EVP_HPKE_CTX_free);
                 if (!ctx) { res.status = EchProcessStatus::crypto_error; return res; }
-                if (!EVP_HPKE_CTX_setup_recipient(ctx.get(), &hpke_key, EVP_hpke_hkdf_sha256(), aead,
+                if (!EVP_HPKE_CTX_setup_recipient(ctx.get(), hpke_key.get(), EVP_hpke_hkdf_sha256(), aead,
                                                   parsed->enc.data(), parsed->enc.size(),
                                                   info.data(), info.size()))
                     continue;

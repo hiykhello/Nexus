@@ -38,13 +38,10 @@ namespace relay::http_modern_detail {
             if (ok) child.count_traffic(true, bytes.size());
             co_return ok;
         }
-        while (!bytes.empty()) {
-            auto [ec, n] = co_await child.target.write_some(capy::const_buffer(bytes.data(), bytes.size()));
-            if (ec || !n) co_return false;
-            child.count_traffic(true, n);
-            bytes = bytes.subspan(n);
-        }
-        co_return true;
+        if (bytes.empty()) co_return true;
+        auto [ec, n] = co_await capy::write(child.target, capy::const_buffer(bytes.data(), bytes.size()));
+        if (n) child.count_traffic(true, n);
+        co_return !ec && n == bytes.size();
     }
 
     inline auto read_upstream(Session& child, std::span<std::uint8_t> buf) -> capy::task<std::expected<std::size_t, std::string>> {

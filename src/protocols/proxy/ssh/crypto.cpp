@@ -5,8 +5,6 @@ import encoding.endian;
 import ssh.wire;
 import boringssl;
 
-extern "C" void BN_clear_free(boringssl::BIGNUM*);
-
 namespace ssh {
     namespace b = ::boringssl;
     namespace {
@@ -31,8 +29,8 @@ namespace ssh {
                                  std::unique_ptr<b::EC_KEY, decltype(&b::EC_KEY_free)>& out) -> bool {
             out.reset(b::EC_KEY_new_by_curve_name(b::nid_x9_62_prime256v1));
             if (!out) return false;
-            std::unique_ptr<b::BIGNUM, decltype(&::BN_clear_free)> d(
-                b::BN_bin2bn(priv.data(), priv.size(), nullptr), ::BN_clear_free);
+            std::unique_ptr<b::BIGNUM, decltype(&b::BN_clear_free)> d(
+                b::BN_bin2bn(priv.data(), priv.size(), nullptr), b::BN_clear_free);
             if (!d || b::EC_KEY_set_private_key(out.get(), d.get()) != 1) return false;
             auto const* grp = b::EC_KEY_get0_group(out.get());
             std::unique_ptr<b::EC_POINT, decltype(&b::EC_POINT_free)> pt(b::EC_POINT_new(grp), b::EC_POINT_free);
@@ -234,8 +232,8 @@ namespace ssh {
             auto r_b = ir.mpint(), s_b = ir.mpint();
             if (!r_b || !s_b || !ir.empty()) return std::unexpected("malformed ECDSA P-256 signature");
             std::unique_ptr<b::ECDSA_SIG, decltype(&b::ECDSA_SIG_free)> sig(b::ECDSA_SIG_new(), b::ECDSA_SIG_free);
-            std::unique_ptr<b::BIGNUM, decltype(&::BN_clear_free)> r_bn(b::BN_bin2bn(r_b->data(), r_b->size(), nullptr), ::BN_clear_free);
-            std::unique_ptr<b::BIGNUM, decltype(&::BN_clear_free)> s_bn(b::BN_bin2bn(s_b->data(), s_b->size(), nullptr), ::BN_clear_free);
+            std::unique_ptr<b::BIGNUM, decltype(&b::BN_clear_free)> r_bn(b::BN_bin2bn(r_b->data(), r_b->size(), nullptr), b::BN_clear_free);
+            std::unique_ptr<b::BIGNUM, decltype(&b::BN_clear_free)> s_bn(b::BN_bin2bn(s_b->data(), s_b->size(), nullptr), b::BN_clear_free);
             if (!sig || !r_bn || !s_bn || b::ECDSA_SIG_set0(sig.get(), r_bn.get(), s_bn.get()) != 1)
                 return std::unexpected("invalid ECDSA signature components");
             (void)r_bn.release();

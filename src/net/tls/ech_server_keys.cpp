@@ -50,14 +50,12 @@ namespace tls {
 
         auto derive_x25519_public(std::span<std::uint8_t const, 32> priv)
             -> std::optional<std::array<std::uint8_t, 32>> {
-            EVP_HPKE_KEY key;
-            EVP_HPKE_KEY_zero(&key);
-            struct Guard { EVP_HPKE_KEY* k; ~Guard() { EVP_HPKE_KEY_cleanup(k); } } guard{&key};
-            if (!EVP_HPKE_KEY_init(&key, EVP_hpke_x25519_hkdf_sha256(), priv.data(), priv.size()))
+            bssl::ScopedEVP_HPKE_KEY key;
+            if (!EVP_HPKE_KEY_init(key.get(), EVP_hpke_x25519_hkdf_sha256(), priv.data(), priv.size()))
                 return std::nullopt;
             std::array<std::uint8_t, 32> pub{};
             std::size_t pub_len = 0;
-            if (!EVP_HPKE_KEY_public_key(&key, pub.data(), &pub_len, pub.size()) || pub_len != 32)
+            if (!EVP_HPKE_KEY_public_key(key.get(), pub.data(), &pub_len, pub.size()) || pub_len != 32)
                 return std::nullopt;
             return pub;
         }

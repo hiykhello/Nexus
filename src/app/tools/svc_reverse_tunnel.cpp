@@ -110,20 +110,17 @@ namespace cli {
                 for (auto& [_, s] : streams) s->cancel();
             }
 
-            auto shutdown_task() -> capy::task<> {
-                close_on_io();
-                { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
-                shutdown_cv.notify_all();
-                io.stop();
-                co_return;
-            }
-
             auto stop() noexcept -> void {
                 if (stopping.exchange(true, std::memory_order_acq_rel)) return;
                 if (!worker.joinable()) close_on_io();
                 else {
                     try {
-                        capy::run_async(io.get_executor())(shutdown_task());
+                        capy::post_work(io.get_executor(), [this]() noexcept {
+                            close_on_io();
+                            { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
+                            shutdown_cv.notify_all();
+                            io.stop();
+                        });
                         std::unique_lock lk(shutdown_mu);
                         shutdown_cv.wait_for(lk, std::chrono::seconds(2), [&] { return shutdown_done || worker_done; });
                     } catch (...) {}

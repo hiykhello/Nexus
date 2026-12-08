@@ -28,20 +28,16 @@ namespace crypto {
             auto overhead=EVP_AEAD_max_overhead(cipher);
             if ((!encrypt && input.size()<overhead) || (encrypt && input.size()>Bytes{}.max_size()-overhead))
                 return std::unexpected(Error::invalid_length);
-            EVP_AEAD_CTX ctx{};
-            if (!EVP_AEAD_CTX_init(&ctx, cipher, key.data(), key.size(), evp_aead_default_tag_length, nullptr)) {
+            ScopedEVP_AEAD_CTX ctx;
+            if (!EVP_AEAD_CTX_init(ctx.get(), cipher, key.data(), key.size(), evp_aead_default_tag_length, nullptr)) {
                 ERR_clear_error();
                 return std::unexpected(Error::backend_failure);
             }
-            struct AeadGuard {
-                EVP_AEAD_CTX* p;
-                ~AeadGuard() { EVP_AEAD_CTX_cleanup(p); }
-            } guard{&ctx};
             Bytes output(encrypt ? input.size()+overhead : input.size());
             std::size_t length=0;
-            int ok=encrypt ? EVP_AEAD_CTX_seal(&ctx,output.data(),&length,output.size(),nonce.data(),nonce.size(),
+            int ok=encrypt ? EVP_AEAD_CTX_seal(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size())
-                           : EVP_AEAD_CTX_open(&ctx,output.data(),&length,output.size(),nonce.data(),nonce.size(),
+                           : EVP_AEAD_CTX_open(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size());
             if (!ok) { ERR_clear_error(); cleanse(output); return std::unexpected(encrypt ? Error::backend_failure : Error::authentication_failed); }
             output.resize(length); return output;
@@ -97,41 +93,37 @@ namespace crypto {
         BLAKE2B256_Final(output.data(),&context);
         OPENSSL_cleanse(&context,sizeof(context));
     }
-    DigestContext::DigestContext(EVP_MD_CTX* context, std::size_t size) noexcept : context_(context), size_(size) {}
-    DigestContext::~DigestContext() { EVP_MD_CTX_free(context_); }
+    DigestContext::DigestContext(ScopedEVP_MD_CTX&& context, std::size_t size) noexcept
+        : context_(std::move(context)), size_(size) {}
     DigestContext::DigestContext(DigestContext&& other) noexcept
-        : context_(std::exchange(other.context_,nullptr)), size_(other.size_), failed_(other.failed_) {}
+        : context_(std::move(other.context_)), size_(std::exchange(other.size_, 0)), failed_(other.failed_) {}
     auto DigestContext::operator=(DigestContext&& other) noexcept -> DigestContext& {
         if (this!=&other) {
-            EVP_MD_CTX_free(context_); context_=std::exchange(other.context_,nullptr);
-            size_=other.size_; failed_=other.failed_;
+            context_=std::move(other.context_);
+            size_=std::exchange(other.size_, 0);
+            failed_=other.failed_;
         }
         return *this;
     }
     auto DigestContext::create(Hash hash) -> std::expected<DigestContext, Error> {
         auto* type=md(hash); if (!type) return std::unexpected(Error::unsupported_algorithm);
-        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-        if (!context || !EVP_DigestInit_ex(context.get(),type,nullptr)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
-        return DigestContext(context.release(),EVP_MD_size(type));
+        ScopedEVP_MD_CTX context;
+        if (!EVP_DigestInit_ex(context.get(),type,nullptr)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        return DigestContext(std::move(context),EVP_MD_size(type));
     }
     auto DigestContext::update(std::span<std::uint8_t const> input) -> std::expected<void, Error> {
-        if (!context_ || failed_) return std::unexpected(Error::invalid_state);
-        if (!input.empty() && !EVP_DigestUpdate(context_,input.data(),input.size())) {
+        if (size_==0 || failed_) return std::unexpected(Error::invalid_state);
+        if (!input.empty() && !EVP_DigestUpdate(context_.get(),input.data(),input.size())) {
             ERR_clear_error(); failed_=true; return std::unexpected(Error::backend_failure);
         }
         return {};
     }
     auto DigestContext::snapshot() const -> std::expected<Bytes, Error> {
-        if (!context_ || failed_) return std::unexpected(Error::invalid_state);
-        EVP_MD_CTX copy{};
-        EVP_MD_CTX_init(&copy);
-        struct MdGuard {
-            EVP_MD_CTX* p;
-            ~MdGuard() { (void)EVP_MD_CTX_cleanup(p); }
-        } guard{&copy};
-        if (!EVP_MD_CTX_copy_ex(&copy, context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        if (size_==0 || failed_) return std::unexpected(Error::invalid_state);
+        ScopedEVP_MD_CTX copy;
+        if (!EVP_MD_CTX_copy_ex(copy.get(), context_.get())) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         Bytes output(size_); unsigned int length=0;
-        if (!EVP_DigestFinal_ex(&copy, output.data(), &length) || length!=output.size()) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        if (!EVP_DigestFinal_ex(copy.get(), output.data(), &length) || length!=output.size()) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return output;
     }
     auto digest(Hash hash, std::span<std::uint8_t const> input) -> std::expected<Bytes, Error> {
@@ -186,15 +178,10 @@ namespace crypto {
     }
     auto HmacSha1Context::snapshot() const -> std::expected<std::array<std::uint8_t, 20>, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
-        HMAC_CTX copy{};
-        HMAC_CTX_init(&copy);
-        struct HmacGuard {
-            HMAC_CTX* p;
-            ~HmacGuard() { HMAC_CTX_cleanup(p); }
-        } guard{&copy};
-        if (!HMAC_CTX_copy_ex(&copy, context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        ScopedHMAC_CTX copy;
+        if (!HMAC_CTX_copy_ex(copy.get(), context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         std::array<std::uint8_t,20> output{}; unsigned int length=0;
-        if (!HMAC_Final(&copy, output.data(), &length) || length!=output.size()) {
+        if (!HMAC_Final(copy.get(), output.data(), &length) || length!=output.size()) {
             ERR_clear_error(); return std::unexpected(Error::backend_failure);
         }
         return output;

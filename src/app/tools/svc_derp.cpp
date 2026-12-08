@@ -100,15 +100,12 @@ namespace cli {
 
             auto write_all(std::span<std::uint8_t const> data, std::optional<Clock::time_point> deadline = {}) -> capy::task<bool> {
                 if (tls_app) co_return (co_await tls_app->send_all(data, deadline)).has_value();
-                while (!data.empty()) {
-                    if (deadline && Clock::now() >= *deadline) co_return false;
-                    auto [ec, n] = deadline
-                        ? co_await corosio::timeout(sock.write_some(capy::const_buffer(data.data(), data.size())), *deadline)
-                        : co_await sock.write_some(capy::const_buffer(data.data(), data.size()));
-                    if (ec || !n || n > data.size()) co_return false;
-                    data = data.subspan(n);
-                }
-                co_return true;
+                if (data.empty()) co_return true;
+                if (deadline && Clock::now() >= *deadline) co_return false;
+                auto [ec, n] = deadline
+                    ? co_await corosio::timeout(capy::write(sock, capy::const_buffer(data.data(), data.size())), *deadline)
+                    : co_await capy::write(sock, capy::const_buffer(data.data(), data.size()));
+                co_return !ec && n == data.size();
             }
         };
 
@@ -170,21 +167,18 @@ namespace cli {
                 for (auto& [_, c] : conns) c->close();
             }
 
-            auto shutdown_task() -> capy::task<> {
-                close_on_io();
-                { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
-                shutdown_cv.notify_all();
-                io.stop();
-                co_return;
-            }
-
             auto stop() noexcept -> void {
                 if (stopping.exchange(true, std::memory_order_acq_rel)) return;
                 if (!worker.joinable()) {
                     close_on_io();
                 } else {
                     try {
-                        capy::run_async(io.get_executor())(shutdown_task());
+                        capy::post_work(io.get_executor(), [this]() noexcept {
+                            close_on_io();
+                            { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
+                            shutdown_cv.notify_all();
+                            io.stop();
+                        });
                         std::unique_lock lk(shutdown_mu);
                         shutdown_cv.wait_for(lk, std::chrono::seconds(2), [&] { return shutdown_done || worker_done; });
                     } catch (...) {}

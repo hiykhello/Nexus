@@ -1,5 +1,6 @@
 export module sniff.quic;
 import std;
+import containers.inplace_vector;
 import quic.packet_keys;
 import quic.varint;
 import sniff.tls;
@@ -126,7 +127,7 @@ namespace sniff {
         auto ciphertext=datagram.subspan(pn_offset+pn_size,end-pn_offset-pn_size);
         std::vector<std::uint8_t> plain(ciphertext.size()-16);
         if(!keys.open_to(plain,*nonce,ciphertext,header))return {QuicSniffStatus::authentication_failed};
-        std::size_t pos=0;std::vector<Fragment> fragments;fragments.reserve(8);
+        std::size_t pos=0;containers::inplace_vector<Fragment,128> fragments;
         auto value=[&](std::uint64_t& output) -> bool {
             auto result=quic::read_varint(std::span(plain).subspan(pos));
             if(result.status!=quic::VarintStatus::accepted)return false;

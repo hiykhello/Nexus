@@ -58,22 +58,23 @@ namespace openvpn {
         auto hmac_compute(bool use_sha1, std::span<std::uint8_t const> key,
                           std::span<std::uint8_t const> part1,
                           std::span<std::uint8_t const> part2) -> std::expected<crypto::Bytes, std::string> {
-            if (use_sha1) {
-                auto ctx = crypto::HmacSha1Context::create(key);
-                if (!ctx || !ctx->update(part1) || !ctx->update(part2))
-                    return std::unexpected("HMAC-SHA1 computation failed");
-                auto tag = ctx->snapshot();
-                if (!tag) return std::unexpected("HMAC-SHA1 finalize failed");
-                return crypto::Bytes(tag->begin(), tag->end());
+            static constexpr std::uint8_t kEmpty = 0;
+            auto const* md = use_sha1 ? boringssl::EVP_sha1() : boringssl::EVP_sha256();
+            boringssl::ScopedHMAC_CTX ctx;
+            if (!boringssl::HMAC_Init_ex(ctx.get(), key.empty() ? &kEmpty : key.data(), key.size(), md, nullptr) ||
+                (!part1.empty() && !boringssl::HMAC_Update(ctx.get(), part1.data(), part1.size())) ||
+                (!part2.empty() && !boringssl::HMAC_Update(ctx.get(), part2.data(), part2.size()))) {
+                boringssl::ERR_clear_error();
+                return std::unexpected(use_sha1 ? "HMAC-SHA1 computation failed" : "HMAC-SHA256 computation failed");
             }
-            crypto::Bytes combined;
-            combined.reserve(part1.size() + part2.size());
-            combined.insert(combined.end(), part1.begin(), part1.end());
-            combined.insert(combined.end(), part2.begin(), part2.end());
-            struct Wipe { crypto::Bytes& b; ~Wipe() { crypto::cleanse(b); } } wipe{combined};
-            auto tag = crypto::hmac(crypto::Hash::sha256, key, combined);
-            if (!tag) return std::unexpected("HMAC-SHA256 computation failed");
-            return *tag;
+            crypto::Bytes tag(boringssl::EVP_MD_size(md));
+            unsigned int out_len = 0;
+            if (!boringssl::HMAC_Final(ctx.get(), tag.data(), &out_len) || out_len != tag.size()) {
+                boringssl::ERR_clear_error();
+                crypto::cleanse(tag);
+                return std::unexpected(use_sha1 ? "HMAC-SHA1 finalize failed" : "HMAC-SHA256 computation failed");
+            }
+            return tag;
         }
     }
 

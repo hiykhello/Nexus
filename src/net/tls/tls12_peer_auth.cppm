@@ -45,10 +45,10 @@ namespace tls {
             if (curve!=nid_x9_62_prime256v1 && curve!=nid_secp384r1 && curve!=nid_secp521r1)
                 return std::unexpected(CertificateTrustError::verification_failed);
         }
-        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+        ScopedEVP_MD_CTX context;
         EVP_PKEY_CTX* signing=nullptr;
         auto digest=parameters->digest;
-        if (!context || EVP_DigestVerifyInit(context.get(),&signing,digest,nullptr,key.get())!=1 || !signing)
+        if (EVP_DigestVerifyInit(context.get(),&signing,digest,nullptr,key.get())!=1 || !signing)
             return std::unexpected(CertificateTrustError::crypto_error);
         if (parameters->pss_salt && (EVP_PKEY_CTX_set_rsa_padding(signing,rsa_pkcs1_pss_padding)!=1 ||
             EVP_PKEY_CTX_set_rsa_pss_saltlen(signing,parameters->pss_salt)!=1 ||
@@ -95,10 +95,10 @@ namespace tls {
             if (curve!=nid_x9_62_prime256v1 && curve!=nid_secp384r1 && curve!=nid_secp521r1)
                 return std::unexpected(CertificateTrustError::verification_failed);
         }
-        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),EVP_MD_CTX_free);
+        ScopedEVP_MD_CTX context;
         EVP_PKEY_CTX* signing=nullptr;
         auto digest=parameters->digest;
-        if (!context || EVP_DigestVerifyInit(context.get(),&signing,digest,nullptr,key.get())!=1 || !signing)
+        if (EVP_DigestVerifyInit(context.get(),&signing,digest,nullptr,key.get())!=1 || !signing)
             return std::unexpected(CertificateTrustError::crypto_error);
         if (parameters->pss_salt && (EVP_PKEY_CTX_set_rsa_padding(signing,rsa_pkcs1_pss_padding)!=1 ||
             EVP_PKEY_CTX_set_rsa_pss_saltlen(signing,parameters->pss_salt)!=1 ||

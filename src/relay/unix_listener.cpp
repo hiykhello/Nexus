@@ -21,8 +21,18 @@ namespace relay {
         auto open_local(io::local_stream_socket& destination,io::io_context& context,
             std::string_view path,Clock::time_point deadline) -> capy::task<bool> {
             auto endpoint=unix_stream::address(path);
+            if (!endpoint) co_return false;
+            std::string wire(path);
+            if (wire.front() == '@') wire[0] = '\0';
+            if (auto [ep_ec, ep] = io::make_local_endpoint(wire); !ep_ec) {
+                destination.open();
+                auto [ec] = co_await io::timeout(destination.connect(ep), deadline);
+                if (!ec) co_return true;
+                destination.close();
+                co_return false;
+            }
             unix_stream::Fd socket=unix_listener_detail::open_unix_socket();
-            if (!endpoint || !socket) co_return false;
+            if (!socket) co_return false;
             if (::connect(socket.get(),reinterpret_cast<sockaddr*>(&endpoint->value),endpoint->size)<0) {
                 if (errno!=EINPROGRESS) co_return false;
                 io::posix_stream_descriptor pending(context);

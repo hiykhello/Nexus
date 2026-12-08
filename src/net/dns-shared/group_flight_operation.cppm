@@ -2,6 +2,7 @@
 export module dns.group_flight_operation;
 import std;
 import capy;
+import containers.flat_hash_map;
 import corosio;
 import dns.cache;
 import dns.corosio_cached;
@@ -23,7 +24,7 @@ export namespace dns_shared {
         io::io_context& context_;
         Cache& cache_;
         FlightGroup& group_;
-        std::map<std::uint64_t, std::unique_ptr<Entry>> active_;
+        containers::FlatHashMap<std::uint64_t, std::unique_ptr<Entry>> active_;
         std::uint64_t next_ = 0;
         std::chrono::milliseconds network_timeout_;
         bool stopped_ = false;

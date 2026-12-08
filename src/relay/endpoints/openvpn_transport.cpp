@@ -155,13 +155,8 @@ namespace relay::ovpn_detail {
         if (!framed) co_return false;
         if (detour_tunnel) co_return co_await detour_tunnel->send(*framed);
         if (!tcp || !tcp->is_open()) co_return false;
-        std::span<std::uint8_t const> rest = *framed;
-        while (!rest.empty()) {
-            auto [ec, n] = co_await tcp->write_some(capy::const_buffer(rest.data(), rest.size()));
-            if (ec || n == 0 || n > rest.size()) co_return false;
-            rest = rest.subspan(n);
-        }
-        co_return true;
+        auto [ec, n] = co_await capy::write(*tcp, capy::const_buffer(framed->data(), framed->size()));
+        co_return !ec && n == framed->size();
     }
 
     auto HostState::recv_wire(Clock::time_point deadline) -> capy::task<std::optional<std::vector<std::uint8_t>>> {
@@ -354,11 +349,8 @@ namespace relay::ovpn_detail {
             bool ok = true;
             if (h->detour_tunnel) ok = co_await h->detour_tunnel->send(pkt);
             else if (h->tcp && h->tcp->is_open()) {
-                for (std::span<std::uint8_t const> rest = pkt; !rest.empty(); ) {
-                    auto [ec, n] = co_await h->tcp->write_some(capy::const_buffer(rest.data(), rest.size()));
-                    if (ec || n == 0 || n > rest.size()) { ok = false; break; }
-                    rest = rest.subspan(n);
-                }
+                auto [ec, n] = co_await capy::write(*h->tcp, capy::const_buffer(pkt.data(), pkt.size()));
+                ok = !ec && n == pkt.size();
             } else ok = false;
             if (!ok) break;
         }

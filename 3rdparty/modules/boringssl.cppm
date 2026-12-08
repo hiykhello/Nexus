@@ -61,6 +61,7 @@ export namespace boringssl {
     using ::BIGNUM;
     using ::BN_bin2bn;
     using ::BN_bn2bin;
+    using ::BN_clear_free;
     using ::BN_free;
     using ::BN_num_bytes;
     using ::BIO;
@@ -141,6 +142,7 @@ export namespace boringssl {
     using ::EVP_MD_CTX_copy_ex;
     using ::EVP_MD_CTX_free;
     using ::EVP_MD_CTX_init;
+    using ::EVP_MD_CTX_move;
     using ::EVP_MD_CTX_new;
     using ::EVP_MD_size;
     using ::EVP_PBE_scrypt;
@@ -244,6 +246,10 @@ export namespace boringssl {
     using ::sk_X509_free;
     using ::sk_X509_new_null;
     using ::sk_X509_push;
+    using ::bssl::ScopedCBB;
+    using ::bssl::ScopedEVP_AEAD_CTX;
+    using ::bssl::ScopedEVP_MD_CTX;
+    using ::bssl::ScopedHMAC_CTX;
     inline constexpr auto evp_aead_default_tag_length = EVP_AEAD_DEFAULT_TAG_LENGTH;
     inline constexpr auto evp_pkey_ec = EVP_PKEY_EC;
     inline constexpr auto evp_pkey_ed25519 = EVP_PKEY_ED25519;

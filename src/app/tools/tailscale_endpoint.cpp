@@ -88,7 +88,6 @@ namespace cli::tailscale_endpoint {
             bool registered = false, done = false, fatal = false;
             int standalone_sig = 0;
             RelayState relay_state;
-            capy::async_event cert_dns_wake;
             std::shared_ptr<Dns01WakeBridge> dns01_bridge = std::make_shared<Dns01WakeBridge>();
 
             Runtime(Config const& cfg, tls::ClientProfile const& tls_prof, noise::MachinePrivate const& mach,
@@ -245,7 +244,7 @@ namespace cli::tailscale_endpoint {
                     runner_detail::run_relay_loop(relay_state, finished, stop_fn),
                     runner_detail::run_relay_probe(relay_state, finished, stop_fn),
                     runner_detail::run_cert_dns_loop(*connection, context, effective_authority(), node, services,
-                                                     dns01_bridge, cert_dns_wake, finished, fatal, stop_fn));
+                                                     dns01_bridge, finished, fatal, stop_fn));
                 connection->cancel();
                 if (!connection->drained()) fatal = true;
             }
@@ -256,7 +255,7 @@ namespace cli::tailscale_endpoint {
                     if (active) active->cancel();
                     if (active_wait_stop) active_wait_stop->request_stop();
                     if (relay_state.active_relay) relay_state.active_relay->cancel();
-                    relay_state.wake_all(); cert_dns_wake.set(); pkt_wait_.cancel();
+                    relay_state.wake_all(); dns01_bridge->event().set(); pkt_wait_.cancel();
                 };
                 std::atomic_bool stop_posted{false};
                 std::stop_callback on_stop(shutdown, [&]() noexcept {

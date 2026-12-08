@@ -266,12 +266,21 @@ namespace config {
         default: break;
         }
         if (!supported) return error("unsupported, weak, or degenerate remote-public-key");
-        CBB cbb;
-        if (!CBB_init(&cbb, der.size())) return error("failed to marshal remote-public-key SPKI DER");
+        bssl::ScopedCBB cbb;
+        std::array<std::uint8_t, 4096> stack_buf{};
+        if (der.size() <= stack_buf.size()) {
+            if (!CBB_init_fixed(cbb.get(), stack_buf.data(), der.size()))
+                return error("failed to marshal remote-public-key SPKI DER");
+            if (!EVP_marshal_public_key(cbb.get(), key.get()) || !CBB_flush(cbb.get()) ||
+                CBB_len(cbb.get()) != der.size() ||
+                CRYPTO_memcmp(stack_buf.data(), der.data(), der.size()) != 0)
+                return error("non-canonical remote-public-key SPKI DER");
+            return der;
+        }
+        if (!CBB_init(cbb.get(), der.size())) return error("failed to marshal remote-public-key SPKI DER");
         std::uint8_t* reencoded = nullptr;
         std::size_t reencoded_len = 0;
-        bool const marshaled = EVP_marshal_public_key(&cbb, key.get()) && CBB_finish(&cbb, &reencoded, &reencoded_len);
-        if (!marshaled) CBB_cleanup(&cbb);
+        bool const marshaled = EVP_marshal_public_key(cbb.get(), key.get()) && CBB_finish(cbb.get(), &reencoded, &reencoded_len);
         std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> guard(reencoded, OPENSSL_free);
         if (!marshaled || !reencoded || reencoded_len != der.size() ||
             CRYPTO_memcmp(reencoded, der.data(), der.size()) != 0)

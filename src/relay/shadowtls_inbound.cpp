@@ -7,6 +7,8 @@ import shadowtls.stream;
 import relay.stream_relay;
 import platform.socket_options;
 import capy;
+import containers.flat_hash_set;
+import containers.ring_queue;
 import corosio;
 
 namespace relay {
@@ -24,8 +26,9 @@ namespace relay {
             static constexpr std::size_t kShardReplayCap = max_replay_entries / kReplayShards;
             struct alignas(64) ReplayShard {
                 std::mutex mu;
-                std::unordered_set<std::array<std::uint8_t, 64>, ReplayKeyHash> seen;
-                std::deque<std::array<std::uint8_t, 64>> fifo;
+                containers::FlatHashSet<std::array<std::uint8_t, 64>, ReplayKeyHash> seen;
+                containers::RingQueue<kShardReplayCap> ring;
+                std::vector<std::array<std::uint8_t, 64>> slots;
             };
             std::string handshake_host;
             std::uint16_t handshake_port = 0;
@@ -48,12 +51,18 @@ namespace relay {
                 std::copy_n(handshake.begin() + sid_off, shadowtls::tls_session_id_size, key.begin() + shadowtls::tls_random_size);
                 auto& shard = replay_shards[ReplayKeyHash{}(key) & (kReplayShards - 1)];
                 std::lock_guard lk(shard.mu);
-                if (!shard.seen.insert(key).second) return false;
-                shard.fifo.push_back(key);
-                if (shard.fifo.size() > kShardReplayCap) {
-                    shard.seen.erase(shard.fifo.front());
-                    shard.fifo.pop_front();
+                if (shard.slots.empty()) {
+                    shard.slots.resize(kShardReplayCap);
+                    shard.seen.reserve(kShardReplayCap);
                 }
+                if (shard.seen.contains(key)) return false;
+                if (shard.ring.full()) {
+                    shard.seen.erase(shard.slots[shard.ring.front()]);
+                    shard.ring.consume();
+                }
+                shard.seen.insert(key);
+                shard.slots[shard.ring.tail()] = key;
+                shard.ring.commit();
                 return true;
             }
 

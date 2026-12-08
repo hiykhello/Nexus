@@ -1,5 +1,6 @@
 module tls.schedule;
 import std;
+import containers.inplace_vector;
 
 namespace tls {
     Secret::~Secret() { crypto::cleanse(bytes_); }
@@ -30,13 +31,14 @@ namespace tls {
                       std::span<std::uint8_t const> context, std::size_t length) -> std::expected<Secret,crypto::Error> {
         if (!hash_size(hash)) return std::unexpected(crypto::Error::unsupported_algorithm);
         if (label.empty() || label.size()>249 || context.size()>255 || length>65535) return std::unexpected(crypto::Error::invalid_length);
-        crypto::Bytes info;
-        info.reserve(2+1+6+label.size()+1+context.size());
+        containers::inplace_vector<std::uint8_t,514> info;
         info.push_back(static_cast<std::uint8_t>(length>>8)); info.push_back(static_cast<std::uint8_t>(length));
         info.push_back(static_cast<std::uint8_t>(6+label.size()));
         constexpr std::string_view prefix="tls13 ";
-        info.insert(info.end(),prefix.begin(),prefix.end()); info.insert(info.end(),label.begin(),label.end());
-        info.push_back(static_cast<std::uint8_t>(context.size())); info.insert(info.end(),context.begin(),context.end());
+        for (char c:prefix) info.push_back(static_cast<std::uint8_t>(c));
+        for (char c:label) info.push_back(static_cast<std::uint8_t>(c));
+        info.push_back(static_cast<std::uint8_t>(context.size()));
+        for (auto b:context) info.push_back(b);
         return wrap(crypto::hkdf_expand(hash,secret,info,length));
     }
     auto derive_secret(crypto::Hash hash, std::span<std::uint8_t const> secret, std::string_view label,
@@ -48,8 +50,9 @@ namespace tls {
     auto early_secret(crypto::Hash hash, std::optional<std::span<std::uint8_t const>> psk) -> std::expected<Secret,crypto::Error> {
         auto size=hash_size(hash); if (!size) return std::unexpected(crypto::Error::unsupported_algorithm);
         if (psk && psk->empty()) return std::unexpected(crypto::Error::invalid_length);
-        crypto::Bytes zeros(*size);
-        return wrap(crypto::hkdf_extract(hash,zeros,psk ? *psk : std::span<std::uint8_t const>(zeros)));
+        static constexpr std::array<std::uint8_t,48> kZeros{};
+        auto zeros=std::span<std::uint8_t const>(kZeros).first(*size);
+        return wrap(crypto::hkdf_extract(hash,zeros,psk ? *psk : zeros));
     }
     auto handshake_secret(crypto::Hash hash, std::span<std::uint8_t const> early, std::span<std::uint8_t const> shared)
         -> std::expected<Secret,crypto::Error> {
@@ -58,7 +61,8 @@ namespace tls {
     }
     auto master_secret(crypto::Hash hash, std::span<std::uint8_t const> handshake) -> std::expected<Secret,crypto::Error> {
         auto size=hash_size(hash); if (!size) return std::unexpected(crypto::Error::unsupported_algorithm);
-        crypto::Bytes zeros(*size); return next(hash,handshake,zeros);
+        static constexpr std::array<std::uint8_t,48> kZeros{};
+        return next(hash,handshake,std::span<std::uint8_t const>(kZeros).first(*size));
     }
     auto finished_verify_data(crypto::Hash hash, std::span<std::uint8_t const> traffic_secret,
                               std::span<std::uint8_t const> transcript_hash) -> std::expected<Secret,crypto::Error> {

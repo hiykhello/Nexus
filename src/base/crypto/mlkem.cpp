@@ -33,13 +33,10 @@ namespace crypto {
         if (!valid_) return std::unexpected(MlkemError::invalid_state);
         MLKEM768_public_key key{}; MLKEM768_public_from_private(&key,&key_);
         std::array<std::uint8_t,1184> out{};
-        CBB cbb;
-        if (!CBB_init_fixed(&cbb, out.data(), out.size())) return std::unexpected(MlkemError::backend_failure);
-        if (!MLKEM768_marshal_public_key(&cbb, &key) || CBB_len(&cbb) != out.size()) {
-            CBB_cleanup(&cbb);
+        ScopedCBB cbb;
+        if (!CBB_init_fixed(cbb.get(), out.data(), out.size()) ||
+            !MLKEM768_marshal_public_key(cbb.get(), &key) || CBB_len(cbb.get()) != out.size())
             return std::unexpected(MlkemError::backend_failure);
-        }
-        CBB_cleanup(&cbb);
         return out;
     }
     auto Mlkem768Private::decapsulate(std::span<std::uint8_t const> ciphertext) const -> std::expected<MlkemSecret,MlkemError> {

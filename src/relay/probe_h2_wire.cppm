@@ -102,13 +102,9 @@ namespace relay::probe_h2_detail {
         -> capy::task<std::optional<std::uint32_t>> {
         auto write_all = [&](std::span<std::uint8_t const> bytes) -> capy::task<bool> {
             if (session.tunnel) co_return co_await session.tunnel->send(bytes);
-            while (!bytes.empty()) {
-                auto [error, n] = co_await session.target.write_some(
-                    capy::const_buffer(bytes.data(), bytes.size()));
-                if (error || n == 0) co_return false;
-                bytes = bytes.subspan(n);
-            }
-            co_return true;
+            if (bytes.empty()) co_return true;
+            auto [error, n] = co_await capy::write(session.target, capy::const_buffer(bytes.data(), bytes.size()));
+            co_return !error && n == bytes.size();
         };
         auto read_some = [&](std::span<std::uint8_t> out) -> capy::task<std::optional<std::size_t>> {
             if (session.tunnel) {

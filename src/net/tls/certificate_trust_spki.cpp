@@ -234,13 +234,23 @@ namespace tls {
         auto scheme = spki_key_signature_scheme(key.get());
         if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
         if (!scheme) return std::unexpected(CertificateTrustError::invalid_input);
-        CBB cbb;
-        if (!CBB_init(&cbb, spki_der.size()))
+        bssl::ScopedCBB cbb;
+        std::array<std::uint8_t, 4096> stack_buf{};
+        if (spki_der.size() <= stack_buf.size()) {
+            if (!CBB_init_fixed(cbb.get(), stack_buf.data(), spki_der.size()))
+                return std::unexpected(CertificateTrustError::crypto_error);
+            bool const marshaled = EVP_marshal_public_key(cbb.get(), key.get()) && CBB_flush(cbb.get());
+            if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
+            if (!marshaled || CBB_len(cbb.get()) != spki_der.size() ||
+                !crypto::constant_time_equal({stack_buf.data(), CBB_len(cbb.get())}, spki_der))
+                return std::unexpected(CertificateTrustError::invalid_input);
+            return *scheme;
+        }
+        if (!CBB_init(cbb.get(), spki_der.size()))
             return std::unexpected(CertificateTrustError::crypto_error);
         std::uint8_t* reencoded = nullptr;
         std::size_t reencoded_len = 0;
-        bool const marshaled = EVP_marshal_public_key(&cbb, key.get()) && CBB_finish(&cbb, &reencoded, &reencoded_len);
-        if (!marshaled) CBB_cleanup(&cbb);
+        bool const marshaled = EVP_marshal_public_key(cbb.get(), key.get()) && CBB_finish(cbb.get(), &reencoded, &reencoded_len);
         std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> reencoded_guard(reencoded, OPENSSL_free);
         if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
         if (!marshaled || reencoded_len == 0 || !reencoded)

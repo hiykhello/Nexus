@@ -182,12 +182,9 @@ export namespace relay {
             while (!closed) {
                 auto [re, n] = co_await src.read_some(capy::mutable_buffer(buf.data(), buf.size()));
                 if (re || !n) { (void)dst.shutdown(corosio::shutdown_send); break; }
-                std::size_t off = 0;
-                while (off < n && !closed) {
-                    auto [we, w] = co_await dst.write_some(capy::const_buffer(buf.data() + off, n - off));
-                    if (we || !w) { close_session(); co_return capy::results<>{}; }
-                    off += w;
-                }
+                if (closed) break;
+                auto [we, w] = co_await capy::write(dst, capy::const_buffer(buf.data(), n));
+                if (we || w != n) { close_session(); co_return capy::results<>{}; }
                 touched = std::chrono::steady_clock::now();
             }
             co_return capy::results<>{};

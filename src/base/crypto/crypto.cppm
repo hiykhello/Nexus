@@ -44,12 +44,12 @@ export namespace crypto {
     auto blake2b_256_parts(std::span<std::uint8_t,32> output,
         std::span<std::uint8_t const> first,std::span<std::uint8_t const> second) noexcept -> void;
     class DigestContext {
-        env_md_ctx_st* context_;
-        std::size_t size_;
+        ScopedEVP_MD_CTX context_{};
+        std::size_t size_ = 0;
         bool failed_ = false;
-        explicit DigestContext(env_md_ctx_st* context, std::size_t size) noexcept;
+        explicit DigestContext(ScopedEVP_MD_CTX&& context, std::size_t size) noexcept;
     public:
-        ~DigestContext();
+        ~DigestContext() = default;
         DigestContext(DigestContext&&) noexcept;
         auto operator=(DigestContext&&) noexcept -> DigestContext&;
         DigestContext(DigestContext const&) = delete;

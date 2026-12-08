@@ -1,6 +1,7 @@
 module cli.dns_transports;
 import std;
 import capy;
+import containers.flat_hash_map;
 import corosio;
 import config;
 import dns.corosio_query;
@@ -22,7 +23,7 @@ namespace cli {
             std::optional<std::string> cname{};
         };
         struct HostsTable {
-            std::map<std::string, HostRecordList, std::less<>> exact;
+            containers::FlatHashMap<std::string, HostRecordList, containers::FlatStringHash, std::equal_to<>> exact;
             std::vector<std::pair<std::string, HostRecordList>> patterns;
         };
 

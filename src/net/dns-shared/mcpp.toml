@@ -8,6 +8,7 @@ nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 # The shared snapshot, views and coordinator depend on DNS primitives,
 # not on a proxy or an inbound. Both TCP and UDP adapters can consume them.
 [dependencies]
+containers = { path = "../../base/containers" }
 dns = { path = "../dns" }
 functional = { path = "../../base/functional" }
 protocols = { path = "../.." }

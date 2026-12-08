@@ -42,16 +42,21 @@ namespace tls {
             std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(X509_get_pubkey(cert.get()),EVP_PKEY_free);
             if (!key) return std::unexpected(backend_errors.allocation_failed() ? CertificateVerifyError::crypto_error : CertificateVerifyError::invalid_certificate);
             if (!signature_key_matches(*parameters,key.get())) return std::unexpected(CertificateVerifyError::invalid_certificate);
-            std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free); EVP_PKEY_CTX* pctx=nullptr;
+            ScopedEVP_MD_CTX ctx; EVP_PKEY_CTX* pctx=nullptr;
             auto md=parameters->digest;
-            if (!ctx || EVP_DigestVerifyInit(ctx.get(),&pctx,md,nullptr,key.get())!=1 || !pctx)
+            if (EVP_DigestVerifyInit(ctx.get(),&pctx,md,nullptr,key.get())!=1 || !pctx)
                 return std::unexpected(CertificateVerifyError::crypto_error);
             if (parameters->pss_salt && (EVP_PKEY_CTX_set_rsa_padding(pctx,rsa_pkcs1_pss_padding)!=1 ||
                 EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx,parameters->pss_salt)!=1 || EVP_PKEY_CTX_set_rsa_mgf1_md(pctx,md)!=1))
                 return std::unexpected(CertificateVerifyError::crypto_error);
-            std::vector<std::uint8_t> input(64,0x20); input.insert(input.end(),context.begin(),context.end()); input.push_back(0);
-            input.insert(input.end(),transcript_hash.begin(),transcript_hash.end());
-            if (EVP_DigestVerify(ctx.get(),message.data()+8,signature_length,input.data(),input.size())!=1)
+            if (context.size()>33) return std::unexpected(CertificateVerifyError::invalid_message);
+            std::array<std::uint8_t,64+33+1+48> input{};
+            std::fill_n(input.begin(),64,0x20);
+            std::ranges::copy(context,input.begin()+64);
+            input[64+context.size()]=0;
+            std::ranges::copy(transcript_hash,input.begin()+64+static_cast<std::ptrdiff_t>(context.size())+1);
+            auto const input_size=64+context.size()+1+transcript_hash.size();
+            if (EVP_DigestVerify(ctx.get(),message.data()+8,signature_length,input.data(),input_size)!=1)
                 return std::unexpected(backend_errors.allocation_failed() ? CertificateVerifyError::crypto_error : CertificateVerifyError::invalid_signature);
             return {};
         }

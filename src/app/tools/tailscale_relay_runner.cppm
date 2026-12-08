@@ -47,62 +47,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
     }
 
-    struct Dns01WakeBridge : std::enable_shared_from_this<Dns01WakeBridge> {
-        std::mutex mu;
-        io::io_context* ctx = nullptr;
-        capy::async_event* ev = nullptr;
-        bool wake_scheduled = false;
-        std::shared_ptr<Dns01WakeBridge> keepalive;
-
-        struct DoResume {
-            Dns01WakeBridge* self;
-            auto operator()() const noexcept -> void {
-                std::shared_ptr<Dns01WakeBridge> hold;
-                capy::async_event* target = nullptr;
-                {
-                    std::lock_guard lk(self->mu);
-                    self->wake_scheduled = false;
-                    hold = std::move(self->keepalive);
-                    target = self->ev;
-                }
-                if (target) target->set();
-            }
-        };
-        struct DoDestroy {
-            Dns01WakeBridge* self;
-            auto operator()() const noexcept -> void {
-                std::shared_ptr<Dns01WakeBridge> hold;
-                {
-                    std::lock_guard lk(self->mu);
-                    self->wake_scheduled = false;
-                    hold = std::move(self->keepalive);
-                }
-            }
-        };
-        capy::IntrusiveWorkNode<DoResume, DoDestroy> work_node{DoResume{this}, DoDestroy{this}};
-
-        auto attach(io::io_context& context, capy::async_event& event) noexcept -> void {
-            std::lock_guard lk(mu);
-            ctx = &context; ev = &event;
-        }
-        auto detach() noexcept -> void {
-            std::lock_guard lk(mu);
-            ctx = nullptr; ev = nullptr;
-        }
-        auto notify() noexcept -> void {
-            std::shared_ptr<Dns01WakeBridge> rollback;
-            std::lock_guard lk(mu);
-            if (!ctx || !ev || wake_scheduled) return;
-            wake_scheduled = true;
-            keepalive = shared_from_this();
-            try {
-                ctx->get_executor().post(work_node.item());
-            } catch (...) {
-                wake_scheduled = false;
-                rollback = std::move(keepalive);
-            }
-        }
-    };
+    using Dns01WakeBridge = capy::BoundWake<io::io_context>;
 
     struct RelayState {
         Config const& config;
@@ -474,11 +419,12 @@ export namespace cli::tailscale_endpoint::runner_detail {
     template<class Connection, class StoppingFn>
     auto run_cert_dns_loop(Connection& connection, io::io_context& context, std::string_view authority,
                            noise::NodePublic const& node, std::shared_ptr<EndpointServices> const& services,
-                           std::shared_ptr<Dns01WakeBridge> const& bridge, capy::async_event& wake,
+                           std::shared_ptr<Dns01WakeBridge> const& bridge,
                            bool& finished, bool& fatal, StoppingFn stopping) -> capy::task<capy::results<>> {
         if (!services || !bridge) co_return capy::results<>{};
-        bridge->attach(context, wake); services->attach_dns01_wake([bridge]() noexcept { bridge->notify(); });
-        struct Detach { std::shared_ptr<EndpointServices> const& svc; std::shared_ptr<Dns01WakeBridge> const& br; ~Detach() { svc->attach_dns01_wake({}); br->detach(); } } detach{services, bridge};
+        bridge->attach(context); services->attach_dns01_wake([bridge]() noexcept { (void)bridge->notify(); });
+        struct Detach { std::shared_ptr<EndpointServices> const& svc; std::shared_ptr<Dns01WakeBridge> const& br; ~Detach() { svc->attach_dns01_wake({}); br->close(); } } detach{services, bridge};
+        auto& wake = bridge->event();
         while (!finished && !fatal && !stopping()) {
             wake.clear();
             while (auto req = services->pop_set_dns()) {

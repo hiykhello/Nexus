@@ -140,11 +140,11 @@ namespace tls {
             auto no_password=[](char*,int,int,void*) -> int { return 0; };
             std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(bio ? PEM_read_bio_PrivateKey(bio.get(),nullptr,no_password,nullptr) : nullptr,EVP_PKEY_free);
             if (!key || BIO_ctrl_pending(bio.get())!=0) return std::unexpected(ServerCredentialError::invalid_private_key);
-            CBB cbb;
-            if (!CBB_init(&cbb, 256)) return std::unexpected(ServerCredentialError::invalid_private_key);
+            ScopedCBB cbb;
+            if (!CBB_init(cbb.get(), 256)) return std::unexpected(ServerCredentialError::invalid_private_key);
             std::uint8_t* raw_buf = nullptr; std::size_t raw_len = 0;
-            bool const ok = EVP_marshal_private_key(&cbb, key.get()) && CBB_finish(&cbb, &raw_buf, &raw_len);
-            if (!ok) { CBB_cleanup(&cbb); return std::unexpected(ServerCredentialError::invalid_private_key); }
+            if (!EVP_marshal_private_key(cbb.get(), key.get()) || !CBB_finish(cbb.get(), &raw_buf, &raw_len))
+                return std::unexpected(ServerCredentialError::invalid_private_key);
             struct FreeRaw { std::uint8_t* p; std::size_t n; ~FreeRaw() { if (p) { OPENSSL_cleanse(p, n); OPENSSL_free(p); } } } free_raw{raw_buf, raw_len};
             if (raw_len == 0 || raw_len > limit) return std::unexpected(ServerCredentialError::invalid_private_key);
             key_der.assign(raw_buf, raw_buf + raw_len);
@@ -222,9 +222,9 @@ namespace tls {
             if (!parameters || !signature_key_matches(*parameters,key)) return std::unexpected(ServerCredentialError::unsupported_key);
             auto length=hash==crypto::Hash::sha256 ? 32u : hash==crypto::Hash::sha384 ? 48u : 0u;
             if (!length || transcript_hash.size()!=length) return std::unexpected(ServerCredentialError::invalid_transcript);
-            std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free); EVP_PKEY_CTX* pctx=nullptr;
+            ScopedEVP_MD_CTX ctx; EVP_PKEY_CTX* pctx=nullptr;
             auto md=parameters->digest;
-            if (!ctx || EVP_DigestSignInit(ctx.get(),&pctx,md,nullptr,key)!=1 || !pctx)
+            if (EVP_DigestSignInit(ctx.get(),&pctx,md,nullptr,key)!=1 || !pctx)
                 return std::unexpected(ServerCredentialError::crypto_error);
             if (parameters->pss_salt && (EVP_PKEY_CTX_set_rsa_padding(pctx,rsa_pkcs1_pss_padding)!=1 ||
                 EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx,parameters->pss_salt)!=1 || EVP_PKEY_CTX_set_rsa_mgf1_md(pctx,md)!=1))
@@ -282,8 +282,8 @@ namespace tls {
         case 0x0807: md=nullptr; break;
         default: return std::unexpected(ServerCredentialError::unsupported_key);
         }
-        std::unique_ptr<EVP_MD_CTX,decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),EVP_MD_CTX_free); EVP_PKEY_CTX* pctx=nullptr;
-        if (!ctx || EVP_DigestSignInit(ctx.get(),&pctx,md,nullptr,key_)!=1 || !pctx)
+        ScopedEVP_MD_CTX ctx; EVP_PKEY_CTX* pctx=nullptr;
+        if (EVP_DigestSignInit(ctx.get(),&pctx,md,nullptr,key_)!=1 || !pctx)
             return std::unexpected(ServerCredentialError::crypto_error);
         if (pss_salt && (EVP_PKEY_CTX_set_rsa_padding(pctx,rsa_pkcs1_pss_padding)!=1 ||
             EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx,pss_salt)!=1 || EVP_PKEY_CTX_set_rsa_mgf1_md(pctx,md)!=1))

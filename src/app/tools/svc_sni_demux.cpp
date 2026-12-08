@@ -37,12 +37,8 @@ namespace cli {
             while (!stopping.load(std::memory_order_acquire)) {
                 auto [re, n] = co_await src.read_some(capy::mutable_buffer(buf.data(), buf.size()));
                 if (re || n == 0) break;
-                std::span<std::uint8_t const> rem(buf.data(), n);
-                while (!rem.empty()) {
-                    auto [we, wn] = co_await dst.write_some(capy::const_buffer(rem.data(), rem.size()));
-                    if (we || wn == 0 || wn > rem.size()) co_return capy::results<>{};
-                    rem = rem.subspan(wn);
-                }
+                auto [we, wn] = co_await capy::write(dst, capy::const_buffer(buf.data(), n));
+                if (we || wn != n) co_return capy::results<>{};
             }
             (void)dst.shutdown(corosio::shutdown_send);
             co_return capy::results<>{};
@@ -89,17 +85,6 @@ namespace cli {
                 for (auto* s : active_socks) s->cancel();
             }
 
-            auto shutdown_task() -> capy::task<> {
-                close_on_io();
-                {
-                    std::lock_guard lk(shutdown_mu);
-                    shutdown_done = true;
-                }
-                shutdown_cv.notify_all();
-                io.stop();
-                co_return;
-            }
-
             auto stop() noexcept -> void {
                 if (stopping.exchange(true, std::memory_order_acq_rel)) return;
                 if (!worker.joinable()) {
@@ -107,7 +92,12 @@ namespace cli {
                     return;
                 }
                 try {
-                    capy::run_async(io.get_executor())(shutdown_task());
+                    capy::post_work(io.get_executor(), [this]() noexcept {
+                        close_on_io();
+                        { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
+                        shutdown_cv.notify_all();
+                        io.stop();
+                    });
                     std::unique_lock lk(shutdown_mu);
                     shutdown_cv.wait_for(lk, std::chrono::seconds(2), [&] { return shutdown_done || worker_done; });
                 } catch (...) {}

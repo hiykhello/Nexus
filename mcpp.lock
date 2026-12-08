@@ -23,13 +23,13 @@ version = "1.8.9"
 source  = "index+mcpplibs@1.8.9"
 hash    = "fnv1a:9cab81799cc16fe3"
 
-[package."boringssl-crypto+p039a214ec330"]
+[package."boringssl-crypto+p6332362b4811"]
 namespace = "mcpplibs"
-version = "0.1.8"
-source  = "index+mcpplibs@0.1.8"
-hash    = "fnv1a:8f15a6774b1bfd8c"
-variant = "039a214ec330f9ac84409c566b9561d1fc4f5ce0ea092a3d6fab86998957e125"
-patches = ["3rdparty/patches/boringssl/mcpp-exact.patch#sha256:e93e279c5db0e196c9ad06d18256792e69bb6106bfc53cc4c9a5db6676429587"]
+version = "0.1.9"
+source  = "index+mcpplibs@0.1.9"
+hash    = "fnv1a:7795bed9c86bf49a"
+variant = "6332362b4811b4b2f949807fa57ed59fa9ea541b00a6e9e0c526a009d94cbb02"
+patches = ["3rdparty/patches/boringssl/mcpp-exact.patch#sha256:f42fddeb9fdb290c53e5d279fd9e3906d8b9b9d7d8a11182f46ae5ae257f1e8c"]
 
 [package."brotli"]
 namespace = "mcpplibs"
@@ -37,13 +37,13 @@ version = "1.2.1"
 source  = "index+mcpplibs@1.2.1"
 hash    = "fnv1a:2019e4d0974c138b"
 
-[package."capy+pba543bc1e9d5"]
+[package."capy+p92884beb5dd7"]
 namespace = "mcpplibs"
-version = "0.2.18"
-source  = "index+mcpplibs@0.2.18"
-hash    = "fnv1a:0334ff73528a70c8"
-variant = "ba543bc1e9d5a3e5d33ffd0cc71a3cbd12377c429c72377bfdb4520208080238"
-patches = ["3rdparty/patches/capy/mcpp-exact.patch#sha256:25ecd79fc3103bd967e90a6633109e424b3529050f46c4e3231784c30bcb127f"]
+version = "0.2.19"
+source  = "index+mcpplibs@0.2.19"
+hash    = "fnv1a:f45fe9b3451dfda1"
+variant = "92884beb5dd79c282f499c02a26f96076c25439a403cc784091b8f4034077878"
+patches = ["3rdparty/patches/capy/mcpp-exact.patch#sha256:386d0511939369a91fa7b8829f4939fbc76c361fc4153b84d28ecd9b8ebc60d9"]
 
 [package."corosio+pa2eb66a15954"]
 namespace = "mcpplibs"
