@@ -336,6 +336,8 @@ internal object WorkspaceJsonDecoder {
         desktopProcess = readStringList(obj.optJSONArray("desktop_process")),
         androidPackages = readStringList(obj.optJSONArray("android_packages")),
         tlsFragment = obj.optBoolean("tls_fragment", false),
+        predicateGroupsJson = obj.optJSONArray("predicate_groups")?.toString().orEmpty(),
+        orBranchesJson = obj.optJSONArray("or_branches")?.toString().orEmpty(),
     )
 
     fun decodeDns(obj: JSONObject): DnsConfig {
@@ -349,7 +351,7 @@ internal object WorkspaceJsonDecoder {
                     val rawVal = h.opt(k)
                     val resolved = when (rawVal) {
                         is String -> rawVal.trim()
-                        is JSONArray -> (0 until rawVal.length()).mapNotNull { i -> rawVal.optString(i, "").takeIf { it.isNotBlank() } }.firstOrNull().orEmpty()
+                        is JSONArray -> (0 until rawVal.length()).mapNotNull { i -> rawVal.optString(i, "").trim().takeIf { it.isNotEmpty() } }.joinToString(", ")
                         else -> ""
                     }
                     if (k.isNotBlank() && resolved.isNotEmpty()) hostsMap[k] = resolved

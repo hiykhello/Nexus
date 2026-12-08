@@ -247,6 +247,7 @@ public struct WorkspaceSyncOpenResult: Codable, Sendable, Equatable {
     public let deviceLabel: String
     public let warnings: [String]
     public let errors: [String]
+    public let restoredSecretFiles: [String]
     public let workspaceJSON: String
 
     enum CodingKeys: String, CodingKey {
@@ -254,6 +255,7 @@ public struct WorkspaceSyncOpenResult: Codable, Sendable, Equatable {
         case sourceSchemaVersion = "source_schema_version"
         case updatedAtMs = "updated_at_ms"
         case deviceLabel = "device_label"
+        case restoredSecretFiles = "restored_secret_files"
         case workspaceJSON = "workspace_json"
     }
 
@@ -266,6 +268,7 @@ public struct WorkspaceSyncOpenResult: Codable, Sendable, Equatable {
         self.deviceLabel = try c.decodeIfPresent(String.self, forKey: .deviceLabel) ?? ""
         self.warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
         self.errors = try c.decodeIfPresent([String].self, forKey: .errors) ?? []
+        self.restoredSecretFiles = try c.decodeIfPresent([String].self, forKey: .restoredSecretFiles) ?? []
         self.workspaceJSON = try c.decodeIfPresent(String.self, forKey: .workspaceJSON) ?? ""
     }
 }

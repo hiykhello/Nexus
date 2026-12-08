@@ -9,6 +9,9 @@ import {
   countMembersByCategory,
   endpointLabel,
   filterMembersByCategory,
+  formatNodeState,
+  formatRouteMode,
+  getLatencyTier,
   isL3EndpointType,
   matchesMemberFilter,
   type EndpointStatusItem,
@@ -153,4 +156,13 @@ test('AppStore caches endpoints and runtime-health maps optional endpoints compo
   assert.equal(formatComponentDetail('tailscale-failed', (k) => ZH[k]), ZH['health.detail.tailscaleFailed']);
   assert.equal(formatRestartReason('endpoints', (k) => EN[k]), EN['restart.reason.endpoints']);
   assert.equal(formatRestartReason('certificate-provider', (k) => ZH[k]), ZH['restart.reason.certProvider']);
+});
+
+test('connection route_mode engines and endpoint disconnected/stopped states format accurately', () => {
+  assert.equal(formatRouteMode('ordered', (k) => EN[k]), EN['route.engine.ordered']);
+  assert.equal(formatRouteMode('indexed', (k) => ZH[k]), ZH['route.engine.indexed']);
+  assert.equal(formatNodeState('disconnected', false, (k) => EN[k]), EN['state.disconnected']);
+  assert.equal(formatNodeState('stopped', false, (k) => ZH[k]), ZH['state.stopped']);
+  assert.equal(getLatencyTier(null, 'disconnected'), 'down');
+  assert.equal(getLatencyTier(null, 'stopped'), 'unprobed');
 });

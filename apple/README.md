@@ -11,7 +11,7 @@
   - **Keychain 凭据隔离**：
     - `KeychainTokenStore` & `WebDavKeychainCredentials`：App Group 共享 Keychain 独占保存控制面 Bearer Token、WebDAV 密码与 E2EE 同步口令，绝不写入 SQLite 或可移植 Workspace JSON。
   - **Workspace / 订阅 / 组合 / E2EE 同步**：
-    - `WorkspaceModels`、`WorkspaceNodeModels`、`WorkspaceNodeExtraModels`、`WorkspaceNodeCatalog`、`WorkspaceModernKdlRenderer`、`WorkspaceRoutingDnsModels`、`AppleHostAndTelemetry`、`AppleHostInbounds`：完整 5 类配置模型、全协议手动节点与 L3 端点校验/现代 KDL 2.0 渲染（零历史遗留字段，使用 `udp_mapping` / `udp_filtering` 与顶层 `endpoints {}`）与 Layer 3 主机适配配置（默认 `workers = 1`，无硬编码上限，兼容可选 `workers_spec` 如 `auto`/`max`/`max-<N>` 与 `workers_max`，以及可选 TUN `NEProxySettings` HTTP 代理配置）；
+    - `WorkspaceModels`、`WorkspaceNodeModels`、`WorkspaceNodeExtraModels`、`WorkspaceNodeCatalog`、`WorkspaceRoutingDnsModels`、`AppleHostAndTelemetry`、`AppleHostInbounds`：完整 5 类配置模型、全协议手动节点与 L3 端点校验（KDL 2.0 统一委托 Core `workspace compose` 合成，零历史遗留渲染器）与 Layer 3 主机适配配置（默认 `workers = 1`，无硬编码上限，兼容可选 `workers_spec` 如 `auto`/`max`/`max-<N>` 与 `workers_max`，以及可选 TUN `NEProxySettings` HTTP 代理配置）；
     - `ShareLinkParser`（含 Snell v6）、`OvpnImportParser`（`.ovpn` 文本与内联证书/密钥块解析）、`SubscriptionReplacement`（5 级无损节点 ID 保持与孤立引用清理）、`WorkspaceComposerBridge`（对接嵌入式 Core 组合/分享/加解密 C ABI）、`WebDavSyncClient`（基于 ETag/条件头与 XChaCha20-Poly1305 信封的跨端加密同步）。
   - **运行时控制、SSE 流式订阅与隧道桥接**：
     - `EmbeddedCoreBridge`：独立 `Foundation.Thread` + 无锁竞争完成盒桥接嵌入式 Core 生命周期；

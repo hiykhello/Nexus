@@ -116,7 +116,7 @@ export function formatTimestampNs(ns: number): string {
 export function getLatencyTier(ms: number | null | undefined, state?: string): LatencyTier {
   const st = (state ?? '').toLowerCase();
   if (ms === undefined || ms === null || ms <= 0) {
-    if (st === 'down' || st === 'timeout' || st === 'unreachable' || st === 'error' || st === 'failed') {
+    if (st === 'down' || st === 'timeout' || st === 'unreachable' || st === 'error' || st === 'failed' || st === 'disconnected') {
       return 'down';
     }
     return 'unprobed';

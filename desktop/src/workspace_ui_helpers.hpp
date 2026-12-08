@@ -422,6 +422,9 @@ namespace desktop_ui_helpers {
         dst.tls.alpn = src.tls.alpn;
         dst.tls.client_cert_pem = src.tls.client_cert_pem;
         dst.tls.client_key_pem = src.tls.client_key_pem;
+        if (dst.method.empty()) dst.method = src.method;
+        if (dst.packet_encoding.empty() && dst.protocol != "vless" && dst.protocol != "shadowsocks")
+            dst.packet_encoding = src.packet_encoding;
         dst.transport.headers = src.transport.headers;
         dst.transport.xhttp_protocol = src.transport.xhttp_protocol;
         dst.transport.grpc_idle_timeout_ms = src.transport.grpc_idle_timeout_ms;
@@ -441,7 +444,7 @@ namespace desktop_ui_helpers {
         dst.extra.l3_udp_mapping = src.extra.l3_udp_mapping;
         dst.extra.l3_idle_timeout_s = src.extra.l3_idle_timeout_s;
         dst.extra.masque_disable_version_fallback = src.extra.masque_disable_version_fallback;
-        dst.extra.ovpn_data_ciphers = src.extra.ovpn_data_ciphers;
+        if (dst.extra.ovpn_cipher == src.extra.ovpn_cipher) dst.extra.ovpn_data_ciphers = src.extra.ovpn_data_ciphers;
         dst.extra.ovpn_tls_auth_sha1 = src.extra.ovpn_tls_auth_sha1;
         dst.extra.ovpn_remote_random = src.extra.ovpn_remote_random;
         dst.extra.ovpn_reneg_sec = src.extra.ovpn_reneg_sec;
@@ -450,7 +453,12 @@ namespace desktop_ui_helpers {
         dst.extra.ovpn_keepalive_s = src.extra.ovpn_keepalive_s;
         dst.extra.ovpn_keepalive_timeout_s = src.extra.ovpn_keepalive_timeout_s;
         dst.extra.ovpn_explicit_exit_notify = src.extra.ovpn_explicit_exit_notify;
-        dst.extra.ovpn_remotes = src.extra.ovpn_remotes;
+        if (dst.server == src.server && dst.port == src.port && dst.extra.ovpn_transport == src.extra.ovpn_transport) {
+            dst.extra.ovpn_remotes = src.extra.ovpn_remotes;
+        } else if (src.extra.ovpn_remotes.size() > 1) {
+            dst.extra.ovpn_remotes = src.extra.ovpn_remotes;
+            dst.extra.ovpn_remotes[0] = dst.server + ":" + std::to_string(dst.port) + ":" + dst.extra.ovpn_transport;
+        }
         dst.extra.ovpn_pull_filters = src.extra.ovpn_pull_filters;
         dst.extra.oc_user_agent = src.extra.oc_user_agent;
     }

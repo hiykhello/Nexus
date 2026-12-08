@@ -258,7 +258,7 @@ auto main() -> int {
         check(!res.has_value() && res.error().contains("404"), "WS 404 rejection triggers clean error for SSE fallback");
     }
 
-    // 6. Oversized incoming frame (> 256 KiB) fails closed and sends Close 1009
+    // 6. Oversized incoming frame (> 8 MiB) fails closed and sends Close 1009
     {
         std::uint16_t close_code = 0;
         LoopbackWsMock mock([&](SockHandle c) {
@@ -269,11 +269,11 @@ auto main() -> int {
             rx.erase(0, sep + 4);
             (void)send_bytes(c, std::format("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", accept));
             (void)read_client_frame(c, rx);
-            // Send 300 KiB frame header (client aborts immediately upon seeing 300 KiB length)
+            // Send 9 MiB frame header (client aborts immediately upon seeing > 8 MiB length)
             std::string big_hdr;
             big_hdr.push_back(static_cast<char>(0x81u));
             big_hdr.push_back(static_cast<char>(127u));
-            std::uint64_t big_len = 300u * 1024u;
+            std::uint64_t big_len = 9u * 1024u * 1024u;
             for (int shift = 56; shift >= 0; shift -= 8) big_hdr.push_back(static_cast<char>((big_len >> shift) & 0xffu));
             (void)send_bytes(c, big_hdr);
             auto cf = read_client_frame(c, rx);

@@ -175,9 +175,11 @@ internal fun GroupEditorSheet(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 onClick = {
-                    val filters = if (filterScope.isNotEmpty()) {
+                    val primaryFilter = if (filterScope.isNotEmpty()) {
                         listOf(GroupFilter(subscriptionId = filterScope, includeRegex = includeRegex.trim(), excludeRegex = excludeRegex.trim()))
                     } else emptyList()
+                    val extraFilters = editingGroup?.filters?.drop(1).orEmpty()
+                    val filters = primaryFilter + extraFilters
                     if (staticMembers.isEmpty() && filters.isEmpty()) {
                         errorMsg = "请选择成员或筛选"; return@Button
                     }
@@ -188,6 +190,7 @@ internal fun GroupEditorSheet(
                     } else {
                         WorkspaceTags.makeCollisionFreeTag("grp_", gid)
                     }
+                    val existingProbe = editingGroup?.probe ?: GroupProbeConfig()
                     val built = WorkspaceGroup(
                         id = gid,
                         tag = tag,
@@ -197,9 +200,9 @@ internal fun GroupEditorSheet(
                         subscriptionId = editingGroup?.subscriptionId.orEmpty(),
                         staticMembers = staticMembers,
                         filters = filters,
-                        probe = GroupProbeConfig(
+                        probe = existingProbe.copy(
                             url = probeUrl.trim().ifEmpty { "https://www.gstatic.com/generate_204" },
-                            intervalMs = (probeSec.toLongOrNull() ?: 300L).coerceAtLeast(10L) * 1000L,
+                            intervalMs = (probeSec.toLongOrNull() ?: 300L).coerceAtLeast(1L) * 1000L,
                             toleranceMs = (toleranceMs.toIntOrNull() ?: 50).coerceAtLeast(0),
                         ),
                         interruptExistConnections = interruptOld,

@@ -460,7 +460,7 @@ namespace config {
         }
         if(route->ordered_tcp) {
             auto dns_udp_in=[](auto const& e){return e.type==Inbound::socks5||e.type==Inbound::mixed||e.type==Inbound::fixed_udp||e.type==Inbound::trojan||e.type==Inbound::vless||e.type==Inbound::anytls||e.type==Inbound::snell||(e.type==Inbound::tproxy&&e.transparent_udp)||e.tun.has_value();};
-            auto dns_udp_inbounds=std::ranges::all_of(result.inbounds,dns_udp_in);
+            auto dns_udp_inbounds=std::ranges::any_of(result.inbounds,dns_udp_in);
             if (dns_hijack && (!result.dns || (!route->ordered_tcp->udp && !tun_dns_tcp) ||
                 (route->ordered_tcp->udp && !dns_udp_inbounds)))
                 return error("hijack-dns requires DNS and an enabled interception path");

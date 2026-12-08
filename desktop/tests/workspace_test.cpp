@@ -474,8 +474,10 @@ namespace {
         auto sub_lines = desktop_ui_helpers::decode_subscription_lines("dmxlc3M6Ly9hQGIuY29tOjQ0MwpoeTI6Ly9jQGQubmV0OjQ0Mw==");
         expect(sub_lines.size() == 2 && sub_lines[0] == "vless://a@b.com:443", "base64 subscription decode works");
         auto hosts_rt = desktop_ui_helpers::parse_hosts_csv("router.lan=192.168.1.1, nas.lan = 10.0.0.2");
-        expect(hosts_rt.size() == 2 && desktop_ui_helpers::format_hosts_csv(hosts_rt) == "router.lan=192.168.1.1, nas.lan=10.0.0.2",
+        expect(hosts_rt.size() == 2 && desktop_ui_helpers::format_hosts_csv(hosts_rt) == "router.lan=192.168.1.1; nas.lan=10.0.0.2",
             "hosts CSV round-trip works");
+        auto multi_hosts = desktop_ui_helpers::parse_hosts_csv("dns.lan=1.1.1.1, 8.8.8.8; nas.lan=10.0.0.2");
+        expect(multi_hosts.size() == 2 && multi_hosts[0].second == "1.1.1.1, 8.8.8.8", "multi-IP hosts preserved");
     }
 }
 

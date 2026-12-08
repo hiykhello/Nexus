@@ -56,8 +56,10 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             self.password = ob.node.password
             self.method = ob.node.method
             self.flow = ob.node.flow
-            self.packetEncoding = ob.node.packetEncoding
-            self.detourTarget = ob.detourTarget
+            self.packetEncoding = (resolvedProto == .shadowsocks && ob.node.packetEncoding.lowercased() == "v2")
+                ? "uot"
+                : ob.node.packetEncoding
+            self.detourTarget = resolvedProto == .tailscale ? "" : ob.detourTarget
             self.tls = ob.node.tls
             self.transport = ob.node.transport
             self.multiplex = ob.node.multiplex
@@ -65,8 +67,15 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             if normExtra.snellMode.isEmpty { normExtra.snellMode = "default" }
             if normExtra.tuicCongestionControl.isEmpty { normExtra.tuicCongestionControl = "bbr" }
             if normExtra.naiveProtocol.isEmpty { normExtra.naiveProtocol = "h2" }
+            if resolvedProto == .openvpnClient {
+                if normExtra.ovpnTransport.isEmpty { normExtra.ovpnTransport = "udp" }
+                if normExtra.ovpnCipher.isEmpty { normExtra.ovpnCipher = "aes-256-gcm" }
+            }
             if normExtra.ovpnTlsAuthMode == "none" { normExtra.ovpnTlsAuthMode = "" }
             if normExtra.ocTokenMode == "none" { normExtra.ocTokenMode = "" }
+            if (resolvedProto == .openvpnClient || resolvedProto == .openconnect) && normExtra.endpointSystem {
+                normExtra.endpointOnDemand = false
+            }
             self.extra = normExtra
             self.certPinsText = ob.node.tls.certSha256.joined(separator: ", ")
             self.sshHostKeysText = ob.node.extra.sshHostKeySha256.joined(separator: ", ")
@@ -145,11 +154,22 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
         if nextProto == .wireguard && wgLocalAddressesText.trimmingCharacters(in: .whitespaces).isEmpty {
             wgLocalAddressesText = defaults.extra.wgLocalAddresses.joined(separator: ", ")
         }
+        if nextProto == .masque && extra.masquePath.isEmpty {
+            extra.masquePath = defaults.extra.masquePath
+        }
         if nextProto == .masqueClient && extra.masquePath.isEmpty {
             extra.masquePath = defaults.extra.masquePath
         }
-        if nextProto == .tailscale && extra.tsControlUrl.isEmpty {
-            extra.tsControlUrl = defaults.extra.tsControlUrl
+        if nextProto == .openvpnClient {
+            if extra.ovpnTransport.isEmpty { extra.ovpnTransport = defaults.extra.ovpnTransport }
+            if extra.ovpnCipher.isEmpty { extra.ovpnCipher = defaults.extra.ovpnCipher }
+        }
+        if nextProto == .tailscale {
+            detourTarget = ""
+            if extra.tsControlUrl.isEmpty { extra.tsControlUrl = defaults.extra.tsControlUrl }
+        }
+        if (nextProto == .openvpnClient || nextProto == .openconnect) && extra.endpointSystem {
+            extra.endpointOnDemand = false
         }
         tls.enabled = defaults.tls.enabled
         mtuText = Self.initialMtuText(for: nextProto, extra: extra)
@@ -175,14 +195,35 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             default: break
             }
         }
+        let trimmedServer = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        if proto == .masque && nextExtra.masqueMode.isEmpty {
+            nextExtra.masqueMode = "connect-udp"
+        }
         if proto == .masqueClient && nextExtra.masqueMode.isEmpty {
             nextExtra.masqueMode = "connect-ip"
         }
+        if proto == .openvpnClient {
+            let effTr = nextExtra.ovpnTransport.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if nextExtra.ovpnRemotes.count == 1 && !trimmedServer.isEmpty && port > 0 {
+                let hostFmt = trimmedServer.contains(":") && !trimmedServer.hasPrefix("[")
+                    ? "[\(trimmedServer)]"
+                    : trimmedServer
+                nextExtra.ovpnRemotes = ["\(hostFmt):\(port)/\(effTr == "tcp" ? "tcp" : "udp")"]
+            }
+            let effCipher = nextExtra.ovpnCipher.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !effCipher.isEmpty && !nextExtra.ovpnDataCiphers.isEmpty,
+               nextExtra.ovpnDataCiphers.first?.lowercased() != effCipher {
+                nextExtra.ovpnDataCiphers = [effCipher] + nextExtra.ovpnDataCiphers.filter { $0.lowercased() != effCipher }
+            }
+        }
+        if (proto == .openvpnClient || proto == .openconnect) && nextExtra.endpointSystem {
+            nextExtra.endpointOnDemand = false
+        }
 
-        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
         let node = WorkspaceNodeConfig(
             protocolName: proto.rawValue,
-            server: server.trimmingCharacters(in: .whitespacesAndNewlines),
+            server: trimmedServer,
             port: port,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
@@ -201,7 +242,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             subscriptionId: existingSubscriptionId,
             kind: .protocol,
             node: node,
-            detourTarget: detourTarget,
+            detourTarget: proto == .tailscale ? "" : detourTarget,
             detourBroken: false,
             pinned: existingPinned,
             sortOrder: existingSortOrder
@@ -216,10 +257,10 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
 
     private static func initialMtuText(for proto: WorkspaceNodeProtocol, extra: WorkspaceNodeExtraConfig) -> String {
         switch proto {
-        case .wireguard: return String(extra.wgMtu)
-        case .openvpnClient: return String(extra.ovpnMtu)
-        case .openconnect: return String(extra.ocMtu)
-        case .masqueClient: return String(extra.masqueMtu)
+        case .wireguard: return String(extra.wgMtu > 0 ? extra.wgMtu : 1420)
+        case .openvpnClient: return String(extra.ovpnMtu > 0 ? extra.ovpnMtu : 1400)
+        case .openconnect: return String(extra.ocMtu > 0 ? extra.ocMtu : 1400)
+        case .masqueClient: return String(extra.masqueMtu > 0 ? extra.masqueMtu : 1280)
         default: return "1420"
         }
     }
@@ -366,7 +407,7 @@ public struct NodeEndpointEditorSheet: View {
                         TextField(draft.proto == .tor ? "本地地址" : "地址", text: $draft.server)
                         TextField("端口", text: $draft.portText)
                     }
-                    if !detours.isEmpty {
+                    if draft.proto != .tailscale && !detours.isEmpty {
                         Picker("前置代理", selection: $draft.detourTarget) {
                             Text("无").tag("")
                             ForEach(detours) { ob in

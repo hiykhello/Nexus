@@ -110,6 +110,19 @@ internal struct NodeEndpointProtocolFieldsSection: View {
             case .socks5, .http:
                 TextField("用户名", text: $draft.username)
                 SecureField("密码", text: $draft.password)
+            case .masque:
+                TextField("Authority", text: $draft.extra.masqueAuthority)
+                Picker("协议版本", selection: $draft.extra.masqueVersion) {
+                    Text("HTTP/3").tag(3)
+                    Text("HTTP/2").tag(2)
+                    Text("HTTP/1.1").tag(1)
+                }
+                .pickerStyle(.segmented)
+                Toggle("禁止版本回退", isOn: $draft.extra.masqueDisableVersionFallback)
+                TextField("连接路径", text: $draft.extra.masquePath)
+                TextField("用户名", text: $draft.username)
+                SecureField("令牌 / 密码", text: $draft.password)
+                TextField("远端公钥", text: $draft.extra.masqueRemotePublicKey)
             case .tor:
                 EmptyView()
             case .wireguard:
@@ -202,6 +215,23 @@ internal struct NodeEndpointTlsSection: View {
         draft.tls.enabled || (draft.proto != .http && draft.proto != .vless)
     }
 
+    private var supportsEch: Bool {
+        draft.proto != .shadowtls && draft.proto != .openvpnClient && draft.proto != .openconnect
+    }
+
+    private var supportsTlsFragment: Bool {
+        switch draft.proto {
+        case .hysteria2, .tuic, .masque, .masqueClient:
+            return false
+        case .naive:
+            return draft.extra.naiveProtocol != "h3"
+        case .vless:
+            return !(draft.transport.type == "xhttp" && draft.transport.xhttpProtocol == "h3")
+        default:
+            return true
+        }
+    }
+
     var body: some View {
         Section {
             if draft.proto == .http || draft.proto == .vless {
@@ -210,6 +240,12 @@ internal struct NodeEndpointTlsSection: View {
             if tlsActive {
                 TextField("SNI", text: $draft.tls.sni)
                 TextField("TLS 指纹", text: $draft.tls.fingerprint)
+                Picker("密钥交换 (PQ KEM)", selection: $draft.tls.keyExchange) {
+                    Text("默认").tag("")
+                    Text("X25519-MLKEM768").tag("x25519-mlkem768")
+                    Text("仅 X25519-MLKEM768").tag("x25519-mlkem768-only")
+                    Text("X25519").tag("x25519")
+                }
                 TextField("ALPN", text: $draft.alpnText)
                 TextField("证书 SHA-256", text: $draft.certPinsText)
                 if draft.proto == .vless {
@@ -218,12 +254,27 @@ internal struct NodeEndpointTlsSection: View {
                         TextField("REALITY Short ID", text: $draft.tls.realityShortId)
                     }
                 }
+                if supportsEch {
+                    Picker("ECH", selection: $draft.tls.echMode) {
+                        Text("关闭").tag("")
+                        Text("DNS 自动发现").tag("dns")
+                        Text("静态配置").tag("static")
+                    }
+                    if draft.tls.echMode == "dns" {
+                        TextField("ECH 查询域名", text: $draft.tls.echQueryServerName)
+                    } else if draft.tls.echMode == "static" {
+                        TextField("ECH Config (Base64)", text: $draft.tls.echConfig, axis: .vertical)
+                            .lineLimit(2...4)
+                    }
+                }
                 if draft.proto == .openvpnClient || draft.proto == .openconnect {
                     TextField("CA 证书", text: $draft.tls.caPem, axis: .vertical).lineLimit(2...4)
                     TextField("客户端证书", text: $draft.tls.clientCertPem, axis: .vertical).lineLimit(2...4)
                     TextField("客户端私钥", text: $draft.tls.clientKeyPem, axis: .vertical).lineLimit(2...4)
                 }
-                Toggle("TLS 分片", isOn: $draft.tls.fragment)
+                if supportsTlsFragment {
+                    Toggle("TLS 分片", isOn: $draft.tls.fragment)
+                }
             }
         } header: {
             HStack(spacing: 6) {
@@ -323,11 +374,29 @@ internal struct NodeEndpointL3OptionsSection: View {
                 Text("地址相关").tag("address-dependent")
                 Text("地址和端口相关").tag("address-port-dependent")
             }
-            Toggle("系统 TUN", isOn: $draft.extra.endpointSystem)
+            let forbidsSystemOnDemand = draft.proto == .openvpnClient || draft.proto == .openconnect
+            Toggle("系统 TUN", isOn: Binding(
+                get: { draft.extra.endpointSystem },
+                set: { next in
+                    draft.extra.endpointSystem = next
+                    if next && forbidsSystemOnDemand {
+                        draft.extra.endpointOnDemand = false
+                    }
+                }
+            ))
             if draft.extra.endpointSystem {
                 TextField("接口", text: $draft.extra.endpointInterfaceName)
             }
-            Toggle("按需连接", isOn: $draft.extra.endpointOnDemand)
+            Toggle("按需连接", isOn: Binding(
+                get: { draft.extra.endpointOnDemand },
+                set: { next in
+                    draft.extra.endpointOnDemand = next
+                    if next && forbidsSystemOnDemand {
+                        draft.extra.endpointSystem = false
+                    }
+                }
+            ))
+            .disabled(forbidsSystemOnDemand && draft.extra.endpointSystem)
         } header: {
             HStack(spacing: 6) {
                 Text("网络选项")

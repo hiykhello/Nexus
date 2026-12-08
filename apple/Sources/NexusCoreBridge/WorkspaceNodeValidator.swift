@@ -74,6 +74,13 @@ public enum WorkspaceNodeValidator {
             if n.extra.endpointOnDemand && !outbound.detourTarget.isEmpty {
                 issues.append(.invalidField(field: "按需连接", detail: "不可与前置代理同时启用"))
             }
+            if proto == .tailscale && !outbound.detourTarget.isEmpty {
+                issues.append(.invalidField(field: "前置代理", detail: "Tailscale 不支持前置代理"))
+            }
+            if (proto == .openvpnClient || proto == .openconnect)
+                && n.extra.endpointSystem && n.extra.endpointOnDemand {
+                issues.append(.invalidField(field: "按需连接", detail: "不可与系统 TUN 同时启用"))
+            }
         }
         if let workspace, !outbound.detourTarget.isEmpty,
            workspace.wouldCreateDetourCycle(outboundId: outbound.id, targetId: outbound.detourTarget) {
@@ -173,6 +180,17 @@ public enum WorkspaceNodeValidator {
             validateOpenVpnClient(node: n, issues: &issues)
         case .openconnect:
             validateOpenConnect(node: n, issues: &issues)
+        case .masque:
+            if n.username.isEmpty != n.password.isEmpty && !n.username.isEmpty {
+                issues.append(.invalidField(field: "认证信息", detail: "填写用户名时密码不能为空"))
+            }
+            if !(1...3).contains(ex.masqueVersion) {
+                issues.append(.invalidField(field: "协议版本", detail: "MASQUE 版本必须为 1、2 或 3"))
+            }
+            let p = ex.masquePath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty && !p.hasPrefix("/") {
+                issues.append(.invalidField(field: "路径", detail: "必须以 / 开头"))
+            }
         case .masqueClient:
             if !(1...3).contains(ex.masqueVersion) {
                 issues.append(.invalidField(field: "协议版本", detail: "MASQUE 版本必须为 1、2 或 3"))
@@ -181,7 +199,7 @@ public enum WorkspaceNodeValidator {
             if !p.isEmpty && !p.hasPrefix("/") {
                 issues.append(.invalidField(field: "路径", detail: "必须以 / 开头"))
             }
-            if !(1280...1500).contains(ex.masqueMtu) {
+            if ex.masqueMtu != 0 && !(1280...1500).contains(ex.masqueMtu) {
                 issues.append(.invalidField(field: "MTU", detail: "MASQUE MTU 必须为 1280...1500"))
             }
         }
@@ -237,7 +255,7 @@ public enum WorkspaceNodeValidator {
                 issues.append(.missingCredential("OpenVPN 静态密钥（\(authMode)）"))
             }
         }
-        if !(576...1500).contains(ex.ovpnMtu) {
+        if ex.ovpnMtu != 0 && !(576...1500).contains(ex.ovpnMtu) {
             issues.append(.invalidField(field: "MTU", detail: "OpenVPN MTU 必须为 576...1500"))
         }
         if n.username.isEmpty != n.password.isEmpty {
@@ -275,7 +293,7 @@ public enum WorkspaceNodeValidator {
                 issues.append(.missingCredential("OpenConnect 动态口令密钥"))
             }
         }
-        if !(576...1500).contains(ex.ocMtu) {
+        if ex.ocMtu != 0 && !(576...1500).contains(ex.ocMtu) {
             issues.append(.invalidField(field: "MTU", detail: "OpenConnect MTU 必须为 576...1500"))
         }
     }

@@ -321,7 +321,8 @@ namespace provider::ws_detail {
             } else if (!ctx.resolved_ca_file.empty()) {
                 os << "    ca-file " << kdl_quote(ctx.resolved_ca_file) << '\n';
             }
-            if (auto ok = emit_ep_l3_opts(os, ex, tag, ex.wg_mtu >= 1280 ? ex.wg_mtu : 0, 1280, 1500, true); !ok)
+            std::uint16_t ts_mtu = (ex.wg_mtu >= 1280 && ex.wg_mtu != 1420) ? ex.wg_mtu : 0;
+            if (auto ok = emit_ep_l3_opts(os, ex, tag, ts_mtu, 1280, 1500, true); !ok)
                 return std::unexpected(ok.error());
         } else if (ep_type == "openvpn-client") {
             std::vector<ParsedWsRemote> remotes;

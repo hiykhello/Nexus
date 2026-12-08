@@ -92,7 +92,7 @@ export namespace desktop {
         std::vector<std::string> masque_advertise_routes;
         std::int64_t masque_mtu = 0;
         std::string naive_protocol;
-        std::int64_t snell_version = 5;
+        std::int64_t snell_version = 4;
         std::string snell_mode;
         std::string snell_obfs;
         std::string snell_obfs_host;
@@ -259,6 +259,8 @@ export namespace desktop {
         std::vector<std::string> desktop_process;
         std::vector<std::string> android_packages;
         bool tls_fragment = false;
+        std::string predicate_groups_json;
+        std::string or_branches_json;
     };
 
     struct RoutingScheme {

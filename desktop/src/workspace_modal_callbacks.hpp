@@ -76,6 +76,7 @@ namespace desktop_ui_helpers {
                 .oc_token_mode = std::string(d.ep.oc_token_mode),
                 .oc_token_secret = std::string(d.ep.oc_token_secret),
                 .oc_mtu = std::string(d.ep.oc_mtu), .oc_dtls = d.ep.oc_dtls,
+                .tls_enabled = d.tls_enabled,
                 .sni = std::string(d.sni), .fingerprint = std::string(d.fingerprint),
                 .key_exchange = std::string(d.key_exchange), .cert_sha256 = std::string(d.cert_sha256),
                 .use_reality = d.use_reality, .reality_pbk = std::string(d.reality_pbk), .reality_sid = std::string(d.reality_sid),

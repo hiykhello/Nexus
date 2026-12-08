@@ -196,7 +196,7 @@ namespace desktop_ui_helpers {
             }
             g.probe.url = std::string(trim_ascii_ws(std::string_view(d.probe_url)));
             if (g.probe.url.empty()) g.probe.url = "https://www.gstatic.com/generate_204";
-            g.probe.interval_ms = std::max<std::int64_t>(5000, parse_positive_i64_prefix(std::string_view(d.probe_interval_ms)));
+            g.probe.interval_ms = std::max<std::int64_t>(500, parse_positive_i64_prefix(std::string_view(d.probe_interval_ms)));
             g.probe.tolerance_ms = std::max<std::int64_t>(0, parse_positive_i64_prefix(std::string_view(d.tolerance_ms)));
             g.interrupt_exist_connections = d.interrupt_exist;
 
@@ -208,6 +208,15 @@ namespace desktop_ui_helpers {
                     g.tag = existing.tag.empty() ? desktop::make_group_tag(existing.id) : existing.tag;
                     g.selected_target = existing.selected_target;
                     g.subscription_id = existing.subscription_id;
+                    g.source_name = existing.source_name;
+                    g.sort_order = existing.sort_order;
+                    g.probe.timeout_ms = existing.probe.timeout_ms;
+                    g.probe.concurrency = existing.probe.concurrency;
+                    g.probe.idle_timeout_ms = existing.probe.idle_timeout_ms;
+                    if (existing.filters.size() > 1) {
+                        for (std::size_t fi = 1; fi < existing.filters.size(); ++fi)
+                            g.filters.push_back(existing.filters[fi]);
+                    }
                     existing = std::move(g);
                     updated = true;
                     break;

@@ -164,17 +164,18 @@ struct SettingsTunSection: View {
                 TextField("IPv6 CIDR", text: $model.hostConfig.desktop.tunInet6)
                     .font(.body.monospaced())
                 Toggle("自动路由", isOn: $model.hostConfig.desktop.tunAutoRoute)
-                Toggle("严格路由", isOn: $model.hostConfig.desktop.tunStrictRoute)
                 Toggle("排除私网", isOn: $model.hostConfig.desktop.tunRouteExcludePrivate)
                 TextField("排除网段（逗号分隔）", text: tunExcludeBinding)
                     .font(.body.monospaced())
-                Toggle("附加 HTTP 代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
-                if model.hostConfig.desktop.tunHttpProxyEnabled {
-                    let effective = AppleTunnelHttpProxyConfig.fromHostConfig(model.hostConfig)
-                    LabeledContent("代理目标", value: effective.map { "\($0.host):\($0.port)" } ?? "地址无效")
-                        .font(.caption.monospacedDigit())
-                    TextField("HTTP 代理绕过（逗号分隔）", text: tunHttpBypassBinding)
-                        .font(.body.monospaced())
+                if model.backend == .networkExtension {
+                    Toggle("附加 HTTP 代理", isOn: $model.hostConfig.desktop.tunHttpProxyEnabled)
+                    if model.hostConfig.desktop.tunHttpProxyEnabled {
+                        let effective = AppleTunnelHttpProxyConfig.fromHostConfig(model.hostConfig)
+                        LabeledContent("代理目标", value: effective.map { "\($0.host):\($0.port)" } ?? "地址无效")
+                            .font(.caption.monospacedDigit())
+                        TextField("HTTP 代理绕过（逗号分隔）", text: tunHttpBypassBinding)
+                            .font(.body.monospaced())
+                    }
                 }
                 TextField("绑定物理网卡（留空自动）", text: $model.hostConfig.desktop.bindInterface)
                     .font(.body.monospaced())
@@ -252,7 +253,7 @@ struct SettingsTunSection: View {
 
     private var udpFilteringPicker: some View {
         Picker("UDP 过滤", selection: $model.hostConfig.desktop.tunUdpFiltering) {
-            Text("默认").tag("")
+            Text("默认 (严格)").tag("")
             Text("端点无关 (EIF)").tag("endpoint-independent")
             Text("地址相关 (ADF)").tag("address-dependent")
             Text("地址端口相关 (APDF)").tag("address-port-dependent")

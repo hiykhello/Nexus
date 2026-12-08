@@ -109,6 +109,8 @@ extension NexusAppModel {
             return
         }
         var next = hostConfig
+        // Settings / Inbounds UI edits `desktop.*`; clear any stale explicit `inbounds[]` so `canonicalInbounds()` takes effect.
+        next.inbounds = []
         next.applyResolvedPaths(resolvedPaths)
         let store = HostConfigStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {

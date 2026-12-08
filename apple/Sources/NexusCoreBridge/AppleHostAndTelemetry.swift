@@ -421,6 +421,10 @@ public actor HostConfigStore {
         "host/\(WorkspaceSecretVault.workspaceToken(for: vault.workspaceID))/lan_password"
     }
 
+    private nonisolated static func inboundPasswordAccount(for vault: WorkspaceSecretVault, tag: String) -> String {
+        "host/\(WorkspaceSecretVault.workspaceToken(for: vault.workspaceID))/inbound/\(tag)/password"
+    }
+
     public func loadOrInit(defaultPlatform: AppleHostPlatform = AppleStoragePaths.defaultPlatform()) async throws -> AppleHostConfig {
         if let inflight = loadTask { return try await inflight.value }
         let db = database
@@ -436,11 +440,20 @@ public actor HostConfigStore {
                 guard let storedData = stored.data(using: .utf8) else { throw WorkspaceSchemaError.invalidJSON }
                 loaded = try JSONDecoder().decode(AppleHostConfig.self, from: storedData)
             }
-            if loaded.desktop.lanPassword.isEmpty,
-               let vault = db.secretVault,
-               let secret = vault.backing.loadSecret(account: Self.lanPasswordAccount(for: vault)),
-               !secret.isEmpty {
-                loaded.desktop.lanPassword = secret
+            if let vault = db.secretVault {
+                if loaded.desktop.lanPassword.isEmpty,
+                   let secret = vault.backing.loadSecret(account: Self.lanPasswordAccount(for: vault)),
+                   !secret.isEmpty {
+                    loaded.desktop.lanPassword = secret
+                }
+                for idx in loaded.inbounds.indices where loaded.inbounds[idx].password.isEmpty {
+                    let tag = loaded.inbounds[idx].tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !tag.isEmpty else { continue }
+                    if let secret = vault.backing.loadSecret(account: Self.inboundPasswordAccount(for: vault, tag: tag)),
+                       !secret.isEmpty {
+                        loaded.inbounds[idx].password = secret
+                    }
+                }
             }
             return loaded
         }
@@ -468,6 +481,16 @@ public actor HostConfigStore {
                 vault.backing.deleteSecret(account: account)
             } else {
                 _ = vault.backing.saveSecret(persisted.desktop.lanPassword, account: account)
+            }
+            for inbound in persisted.inbounds {
+                let tag = inbound.tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !tag.isEmpty else { continue }
+                let ibAccount = Self.inboundPasswordAccount(for: vault, tag: tag)
+                if inbound.password.isEmpty {
+                    vault.backing.deleteSecret(account: ibAccount)
+                } else {
+                    _ = vault.backing.saveSecret(inbound.password, account: ibAccount)
+                }
             }
         }
         let json = try persisted.redactingPasswordsForPersistence().encodeCanonicalJSON(pretty: false)

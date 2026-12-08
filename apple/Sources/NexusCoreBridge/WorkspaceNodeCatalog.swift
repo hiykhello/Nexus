@@ -30,6 +30,7 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
     case ssh = "ssh"
     case socks5 = "socks5"
     case http = "http-connect"
+    case masque = "masque"
     case tor = "tor"
     // L3 Endpoints (`endpoints {}`)
     case wireguard = "wireguard"
@@ -42,7 +43,7 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
 
     public static let proxyProtocols: [WorkspaceNodeProtocol] = [
         .vless, .trojan, .anytls, .shadowsocks, .hysteria2, .tuic,
-        .naive, .snell, .shadowtls, .ssh, .socks5, .http, .tor,
+        .naive, .snell, .shadowtls, .ssh, .socks5, .http, .masque, .tor,
     ]
 
     public static let l3EndpointProtocols: [WorkspaceNodeProtocol] = [
@@ -86,18 +87,19 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
         case .ssh: return "SSH"
         case .socks5: return "SOCKS5"
         case .http: return "HTTP / HTTPS"
+        case .masque: return "MASQUE (UDP)"
         case .tor: return "Tor"
         case .wireguard: return "WireGuard"
         case .tailscale: return "Tailscale"
         case .openvpnClient: return "OpenVPN"
         case .openconnect: return "OpenConnect"
-        case .masqueClient: return "MASQUE"
+        case .masqueClient: return "MASQUE (IP)"
         }
     }
 
     public var defaultPort: Int {
         switch self {
-        case .vless, .trojan, .anytls, .hysteria2, .tuic, .naive, .shadowtls, .http, .openconnect, .masqueClient:
+        case .vless, .trojan, .anytls, .hysteria2, .tuic, .naive, .shadowtls, .http, .masque, .openconnect, .masqueClient:
             return 443
         case .shadowsocks: return 8388
         case .snell: return 6160
@@ -117,7 +119,7 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
     public var supportsTls: Bool {
         switch self {
         case .vless, .trojan, .anytls, .hysteria2, .tuic, .naive, .shadowtls,
-             .http, .openvpnClient, .openconnect, .masqueClient:
+             .http, .masque, .openvpnClient, .openconnect, .masqueClient:
             return true
         default:
             return false
@@ -161,7 +163,8 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
         case "tailscale": return .tailscale
         case "openvpn-client", "openvpn": return .openvpnClient
         case "openconnect": return .openconnect
-        case "masque-client", "masque": return .masqueClient
+        case "masque": return .masque
+        case "masque-client": return .masqueClient
         default: return nil
         }
     }
@@ -203,6 +206,10 @@ public enum WorkspaceNodeProtocol: String, Codable, Sendable, Equatable, Hashabl
             extra.ocDtls = true
             extra.ocTokenMode = "none"
             extra.ocMtu = 1400
+        case .masque:
+            extra.masqueMode = "connect-udp"
+            extra.masqueVersion = 3
+            extra.masquePath = "/.well-known/masque/udp/{target_host}/{target_port}/"
         case .masqueClient:
             extra.masqueMode = "connect-ip"
             extra.masqueVersion = 3
@@ -242,6 +249,12 @@ public extension WorkspaceDocument {
             item.node.protocolName = proto.rawValue
             if proto == .tor && item.node.server.isEmpty {
                 item.node.server = "127.0.0.1"
+            }
+            if proto == .tailscale {
+                item.detourTarget = ""
+            }
+            if (proto == .openvpnClient || proto == .openconnect) && item.node.extra.endpointSystem {
+                item.node.extra.endpointOnDemand = false
             }
         }
         var next = self

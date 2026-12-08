@@ -5,7 +5,7 @@
 
 namespace desktop::ws_codec {
     inline auto routing_rule_to_json(RoutingRule const& rl) -> JsonValue {
-        return JsonValue(JsonObject{
+        JsonObject obj{
             {"id", rl.id}, {"enabled", rl.enabled}, {"locked", rl.locked},
             {"scope", rl.scope}, {"target", rl.target}, {"target_missing", rl.target_missing},
             {"invert", rl.invert},
@@ -20,7 +20,16 @@ namespace desktop::ws_codec {
             {"desktop_process", json_from_string_vec(rl.desktop_process)},
             {"android_packages", json_from_string_vec(rl.android_packages)},
             {"tls_fragment", rl.tls_fragment},
-        });
+        };
+        if (!rl.predicate_groups_json.empty()) {
+            if (auto pg = json_parse(rl.predicate_groups_json); pg && pg->is_array())
+                obj.emplace_back("predicate_groups", std::move(*pg));
+        }
+        if (!rl.or_branches_json.empty()) {
+            if (auto ob = json_parse(rl.or_branches_json); ob && ob->is_array())
+                obj.emplace_back("or_branches", std::move(*ob));
+        }
+        return JsonValue(std::move(obj));
     }
 
     inline auto routing_rule_from_json(JsonObject const& ro) -> RoutingRule {
@@ -43,6 +52,10 @@ namespace desktop::ws_codec {
         rl.desktop_process = json_get_string_vec(ro, "desktop_process");
         rl.android_packages = json_get_string_vec(ro, "android_packages");
         rl.tls_fragment = json_get_bool(ro, "tls_fragment", false);
+        if (auto const* pg = json_find(ro, "predicate_groups"); pg && pg->is_array())
+            rl.predicate_groups_json = json_stringify(*pg, false);
+        if (auto const* ob = json_find(ro, "or_branches"); ob && ob->is_array())
+            rl.or_branches_json = json_stringify(*ob, false);
         return rl;
     }
 

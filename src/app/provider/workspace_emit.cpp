@@ -46,7 +46,8 @@ namespace provider::ws_detail {
         }
 
         auto emit_tls(ComposeContext& ctx, std::ostringstream& os, WorkspaceNode const& n, std::string_view tag,
-                      bool allow_reality, bool allow_tls12, bool allow_kx, bool allow_ech, bool allow_fragment)
+                      bool allow_reality, bool allow_tls12, bool allow_kx, bool allow_ech, bool allow_fragment,
+                      bool allow_rpk = false)
             -> std::expected<void, std::string> {
             auto const& t = n.tls;
             std::string sni = t.sni.empty() ? n.server : t.sni;
@@ -65,6 +66,9 @@ namespace provider::ws_detail {
                     os << "        short-id " << kdl_quote(sid) << '\n';
                 }
                 os << "      }\n";
+            } else if (allow_rpk && !n.extra.masque_remote_public_key.empty()) {
+                os << "      verify #true\n";
+                os << "      remote-public-key " << kdl_quote(n.extra.masque_remote_public_key) << '\n';
             } else {
                 os << "      verify #true\n";
                 if (!t.ca_pem.empty()) {
@@ -419,7 +423,7 @@ namespace provider::ws_detail {
                                                                       : (!n.tls.sni.empty() ? n.tls.sni : server);
             os << "    authority " << kdl_quote(auth_host) << '\n';
             os << "    authentication {\n      bearer-file " << kdl_quote(*bf) << "\n    }\n";
-            if (auto ok = emit_tls(ctx, os, n, tag, false, false, true, true, false); !ok) return std::unexpected(ok.error());
+            if (auto ok = emit_tls(ctx, os, n, tag, false, false, true, true, false, true); !ok) return std::unexpected(ok.error());
         } else if (proto == "socks5" || proto == "http-connect" || proto == "tor") {
             if (!n.username.empty() && !n.password.empty()) {
                 auto pf = ctx.write_hashed_secret("proxy-pass", n.password);
@@ -428,7 +432,7 @@ namespace provider::ws_detail {
             }
             if (proto == "socks5" && detour.empty()) os << "    udp #true\n";
             if (proto == "http-connect" && n.tls.enabled) {
-                if (auto ok = emit_tls(ctx, os, n, tag, false, true, false, true, true); !ok) return std::unexpected(ok.error());
+                if (auto ok = emit_tls(ctx, os, n, tag, false, true, true, true, true); !ok) return std::unexpected(ok.error());
             }
         } else if (proto == "shadowtls") {
             if (n.password.empty()) return std::unexpected("ShadowTLS missing password on " + std::string(tag));

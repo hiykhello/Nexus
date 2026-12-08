@@ -113,6 +113,8 @@ export function formatNodeState(
   if (k === 'running') return tr('state.running');
   if (k === 'timeout') return tr('state.timeout');
   if (k === 'pending') return tr('state.pending');
+  if (k === 'disconnected') return tr('state.disconnected');
+  if (k === 'stopped') return tr('state.stopped');
   if (k === 'down' || k === 'unreachable' || k === 'error' || k === 'failed' || k === 'degraded') {
     return tr('state.down');
   }
@@ -150,6 +152,8 @@ export function formatRouteMode(mode: string | undefined, tr: Translator = t): s
   if (k === 'rule') return tr('overview.mode.rule');
   if (k === 'global') return tr('overview.mode.global');
   if (k === 'direct') return tr('overview.mode.direct');
+  if (k === 'ordered') return tr('route.engine.ordered');
+  if (k === 'indexed') return tr('route.engine.indexed');
   return k ? humanizeFallback(k) : '-';
 }
 

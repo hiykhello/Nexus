@@ -148,6 +148,8 @@ data class RoutingRuleItem(
     val desktopProcess: List<String> = emptyList(),
     val androidPackages: List<String> = emptyList(),
     val tlsFragment: Boolean = false,
+    val predicateGroupsJson: String = "",
+    val orBranchesJson: String = "",
 )
 
 data class RoutingSchemeItem(

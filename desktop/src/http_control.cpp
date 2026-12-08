@@ -303,8 +303,8 @@ namespace desktop {
             auto n = stream->recv_some(buf);
             if (n == 0) break;
             if (n < 0) return {false, 0, "recv failed"};
-            if (raw.size() + static_cast<std::size_t>(n) > 256u * 1024u) {
-                return {false, 0, "HTTP reply exceeds 256 KiB limit"};
+            if (raw.size() + static_cast<std::size_t>(n) > 8u * 1024u * 1024u) {
+                return {false, 0, "HTTP reply exceeds 8 MiB limit"};
             }
             raw.append(buf, static_cast<std::size_t>(n));
         }

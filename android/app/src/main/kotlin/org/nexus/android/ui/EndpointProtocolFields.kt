@@ -193,6 +193,16 @@ internal fun EndpointProtocolFields(
                     }
                 }
             }
+            if (node.extra.ovpnTlsAuthMode.isNotEmpty()) {
+                OutlinedTextField(
+                    node.extra.ovpnStaticKeyPem,
+                    { onChange(node.copy(extra = node.extra.copy(ovpnStaticKeyPem = it))) },
+                    label = { Text("静态密钥 PEM (${node.extra.ovpnTlsAuthMode})") },
+                    shape = RoundedCornerShape(8.dp),
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     node.extra.ovpnMtu.takeIf { it > 0 }?.toString().orEmpty(),
@@ -273,21 +283,22 @@ internal fun EndpointProtocolFields(
         }
 
         "masque", "masque-client" -> {
+            val isMasqueIp = proto == "masque-client" || node.extra.masqueMode == "connect-ip"
             if (proto == "masque") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EditorChoiceChip("CONNECT-UDP", node.extra.masqueMode.ifBlank { "connect-udp" } == "connect-udp") {
+                    EditorChoiceChip("CONNECT-UDP", !isMasqueIp) {
                         onChange(node.copy(extra = node.extra.copy(masqueMode = "connect-udp")))
                     }
-                    EditorChoiceChip("CONNECT-IP", node.extra.masqueMode == "connect-ip") {
+                    EditorChoiceChip("CONNECT-IP", isMasqueIp) {
                         onChange(node.copy(extra = node.extra.copy(masqueMode = "connect-ip")))
                     }
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    node.extra.masquePath,
-                    { onChange(node.copy(extra = node.extra.copy(masquePath = it))) },
-                    label = { Text("URI 模板路径") },
+                    node.extra.masqueAuthority,
+                    { onChange(node.copy(extra = node.extra.copy(masqueAuthority = it))) },
+                    label = { Text("Authority") },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(0.55f),
@@ -301,12 +312,12 @@ internal fun EndpointProtocolFields(
                     modifier = Modifier.weight(0.45f),
                 )
             }
-            if (proto == "masque-client" || node.extra.masqueMode == "connect-ip") {
+            if (isMasqueIp) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        node.extra.masqueAuthority,
-                        { onChange(node.copy(extra = node.extra.copy(masqueAuthority = it))) },
-                        label = { Text("Authority") },
+                        node.extra.masquePath,
+                        { onChange(node.copy(extra = node.extra.copy(masquePath = it))) },
+                        label = { Text("URI 模板路径") },
                         shape = RoundedCornerShape(8.dp),
                         singleLine = true,
                         modifier = Modifier.weight(0.65f),
@@ -328,27 +339,35 @@ internal fun EndpointProtocolFields(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    node.extra.masqueRemotePublicKey,
-                    { onChange(node.copy(extra = node.extra.copy(masqueRemotePublicKey = it))) },
-                    label = { Text("服务端公钥") },
-                    shape = RoundedCornerShape(8.dp),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
+            OutlinedTextField(
+                node.extra.masqueRemotePublicKey,
+                { onChange(node.copy(extra = node.extra.copy(masqueRemotePublicKey = it))) },
+                label = { Text("服务端公钥 (可选)") },
+                shape = RoundedCornerShape(8.dp),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 
-    if (NodeConfig.isL3EndpointProtocol(proto)) {
+    val isL3 = NodeConfig.isL3EndpointProtocol(proto) || (proto == "masque" && node.extra.masqueMode == "connect-ip")
+    val sysOdExclusive = proto == "openvpn-client" || proto == "openconnect"
+    if (isL3) {
         Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("端点选项", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                EditorSwitchRow("系统接口", node.extra.endpointSystem) {
-                    onChange(node.copy(extra = node.extra.copy(endpointSystem = it)))
+                EditorSwitchRow("系统接口", node.extra.endpointSystem) { enabled ->
+                    onChange(node.copy(extra = node.extra.copy(
+                        endpointSystem = enabled,
+                        endpointOnDemand = if (enabled && sysOdExclusive) false else node.extra.endpointOnDemand,
+                    )))
                 }
-                EditorSwitchRow("按需启动", node.extra.endpointOnDemand) {
-                    onChange(node.copy(extra = node.extra.copy(endpointOnDemand = it)))
+                EditorSwitchRow("按需启动", node.extra.endpointOnDemand) { enabled ->
+                    onChange(node.copy(extra = node.extra.copy(
+                        endpointOnDemand = enabled,
+                        endpointSystem = if (enabled && sysOdExclusive) false else node.extra.endpointSystem,
+                    )))
                 }
                 if (node.extra.endpointSystem) {
                     OutlinedTextField(

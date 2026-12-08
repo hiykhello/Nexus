@@ -203,6 +203,9 @@ namespace provider {
         grp_index.reserve(n_grps);
         for (std::size_t i = 0; i < n_grps; ++i) grp_index.emplace(ws.groups[i].id, i);
 
+        auto is_routable_outbound = [](WorkspaceOutbound const& ob) -> bool {
+            return !(ob.kind != "custom_kdl" && lower_ascii(ob.node.protocol) == "tailscale" && ob.node.extra.endpoint_system);
+        };
         std::vector<std::vector<std::string>> grp_members(n_grps);
         for (std::size_t gi = 0; gi < n_grps; ++gi) {
             auto const& g = ws.groups[gi];
@@ -211,13 +214,13 @@ namespace provider {
                 auto m = normalize_target_ref(raw_m);
                 if (m.empty() || m == g.id) continue;
                 bool ok = (m == "direct" || m == "block" || grp_index.contains(m) ||
-                           (ob_index.contains(m) && ob_color[ob_index[m]] == 2));
+                           (ob_index.contains(m) && ob_color[ob_index[m]] == 2 && is_routable_outbound(ws.outbounds[ob_index[m]])));
                 if (ok && seen.insert(m).second) grp_members[gi].push_back(std::move(m));
             }
             if (!g.filters.empty()) {
                 auto compiled = compile_filters_for_group(ctx, g);
                 for (std::size_t oi = 0; oi < n_obs; ++oi) {
-                    if (ob_color[oi] != 2) continue;
+                    if (ob_color[oi] != 2 || !is_routable_outbound(ws.outbounds[oi])) continue;
                     if (filter_matches(ws.outbounds[oi], compiled) && seen.insert(ws.outbounds[oi].id).second)
                         grp_members[gi].push_back(ws.outbounds[oi].id);
                 }
@@ -277,6 +280,9 @@ namespace provider {
             if (!ws.groups[gi].selected_target.empty()) mark_ref(ws.groups[gi].selected_target);
         }
         if (!opts.active_profile_id.empty()) mark_ref(opts.active_profile_id);
+        for (std::size_t oi = 0; oi < n_obs; ++oi) {
+            if (!is_routable_outbound(ws.outbounds[oi])) mark_ob_closure(mark_ob_closure, oi);
+        }
 
         std::unordered_set<std::size_t> kept_obs;
         if (closure_obs.size() <= max_obs) {
@@ -357,9 +363,11 @@ namespace provider {
                 ctx.add_diagnostic("outbound_invalid", ob.id, "skipped invalid outbound '" + ob.id + "': " + kdl.error());
                 continue;
             }
-            ctx.target_tag_by_id.emplace(ob.id, ob.tag);
-            ctx.emitted_outbound_tags.push_back(ob.tag);
-            if (ob.kind == "custom_kdl" || node_is_datagram_capable(ob.node)) ctx.datagram_capable_tags.insert(ob.tag);
+            if (is_routable_outbound(ob)) {
+                ctx.target_tag_by_id.emplace(ob.id, ob.tag);
+                ctx.emitted_outbound_tags.push_back(ob.tag);
+                if (ob.kind == "custom_kdl" || node_is_datagram_capable(ob.node)) ctx.datagram_capable_tags.insert(ob.tag);
+            }
             if (kdl->starts_with("  endpoint ") || kdl->starts_with("endpoint ")) emitted_ep_kdl.push_back(std::move(*kdl));
             else emitted_ob_kdl.push_back(std::move(*kdl));
         }

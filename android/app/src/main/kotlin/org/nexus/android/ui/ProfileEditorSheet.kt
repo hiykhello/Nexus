@@ -155,11 +155,13 @@ internal fun ProfileEditorSheet(
                 }
             }
 
-            PickerTriggerRow(
-                label = "前置代理",
-                valueText = detourDisplay,
-                onClick = { showDetourPicker = true },
-            )
+            if (!nodeDraft.protocol.equals("tailscale", ignoreCase = true)) {
+                PickerTriggerRow(
+                    label = "前置代理",
+                    valueText = detourDisplay,
+                    onClick = { showDetourPicker = true },
+                )
+            }
 
             if (isCustomKdl) {
                 Surface(
@@ -172,7 +174,7 @@ internal fun ProfileEditorSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "导入的 .ovpn 节点",
+                            text = "导入的自定义出站",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )

@@ -16,9 +16,10 @@ namespace provider::ws_detail {
             os << ind << "}\n";
         }
 
-        auto all_inbounds_udp_capable(HostConfig const& h) -> bool {
-            return std::ranges::none_of(h.inbounds, [](auto const& in) {
-                return in.enabled && lower_ascii(in.type) == "http";
+        auto any_inbound_udp_capable(HostConfig const& h) -> bool {
+            return std::ranges::any_of(h.inbounds, [](auto const& in) {
+                auto t = lower_ascii(in.type);
+                return in.enabled && (t == "tun" || t == "mixed" || t == "socks5");
             });
         }
 
@@ -259,7 +260,7 @@ namespace provider::ws_detail {
         std::set<std::string> ref_route_sets;
         std::ostringstream rules_os;
         rules_os << "    - \"sniff\"\n";
-        if (ctx.dns_emitted && all_inbounds_udp_capable(ctx.host))
+        if (ctx.dns_emitted && any_inbound_udp_capable(ctx.host))
             rules_os << "    - action=\"hijack-dns\" {\n      or {\n        protocol \"dns\"\n        port 53\n      }\n    }\n";
         rules_os << "    - \"route-mode\" \"direct\" to=\"direct\"\n    - \"route-mode\" \"global\" to=" << kdl_quote(global_target) << '\n';
         auto ds = lower_ascii(scheme.domain_strategy);

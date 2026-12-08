@@ -188,9 +188,13 @@ export function renderOutboundNodeCard(p: {
       ? `${ms} ms`
       : stLower === 'timeout'
         ? t('state.timeout')
-        : stLower === 'down' || stLower === 'unreachable' || stLower === 'error' || stLower === 'failed'
-          ? t('outbounds.down')
-          : t('outbounds.unprobed');
+        : stLower === 'disconnected'
+          ? t('state.disconnected')
+          : stLower === 'stopped'
+            ? t('state.stopped')
+            : stLower === 'down' || stLower === 'unreachable' || stLower === 'error' || stLower === 'failed'
+              ? t('outbounds.down')
+              : t('outbounds.unprobed');
 
   return html`
     <div
@@ -255,7 +259,9 @@ export function renderEndpointCard(p: {
   const label = endpointLabel(ep);
   const st = (p.liveProbe?.state ?? ep.state ?? 'unknown').toLowerCase();
   const isUp = st === 'up' || st === 'running' || st === 'active' || st === 'ok';
-  const isDown = st === 'down' || st === 'timeout' || st === 'error' || st === 'failed' || st === 'degraded';
+  const isDown =
+    st === 'down' || st === 'timeout' || st === 'error' || st === 'failed' || st === 'degraded' || st === 'disconnected';
+  const isStopped = st === 'stopped';
   const ms =
     p.liveProbe && p.liveProbe.latency_ms !== undefined && p.liveProbe.latency_ms !== null
       ? p.liveProbe.latency_ms
@@ -281,7 +287,7 @@ export function renderEndpointCard(p: {
           aria-label=${ms !== null ? `${ms} ms` : formatNodeState(st)}
         >
           <span class="dot" aria-hidden="true"></span>
-          ${ms !== null ? `${ms} ms` : isUp ? t('state.up') : isDown ? formatNodeState(st) : t('outbounds.unprobed')}
+          ${ms !== null ? `${ms} ms` : isUp ? t('state.up') : (isDown || isStopped) ? formatNodeState(st) : t('outbounds.unprobed')}
         </span>
         <span class="badge">
           ${info.isServer ? t('outbounds.endpoint.server') : t('outbounds.endpoint.client')}

@@ -283,6 +283,12 @@ internal object WorkspaceJsonEncoder {
         put("desktop_process", toJsonStringArray(r.desktopProcess))
         put("android_packages", toJsonStringArray(r.androidPackages))
         put("tls_fragment", r.tlsFragment)
+        if (r.predicateGroupsJson.isNotBlank()) {
+            runCatching { JSONArray(r.predicateGroupsJson) }.getOrNull()?.let { put("predicate_groups", it) }
+        }
+        if (r.orBranchesJson.isNotBlank()) {
+            runCatching { JSONArray(r.orBranchesJson) }.getOrNull()?.let { put("or_branches", it) }
+        }
     }
 
     fun encodeDns(d: DnsConfig): JSONObject = JSONObject().apply {

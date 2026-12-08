@@ -43,7 +43,7 @@ private val UDP_MAPPING_OPTIONS = listOf(
 )
 
 private val UDP_FILTERING_OPTIONS = listOf(
-    "default" to "Default",
+    "" to "默认 (严格)",
     "endpoint-independent" to "EIF",
     "address-dependent" to "ADF",
     "address-port-dependent" to "APDF",
@@ -128,7 +128,8 @@ internal fun applyExplicitInboundCredentials(
     val a = host.android
     val base = if (host.inbounds.isNotEmpty()) host.inbounds else buildList {
         if (a.runMode == AndroidRunMode.VPN) {
-            add(HostInboundConfig(tag = "tun-in", type = "tun", enabled = true, mtu = a.tunMtu.coerceIn(1280, 9000), routeExclude = a.routeExcludeCidrs, udpMapping = a.udpMapping, udpFiltering = a.udpFiltering))
+            val safeUdpFilter = a.udpFiltering.trim().lowercase().takeUnless { it == "default" }.orEmpty()
+            add(HostInboundConfig(tag = "tun-in", type = "tun", enabled = true, mtu = a.tunMtu.coerceIn(1280, 9000), routeExclude = a.routeExcludeCidrs, udpMapping = a.udpMapping, udpFiltering = safeUdpFilter))
         }
         if (a.enableLocalProxy) add(HostInboundConfig(tag = "local-mixed", type = "mixed", enabled = true, listen = a.localListen.ifBlank { "127.0.0.1:10808" }, allowLan = a.allowLan))
         if (a.enableHttp && a.httpListen.isNotBlank()) add(HostInboundConfig(tag = "local-http", type = "http", enabled = true, listen = a.httpListen, allowLan = a.allowLan))
@@ -226,10 +227,11 @@ internal fun TunAdvancedRoutingSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val normFilter = host.udpFiltering.trim().lowercase().takeUnless { it == "default" }.orEmpty()
                 UDP_FILTERING_OPTIONS.forEach { (wire, label) ->
                     EditorChoiceChip(
                         label = label,
-                        selected = host.udpFiltering.equals(wire, ignoreCase = true),
+                        selected = normFilter == wire,
                         onClick = { onSelectUdpFiltering(wire) },
                     )
                 }

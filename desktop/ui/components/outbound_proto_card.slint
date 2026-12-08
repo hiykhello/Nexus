@@ -104,7 +104,7 @@ export component OutboundProtoCard inherits VerticalLayout {
         }
     }
 
-    HorizontalLayout {
+    if root.proto != "tailscale" : HorizontalLayout {
         spacing: 6px;
         Text { width: 62px; text: I18n.t("前置", "Detour"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusButton {
@@ -126,7 +126,7 @@ export component OutboundProtoCard inherits VerticalLayout {
         Text { width: 62px; text: I18n.t("流控", "Flow"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusSelect { horizontal-stretch: 1; options: ["none", "xtls-rprx-vision"]; current-value <=> root.flow; }
         Text { text: "UDP"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusSelect { width: 96px; options: ["xudp", "packetaddr", "none"]; current-value <=> root.packet-encoding; }
+        NexusSelect { width: 96px; options: ["xudp", "packetaddr", "fixed", "none"]; current-value <=> root.packet-encoding; }
     }
 
     if root.proto == "trojan" || root.proto == "anytls" || root.proto == "shadowtls" : VerticalLayout {
@@ -215,6 +215,8 @@ export component OutboundProtoCard inherits VerticalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("密码/密钥", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("Base64 PSK 密钥", "Base64 PSK key"); }
+            Text { text: "UDP"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusSelect { width: 88px; options: ["none", "v2", "native"]; current-value <=> root.packet-encoding; }
         }
     }
 
@@ -223,8 +225,7 @@ export component OutboundProtoCard inherits VerticalLayout {
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("版本", "Ver"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusChip { chip-height: 26px; label: "v4"; active: root.snell-ver == 4; clicked => { root.snell-ver = 4; } }
-            NexusChip { chip-height: 26px; label: "v5"; active: root.snell-ver == 5; clicked => { root.snell-ver = 5; } }
+            NexusChip { chip-height: 26px; label: "v4"; active: root.snell-ver != 6; clicked => { root.snell-ver = 4; } }
             NexusChip { chip-height: 26px; label: "v6"; active: root.snell-ver == 6; clicked => { root.snell-ver = 6; } }
             Text { text: "PSK"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("预共享密钥", "Pre-shared key"); }

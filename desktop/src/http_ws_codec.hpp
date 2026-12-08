@@ -6,7 +6,7 @@
 
 namespace desktop::ws_detail {
     inline constexpr std::string_view kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    inline constexpr std::size_t kMaxWsFrameBytes = 256u * 1024u;
+    inline constexpr std::size_t kMaxWsFrameBytes = 8u * 1024u * 1024u;
 
     inline auto sha1_digest(std::string_view input) -> std::array<std::uint8_t, 20> {
         std::uint32_t h0 = 0x67452301u, h1 = 0xEFCDAB89u, h2 = 0x98BADCFEu, h3 = 0x10325476u, h4 = 0xC3D2E1F0u;

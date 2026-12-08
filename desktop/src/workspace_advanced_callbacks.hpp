@@ -24,7 +24,7 @@ namespace desktop_ui_helpers {
             next_doc.dns.simple.strategy = std::string(g.get_dns_strategy());
             next_doc.dns.simple.fake_ip_enabled = g.get_dns_fakeip();
             if (auto v4 = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v4())); !v4.empty()) next_doc.dns.simple.fake_ip_v4_pool = std::string(v4);
-            if (!v6_pool.empty()) next_doc.dns.simple.fake_ip_v6_pool = std::string(v6_pool);
+            next_doc.dns.simple.fake_ip_v6_pool = std::string(v6_pool);
             next_doc.dns.simple.block_aaaa = g.get_dns_block_aaaa();
             next_doc.dns.simple.block_svcb_https = g.get_dns_block_svcb();
             next_doc.dns.simple.use_system_hosts = g.get_dns_use_system_hosts();

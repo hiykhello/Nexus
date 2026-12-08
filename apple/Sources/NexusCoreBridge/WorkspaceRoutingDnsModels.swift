@@ -1,5 +1,42 @@
 import Foundation
 
+/// Recursive JSON value for lossless preservation of advanced Core rule predicates
+/// (`predicate_groups`, `or_branches`) that are not edited via the simple rule sheet.
+public enum WorkspaceJsonValue: Codable, Sendable, Equatable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([WorkspaceJsonValue])
+    case object([String: WorkspaceJsonValue])
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let i = try? c.decode(Int64.self) { self = .int(i) }
+        else if let d = try? c.decode(Double.self) { self = .double(d) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([WorkspaceJsonValue].self) { self = .array(a) }
+        else if let o = try? c.decode([String: WorkspaceJsonValue].self) { self = .object(o) }
+        else { self = .null }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .int(let i): try c.encode(i)
+        case .double(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+}
+
 /// Canonical Layer 1 v2 routing rule (`src/provider/workspace_types.cppm::WorkspaceRoutingRule`).
 /// Uses uniform `target` (`"direct" | "block" | <outbound_id> | <group_id>`).
 public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
@@ -21,6 +58,8 @@ public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
     public var desktopProcess: [String]
     public var androidPackages: [String]
     public var tlsFragment: Bool
+    public var predicateGroups: [WorkspaceJsonValue]
+    public var orBranches: [WorkspaceJsonValue]
 
     enum CodingKeys: String, CodingKey {
         case id, enabled, locked, scope, target, invert, domains, ips, ports, networks, protocols
@@ -31,6 +70,8 @@ public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
         case desktopProcess = "desktop_process"
         case androidPackages = "android_packages"
         case tlsFragment = "tls_fragment"
+        case predicateGroups = "predicate_groups"
+        case orBranches = "or_branches"
     }
 
     public init(
@@ -51,7 +92,9 @@ public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
         protocols: [String] = [],
         desktopProcess: [String] = [],
         androidPackages: [String] = [],
-        tlsFragment: Bool = false
+        tlsFragment: Bool = false,
+        predicateGroups: [WorkspaceJsonValue] = [],
+        orBranches: [WorkspaceJsonValue] = []
     ) {
         self.id = id
         self.enabled = enabled
@@ -71,6 +114,8 @@ public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
         self.desktopProcess = desktopProcess
         self.androidPackages = androidPackages
         self.tlsFragment = tlsFragment
+        self.predicateGroups = predicateGroups
+        self.orBranches = orBranches
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +139,32 @@ public struct WorkspaceRoutingRule: Codable, Sendable, Equatable, Identifiable {
         self.desktopProcess = try c.decodeIfPresent([String].self, forKey: .desktopProcess) ?? []
         self.androidPackages = try c.decodeIfPresent([String].self, forKey: .androidPackages) ?? []
         self.tlsFragment = try c.decodeIfPresent(Bool.self, forKey: .tlsFragment) ?? false
+        self.predicateGroups = try c.decodeIfPresent([WorkspaceJsonValue].self, forKey: .predicateGroups) ?? []
+        self.orBranches = try c.decodeIfPresent([WorkspaceJsonValue].self, forKey: .orBranches) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(locked, forKey: .locked)
+        try c.encode(scope, forKey: .scope)
+        try c.encode(target, forKey: .target)
+        try c.encode(targetMissing, forKey: .targetMissing)
+        try c.encode(invert, forKey: .invert)
+        try c.encode(domains, forKey: .domains)
+        try c.encode(ips, forKey: .ips)
+        try c.encode(ruleSets, forKey: .ruleSets)
+        try c.encode(ports, forKey: .ports)
+        try c.encode(sourceIps, forKey: .sourceIps)
+        try c.encode(sourcePorts, forKey: .sourcePorts)
+        try c.encode(networks, forKey: .networks)
+        try c.encode(protocols, forKey: .protocols)
+        try c.encode(desktopProcess, forKey: .desktopProcess)
+        try c.encode(androidPackages, forKey: .androidPackages)
+        try c.encode(tlsFragment, forKey: .tlsFragment)
+        if !predicateGroups.isEmpty { try c.encode(predicateGroups, forKey: .predicateGroups) }
+        if !orBranches.isEmpty { try c.encode(orBranches, forKey: .orBranches) }
     }
 }
 

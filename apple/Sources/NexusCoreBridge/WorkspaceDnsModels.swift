@@ -58,7 +58,10 @@ private enum FlexibleHostValue: Decodable {
     var primaryValue: String {
         switch self {
         case .single(let s): return s
-        case .list(let arr): return arr.first ?? ""
+        case .list(let arr):
+            return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
         }
     }
 }

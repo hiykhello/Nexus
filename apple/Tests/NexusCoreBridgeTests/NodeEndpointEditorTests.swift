@@ -95,9 +95,13 @@ final class NodeEndpointEditorTests: XCTestCase {
 
     func testValidationAcrossProtocolsEndpointsAndLegacyRejection() {
         // Every canonical protocol & L3 endpoint is classified accurately.
-        XCTAssertEqual(WorkspaceNodeProtocol.proxyProtocols.count, 13)
+        XCTAssertEqual(WorkspaceNodeProtocol.proxyProtocols.count, 14)
         XCTAssertEqual(WorkspaceNodeProtocol.l3EndpointProtocols.count, 5)
-        XCTAssertEqual(WorkspaceNodeProtocol.allCases.count, 18)
+        XCTAssertEqual(WorkspaceNodeProtocol.allCases.count, 19)
+        XCTAssertEqual(WorkspaceNodeProtocol.fromWire("masque"), .masque)
+        XCTAssertEqual(WorkspaceNodeProtocol.fromWire("masque-client"), .masqueClient)
+        XCTAssertFalse(WorkspaceNodeProtocol.masque.isL3Endpoint)
+        XCTAssertTrue(WorkspaceNodeProtocol.masqueClient.isL3Endpoint)
 
         // Reject removed legacy protocols.
         for legacy in ["vmess", "ssr", "shadowsocksr", "hysteria", "block", "dns"] {
@@ -387,77 +391,54 @@ final class NodeEndpointEditorTests: XCTestCase {
         XCTAssertEqual(snell4Tls.obfs, "tls")
         XCTAssertEqual(snell4Tls.obfsHost, "bing.com")
 
-        // Render modern KDL blocks for all 5 L3 endpoints and verify endpoints {} + zero legacy tokens.
-        let l3Samples: [WorkspaceOutbound] = [
-            WorkspaceOutbound(
-                id: "ob_wg1",
-                name: "WG",
-                node: WorkspaceNodeConfig(
-                    protocolName: "wireguard",
-                    server: "198.51.100.1",
-                    port: 51820,
-                    password: "priv",
-                    extra: WorkspaceNodeExtraConfig(
-                        wgPeerPublicKey: "pub",
-                        wgLocalAddresses: ["10.0.0.2/32"],
-                        l3UdpMapping: "address-port-dependent"
-                    )
-                )
-            ),
-            WorkspaceOutbound(id: "ob_ts1", name: "TS", node: WorkspaceNodeProtocol.tailscale.makeDefaultNodeConfig()),
-            try OvpnImportParser.parse("dev tun\nremote 198.51.100.2 1194 udp\n", suggestedName: "OVPN").outbound,
-            WorkspaceOutbound(
-                id: "ob_oc1",
-                name: "OC",
-                node: WorkspaceNodeConfig(
-                    protocolName: "openconnect",
-                    server: "198.51.100.3",
-                    port: 443,
-                    username: "u",
-                    password: "p"
-                )
-            ),
-            WorkspaceOutbound(
-                id: "ob_mq1",
-                name: "MQ",
-                node: WorkspaceNodeConfig(
-                    protocolName: "masque-client",
-                    server: "198.51.100.4",
-                    port: 443,
-                    password: "tok",
-                    extra: WorkspaceNodeExtraConfig(masquePath: "/.well-known/masque/ip/*/*/", masqueVersion: 3)
-                )
-            ),
-        ]
+        // Verify canonical wire JSON parity (KDL composition is delegated exclusively to Core).
+        let masqueUdp = WorkspaceOutbound(
+            id: "ob_mq_udp",
+            name: "MQ UDP",
+            node: WorkspaceNodeProtocol.masque.makeDefaultNodeConfig()
+        )
+        XCTAssertEqual(masqueUdp.node.protocolName, "masque")
+        XCTAssertEqual(masqueUdp.node.extra.masqueMode, "connect-udp")
 
-        for sample in l3Samples {
-            let kdl = try WorkspaceModernKdlRenderer.renderBlock(for: sample)
-            XCTAssertTrue(kdl.hasPrefix("endpoints {\n  endpoint "), "L3 endpoint \(sample.name) must render inside endpoints {}")
-            XCTAssertEqual(WorkspaceModernKdlRenderer.findLegacySchemaViolations(in: kdl), [])
+        // Verify non-zero OpenVPN/OpenConnect/MASQUE fields encode explicitly (never silently dropped).
+        let ovpnCfg = WorkspaceNodeExtraConfig(
+            masqueMtu: 1280,
+            ovpnTransport: "udp",
+            ovpnCipher: "aes-256-gcm",
+            ovpnMtu: 1400,
+            ovpnRenegSec: 3600,
+            ovpnKeepaliveS: 10,
+            ovpnKeepaliveTimeoutS: 60,
+            ocMtu: 1400
+        )
+        let extraData = try JSONEncoder().encode(ovpnCfg)
+        let extraJSON = String(decoding: extraData, as: UTF8.self)
+        for expected in ["\"masque_mtu\":1280", "\"ovpn_transport\":\"udp\"", "\"ovpn_cipher\":\"aes-256-gcm\"",
+                         "\"ovpn_mtu\":1400", "\"ovpn_reneg_sec\":3600", "\"ovpn_keepalive_s\":10",
+                         "\"ovpn_keepalive_timeout_s\":60", "\"oc_mtu\":1400"] {
+            XCTAssertTrue(extraJSON.contains(expected), "Expected \(expected) in \(extraJSON)")
         }
 
         // Verify iOS canonical host JSON uses udp_mapping and zero legacy fields.
         let iosHostJSON = try AppleHostConfig(platform: .iOS).encodeCoreCanonicalJSON(pretty: false)
         XCTAssertTrue(iosHostJSON.contains("\"udp_mapping\":\"address-port-dependent\""))
-        XCTAssertEqual(WorkspaceModernKdlRenderer.findLegacySchemaViolations(in: iosHostJSON), [])
 
-        // Verify legacy scanner detects forbidden tokens (constructed dynamically to keep source zero-legacy).
-        let legacyNat = ["endpoint", "independent", "nat"].joined(separator: "-")
-        let legacyGso = "g" + "so"
-        let legacyConnectIp = ["connect", "ip", "outbound"].joined(separator: "-")
-        let legacyIndCache = ["independent", "cache"].joined(separator: "-")
-        let legacyWgOutbound = "outbound \"wg\" " + "type=" + "\"wireguard\""
-        let legacySample = """
-        inbounds { inbound "tun-in" type="tun" { \(legacyNat) #false; \(legacyGso) #true; \(legacyConnectIp) "m" } }
-        dns { \(legacyIndCache) #true }
-        outbounds { \(legacyWgOutbound) {} }
-        """
-        let violations = WorkspaceModernKdlRenderer.findLegacySchemaViolations(in: legacySample)
-        XCTAssertTrue(violations.contains(legacyNat))
-        XCTAssertTrue(violations.contains(legacyGso))
-        XCTAssertTrue(violations.contains(legacyConnectIp))
-        XCTAssertTrue(violations.contains(legacyIndCache))
-        XCTAssertTrue(violations.contains("outbound " + "type=" + "\"wireguard\""))
+        // Verify lossless round-trip of routing rule predicate_groups/or_branches & multi-IP hosts.
+        let ruleJSON = #"{"id":"r_adv","target":"direct","predicate_groups":[{"domains":["example.com"]}],"or_branches":[{"ports":["443"]}]}"#
+        let decodedRule = try JSONDecoder().decode(WorkspaceRoutingRule.self, from: Data(ruleJSON.utf8))
+        XCTAssertEqual(decodedRule.predicateGroups.count, 1)
+        XCTAssertEqual(decodedRule.orBranches.count, 1)
+        let reencodedRule = String(decoding: try JSONEncoder().encode(decodedRule), as: UTF8.self)
+        XCTAssertTrue(reencodedRule.contains("\"predicate_groups\""))
+        XCTAssertTrue(reencodedRule.contains("\"or_branches\""))
+
+        let dnsJSON = #"{"hosts":{"dual.lan":["1.1.1.1","2606:4700:4700::1111"]}}"#
+        let decodedDns = try JSONDecoder().decode(WorkspaceSimpleDnsConfig.self, from: Data(dnsJSON.utf8))
+        XCTAssertEqual(decodedDns.hosts["dual.lan"], "1.1.1.1, 2606:4700:4700::1111")
+
+        let openJSON = #"{"ok":true,"restored_secret_files":["/tmp/a.pem"],"workspace_json":"{}"}"#
+        let openRes = try JSONDecoder().decode(WorkspaceSyncOpenResult.self, from: Data(openJSON.utf8))
+        XCTAssertEqual(openRes.restoredSecretFiles, ["/tmp/a.pem"])
     }
 
     func testWorkspaceNodeValidationErrorConformsToHashable() {

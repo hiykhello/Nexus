@@ -376,14 +376,14 @@ export component WorkspaceInboundsView inherits VerticalLayout {
                         control-height: 34px;
                         mono: false;
                         options: ["", "address-port-dependent", "address-dependent", "endpoint-independent"];
-                        labels: [I18n.t("默认 (随映射)", "Default (Auto)"), I18n.t("对称过滤 (严格)", "Symmetric (Strict)"), I18n.t("地址受限", "Address-Dependent"), I18n.t("全锥形过滤", "Full Cone")];
+                        labels: [I18n.t("默认 (严格)", "Default (Strict)"), I18n.t("对称过滤 (严格)", "Symmetric (Strict)"), I18n.t("地址受限", "Address-Dependent"), I18n.t("全锥形过滤", "Full Cone")];
                         display-text: WorkspaceState.host-tun-udp-filtering == "address-port-dependent"
                             ? I18n.t("对称过滤 (严格)", "Symmetric (Strict)")
                             : WorkspaceState.host-tun-udp-filtering == "address-dependent"
                             ? I18n.t("地址受限", "Address-Dependent")
                             : WorkspaceState.host-tun-udp-filtering == "endpoint-independent"
                             ? I18n.t("全锥形过滤", "Full Cone")
-                            : I18n.t("默认 (随映射)", "Default (Auto)");
+                            : I18n.t("默认 (严格)", "Default (Strict)");
                         current-value <=> WorkspaceState.host-tun-udp-filtering;
                     }
                 }
@@ -406,12 +406,12 @@ export component WorkspaceInboundsView inherits VerticalLayout {
                             spacing: 20px;
                             NexusSwitch { text: I18n.t("自动路由", "Auto Route"); checked <=> WorkspaceState.host-tun-auto-route; }
                             if WorkspaceState.host-is-linux : NexusSwitch { text: I18n.t("严格路由", "Strict Route"); checked <=> WorkspaceState.host-tun-strict-route; }
-                            NexusSwitch { text: I18n.t("排除私网", "Exclude Private"); checked <=> WorkspaceState.host-tun-exclude-private; }
+                            if !WorkspaceState.host-is-linux || WorkspaceState.host-tun-strict-route : NexusSwitch { text: I18n.t("排除私网", "Exclude Private"); checked <=> WorkspaceState.host-tun-exclude-private; }
                         }
                     }
                 }
 
-                HorizontalLayout {
+                if !WorkspaceState.host-is-linux || WorkspaceState.host-tun-strict-route : HorizontalLayout {
                     spacing: 10px;
                     Text { width: 92px; text: I18n.t("排除网段", "Exclude"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-exclude-cidr; placeholder-text: "10.0.0.0/8, 192.168.0.0/16"; }

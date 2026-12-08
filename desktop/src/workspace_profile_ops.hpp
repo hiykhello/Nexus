@@ -35,11 +35,11 @@ namespace desktop_ui_helpers {
             slint::SharedString(""), slint::SharedString(""), slint::SharedString(""),
             slint::SharedString(""), slint::SharedString(""),
             slint::SharedString("bbr"), false, slint::SharedString("2022-blake3-aes-128-gcm"),
-            5, slint::SharedString("none"), slint::SharedString(""), slint::SharedString("h2"), slint::SharedString(""),
+            4, slint::SharedString("none"), slint::SharedString(""), slint::SharedString("h2"), slint::SharedString(""),
             slint::SharedString(""), slint::SharedString(""), slint::SharedString("10.0.0.2/32"),
             slint::SharedString(""), slint::SharedString("1420"),
             slint::SharedString("connect-udp"), slint::SharedString(""), slint::SharedString(""),
-            slint::SharedString(""), slint::SharedString("chrome"), slint::SharedString("default"), slint::SharedString(""),
+            true, slint::SharedString(""), slint::SharedString("chrome"), slint::SharedString("default"), slint::SharedString(""),
             true, slint::SharedString(""), slint::SharedString(""), false, false,
             false, slint::SharedString(""), slint::SharedString(""),
             slint::SharedString("tcp"), slint::SharedString("/"), slint::SharedString(""), slint::SharedString("auto"),
@@ -70,6 +70,13 @@ namespace desktop_ui_helpers {
                         ? static_cast<std::int64_t>(n.extra.wg_peers.front().port) : 443);
         std::string const eff_wg_pbk = !n.extra.wg_peer_public_key.empty()
             ? n.extra.wg_peer_public_key : (!n.extra.wg_peers.empty() ? n.extra.wg_peers.front().public_key : std::string{});
+        std::string const eff_wg_psk = !n.extra.wg_preshared_key.empty()
+            ? n.extra.wg_preshared_key : (!n.extra.wg_peers.empty() ? n.extra.wg_peers.front().preshared_key : std::string{});
+        std::string const eff_wg_res = !n.extra.wg_reserved.empty()
+            ? n.extra.wg_reserved : (!n.extra.wg_peers.empty() ? n.extra.wg_peers.front().reserved : std::string{});
+        std::string const eff_pe = !n.packet_encoding.empty()
+            ? n.packet_encoding : (proto == "vless" ? "xudp" : "none");
+        bool const eff_tls_on = (proto == "http-connect" || proto == "vless") ? n.tls.enabled : true;
         ws.set_editor_node_draft({
             slint::SharedString(found->id), slint::SharedString(found->subscription_id.empty() ? "manual" : found->subscription_id),
             slint::SharedString(proto), slint::SharedString(found->name),
@@ -77,7 +84,7 @@ namespace desktop_ui_helpers {
             slint::SharedString(n.password), slint::SharedString(proto == "tuic" ? n.username : ""),
             slint::SharedString(proto == "tuic" ? "" : n.username),
             slint::SharedString(n.flow.empty() ? "none" : n.flow),
-            slint::SharedString(n.packet_encoding.empty() ? "xudp" : n.packet_encoding),
+            slint::SharedString(eff_pe),
             slint::SharedString(found->detour_target), slint::SharedString(det_name),
             slint::SharedString(n.extra.hy2_ports),
             slint::SharedString(n.extra.hy2_hop_interval_ms > 0 ? std::to_string(n.extra.hy2_hop_interval_ms) : ""),
@@ -87,22 +94,22 @@ namespace desktop_ui_helpers {
             slint::SharedString(n.extra.tuic_congestion_control.empty() ? "bbr" : n.extra.tuic_congestion_control),
             n.extra.tuic_udp_over_stream,
             slint::SharedString(n.method.empty() ? "2022-blake3-aes-128-gcm" : n.method),
-            n.extra.snell_version == 4 ? 4 : (n.extra.snell_version == 6 ? 6 : 5),
+            n.extra.snell_version == 6 ? 6 : 4,
             slint::SharedString(n.extra.snell_obfs.empty() ? "none" : n.extra.snell_obfs),
             slint::SharedString(n.extra.snell_obfs_host),
             slint::SharedString(n.extra.naive_protocol.empty() ? "h2" : n.extra.naive_protocol),
             slint::SharedString(join_csv(n.extra.ssh_host_key_sha256)),
-            slint::SharedString(eff_wg_pbk), slint::SharedString(n.extra.wg_preshared_key),
-            slint::SharedString(join_csv(n.extra.wg_local_addresses)), slint::SharedString(n.extra.wg_reserved),
+            slint::SharedString(eff_wg_pbk), slint::SharedString(eff_wg_psk),
+            slint::SharedString(join_csv(n.extra.wg_local_addresses)), slint::SharedString(eff_wg_res),
             slint::SharedString(std::to_string(n.extra.wg_mtu > 0 ? n.extra.wg_mtu : 1420)),
             slint::SharedString(n.extra.masque_mode.empty() ? "connect-udp" : n.extra.masque_mode),
             slint::SharedString(n.extra.masque_path), slint::SharedString(join_csv(n.extra.masque_local_addresses)),
-            slint::SharedString(n.tls.sni), slint::SharedString(n.tls.fingerprint.empty() ? "default" : n.tls.fingerprint),
+            eff_tls_on, slint::SharedString(n.tls.sni), slint::SharedString(n.tls.fingerprint.empty() ? "default" : n.tls.fingerprint),
             slint::SharedString(n.tls.key_exchange.empty() ? "default" : n.tls.key_exchange),
             slint::SharedString(join_csv(n.tls.cert_sha256)),
             !n.tls.reality_public_key.empty(), slint::SharedString(n.tls.reality_public_key), slint::SharedString(n.tls.reality_short_id),
             n.tls.fragment, n.tls.record_fragment,
-            !n.tls.ech_mode.empty(), slint::SharedString(n.tls.ech_config), slint::SharedString(n.tls.ech_query_server_name),
+            !n.tls.ech_mode.empty() || !n.tls.ech_config.empty(), slint::SharedString(n.tls.ech_config), slint::SharedString(n.tls.ech_query_server_name),
             slint::SharedString(tr_type), slint::SharedString(tr_path), slint::SharedString(tr_host),
             slint::SharedString(n.transport.xhttp_mode.empty() ? "auto" : n.transport.xhttp_mode),
             slint::SharedString(n.transport.max_early_data > 0 ? std::to_string(n.transport.max_early_data) : ""),

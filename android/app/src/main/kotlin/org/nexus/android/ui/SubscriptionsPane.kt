@@ -131,7 +131,7 @@ internal fun SubscriptionsPane(
                                 id = editingSubId,
                                 name = subName.trim().ifEmpty { "订阅" },
                                 kind = SubscriptionKind.fromWire(kindWire),
-                                fullConfigMode = FullConfigMode.IMPORTED_GRAPH,
+                                fullConfigMode = existing?.fullConfigMode ?: FullConfigMode.IMPORTED_GRAPH,
                                 defaultDetourTarget = defaultDetourId,
                                 defaultDetourBroken = false,
                                 includeRegex = incRegex.trim(),

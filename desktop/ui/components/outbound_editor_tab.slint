@@ -10,10 +10,16 @@ import { OutboundProtoCard } from "outbound_proto_card.slint";
 import { RuleActionBar } from "rule_builder_parts.slint";
 
 component OutboundTransportCard inherits VerticalLayout {
+    in property <bool> supports-tls: true;
+    in property <bool> tls-optional: false;
     in property <bool> has-tls: true;
     in property <bool> has-transport: true;
+    in property <bool> can-reality: false;
+    in property <bool> can-xhttp: false;
+    in property <bool> can-ech: true;
     in property <bool> can-mux: true;
     in property <bool> can-tls-frag: true;
+    in-out property <bool> tls-enabled: true;
     in-out property <string> sni: "";
     in-out property <string> fingerprint: "chrome";
     in-out property <string> key-exchange: "default";
@@ -42,12 +48,17 @@ component OutboundTransportCard inherits VerticalLayout {
     alignment: start;
     spacing: Theme.space-sm;
 
-    Text {
-        text: root.has-tls ? I18n.t("TLS 与传输层", "TLS & Transport") : I18n.t("传输层", "Transport");
-        font-size: 13px; font-weight: 700; color: Theme.text-primary;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.supports-tls ? I18n.t("TLS 与传输层", "TLS & Transport") : I18n.t("传输层", "Transport");
+            font-size: 13px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.tls-optional : NexusSwitch { text: I18n.t("启用 TLS", "Enable TLS"); checked <=> root.tls-enabled; }
     }
 
-    if !root.has-tls && !root.has-transport && !root.can-mux : Rectangle {
+    if !root.supports-tls && !root.has-transport && !root.can-mux : Rectangle {
         height: 44px;
         border-radius: Theme.radius-md;
         background: Theme.well-bg;
@@ -65,31 +76,31 @@ component OutboundTransportCard inherits VerticalLayout {
         Text { width: 64px; text: "SNI"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { min-width: 72px; horizontal-stretch: 1; mono: true; text <=> root.sni; placeholder-text: I18n.t("同服务器", "Same as server"); }
         Text { text: "uTLS"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusSelect { width: 94px; options: ["default", "chrome", "firefox", "safari", "ios", "edge", "random"]; current-value <=> root.fingerprint; }
+        NexusSelect { width: 112px; options: ["default", "chrome", "firefox", "safari", "ios", "android", "edge", "random", "tls13-grease", "tls13-randomized", "tls12", "native"]; current-value <=> root.fingerprint; }
     }
 
     if root.has-tls : HorizontalLayout {
         spacing: 6px;
         Text { width: 64px; text: I18n.t("密钥交换", "KEM"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusSelect { horizontal-stretch: 1; options: ["default", "x25519", "x25519-mlkem768"]; current-value <=> root.key-exchange; }
+        NexusSelect { horizontal-stretch: 1; options: ["default", "x25519", "x25519-mlkem768", "x25519-mlkem768-only"]; current-value <=> root.key-exchange; }
     }
 
     if root.has-tls : FlexboxLayout {
         spacing: Theme.space-md;
-        if root.has-transport : NexusSwitch { text: "REALITY"; checked <=> root.use-reality; }
+        if root.can-reality : NexusSwitch { text: "REALITY"; checked <=> root.use-reality; }
         if root.can-tls-frag : NexusSwitch { text: I18n.t("Hello 分片", "Hello Fragment"); checked <=> root.client-hello-fragment; }
         if root.can-tls-frag : NexusSwitch { text: I18n.t("记录分片", "Record Fragment"); checked <=> root.tls-fragment; }
-        NexusSwitch { text: "ECH"; checked <=> root.ech-dns; }
+        if root.can-ech : NexusSwitch { text: "ECH"; checked <=> root.ech-dns; }
     }
 
-    if root.has-tls && root.ech-dns : HorizontalLayout {
+    if root.has-tls && root.can-ech && root.ech-dns : HorizontalLayout {
         spacing: 6px;
         Text { width: 64px; text: "ECH"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ech-query-sni; placeholder-text: I18n.t("ECH 查询域名", "ECH query SNI"); }
         NexusInput { horizontal-stretch: 1; mono: true; text <=> root.ech-config; placeholder-text: I18n.t("ECH Base64 配置", "ECH Config Base64"); }
     }
 
-    if root.has-tls && root.has-transport && root.use-reality : HorizontalLayout {
+    if root.has-tls && root.can-reality && root.use-reality : HorizontalLayout {
         spacing: 6px;
         Text { width: 64px; text: I18n.t("公钥", "PubKey"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
         NexusInput { min-width: 80px; horizontal-stretch: 1; mono: true; text <=> root.reality-pbk; placeholder-text: I18n.t("REALITY 公钥", "REALITY PublicKey"); }
@@ -107,7 +118,7 @@ component OutboundTransportCard inherits VerticalLayout {
             NexusChip { chip-height: 26px; label: "websocket"; active: root.transport == "websocket"; clicked => { root.transport = "websocket"; } }
             NexusChip { chip-height: 26px; label: "grpc"; active: root.transport == "grpc"; clicked => { root.transport = "grpc"; } }
             NexusChip { chip-height: 26px; label: "httpupgrade"; active: root.transport == "httpupgrade"; clicked => { root.transport = "httpupgrade"; } }
-            NexusChip { chip-height: 26px; label: "xhttp"; active: root.transport == "xhttp"; clicked => { root.transport = "xhttp"; } }
+            if root.can-xhttp : NexusChip { chip-height: 26px; label: "xhttp"; active: root.transport == "xhttp"; clicked => { root.transport = "xhttp"; } }
         }
     }
 
@@ -195,6 +206,7 @@ export component OutboundEditorTab inherits VerticalLayout {
     in-out property <string> masque-mode: WorkspaceState.editor-node-draft.masque-mode;
     in-out property <string> masque-path: WorkspaceState.editor-node-draft.masque-path;
     in-out property <string> masque-local-cidr: WorkspaceState.editor-node-draft.masque-local-cidr;
+    in-out property <bool> tls-enabled: WorkspaceState.editor-node-draft.tls-enabled;
     in-out property <string> sni: WorkspaceState.editor-node-draft.sni;
     in-out property <string> fingerprint: WorkspaceState.editor-node-draft.fingerprint;
     in-out property <string> key-exchange: WorkspaceState.editor-node-draft.key-exchange;
@@ -235,6 +247,7 @@ export component OutboundEditorTab inherits VerticalLayout {
         root.wg-peer-pbk = d.wg-peer-pbk; root.wg-psk = d.wg-psk; root.wg-local-cidr = d.wg-local-cidr;
         root.wg-reserved = d.wg-reserved; root.wg-mtu = d.wg-mtu;
         root.masque-mode = d.masque-mode; root.masque-path = d.masque-path; root.masque-local-cidr = d.masque-local-cidr;
+        root.tls-enabled = d.tls-enabled;
         root.sni = d.sni; root.fingerprint = d.fingerprint; root.key-exchange = d.key-exchange; root.cert-sha256 = d.cert-sha256;
         root.use-reality = d.use-reality; root.reality-pbk = d.reality-pbk; root.reality-sid = d.reality-sid;
         root.client-hello-fragment = d.client-hello-fragment; root.tls-fragment = d.tls-fragment;
@@ -250,12 +263,19 @@ export component OutboundEditorTab inherits VerticalLayout {
     changed observed-rev => { root.load-from-state(); }
 
     property <bool> two-col: root.container-width >= 680px;
-    property <bool> has-tls:
+    property <bool> supports-tls:
         root.proto != "shadowsocks" && root.proto != "snell" && root.proto != "ssh" &&
         root.proto != "wireguard" && root.proto != "socks5" && root.proto != "tor" && root.proto != "tailscale";
+    property <bool> tls-optional: root.proto == "http-connect" || root.proto == "vless";
+    property <bool> has-tls: root.supports-tls && (!root.tls-optional || root.tls-enabled);
     property <bool> has-transport: root.proto == "vless" || root.proto == "trojan" || root.proto == "anytls";
-    property <bool> can-mux: root.has-transport || root.proto == "shadowsocks" || root.proto == "snell" || root.proto == "socks5";
-    property <bool> can-tls-frag: root.has-tls && root.proto != "hysteria2" && root.proto != "tuic" && root.proto != "masque" && root.proto != "masque-client";
+    property <bool> can-reality: root.proto == "vless";
+    property <bool> can-xhttp: root.proto == "vless";
+    property <bool> can-ech: root.has-tls && root.proto != "shadowtls" && root.proto != "openvpn-client" && root.proto != "openconnect";
+    property <bool> can-mux: root.proto == "vless" || root.proto == "trojan" || root.proto == "shadowsocks" || root.proto == "snell";
+    property <bool> can-tls-frag:
+        root.has-tls && root.proto != "hysteria2" && root.proto != "tuic" &&
+        root.proto != "masque" && root.proto != "masque-client" && !(root.proto == "naive" && root.naive-proto == "h3");
 
     pure function current-draft() -> OutboundNodeDraft {
         {
@@ -269,6 +289,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             naive-proto: root.naive-proto, ssh-host-sha: root.ssh-host-sha,
             wg-peer-pbk: root.wg-peer-pbk, wg-psk: root.wg-psk, wg-local-cidr: root.wg-local-cidr, wg-reserved: root.wg-reserved, wg-mtu: root.wg-mtu,
             masque-mode: root.masque-mode, masque-path: root.masque-path, masque-local-cidr: root.masque-local-cidr,
+            tls-enabled: root.tls-enabled,
             sni: root.sni, fingerprint: root.fingerprint, key-exchange: root.key-exchange, cert-sha256: root.cert-sha256,
             use-reality: root.use-reality, reality-pbk: root.reality-pbk, reality-sid: root.reality-sid,
             client-hello-fragment: root.client-hello-fragment, tls-fragment: root.tls-fragment,
@@ -314,7 +335,10 @@ export component OutboundEditorTab inherits VerticalLayout {
 
         if root.two-col : OutboundTransportCard {
             horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-            has-tls: root.has-tls; has-transport: root.has-transport; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+            supports-tls: root.supports-tls; tls-optional: root.tls-optional;
+            has-tls: root.has-tls; has-transport: root.has-transport; can-reality: root.can-reality; can-xhttp: root.can-xhttp;
+            can-ech: root.can-ech; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+            tls-enabled <=> root.tls-enabled;
             sni <=> root.sni; fingerprint <=> root.fingerprint; key-exchange <=> root.key-exchange; cert-sha256 <=> root.cert-sha256;
             use-reality <=> root.use-reality; reality-pbk <=> root.reality-pbk; reality-sid <=> root.reality-sid;
             client-hello-fragment <=> root.client-hello-fragment; tls-fragment <=> root.tls-fragment;
@@ -328,7 +352,10 @@ export component OutboundEditorTab inherits VerticalLayout {
     }
 
     if !root.two-col : OutboundTransportCard {
-        has-tls: root.has-tls; has-transport: root.has-transport; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+        supports-tls: root.supports-tls; tls-optional: root.tls-optional;
+        has-tls: root.has-tls; has-transport: root.has-transport; can-reality: root.can-reality; can-xhttp: root.can-xhttp;
+        can-ech: root.can-ech; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+        tls-enabled <=> root.tls-enabled;
         sni <=> root.sni; fingerprint <=> root.fingerprint; key-exchange <=> root.key-exchange; cert-sha256 <=> root.cert-sha256;
         use-reality <=> root.use-reality; reality-pbk <=> root.reality-pbk; reality-sid <=> root.reality-sid;
         client-hello-fragment <=> root.client-hello-fragment; tls-fragment <=> root.tls-fragment;

@@ -12,7 +12,7 @@ namespace desktop_ui_helpers {
         std::string tuic_cc = "bbr";
         bool tuic_udp_over_stream = false;
         std::string ss_method = "2022-blake3-aes-128-gcm";
-        int snell_ver = 5;
+        int snell_ver = 4;
         std::string snell_mode = "default", snell_obfs = "none", snell_obfs_host, snell_userkey;
         bool shadowtls_strict_tls13 = true;
         std::string naive_proto = "h2", ssh_host_sha;
@@ -28,6 +28,7 @@ namespace desktop_ui_helpers {
         bool ovpn_route_no_pull = false;
         std::string oc_group, oc_cookie, oc_token_mode, oc_token_secret, oc_mtu;
         bool oc_dtls = true;
+        bool tls_enabled = true;
         std::string sni, fingerprint = "chrome", key_exchange = "default", cert_sha256;
         bool use_reality = false;
         std::string reality_pbk, reality_sid;
@@ -84,7 +85,7 @@ namespace desktop_ui_helpers {
     inline auto format_hosts_csv(std::vector<std::pair<std::string, std::string>> const& hosts) -> std::string {
         std::string out;
         for (std::size_t i = 0; i < hosts.size(); ++i) {
-            if (i > 0) out += ", ";
+            if (i > 0) out += "; ";
             out += hosts[i].first + "=" + hosts[i].second;
         }
         return out;
@@ -92,12 +93,25 @@ namespace desktop_ui_helpers {
 
     inline auto parse_hosts_csv(std::string_view sv) -> std::vector<std::pair<std::string, std::string>> {
         std::vector<std::pair<std::string, std::string>> out;
-        for (auto const& tok : split_csv_trim(sv)) {
+        bool const has_delim = sv.contains(';') || sv.contains('\n');
+        auto push_entry = [&](std::string_view tok) {
             auto eq = tok.find('=');
-            if (eq == std::string::npos) continue;
-            auto k = trim_ascii_ws(std::string_view(tok).substr(0, eq));
-            auto v = trim_ascii_ws(std::string_view(tok).substr(eq + 1));
+            if (eq == std::string_view::npos) return;
+            auto k = trim_ascii_ws(tok.substr(0, eq));
+            auto v = trim_ascii_ws(tok.substr(eq + 1));
             if (!k.empty() && !v.empty()) out.emplace_back(std::string(k), std::string(v));
+        };
+        if (has_delim) {
+            while (!sv.empty()) {
+                auto pos = sv.find_first_of(";\n");
+                push_entry(trim_ascii_ws(pos == std::string_view::npos ? sv : sv.substr(0, pos)));
+                sv = pos == std::string_view::npos ? std::string_view{} : sv.substr(pos + 1);
+            }
+            return out;
+        }
+        for (auto const& tok : split_csv_trim(sv)) {
+            if (tok.contains('=')) push_entry(tok);
+            else if (!out.empty()) out.back().second += ", " + tok;
         }
         return out;
     }
@@ -147,7 +161,7 @@ namespace desktop_ui_helpers {
         auto sub = trim_ascii_ws(d.sub_id);
         item.subscription_id = sub.empty() ? "manual" : std::string(sub);
         item.kind = "protocol";
-        item.detour_target = std::string(trim_ascii_ws(d.detour_target));
+        item.detour_target = (proto == "tailscale") ? std::string{} : std::string(trim_ascii_ws(d.detour_target));
         std::string name(trim_ascii_ws(d.tag));
         if (name.empty()) name = proto + "-" + std::to_string(current_count + 1);
         item.name = name;
@@ -167,28 +181,38 @@ namespace desktop_ui_helpers {
         n.port = port;
         n.username = (proto == "tuic") ? uuid_s : user;
         n.password = secret;
-        if (proto == "shadowsocks") n.method = std::string(trim_ascii_ws(d.ss_method));
+        if (proto == "shadowsocks") {
+            n.method = std::string(trim_ascii_ws(d.ss_method));
+            if (auto pe = trim_ascii_ws(d.packet_encoding); pe == "v2" || pe == "native") n.packet_encoding = std::string(pe);
+        }
         if (proto == "vless") {
             if (d.flow != "none") n.flow = std::string(trim_ascii_ws(d.flow));
             if (auto pe = trim_ascii_ws(d.packet_encoding); !pe.empty() && pe != "none") n.packet_encoding = std::string(pe);
         }
 
-        bool const has_tls = proto != "shadowsocks" && proto != "snell" && proto != "ssh" &&
-                             proto != "wireguard" && proto != "socks5" && proto != "tor" && proto != "tailscale";
+        bool const supports_tls = proto != "shadowsocks" && proto != "snell" && proto != "ssh" &&
+                                  proto != "wireguard" && proto != "socks5" && proto != "tor" && proto != "tailscale";
+        bool const tls_optional = proto == "http" || proto == "vless";
+        bool const has_tls = supports_tls && (!tls_optional || d.tls_enabled);
         bool const has_transport = proto == "vless" || proto == "trojan" || proto == "anytls";
+        bool const can_ech = has_tls && proto != "shadowtls" && proto != "openvpn-client" && proto != "openconnect";
+        bool const can_frag = has_tls && proto != "hysteria2" && proto != "tuic" && proto != "masque" &&
+                              proto != "masque-client" && !(proto == "naive" && trim_ascii_ws(d.naive_proto) == "h3");
         if (has_tls) {
             n.tls.enabled = true;
             n.tls.sni = std::string(trim_ascii_ws(d.sni));
             if (d.fingerprint != "default" && !trim_ascii_ws(d.fingerprint).empty()) n.tls.fingerprint = std::string(trim_ascii_ws(d.fingerprint));
             if (d.key_exchange != "default" && !trim_ascii_ws(d.key_exchange).empty()) n.tls.key_exchange = std::string(trim_ascii_ws(d.key_exchange));
             if (auto pin = trim_ascii_ws(d.cert_sha256); !pin.empty()) n.tls.cert_sha256 = split_csv_trim(pin);
-            if (has_transport && d.use_reality && !trim_ascii_ws(d.reality_pbk).empty()) {
+            if (proto == "vless" && d.use_reality && !trim_ascii_ws(d.reality_pbk).empty()) {
                 n.tls.reality_public_key = std::string(trim_ascii_ws(d.reality_pbk));
                 n.tls.reality_short_id = std::string(trim_ascii_ws(d.reality_sid));
             }
-            n.tls.fragment = d.client_hello_fragment;
-            n.tls.record_fragment = d.tls_fragment;
-            if (d.ech_dns) {
+            if (can_frag) {
+                n.tls.fragment = d.client_hello_fragment;
+                n.tls.record_fragment = d.tls_fragment;
+            }
+            if (can_ech && d.ech_dns) {
                 n.tls.ech_config = std::string(trim_ascii_ws(d.ech_config));
                 n.tls.ech_mode = n.tls.ech_config.empty() ? "dns" : "config";
                 n.tls.ech_query_server_name = std::string(trim_ascii_ws(d.ech_query_sni));
@@ -196,6 +220,7 @@ namespace desktop_ui_helpers {
         }
         if (has_transport) {
             n.transport.type = normalize_node_transport_type(d.transport);
+            if (n.transport.type == "xhttp" && proto != "vless") n.transport.type.clear();
             if (n.transport.type == "grpc") {
                 n.transport.service_name = std::string(trim_ascii_ws(d.transport_path));
                 n.transport.authority = std::string(trim_ascii_ws(d.transport_host));
@@ -210,7 +235,7 @@ namespace desktop_ui_helpers {
                 }
             }
         }
-        if (d.mux_enabled && (has_transport || proto == "shadowsocks" || proto == "snell" || proto == "socks5")) {
+        if (d.mux_enabled && (proto == "vless" || proto == "trojan" || proto == "shadowsocks" || proto == "snell")) {
             n.multiplex.enabled = true;
             n.multiplex.protocol = std::string(trim_ascii_ws(d.mux_proto));
             n.multiplex.max_connections = parse_positive_i64_prefix(d.mux_max_conns);
@@ -247,7 +272,7 @@ namespace desktop_ui_helpers {
             n.extra.masque_advertise_routes = split_csv_trim(d.masque_advertise_routes);
             n.extra.masque_mtu = parse_positive_i64_prefix(d.masque_mtu);
         } else if (proto == "snell") {
-            n.extra.snell_version = (d.snell_ver == 4 || d.snell_ver == 6) ? d.snell_ver : 5;
+            n.extra.snell_version = (d.snell_ver == 6) ? 6 : 4;
             if (n.extra.snell_version == 6) {
                 auto sm = std::string(trim_ascii_ws(d.snell_mode));
                 if (sm == "default" || sm == "unshaped" || sm == "unsafe-raw") n.extra.snell_mode = std::move(sm);
@@ -296,11 +321,14 @@ namespace desktop_ui_helpers {
         } else if (proto == "ssh") {
             n.extra.ssh_host_key_sha256 = split_csv_trim(d.ssh_host_sha);
         }
-        if (proto == "wireguard" || proto == "tailscale" || proto == "openvpn-client" ||
-            proto == "openconnect" || proto == "masque-client") {
+        bool const is_l3_ep = proto == "wireguard" || proto == "tailscale" || proto == "openvpn-client" ||
+                              proto == "openconnect" || proto == "masque-client" ||
+                              (proto == "masque" && n.extra.masque_mode == "connect-ip");
+        if (is_l3_ep) {
             n.extra.endpoint_system = d.endpoint_system;
             n.extra.endpoint_interface_name = std::string(trim_ascii_ws(d.endpoint_interface_name));
-            n.extra.endpoint_on_demand = d.endpoint_on_demand;
+            n.extra.endpoint_on_demand = d.endpoint_system && (proto == "openvpn-client" || proto == "openconnect")
+                ? false : d.endpoint_on_demand;
         }
         return item;
     }
@@ -408,14 +436,15 @@ namespace desktop_ui_helpers {
                 if (v.empty()) continue;
                 if (k == "domain-suffix" || k == "domain" || k == "domain-keyword" || k == "domain-wildcard" || k == "domain-regex")
                     append_domain_condition(r, k, v);
-                else if (k == "ip-cidr" || k == "source-ip-cidr") r.ips.emplace_back(v);
+                else if (k == "ip-cidr") r.ips.emplace_back(v);
+                else if (k == "source-ip-cidr") r.source_ips.emplace_back(v);
                 else if (k == "port" || k == "port-range") r.ports.emplace_back(v);
                 else if (k == "network") r.networks.emplace_back(v);
                 else if (k == "protocol") r.protocols.emplace_back(v);
                 else if (k == "process-name" || k == "process-path") r.desktop_process.emplace_back(v);
                 else if (k == "rule-set") r.rule_sets.emplace_back(v);
             }
-            if (r.domains.empty() && r.ips.empty() && r.rule_sets.empty() &&
+            if (r.domains.empty() && r.ips.empty() && r.source_ips.empty() && r.rule_sets.empty() &&
                 r.ports.empty() && r.networks.empty() && r.protocols.empty() && r.desktop_process.empty()) {
                 return std::unexpected("Match condition required");
             }

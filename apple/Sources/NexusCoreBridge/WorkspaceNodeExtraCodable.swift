@@ -28,9 +28,9 @@ extension WorkspaceNodeExtraConfig: Codable {
         self.masqueDisableVersionFallback = try c.decodeIfPresent(Bool.self, forKey: .masqueDisableVersionFallback) ?? false
         self.masqueAdvertiseRoutes = try c.decodeIfPresent([String].self, forKey: .masqueAdvertiseRoutes) ?? []
         self.masqueRemotePublicKey = try c.decodeIfPresent(String.self, forKey: .masqueRemotePublicKey) ?? ""
-        self.masqueMtu = try c.decodeIfPresent(Int.self, forKey: .masqueMtu) ?? 1280
+        self.masqueMtu = try c.decodeIfPresent(Int.self, forKey: .masqueMtu) ?? 0
         self.naiveProtocol = try c.decodeIfPresent(String.self, forKey: .naiveProtocol) ?? ""
-        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 6
+        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 4
         self.snellMode = try c.decodeIfPresent(String.self, forKey: .snellMode) ?? ""
         self.snellObfs = try c.decodeIfPresent(String.self, forKey: .snellObfs) ?? ""
         self.snellObfsHost = try c.decodeIfPresent(String.self, forKey: .snellObfsHost) ?? ""
@@ -52,22 +52,22 @@ extension WorkspaceNodeExtraConfig: Codable {
         self.tsAdvertiseRoutes = try c.decodeIfPresent([String].self, forKey: .tsAdvertiseRoutes) ?? []
         self.tsExitNode = try c.decodeIfPresent(String.self, forKey: .tsExitNode) ?? ""
         self.tsExitNodeAllowLan = try c.decodeIfPresent(Bool.self, forKey: .tsExitNodeAllowLan) ?? false
-        self.ovpnTransport = try c.decodeIfPresent(String.self, forKey: .ovpnTransport) ?? "udp"
-        self.ovpnCipher = try c.decodeIfPresent(String.self, forKey: .ovpnCipher) ?? "aes-256-gcm"
+        self.ovpnTransport = try c.decodeIfPresent(String.self, forKey: .ovpnTransport) ?? ""
+        self.ovpnCipher = try c.decodeIfPresent(String.self, forKey: .ovpnCipher) ?? ""
         self.ovpnDataCiphers = try c.decodeIfPresent([String].self, forKey: .ovpnDataCiphers) ?? []
         self.ovpnTlsAuthMode = try c.decodeIfPresent(String.self, forKey: .ovpnTlsAuthMode) ?? ""
         self.ovpnStaticKeyPem = try c.decodeIfPresent(String.self, forKey: .ovpnStaticKeyPem) ?? ""
         self.ovpnKeyDirection = try c.decodeIfPresent(Int.self, forKey: .ovpnKeyDirection)
         self.ovpnTlsAuthSha1 = try c.decodeIfPresent(Bool.self, forKey: .ovpnTlsAuthSha1) ?? false
         self.ovpnRemoteRandom = try c.decodeIfPresent(Bool.self, forKey: .ovpnRemoteRandom) ?? false
-        self.ovpnMtu = try c.decodeIfPresent(Int.self, forKey: .ovpnMtu) ?? 1400
+        self.ovpnMtu = try c.decodeIfPresent(Int.self, forKey: .ovpnMtu) ?? 0
         self.ovpnMssFix = try c.decodeIfPresent(Int.self, forKey: .ovpnMssFix) ?? 0
         self.ovpnRouteNoPull = try c.decodeIfPresent(Bool.self, forKey: .ovpnRouteNoPull) ?? false
-        self.ovpnRenegSec = try c.decodeIfPresent(Int.self, forKey: .ovpnRenegSec) ?? 3600
+        self.ovpnRenegSec = try c.decodeIfPresent(Int.self, forKey: .ovpnRenegSec) ?? 0
         self.ovpnRenegBytes = try c.decodeIfPresent(UInt64.self, forKey: .ovpnRenegBytes) ?? 0
         self.ovpnRenegPkts = try c.decodeIfPresent(UInt64.self, forKey: .ovpnRenegPkts) ?? 0
-        self.ovpnKeepaliveS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveS) ?? 10
-        self.ovpnKeepaliveTimeoutS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveTimeoutS) ?? 60
+        self.ovpnKeepaliveS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveS) ?? 0
+        self.ovpnKeepaliveTimeoutS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveTimeoutS) ?? 0
         self.ovpnExplicitExitNotify = try c.decodeIfPresent(Int.self, forKey: .ovpnExplicitExitNotify) ?? 0
         self.ovpnRemotes = try c.decodeIfPresent([String].self, forKey: .ovpnRemotes) ?? []
         self.ovpnPullFilters = try c.decodeIfPresent([WorkspaceOvpnPullFilter].self, forKey: .ovpnPullFilters) ?? []
@@ -77,7 +77,7 @@ extension WorkspaceNodeExtraConfig: Codable {
         self.ocTokenSecret = try c.decodeIfPresent(String.self, forKey: .ocTokenSecret) ?? ""
         self.ocDtls = try c.decodeIfPresent(Bool.self, forKey: .ocDtls) ?? true
         self.ocUserAgent = try c.decodeIfPresent(String.self, forKey: .ocUserAgent) ?? ""
-        self.ocMtu = try c.decodeIfPresent(Int.self, forKey: .ocMtu) ?? 1400
+        self.ocMtu = try c.decodeIfPresent(Int.self, forKey: .ocMtu) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -105,10 +105,10 @@ extension WorkspaceNodeExtraConfig: Codable {
         if masqueDisableVersionFallback { try c.encode(masqueDisableVersionFallback, forKey: .masqueDisableVersionFallback) }
         if !masqueAdvertiseRoutes.isEmpty { try c.encode(masqueAdvertiseRoutes, forKey: .masqueAdvertiseRoutes) }
         if !masqueRemotePublicKey.isEmpty { try c.encode(masqueRemotePublicKey, forKey: .masqueRemotePublicKey) }
-        if masqueMtu != 1280 { try c.encode(masqueMtu, forKey: .masqueMtu) }
+        if masqueMtu > 0 { try c.encode(masqueMtu, forKey: .masqueMtu) }
         if !naiveProtocol.isEmpty { try c.encode(naiveProtocol, forKey: .naiveProtocol) }
         if !sshHostKeySha256.isEmpty { try c.encode(sshHostKeySha256, forKey: .sshHostKeySha256) }
-        if snellVersion > 0 { try c.encode(snellVersion, forKey: .snellVersion) }
+        if snellVersion > 0 && snellVersion != 4 { try c.encode(snellVersion, forKey: .snellVersion) }
         if !snellMode.isEmpty { try c.encode(snellMode, forKey: .snellMode) }
         if !snellObfs.isEmpty { try c.encode(snellObfs, forKey: .snellObfs) }
         if !snellObfsHost.isEmpty { try c.encode(snellObfsHost, forKey: .snellObfsHost) }
@@ -131,22 +131,22 @@ extension WorkspaceNodeExtraConfig: Codable {
         if !tsExitNode.isEmpty { try c.encode(tsExitNode, forKey: .tsExitNode) }
         // Core reads omitted ts_exit_node_allow_lan as false; always encode explicitly.
         try c.encode(tsExitNodeAllowLan, forKey: .tsExitNodeAllowLan)
-        if !ovpnTransport.isEmpty && ovpnTransport != "udp" { try c.encode(ovpnTransport, forKey: .ovpnTransport) }
-        if !ovpnCipher.isEmpty && ovpnCipher != "aes-256-gcm" { try c.encode(ovpnCipher, forKey: .ovpnCipher) }
+        if !ovpnTransport.isEmpty { try c.encode(ovpnTransport, forKey: .ovpnTransport) }
+        if !ovpnCipher.isEmpty { try c.encode(ovpnCipher, forKey: .ovpnCipher) }
         if !ovpnDataCiphers.isEmpty { try c.encode(ovpnDataCiphers, forKey: .ovpnDataCiphers) }
         if !ovpnTlsAuthMode.isEmpty { try c.encode(ovpnTlsAuthMode, forKey: .ovpnTlsAuthMode) }
         if !ovpnStaticKeyPem.isEmpty { try c.encode(ovpnStaticKeyPem, forKey: .ovpnStaticKeyPem) }
         if let ovpnKeyDirection { try c.encode(ovpnKeyDirection, forKey: .ovpnKeyDirection) }
         if ovpnTlsAuthSha1 { try c.encode(ovpnTlsAuthSha1, forKey: .ovpnTlsAuthSha1) }
         if ovpnRemoteRandom { try c.encode(ovpnRemoteRandom, forKey: .ovpnRemoteRandom) }
-        if ovpnMtu != 1400 { try c.encode(ovpnMtu, forKey: .ovpnMtu) }
+        if ovpnMtu > 0 { try c.encode(ovpnMtu, forKey: .ovpnMtu) }
         if ovpnMssFix != 0 { try c.encode(ovpnMssFix, forKey: .ovpnMssFix) }
         if ovpnRouteNoPull { try c.encode(ovpnRouteNoPull, forKey: .ovpnRouteNoPull) }
-        if ovpnRenegSec != 3600 { try c.encode(ovpnRenegSec, forKey: .ovpnRenegSec) }
+        if ovpnRenegSec > 0 { try c.encode(ovpnRenegSec, forKey: .ovpnRenegSec) }
         if ovpnRenegBytes != 0 { try c.encode(ovpnRenegBytes, forKey: .ovpnRenegBytes) }
         if ovpnRenegPkts != 0 { try c.encode(ovpnRenegPkts, forKey: .ovpnRenegPkts) }
-        if ovpnKeepaliveS != 10 { try c.encode(ovpnKeepaliveS, forKey: .ovpnKeepaliveS) }
-        if ovpnKeepaliveTimeoutS != 60 { try c.encode(ovpnKeepaliveTimeoutS, forKey: .ovpnKeepaliveTimeoutS) }
+        if ovpnKeepaliveS > 0 { try c.encode(ovpnKeepaliveS, forKey: .ovpnKeepaliveS) }
+        if ovpnKeepaliveTimeoutS > 0 { try c.encode(ovpnKeepaliveTimeoutS, forKey: .ovpnKeepaliveTimeoutS) }
         if ovpnExplicitExitNotify != 0 { try c.encode(ovpnExplicitExitNotify, forKey: .ovpnExplicitExitNotify) }
         if !ovpnRemotes.isEmpty { try c.encode(ovpnRemotes, forKey: .ovpnRemotes) }
         if !ovpnPullFilters.isEmpty { try c.encode(ovpnPullFilters, forKey: .ovpnPullFilters) }
@@ -156,6 +156,6 @@ extension WorkspaceNodeExtraConfig: Codable {
         if !ocTokenSecret.isEmpty { try c.encode(ocTokenSecret, forKey: .ocTokenSecret) }
         if !ocDtls { try c.encode(ocDtls, forKey: .ocDtls) }
         if !ocUserAgent.isEmpty { try c.encode(ocUserAgent, forKey: .ocUserAgent) }
-        if ocMtu != 1400 { try c.encode(ocMtu, forKey: .ocMtu) }
+        if ocMtu > 0 { try c.encode(ocMtu, forKey: .ocMtu) }
     }
 }

@@ -211,6 +211,7 @@ internal object AndroidHostInbounds {
                 val cur = updated[idx]
                 updated[idx] = cur.copy(enabled = enabled, listen = effectiveListen)
             } else if (enabled && effectiveListen.isNotBlank()) {
+                val existingAuth = updated.firstOrNull { it.tag in MANAGED_PROXY_TAGS && (it.username.isNotEmpty() || it.password.isNotEmpty()) }
                 updated.add(
                     HostInboundConfig(
                         tag = tag,
@@ -218,6 +219,8 @@ internal object AndroidHostInbounds {
                         enabled = true,
                         listen = effectiveListen,
                         allowLan = newProxyAllowLan,
+                        username = existingAuth?.username.orEmpty(),
+                        password = existingAuth?.password.orEmpty(),
                     ),
                 )
             }

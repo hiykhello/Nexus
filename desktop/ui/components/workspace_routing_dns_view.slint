@@ -430,7 +430,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                     display-text: WorkspaceState.rs-source == "local" ? I18n.t("本地", "Local") : I18n.t("远程", "Remote");
                     current-value <=> WorkspaceState.rs-source;
                 }
-                NexusSelect { width: 108px; options: ["nxmm", "srs", "domain-list", "ipcidr-list"]; current-value <=> WorkspaceState.rs-format; }
+                NexusSelect { width: 112px; options: ["nxmm", "srs", "domain-list", "ipcidr-list", "kdl", "beve", "json", "classical", "adguard"]; current-value <=> WorkspaceState.rs-format; }
                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.rs-locator; placeholder-text: I18n.t("URL / 路径", "URL / Path"); }
                 NexusInput { width: 72px; mono: true; text <=> WorkspaceState.rs-update-min; placeholder-text: "1440"; }
                 NexusButton { primary: true; label: I18n.t("添加", "Add"); clicked => { WorkspaceState.add-rule-set(); } }

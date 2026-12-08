@@ -317,7 +317,7 @@ public extension WorkspaceSecretVault {
             if n.password.isEmpty && n.username.isEmpty { missing.append("password") }
         case .trojan, .anytls, .shadowsocks, .hysteria2, .snell, .shadowtls, .wireguard, .tuic, .naive, .ssh:
             if n.password.isEmpty { missing.append("password") }
-        case .socks5, .http, .masqueClient:
+        case .socks5, .http, .masque, .masqueClient:
             if !n.username.isEmpty && n.password.isEmpty { missing.append("password") }
         case .openvpnClient:
             if !n.username.isEmpty && n.password.isEmpty { missing.append("password") }

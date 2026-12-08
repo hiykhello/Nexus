@@ -168,7 +168,7 @@ namespace desktop_ui_helpers {
                 .format = std::string(trim_ascii_ws(std::string_view(g.get_rs_format()))),
                 .path = src == "local" ? loc : std::string{},
                 .url = src == "local" ? std::string{} : loc,
-                .update_interval_ms = parse_positive_i64_prefix(std::string_view(g.get_rs_update_min())) * 60000LL,
+                .update_interval_ms = std::min<std::int64_t>(86400000LL, parse_positive_i64_prefix(std::string_view(g.get_rs_update_min())) * 60000LL),
             });
             ++next_doc.revision;
             if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;

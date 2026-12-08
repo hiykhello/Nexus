@@ -176,7 +176,7 @@ namespace provider::ws_detail {
             out << '\n';
         }
         auto lvl = lower_ascii(h.log_level);
-        if (lvl != "trace" && lvl != "debug" && lvl != "info" && lvl != "warn" && lvl != "error" && lvl != "off") lvl = "info";
+        if (lvl != "trace" && lvl != "debug" && lvl != "info" && lvl != "warn" && lvl != "error" && lvl != "fatal" && lvl != "off") lvl = "info";
         out << "log {\n  level " << kdl_quote(lvl) << '\n';
         if (!h.log_file.empty() && is_host_absolute_path(h.log_file)) out << "  sink \"file\" path=" << kdl_quote(h.log_file) << '\n';
         out << "}\n";
