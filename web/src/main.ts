@@ -224,7 +224,7 @@ export class NexusApp extends LitElement {
         <aside>
           <div class="brand-row">
             <div class="brand">
-              <span class="brand-mark" aria-hidden="true">N</span>
+              <span class="brand-mark" aria-hidden="true">${icons.brand(28)}</span>
               <span class="brand-text" translate="no">NEXUS</span>
             </div>
             <div class="row" style="gap:6px">

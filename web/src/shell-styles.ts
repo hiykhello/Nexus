@@ -58,14 +58,9 @@ export const shellStyles = css`
   .brand-mark {
     width: 28px;
     height: 28px;
-    border-radius: 10px;
-    background: var(--primary-solid);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--primary-fg);
-    font-weight: 800;
-    font-size: 13px;
     flex-shrink: 0;
   }
   .brand-text {
