@@ -26,7 +26,6 @@ namespace cli {
             auto stop = co_await capy::this_coro::stop_token;
             if (stop.stop_requested()) co_return std::unexpected("tor control: resolve canceled");
             corosio::resolver res(io);
-            std::stop_callback on_stop(stop, [&]() noexcept { res.cancel(); });
             auto [ec, list] = co_await corosio::timeout(res.resolve(host, std::to_string(port)), dl);
             if (ec || list.empty()) co_return std::unexpected("tor control: cannot resolve " + host);
             std::vector<corosio::endpoint> eps;
@@ -48,18 +47,14 @@ namespace cli {
                     co_return std::unexpected("tor control: protect_fd failed");
                 auto [ce] = co_await corosio::timeout(sock.connect(ep), dl);
                 if (!ce) co_return sock;
-                if (ce == capy::make_error_condition(capy::cond::canceled) || capy::is_timeout(ce)) break;
+                if (ce == capy::cond::canceled || capy::is_timeout(ce)) break;
             }
             co_return std::unexpected("tor control: connect failed to " + host + ":" + std::to_string(port));
         }
 
         auto send_all(corosio::tcp_socket& sock, std::string_view data, Clock::time_point dl) -> capy::task<bool> {
-            while (!data.empty()) {
-                auto [we, n] = co_await corosio::timeout(sock.write_some(capy::const_buffer(data.data(), data.size())), dl);
-                if (we || n == 0) co_return false;
-                data.remove_prefix(n);
-            }
-            co_return true;
+            auto [we, n] = co_await corosio::timeout(capy::write(sock, capy::const_buffer(data.data(), data.size())), dl);
+            co_return !we && n == data.size();
         }
 
         auto recv_reply(corosio::tcp_socket& sock, Clock::time_point dl)

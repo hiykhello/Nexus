@@ -13,6 +13,7 @@ module;
 #include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/ex/this_coro.hpp>
 #include <boost/capy/ex/async_mutex.hpp>
+#include <boost/capy/io/write.hpp>
 
 #include <atomic>
 #include <memory>
@@ -25,12 +26,15 @@ export import coro.quitter;
 export using std::is_error_condition_enum;
 export namespace boost::capy { using ::boost::capy::make_error_condition; }
 export namespace capy {
-    namespace this_coro { using ::boost::capy::this_coro::stop_token; }
+    namespace this_coro {
+        using ::boost::capy::this_coro::environment;
+        using ::boost::capy::this_coro::executor;
+        using ::boost::capy::this_coro::stop_token;
+    }
     using ::boost::capy::await_context;
     using ::boost::capy::execution_context;
     using ::boost::capy::const_buffer;
     using ::boost::capy::mutable_buffer;
-    using ::boost::capy::frame_cb;
     using ::boost::capy::work_node;
     using ::boost::capy::work_item;
     using ::boost::capy::work_queue;
@@ -47,6 +51,7 @@ export namespace capy {
     using ::boost::capy::async_waker;
     using ::boost::capy::async_event;
     using ::boost::capy::async_mutex;
+    using ::boost::capy::write;
     using ::boost::capy::get_current_frame_allocator;
     using ::boost::capy::set_current_frame_allocator;
     inline auto is_timeout(std::error_code const& error) -> bool {
@@ -80,11 +85,11 @@ export namespace capy {
             F fn;
             explicit Node(F&& f) noexcept(std::is_nothrow_move_constructible_v<F>)
                 : work_node{{&do_resume, &do_destroy}, nullptr}, fn(std::move(f)) {}
-            static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) {
+            static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) {
                 std::unique_ptr<Node> owned(static_cast<Node*>(p));
                 owned->fn();
             }
-            static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+            static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
                 delete static_cast<Node*>(p);
             }
         };
@@ -101,14 +106,14 @@ export namespace capy {
         struct Node final : work_node {
             std::shared_ptr<BoundWake> keepalive;
             Node() noexcept : work_node{{&do_resume, &do_destroy}, nullptr} {}
-            static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) noexcept {
+            static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) noexcept {
                 auto* n = static_cast<Node*>(p);
                 auto self = std::move(n->keepalive);
                 if (!self) return;
                 self->pending_.store(false, std::memory_order_release);
                 self->ev_.set();
             }
-            static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+            static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
                 auto* n = static_cast<Node*>(p);
                 auto self = std::move(n->keepalive);
                 if (self) self->pending_.store(false, std::memory_order_release);
@@ -129,6 +134,8 @@ export namespace capy {
                 ctx_->get_executor().post(work_item{&node_});
                 return true;
             } catch (...) {
+                pending_.store(false, std::memory_order_release);
+                auto rollback = std::move(node_.keepalive);
                 return false;
             }
         }
@@ -193,10 +200,10 @@ export namespace capy {
     class IntrusiveWorkNode final : work_node {
         ResumeFn resume_;
         DestroyFn destroy_;
-        static void BOOST_CAPY_CORO_ABI do_resume(frame_cb* p) noexcept {
+        static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) noexcept {
             static_cast<IntrusiveWorkNode*>(p)->resume_();
         }
-        static void BOOST_CAPY_CORO_ABI do_destroy(frame_cb* p) noexcept {
+        static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
             static_cast<IntrusiveWorkNode*>(p)->destroy_();
         }
     public:

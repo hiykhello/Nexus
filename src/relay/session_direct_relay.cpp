@@ -155,7 +155,7 @@ namespace relay::session_detail {
                 if (since_yield >= kYieldBurstBytes && !session.closed) {
                     flush_accounting();
                     since_yield = 0;
-                    co_await YieldToExecutor{};
+                    co_await capy::yield_to_executor();
                 }
             }
             flush_accounting();

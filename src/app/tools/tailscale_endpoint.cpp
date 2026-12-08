@@ -65,10 +65,6 @@ namespace cli::tailscale_endpoint {
             return out;
         }
 
-        inline std::atomic<int> g_standalone_sig{0};
-        static_assert(std::atomic<int>::is_always_lock_free);
-        extern "C" inline auto on_standalone_signal(int sig) -> void { g_standalone_sig.store(sig, std::memory_order_relaxed); }
-
         struct Runtime {
             Config config;
             tls::ClientProfile const& tls_profile;
@@ -90,6 +86,7 @@ namespace cli::tailscale_endpoint {
             Connector* active_key_conn = nullptr;
             std::stop_source* active_wait_stop = nullptr;
             bool registered = false, done = false, fatal = false;
+            int standalone_sig = 0;
             RelayState relay_state;
             capy::async_event cert_dns_wake;
             std::shared_ptr<Dns01WakeBridge> dns01_bridge = std::make_shared<Dns01WakeBridge>();
@@ -121,7 +118,7 @@ namespace cli::tailscale_endpoint {
             }
             auto stopping() const noexcept -> bool {
                 return shutdown.stop_requested() ||
-                    (!userspace && !shutdown.stop_possible() && g_standalone_sig.load(std::memory_order_acquire) != 0);
+                    (!userspace && !shutdown.stop_possible() && standalone_sig != 0);
             }
 
             auto make_control_resolver() -> DynamicResolver {
@@ -269,30 +266,29 @@ namespace cli::tailscale_endpoint {
                 });
                 bool const standalone = !userspace && !shutdown.stop_possible();
                 std::stop_source sig_stop; bool sig_waiting = false;
-                struct StandaloneSignals {
-                    bool active = false;
-                    void (*prev_int)(int) = SIG_DFL; void (*prev_term)(int) = SIG_DFL; void (*prev_hup)(int) = SIG_DFL;
-                    ~StandaloneSignals() {
-                        if (!active) return;
-                        std::signal(SIGINT, prev_int); std::signal(SIGTERM, prev_term);
-#ifdef SIGHUP
-                        std::signal(SIGHUP, prev_hup);
-#endif
-                    }
-                } sa_sigs;
+                std::optional<io::signal_set> sig_set;
                 struct SigGuard {
-                    io::io_context& ctx; std::stop_source& stop; bool& waiting;
-                    ~SigGuard() { stop.request_stop(); while (waiting) { ctx.restart(); if (!ctx.run_one()) break; } }
-                } sig_guard{context, sig_stop, sig_waiting};
+                    io::io_context& ctx; std::stop_source& stop; std::optional<io::signal_set>& sigs; bool& waiting;
+                    ~SigGuard() {
+                        stop.request_stop();
+                        if (sigs) sigs->cancel();
+                        while (waiting) { ctx.restart(); if (!ctx.run_one()) break; }
+                    }
+                } sig_guard{context, sig_stop, sig_set, sig_waiting};
                 if (standalone) {
-                    g_standalone_sig.store(0, std::memory_order_release); sa_sigs.active = true;
-                    sa_sigs.prev_int = std::signal(SIGINT, on_standalone_signal); sa_sigs.prev_term = std::signal(SIGTERM, on_standalone_signal);
+                    standalone_sig = 0;
+                    sig_set.emplace(context);
+                    (void)sig_set->add(SIGINT);
+                    (void)sig_set->add(SIGTERM);
 #ifdef SIGHUP
-                    sa_sigs.prev_hup = std::signal(SIGHUP, on_standalone_signal);
+                    (void)sig_set->add(SIGHUP);
 #endif
-                    auto done_sig = [&]() noexcept { sig_waiting = false; context.stop(); };
+                    auto done_sig = [&]() noexcept { sig_waiting = false; };
                     capy::run_async(context.get_executor(), sig_stop.get_token(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
-                        [](Runtime const& r) -> capy::task<> { while (!r.stopping()) if (auto [ec] = co_await io::delay(std::chrono::milliseconds(100)); ec) co_return; }(*this));
+                        [](Runtime& r, io::signal_set& s) -> capy::task<> {
+                            auto [ec, signum] = co_await s.wait();
+                            if (!ec && signum != 0) { r.standalone_sig = signum; r.context.stop(); }
+                        }(*this, *sig_set));
                     sig_waiting = true;
                 }
                 auto drive_until = [&](bool const& flag, auto&& on_cancel) {
@@ -430,7 +426,7 @@ namespace cli::tailscale_endpoint {
             services->mark_startup_ready();
             if (!runtime.run()) return reject("control or data plane failed");
 #ifdef SIGHUP
-            if (!userspace && g_standalone_sig.load(std::memory_order_acquire) == SIGHUP) return reject("SIGHUP reload is unsupported");
+            if (!userspace && runtime.standalone_sig == SIGHUP) return reject("SIGHUP reload is unsupported");
 #endif
             return 0;
         }

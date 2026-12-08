@@ -27,12 +27,8 @@ namespace cli {
         }
 
         auto write_all(corosio::tcp_socket& s, std::span<std::uint8_t const> data, Clock::time_point dl) -> capy::task<bool> {
-            while (!data.empty()) {
-                auto [ec, n] = co_await corosio::timeout(s.write_some(capy::const_buffer(data.data(), data.size())), dl);
-                if (ec || n == 0 || n > data.size()) co_return false;
-                data = data.subspan(n);
-            }
-            co_return true;
+            auto [ec, n] = co_await corosio::timeout(capy::write(s, capy::const_buffer(data.data(), data.size())), dl);
+            co_return !ec && n == data.size();
         }
 
         auto pump_dir(corosio::tcp_socket& src, corosio::tcp_socket& dst, std::atomic_bool const& stopping)

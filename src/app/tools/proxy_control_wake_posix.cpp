@@ -141,22 +141,13 @@ namespace cli::run_detail {
                 (void)io_->poll();
                 if (any_in_flight()) {
                     try {
-                        auto timed_out = std::make_shared<std::atomic_bool>(false);
-                        std::weak_ptr<SharedState> weak_st = st;
-                        std::stop_source timer_stop;
-                        auto guard = [](std::weak_ptr<SharedState> wst, std::shared_ptr<std::atomic_bool> to) -> capy::task<> {
-                            auto [ec] = co_await corosio::delay(std::chrono::milliseconds(200));
-                            if (!ec) {
-                                to->store(true, std::memory_order_release);
-                                if (auto locked = wst.lock(); locked && locked->io) locked->io->stop();
-                            }
-                        };
-                        capy::run_async(io_->get_executor(), timer_stop.get_token())(guard(weak_st, timed_out));
-                        while (any_in_flight() && !timed_out->load(std::memory_order_acquire)) {
+                        auto const deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+                        while (any_in_flight()) {
+                            auto const now = std::chrono::steady_clock::now();
+                            if (now >= deadline) break;
                             io_->restart();
-                            if (!io_->run()) break;
+                            if (!io_->run_for(deadline - now)) break;
                         }
-                        timer_stop.request_stop();
                         io_->restart();
                         (void)io_->poll();
                     } catch (...) {}

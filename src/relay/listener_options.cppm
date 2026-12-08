@@ -57,8 +57,6 @@ export namespace relay {
             if (handle > static_cast<std::uintptr_t>(std::numeric_limits<NativeSocket>::max()))
                 return std::make_error_code(std::errc::bad_file_descriptor);
         }
-        auto const native_fd = static_cast<NativeSocket>(handle);
-        (void)native_fd;
         auto tcp = to_tcp_socket_options(opt, fallback_mark);
         if (!tcp) return tcp.error();
         if (admission_reuse && !tcp->binding.reuse_addr && platform::supports_reuse_port())
@@ -120,8 +118,6 @@ export namespace relay {
             if (handle > static_cast<std::uintptr_t>(std::numeric_limits<NativeSocket>::max()))
                 return std::make_error_code(std::errc::bad_file_descriptor);
         }
-        auto const native_fd = static_cast<NativeSocket>(handle);
-        (void)native_fd;
         platform::disable_udp_connreset(handle);
         auto binding = to_socket_binding(opt);
         if (!binding) return binding.error();

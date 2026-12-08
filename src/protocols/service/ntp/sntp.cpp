@@ -129,10 +129,10 @@ namespace ntp {
                 std::mutex mutex;
                 std::vector<corosio::endpoint> endpoints;
                 bool done = false;
-                std::stop_source wake;
+                capy::async_waker waker;
             };
             auto state = std::make_shared<ResolveState>();
-            std::stop_callback forward_stop(stop, [state]() noexcept { state->wake.request_stop(); });
+            std::stop_callback forward_stop(stop, [state]() noexcept { state->waker.wake(); });
 
             try {
                 std::thread([state, host_str = std::string(host), port, custom_cb, custom_ctx]() noexcept {
@@ -149,17 +149,14 @@ namespace ntp {
                         state->endpoints = std::move(resolved);
                         state->done = true;
                     }
-                    state->wake.request_stop();
+                    state->waker.wake();
                 }).detach();
             } catch (...) {
                 inflight.fetch_sub(1, std::memory_order_acq_rel);
                 co_return std::unexpected(SntpError::io_error);
             }
 
-            auto wait_until = [](std::chrono::steady_clock::time_point dl) -> capy::task<void> {
-                (void)co_await corosio::delay(dl);
-            };
-            co_await capy::run(state->wake.get_token())(wait_until(deadline));
+            (void)co_await corosio::timeout(state->waker.wait(), deadline);
 
             if (stop.stop_requested()) co_return std::unexpected(SntpError::timeout);
             std::lock_guard lk(state->mutex);

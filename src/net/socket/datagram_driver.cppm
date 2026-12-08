@@ -197,7 +197,7 @@ export namespace net {
                             auto [werr]=co_await socket_.wait(corosio::wait_type::read);
                             if (stopped_ || expired(DatagramClock::now())) break;
                             if (werr) {
-                                if (werr==capy::make_error_condition(capy::cond::canceled) || werr==std::errc::operation_canceled) {
+                                if (werr==capy::cond::canceled || werr==std::errc::operation_canceled) {
                                     fail({DatagramError::canceled,werr}); break;
                                 }
                                 if (unconnected_socket() && is_transient_unconnected_recv_error(werr)) continue;
@@ -398,7 +398,7 @@ export namespace net {
                     armed_deadline_=next;
                     struct Clear { DatagramDeadline& armed; ~Clear() { armed.reset(); } } clear{armed_deadline_};
                     auto [error]=co_await corosio::timeout(expiry_work_.wait(),*next);
-                    if (error && !stopped_ && !capy::is_timeout(error) && error!=capy::make_error_condition(capy::cond::canceled))
+                    if (error && !stopped_ && !capy::is_timeout(error) && error!=capy::cond::canceled)
                         fail({DatagramError::canceled,error});
                 } else {
                     armed_deadline_.reset();

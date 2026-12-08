@@ -124,7 +124,7 @@ export namespace coro {
         };
     private:
         // Bit 0 encodes whether this frame is currently lent to an awaiting caller
-        // (mirrors Capy 0.2.12's low-bit lent tag so sizeof(quitter<T>) == sizeof(void*)).
+        // (mirrors Capy's low-bit lent tag so sizeof(quitter<T>) == sizeof(void*)).
         std::uintptr_t frame_=0;
         explicit quitter(std::coroutine_handle<promise_type> frame) noexcept
             : frame_(reinterpret_cast<std::uintptr_t>(frame.address())) {}

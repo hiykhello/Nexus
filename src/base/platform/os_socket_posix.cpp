@@ -3,7 +3,6 @@ module;
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 
@@ -44,13 +43,6 @@ namespace platform {
     }
 
     auto ensure_sockets_initialized() noexcept -> void {}
-
-    auto enable_tcp_nodelay(std::uintptr_t handle) noexcept -> void {
-        int const fd = to_fd(handle);
-        if (fd < 0) return;
-        int one = 1;
-        (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-    }
 
     auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
         int const fd = to_fd(handle);

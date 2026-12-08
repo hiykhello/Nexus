@@ -18,6 +18,7 @@ import openconnect.cstp;
 import openconnect.dtls;
 import capy;
 import corosio;
+import net.operation_token;
 import relay.l3_mux;
 import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openconnect_otp;
@@ -239,17 +240,14 @@ namespace relay {
                 }
 
                 auto generate_otp_async(Session const& s, Clock::time_point deadline) -> capy::task<std::expected<std::string, std::string>> {
-                    capy::async_event wait_ev;
-                    std::stop_callback stop_cb(stop_src.get_token(), [&]() noexcept { wait_ev.set(); });
                     for (std::uint32_t backoff_ms = 5u; ; backoff_ms = std::min<std::uint32_t>(backoff_ms * 2u, 50u)) {
                         if (stopped || s.closed || stop_src.stop_requested() || Clock::now() >= deadline) co_return std::unexpected("OTP generation timed out");
                         auto got = profile.try_generate_otp();
                         if (!got) co_return std::unexpected(got.error());
                         if (*got) co_return std::move(**got);
                         auto const step_dl = std::min(deadline, Clock::now() + std::chrono::milliseconds(backoff_ms));
-                        wait_ev.clear();
                         if (stopped || s.closed || stop_src.stop_requested()) co_return std::unexpected("OTP generation canceled");
-                        (void)co_await io::timeout(wait_ev.wait(), step_dl);
+                        (void)co_await net::OperationToken(io::delay(step_dl), stop_src);
                     }
                 }
 

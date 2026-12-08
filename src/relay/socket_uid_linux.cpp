@@ -164,7 +164,6 @@ namespace relay {
         };
         if (canceled() || std::chrono::steady_clock::now() >= dl) co_return false;
         std::stop_callback on_session(session_stop, [&]() noexcept { desc.cancel(); });
-        std::stop_callback on_coro(coro_stop, [&]() noexcept { desc.cancel(); });
         if (canceled()) co_return false;
         auto [ec] = co_await io::timeout(desc.wait(wt), dl);
         co_return !ec && !canceled();

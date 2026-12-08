@@ -259,13 +259,9 @@ export namespace relay::hysteria2_masquerade {
             if (stop.stop_requested()) co_return std::nullopt;
             auto [cec] = co_await corosio::timeout(sock.connect(ep), deadline);
             if (cec) co_return std::nullopt;
-            std::size_t off = 0;
-            while (off < wire_req.size()) {
-                auto [wec, n] = co_await corosio::timeout(
-                    sock.write_some(capy::const_buffer(wire_req.data() + off, wire_req.size() - off)), deadline);
-                if (wec || !n) co_return std::nullopt;
-                off += n;
-            }
+            auto [wec, written] = co_await corosio::timeout(
+                capy::write(sock, capy::const_buffer(wire_req.data(), wire_req.size())), deadline);
+            if (wec || written != wire_req.size()) co_return std::nullopt;
             http::ResponseDecoder decoder(is_head, false, http::ChunkOutput::payload);
             Response resp; resp.omit_body = is_head;
             bool got_header = false, complete = false;

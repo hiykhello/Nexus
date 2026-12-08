@@ -126,8 +126,6 @@ namespace relay {
         [[nodiscard]] auto has_idle() const noexcept -> bool { return !free_.empty(); }
     };
 
-    using YieldToExecutor = capy::YieldToExecutor;
-
     // Monotonic profile ID + epoch for lock-free thread-local worker lookup caches.
     struct WorkerEpoch {
         static auto next_id() noexcept -> std::uint64_t {

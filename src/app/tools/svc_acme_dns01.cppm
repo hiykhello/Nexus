@@ -132,7 +132,6 @@ export namespace cli::acme_detail {
         auto stop = co_await capy::this_coro::stop_token;
         if (stop.stop_requested()) co_return std::unexpected("acme: resolve canceled");
         corosio::resolver res(io);
-        std::stop_callback on_stop(stop, [&]() noexcept { res.cancel(); });
         auto [ec, list] = co_await corosio::timeout(res.resolve(host, std::to_string(port)), dl);
         if (ec || list.empty()) co_return std::unexpected("acme: cannot resolve host: " + host);
         std::vector<corosio::endpoint> eps;
@@ -169,7 +168,7 @@ export namespace cli::acme_detail {
             auto [err] = co_await corosio::timeout(sock.connect(ep), dl);
             ce = err;
             if (!ce) break;
-            if (ce == capy::make_error_condition(capy::cond::canceled) || capy::is_timeout(ce)) break;
+            if (ce == capy::cond::canceled || capy::is_timeout(ce)) break;
         }
         if (ce || !sock.is_open()) co_return std::unexpected("acme: connect failed: " + ce.message());
 

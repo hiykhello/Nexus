@@ -119,7 +119,7 @@ namespace relay {
                             if (since_yield >= kYieldBurstBytes && remaining > 0 && !stop()) {
                                 flush();
                                 since_yield = 0;
-                                co_await YieldToExecutor{};
+                                co_await capy::yield_to_executor();
                             }
                         }
                         flush();
@@ -143,7 +143,7 @@ namespace relay {
                 since_yield += n;
                 if (since_yield >= kYieldBurstBytes && remaining > 0 && !stop()) {
                     since_yield = 0;
-                    co_await YieldToExecutor{};
+                    co_await capy::yield_to_executor();
                 }
             }
             co_return remaining == 0 && !stop();

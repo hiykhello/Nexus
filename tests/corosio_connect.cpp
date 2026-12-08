@@ -50,7 +50,8 @@ static auto accept_one(io::tcp_acceptor& listener, io::tcp_socket& peer,
 static auto try_candidates(io::tcp_socket& socket, std::vector<io::endpoint> endpoints,
                           std::error_code& error, io::endpoint& connected)
     -> capy::task<> {
-    auto [connect_error, result] = co_await io::connect_candidates(socket, std::move(endpoints));
+    auto [connect_error, result] = co_await io::connect(socket, std::move(endpoints));
+    if (connect_error) socket.close();
     error = connect_error;
     connected = result;
 }

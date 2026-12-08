@@ -271,9 +271,6 @@ export namespace cli::masque_tun {
             (void)co_await corosio::timeout(rx_ev.wait(), dl);
             co_return;
         }
-        using WaitTask = capy::task<capy::results<>>;
-        auto wait_ev = [](capy::async_event& e) -> WaitTask { auto [ec] = co_await e.wait(); co_return capy::results<>{ec}; };
-        auto wait_dl = [](std::chrono::steady_clock::time_point t) -> WaitTask { auto [ec] = co_await corosio::delay(t); co_return capy::results<>{ec}; };
-        (void)co_await capy::when_any(wait_ev(rx_ev), wait_ev(watcher->wake->event()), wait_dl(dl));
+        (void)co_await capy::when_any(rx_ev.wait(), watcher->wake->event().wait(), corosio::delay(dl));
     }
 }

@@ -64,8 +64,8 @@ export namespace tls {
 
         template<class Socket>
         auto enable_tcp_nodelay(Socket& socket) noexcept -> void {
-            if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                platform::enable_tcp_nodelay(platform::to_socket_handle(socket.native_handle()));
+            if constexpr (requires(Socket& s) { s.set_option(corosio::socket_option::no_delay(true)); }) {
+                (void)socket.set_option(corosio::socket_option::no_delay(true));
             }
         }
 

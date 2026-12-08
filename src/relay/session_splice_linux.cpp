@@ -316,7 +316,7 @@ namespace relay {
             if (!session.closed && sent_since_yield >= yield_limit) {
                 flush_accounting();
                 sent_since_yield = 0;
-                co_await YieldToExecutor{};
+                co_await capy::yield_to_executor();
             }
         }
         flush_accounting();

@@ -31,7 +31,6 @@ export namespace platform {
     };
 
     auto ensure_sockets_initialized() noexcept -> void;
-    auto enable_tcp_nodelay(std::uintptr_t handle) noexcept -> void;
     [[nodiscard]] auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer>;
     [[nodiscard]] auto resolve_socket_endpoints(std::string_view host, std::uint16_t port, bool datagram)
         -> std::vector<SocketPeer>;

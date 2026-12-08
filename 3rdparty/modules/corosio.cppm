@@ -1,6 +1,4 @@
 module;
-#include <boost/capy/results.hpp>
-#include <boost/capy/task.hpp>
 #include <boost/corosio/backend.hpp>
 #include <boost/corosio/connect.hpp>
 #include <boost/corosio/io_context.hpp>
@@ -18,19 +16,19 @@ module;
 #include <boost/corosio/ipv6_address.hpp>
 #include <boost/corosio/delay.hpp>
 #include <boost/corosio/shutdown_type.hpp>
+#include <boost/corosio/signal_set.hpp>
 #include <boost/corosio/timeout.hpp>
 
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <system_error>
-#include <vector>
 
 export module corosio;
+namespace corosio::detail { using ::boost::corosio::socket_option::reuse_address; }
 export namespace corosio {
     using ::boost::corosio::io_context;
     using ::boost::corosio::io_context_options;
-    using ::boost::corosio::locking_mode;
     using ::boost::corosio::local_stream_socket;
     using ::boost::corosio::connect_pair;
     using ::boost::corosio::connect;
@@ -48,16 +46,11 @@ export namespace corosio {
     using ::boost::corosio::make_endpoint;
     using ::boost::corosio::local_endpoint;
     using ::boost::corosio::make_local_endpoint;
-    using connect_result = ::boost::capy::results<endpoint>;
-    using connect_task = ::boost::capy::task<connect_result>;
-    // Instantiate the upstream range-connect template inside this module,
-    // where Capy's condition specialization is visible to the compiler.
-    auto connect_candidates(tcp_socket&, std::vector<endpoint>)
-        -> connect_task;
     using ::boost::corosio::ipv4_address;
     using ::boost::corosio::ipv6_address;
     using ::boost::corosio::delay;
     using ::boost::corosio::shutdown_send;
+    using ::boost::corosio::signal_set;
     using ::boost::corosio::wait_type;
     using ::boost::corosio::timeout;
 #if BOOST_COROSIO_HAS_EPOLL
@@ -72,16 +65,16 @@ export namespace corosio {
     namespace socket_option {
         using ::boost::corosio::socket_option::keep_alive;
         using ::boost::corosio::socket_option::linger;
+        using ::boost::corosio::socket_option::no_delay;
         using ::boost::corosio::socket_option::send_buffer_size;
         using ::boost::corosio::socket_option::receive_buffer_size;
-        using ::boost::corosio::socket_option::reuse_address;
         using ::boost::corosio::socket_option::reuse_port;
         using ::boost::corosio::socket_option::v6_only;
     }
     [[nodiscard]] auto set_listener_address_reuse(tcp_acceptor& acc) noexcept -> std::error_code;
     [[nodiscard]] inline constexpr auto unsafe_io_options() noexcept -> io_context_options {
         io_context_options opts{};
-        opts.locking = locking_mode::unsafe_io;
+        opts.locking = ::boost::corosio::locking_mode::unsafe_io;
         return opts;
     }
 #if BOOST_COROSIO_HAVE_LIBURING

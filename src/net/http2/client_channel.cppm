@@ -15,8 +15,8 @@ export namespace http2 {
             static auto protocol_failure() noexcept -> Failure{return {ClientError::http2};}
             template<class Error>static auto read_failure(Error const& error,bool timeout) noexcept -> Failure{
                 if(timeout)return {ClientError::timeout};
-                if constexpr(requires{error==capy::make_error_condition(capy::cond::canceled);})
-                    if(error==capy::make_error_condition(capy::cond::canceled))return canceled_failure();
+                if constexpr(requires{error==capy::cond::canceled;})
+                    if(error==capy::cond::canceled)return canceled_failure();
                 if constexpr(requires{error==std::errc::operation_canceled;})if(error==std::errc::operation_canceled)return canceled_failure();
                 return {ClientError::transport};
             }

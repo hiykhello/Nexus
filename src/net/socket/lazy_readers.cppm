@@ -44,17 +44,6 @@ export namespace net {
             }
         };
 
-        struct AwaitContextProbe {
-            capy::await_context const* ctx = nullptr;
-            auto await_ready() const noexcept -> bool { return false; }
-            auto await_suspend(std::coroutine_handle<> h, capy::await_context const* env) noexcept
-                -> std::coroutine_handle<> {
-                ctx = env;
-                return h;
-            }
-            auto await_resume() const noexcept -> capy::await_context const* { return ctx; }
-        };
-
         struct LazyRunState {
             std::stop_source child_stop;
             capy::async_event done_ev;
@@ -252,7 +241,7 @@ export namespace net {
 
         template<class Factory>
         auto run(this LazyReaders& self, Factory factory) -> capy::task<capy::results<>> {
-            auto const* env = co_await detail::AwaitContextProbe{};
+            auto const* env = co_await capy::this_coro::environment;
             auto ex = env->executor;
             auto token = env->stop_token;
 

@@ -19,12 +19,8 @@ namespace cli {
         }
 
         auto write_all(corosio::tcp_socket& s, std::span<std::uint8_t const> data) -> capy::task<bool> {
-            while (!data.empty()) {
-                auto [ec, n] = co_await s.write_some(capy::const_buffer(data.data(), data.size()));
-                if (ec || !n || n > data.size()) co_return false;
-                data = data.subspan(n);
-            }
-            co_return true;
+            auto [ec, n] = co_await capy::write(s, capy::const_buffer(data.data(), data.size()));
+            co_return !ec && n == data.size();
         }
 
         struct MuxStream {

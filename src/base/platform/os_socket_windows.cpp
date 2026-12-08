@@ -50,13 +50,6 @@ namespace platform {
         (void)ok;
     }
 
-    auto enable_tcp_nodelay(std::uintptr_t handle) noexcept -> void {
-        if (handle == kInvalidSocketHandle) return;
-        BOOL one = TRUE;
-        (void)::setsockopt(static_cast<SOCKET>(handle), IPPROTO_TCP, TCP_NODELAY,
-            reinterpret_cast<char const*>(&one), sizeof(one));
-    }
-
     auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
         if (handle == kInvalidSocketHandle) return std::nullopt;
         sockaddr_storage ss{};

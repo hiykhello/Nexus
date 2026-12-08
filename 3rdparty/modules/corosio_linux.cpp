@@ -13,7 +13,7 @@ module corosio;
 
 namespace corosio {
     auto set_listener_address_reuse(tcp_acceptor& acc) noexcept -> std::error_code {
-        return acc.set_option(socket_option::reuse_address(true));
+        return acc.set_option(detail::reuse_address(true));
     }
 
     auto should_use_uring() noexcept -> bool {
