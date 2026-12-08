@@ -1,6 +1,7 @@
 // Pooled HTTP/2 and handshake manager for DNS-over-HTTPS queries.
 export module dns.https_pool;
 import std;
+import containers.flat_hash_map;
 import capy;
 import corosio;
 import dns.corosio_query;
@@ -47,7 +48,7 @@ export namespace dns::doh_detail {
 
         std::shared_ptr<HttpsProfile const> profile_;
         Endpoint endpoint_;
-        std::unordered_map<std::int32_t, Slot> slots_;
+        containers::FlatHashMap<std::int32_t, Slot> slots_;
         Stream stream_;
         ByteStream lower_{stream_};
         Channel channel_;

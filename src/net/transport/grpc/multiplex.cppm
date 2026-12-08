@@ -1,5 +1,6 @@
 export module grpc.multiplex;
 import std;
+import containers.flat_hash_map;
 import grpc.session;
 import grpc.headers;
 import grpc.message;
@@ -34,7 +35,7 @@ export namespace grpc {
             Limits limits;
             std::deque<Slot> slots;
             std::deque<std::uint32_t> free_slots;
-            std::unordered_map<std::int32_t, std::uint32_t> id_to_slot;
+            containers::FlatHashMap<std::int32_t, std::uint32_t> id_to_slot;
             std::deque<RpcTicket> ready_accept;
             std::vector<RpcTicket> pending_reclaim;
             std::uint32_t base_generation = 0, max_generation = 0;

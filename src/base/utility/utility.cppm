@@ -346,13 +346,20 @@ export namespace utility {
         auto reset() noexcept -> void { value_.reset(); }
         [[nodiscard]] auto has_value() const noexcept -> bool { return static_cast<bool>(value_); }
         [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(value_); }
-        [[nodiscard]] auto operator*() & noexcept -> T& { return *value_; }
-        [[nodiscard]] auto operator*() const& noexcept -> T const& { return *value_; }
-        [[nodiscard]] auto operator*() && noexcept -> T&& { return std::move(*value_); }
-        [[nodiscard]] auto operator->() noexcept -> T* { return value_.get(); }
-        [[nodiscard]] auto operator->() const noexcept -> T const* { return value_.get(); }
-        [[nodiscard]] auto value() & -> T& { if (!value_) throw std::bad_optional_access(); return *value_; }
-        [[nodiscard]] auto value() const& -> T const& { if (!value_) throw std::bad_optional_access(); return *value_; }
+        template<class Self>
+        [[nodiscard]] auto operator*(this Self&& self) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.value_);
+        }
+        template<class Self>
+        [[nodiscard]] auto operator->(this Self& self) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, T const*, T*> {
+            return self.value_.get();
+        }
+        template<class Self>
+        [[nodiscard]] auto value(this Self&& self) -> decltype(auto) {
+            if (!self.value_) throw std::bad_optional_access();
+            return std::forward_like<Self>(*self.value_);
+        }
         template<class U>
         [[nodiscard]] auto value_or(U&& fallback) const& -> T requires std::copy_constructible<T> {
             return value_ ? *value_ : static_cast<T>(std::forward<U>(fallback));

@@ -1,5 +1,6 @@
 export module anytls.session;
 import std;
+import containers.flat_hash_map;
 import anytls;
 import anytls.auth;
 import anytls.settings;
@@ -31,7 +32,7 @@ export namespace anytls {
             std::size_t filled = 0;
             bool waiting = false;
         };
-        std::unordered_map<std::uint32_t,DirectReader> readers_{};
+        containers::FlatHashMap<std::uint32_t,DirectReader> readers_{};
         std::deque<std::uint32_t> finishes_{};
         bool client_,started_=false,closed_=false,running_=false,settings_=false;
         std::uint32_t peer_version_=0;
@@ -40,7 +41,7 @@ export namespace anytls {
         struct RunGuard { Session& owner; ~RunGuard() { owner.running_=false; owner.cancel(); } };
         struct PartGuard { Session& owner; ~PartGuard() { owner.cancel(); } };
         struct OpenGuard { Session& owner; std::uint32_t id; bool done=false; ~OpenGuard() { if (!done) { (void)owner.streams_.release(id); if (owner.writer_.failed()) owner.cancel(); } } };
-        struct ReaderGuard { std::unordered_map<std::uint32_t,DirectReader>& map; std::uint32_t id; ~ReaderGuard() { map.erase(id); } };
+        struct ReaderGuard { containers::FlatHashMap<std::uint32_t,DirectReader>& map; std::uint32_t id; ~ReaderGuard() { map.erase(id); } };
         auto discard_reader(std::uint32_t id) noexcept -> void {
             if (auto it=readers_.find(id); it!=readers_.end()) {
                 it->second.output={}; it->second.filled=0; it->second.waiting=false;
@@ -338,22 +339,23 @@ export namespace anytls {
             if (!id) co_return std::unexpected(SessionError::state);
             auto [it,inserted]=readers_.try_emplace(id,DirectReader{.id=id});
             if (!inserted) co_return std::unexpected(SessionError::state);
-            auto* slot=&it->second;
             ReaderGuard guard{readers_,id};
             while (!closed_) {
-                if (slot->filled>0) {
-                    auto const n=std::exchange(slot->filled,0);
-                    slot->waiting=false; slot->output={};
+                auto& slot = readers_.find(id)->second;
+                if (slot.filled>0) {
+                    auto const n=std::exchange(slot.filled,0);
+                    slot.waiting=false; slot.output={};
                     co_return n;
                 }
                 auto read=streams_.read(id,output);
                 if (read) { if (*read) space_.set(); co_return *read; }
                 if (read.error()!=StreamError::backpressure) co_return std::unexpected(streams_.rejected(id) ? SessionError::remote : SessionError::closed);
-                slot->output=output; slot->filled=0; slot->waiting=true;
+                slot.output=output; slot.filled=0; slot.waiting=true;
                 changed_.clear();
                 auto const ok=co_await wait(changed_,deadline);
-                slot->waiting=false; slot->output={};
-                if (slot->filled>0) co_return std::exchange(slot->filled,0);
+                auto& after = readers_.find(id)->second;
+                after.waiting=false; after.output={};
+                if (after.filled>0) co_return std::exchange(after.filled,0);
                 if (!ok) co_return std::unexpected(deadline && IoClock::now()>=*deadline ? SessionError::timeout : SessionError::closed);
             }
             co_return std::unexpected(SessionError::closed);

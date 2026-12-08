@@ -1,5 +1,6 @@
 export module config;
 import std;
+export import containers.flat_hash_map;
 export import utility;
 import logging.options;
 import platform.socket_options;
@@ -16,10 +17,10 @@ export import config.listen_types;
 export import config.routing_defaults_types;
 export import config.endpoint_types;
 export namespace config {
-    using TransparentStringHash = utility::TransparentStringHash;
+    using TransparentStringHash = containers::FlatStringHash;
     using TransparentStringEq = std::equal_to<>;
     template<class V>
-    using FlatNameMap = std::unordered_map<std::string, V, TransparentStringHash, TransparentStringEq>;
+    using FlatNameMap = containers::FlatStringMap<V>;
     using TcpSocketOptions=platform::TcpSocketOptions;
     enum class RuleFormat { kdl, beve, srs, nxmm, json, domain_list, ipcidr_list, classical, adguard };
     struct BlockRules {

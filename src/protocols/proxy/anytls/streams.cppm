@@ -1,5 +1,6 @@
 export module anytls.streams;
 import std;
+import containers.flat_hash_map;
 import anytls;
 
 export namespace anytls {
@@ -24,21 +25,18 @@ export namespace anytls {
             std::size_t buffered=0,offset=0;
             bool ended=false,acknowledged=false,rejected=false;
         };
-        std::unordered_map<std::uint32_t,Stream> streams_;
+        containers::FlatHashMap<std::uint32_t,Stream> streams_;
         StreamLimits limits_;
         std::size_t count_=0,rx_open_=0,buffered_=0,queued_=0;
         std::uint64_t next_=1;
         std::uint32_t highest_=0;
         bool closed_=false;
-        auto find(std::uint32_t id) noexcept -> Stream* {
+        template<class Self>
+        auto find(this Self& self, std::uint32_t id) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, Stream const*, Stream*> {
             if (!id) return nullptr;
-            auto it=streams_.find(id);
-            return it==streams_.end() ? nullptr : &it->second;
-        }
-        auto find(std::uint32_t id) const noexcept -> Stream const* {
-            if (!id) return nullptr;
-            auto it=streams_.find(id);
-            return it==streams_.end() ? nullptr : &it->second;
+            auto it=self.streams_.find(id);
+            return it==self.streams_.end() ? nullptr : &it->second;
         }
     public:
         explicit StreamTable(StreamLimits limits={}) : limits_(limits) {

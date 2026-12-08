@@ -1,6 +1,7 @@
 // Dynamic O(1) smux v2 stream table and sliding-window flow-control accounting.
 export module mux.smux_streams;
 import std;
+import containers.flat_hash_map;
 import mux.smux_wire;
 
 export namespace mux::smux {
@@ -38,7 +39,7 @@ export namespace mux::smux {
             std::uint32_t tx_sent = 0, tx_peer_consumed = 0, tx_peer_window = initial_peer_window;
         };
 
-        std::unordered_map<std::uint32_t, Stream> streams_;
+        containers::FlatHashMap<std::uint32_t, Stream> streams_;
         Limits limits_;
         bool client_;
         std::uint8_t version_;
@@ -46,15 +47,12 @@ export namespace mux::smux {
         std::uint64_t next_id_;
         bool closed_{false};
 
-        auto find(std::uint32_t id) noexcept -> Stream* {
+        template<class Self>
+        auto find(this Self& self, std::uint32_t id) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, Stream const*, Stream*> {
             if (!id) return nullptr;
-            auto it = streams_.find(id);
-            return it == streams_.end() ? nullptr : &it->second;
-        }
-        auto find(std::uint32_t id) const noexcept -> Stream const* {
-            if (!id) return nullptr;
-            auto it = streams_.find(id);
-            return it == streams_.end() ? nullptr : &it->second;
+            auto it = self.streams_.find(id);
+            return it == self.streams_.end() ? nullptr : &it->second;
         }
     public:
         StreamTable(bool client, std::uint8_t version = version_2, Limits limits = {})

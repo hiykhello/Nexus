@@ -6,7 +6,7 @@ import std;
 
 export namespace containers {
     template<class Key, class Value, class Hash = std::hash<Key>, class Eq = std::equal_to<>, std::size_t ChunkSize = 32>
-        requires (ChunkSize >= 8 && (ChunkSize & (ChunkSize - 1)) == 0)
+        requires (ChunkSize >= 8 && std::has_single_bit(ChunkSize))
     class LruSlab {
         static constexpr std::uint32_t kNull = std::numeric_limits<std::uint32_t>::max();
         static constexpr std::size_t kChunkMask = ChunkSize - 1;
@@ -36,11 +36,10 @@ export namespace containers {
         [[no_unique_address]] Hash hash_{};
         [[no_unique_address]] Eq eq_{};
 
-        [[nodiscard]] auto node_at(std::uint32_t idx) noexcept -> Node& {
-            return chunks_[idx >> kChunkShift]->nodes[idx & kChunkMask];
-        }
-        [[nodiscard]] auto node_at(std::uint32_t idx) const noexcept -> Node const& {
-            return chunks_[idx >> kChunkShift]->nodes[idx & kChunkMask];
+        template<class Self>
+        [[nodiscard]] auto node_at(this Self& self, std::uint32_t idx) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, Node const&, Node&> {
+            return self.chunks_[idx >> kChunkShift]->nodes[idx & kChunkMask];
         }
 
         [[nodiscard]] auto node_hash() const noexcept {
@@ -138,8 +137,10 @@ export namespace containers {
             return idx < allocated_ && node_at(idx).occupied;
         }
         [[nodiscard]] auto slot_key(std::uint32_t idx) const noexcept -> Key const& { return *node_at(idx).key; }
-        [[nodiscard]] auto slot_value(std::uint32_t idx) noexcept -> Value& { return *node_at(idx).value; }
-        [[nodiscard]] auto slot_value(std::uint32_t idx) const noexcept -> Value const& { return *node_at(idx).value; }
+        template<class Self>
+        [[nodiscard]] auto slot_value(this Self&& self, std::uint32_t idx) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.node_at(idx).value);
+        }
 
         template<class K>
         [[nodiscard]] auto find_index(K const& k) const noexcept -> std::optional<std::uint32_t> {

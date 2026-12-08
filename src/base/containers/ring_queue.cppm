@@ -98,13 +98,13 @@ export namespace containers {
         [[nodiscard]] static constexpr auto capacity() noexcept -> std::size_t { return Capacity; }
         [[nodiscard]] auto empty() const noexcept -> bool { return ring_.empty(); }
         [[nodiscard]] auto full() const noexcept -> bool { return ring_.full(); }
-        [[nodiscard]] auto front() noexcept -> T& { return *slots_[ring_.front()]; }
-        [[nodiscard]] auto front() const noexcept -> T const& { return *slots_[ring_.front()]; }
-        [[nodiscard]] auto operator[](std::size_t index) noexcept -> T& {
-            return *slots_[(ring_.front() + index) % Capacity];
+        template<class Self>
+        [[nodiscard]] auto front(this Self&& self) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.slots_[self.ring_.front()]);
         }
-        [[nodiscard]] auto operator[](std::size_t index) const noexcept -> T const& {
-            return *slots_[(ring_.front() + index) % Capacity];
+        template<class Self>
+        [[nodiscard]] auto operator[](this Self&& self, std::size_t index) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.slots_[(self.ring_.front() + index) % Capacity]);
         }
         template<class... Args>
         auto emplace_back(Args&&... args) -> bool {

@@ -80,8 +80,11 @@ export namespace containers {
             return {c, reinterpret_cast<value_type*>(mem + cbytes)};
         }
         static auto deallocate_raw(ctrl_t* c) noexcept -> void { if (c) ::operator delete(static_cast<void*>(c), std::align_val_t{kAllocAlign}); }
-        [[nodiscard]] auto slot_at(std::size_t pos) noexcept -> value_type& { return *std::launder(slots_ + pos); }
-        [[nodiscard]] auto slot_at(std::size_t pos) const noexcept -> value_type const& { return *std::launder(slots_ + pos); }
+        template<class Self>
+        [[nodiscard]] auto slot_at(this Self& self, std::size_t pos) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, value_type const&, value_type&> {
+            return *std::launder(self.slots_ + pos);
+        }
         static auto set_ctrl_buf(ctrl_t* c, std::size_t cap, std::size_t pos, ctrl_t v) noexcept -> void { c[pos] = v; if (pos < kGroupWidth) c[cap + pos] = v; }
         auto set_ctrl(std::size_t pos, ctrl_t v) noexcept -> void { set_ctrl_buf(ctrl_, capacity_, pos, v); }
 

@@ -73,8 +73,10 @@ export namespace containers {
                 bit.store(1, std::memory_order_relaxed);
         }
 
-        [[nodiscard]] auto at(std::uint32_t idx) noexcept -> Entry& { return *slots_[idx].value; }
-        [[nodiscard]] auto at(std::uint32_t idx) const noexcept -> Entry const& { return *slots_[idx].value; }
+        template<class Self>
+        [[nodiscard]] auto at(this Self&& self, std::uint32_t idx) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.slots_[idx].value);
+        }
 
         auto erase(std::uint32_t idx) noexcept -> void {
             if (idx >= next_alloc_ || !slots_[idx].value) return;
@@ -269,8 +271,10 @@ export namespace containers {
             });
         }
 
-        [[nodiscard]] auto at(std::uint32_t idx) noexcept -> Entry& { return *nodes_[idx].value; }
-        [[nodiscard]] auto at(std::uint32_t idx) const noexcept -> Entry const& { return *nodes_[idx].value; }
+        template<class Self>
+        [[nodiscard]] auto at(this Self&& self, std::uint32_t idx) noexcept -> decltype(auto) {
+            return std::forward_like<Self>(*self.nodes_[idx].value);
+        }
 
         auto promote(std::uint32_t idx) noexcept -> void {
             if (idx == head_) return;
@@ -396,13 +400,13 @@ export namespace containers {
             auto idx = slot_index(id);
             return idx < slots_.size() && slots_[idx].used && slots_[idx].kv.first == id;
         }
-        [[nodiscard]] auto find(Id id) noexcept -> iterator {
+        template<class Self>
+        [[nodiscard]] auto find(this Self& self, Id id) noexcept
+            -> std::conditional_t<std::is_const_v<Self>, const_iterator, iterator> {
             auto idx = slot_index(id);
-            return (idx < slots_.size() && slots_[idx].used && slots_[idx].kv.first == id) ? iterator{this, idx} : end();
-        }
-        [[nodiscard]] auto find(Id id) const noexcept -> const_iterator {
-            auto idx = slot_index(id);
-            return (idx < slots_.size() && slots_[idx].used && slots_[idx].kv.first == id) ? const_iterator{this, idx} : end();
+            return (idx < self.slots_.size() && self.slots_[idx].used && self.slots_[idx].kv.first == id)
+                ? std::conditional_t<std::is_const_v<Self>, const_iterator, iterator>{&self, idx}
+                : self.end();
         }
         template<class... Args>
         auto emplace(Id id, Args&&... args) -> std::pair<iterator, bool> {
