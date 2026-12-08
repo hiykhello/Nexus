@@ -229,13 +229,12 @@ export namespace http2::detail {
             }
             h2::nghttp2_option_del(option); h2::nghttp2_session_callbacks_del(callbacks);
             if (!rc) rc=h2::nghttp2_session_set_local_window_size(session_,0,0,static_cast<std::int32_t>(limits.connection_window));
-            constexpr std::int32_t kSettingsMaxFrameSize = 0x5; // RFC 9113 §6.5.2
             auto const clamped_frame=std::clamp(limits.max_frame_size,std::uint32_t{16384},std::uint32_t{16777215});
             std::array<h2::nghttp2_settings_entry,5> settings{{
                 {h2::NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS,limits.concurrent_streams},
                 {h2::NGHTTP2_SETTINGS_INITIAL_WINDOW_SIZE,static_cast<std::uint32_t>(limits.stream_window)},
                 {h2::NGHTTP2_SETTINGS_HEADER_TABLE_SIZE,limits.decoder_table},
-                {kSettingsMaxFrameSize,clamped_frame},
+                {h2::NGHTTP2_SETTINGS_MAX_FRAME_SIZE,clamped_frame},
                 {h2::NGHTTP2_SETTINGS_ENABLE_PUSH,0}}};
             if (!rc) rc=h2::nghttp2_submit_settings(session_,0,settings.data(),role==Role::client ? 5 : 4);
             if (rc) { policy_.core_fail(CoreError::http2,rc); return std::unexpected(*failure()); }

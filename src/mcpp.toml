@@ -132,7 +132,7 @@ ss2022-client = { implies = ["blake3", "stream-datagrams"], sources = [
     "protocols/proxy/shadowsocks/udp_replay.cppm", "protocols/proxy/shadowsocks/udp_common.cppm", "protocols/proxy/shadowsocks/udp_client.cppm", "protocols/proxy/shadowsocks/udp_client.cpp",
 ] }
 ss2022 = { implies = ["ss2022-client"], sources = [
-    "protocols/proxy/shadowsocks/corosio_server.cppm", "protocols/proxy/shadowsocks/corosio_inbound.cppm", "protocols/proxy/shadowsocks/probe_close.cppm",
+    "protocols/proxy/shadowsocks/corosio_server.cppm", "protocols/proxy/shadowsocks/corosio_inbound.cppm",
     "protocols/proxy/shadowsocks/udp_server.cppm", "protocols/proxy/shadowsocks/udp_server.cpp", "protocols/proxy/shadowsocks/udp_route.cppm", "protocols/proxy/shadowsocks/udp_route.cpp",
     "protocols/proxy/shadowsocks/udp_relay.cppm", "protocols/proxy/shadowsocks/udp_relay.cpp", "protocols/proxy/shadowsocks/udp_dispatch.cppm", "protocols/proxy/shadowsocks/udp_dispatch.cpp",
     "protocols/proxy/shadowsocks/udp_sessions.cppm", "protocols/proxy/shadowsocks/udp_sessions.cpp",

@@ -74,14 +74,14 @@ namespace relay {
             DnsSlot slot;
             auto eps = co_await resolve_local_owned(session, context, slot, std::move(host), port, deadline);
             if (!eps || eps->empty() || session.closed) co_return false;
-            for (auto const& ep : *eps) {
-                if (!ep.port() || ep.address().is_unspecified()) continue;
-                if (reject_private_ips && is_blocked_wildcard_endpoint(ep)) continue;
-                sock.close();
-                if (sock.open(ep.address().family())) continue;
-                auto [err] = co_await io::timeout(sock.connect(ep), deadline);
-                if (!err) { platform::tune_tcp_low_latency(sock.native_handle()); co_return true; }
-            }
+            auto [err, connected_ep] = co_await io::timeout(
+                io::connect(sock, std::move(*eps), [&](std::error_code const&, io::endpoint const& ep) noexcept {
+                    if (!ep.port() || ep.address().is_unspecified()) return false;
+                    return !(reject_private_ips && is_blocked_wildcard_endpoint(ep));
+                }),
+                deadline);
+            (void)connected_ep;
+            if (!err) { platform::tune_tcp_low_latency(sock.native_handle()); co_return true; }
             co_return false;
         }
 

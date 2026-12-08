@@ -5,6 +5,7 @@ import capy;
 import corosio;
 import http.header;
 import net.datagram_driver;
+import net.operation_token;
 import nghttp3;
 import ngtcp2;
 export import masque.client_hooks;
@@ -12,10 +13,6 @@ export import masque.client_hooks;
 export namespace masque::detail {
     struct ClientHttpOps {
         using Clock = std::chrono::steady_clock;
-
-        static auto wait_event(capy::async_event& ev, Clock::time_point deadline) -> capy::task<capy::results<>> {
-            co_return co_await corosio::timeout(ev.wait(), deadline);
-        }
 
         template<class Client>
         static auto wait_http_ready(Client& client, Clock::time_point deadline, std::stop_token external = {})
@@ -28,7 +25,8 @@ export namespace masque::detail {
                    !client.factory_.bundle->app.can_request()) {
                 client.driver_.changed().clear();
                 if (linked.stop_requested()) co_return false;
-                auto [error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
+                auto [error] = co_await net::OperationToken(
+                    corosio::timeout(client.driver_.changed().wait(), deadline), linked);
                 if (error || !client.driver_.running()) co_return false;
             }
             co_return !linked.stop_requested() && client.factory_.bundle && client.factory_.bundle->app.can_request() &&

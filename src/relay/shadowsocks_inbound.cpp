@@ -13,7 +13,6 @@ import shadowsocks.key;
 import shadowsocks.corosio_server;
 import shadowsocks.corosio_inbound;
 import shadowsocks.corosio_client;
-import shadowsocks.probe_close;
 import sniff.tcp;
 import sniff.tcp_io;
 import sniff.route_tcp;
@@ -186,7 +185,7 @@ namespace relay {
             if (use_dynamic) {
                 dyn_table = cached_dynamic_table(*session.ss_dynamic_users, identity, key.size());
                 if (!dyn_table || dyn_table->users.empty()) {
-                    (void)shadowsocks::detail::prepare_probe_reset(session.client.native_handle());
+                    (void)session.client.set_option(io::socket_option::linger(true, 0));
                     fail(); co_return;
                 }
                 users = dyn_table->users;
@@ -200,7 +199,7 @@ namespace relay {
                                                                         session.started+std::chrono::seconds(10),users,method,user_index);
             if (!request || session.closed) {
                 if (!session.closed && !request && request.error()==shadowsocks::detail::ServerReadError::invalid_request)
-                    (void)shadowsocks::detail::prepare_probe_reset(session.client.native_handle());
+                    (void)session.client.set_option(io::socket_option::linger(true, 0));
                 fail(); co_return;
             }
             DynamicTcpGuard dyn_guard;
@@ -209,7 +208,7 @@ namespace relay {
                 if (use_dynamic && dyn_table->dyn_refs[*request->user]) {
                     auto const& dyn = dyn_table->dyn_refs[*request->user];
                     if (!dyn->admits()) {
-                        (void)shadowsocks::detail::prepare_probe_reset(session.client.native_handle());
+                        (void)session.client.set_option(io::socket_option::linger(true, 0));
                         fail(); co_return;
                     }
                     session.user_accounting = dyn;

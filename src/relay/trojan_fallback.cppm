@@ -161,14 +161,13 @@ namespace relay::trojan_in {
         DnsSlot slot;
         auto eps = co_await resolve_local_owned(session, context, slot, target.host, target.port, connect_limit);
         if (!eps || eps->empty() || session.closed) co_return false;
-        for (auto const& ep : *eps) {
-            if (!ep.port() || ep.address().is_unspecified()) continue;
-            session.target.close();
-            if (session.target.open(ep.address().family())) continue;
-            auto [err] = co_await corosio::timeout(session.target.connect(ep), connect_limit);
-            if (!err && !session.closed) co_return true;
-        }
-        co_return false;
+        auto [err, connected_ep] = co_await corosio::timeout(
+            corosio::connect(session.target, std::move(*eps), [](std::error_code const&, corosio::endpoint const& ep) noexcept {
+                return ep.port() != 0 && !ep.address().is_unspecified();
+            }),
+            connect_limit);
+        (void)connected_ep;
+        co_return !err && !session.closed;
     }
 
     inline auto relay_trojan_fallback(
@@ -187,13 +186,11 @@ namespace relay::trojan_in {
             session.target.close();
         });
         auto write_all_backend = [&](std::span<std::uint8_t const> data) -> capy::task<bool> {
-            while (!data.empty() && !session.closed) {
-                auto [we, w] = co_await session.target.write_some(capy::const_buffer(data.data(), data.size()));
-                if (we || !w || w > data.size()) co_return false;
-                data = data.subspan(w);
-                session.touched = Clock::now();
-            }
-            co_return !session.closed;
+            if (data.empty() || session.closed) co_return !session.closed;
+            auto [we, w] = co_await capy::write(session.target, capy::const_buffer(data.data(), data.size()));
+            if (we || w != data.size() || session.closed) co_return false;
+            session.touched = Clock::now();
+            co_return true;
         };
         if (!initial_plaintext.empty()) {
             bool const replayed = co_await write_all_backend(initial_plaintext);

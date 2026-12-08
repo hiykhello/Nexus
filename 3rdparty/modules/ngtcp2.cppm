@@ -741,7 +741,6 @@ ngtcp2_conn_get_local_transport_params2(const ngtcp2_conn *conn);
                                                        size_t n);
  void ngtcp2_conn_extend_max_streams_uni(ngtcp2_conn *conn,
                                                       size_t n);
- const ngtcp2_cid *ngtcp2_conn_get_dcid(ngtcp2_conn *conn);
  const ngtcp2_cid *ngtcp2_conn_get_dcid2(const ngtcp2_conn *conn);
  const ngtcp2_cid *
 ngtcp2_conn_get_client_initial_dcid(ngtcp2_conn *conn);
@@ -908,7 +907,6 @@ ngtcp2_conn_get_ccerr2(const ngtcp2_conn *conn);
                                                       int64_t stream_id);
  void ngtcp2_conn_update_pkt_tx_time(ngtcp2_conn *conn,
                                                   ngtcp2_tstamp ts);
- size_t ngtcp2_conn_get_send_quantum(ngtcp2_conn *conn);
  size_t ngtcp2_conn_get_send_quantum2(const ngtcp2_conn *conn);
  size_t ngtcp2_conn_get_stream_loss_count(ngtcp2_conn *conn,
                                                        int64_t stream_id);

@@ -60,9 +60,6 @@ export namespace platform {
     [[nodiscard]] auto query_original_dst(std::uintptr_t handle, bool ipv6,
         bool allow_scoped_dns = false) noexcept -> std::optional<OriginalDestination>;
 
-    // Enable SO_LINGER{1, 0} for immediate RST on close.
-    [[nodiscard]] auto enable_abortive_reset(std::uintptr_t handle) noexcept -> std::error_code;
-
     // Disable IPv4/IPv6 UDP fragmentation (IP_PMTUDISC_DO on Linux; IP_DONTFRAG on BSD/macOS/Windows).
     [[nodiscard]] auto disable_udp_fragmentation(std::uintptr_t handle) noexcept -> bool;
 

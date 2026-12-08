@@ -13,6 +13,8 @@ module;
 #include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/ex/this_coro.hpp>
 #include <boost/capy/ex/async_mutex.hpp>
+#include <boost/capy/io/read.hpp>
+#include <boost/capy/io/read_at_least.hpp>
 #include <boost/capy/io/write.hpp>
 
 #include <atomic>
@@ -51,6 +53,8 @@ export namespace capy {
     using ::boost::capy::async_waker;
     using ::boost::capy::async_event;
     using ::boost::capy::async_mutex;
+    using ::boost::capy::read;
+    using ::boost::capy::read_at_least;
     using ::boost::capy::write;
     using ::boost::capy::get_current_frame_allocator;
     using ::boost::capy::set_current_frame_allocator;

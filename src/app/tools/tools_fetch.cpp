@@ -107,24 +107,13 @@ namespace cli::fetch {
             auto eps = co_await resolver(deadline);
             if (!eps || eps->empty()) co_return std::unexpected("DNS resolution failed");
             corosio::tcp_socket sock(io);
-            bool connected = false;
-            std::string last_err = "TCP connect failed";
-            for (auto const& ep : *eps) {
-                if (Clock::now() >= deadline) { last_err = "connect timed out"; break; }
-                sock.close();
-                if (sock.open()) continue;
-                auto [ce] = co_await corosio::timeout(sock.connect(ep), deadline);
-                if (!ce) { connected = true; out.resolved_ip = format_ep_ip(ep); break; }
-                last_err = ce.message();
-            }
-            if (!connected) co_return std::unexpected("connect failed: " + last_err);
+            auto [ce, connected_ep] = co_await corosio::timeout(corosio::connect(sock, std::move(*eps)), deadline);
+            if (ce) co_return std::unexpected("connect failed: " + ce.message());
+            out.resolved_ip = format_ep_ip(connected_ep);
             auto req = build_http1_request(url, opts);
-            std::span<char const> rem(req);
-            while (!rem.empty()) {
-                auto [we, n] = co_await corosio::timeout(sock.write_some(capy::const_buffer(rem.data(), rem.size())), deadline);
-                if (we || !n) co_return std::unexpected("HTTP write failed");
-                rem = rem.subspan(n);
-            }
+            auto [we, wn] = co_await corosio::timeout(
+                capy::write(sock, capy::const_buffer(req.data(), req.size())), deadline);
+            if (we || wn != req.size()) co_return std::unexpected("HTTP write failed");
             http::ResponseDecoder dec(opts.method == "HEAD", false, http::ChunkOutput::payload);
             ResponseCollector col{out, started, opts.max_body_preview};
             bool complete = false;

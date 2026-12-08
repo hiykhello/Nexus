@@ -135,15 +135,13 @@ export namespace dns::detail {
         using Clock = std::chrono::steady_clock;
         auto transfer(std::span<std::uint8_t> bytes, bool write, Clock::time_point deadline)
             -> dns_capy::task<std::error_code> {
-            while (!bytes.empty()) {
-                if (Clock::now() >= deadline) co_return std::make_error_code(std::errc::timed_out);
-                auto [error, n] = write ?
-                    co_await dns_io::timeout(socket_.write_some(dns_capy::const_buffer(bytes.data(),bytes.size())),deadline) :
-                    co_await dns_io::timeout(socket_.read_some(dns_capy::mutable_buffer(bytes.data(),bytes.size())),deadline);
-                if (error) co_return error;
-                if (!n) co_return std::make_error_code(std::errc::connection_reset);
-                bytes = bytes.subspan(n);
-            }
+            if (bytes.empty()) co_return std::error_code{};
+            if (Clock::now() >= deadline) co_return std::make_error_code(std::errc::timed_out);
+            auto [error, n] = write ?
+                co_await dns_io::timeout(dns_capy::write(socket_, dns_capy::const_buffer(bytes.data(), bytes.size())), deadline) :
+                co_await dns_io::timeout(dns_capy::read(socket_, dns_capy::mutable_buffer(bytes.data(), bytes.size())), deadline);
+            if (error) co_return error;
+            if (n != bytes.size()) co_return std::make_error_code(std::errc::connection_reset);
             co_return std::error_code{};
         }
     public:

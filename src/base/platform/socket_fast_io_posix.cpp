@@ -146,14 +146,6 @@ namespace platform {
         return {FastIoStatus::ok, *peer, size, false, {}};
     }
 
-    auto enable_abortive_reset(std::uintptr_t handle) noexcept -> std::error_code {
-        int const fd = to_fd(handle);
-        if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
-        ::linger rst{1, 0};
-        if (::setsockopt(fd, SOL_SOCKET, SO_LINGER, &rst, sizeof(rst)) == 0) return {};
-        return {errno, std::generic_category()};
-    }
-
     auto duplicate_socket_handle(std::uintptr_t handle) noexcept -> std::expected<std::uintptr_t, std::error_code> {
         auto dup = duplicate_socket_fd(handle);
         if (!dup) return std::unexpected(dup.error());

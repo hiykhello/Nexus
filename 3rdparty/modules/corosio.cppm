@@ -23,6 +23,7 @@ module;
 #include <optional>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 export module corosio;
 namespace corosio::detail { using ::boost::corosio::socket_option::reuse_address; }
@@ -88,78 +89,41 @@ export namespace corosio {
     /// Returns the active runtime I/O backend name ("io_uring", "epoll", "kqueue", "iocp", "unknown").
     [[nodiscard]] auto runtime_backend_name() noexcept -> std::string_view;
 
-    inline auto make_io_context(bool use_uring) -> io_context {
+    namespace detail {
+        template <class Fn>
+        constexpr auto with_backend_tag(bool use_uring, Fn&& fn) -> decltype(auto) {
 #if BOOST_COROSIO_HAVE_LIBURING
-        if (use_uring) return io_context(uring);
-        return io_context(epoll);
+            if (use_uring) return std::forward<Fn>(fn)(uring);
+            return std::forward<Fn>(fn)(epoll);
 #elif BOOST_COROSIO_HAS_EPOLL
-        (void)use_uring;
-        return io_context(epoll);
+            (void)use_uring;
+            return std::forward<Fn>(fn)(epoll);
 #elif BOOST_COROSIO_HAS_KQUEUE
-        (void)use_uring;
-        return io_context(kqueue);
+            (void)use_uring;
+            return std::forward<Fn>(fn)(kqueue);
 #elif BOOST_COROSIO_HAS_IOCP
-        (void)use_uring;
-        return io_context(iocp);
+            (void)use_uring;
+            return std::forward<Fn>(fn)(iocp);
 #else
-        (void)use_uring;
-        return io_context();
+            (void)use_uring;
+            return std::forward<Fn>(fn)();
 #endif
+        }
+    }
+
+    inline auto make_io_context(bool use_uring) -> io_context {
+        return detail::with_backend_tag(use_uring, [](auto... tag) { return io_context(tag...); });
     }
 
     inline auto make_io_context(bool use_uring, io_context_options const& opts) -> io_context {
-#if BOOST_COROSIO_HAVE_LIBURING
-        if (use_uring) return io_context(uring, opts);
-        return io_context(epoll, opts);
-#elif BOOST_COROSIO_HAS_EPOLL
-        (void)use_uring;
-        return io_context(epoll, opts);
-#elif BOOST_COROSIO_HAS_KQUEUE
-        (void)use_uring;
-        return io_context(kqueue, opts);
-#elif BOOST_COROSIO_HAS_IOCP
-        (void)use_uring;
-        return io_context(iocp, opts);
-#else
-        (void)use_uring;
-        return io_context(opts);
-#endif
+        return detail::with_backend_tag(use_uring, [&](auto... tag) { return io_context(tag..., opts); });
     }
 
     inline auto make_unique_io_context(bool use_uring, io_context_options const& opts) -> std::unique_ptr<io_context> {
-#if BOOST_COROSIO_HAVE_LIBURING
-        if (use_uring) return std::make_unique<io_context>(uring, opts);
-        return std::make_unique<io_context>(epoll, opts);
-#elif BOOST_COROSIO_HAS_EPOLL
-        (void)use_uring;
-        return std::make_unique<io_context>(epoll, opts);
-#elif BOOST_COROSIO_HAS_KQUEUE
-        (void)use_uring;
-        return std::make_unique<io_context>(kqueue, opts);
-#elif BOOST_COROSIO_HAS_IOCP
-        (void)use_uring;
-        return std::make_unique<io_context>(iocp, opts);
-#else
-        (void)use_uring;
-        return std::make_unique<io_context>(opts);
-#endif
+        return detail::with_backend_tag(use_uring, [&](auto... tag) { return std::make_unique<io_context>(tag..., opts); });
     }
 
     inline auto emplace_io_context(std::optional<io_context>& dst, bool use_uring) -> io_context& {
-#if BOOST_COROSIO_HAVE_LIBURING
-        return use_uring ? dst.emplace(uring) : dst.emplace(epoll);
-#elif BOOST_COROSIO_HAS_EPOLL
-        (void)use_uring;
-        return dst.emplace(epoll);
-#elif BOOST_COROSIO_HAS_KQUEUE
-        (void)use_uring;
-        return dst.emplace(kqueue);
-#elif BOOST_COROSIO_HAS_IOCP
-        (void)use_uring;
-        return dst.emplace(iocp);
-#else
-        (void)use_uring;
-        return dst.emplace();
-#endif
+        return detail::with_backend_tag(use_uring, [&](auto... tag) -> io_context& { return dst.emplace(tag...); });
     }
 }

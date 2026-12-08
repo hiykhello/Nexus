@@ -317,7 +317,7 @@ namespace relay {
                     } else if (response==ConnectReply::socks5) {
                         (void)co_await reply(session.client,code,{},session);
                     } else if (code==2 && session.client.is_open()) {
-                        (void)platform::enable_abortive_reset(platform::to_socket_handle(session.client.native_handle()));
+                        (void)session.client.set_option(io::socket_option::linger(true, 0));
                     }
                 }
                 fail();co_return;

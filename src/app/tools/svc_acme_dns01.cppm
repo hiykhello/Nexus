@@ -156,20 +156,8 @@ export namespace cli::acme_detail {
         if (!eps) co_return std::unexpected(std::move(eps.error()));
 
         corosio::tcp_socket sock(io);
-        std::error_code ce;
-        auto stop = co_await capy::this_coro::stop_token;
-        for (auto const& ep : *eps) {
-            if (stop.stop_requested() || Clock::now() >= dl) {
-                ce = std::make_error_code(stop.stop_requested() ? std::errc::operation_canceled : std::errc::timed_out);
-                break;
-            }
-            sock.close();
-            if (auto oe = sock.open(ep.address().family()); oe) { ce = oe; continue; }
-            auto [err] = co_await corosio::timeout(sock.connect(ep), dl);
-            ce = err;
-            if (!ce) break;
-            if (ce == capy::cond::canceled || capy::is_timeout(ce)) break;
-        }
+        auto [ce, connected_ep] = co_await corosio::timeout(corosio::connect(sock, std::move(*eps)), dl);
+        (void)connected_ep;
         if (ce || !sock.is_open()) co_return std::unexpected("acme: connect failed: " + ce.message());
 
         if (req.method.empty() || std::ranges::any_of(req.method, [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }) ||
@@ -192,12 +180,9 @@ export namespace cli::acme_detail {
 
         std::string raw;
         if (!u->tls) {
-            std::span<char const> rem(wire);
-            while (!rem.empty()) {
-                auto [we, n] = co_await corosio::timeout(sock.write_some(capy::const_buffer(rem.data(), rem.size())), dl);
-                if (we || !n) co_return std::unexpected("acme: HTTP write failed");
-                rem = rem.subspan(n);
-            }
+            auto [we, wn] = co_await corosio::timeout(
+                capy::write(sock, capy::const_buffer(wire.data(), wire.size())), dl);
+            if (we || wn != wire.size()) co_return std::unexpected("acme: HTTP write failed");
             std::array<char, 4096> buf{};
             while (raw.size() < 262144) {
                 auto [re, n] = co_await corosio::timeout(sock.read_some(capy::mutable_buffer(buf.data(), buf.size())), dl);

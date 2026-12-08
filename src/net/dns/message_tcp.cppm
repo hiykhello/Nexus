@@ -26,14 +26,12 @@ export namespace dns {
         MessageRuleSource const* source_;
         bool started_=false,canceled_=false;
         auto transfer(std::span<std::uint8_t> bytes,bool write,Clock::time_point deadline) -> capy::task<bool> {
-            while(!bytes.empty() && !canceled_) {
-                if(Clock::now()>=deadline) co_return false;
-                auto [error,size]=write ? co_await corosio::timeout(socket_.write_some(capy::const_buffer(bytes.data(),bytes.size())),deadline) :
-                    co_await corosio::timeout(socket_.read_some(capy::mutable_buffer(bytes.data(),bytes.size())),deadline);
-                if(error || !size || size>bytes.size()) co_return false;
-                bytes=bytes.subspan(size);
-            }
-            co_return !canceled_;
+            if(bytes.empty()) co_return !canceled_;
+            if(canceled_ || Clock::now()>=deadline) co_return false;
+            auto [error,size]=write ?
+                co_await corosio::timeout(capy::write(socket_,capy::const_buffer(bytes.data(),bytes.size())),deadline) :
+                co_await corosio::timeout(capy::read(socket_,capy::mutable_buffer(bytes.data(),bytes.size())),deadline);
+            co_return !canceled_ && !error && size==bytes.size();
         }
     public:
         MessageTcpConnection(corosio::tcp_socket& socket,corosio::io_context& context,

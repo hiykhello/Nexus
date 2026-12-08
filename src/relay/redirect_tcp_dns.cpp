@@ -20,23 +20,17 @@ namespace relay {
             std::ranges::copy(prefetched.first(size), pending.begin());
             prefetched = prefetched.subspan(size);
             pending = pending.subspan(size);
-            while (!pending.empty()) {
-                auto operation = socket.read_some(capy::mutable_buffer(pending.data(), pending.size()));
-                auto [error, count] = co_await corosio::timeout(std::move(operation), deadline);
-                if (error || !count || count > pending.size()) co_return false;
-                pending = pending.subspan(count);
-            }
-            co_return true;
+            if (pending.empty()) co_return true;
+            auto [error, count] = co_await corosio::timeout(
+                capy::read(socket, capy::mutable_buffer(pending.data(), pending.size())), deadline);
+            co_return !error && count == pending.size();
         };
         auto send = [&](std::span<std::uint8_t const> pending, Clock::time_point deadline) -> capy::task<bool> {
-            while (!pending.empty()) {
-                auto operation = socket.write_some(capy::const_buffer(pending.data(), pending.size()));
-                auto [error, count] = co_await corosio::timeout(std::move(operation), deadline);
-                if (error || !count || count > pending.size()) co_return false;
-                session.count_traffic(false, count);
-                pending = pending.subspan(count);
-            }
-            co_return true;
+            if (pending.empty()) co_return true;
+            auto [error, count] = co_await corosio::timeout(
+                capy::write(socket, capy::const_buffer(pending.data(), pending.size())), deadline);
+            session.count_traffic(false, count);
+            co_return !error && count == pending.size();
         };
         for (unsigned count = 0; count < 64 && !session.closed; ++count) {
             auto deadline = Clock::now() + std::chrono::seconds(5);

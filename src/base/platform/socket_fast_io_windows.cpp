@@ -116,15 +116,6 @@ namespace platform {
         return std::nullopt;
     }
 
-    auto enable_abortive_reset(std::uintptr_t handle) noexcept -> std::error_code {
-        if (handle == kInvalidSocketHandle) return std::make_error_code(std::errc::bad_file_descriptor);
-        ::linger rst{1, 0};
-        if (::setsockopt(static_cast<SOCKET>(handle), SOL_SOCKET, SO_LINGER,
-            reinterpret_cast<char const*>(&rst), sizeof(rst)) == 0)
-            return {};
-        return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-    }
-
     auto disable_udp_fragmentation(std::uintptr_t handle) noexcept -> bool {
         if (handle == kInvalidSocketHandle) return false;
 #if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)

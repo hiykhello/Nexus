@@ -199,7 +199,16 @@ namespace cli {
             for (int i = 2; i + 1 < argc; i += 2) {
                 std::string_view opt = argv[i];
                 if (opt == "--cn") cn = argv[i + 1];
-                else if (opt == "--days") days = std::stoi(argv[i + 1]);
+                else if (opt == "--days") {
+                    std::string_view val = argv[i + 1];
+                    int parsed = 0;
+                    auto [ptr, ec] = std::from_chars(val.data(), val.data() + val.size(), parsed);
+                    if (ec != std::errc{} || ptr != val.data() + val.size() || parsed < 1 || parsed > 36500) {
+                        std::cerr << "--days must be an integer between 1 and 36500\n";
+                        return 2;
+                    }
+                    days = parsed;
+                }
             }
             auto res = generate_self_signed_tls(cn, days);
             if (!res) { std::cerr << res.error() << '\n'; return 1; }
