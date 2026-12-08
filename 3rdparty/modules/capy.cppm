@@ -84,12 +84,12 @@ export namespace capy {
         struct Node final : work_node {
             F fn;
             explicit Node(F&& f) noexcept(std::is_nothrow_move_constructible_v<F>)
-                : work_node{{&do_resume, &do_destroy}, nullptr}, fn(std::move(f)) {}
-            static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) {
+                : work_node{&do_resume, &do_destroy, nullptr}, fn(std::move(f)) {}
+            static void do_resume(work_node* p) {
                 std::unique_ptr<Node> owned(static_cast<Node*>(p));
                 owned->fn();
             }
-            static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
+            static void do_destroy(work_node* p) noexcept {
                 delete static_cast<Node*>(p);
             }
         };
@@ -105,15 +105,15 @@ export namespace capy {
     class BoundWake : public std::enable_shared_from_this<BoundWake<Context>> {
         struct Node final : work_node {
             std::shared_ptr<BoundWake> keepalive;
-            Node() noexcept : work_node{{&do_resume, &do_destroy}, nullptr} {}
-            static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) noexcept {
+            Node() noexcept : work_node{&do_resume, &do_destroy, nullptr} {}
+            static void do_resume(work_node* p) noexcept {
                 auto* n = static_cast<Node*>(p);
                 auto self = std::move(n->keepalive);
                 if (!self) return;
                 self->pending_.store(false, std::memory_order_release);
                 self->ev_.set();
             }
-            static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
+            static void do_destroy(work_node* p) noexcept {
                 auto* n = static_cast<Node*>(p);
                 auto self = std::move(n->keepalive);
                 if (self) self->pending_.store(false, std::memory_order_release);
@@ -200,15 +200,15 @@ export namespace capy {
     class IntrusiveWorkNode final : work_node {
         ResumeFn resume_;
         DestroyFn destroy_;
-        static void BOOST_CAPY_CORO_ABI do_resume(::boost::capy::frame_cb* p) noexcept {
+        static void do_resume(work_node* p) noexcept {
             static_cast<IntrusiveWorkNode*>(p)->resume_();
         }
-        static void BOOST_CAPY_CORO_ABI do_destroy(::boost::capy::frame_cb* p) noexcept {
+        static void do_destroy(work_node* p) noexcept {
             static_cast<IntrusiveWorkNode*>(p)->destroy_();
         }
     public:
         IntrusiveWorkNode(ResumeFn r, DestroyFn d) noexcept
-            : work_node{{&do_resume, &do_destroy}, nullptr},
+            : work_node{&do_resume, &do_destroy, nullptr},
               resume_(std::move(r)), destroy_(std::move(d)) {}
         [[nodiscard]] auto item() noexcept -> work_item { return work_item{this}; }
     };
