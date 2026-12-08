@@ -4,12 +4,12 @@ Nexus separates user-portable proxy configuration from platform-specific host ru
 
 ## 1. The Four Portable Pillars + Host Layer
 
-| Layer | Responsibility | Portability | On-Disk Unit |
+| Layer | Responsibility | Portability | Logical / Materialized Unit |
 |---|---|---|---|
-| **1. Nodes & Subscriptions** | Individual outbound proxy definitions and subscription metadata | 100% portable | `nodes/<id>.kdl`, `secrets/<id>.secret` (`0600`) |
-| **2. Routing Presets** | Traffic matching rules, rule-set references, default outbound | 100% portable | `routings/<id>.kdl` (`bypass-lan-cn`, `global`, `direct`) |
-| **3. DNS Presets** | Upstream DNS servers, DNS rules, FakeIP / cache policy | 100% portable | `dns/<id>.kdl` (`balanced`, `direct`, `fakeip`) |
-| **4. Custom Profiles** | Complete hand-authored full KDL configurations | 100% portable | `custom/<id>.kdl` (read-only to host runtime) |
+| **1. Nodes & Subscriptions** | Individual outbound proxy definitions and subscription metadata | 100% portable | SQLite `outbounds` / `subscriptions` (or standalone `nodes/<id>.kdl`), `secrets/<id>.secret` (`0600`) |
+| **2. Routing Presets** | Traffic matching rules, rule-set references, default outbound | 100% portable | SQLite `routing_schemes` / `rule_sets` (or standalone `routings/<id>.kdl`) |
+| **3. DNS Presets** | Upstream DNS servers, DNS rules, FakeIP / cache policy | 100% portable | SQLite `workspace_meta` (`dns`) (or standalone `dns/<id>.kdl`) |
+| **4. Custom Profiles** | Complete hand-authored full KDL configurations | 100% portable | SQLite `raw_configs` (or read-only `custom/<id>.kdl`) |
 | **Host Layer** | Platform inbounds (`mixed`/`socks5`/`http`/`tun`), `state`, `control` (`socket` / `http-listen`), `log`, `workers`, `memory-watchdog`, `shutdown-grace-ms`, `sessions-per-listener`, `tcp-splice-pipes`, `ntp` | Host-specific | Ephemeral `runtime/` fragments or `runtime/host-override.kdl` |
 
 Key architectural invariants:
@@ -124,7 +124,7 @@ When hiding to tray or backgrounding, clients execute `PRAGMA shrink_memory; PRA
 
 ### 3.3 Credential Isolation Invariant
 - WebDAV passwords, E2EE sync passphrases, and local proxy passwords **MUST NEVER** be stored in SQLite (`host_kv` or any table) or in portable `workspace.json`.
-- Desktop isolates sync/LAN credentials strictly in `<config-dir>/secrets/sync-creds.json` (`0600` atomic write); Android stores them in Keystore-backed `EncryptedSharedPreferences`; Apple stores them in Keychain.
+- Desktop isolates sync/LAN credentials strictly in `<config-dir>/secrets/sync-creds.json` (`0600` atomic write); Android isolates them via `SecretFileIO` (`0600` atomic files inside `filesDir/nexus-app/data/secrets/`); Apple stores them in Keychain.
 
 ## 4. Unified Single-Source Core Workspace Compiler (`v2`)
 

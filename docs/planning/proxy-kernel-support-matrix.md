@@ -1,6 +1,6 @@
 # 代理内核支持矩阵
 
-本表记录 Nexus 当前已接入的生产协议、入出站、7 类顶层 `endpoints`、DNS 传输与特性开关边界。Linux 双后端（`epoll` 与 `io_uring`）已通过全量集成、压力、互通与弱网验收，详见 [协议与内核演进蓝图](protocol-and-kernel-roadmap.md) 与 [验证体系与实机基线](validation.md)。
+本表记录 Nexus 当前已接入的生产协议、入出站、7 类顶层 `endpoints`、DNS 传输与特性开关边界。Linux 双后端（`epoll` 与 `io_uring`）已通过全量集成、压力、互通与弱网验收，详见 [验证体系与实机基线](validation.md) 与 [内核性能基准记录](../operations/benchmarks.md)。
 
 | 协议或入口 | 方向与承载 | 认证、解析与路由 | 构建特性与适用边界 |
 | --- | --- | --- | --- |

@@ -25,7 +25,7 @@ quic（quic-native / http3-core） ───────────> ngtcp2 / n
 | --- | --- | --- |
 | `glaze` | `read_kdl`、`write_kdl`、`read_beve_at`、`write_beve`、`Context` 等（`GLZ_REFLECTION26 = 0`） | 由 `config` / `policy` 封装 Nexus schema 与校验，不向外泄漏 Glaze 头文件 |
 | `proxy.v4` | 上游 `proxy/v4/proxy.ixx` 原生导出 `pro::facade_builder`、`pro::proxy`、`make_proxy_inplace` 等 | 由 `functional` 与运行时内部契约使用；需展开 `PRO_DEF_*` 宏的单元在 global module fragment 包含 `proxy/proxy_macros.h` |
-| `capy` / `corosio` | `task`、`when_all` / `when_any`、`quitter`、`io_context`、`tcp_socket`、`udp_socket` 等（覆盖 Linux `uring`/`epoll`、Darwin `kqueue`、Windows `iocp`） | `protocols`、`dns`、`relay-runtime` 均通过命名模块交互，零原始头文件泄漏 |
+| `capy` / `corosio` | `task`、`when_all` / `when_any`、`async_event`、`async_waker`、`write`、`this_coro::environment`、`quitter`、`io_context`、`tcp_socket`、`udp_socket`、`socket_option::no_delay`、`signal_set`、`delay` / `timeout` 等（覆盖 Linux `uring`/`epoll`、Darwin `kqueue`、Windows `iocp`） | `protocols`、`dns`、`relay-runtime` 均通过命名模块交互，零原始头文件泄漏 |
 | `boringssl` | AEAD、摘要/MAC、HKDF、X25519 / ECDHE / RSA-PSS / ECDSA / Ed25519、ML-KEM-768、ML-DSA、RAND、X.509 与 `scrypt` 原语 | 仅由 `crypto`（及底层适配）导入并封装为 RAII + `std::expected` 接口，绝不向业务公共接口暴露裸句柄 |
 | `blake3` | 官方 BLAKE3 增量摘要与 `derive_key` 接口 | 供 `shadowsocks`（SS-2022）与 `state` 完整性校验使用 |
 | `nghttp2` | 固定 `libnghttp2 1.71.0` 的 session、callbacks、帧提交及内存收发（`mem_recv2` / `mem_send2`） | 仅在开启 `http2*` 特性时编译，由 `http2` 适配层转换事件与内存预算 |

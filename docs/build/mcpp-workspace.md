@@ -39,7 +39,7 @@ Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与�
 | `profile-client-only` | 精简桌面侧车档（不含服务端入站、后台守护服务与嵌入式 Web 面板） |
 | `profile-linux` | Linux 旗舰全功能配置（唯一 Linux 聚合 Profile，编译启用 `io_uring`，运行期自动探测 `io_uring -> epoll` 回退，支持 `NEXUS_IO_BACKEND=auto\|io_uring\|epoll` 覆写） |
 
-各单项协议与子系统特性（`crypto`、`tls`、`ktls`、`vless`、`ss2022`、`trojan`、`anytls`、`http2`、`http2-tls`、`hy2-cli`、`tuic`、`masque-*`、`wireguard-*`、`tailscale-*`、`tun-inbound`、`dns-fakeip`、`srs`、`control-http`、`metrics-openmetrics`、`test-bins` 等）均可独立按需组合，完整支持范围见[代理内核支持矩阵](../planning/proxy-kernel-support-matrix.md)与[QUIC 依赖边界](quic-dependencies.md)。
+各单项协议与子系统特性（`crypto`、`tls`、`ktls`、`vless`、`ss2022`、`trojan`、`anytls`、`http2`、`http2-client`、`hy2-cli`、`tuic`、`masque-*`、`wireguard-*`、`tailscale-*`、`tun-inbound`、`dns-fakeip`、`srs`、`control-http`、`metrics-openmetrics`、`test-bins` 等）均可独立按需组合，完整支持范围见[代理内核支持矩阵](../planning/proxy-kernel-support-matrix.md)与[QUIC 依赖边界](quic-dependencies.md)。
 
 ### `mcpp/` 独立跨平台构建入口（6 个）
 
@@ -94,7 +94,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 | --- | --- |
 | 根包 `nexus`（`src/app/tools/`） | CLI（`nexus`）、Thin C ABI（`include/nexus/core_c_api.h`）与 HTTP/UDS 控制面 |
 | 基础叶子包（`containers` / `functional` / `utility` / `encoding`） | 固定容量容器、SBO 函数包装、安全擦除与编解码 |
-| 核心子包（`platform` / `crypto` / `protocols` / `policy` / `dns` / `dns-shared` / `tun` / `relay-runtime` / `udp-runtime` / `udp-shared` / `endpoint`） | 平台抽象、密码原语、各代理协议、路由程序、多视图 DNS 与 FakeIP、用户态 TUN、转发调度与 L3 端点 |
+| 核心子包（`platform` / `crypto` / `protocols` / `policy` / `dns` / `dns-shared` / `tun` / `relay-runtime` / `udp-runtime` / `udp-shared`） | 平台抽象、密码原语、各代理协议、路由程序、多视图 DNS 与 FakeIP、用户态 TUN、转发调度与 L3 端点 |
 | 常规测试包（`nexus-fixtures` / `deps-tests` / `protocol-tests` / `dns-tests` / `tls-tests` / `http2-tests` / `tun-tests` / `ss-udp-tests` / `fakeip-tests`） | 独立测试夹具二进制（`tests/fixtures/mcpp.toml`）、CPO/帧对齐/密码向量、协议编解码、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2 预算、双栈 TUN 与 SS UDP |
 | 隔离故障注入图（`proxy-fault-tests` / `proxy-preload-tests` / `ss-udp-owner-fault-tests` / `uot-client-tests` / `chain-client-tests`） | 独立 feature 门控的启动异常回滚、会话抛异常、allocator 边界、`LD_PRELOAD` 系统调用故障、连接放弃析构顺序与 `--wrap` 链接期故障注入（`scripts/mcpp-link-faults.py`） |
 

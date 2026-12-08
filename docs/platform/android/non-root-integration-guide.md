@@ -1,6 +1,6 @@
 # Nexus Android 免 Root 系统交互与工程落地指南
 
-更新：2026-11-20。本文面向 **Android 10–16（API 29–36，无 Root）**，结合 Android 系统网络栈机制，系统性梳理 Nexus 以 **Kotlin 2.x + Gradle（Wrapper / Kotlin DSL / Version Catalog）外壳 + `aarch64-linux-musl` 静态原生 Sidecar** 形态落地时，在 **DNS、VpnService、网络切换、分应用路由、UDS 桥接、省电保活与工程构建** 各层面的详细方案与避坑清单。
+更新：2026-12-08。本文面向 **Android 10–16（API 29–36，无 Root）**，结合 Android 系统网络栈机制，系统性梳理 Nexus 以 **Kotlin 2.x + Gradle（Wrapper / Kotlin DSL / Version Catalog）外壳 + `aarch64-linux-musl` 静态原生 Sidecar** 形态落地时，在 **DNS、VpnService、网络切换、分应用路由、UDS 桥接、省电保活与工程构建** 各层面的详细方案与避坑清单。
 
 ---
 
@@ -8,17 +8,14 @@
 
 ```mermaid
 flowchart LR
-    subgraph UI["主进程 (com.nexus.app)"]
+    subgraph APP["Android 应用进程 (org.nexus.android)"]
         Compose["Kotlin 2.x + Jetpack Compose UI"]
-    end
-
-    subgraph BG["独立后台进程 (:bg)"]
-        VPN["NexusVpnService (VpnService)"]
+        VPN["NexusVpnService (进程内 VpnService)"]
         MON["DefaultNetworkMonitor<br/>(ConnectivityManager)"]
         DNSB["AndroidDnsBridge<br/>(DnsResolver API 29+)"]
         PROT["ProtectSocketServer<br/>(p.sock, SCM_RIGHTS)"]
         OWN["ConnectionOwnerLookup<br/>(getConnectionOwnerUid)"]
-        CTRL["ControlClient<br/>(c.sock, BEVE/HTTP)"]
+        CTRL["ControlClient<br/>(c.sock, NEXUS/1 & HTTP)"]
     end
 
     subgraph NATIVE["独立原生子进程 (jniLibs/arm64-v8a/libnexus.so)"]
@@ -27,7 +24,7 @@ flowchart LR
         SOCK["出站物理 Socket"]
     end
 
-    Compose <-->|"Binder / AIDL 或本地状态流"| VPN
+    Compose <-->|"本地状态流 / 协程协调"| VPN
     VPN -->|"启动移交 TUN fd (device-fd)"| TUN
     SOCK -->|"仅建连一次 SCM_RIGHTS (p.sock)"| PROT
     PROT -->|"VpnService.protect(fd)"| VPN
@@ -40,7 +37,7 @@ flowchart LR
 
 ### 为什么这套拓扑在 Android 免 Root 下既稳又快
 1. **数据面零跨进程/零 JNI 损耗**：TUN FD 只在启动时交接一次；`protect(fd)` 只在新建物理出站 socket 时经文件系统 UDS 走一次 `SCM_RIGHTS`（~20–50 µs；H2/XHTTP/QUIC/WG 多路复用下整条隧道仅调用 1 次）。所有收发包 100% 在原生进程与 Linux 内核间直通，不触发 ART 堆分配与 GC 抖动。
-2. **三层崩溃与内存隔离**：UI 进程随时可被系统回收；`:bg` 进程轻量守护 `VpnService` 与生命周期；`libnexus.so` 原生子进程独立受 `memory::Budget` 约束（移动端建议 32–64 MiB 上限），异常退出时 `:bg` 进程立即接管日志收集、安全退避重启或撤销 VPN，杜绝“假死断网”。
+2. **双进程崩溃与内存隔离**：应用进程托管轻量 Compose UI 与进程内 `NexusVpnService`（前景服务守护生命周期）；`libnexus.so` 作为完全隔离的独立原生子进程受 `memory::Budget` 约束（移动端建议 32–64 MiB 上限），异常退出时 `CoreProcessSupervisor` 立即采集日志、指数退避重启或撤销 VPN，杜绝“假死断网”。
 3. **100% 统一 Clang（`llvm@23.1.6`）+ C++26 Modules + 静态 `libc++`**：原生侧由 Clang 交叉编译 `aarch64-linux-musl` 静态可执行文件（零 `-freflection`、零 `libstdc++` 动态依赖），同时产出 Linux ARM64 静态单文件发行版。
 
 ---
@@ -54,7 +51,7 @@ flowchart LR
 - **避坑**：
   - 绝不要把 `addDnsServer` 设成 `127.0.0.1` 或路由器局域网 IP（如 `192.168.1.1`），否则开启 `route-exclude-private` 时 DNS 包会绕过 TUN 导致全局解析失效或泄露；
   - 若开启 IPv6 TUN，建议同时提供 IPv4 和 IPv6 哨兵 DNS，防止纯 IPv6 环境下 Android 拒绝把 DNS 发进 TUN；
-  - 在 Nexus 侧继续通过有序路由 `hijack-dns` 精准拦截目的端口 53 的 UDP/TCP 流量（且受 93C 防源端口复用误劫持 STUN 保护）。
+  - 在 Nexus 侧继续通过有序路由 `hijack-dns` 精准拦截目的端口 53 的 UDP/TCP 流量（并具备防源端口复用误劫持 STUN 保护）。
 
 ### 2.2 本地物理网解析（`local` DNS）：`DnsResolver` 平台桥接
 Android 免 Root 沙箱既没有 `/etc/resolv.conf`，又在 VPN 启动后面临运营商 DNS64/NAT64、Wi-Fi Captive Portal（酒店/校园网登录页）、企业内网域名和代理节点自身域名解析（bootstrap）四大刚需。
@@ -85,7 +82,7 @@ Android 免 Root 沙箱既没有 `/etc/resolv.conf`，又在 VPN 启动后面临
 - **三道保险**：
   1. Nexus 给客户端返回的 FakeIP 响应 **TTL 固定设为极短值（推荐 1–5 秒）**；
   2. VPN 启动、配置重载、停止前后，Kotlin 侧更新 `setUnderlyingNetworks` 触发系统网络状态刷新，促使各 App 与 `netd` 失效旧 DNS 缓存；
-  3. 配合 Nexus 第 92C 批已实现的 **FakeIP 持久化（`state.fakeip` 段预留 + WAL）**，即使 `:bg` 进程或原生进程重启，既有域名 ↔ FakeIP 映射依然保持连续不失效！
+  3. 配合 Nexus 内置的 **FakeIP 持久化（`state.fakeip` 段预留 + WAL）**，即使应用或原生子进程重启，既有域名 ↔ FakeIP 映射依然保持连续不失效！
 
 ---
 
@@ -159,7 +156,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
 - 统一放在 `context.noBackupFilesDir`（如 `/data/user/0/<pkg>/no_backup/`）：
   - 不被 Android Auto Backup 误备份；
   - 受应用私有目录 `0700` 与 SELinux `app_data_file` 保护，其他 App 无法访问；
-  - 严格控制短文件名（`p.sock`、`c.sock`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（[socket_options.cppm](../../../src/base/platform/socket_options.cppm#L90)）。
+  - 严格控制短文件名（`p.sock`、`c.sock`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（见 [socket_options.cppm](../../../src/base/platform/socket_options.cppm)）。
 - **严禁使用 Abstract Namespace（`@...`）**：避免同机其他 App 探测连接以及 Android 10+ SELinux 限制。
 - 每次启动前先删除残留旧 `.sock` 文件再 `bind()`。
 
@@ -167,7 +164,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
 注意 Android `LocalServerSocket(String)` 默认走抽象命名空间；绑定文件系统路径时用 `android.system.Os`：
 1. `Os.socket(AF_UNIX, SOCK_STREAM, 0)` → `Os.bind(fd, UnixSocketAddress(path))`（或 `LocalSocket` 配合 `LocalSocketAddress(path, Namespace.FILESYSTEM)`）→ `Os.listen(fd, 128)` → 包装为 `LocalServerSocket(fd)`；
 2. 收到连接后读取 1 字节握手 + `client.ancillaryFileDescriptors` 拿到原生进程发来的 `FileDescriptor`；
-3. 调用 `vpnService.protect(rawFd)`，回写 1 字节结果码（`0` 成功 / 非 `0` 失败），**立即 `Os.close(dupFd)` 关闭本进程收到的 FD 副本**（极其重要！否则 `:bg` 进程几千次建连后就会 FD 泄漏打满 `RLIMIT_NOFILE`！）。
+3. 调用 `vpnService.protect(rawFd)`，回写 1 字节结果码（`0` 成功 / 非 `0` 失败），**立即 `Os.close(dupFd)` 关闭本进程收到的 FD 副本**（极其重要！否则服务进程几千次建连后就会 FD 泄漏打满 `RLIMIT_NOFILE`！）。
 
 ---
 
@@ -185,7 +182,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
    - 在设置页提供可选“忽略电池优化”引导（`Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）；
    - 接入 `TileService`（系统下拉快捷开关）与 `BOOT_COMPLETED` 可选开机自启。
 4. **崩溃自愈与防假死断网**：
-   - `:bg` 进程异步监控原生子进程 `Process.waitFor()`；若非主动停止退出，立即采集最后 8 KiB stderr/日志，指数退避重启（例如最多 3 次 / 30 秒）；超过上限立即调用 `stopSelf()` 关闭 `ParcelFileDescriptor` 释放系统 VPN，并发送错误通知——绝不留着死掉的 VPN 界面让手机断网。
+   - `CoreProcessSupervisor` 异步监控原生子进程 `Process.waitFor()`；若非主动停止退出，立即采集最后 8 KiB stderr/日志，指数退避重启（例如最多 3 次 / 30 秒）；超过上限立即调用 `stopSelf()` 关闭 `ParcelFileDescriptor` 释放系统 VPN，并发送错误通知——绝不留着死掉的 VPN 界面让手机断网。
 
 ---
 
@@ -226,10 +223,10 @@ android {
         }
     }
     defaultConfig {
-        minSdk = 29          // 推荐主力 API 29+（原生支持 DnsResolver.rawQuery / getConnectionOwnerUid / setMetered）
-        targetSdk = 35
+        minSdk = 29          // 主力 API 29+（原生支持 DnsResolver.rawQuery / getConnectionOwnerUid / setMetered）
+        targetSdk = 36       // compileSdk = 37
         ndk {
-            abiFilters += listOf("arm64-v8a") // 后续按需加 x86_64 模拟器
+            abiFilters += listOf("arm64-v8a")
         }
     }
 }
@@ -240,14 +237,3 @@ android {
 val binary = File(applicationInfo.nativeLibraryDir, "libnexus.so")
 ```
 无需拷贝到 `filesDir`，无需 `chmod +x`，完全符合 Android 10+ `noexec` 沙箱与 Google Play / F-Droid 规范。
-
----
-
-## 9. 配套内核侧小改造清单（落地 Android 阶段直接对照执行）
-
-1. **aarch64 + musl 适配**：放宽 `src/base/platform/` 与 `src/net/packet/fd.cppm` 的 `__x86_64__` 宏守卫至 `__aarch64__`，核验 `<fcntl.h>` 架构常量与结构体布局 `static_assert`；`platform.linux_random` 统一走 `crypto::random_bytes`。
-2. **Android 沙箱构建 Profile**：默认锁定 `epoll`，裁剪 `tun-host-dns`、`log-journald`、`tproxy`、`tun_network_owner`。
-3. **三项极窄 UDS 桥接能力**（均复用现有 UDS 与控制面基础，无虚函数、无前缀）：
-   - `protect_path`：已有 [socket_options.cppm](../../../src/base/platform/socket_options.cppm#L23-L25)，只需补强连接复用（长连接池替代每次 `connect()`）进一步压低新建直连开销；
-   - `local` DNS Android 桥接传输：把原始 RFC 1035 wire 报文经 UDS 交给 Kotlin `DnsResolver.rawQuery(underlyingNetwork, ...)`；
-   - 控制面新增 `network-change` 事件入口（接收底层 DNS/搜索域更新并触发连接重置/刷新）与按需的 `owner-lookup` 查询入口（仅当规则含包名谓词时触发）。

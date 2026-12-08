@@ -12,7 +12,7 @@ Nexus 采用**按核心隔离的单线程事件循环（Thread-per-Core / Share-
 
 Corosio 的 `tcp_socket` 允许同一时刻最多一个读操作与一个写操作在途，不允许同类操作并发；协议会话、TLS 记录层与路由状态均为单执行器所有，由所属 worker 串行驱动，绝不跨线程并发访问可变会话状态。
 
-- **无锁单线程 `io_context` 配置**：每个独立 worker 均通过 `corosio::unsafe_io_options()` 启用 `corosio::locking_mode::unsafe_io`（`3rdparty/modules/corosio.cppm`、`src/relay/server_runtime.cpp`），省去每描述符与每 I/O 操作内部互斥锁，同时保持跨线程调度器 `post` 的线程安全性。
+- **无锁单线程 `io_context` 配置**：每个独立 worker 均通过 `corosio::unsafe_io_options()` 启用单线程无锁 I/O 模式（`3rdparty/modules/corosio.cppm`、`src/relay/server_runtime.cpp`），省去每描述符与每 I/O 操作内部互斥锁，同时保持跨线程调度器 `post` 的线程安全性。
 - **跨平台异步 I/O 后端矩阵**：
 
 | 平台 | 运行时后端 | 关键行为 |
@@ -74,7 +74,7 @@ flowchart LR
 
 ## 5. 事件驱动不变量、有状态流与有序停机
 
-- **严格事件驱动不变量**：`Server`、`TuicHost`、`Hysteria2Host`、`masque::ServerHost` 及 Tailscale 端点的运行主循环与优雅停机流程均基于内核 I/O 就绪/完成通知、`corosio::timeout` / `corosio::delay` 与 `capy::async_event` 驱动，禁止任何 `sleep_for` 忙等轮询。跨线程控制操作中，健康探测入队、配置重载与停机信号通过向目标 `io_context` 投递任务或触发 `async_event::set()` 即时唤醒；按连接 ID 关闭会话（`request_close`）仅置位目标会话关闭标志，在 TUIC 与 Hysteria2 宿主中由定时维护周期统一扫描执行（存在活跃会话或 UDP 关联时 `50 ms` 间隔，空闲期自动退避至 `2 s`），而非立即跨线程唤醒。
+- **严格事件驱动不变量**：`Server`、`TuicHost`、`Hysteria2Host`、`masque::ServerHost` 及 Tailscale 端点的运行主循环与优雅停机流程均基于内核 I/O 就绪/完成通知、`corosio::signal_set`、`corosio::timeout` / `corosio::delay`、`capy::async_event` 与 `capy::async_waker` 驱动，禁止任何 `sleep_for` 忙等轮询。跨线程控制操作中，健康探测入队、配置重载与停机信号通过向目标 `io_context` 投递任务或触发 `async_event::set()` / `async_waker` 即时唤醒；按连接 ID 关闭会话（`request_close`）仅置位目标会话关闭标志，在 TUIC 与 Hysteria2 宿主中由定时维护周期统一扫描执行（存在活跃会话或 UDP 关联时 `50 ms` 间隔，空闲期自动退避至 `2 s`），而非立即跨线程唤醒。
 - **有状态流与全局唯一所有权**：
   - TUN、UDP 映射、QUIC 端点与 FakeIP 地址池要求同一有状态流的双向报文归属一致；FakeIP 分配池与持久状态由带串行同步保护的共享注册表统一管理，防止跨 worker 地址冲突。
   - 规则配置与密钥证书先完整校验并编译为不可变快照再发布；存量会话持有创建代次快照直至排空退出，新会话无缝切换至最新代次；DNS 共享缓存由协调器维护代次屏障，防止重载或清空后的旧代在途查询污染新代缓存。

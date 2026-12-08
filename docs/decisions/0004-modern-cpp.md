@@ -22,4 +22,4 @@ Nexus 以单一现代工具链构建核心引擎，旨在利用 C++26 模块化�
 - 跨模块接口保持清晰边界与高增量构建效率，消除文本 `#include` 宏污染。
 - 概念约束、契约断言与 `std::expected` 业务错误各司其职，不互相混用。
 
-规范细节见[C++ 编码与错误处理规范](../development/cpp-guidelines.md)与[C++26 数据结构与容器规范](../development/cpp26-data-structures.md)。
+规范细节见[C++ 编码与错误处理规范](../development/cpp-guidelines.md)。

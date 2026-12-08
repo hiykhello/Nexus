@@ -12,16 +12,11 @@
 
 HTTP/1.1 及其 HTTPS 组合由 Nexus 自研，HTTP/2 与 HTTP/3 分别基于无 I/O 的 `nghttp2` 与 `ngtcp2`/`nghttp3` 核心，见[HTTP 分层](http.md)。
 
-## 协议优先级支持矩阵
+## 协议家族覆盖与边界
 
-| 梯队 | 包含协议与模块 | 战略定位与目标 |
-| :--- | :--- | :--- |
-| **P0 (核心基石与 MVP)** | **TUN 模式**、**Shadowsocks 2022**、**VLESS + Reality**、**Mixed (SOCKS5/HTTP)**、**Direct / Block** | 首期最小可用系统，覆盖系统全局接管、专线极速低延迟与防 DPI 穿透 |
-| **P1 (扩展目标)** | **WireGuard/WARP**、**MASQUE**、**Tailscale**、**Hysteria 2/QUIC**、**AnyTLS**、**Trojan**、**HTTPUpgrade / gRPC / WebSocket / XHTTP** | 组网、私网 Mesh、QUIC 承载、TLS 会话复用与其他传输 |
-| **P2 (特定生态补充)** | **TUIC v5**、**ShadowTLS v3**、**Snell** | 特殊客户端生态与替代方案 |
-| **❌ 明确拒绝** | **VMess 协议** | 存在严重内层双重加密开销、阻碍零拷贝且历史缺陷多，Nexus 默认不提供 |
+全部现代代理协议（SOCKS5/Mixed、HTTP CONNECT H1/H2/H3、Shadowsocks 2022、VLESS + REALITY/Vision/XHTTP/gRPC/WS/HTTPUpgrade、Trojan、AnyTLS、Hysteria 2、TUIC v5、NaiveProxy、Snell、ShadowTLS v3、SSH）与 7 类顶层 L3 端点（WireGuard、Tailscale、OpenVPN、OpenConnect、MASQUE）均已接入双后端生产构建；过时协议（VMess、SOCKS4/4a、经典 SS AEAD、`smux-v1`）按[决策 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)明确排除，完整明细见[支持矩阵](../planning/proxy-kernel-support-matrix.md)。
 
-Trojan 的 `trojan` feature 已提供 TLS 1.2/1.3 上的 TCP/UDP 客户端和服务端、密码文件认证、DNS/流量上下文与混合 detour，双后端已完成双向互通、分片/合包、空包、TLS 身份拒绝、半关闭与队满恢复验证。
+Trojan 的 `trojan` feature 提供 TLS 1.2/1.3 上的 TCP/UDP 客户端和服务端、密码文件认证、DNS/流量上下文与混合 detour，双后端已完成双向互通、分片/合包、空包、TLS 身份拒绝、半关闭与队满恢复验证。
 
 AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、有序子流路由与 UoT v2 已接入双后端生产构建。其 FIN 表示整个逻辑流关闭，不沿用普通 TCP 的独立半关闭语义；池拥有独立传输状态并按 worker、身份和配置代次隔离，客户端元数据默认留空。
 
@@ -50,7 +45,7 @@ AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、�
 
 ## 数据面能力契约
 
-建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 Git 版本 ngcpp/proxy 的窄 facade，不要求全部对象支持一个巨型接口。
+建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 `ngcpp/proxy`（`4.1.0`）的窄 facade，不要求全部对象支持一个巨型接口。
 
 数据报接口必须说明边界、来源/目标、最大负载、截断、顺序、可靠性及返回路径。UDP 经流封装需要明确编码与会话策略，不能直接把包写成连续字节；只有字节流能力的出口不能声称承接任意 L3 包。
 

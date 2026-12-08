@@ -22,7 +22,7 @@ TCP 回复入队时登记四元组代次令牌，SYN-ACK、ACK、数据、FIN �
 
 IPv6/UDP 包层支持基础头直接承载 UDP，或依次携带至多一个逐跳选项头和一个目的地选项头；选项接受 Pad1、零值 PadN 和处理位要求跳过的未知选项，校验 UDP 长度和必需的非零校验和，伪首部长度不包含扩展头。要求丢弃的未知选项、路由头、分片及 jumbogram 不支持；尚未生成选项错误对应的 ICMP 报文，选项格式依据 [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200.html)。构造器按 MTU 构造，payload 借用输入的生命周期规则与 IPv4 相同。routed TUN 在包解析前重组 UDP 分片，支持 Fragment 前的逐跳选项以及首片中位于 Fragment 后的目的地选项和完整 UDP 头。重组移除 Fragment 头并恢复首片的协议链，随后执行原有选项和 UDP 校验和验证。每执行器最多 32 个重组，每组 64 片，15 秒回收；重叠丢弃整组。固定样本及内存往返已通过；IPv6 报文的独立原始包对端尚未验证。
 
-包层提供 ICMPv4 和 ICMPv6 Echo 请求/回复的独立编解码，校验 IP 长度、IPv4 首部及 ICMP 校验和、ICMPv6 伪首部校验和、类型和 code；构造受 MTU 和 IP 长度限制。解析支持 IPv4 NOP/EOL 选项及最多一个 IPv6 逐跳选项头、一个目的地选项头，扩展头不计入 ICMPv6 伪首部长度；其他选项动作、分片和 jumbogram 不支持，返回的 payload 借用输入。独立生成的固定字节样本、选项、损坏输入、空和最大负载测试通过。此接口尚未接入 TUN 分流或真实 ICMP 出口，也不生成 PMTU 等错误；不能据此认为 ping 或 ICMP 转发可用。
+包层提供 ICMPv4 和 ICMPv6 Echo 请求/回复的独立编解码，校验 IP 长度、IPv4 首部及 ICMP 校验和、ICMPv6 伪首部校验和、类型和 code；构造受 MTU 和 IP 长度限制。解析支持 IPv4 NOP/EOL 选项及最多一个 IPv6 逐跳选项头、一个目的地选项头，扩展头不计入 ICMPv6 伪首部长度；其他选项动作、分片和 jumbogram 不支持，返回的 payload 借用输入。独立生成的固定字节样本、选项、损坏输入、空和最大负载测试通过；TUN 栈对发往本地 TUN 地址的 ICMP Echo 请求可直接生成本机回包，但尚未开放跨出口通用 ICMP 代理转发，也不生成 PMTU 等错误。
 
 IPv4/TCP 报文层解析支持 IPv4 NOP 与 EOL 零填充，构造固定 IPv4 头；解析和构造 TCP 序列号、确认号、标志、窗口、紧急指针、选项与载荷，验证 IP 和 TCP 伪首部校验和、TCP 头长度和 MTU；其他 IPv4 选项、分片和 TCP 保留位拒绝。隔离 TUN 的 Linux TCP 客户端携带填充选项完成握手和双向传输，抓包确认 SYN 选项。独立的 TCP 选项解析器校验选项区长度和每个变长选项的边界，保留 NOP 和未知类型，遇 EOL 停止；不检查各选项的语义，报文解析本身也不会自动调用它。返回的选项和载荷借用输入。单测覆盖固定字节样本、截断、校验和、长度和最大报文。
 
@@ -115,7 +115,7 @@ flowchart LR
 
 包设备接口支持内存实现。先在不操作系统网络配置的环境下验证包序列与状态，再在隔离网络命名空间通过 `tests/tcp_kernel_tun.py`（配合 `tun-tests` 的 `tcp-kernel-tun` 与 `packet-tun-linux` / `nexus-packet-tun-helper`）验证真实内核 TCP 客户端与自研栈的握手、丢包重传与双向半关闭。
 
-`platform` 提供的 `LinuxTun` 独占所有者在调用方当前网络命名空间通过 `IFF_TUN | IFF_NO_PI | IFF_TUN_EXCL` 创建非持久 TUN（或通过 `attach` 借用/接管外部 FD），描述符设为非阻塞和 close-on-exec。接口地址、MTU、路由、DNS 与防环回由 `TunHost` 及独立网络所有者统一编排。
+`packet`（`src/net/packet/tun_linux.cppm`）提供的 `LinuxTun` 独占所有者在调用方当前网络命名空间通过 `IFF_TUN | IFF_NO_PI | IFF_TUN_EXCL` 创建非持久 TUN（或通过 `attach` 借用/接管外部 FD），描述符设为非阻塞和 close-on-exec。接口地址、MTU、路由、DNS 与防环回由 `TunHost` 及独立网络所有者统一编排。
 
 ## TCP 与 UDP 的范围
 

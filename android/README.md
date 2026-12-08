@@ -16,7 +16,7 @@
   - `SecretFileIO` / `ShareLinkParser` / `WorkspaceSyncBridge` / `WebDavSyncClient`：`0600` 凭据与同步密钥隔离（WebDAV 密码与 E2EE 同步口令绝不落入 SQLite 或 `workspace.json`）、`nexus://share/v1/` 便携分享与 E2EE WebDAV 同步
   - `CoreArtifactVerifier`：内核 ELF64 / SHA-256 校验与离线规则集扫描
   - `NexusVpnService`：进程内 `VpnService` + 独立隔离原生子进程（`libnexus.so`）、`specialUse` 前台服务、`onRevoke()` 优雅退场与省电/低内存策略
-- `:app`：Material 3 Adaptive Jetpack Compose UI（`NexusTheme` 深浅色与 Edge-to-Edge、`OverviewScreen` / `GroupsScreen` / `ConnectionsScreen` / `SplitTunnelScreen` / `ConfigScreen` / `LogsScreen`）、`TileService` 下拉快捷开关与 `BootReceiver`。
+- `:app`：Material 3 Adaptive Jetpack Compose UI（`NexusTheme` 静谧灰绿深浅色与 Edge-to-Edge、`OverviewScreen` / `ProxiesScreen` / `GroupsScreen` / `RoutingScreen` / `TrafficScreen` / `ConnectionsScreen` / `SplitTunnelScreen` / `ConfigScreen` / `LogsScreen`）、`TileService` 下拉快捷开关与 `BootReceiver`。
 
 ## 构建与预览
 
@@ -31,6 +31,6 @@ android preview render :app -- --offline
 同步交叉编译好的 `aarch64-linux-musl` 静态内核并打包 Release APK：
 
 ```bash
-./gradlew syncNexusCore -PnexusCoreBin=../target/android-arm64/nexus-cli
+./gradlew syncNexusCore -PnexusCoreBin=../target/android-arm64/nexus
 ./gradlew :app:assembleRelease
 ```

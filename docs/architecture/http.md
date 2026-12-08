@@ -32,7 +32,7 @@ Nexus 仅静态链接 `libnghttp2` 核心库，绝不引入其 CLI 工具、示�
   - 结合 `memory.budget`（`shared_memory_bytes`）对 `nghttp2` 活跃分配、独占响应体数组、活动流对象、请求头、TLS 记录与读写暂存实施统一逻辑额度控制，超限时返回 `budget_exceeded` 或重置对应流而不拖垮同进程其他连接；
   - 分配器元数据、内核 socket 缓冲与协程帧等不可由逻辑预算直接控制的开销明确界定为排除项，不将其混同为进程总 RSS。
 - **两阶段优雅关闭**：关闭时先发送预通知 `GOAWAY`，随后以最后处理的流 ID 发送最终 `GOAWAY`，等待在途流排空后再有序完成 TLS `close_notify` 与底层套接字关闭；支持针对单流排队 `RST_STREAM` 而不干扰同连接其余活动流。
-- **生产接入范围**：已完整接入 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 与 `http-client-h2`（支持 `h2` 经自研 TLS ALPN 协商；按需裁剪 `http2` / `http2-client` / `http2-tls` feature）。
+- **生产接入范围**：已完整接入 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 与 `http-client-h2`（支持 `h2` 经自研 TLS ALPN 协商；按需裁剪 `http2` / `http2-client` feature）。
 
 ## 资源上限与验收重点
 

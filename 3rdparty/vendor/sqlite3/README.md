@@ -6,4 +6,4 @@
 - **Archive SHA-256**: `0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9`
 - **License**: Public Domain (https://www.sqlite.org/copyright.html)
 
-Used by `desktop/` (`nexus-sqlite3` static library) for unified cross-platform SQLite 3 (WAL) client storage (`nexus-client.db`, Schema v1).
+Used by `desktop/` (`nexus-sqlite3` static library) for unified cross-platform SQLite 3 (WAL) client storage (`nexus-client.db`, Schema v2).

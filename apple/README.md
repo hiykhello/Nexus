@@ -1,6 +1,6 @@
 # Nexus Apple 外壳工程（Swift 6 + SwiftUI · macOS / iOS）
 
-本目录是 Nexus 面向 **macOS 14+ 与 iOS 17+** 的原生 SwiftUI 外壳与桥接库（Swift Package Manager 结构，零第三方 SwiftPM 依赖，与主仓 `mcpp` C++26 DB-free Core 构建完全解耦），详细平台与存储设计见 [desktop-windows-macos-design.md](../docs/platform/desktop-windows-macos-design.md)、[persistence-inventory.md](../docs/architecture/persistence-inventory.md) 与 [多平台集成与运维原则](../docs/design-principles/platform-and-operations.md)。
+本目录是 Nexus 面向 **macOS 14+ 与 iOS 17+** 的原生 SwiftUI 外壳与桥接库（Swift Package Manager 结构，零第三方 SwiftPM 依赖，与主仓 `mcpp` C++26 DB-free Core 构建完全解耦），详细平台与存储设计见 [跨平台 OS 边界矩阵](../docs/platform/cross-platform-os-boundaries.md)、[缓存与持久状态](../docs/architecture/state-and-cache.md) 与 [多平台集成与运维原则](../docs/design-principles/platform-and-operations.md)。
 
 ## 模块结构
 
@@ -22,7 +22,7 @@
     - `TunnelSettingsBuilder`、`UtunPassthroughAdapter` & `NexusPacketTunnelProvider`：生成 `NEPacketTunnelNetworkSettings`（双栈地址、排除私网与 `224.0.0.251/32` mDNS/AirDrop 保护、`NEDNSSettings` `matchDomains = [""]`、可选 `NEProxySettings` HTTP/HTTPS 代理）并承载 `< 50 MiB` 内存纪律下的扩展生命周期；
     - `DaemonManager` & `LoginItemManager`：统一封装阶段 A（`SMAppService.daemon` 持久授权 / 按次提权，策略持久化于 SQLite `host_kv`，零 `UserDefaults`）与阶段 B（`NETunnelProviderManager`）生命周期。
 - `NexusSharedUI`（跨 macOS / iOS 共享原生极简 SwiftUI 组件）：
-  - `NexusThemeEnvironment` & `NexusThemeComponents`（四档外观主题：跟随系统 / 浅色 / 深色 / 琥珀，WCAG AA 双色通道、原生分段主题选择器、延迟胶囊、Signal Emerald 状态指示与 `ActionErrorBanner`）、`CommandPaletteView`（`⌘K` 全局命令与内联域名诊断面板）、`LatencySpectrumBar`（策略组 5 档延迟光谱条 + P50 + 相对延迟底纹、单 50% 基准线双轨吞吐折线与连接流量占比微条）、`OverviewHeaderControls` & `OverviewMetricsCard`（单焦点极简概览头与可点击连接计数）、`ProxiesGroupsView`、`WorkspaceView`、`NodeEndpointEditorSheet` & `NodeEndpointFormSections`（全协议代理节点与 5 类 L3 端点手动编辑及 `.ovpn` 文件/文本导入）、`RulesDnsView`、`ConnectionsView` & `ConnectionDetailCard` 与 `LogsPane`。
+  - `NexusThemeEnvironment` & `NexusThemeComponents`（四档外观主题：跟随系统 / 浅色 / 深色 / 琥珀，静谧灰绿 WCAG AA 双色通道、原生分段主题选择器、4 档语义延迟胶囊、Signal Emerald 状态指示与 `ActionErrorBanner`）、`CommandPaletteView`（`⌘K` 全局命令与内联域名诊断面板）、`LatencySpectrumBar`（策略组 5 档延迟光谱条 + P50、单 50% 基准线双轨吞吐折线与连接流量占比微条）、`OverviewHeaderControls`、`OverviewMetricsCard`、`OverviewSessionCard` & `OverviewNoticesStack`（一屏 `1+2` 主控英雄卡、双轨波形与会话概况/直达按钮）、`ProxiesGroupsView`、`WorkspaceView`、`NodeEndpointEditorSheet` & `NodeEndpointFormSections`（全协议代理节点与 5 类 L3 端点手动编辑及 `.ovpn` 文件/文本导入）、`RulesDnsView`、`ConnectionsView` & `ConnectionDetailCard` 与 `LogsPane`。
 - `NexusMenuBarApp`（macOS 菜单栏常驻应用 + iOS/iPadOS 自适应主壳）：
   - `NexusAppModel`、`NexusAppModelActions`、`NexusAppModelWorkspaceActions`、`NexusAppModelNodeActions` & `NexusAppModelPalette`（`@MainActor @Observable` 统一状态、应用容器静默目录管理、主题偏好 `host_kv` 持久化与多路复用 WS/SSE 生命周期）、`MenuBarPopoverView`（极简原生菜单栏面板：状态与开关、模式分段切换、当前节点选择与主窗口/退出入口）、`DashboardView`（`NavigationSplitView` + `⌘K` 命令面板 / `⌘F` 页内查找 / `⌘R` / `⌘1..5`）、`SettingsView`（原生分段主题切换/本地代理/开机自启/TUN/钥匙串访问密钥/存储与折叠高级区）与 `NexusApp`。
 

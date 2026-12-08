@@ -20,7 +20,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [项目定位](project/overview.md) | 平台目标、`client`/`server` 角色定义与技术约束 |
+| [总体架构与项目定位](architecture/overview.md) | 平台目标、`client`/`server` 角色定义、核心分层与技术约束 |
 | [代理内核支持矩阵](planning/proxy-kernel-support-matrix.md) · **[多内核上游对照](planning/upstream-parity-watch.md)** | 已接入协议、入口边界与主流内核（sing-box / Xray-core / mihomo / Tailscale / Hysteria2）持续对照策略 |
 | [依赖与选型](technology/dependencies.md) | 核心依赖职责、BoringSSL `libcrypto` 底座与边界约束 |
 
@@ -56,8 +56,8 @@
 | 网络栈 | [自研 TUN 栈](architecture/tun.md) | 设备接入、用户态 TCP/IP/UDP 与资源配额 |
 | 路由/DNS | [路由匹配与热重载](architecture/routing-engine.md) · [路由元数据与嗅探](architecture/routing-metadata.md) | 有序规则、索引、借用周期、嗅探与反查 |
 | 路由/DNS | [DNS 与乐观缓存](architecture/dns.md) · [Fake-IP 与嗅探](architecture/dns-fakeip-engine.md) | 解析视图、TTL、负缓存、乐观刷新与双向映射 |
-| 存储/运维 | [缓存与持久状态](architecture/state-and-cache.md) · [持久状态清单](architecture/persistence-inventory.md) · [四支柱配置边界](architecture/config-boundary.md) | Core 无数据库持久化（KDL/BEVE/原子快照/WAL）与客户端配置边界 |
-| 存储/运维 | [规则集二进制格式](architecture/rule-set-format.md) · [BEVE 状态模型](architecture/beve-schemas.md) | BEVE 封装、索引边界与逻辑结构 |
+| 存储/运维 | [缓存与持久状态](architecture/state-and-cache.md) · [四支柱配置边界](architecture/config-boundary.md) | Core 无数据库持久化（KDL/BEVE/原子快照/WAL）与客户端 SQLite 3 WAL 配置边界 |
+| 存储/运维 | [规则集二进制格式](architecture/rule-set-format.md) | BEVE `NXRULES` 封装、`NXMM` 只读索引边界与逻辑结构 |
 | 存储/运维 | [控制面架构与安全边界](architecture/control-api.md) · [日志系统](architecture/logging.md) | 双通道信任边界、流量计数契约、预留 BEVE IPC 边界与异步日志 |
 
 ---
@@ -70,7 +70,6 @@
 | [平台抽象与宿主集成](platform/abstraction.md) · [跨平台 TUN 防环回](platform/tun-routing-and-loopback.md) | 窄平台能力、句柄所有权与路由防环策略 |
 | [Linux 网络集成](platform/linux/networking.md) · [Linux 服务运维](operations/linux-service.md) · [内核性能基准记录](operations/benchmarks.md) · [发行打包与补全](../packaging/README.md) | nftables、策略路由、systemd 单元（仅独立 Core）、Nexus 自身实机基准基线、OpenWrt `procd` 与 Shell 补全 |
 | [Android 免 Root 指南](platform/android/non-root-integration-guide.md) | `VpnService`、`DnsResolver`、UDS `SCM_RIGHTS` 与 `aarch64-linux-musl` 适配 |
-| [Windows 与 macOS 架构蓝图](platform/desktop-windows-macos-design.md) | Slint v1.19 C++26 桌面端、Swift 6 / SwiftUI 与 `NetworkExtension` |
 
 ---
 
@@ -80,7 +79,7 @@
 | --- | --- | --- |
 | 构建 | [mcpp 工作区](build/mcpp-workspace.md) · [第三方模块封装](build/third-party-modules.md) · [QUIC 依赖](build/quic-dependencies.md) | 构建入口、离线锁与第三方模块边界 |
 | 协作 | **[Git 提交信息规范](development/commit-convention.md)** | `<module>: <concise summary>` 子系统前缀表、标题/正文规范与示例 |
-| 开发 | [C++ 编码规范](development/cpp-guidelines.md) · [C++26 数据结构](development/cpp26-data-structures.md) · [文件行数规范](development/file-sizes.md) · [模块与特性策略](development/module-feature-policy.md) | 错误处理约定、基础容器选型、300/500 行规范与模块边界 |
+| 开发 | [C++ 编码规范](development/cpp-guidelines.md) · [文件行数规范](development/file-sizes.md) · [模块与特性策略](development/module-feature-policy.md) | 错误处理约定、基础容器选型、300/500 行规范与模块边界 |
 | 开发 | [Socket 绑定](development/socket-binding.md) · [TCP Fast Open](development/tcp-fast-open.md) · [上游问题跟踪](development/upstream-issues.md) | 底层网络细节与工具链/上游补丁边界 |
 
 ---
@@ -100,9 +99,8 @@
 
 ---
 
-## 8. 路线图与验证基线
+## 8. 验证基线
 
 | 文档 | 内容 |
 | --- | --- |
-| [协议与内核演进蓝图](planning/protocol-and-kernel-roadmap.md) | 协议矩阵演进、十二项内核增强能力与跨端融合路线 |
 | [验证体系与验收准则](planning/validation.md) | 网络/TLS、DNS/状态、Linux 集成验收准则与双后端性能验证方法 |

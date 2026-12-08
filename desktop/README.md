@@ -5,20 +5,20 @@
 ## 设计原则
 
 - **全栈统一 `mcpp` + C++26 Modules (`llvm@23.1.6` / `libc++`)**：
-  - 桥接库 `nexus-desktop-bridge` 采用 22 个 C++26 标准模块与 32 个实现单元，链接独立子包 `nexus-sqlite3`（`desktop/sqlite3/`，直接编译 `3rdparty/vendor/sqlite3/sqlite3.c`）；
+  - 桥接库 `nexus-desktop-bridge` 采用 23 个 C++26 标准模块与 26 个通用实现单元（及按 OS 路由的平台实现单元），链接独立子包 `nexus-sqlite3`（`desktop/sqlite3/`，直接编译 `3rdparty/vendor/sqlite3/sqlite3.c`）；
   - 仓内可复用 Slint 构建插件 `desktop/slint-plugin/`（`host-module` `nexus.mplugin.slint`）在 `desktop/build.mcpp` 中声明 `mcpp::action`（`role = source` + `--depfile` + `16` 个并行 `.cpp` 编译单元 + `mcpp::deploy` 自动部署 `libslint_cpp` + `$ORIGIN` / `@executable_path` RPATH + Windows `windows` 子系统）；
   - 官方预编译 `libslint_cpp` 仅导出纯 `extern "C"` Rust FFI 符号（零 C++ mangled 符号），因此 `llvm@23.1.6` + `libc++` 可直接链接零 ABI 冲突；
   - Linux (`x86_64`/`aarch64`) 与 macOS (`arm64`) 通过 `3rdparty/mcpp-index/pkgs/s/slint-cpp-sdk.lua` 原生 SHA-256 校验自动拉取并缓存官方 Slint 1.19.1 C++ SDK；Windows 或离线环境支持通过 `NEXUS_SLINT_DIR` / `SLINT_DIR` 或 `~/.local/opt/slint-cpp-1.19.1` 覆盖。
-- **统一 SQLite 3 (WAL) 存储与零凭据落库**：工作区节点（`profiles` + `profile_payloads` 垂直分表）、订阅、路由预设、节点遥测、小时流量账本与本机选项统一持久化在私有 SQLite 数据库中，经由 `nexus workspace compose` 单一真源编译下发；WebDAV 密码与 E2EE 同步口令仅隔离存于 `0600` 凭据文件，绝不写入数据库或便携备份；
+- **统一 SQLite 3 (WAL) 存储与零凭据落库**：工作区节点（`outbounds` + `outbound_payloads` 垂直分表）、订阅、路由方案、规则集、节点遥测、小时流量账本与本机选项统一持久化在私有 SQLite 数据库中（Schema v2），经由 `nexus workspace compose` 单一真源编译下发；WebDAV 密码与 E2EE 同步口令仅隔离存于 `0600` 凭据文件，绝不写入数据库或便携备份；
 - **零 C#/.NET、零 Electron 常驻，精确私有内存指标与低内存回收**：窗口收进托盘、启动稳定或清理缓存时执行 `PRAGMA shrink_memory` / `wal_checkpoint(PASSIVE)` 与平台堆内存回收，实时采样与系统监视器对齐的私有内存；
-- **并行编译与克制哑光界面**：Slint 界面使用 `compilation_units = 16` 分片并行编译并保持完整 Release `-O3` 优化与自动剥离，配合精简零滚动 4 行哑光 Bento 控制台；
+- **并行编译与静谧灰绿界面**：Slint 界面使用 `compilation_units = 16` 分片并行编译并保持统一 Release 优化（`-Oz` + LTO + 自动剥离），采用边框优先分层、同心圆角与一屏 `1+2` 静谧灰绿控制台（详见 [跨平台 GUI 界面与空间设计蓝图](../docs/design-principles/gui-interface-blueprint.md)）；
 - **许可合规**：界面“关于”页内置 `AboutSlint` 署名，桌面分发兼容 GPLv3 及 Slint 免费 **Royalty-Free Desktop License**；
 - **架构规范**：详见 [配置边界与统一 SQLite 存储](../docs/architecture/config-boundary.md) 与 [多平台集成与运维原则](../docs/design-principles/platform-and-operations.md)。
 
 ## 构建与自测（`mcpp`）
 
 ```bash
-# 1. 无 Slint SDK 即可离线编测 C++26 桥接库与全部 10 组单测（可选接入实机 nexus 核心）
+# 1. 无 Slint SDK 即可离线编测 C++26 桥接库与全部 13 组单测（可选接入实机 nexus 核心）
 NEXUS_CORE_BIN=/path/to/nexus ./scripts/build-desktop.sh
 # 或直接调用 mcpp：
 (cd desktop && NEXUS_DISABLE_NATIVE_TRAY=1 mcpp --locked test --strict)

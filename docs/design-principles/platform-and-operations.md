@@ -11,7 +11,7 @@
 
 ## 2. Android 免 Root 系统集成
 
-- **三层进程隔离**：UI 进程、`:bg` 守护进程（承载 `VpnService` 与 `specialUse` 前台服务）与原生 `libnexus.so`（`aarch64-linux-musl` + `epoll`，避免 seccomp 拦截 `io_uring_setup`）解耦；数据面 100% 留在原生侧零 JNI 拷贝。
+- **双进程隔离**：Android 应用进程（承载 Jetpack Compose UI 与进程内 `NexusVpnService` `specialUse` 前台服务）与完全隔离的原生子进程 `libnexus.so`（`aarch64-linux-musl` + `epoll`，避免 seccomp 拦截 `io_uring_setup`）解耦；数据面 100% 留在原生侧零 JNI 拷贝。
 - **私有 UDS 与 FD 泄漏防护**：`protect` 与控制 socket 置于 `noBackupFilesDir` 且路径远小于 108 字节，禁用 Abstract Namespace；Kotlin 侧收到 `SCM_RIGHTS` FD 并完成 `VpnService.protect(fd)` 后**必须立即关闭本进程副本**，防止 `RLIMIT_NOFILE` 耗尽。
 - **DNS 与 Private DNS 打磨**：哨兵 DNS IP 落入 TUN 路由网段内；Android 10+ 经 `DnsResolver.rawQuery(underlyingNetwork, ...)` 透传原始 RFC 1035 报文以兼容 Captive Portal 与 DNS64；对发往哨兵 IP 的 TCP 853 快速返回 RST，让系统自动模式 1ms 内回退明文 53 而不卡顿。
 - **切网与路由兼容**：仅监听 `NET_CAPABILITY_NOT_VPN` 物理网，去抖推送 `network-change`，断网时向 `setUnderlyingNetworks` 传空数组而非 `null`；Android 13+ 用原生 `excludeRoute`，Android 12 及以下先做用户态 CIDR 减法；分应用路由优先使用内核 `addDisallowedApplication` 零开销通道。

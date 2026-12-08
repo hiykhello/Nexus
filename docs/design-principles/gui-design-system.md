@@ -28,7 +28,7 @@
 
 - **严禁 `animate drop-shadow-blur`**：禁止逐帧动画化模糊半径（防止 Skia 离屏模糊纹理缓存暴涨），卡片/列表行/按钮不使用高开销重阴影与常驻 60fps `animation-tick()`；窗口隐藏至托盘或后台时暂停高频采样。
 - **平台硬约束**：
-  - **Desktop（Slint v1.19 + C++26）**：保持硬件加速与完整 Release 优化（`-O3` / `/O2`）；`desktop/src/` 严禁 OS `#if` 与 `struct/class Impl`。
+  - **Desktop（Slint v1.19 + C++26）**：保持硬件加速与统一 Release 优化（`-Oz` + LTO，即 `opt = "z"`）；`desktop/src/` 严禁 OS `#if` 与 `struct/class Impl`。
   - **Apple（Swift 6 + SwiftUI）**：最低目标 macOS 14 / iOS 17；严禁 `UserDefaults` / `@AppStorage`（偏好落盘本地 `host_kv`）与滥用 `.compositingGroup()`。
   - **Android（Compose M3 Adaptive）**：全链路 Edge-to-Edge 与 IME Insets，避免在 1Hz 渲染/组合热路径中产生堆分配。
   - **Web（Lit 3）**：内置产物总大小严格 **`<= 62 KiB gzip`**，严格 CSP（`script-src 'self'; object-src 'none'; frame-ancestors 'none'`）。

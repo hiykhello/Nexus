@@ -53,8 +53,8 @@ rule type="and" {
 nexus rule convert kdl beve input.kdl output.beve
 nexus rule convert beve kdl output.beve restored.kdl
 nexus rule convert srs beve input.srs output.beve
-nexus rule compile input.kdl output.nxmm
-nexus rule explain --config config.kdl ...
+nexus rule convert kdl nxmm input.kdl output.nxmm
+nexus rule explain config.kdl mixed-in tcp api.example.com:443
 ```
 
 - 转换命令校验并重读验证输出后，在目标目录内私有临时目录写入并通过同文件系统原子发布；默认拒绝覆盖已有文件或符号链接以保护源文件，权限不高于 `0600`。
