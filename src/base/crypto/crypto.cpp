@@ -28,14 +28,20 @@ namespace crypto {
             auto overhead=EVP_AEAD_max_overhead(cipher);
             if ((!encrypt && input.size()<overhead) || (encrypt && input.size()>Bytes{}.max_size()-overhead))
                 return std::unexpected(Error::invalid_length);
-            std::unique_ptr<EVP_AEAD_CTX, decltype(&EVP_AEAD_CTX_free)> ctx(
-                EVP_AEAD_CTX_new(cipher,key.data(),key.size(),evp_aead_default_tag_length), EVP_AEAD_CTX_free);
-            if (!ctx) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+            EVP_AEAD_CTX ctx{};
+            if (!EVP_AEAD_CTX_init(&ctx, cipher, key.data(), key.size(), evp_aead_default_tag_length, nullptr)) {
+                ERR_clear_error();
+                return std::unexpected(Error::backend_failure);
+            }
+            struct AeadGuard {
+                EVP_AEAD_CTX* p;
+                ~AeadGuard() { EVP_AEAD_CTX_cleanup(p); }
+            } guard{&ctx};
             Bytes output(encrypt ? input.size()+overhead : input.size());
             std::size_t length=0;
-            int ok=encrypt ? EVP_AEAD_CTX_seal(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
+            int ok=encrypt ? EVP_AEAD_CTX_seal(&ctx,output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size())
-                           : EVP_AEAD_CTX_open(ctx.get(),output.data(),&length,output.size(),nonce.data(),nonce.size(),
+                           : EVP_AEAD_CTX_open(&ctx,output.data(),&length,output.size(),nonce.data(),nonce.size(),
                                                input.data(),input.size(),aad.data(),aad.size());
             if (!ok) { ERR_clear_error(); cleanse(output); return std::unexpected(encrypt ? Error::backend_failure : Error::authentication_failed); }
             output.resize(length); return output;
@@ -117,10 +123,15 @@ namespace crypto {
     }
     auto DigestContext::snapshot() const -> std::expected<Bytes, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
-        std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> copy(EVP_MD_CTX_new(),EVP_MD_CTX_free);
-        if (!copy || !EVP_MD_CTX_copy_ex(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        EVP_MD_CTX copy{};
+        EVP_MD_CTX_init(&copy);
+        struct MdGuard {
+            EVP_MD_CTX* p;
+            ~MdGuard() { (void)EVP_MD_CTX_cleanup(p); }
+        } guard{&copy};
+        if (!EVP_MD_CTX_copy_ex(&copy, context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         Bytes output(size_); unsigned int length=0;
-        if (!EVP_DigestFinal_ex(copy.get(),output.data(),&length) || length!=output.size()) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        if (!EVP_DigestFinal_ex(&copy, output.data(), &length) || length!=output.size()) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         return output;
     }
     auto digest(Hash hash, std::span<std::uint8_t const> input) -> std::expected<Bytes, Error> {
@@ -175,10 +186,15 @@ namespace crypto {
     }
     auto HmacSha1Context::snapshot() const -> std::expected<std::array<std::uint8_t, 20>, Error> {
         if (!context_ || failed_) return std::unexpected(Error::invalid_state);
-        std::unique_ptr<HMAC_CTX,decltype(&HMAC_CTX_free)> copy(HMAC_CTX_new(),HMAC_CTX_free);
-        if (!copy || !HMAC_CTX_copy_ex(copy.get(),context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
+        HMAC_CTX copy{};
+        HMAC_CTX_init(&copy);
+        struct HmacGuard {
+            HMAC_CTX* p;
+            ~HmacGuard() { HMAC_CTX_cleanup(p); }
+        } guard{&copy};
+        if (!HMAC_CTX_copy_ex(&copy, context_)) { ERR_clear_error(); return std::unexpected(Error::backend_failure); }
         std::array<std::uint8_t,20> output{}; unsigned int length=0;
-        if (!HMAC_Final(copy.get(),output.data(),&length) || length!=output.size()) {
+        if (!HMAC_Final(&copy, output.data(), &length) || length!=output.size()) {
             ERR_clear_error(); return std::unexpected(Error::backend_failure);
         }
         return output;
@@ -226,7 +242,7 @@ namespace crypto {
                            std::uint64_t n, std::uint64_t r, std::uint64_t p,
                            std::size_t key_len, std::size_t max_mem) -> std::expected<Bytes, Error> {
         static constexpr std::uint8_t dummy = 0;
-        if (key_len == 0 || key_len > 1024 || max_mem == 0 || n < 2 || (n & (n - 1)) != 0 || r == 0 || p == 0)
+        if (key_len == 0 || key_len > 1024 || max_mem == 0 || n < 2 || !std::has_single_bit(n) || r == 0 || p == 0)
             return std::unexpected(Error::invalid_length);
         Bytes out(key_len);
         if (EVP_PBE_scrypt(password.empty() ? "" : password.data(), password.size(),

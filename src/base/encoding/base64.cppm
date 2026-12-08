@@ -11,7 +11,7 @@ export namespace encoding {
     // Strict RFC 4648 standard Base64 decode (non-empty, multiple of 4, canonical padding bits).
     [[nodiscard]] auto decode_base64_strict(std::string_view in, std::vector<std::uint8_t>& out) -> bool;
     // PEM / OpenSSH Base64 decode: ignores ASCII whitespace, rejects characters after '=', enforces zero tail bits.
-    [[nodiscard]] auto decode_base64_pem(std::string_view text) -> std::optional<std::vector<std::uint8_t>>;
+    [[nodiscard]] auto decode_base64_pem(std::string_view text, bool allow_url_safe = false) -> std::optional<std::vector<std::uint8_t>>;
     // Strict RFC 4648 §5 Base64url decode: rejects invalid chars, non-canonical trailing bits, and >max_bytes output.
     [[nodiscard]] auto decode_base64url(std::string_view in, bool allow_padding = false,
                                         std::size_t max_bytes = std::numeric_limits<std::size_t>::max())

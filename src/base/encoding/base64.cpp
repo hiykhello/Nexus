@@ -112,17 +112,21 @@ namespace encoding {
         return true;
     }
 
-    auto decode_base64_pem(std::string_view text) -> std::optional<std::vector<std::uint8_t>> {
+    auto decode_base64_pem(std::string_view text, bool allow_url_safe) -> std::optional<std::vector<std::uint8_t>> {
         std::vector<std::uint8_t> out;
         out.reserve((text.size() / 4) * 3);
         std::uint32_t acc = 0;
-        int bits = 0;
-        bool pad_seen = false;
+        int bits = 0, pad = 0;
         for (unsigned char c : text) {
             if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
-            if (c == '=') { pad_seen = true; continue; }
-            if (pad_seen) return std::nullopt;
-            int val = std_digit(static_cast<char>(c));
+            if (c == '=') { ++pad; continue; }
+            if (pad > 0) return std::nullopt;
+            char m = static_cast<char>(c);
+            if (allow_url_safe) {
+                if (m == '-') m = '+';
+                else if (m == '_') m = '/';
+            }
+            int val = std_digit(m);
             if (val < 0) return std::nullopt;
             acc = (acc << 6) | static_cast<std::uint32_t>(val);
             bits += 6;
@@ -131,7 +135,7 @@ namespace encoding {
                 out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xffu));
             }
         }
-        if (bits >= 6 || (bits > 0 && (acc & ((1u << bits) - 1u)) != 0)) return std::nullopt;
+        if (pad > 2 || bits >= 6 || (bits > 0 && (acc & ((1u << bits) - 1u)) != 0)) return std::nullopt;
         return out;
     }
 
@@ -173,7 +177,7 @@ namespace encoding {
         std::uint32_t acc = 0;
         int bits = 0;
         for (char ch : in) {
-            if (ch == '=' || std::isspace(static_cast<unsigned char>(ch))) continue;
+            if (ch == '=' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f' || ch == '\v') continue;
             char m = ch == '-' ? '+' : (ch == '_' ? '/' : ch);
             int val = std_digit(m);
             if (val < 0) return std::nullopt;

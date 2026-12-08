@@ -32,9 +32,15 @@ namespace crypto {
     auto Mlkem768Private::public_key() const -> std::expected<std::array<std::uint8_t,1184>,MlkemError> {
         if (!valid_) return std::unexpected(MlkemError::invalid_state);
         MLKEM768_public_key key{}; MLKEM768_public_from_private(&key,&key_);
-        CBB cbb; if (!CBB_init(&cbb,1184)) return std::unexpected(MlkemError::backend_failure);
-        if (!MLKEM768_marshal_public_key(&cbb,&key) || CBB_len(&cbb)!=1184) { CBB_cleanup(&cbb); return std::unexpected(MlkemError::backend_failure); }
-        std::array<std::uint8_t,1184> out{}; std::copy_n(CBB_data(&cbb),out.size(),out.begin()); CBB_cleanup(&cbb); return out;
+        std::array<std::uint8_t,1184> out{};
+        CBB cbb;
+        if (!CBB_init_fixed(&cbb, out.data(), out.size())) return std::unexpected(MlkemError::backend_failure);
+        if (!MLKEM768_marshal_public_key(&cbb, &key) || CBB_len(&cbb) != out.size()) {
+            CBB_cleanup(&cbb);
+            return std::unexpected(MlkemError::backend_failure);
+        }
+        CBB_cleanup(&cbb);
+        return out;
     }
     auto Mlkem768Private::decapsulate(std::span<std::uint8_t const> ciphertext) const -> std::expected<MlkemSecret,MlkemError> {
         if (!valid_) return std::unexpected(MlkemError::invalid_state);

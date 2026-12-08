@@ -4,6 +4,7 @@ module;
 module tls.ech_server;
 import std;
 import crypto;
+import encoding.base64;
 import rulefile;
 
 namespace tls {
@@ -28,30 +29,7 @@ namespace tls {
         }
 
         auto decode_b64(std::string_view input) -> std::optional<crypto::Bytes> {
-            crypto::Bytes out;
-            out.reserve((input.size() * 3) / 4 + 4);
-            std::uint32_t acc = 0;
-            int bits = 0, pad = 0;
-            for (char ch : input) {
-                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
-                if (ch == '=') { ++pad; continue; }
-                if (pad) return std::nullopt;
-                int v = -1;
-                if (ch >= 'A' && ch <= 'Z') v = ch - 'A';
-                else if (ch >= 'a' && ch <= 'z') v = ch - 'a' + 26;
-                else if (ch >= '0' && ch <= '9') v = ch - '0' + 52;
-                else if (ch == '+' || ch == '-') v = 62;
-                else if (ch == '/' || ch == '_') v = 63;
-                else return std::nullopt;
-                acc = (acc << 6) | static_cast<std::uint32_t>(v);
-                bits += 6;
-                if (bits >= 8) {
-                    bits -= 8;
-                    out.push_back(static_cast<std::uint8_t>((acc >> bits) & 0xff));
-                }
-            }
-            if (pad > 2 || (bits > 0 && ((acc & ((1u << bits) - 1u)) != 0))) return std::nullopt;
-            return out;
+            return encoding::decode_base64_pem(input, true);
         }
 
         auto extract_raw_x25519_key(Bytes raw) -> std::optional<std::array<std::uint8_t, 32>> {
