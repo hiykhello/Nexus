@@ -7,37 +7,31 @@ import NexusCoreBridge
 /// dual Upload (`↑`) and Download (`↓`) rate counters with soft tinted icon badges above
 /// a shared proportional dual-series smooth Bezier area & line chart.
 public struct OverviewMetricsSection: View {
-    public let metrics: MetricsSnapshot
     public let isRunning: Bool
     public let rxHistory: [Double]
     public let txHistory: [Double]
     public let rxRateBytesPerSec: Double
     public let txRateBytesPerSec: Double
     public let compact: Bool
-    public let onTapConnections: (() -> Void)?
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.nexusTheme) private var theme
 
     public init(
-        metrics: MetricsSnapshot,
         isRunning: Bool = true,
         rxHistory: [Double] = [],
         txHistory: [Double] = [],
         rxRateBytesPerSec: Double = 0,
         txRateBytesPerSec: Double = 0,
-        compact: Bool = false,
-        onTapConnections: (() -> Void)? = nil
+        compact: Bool = false
     ) {
-        self.metrics = metrics
         self.isRunning = isRunning
         self.rxHistory = rxHistory
         self.txHistory = txHistory
         self.rxRateBytesPerSec = rxRateBytesPerSec
         self.txRateBytesPerSec = txRateBytesPerSec
         self.compact = compact
-        self.onTapConnections = onTapConnections
     }
 
     private var activeRxHistory: [Double] { isRunning ? rxHistory : [] }

@@ -188,35 +188,6 @@ public struct DeferredSpinnerView: View {
     }
 }
 
-/// Fixed-minWidth, right-aligned live numeric label preventing 1Hz horizontal layout jitter.
-public struct LiveRateLabel: View {
-    public let text: String
-    public let systemImage: String
-    public let tint: Color
-    @ScaledMetric(relativeTo: .caption) private var minSlotWidth: CGFloat = 82
-
-    public init(text: String, systemImage: String, tint: Color) {
-        self.text = text
-        self.systemImage = systemImage
-        self.tint = tint
-    }
-
-    public var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: systemImage)
-                .accessibilityHidden(true)
-            Text(text)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(minWidth: minSlotWidth, alignment: .trailing)
-        }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(tint)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Latency badge combining semantic color, non-color SF Symbol, and monospaced digits for WCAG AA accessibility.
 public struct RttPillView: View {
     public let latencyMs: Int64?

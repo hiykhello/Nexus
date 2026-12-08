@@ -188,7 +188,6 @@ extension NexusAppModel {
             rxHistory.append(dDown)
             if txHistory.count > 24 { txHistory.removeFirst(txHistory.count - 24) }
             if rxHistory.count > 24 { rxHistory.removeFirst(rxHistory.count - 24) }
-            sparklineOnsetTracker.shiftLeft()
         }
         lastSampleUp = up
         lastSampleDown = down

@@ -434,17 +434,12 @@ private struct MobileOverviewMetricsLeaf: View {
 
     var body: some View {
         OverviewMetricsSection(
-            metrics: model.metrics,
             isRunning: model.isRunning,
             rxHistory: model.rxHistory,
             txHistory: model.txHistory,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
             txRateBytesPerSec: model.txRateBytesPerSec,
-            compact: compact,
-            onTapConnections: {
-                model.trafficSubtab = .connections
-                model.selectedSection = .traffic
-            }
+            compact: compact
         )
     }
 }

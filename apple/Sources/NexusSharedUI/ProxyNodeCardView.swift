@@ -58,17 +58,15 @@ public enum StandbyGroupsProjection {
     }
 }
 
-/// FlClash-inspired `ProxyNodeCard` (`16pt` continuous tile):
-/// - Clean tonal tile (`wellSurface` inside Overview Bento card, `cardSurface` on Proxies canvas)
-/// - Selected state: primary tint fill + `1.5pt` primary stroke + top-right circular `checkmark.circle.fill` badge
-/// - FlClash delay color discipline: `< 600ms` calm green, `>= 600ms` amber, timeout/error red
-/// - ZERO half-width background latency bars
+/// Border-first `ProxyNodeCard` (`12pt` continuous tile):
+/// - Clean `cardSurface` tile with crisp hairline border
+/// - Selected state: subtle 3pt left `accentFill` stripe + soft tint fill + refined accent border + `checkmark.circle.fill`
+/// - Nexus 4-tier latency color discipline with monospaced digits and zero half-width background bars
 public struct ProxyNodeCard: View {
     public let member: OutboundMemberSnapshot
     public let isActive: Bool
     public let canSelect: Bool
     public let isProbing: Bool
-    public let nestedInBento: Bool
     public let subtitle: String
     public let onSelect: () -> Void
     public let onProbe: (() -> Void)?
@@ -81,7 +79,6 @@ public struct ProxyNodeCard: View {
         isActive: Bool,
         canSelect: Bool,
         isProbing: Bool = false,
-        nestedInBento: Bool = false,
         subtitle: String = "",
         onSelect: @escaping () -> Void,
         onProbe: (() -> Void)? = nil
@@ -90,7 +87,6 @@ public struct ProxyNodeCard: View {
         self.isActive = isActive
         self.canSelect = canSelect
         self.isProbing = isProbing
-        self.nestedInBento = nestedInBento
         self.subtitle = subtitle
         self.onSelect = onSelect
         self.onProbe = onProbe
@@ -124,11 +120,10 @@ public struct ProxyNodeCard: View {
         let increased = contrast == .increased
         let rttTint = theme.rttColor(latencyMs: displayLatency, state: effectiveState)
         let memberTitle = NexusDisplayCopy.outboundTargetDisplayTitle(member.displayTitle, fallbackTag: member.name)
-        let baseFill: Color = nestedInBento ? theme.wellSurface : theme.cardSurface
         let borderColor: Color = isActive
             ? theme.accentFill
-            : (increased ? theme.strongBorder : (nestedInBento ? Color.clear : theme.hairlineBorder))
-        let borderWidth: CGFloat = (isActive || increased) ? 1.5 : 0.75
+            : (increased ? theme.strongBorder : theme.hairlineBorder)
+        let borderWidth: CGFloat = increased ? 1.5 : (isActive ? 1.0 : 0.75)
 
         Button {
             if canSelect && !isActive {
@@ -186,17 +181,29 @@ public struct ProxyNodeCard: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 13)
+            .padding(.leading, 14)
+            .padding(.trailing, 13)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
             .background(
                 ZStack {
-                    shape.fill(isActive ? theme.cardSurface : baseFill)
+                    shape.fill(theme.cardSurface)
                     if isActive {
-                        shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
+                        shape.fill(theme.accentFill.opacity(theme.isDark ? 0.14 : 0.08))
                     }
                 }
             )
+            .overlay(alignment: .leading) {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(theme.accentFill)
+                        .frame(width: 3)
+                        .padding(.vertical, 10)
+                        .padding(.leading, 4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .clipShape(shape)
             .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
             .contentShape(shape)
@@ -212,7 +219,7 @@ public struct ProxyNodeCard: View {
                 .padding(.leading, 2)
                 .padding(.bottom, 0)
                 #else
-                .padding(.leading, 8)
+                .padding(.leading, 10)
                 .padding(.bottom, 6)
                 #endif
             }

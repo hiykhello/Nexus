@@ -27,8 +27,8 @@ internal enum LogSeverityFormatting {
     }
 }
 
-/// FlClash `14pt` tonal log row card with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge
-/// and zero left edge vertical bars.
+/// Concentric `12pt` tonal log row card inside the `16pt` log container,
+/// with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge and zero left edge vertical bars.
 internal struct LogRowCard: View {
     let entry: LogRingEntry
     @Environment(\.nexusTheme) private var theme
@@ -41,7 +41,7 @@ internal struct LogRowCard: View {
     var body: some View {
         let tint = theme.logLevelColor(entry.level)
         let badge = LogSeverityFormatting.shortBadge(entry.level)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
 
         HStack(alignment: .top, spacing: 8) {
             Text(badge)

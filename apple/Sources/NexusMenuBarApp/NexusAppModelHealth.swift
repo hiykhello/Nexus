@@ -26,7 +26,6 @@ extension NexusAppModel {
         } else {
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
-            recordSparklineOnset("重载")
             statusSummary = "已重载"
         }
     }
@@ -152,11 +151,9 @@ extension NexusAppModel {
             guard persisted, isStillCurrent() else { return }
 
             let previousGroup = groups.first(where: { $0.tag == group })
-            var onsetTitle = workspace.targetDisplayName(for: member)
             if let idx = groups.firstIndex(where: { $0.tag == group }) {
                 let current = groups[idx]
                 let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
-                if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
                 groups[idx] = OutboundGroupSnapshot(
                     tag: current.tag,
                     displayName: current.displayName,
@@ -170,7 +167,6 @@ extension NexusAppModel {
 
             guard isRunning else {
                 actionErrorMessage = nil
-                recordSparklineOnset(onsetTitle)
                 return
             }
 
@@ -178,14 +174,12 @@ extension NexusAppModel {
                 try await httpControl.selectGroup(tag: group, member: member)
                 guard isStillCurrent() else { return }
                 actionErrorMessage = nil
-                recordSparklineOnset(onsetTitle)
             } catch {
                 guard isStillCurrent() else { return }
                 do {
                     _ = try await session.selectOutbound(group: group, member: member)
                     guard isStillCurrent() else { return }
                     actionErrorMessage = nil
-                    recordSparklineOnset(onsetTitle)
                 } catch {
                     guard isStillCurrent() else { return }
                     if let previousGroup, let idx = groups.firstIndex(where: { $0.tag == group }) {

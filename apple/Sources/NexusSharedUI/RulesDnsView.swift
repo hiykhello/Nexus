@@ -207,10 +207,11 @@ public struct RulesDnsView: View {
 
     private var routingSubtabBar: some View {
         let outerShape = RoundedRectangle(cornerRadius: NexusCornerRadius.modeBar, style: .continuous)
-        let trackShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let trackShape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let pillShape = RoundedRectangle(cornerRadius: NexusCornerRadius.control, style: .continuous)
         let increased = contrast == .increased
 
-        return HStack(spacing: 4) {
+        return HStack(spacing: 3) {
             ForEach(RoutingSubtab.allCases) { tab in
                 let isSelected = subtab == tab
                 Button {
@@ -242,9 +243,9 @@ public struct RulesDnsView: View {
                     #endif
                     .background(
                         isSelected ? theme.accentFill : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        in: pillShape
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .contentShape(pillShape)
                 }
                 .buttonStyle(.plain)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
@@ -253,7 +254,7 @@ public struct RulesDnsView: View {
         }
         .padding(3)
         .background(theme.wellSurface, in: trackShape)
-        .padding(6)
+        .padding(4)
         .background(theme.cardSurface, in: outerShape)
         .overlay(
             outerShape.strokeBorder(

@@ -202,7 +202,6 @@ extension NexusAppModel {
             if !isStorageBlocked { _ = try? await telStore.setOutboundMode(updated.mode) }
             if !isStorageBlocked { actionErrorMessage = nil }
             let title = NexusDisplayCopy.outboundModeTitle(updated.mode)
-            recordSparklineOnset(title)
             statusSummary = "\(title)模式"
         } catch {
             guard let reverted = outboundModeTransition.rollback(for: gen) else { return }
@@ -319,12 +318,10 @@ extension NexusAppModel {
         do {
             try await httpControl.resetGroupAuto(tag: group)
             actionErrorMessage = nil
-            recordSparklineOnset("自动")
         } catch {
             do {
                 _ = try await session.resetGroupAuto(group: group)
                 actionErrorMessage = nil
-                recordSparklineOnset("自动")
             } catch {
                 actionErrorMessage = "恢复自动失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }

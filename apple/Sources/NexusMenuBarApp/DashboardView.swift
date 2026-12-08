@@ -320,9 +320,6 @@ private struct OverviewHeroLeaf: View {
             onOpenProxies: {
                 model.proxiesSubtab = .groups
                 model.selectedSection = .proxies
-            },
-            onOpenInbounds: {
-                model.selectedSection = .settings
             }
         )
     }
@@ -418,17 +415,12 @@ private struct OverviewLiveMetricsLeaf: View {
 
     var body: some View {
         OverviewMetricsSection(
-            metrics: model.metrics,
             isRunning: model.isRunning,
             rxHistory: model.rxHistory,
             txHistory: model.txHistory,
             rxRateBytesPerSec: model.rxRateBytesPerSec,
             txRateBytesPerSec: model.txRateBytesPerSec,
-            compact: false,
-            onTapConnections: {
-                model.trafficSubtab = .connections
-                model.selectedSection = .traffic
-            }
+            compact: false
         )
     }
 }

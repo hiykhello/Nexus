@@ -5,9 +5,9 @@ import SwiftUI
 import NexusCoreBridge
 import NexusSharedUI
 
-/// FlClash continuous-corner Bento macOS MenuBarExtra popover:
-/// - Soft tonal neutral canvas (`canvasBackground`) with `18pt` continuous Bento cards
-/// - Hero card with status capsule, active exit headline, RTT readout, and compact circular Start/Stop button
+/// Sage-Neutral continuous-corner macOS MenuBarExtra popover:
+/// - Soft tonal neutral canvas (`canvasBackground`) with `12pt` border-first cards
+/// - Hero card with status capsule, active exit headline, RTT readout, and crisp circular `power` toggle
 /// - Concentric `OutboundModeBar` (`规则 | 全局 | 直连`)
 /// - Active group quick picker (normalizing canonical `proxy` -> `默认`, zero `"Proxy"` noise)
 /// - Clean footer actions (`打开主窗口` / `退出`)
@@ -104,11 +104,6 @@ struct MenuBarPopoverView: View {
         let statusBg: Color = (model.isRunning || hasNonStorageError)
             ? statusTint.opacity(theme.pillFillOpacity)
             : theme.wellSurface
-        let haloColor: Color = hasNonStorageError
-            ? theme.danger.opacity(0.18)
-            : model.isRunning
-                ? theme.accentFill.opacity(theme.isDark ? 0.22 : 0.14)
-                : theme.wellSurface
 
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 7) {
@@ -142,42 +137,20 @@ struct MenuBarPopoverView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            ZStack {
-                Circle()
-                    .fill(haloColor)
-                    .frame(width: 52, height: 52)
-                    .accessibilityHidden(true)
-
-                Button {
-                    Task { await model.toggleRunning() }
-                } label: {
-                    Image(systemName: hasNonStorageError ? "arrow.clockwise" : (model.isRunning ? "stop.fill" : "play.fill"))
-                        .font(.system(size: 16, weight: .bold))
-                        .offset(x: (!model.isRunning && !hasNonStorageError) ? 1.5 : 0)
-                        .foregroundStyle(
-                            hasNonStorageError
-                                ? Color.white
-                                : (model.isRunning ? theme.accentFillInk : theme.accentText)
-                        )
-                        .frame(width: 42, height: 42)
-                        .background(
-                            hasNonStorageError
-                                ? theme.dangerFill
-                                : (model.isRunning ? theme.accentFill : theme.cardSurface),
-                            in: Circle()
-                        )
-                        .overlay(
-                            Circle().strokeBorder(
-                                (!model.isRunning && !hasNonStorageError)
-                                    ? (increased ? theme.strongBorder : theme.hairlineBorder)
-                                    : Color.clear,
-                                lineWidth: increased ? 1.5 : 1
-                            )
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.isRunning ? "停止服务" : "启动服务")
+            Button {
+                Task { await model.toggleRunning() }
+            } label: {
+                Image(systemName: hasNonStorageError ? "arrow.clockwise" : "power")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
             }
+            .buttonStyle(
+                PopoverPowerButtonStyle(
+                    isRunning: model.isRunning,
+                    hasError: hasNonStorageError
+                )
+            )
+            .accessibilityLabel(hasNonStorageError ? "重试连接" : (model.isRunning ? "停止服务" : "启动服务"))
         }
         .padding(14)
         .background(theme.cardSurface, in: shape)
@@ -277,6 +250,70 @@ struct MenuBarPopoverView: View {
             .buttonStyle(.plain)
         }
         .padding(.top, 2)
+    }
+}
+
+private struct PopoverPowerButtonStyle: ButtonStyle {
+    let isRunning: Bool
+    let hasError: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        PopoverPowerButtonBody(
+            configuration: configuration,
+            isRunning: isRunning,
+            hasError: hasError
+        )
+    }
+}
+
+private struct PopoverPowerButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isRunning: Bool
+    let hasError: Bool
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusTheme) private var theme
+    @State private var isHovered = false
+
+    private var fillColor: Color {
+        if hasError { return theme.dangerFill }
+        if isRunning { return theme.accentFill }
+        return isHovered ? theme.insetSurface : theme.wellSurface
+    }
+
+    private var inkColor: Color {
+        if hasError { return Color.white }
+        if isRunning { return theme.accentFillInk }
+        return theme.secondaryInk
+    }
+
+    private var scaleFactor: CGFloat {
+        if reduceMotion { return 1.0 }
+        if configuration.isPressed { return 0.94 }
+        if isHovered { return 1.025 }
+        return 1.0
+    }
+
+    var body: some View {
+        let increased = contrast == .increased
+        configuration.label
+            .foregroundStyle(inkColor)
+            .frame(width: 44, height: 44)
+            .background(fillColor, in: Circle())
+            .overlay(
+                Circle().strokeBorder(
+                    (!isRunning && !hasError)
+                        ? (increased ? theme.strongBorder : theme.hairlineBorder)
+                        : Color.clear,
+                    lineWidth: increased ? 1.5 : 1.25
+                )
+            )
+            .contentShape(Circle())
+            .onHover { isHovered = $0 }
+            .scaleEffect(scaleFactor)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
     }
 }
 #endif

@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// FlClash concentric `OutboundModeBar` Bento Card (`22pt` continuous card):
+/// Concentric `OutboundModeBar` (`regular`: `16pt -> 12pt -> 9pt`; `compact`: `12pt -> 9pt`):
 /// hosts `规则 | 全局 | 直连` concentric pill buttons with solid primary active fill.
 public struct OutboundModeBar: View {
     public let outboundMode: String
@@ -32,47 +32,65 @@ public struct OutboundModeBar: View {
     }
 
     public var body: some View {
-        let outerRadius: CGFloat = compact ? NexusCornerRadius.tile : NexusCornerRadius.modeBar
-        let outerShape = RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-        let trackShape = RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous)
         let increased = contrast == .increased
         let hideLeadingTitle = compact || dynamicTypeSize.isAccessibilitySize
 
-        HStack(spacing: 14) {
-            if !hideLeadingTitle {
-                HStack(spacing: 7) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.secondaryInk)
-                        .accessibilityHidden(true)
-                    Text("出站模式")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineLimit(1)
-                }
-                .padding(.leading, 10)
-            }
+        Group {
+            if compact {
+                let wellShape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+                modeButtonsRow
+                    .padding(3)
+                    .background(theme.wellSurface, in: wellShape)
+                    .overlay(
+                        wellShape.strokeBorder(
+                            increased ? theme.strongBorder : theme.hairlineBorder,
+                            lineWidth: increased ? 1.5 : 0.75
+                        )
+                    )
+            } else {
+                let outerShape = RoundedRectangle(cornerRadius: NexusCornerRadius.modeBar, style: .continuous)
+                let trackShape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+                HStack(spacing: 14) {
+                    if !hideLeadingTitle {
+                        HStack(spacing: 7) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                                .accessibilityHidden(true)
+                            Text("出站模式")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                                .lineLimit(1)
+                        }
+                        .padding(.leading, 10)
+                    }
 
-            HStack(spacing: 4) {
-                modeButton(mode: "rule", title: "规则", systemImage: "list.bullet.rectangle")
-                modeButton(mode: "global", title: "全局", systemImage: "globe")
-                modeButton(mode: "direct", title: "直连", systemImage: "arrow.up.right")
+                    modeButtonsRow
+                        .padding(3)
+                        .background(theme.wellSurface, in: trackShape)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(4)
+                .background(theme.cardSurface, in: outerShape)
+                .overlay(
+                    outerShape.strokeBorder(
+                        increased ? theme.strongBorder : theme.hairlineBorder,
+                        lineWidth: increased ? 1.5 : 0.75
+                    )
+                )
             }
-            .padding(3)
-            .background(theme.wellSurface, in: trackShape)
-            .frame(maxWidth: .infinity)
         }
-        .padding(compact ? 6 : 7)
-        .background(theme.cardSurface, in: outerShape)
-        .overlay(
-            outerShape.strokeBorder(
-                increased ? theme.strongBorder : theme.hairlineBorder,
-                lineWidth: increased ? 1.5 : 0.75
-            )
-        )
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: normalizedMode)
         #endif
+    }
+
+    private var modeButtonsRow: some View {
+        HStack(spacing: 3) {
+            modeButton(mode: "rule", title: "规则", systemImage: "list.bullet.rectangle")
+            modeButton(mode: "global", title: "全局", systemImage: "globe")
+            modeButton(mode: "direct", title: "直连", systemImage: "arrow.up.right")
+        }
     }
 
     private func modeButton(mode: String, title: String, systemImage: String) -> some View {
@@ -104,7 +122,7 @@ public struct OutboundModeBar: View {
         .buttonStyle(
             FlClashModePillButtonStyle(
                 isSelected: isSelected,
-                cornerRadius: compact ? 10 : 13
+                cornerRadius: NexusCornerRadius.control
             )
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])

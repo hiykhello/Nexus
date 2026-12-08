@@ -31,8 +31,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
     public let txWave: Color
     public let pillFillOpacity: Double
 
-    public var meterOpacity: Double { isDark ? 0.075 : 0.055 }
-
     private static func color(_ rgb: NexusThemeRGB) -> Color {
         Color(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
     }
@@ -248,32 +246,4 @@ private struct NexusSurfaceButtonBody: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: configuration.isPressed)
     }
 }
-
-/// Native SwiftUI segmented theme preset picker (`跟随系统 | 浅色 | 深色 | 琥珀`).
-public struct ThemeSwatchPickerView: View {
-    public let selected: NexusThemePreset
-    public let onSelect: (NexusThemePreset) -> Void
-
-    public init(selected: NexusThemePreset, onSelect: @escaping (NexusThemePreset) -> Void) {
-        self.selected = selected
-        self.onSelect = onSelect
-    }
-
-    public var body: some View {
-        Picker("主题", selection: Binding(
-            get: { selected },
-            set: { onSelect($0) }
-        )) {
-            ForEach(NexusThemePreset.allCases) { preset in
-                Text(preset.displayTitle).tag(preset)
-            }
-        }
-        .pickerStyle(.segmented)
-        #if os(iOS)
-        .sensoryFeedback(.selection, trigger: selected)
-        #endif
-    }
-}
-
-public typealias ThemePresetPickerBar = ThemeSwatchPickerView
 #endif

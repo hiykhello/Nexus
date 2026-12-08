@@ -223,7 +223,6 @@ extension NexusAppModel {
         if isRunning {
             await reloadConfig()
         }
-        recordSparklineOnset(workspace.activeRoutingScheme().name)
     }
 
     func createRoutingScheme(name: String) async {

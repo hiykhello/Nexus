@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Reusable FlClash Material You Bento pill search input (`theme.wellSurface` Capsule).
+/// Reusable concentric `10pt` continuous search input (`theme.wellSurface` + hairline border).
 public struct NexusBentoSearchField: View {
     public let placeholder: String
     @Binding public var text: String
@@ -11,6 +11,7 @@ public struct NexusBentoSearchField: View {
     public let focus: FocusState<Bool>.Binding?
     public let onSubmit: (() -> Void)?
 
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
     public init(
@@ -28,6 +29,8 @@ public struct NexusBentoSearchField: View {
     }
 
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let increased = contrast == .increased
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.caption.weight(.semibold))
@@ -57,7 +60,13 @@ public struct NexusBentoSearchField: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(theme.wellSurface, in: Capsule())
+        .background(theme.wellSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder,
+                lineWidth: increased ? 1.5 : 0.75
+            )
+        )
     }
 
     @ViewBuilder
@@ -189,7 +198,7 @@ public struct NexusBentoKpiCard: View {
     }
 }
 
-/// `18pt` continuous-corner `wellSurface` inset group used inside `26pt` Bento cards and sheets.
+/// `12pt` continuous-corner `wellSurface` inset group with subtle hairline border used inside `16pt` cards and sheets.
 public struct NexusBentoInsetGroup<Content: View>: View {
     public let padding: CGFloat
     public let content: Content
@@ -211,7 +220,10 @@ public struct NexusBentoInsetGroup<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.wellSurface, in: shape)
         .overlay(
-            shape.strokeBorder(increased ? theme.strongBorder : Color.clear, lineWidth: 1.5)
+            shape.strokeBorder(
+                increased ? theme.strongBorder : theme.hairlineBorder.opacity(0.65),
+                lineWidth: increased ? 1.5 : 0.75
+            )
         )
     }
 }

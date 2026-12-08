@@ -23,7 +23,6 @@ public struct CurrentOutboundCard: View {
     public let onSelectMode: ((String) -> Void)?
     public let onProbeActive: (() -> Void)?
     public let onOpenProxies: (() -> Void)?
-    public let onOpenInbounds: (() -> Void)?
 
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -44,8 +43,7 @@ public struct CurrentOutboundCard: View {
         onToggleRunning: (() -> Void)? = nil,
         onSelectMode: ((String) -> Void)? = nil,
         onProbeActive: (() -> Void)? = nil,
-        onOpenProxies: (() -> Void)? = nil,
-        onOpenInbounds: (() -> Void)? = nil
+        onOpenProxies: (() -> Void)? = nil
     ) {
         self.activeProfileName = activeProfileName
         self.activeRttMs = activeRttMs
@@ -62,7 +60,6 @@ public struct CurrentOutboundCard: View {
         self.onSelectMode = onSelectMode
         self.onProbeActive = onProbeActive
         self.onOpenProxies = onOpenProxies
-        self.onOpenInbounds = onOpenInbounds
     }
 
     private var normalizedMode: String {

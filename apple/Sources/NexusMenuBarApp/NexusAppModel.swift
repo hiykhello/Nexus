@@ -78,7 +78,6 @@ final class NexusAppModel {
     var txRateBytesPerSec: Double = 0
     var rxHistory: [Double] = Array(repeating: 0, count: 24)
     var txHistory: [Double] = Array(repeating: 0, count: 24)
-    var sparklineOnsetTracker = SparklineOnsetTracker(capacity: 24)
 
     var network = AppleNetworkSnapshot(
         interfaceName: nil,
@@ -223,14 +222,6 @@ final class NexusAppModel {
 
     func closeCommandPalette() {
         showCommandPalette = false
-    }
-
-    func recordSparklineOnset(_ label: String) {
-        sparklineOnsetTracker.record(label: label, at: max(0, rxHistory.count - 1))
-    }
-
-    var sparklineOnsets: [SparklineOnsetMarker] {
-        sparklineOnsetTracker.markers
     }
 
     var effectiveGroups: [OutboundGroupSnapshot] {

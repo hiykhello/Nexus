@@ -252,7 +252,6 @@ public struct ProxiesGroupsView: View {
                                     isActive: member.name == group.active,
                                     canSelect: group.supportsManualSelection,
                                     isProbing: probingOutbounds.contains(member.name),
-                                    nestedInBento: false,
                                     onSelect: { onSelectMember(group.tag, member.name) },
                                     onProbe: { onProbeOutbound(member.name) }
                                 )
@@ -347,7 +346,7 @@ public struct ProxiesGroupsView: View {
                 ForEach(resolvedGroups) { group in
                     let isSelected = activeTag == group.tag
                     let miniSummary = GroupLatencySummary.compute(members: group.members)
-                    let pillShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    let pillShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
                     Button {
                         selectedGroupTag = group.tag
                     } label: {
@@ -379,8 +378,9 @@ public struct ProxiesGroupsView: View {
                                 lineWidth: (isSelected || increased) ? 1.5 : 0.75
                             )
                         )
+                        .contentShape(pillShape)
                     }
-                    .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 14))
+                    .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 10))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
