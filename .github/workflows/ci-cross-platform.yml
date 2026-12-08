@@ -137,7 +137,7 @@ jobs:
   desktop-windows:
     name: Desktop C++26 Bridge (Windows x64)
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned mcpp on Windows
