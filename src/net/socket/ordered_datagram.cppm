@@ -12,6 +12,8 @@ export namespace net::stream_datagrams {
         std::vector<UdpEndpoint> candidates;
         std::optional<std::size_t> rule{};
         std::optional<std::vector<std::uint8_t>> dns_reply;
+        std::optional<std::string> resolved_domain{};
+        std::uint16_t resolved_port = 0;
     };
     using OrderedSniffer=functional::move_only_function<capy::task<sniff::QuicProbeResult>(
         std::chrono::steady_clock::time_point) const>;

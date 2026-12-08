@@ -266,8 +266,11 @@ namespace relay {
                             }
                             if (step->kind == rules::ProgramPreflightKind::exhausted) break;
                             auto action = *step->step;
-                            if (action.action.kind == rules::ProgramActionKind::reject) { if (input.route_mode != rules::RouteMode::rule) break; valid = false; break; }
                             if (action.action.kind == rules::ProgramActionKind::hijack_dns) {
+                                if (auto timeout = action.action.connect_timeout_ms) {
+                                    resolution.deadline = ingress.limit_route(std::chrono::milliseconds(timeout));
+                                    if (Clock::now() >= resolution.deadline) { valid = false; break; }
+                                }
                                 auto response = co_await hijack_dns_query(session, context, packet->data, source, resolution.deadline);
                                 while (response && !session.closed && !resolution.canceled && Clock::now() < resolution.deadline) {
                                     auto queued = ingress.reply_route(*response);
@@ -277,18 +280,29 @@ namespace relay {
                                 }
                                 valid = false; break;
                             }
-                            if (auto timeout = action.action.connect_timeout_ms) {
-                                resolution.deadline = ingress.limit_route(std::chrono::milliseconds(timeout));
-                                if (Clock::now() >= resolution.deadline) { valid = false; break; }
-                            }
-                            if (action.action.kind == rules::ProgramActionKind::route || action.action.kind == rules::ProgramActionKind::bypass) {
+                            if (action.action.kind == rules::ProgramActionKind::reject ||
+                                action.action.kind == rules::ProgramActionKind::route ||
+                                action.action.kind == rules::ProgramActionKind::bypass) {
+                                if (input.route_mode != rules::RouteMode::rule) break;
+                                if (action.action.kind == rules::ProgramActionKind::reject) { valid = false; break; }
+                                if (auto timeout = action.action.connect_timeout_ms) {
+                                    resolution.deadline = ingress.limit_route(std::chrono::milliseconds(timeout));
+                                    if (Clock::now() >= resolution.deadline) { valid = false; break; }
+                                }
                                 if (action.action.udp_disable_domain_unmapping) udp_disable_unmapping = true;
                                 selected = action.action.outbound;
                                 route_rule = action.rule_index;
                                 break;
                             }
+                            if (input.route_mode == rules::RouteMode::rule) {
+                                if (auto timeout = action.action.connect_timeout_ms) {
+                                    resolution.deadline = ingress.limit_route(std::chrono::milliseconds(timeout));
+                                    if (Clock::now() >= resolution.deadline) { valid = false; break; }
+                                }
+                            }
                             if (action.action.kind == rules::ProgramActionKind::route_options) {
-                                if (action.action.udp_disable_domain_unmapping) udp_disable_unmapping = true;
+                                if (input.route_mode == rules::RouteMode::rule && action.action.udp_disable_domain_unmapping)
+                                    udp_disable_unmapping = true;
                                 if (!cursor.complete(action)) { valid = false; break; }
                             } else if (action.action.kind == rules::ProgramActionKind::resolve) {
                                 ResolveOverride ov{action.action.resolve_strategy, action.action.resolve_server, action.action.resolve_disable_cache, action.action.resolve_rewrite_ttl};
@@ -303,7 +317,8 @@ namespace relay {
                                 auto allowed = [&](rules::Protocol p) {
                                     return action.action.sniff_protocols == 0 || (action.action.sniff_protocols & rules::protocol_mask(p)) != 0;
                                 };
-                                if (action.action.sniff_override_destination) override_with_sniff = true;
+                                if (action.action.sniff_override_destination && input.route_mode == rules::RouteMode::rule)
+                                    override_with_sniff = true;
                                 auto query = allowed(rules::Protocol::dns) ? dns::parse_query(packet->data)
                                     : std::expected<dns::QueryMessage, dns::MessageError>(std::unexpected(dns::MessageError::truncated));
                                 input.sniffed_domain.reset();

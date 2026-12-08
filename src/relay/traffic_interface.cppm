@@ -111,6 +111,7 @@ namespace relay {
         auto snapshot() const -> TrafficSnapshot;
         auto request_close(std::uint64_t id) -> TrafficCloseRequest;
         auto close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound = {}) -> std::size_t;
+        auto set_close_wake(void* ctx, void (*fn)(void*) noexcept) noexcept -> void;
     private:
         static constexpr std::size_t kSlotChunkSize = 64;
         struct SlotChunk { std::array<Slot, kSlotChunkSize> slots; };
@@ -119,8 +120,9 @@ namespace relay {
         std::vector<Slot*> free_, active_;
         std::vector<std::shared_ptr<TrafficRegistry>> children_;
         TrafficBytes finished_;
-        std::uint64_t next_id_ = 1;
         std::uint64_t topology_epoch_ = 0;
+        void* close_wake_ctx_ = nullptr;
+        void (*close_wake_fn_)(void*) noexcept = nullptr;
     };
 
     export class TrafficRegistration {

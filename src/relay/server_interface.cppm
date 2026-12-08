@@ -291,7 +291,9 @@ export namespace relay {
         [[nodiscard]] auto traffic_snapshot() const -> TrafficSnapshot;
         [[nodiscard]] auto request_traffic_close(std::uint64_t id) -> TrafficCloseRequest;
         [[nodiscard]] auto close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound = {}) -> std::size_t;
+        auto set_traffic_close_wake(void* ctx, void (*fn)(void*) noexcept) noexcept -> void;
         auto set_find_process(bool enabled) noexcept -> void;
+        [[nodiscard]] auto find_process() const noexcept -> bool { return find_process_enabled; }
         auto set_group_hooks(std::shared_ptr<GroupRuntimeHooks> hooks) noexcept -> void;
         auto process_traffic_closes() -> void;
         auto begin_drain() noexcept -> void;

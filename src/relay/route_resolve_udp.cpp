@@ -15,9 +15,9 @@ import sniff.udp_quic;
 
 namespace relay {
     auto ordered_datagram_router(Session& session, corosio::io_context& context, std::optional<net::UdpEndpoint> source,
-        std::optional<bool> fakeip_alias)
+        std::optional<bool> fakeip_alias, bool skip_proxy_resolve)
         -> net::stream_datagrams::OrderedRouter {
-        return [&session, &context, source, fakeip_alias](net::ProxyAddress const& target, std::span<std::uint8_t const> payload, Clock::time_point received,
+        return [&session, &context, source, fakeip_alias, skip_proxy_resolve](net::ProxyAddress const& target, std::span<std::uint8_t const> payload, Clock::time_point received,
             Clock::time_point& deadline, net::stream_datagrams::OrderedSniffer const& inspect)
             -> capy::task<std::optional<net::stream_datagrams::OrderedSelection>> {
             auto const* ordered = session.ordered_tcp;
@@ -100,15 +100,11 @@ namespace relay {
                 }
                 if (step->kind == rules::ProgramPreflightKind::exhausted) break;
                 auto action = *step->step;
-                if (action.action.kind == rules::ProgramActionKind::reject) {
-                    if (input.route_mode != rules::RouteMode::rule) break;
-                    co_return std::nullopt;
-                }
-                if (auto timeout = action.action.connect_timeout_ms) {
-                    deadline = std::min(deadline, received + std::chrono::milliseconds(timeout));
-                    if (Clock::now() >= deadline) co_return std::nullopt;
-                }
                 if (action.action.kind == rules::ProgramActionKind::hijack_dns) {
+                    if (auto timeout = action.action.connect_timeout_ms) {
+                        deadline = std::min(deadline, received + std::chrono::milliseconds(timeout));
+                        if (Clock::now() >= deadline) co_return std::nullopt;
+                    }
                     if (!source || fakeip_alias == true) co_return std::nullopt;
                     auto credit = session.reserve_principal_datagram(true, payload.size());
                     if (!credit) co_return std::nullopt;
@@ -120,14 +116,28 @@ namespace relay {
                     co_return net::stream_datagrams::OrderedSelection{.outbound = 0, .rule = action.rule_index,
                         .dns_reply = std::move(reply)};
                 }
-                if (action.action.kind == rules::ProgramActionKind::route || action.action.kind == rules::ProgramActionKind::bypass) {
+                if (action.action.kind == rules::ProgramActionKind::reject ||
+                    action.action.kind == rules::ProgramActionKind::route ||
+                    action.action.kind == rules::ProgramActionKind::bypass) {
+                    if (input.route_mode != rules::RouteMode::rule) break;
+                    if (action.action.kind == rules::ProgramActionKind::reject) co_return std::nullopt;
+                    if (auto timeout = action.action.connect_timeout_ms) {
+                        deadline = std::min(deadline, received + std::chrono::milliseconds(timeout));
+                        if (Clock::now() >= deadline) co_return std::nullopt;
+                    }
                     capture_override(action.action);
                     selected = action.action.outbound;
                     route_rule = action.rule_index;
                     break;
                 }
+                if (input.route_mode == rules::RouteMode::rule) {
+                    if (auto timeout = action.action.connect_timeout_ms) {
+                        deadline = std::min(deadline, received + std::chrono::milliseconds(timeout));
+                        if (Clock::now() >= deadline) co_return std::nullopt;
+                    }
+                }
                 if (action.action.kind == rules::ProgramActionKind::route_options) {
-                    capture_override(action.action);
+                    if (input.route_mode == rules::RouteMode::rule) capture_override(action.action);
                     if (!cursor.complete(action)) co_return std::nullopt;
                 } else if (action.action.kind == rules::ProgramActionKind::resolve) {
                     ResolveOverride ov{action.action.resolve_strategy, action.action.resolve_server, action.action.resolve_disable_cache, action.action.resolve_rewrite_ttl};
@@ -140,7 +150,8 @@ namespace relay {
                     auto allowed = [&](rules::Protocol p) {
                         return action.action.sniff_protocols == 0 || (action.action.sniff_protocols & rules::protocol_mask(p)) != 0;
                     };
-                    if (action.action.sniff_override_destination) override_with_sniff = true;
+                    if (action.action.sniff_override_destination && input.route_mode == rules::RouteMode::rule)
+                        override_with_sniff = true;
                     auto query = allowed(rules::Protocol::dns) ? dns::parse_query(payload)
                         : std::expected<dns::QueryMessage, dns::MessageError>(std::unexpected(dns::MessageError::truncated));
                     input.sniffed_domain.reset();
@@ -184,6 +195,30 @@ namespace relay {
             } else if (session.route_snapshot)
                 selected = session.route_snapshot->matcher.choose_outbound(selected, domain.value_or(input.ip.value_or("")));
             if (selected == 1) co_return std::nullopt;
+            if (skip_proxy_resolve && selected >= 2) {
+                auto const port = ov_port ? ov_port : target.port;
+                if (ov_addr) {
+                    if (auto literal = platform::parse_ip_address(*ov_addr)) {
+                        net::stream_datagrams::OrderedSelection result{selected, {}, route_rule, {}, std::nullopt, port};
+                        net::UdpEndpoint peer{literal->size == 4 ? std::uint8_t{4} : std::uint8_t{6}, {}, port};
+                        std::copy_n(literal->bytes.begin(), literal->size, peer.address.begin());
+                        result.candidates.push_back(peer);
+                        co_return result;
+                    }
+                    co_return net::stream_datagrams::OrderedSelection{selected, {}, route_rule, {}, *ov_addr, port};
+                }
+                if (domain) {
+                    net::stream_datagrams::OrderedSelection result{selected, {}, route_rule, {}, std::string(*domain), port};
+                    for (auto const& endpoint : endpoints) {
+                        if (endpoint.address().is_v6() && endpoint.address().to_v6().scope_id()) continue;
+                        net::UdpEndpoint peer{endpoint.address().is_v4() ? std::uint8_t{4} : std::uint8_t{6}, {}, port};
+                        if (peer.family == 4) { auto bytes = endpoint.address().to_v4().to_bytes(); std::ranges::copy(bytes, peer.address.begin()); }
+                        else { auto bytes = endpoint.address().to_v6().to_bytes(); std::ranges::copy(bytes, peer.address.begin()); }
+                        result.candidates.push_back(peer);
+                    }
+                    co_return result;
+                }
+            }
             if (ov_addr) {
                 auto port = ov_port ? ov_port : target.port;
                 if (auto literal = platform::parse_ip_address(*ov_addr)) {

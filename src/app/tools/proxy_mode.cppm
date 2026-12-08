@@ -19,7 +19,8 @@ export namespace cli::run_detail {
             if (auto const& saved = state.route_mode(); saved.has_value()) {
                 if (auto parsed = rules::parse_route_mode(saved->mode)) {
                     shared->mode.store(*parsed, std::memory_order_release);
-                    if (*parsed == rules::RouteMode::global && !saved->global_outbound.empty())
+                    if (!saved->global_outbound.empty() &&
+                        (*parsed == rules::RouteMode::global || saved->global_outbound != resolve_global(cfg, {}).second))
                         explicit_global_outbound_ = saved->global_outbound;
                 }
             }
@@ -132,11 +133,8 @@ export namespace cli::run_detail {
                 next_global = *idx;
                 next_name = std::string(args[2]);
                 next_explicit = next_name;
-            } else if (*parsed == rules::RouteMode::global && running) {
+            } else if (running) {
                 std::tie(next_global, next_name) = resolve_global(*running, explicit_global_outbound_);
-            } else if (*parsed == rules::RouteMode::rule) {
-                next_explicit.clear();
-                if (running) std::tie(next_global, next_name) = resolve_global(*running, {});
             }
             // Persist snapshot BEFORE publishing to data-plane workers so a failed
             // save never opens a window where concurrent connections dial the new mode.

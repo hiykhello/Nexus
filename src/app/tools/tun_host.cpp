@@ -34,8 +34,6 @@ import cli.tun_redirect_config;
 import cli.tun_device_runtime;
 import cli.tun_event_wait;
 import packet.fd;
-import packet.tun_network_darwin;
-import packet.tun_network_windows;
 import tcp.connection;
 import tcp.table;
 import tcp.engine;
@@ -207,6 +205,11 @@ namespace cli::tun_enabled {
         if (auto err = init_engines_and_spawn(); !err) return std::unexpected(err.error());
         bridge_handle = std::move(bridge);
         events.start(routing.executor_context(), -1);
+        routing.set_traffic_close_wake(this, [](void* ctx) noexcept {
+            auto* h = static_cast<TunHost*>(ctx);
+            h->close_wake_.store(true, std::memory_order_release);
+            h->events.notify_async();
+        });
         bridge_handle->set_wake_callback([](void* ctx) noexcept { static_cast<TunEventWait*>(ctx)->notify_async(); }, &events);
         worker = std::thread([this] { pump_loop(); });
         rollback.started = true;
@@ -221,7 +224,12 @@ namespace cli::tun_enabled {
         if (!name) return std::unexpected(std::move(name.error()));
         if (auto err = init_engines_and_spawn(); !err) return std::unexpected(err.error());
         if (auto st = device.activate_strict_policy(); !st) return std::unexpected(std::move(st.error()));
-        events.start(routing.executor_context(), device.native_fd(), device.uring_fd());
+        events.start(routing.executor_context(), device.native_fd(), device.uring_fd(), device.read_wait_handle());
+        routing.set_traffic_close_wake(this, [](void* ctx) noexcept {
+            auto* h = static_cast<TunHost*>(ctx);
+            h->close_wake_.store(true, std::memory_order_release);
+            h->events.notify_async();
+        });
         worker = std::thread([this] { pump_loop(); });
         rollback.started = true;
         return *name;
@@ -272,7 +280,11 @@ namespace cli::tun_enabled {
                 }
                 active_flows.store(tcp4_flows.size() + tcp6_flows.size() +
                     udp4_direct.size() + udp6_direct.size() +
-                    udp4_proxy.size() + udp6_proxy.size(), std::memory_order_release);
+                    udp4_proxy.size() + udp6_proxy.size()
+#ifdef NEXUS_ENABLE_FAKEIP
+                    + udp4_aliases.size() + udp6_aliases.size()
+#endif
+                    , std::memory_order_release);
                 if (stop_flag.load(std::memory_order_acquire)) break;
                 if (active || tx_notify.exchange(false, std::memory_order_acq_rel)) {
                     routing.poll(std::chrono::milliseconds(0));
@@ -281,7 +293,11 @@ namespace cli::tun_enabled {
                     events.arm();
                     bool no_tcp = tcp4_flows.empty() && tcp6_flows.empty();
                     bool has_udp_or_policy = !udp4_direct.empty() || !udp6_direct.empty() ||
-                        !udp4_proxy.empty() || !udp6_proxy.empty() || device.has_policy_health() || cfg.auto_redirect;
+                        !udp4_proxy.empty() || !udp6_proxy.empty() ||
+#ifdef NEXUS_ENABLE_FAKEIP
+                        !udp4_aliases.empty() || !udp6_aliases.empty() ||
+#endif
+                        device.has_policy_health() || cfg.auto_redirect;
                     auto wait_ms = no_tcp ? std::chrono::milliseconds(has_udp_or_policy ? 100 : 500)
                                           : std::chrono::milliseconds(10);
                     struct PollGuard { bool& f; ~PollGuard() { f = false; } } poll_guard{in_blocking_poll_};
@@ -300,6 +316,15 @@ namespace cli::tun_enabled {
         for (auto* flows : {&udp4_proxy, &udp6_proxy})
             for (auto& [id, slots] : *flows)
                 for (auto const& flow : slots) { flow->failed = true; flow->work.set(); flow->tunnel->cancel(); }
+#ifdef NEXUS_ENABLE_FAKEIP
+        for (auto* aliases : {&udp4_aliases, &udp6_aliases})
+            for (auto& [id, flow] : *aliases) {
+                flow->proxy_failed = true; flow->tx_work.set();
+                if (flow->tunnel) flow->tunnel->cancel();
+                flow->socket.close(); flow->session.close(); flow->pending_event.set();
+            }
+#endif
+        routing.set_traffic_close_wake(nullptr, nullptr);
         if (bridge_handle) bridge_handle->set_wake_callback(nullptr, nullptr);
         events.stop(); routing.stop();
 #ifdef NEXUS_ENABLE_FAKEIP
@@ -317,6 +342,7 @@ namespace cli::tun_enabled {
 
     auto TunHost::stop_internal() noexcept -> void {
         stop_flag.store(true, std::memory_order_release);
+        routing.set_traffic_close_wake(nullptr, nullptr);
         if (bridge_handle) bridge_handle->set_wake_callback(nullptr, nullptr);
         events.notify_async();
         if (worker.joinable()) worker.join();

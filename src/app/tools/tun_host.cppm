@@ -53,6 +53,9 @@ export namespace cli::tun_enabled {
             auto wake() noexcept -> void { read_changed.set(); write_changed.set(); }
         };
         struct UdpProxyFlow;
+#ifdef NEXUS_ENABLE_FAKEIP
+        struct UdpAliasFlow;
+#endif
         struct UdpReply {
             bool ipv6 = false;
             udp::FlowId flow = 0;
@@ -60,6 +63,9 @@ export namespace cli::tun_enabled {
             std::uint16_t source_port = 0;
             std::vector<std::uint8_t> payload;
             std::shared_ptr<UdpProxyFlow> owner;
+#ifdef NEXUS_ENABLE_FAKEIP
+            std::shared_ptr<UdpAliasFlow> alias_owner{};
+#endif
         };
         struct UdpProxyFlow {
             relay::Session session;
@@ -93,9 +99,19 @@ export namespace cli::tun_enabled {
                 std::uint64_t token = 0;
                 std::vector<std::uint8_t> payload;
             };
+            struct PendingWire {
+                std::vector<std::uint8_t> wire;
+                std::size_t payload_size = 0;
+                Clock::time_point deadline{};
+            };
             // Close the socket before the session releases its mapping lease.
             relay::Session session;
             net::UdpDialSockets socket;
+            std::unique_ptr<relay::PacketTunnel> tunnel;
+            net::DatagramFraming framing{};
+            net::ProxyAddress proxy_target{};
+            std::size_t outbound = 0;
+            bool proxy_ready = false, proxy_failed = false, needs_uot_request = false;
             net::UdpEndpoint alias, target;
             std::uint64_t route_generation = 0;
             rules::RouteMode route_mode = rules::RouteMode::rule;
@@ -103,6 +119,9 @@ export namespace cli::tun_enabled {
             containers::BoundedRing<PendingPacket, kMaxPendingPackets> pending_packets;
             std::size_t pending_bytes = 0;
             capy::async_event pending_event;
+            containers::BoundedRing<PendingWire, 64> tx_queue;
+            capy::async_event tx_work;
+            [[nodiscard]] auto ready() const noexcept -> bool { return target.port != 0 || proxy_ready; }
             UdpAliasFlow(corosio::io_context& context, platform::SocketBinding const* binding,
                 net::UdpEndpoint original) : session(context), socket(binding), alias(original) {}
         };
@@ -148,7 +167,7 @@ export namespace cli::tun_enabled {
         std::uint64_t iss_counter_ = 0;
         bool iss_seeded_ = false, in_blocking_poll_ = false;
         std::thread::id pump_thread_id_{};
-        std::atomic_bool stop_flag{false}, draining_flag{false}, failed_flag{false};
+        std::atomic_bool stop_flag{false}, draining_flag{false}, failed_flag{false}, close_wake_{false};
         std::atomic<std::size_t> active_flows{0};
         std::optional<std::string> failure_msg;
         mutable std::mutex failure_mutex;

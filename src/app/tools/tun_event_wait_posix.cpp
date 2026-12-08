@@ -59,7 +59,7 @@ namespace cli::tun_enabled {
     TunEventWait::TunEventWait() noexcept = default;
     TunEventWait::~TunEventWait() { stop(); }
 
-    auto TunEventWait::start(corosio::io_context& io, int tun_fd, int) -> void {
+    auto TunEventWait::start(corosio::io_context& io, int tun_fd, int, void*) -> void {
         if (state_ || io_) stop();
         io_ = &io;
         state_ = std::make_shared<SharedState>();

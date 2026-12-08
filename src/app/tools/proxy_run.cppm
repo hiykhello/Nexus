@@ -184,7 +184,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (auto ep_srv = init_endpoint_server(*config, *dns_transports, *shared_outbounds, network, group_hooks, 1); !ep_srv)
             return log_failure(logs, logging::Domain::proxy, "endpoint configuration failed", ep_srv.error());
         else endpoint_server = std::move(*ep_srv);
-        route_mode.restore(selector_state, *config); route_mode.attach(listeners);
+        route_mode.restore(selector_state, *config); route_mode.attach(listeners); if (endpoint_server) endpoint_server->set_runtime_mode(route_mode.shared);
         auto has_udp=uses_native_udp(*config);
         auto const udp_shards = native_udp_shard_count(shared_pool.get());
         if (has_udp && (traffic_stats || !control_socket.empty() || control_http_config))
@@ -371,10 +371,10 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             if (!persisted) return std::unexpected(std::move(persisted.error()));
             durable=*persisted; return {};
         };
-        auto staged_mode = route_mode.prepare(candidate, true);
+        auto staged_mode = route_mode.prepare(candidate, false);
         auto published=persist ? publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,
-            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr,staged_mode.next_shared,0,{},dns_messages.shared_outbounds_handle()) :
-            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr,staged_mode.next_shared,0,{},dns_messages.shared_outbounds_handle());
+            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr,route_mode.shared,0,{},dns_messages.shared_outbounds_handle()) :
+            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr,route_mode.shared,0,{},dns_messages.shared_outbounds_handle());
         if (!published) return std::unexpected(std::move(published.error()));
         route_mode.commit(std::move(staged_mode));
         if (reload_config) (void)interrupt_group_sessions(listeners, *reload_config, candidate);

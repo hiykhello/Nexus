@@ -29,6 +29,7 @@ export namespace cli::tun_enabled {
 
         [[nodiscard]] auto device_name() const noexcept -> std::string_view { return active_name; }
         [[nodiscard]] auto native_fd() const noexcept -> int { return platform_tun ? platform_tun->native_handle() : -1; }
+        [[nodiscard]] auto read_wait_handle() const noexcept -> void* { return nullptr; }
         [[nodiscard]] auto uring_fd() const noexcept -> int { return -1; }
         [[nodiscard]] auto has_uring_rx() const noexcept -> bool { return false; }
         [[nodiscard]] auto has_policy_health() const noexcept -> bool { return false; }

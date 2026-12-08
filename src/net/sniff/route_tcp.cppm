@@ -74,15 +74,18 @@ export namespace sniff {
             pending->action.kind!=rules::ProgramActionKind::resolve || step.action.kind!=rules::ProgramActionKind::resolve ||
             pending->action!=step.action)co_return std::unexpected(RouteResolveError::state);
         if(std::chrono::steady_clock::now()>=deadline)co_return std::unexpected(RouteResolveError::deadline);
-        auto domain=input.fakeip_domain ? input.fakeip_domain : input.explicit_domain;
+        auto domain=input.fakeip_domain ? input.fakeip_domain
+            : (input.explicit_domain ? input.explicit_domain : input.sniffed_domain);
         if(!domain) {
             if(!cursor.complete(step))co_return std::unexpected(RouteResolveError::state);
             co_return std::expected<void,RouteResolveError>{};
         }
-        if(!input.port || !*input.port || input.ip)co_return std::unexpected(RouteResolveError::state);
+        bool const resolving_sniffed=!input.fakeip_domain && !input.explicit_domain && input.sniffed_domain.has_value();
+        if(!input.port || !*input.port || (input.ip && !resolving_sniffed))co_return std::unexpected(RouteResolveError::state);
         auto result=co_await resolver(*domain,*input.port,deadline);
         if(!result)co_return std::unexpected(RouteResolveError::lookup);
         if(std::chrono::steady_clock::now()>=deadline)co_return std::unexpected(RouteResolveError::deadline);
+        if(resolving_sniffed && input.ip) input.ip.reset();
         if(!candidates.assign(*result,input))co_return std::unexpected(RouteResolveError::invalid_candidates);
         endpoints=std::move(*result);
         if(!cursor.complete(step))co_return std::unexpected(RouteResolveError::state);
@@ -144,10 +147,6 @@ export namespace sniff {
             if(step.action.kind==rules::ProgramActionKind::route_options)co_return finish(RouteTcpStop::options,step);
             if(step.action.kind!=rules::ProgramActionKind::sniff)co_return finish(RouteTcpStop::state_error,step);
             if(step.action.sniff_protocols==0 && input.port && is_server_first_port(*input.port)) {
-                input.sniffed_domain.reset();
-                input.client.reset();
-                input.tls_ech.reset();
-                input.protocol.reset();
                 if(!cursor.complete(step))co_return finish(RouteTcpStop::state_error,step);
                 continue;
             }
@@ -162,6 +161,10 @@ export namespace sniff {
                 allow(rules::Protocol::bittorrent,TcpProtocol::bittorrent);
                 allow(rules::Protocol::rdp,TcpProtocol::rdp);
                 allow(rules::Protocol::dns,TcpProtocol::dns);
+                if(mask==0) {
+                    if(!cursor.complete(step))co_return finish(RouteTcpStop::state_error,step);
+                    continue;
+                }
                 sniffer.set_allowed_protocols(mask);
             }
             if(step.action.sniff_override_destination) override_destination=true;

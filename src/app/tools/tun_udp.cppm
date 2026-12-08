@@ -92,6 +92,20 @@ export namespace cli::tun_enabled {
                     }
             }
             std::size_t out_idx = 0;
+            std::optional<std::size_t> route_rule;
+            std::optional<TunOwnerInfo> owner_info;
+            auto apply_owner_session = [&](relay::Session& s) {
+                if (!owner_info) return;
+                if (owner_info->uid) s.source_uid = owner_info->uid;
+                if (owner_info->gid) s.source_gid = owner_info->gid;
+                if (!owner_info->process_path.empty() || !owner_info->process_paths.empty() || !owner_info->user.empty() || !owner_info->package_name.empty()) {
+                    auto& ex = s.ensure_mutable_extras();
+                    if (!owner_info->process_path.empty()) ex.process_path = owner_info->process_path;
+                    if (!owner_info->process_paths.empty()) ex.process_paths = owner_info->process_paths;
+                    if (!owner_info->user.empty()) ex.source_user = owner_info->user;
+                    if (!owner_info->package_name.empty()) ex.package_name = owner_info->package_name;
+                }
+            };
             if (cached_out) {
                 out_idx = *cached_out;
             } else {
@@ -105,8 +119,8 @@ export namespace cli::tun_enabled {
                     return dst_text_buf;
                 };
                 auto source_bytes = std::span(key.src_ip).first(is_v6 ? 16 : 4);
-                auto owner_info = lookup_tun_owner_cached(host.udp_owner_cache, now, source_bytes, key.src_port,
-                    dst_bytes, remote.port, policy, ordered);
+                owner_info = lookup_tun_owner_cached(host.udp_owner_cache, now, source_bytes, key.src_port,
+                    dst_bytes, remote.port, policy, ordered, host.routing.find_process());
                 auto apply_owner = [&](auto& target) {
                     if (!owner_info) return;
                     if (owner_info->uid) target.source_uid = owner_info->uid;
@@ -149,20 +163,18 @@ export namespace cli::tun_enabled {
                         default_idle, &flow_idle_ms, pre_sniffed_quic,
                         (allow_defer && !pre_sniffed_quic) ? &waiting_probe : nullptr,
                         (allow_defer && !pre_sniffed_quic) ? &waiting_timeout : nullptr,
-                        can_cache_route ? &ordered_cacheable : nullptr);
+                        can_cache_route ? &ordered_cacheable : nullptr, &route_rule);
                     if (waiting_probe) {
                         if (TunUdpQuicOps::try_defer(host, key, flow, first, waiting_probe, waiting_timeout, deadline))
                             return;
                         sniff::QuicProbeResult const fallback_quic{};
-                        deadline = received + std::chrono::seconds(10);
-                        flow_idle_ms = 0;
-                        ordered_cacheable = false;
+                        deadline = received + std::chrono::seconds(10); flow_idle_ms = 0; ordered_cacheable = false;
                         action = TunUdpProxyOps::route_ordered_udp(first.payload, prog_in,
                             *ordered, received, deadline, host.routing.reverse_cache_ptr(), rev_addr, rev_view,
-                            default_idle, &flow_idle_ms, &fallback_quic, nullptr, nullptr, nullptr);
+                            default_idle, &flow_idle_ms, &fallback_quic, nullptr, nullptr, nullptr, &route_rule);
                     }
                     can_cache_route = can_cache_route && ordered_cacheable;
-                    if (flow_idle_ms) (void)bridge.set_flow_idle_ms(flow, flow_idle_ms);
+                    if (flow_idle_ms && !ov) (void)bridge.set_flow_idle_ms(flow, flow_idle_ms);
                     if (action && action->kind == rules::ProgramActionKind::reject) {
                         if (!ov) {
                             complete_all(false);
@@ -180,18 +192,7 @@ export namespace cli::tun_enabled {
                                 auto session = std::make_unique<relay::Session>(host.routing.executor_context());
                                 host.routing.attach_session(*session, std::move(*slot), snapshot);
                                 session->source_interface = host.device_name(); session->datagram_source = source;
-                                if (owner_info) {
-                                    if (owner_info->uid) session->source_uid = owner_info->uid;
-                                    if (owner_info->gid) session->source_gid = owner_info->gid;
-                                    if (!owner_info->process_path.empty() || !owner_info->process_paths.empty() ||
-                                        !owner_info->user.empty() || !owner_info->package_name.empty()) {
-                                        auto& ex = session->ensure_mutable_extras();
-                                        if (!owner_info->process_path.empty()) ex.process_path = owner_info->process_path;
-                                        if (!owner_info->process_paths.empty()) ex.process_paths = owner_info->process_paths;
-                                        if (!owner_info->user.empty()) ex.source_user = owner_info->user;
-                                        if (!owner_info->package_name.empty()) ex.package_name = owner_info->package_name;
-                                    }
-                                }
+                                apply_owner_session(*session);
                                 session->begin_traffic(relay::TrafficProtocol::tun_udp, remote.port);
                                 bool ok = pkt.token ? bridge.complete(flow, pkt.token, true, now).has_value() : completed;
                                 if (pkt.token) { token_completed = true; if (ok) completed = true; }
@@ -228,8 +229,8 @@ export namespace cli::tun_enabled {
                         dns_scratch.populate_route(minput, active_dns ? *active_dns : empty_dns_routing,
                             local_dns_snap ? &local_dns_snap->config : nullptr);
                     }
-                    auto match = policy.match(minput);
-                    if (match) selected = *match;
+                    auto match = policy.match_with_rule(minput);
+                    if (match) { selected = match->outbound; route_rule = match->rule; }
                 }
                 if (!selected) { complete_all(false); return; }
                 out_idx = policy.choose_outbound(*selected, dst_host());
@@ -260,7 +261,11 @@ export namespace cli::tun_enabled {
                     pf->outbound = out_idx; pf->connect_deadline = deadline;
                     host.routing.attach_session(pf->session, std::move(*lease_opt), std::move(snapshot));
                     pf->session.datagram_source = source;
+                    apply_owner_session(pf->session);
                     pf->session.begin_traffic(relay::TrafficProtocol::tun_udp, client_ep.port);
+                    pf->session.record_traffic_route(
+                        {ordered ? relay::TrafficRouteMode::ordered : relay::TrafficRouteMode::indexed, out_idx, route_rule, {}, dial_ep},
+                        relay::ConnectPath::dialing);
                     pf->tunnel = host.routing.open_packet_tunnel(pf->session, out_idx);
                     if (!pf->tunnel || pf->tunnel->transport().kind != net::PacketTransportKind::framed) {
                         pf->session.close(); complete_all(false); return;
@@ -430,13 +435,13 @@ export namespace cli::tun_enabled {
                 };
                 if (host.events.has_udp_epoll()) {
                     auto tp = std::chrono::steady_clock::now();
-                    if (tp >= host.next_udp_sweep) {
+                    if (host.close_wake_.exchange(false, std::memory_order_acq_rel) || tp >= host.next_udp_sweep) {
                         host.next_udp_sweep = tp + std::chrono::milliseconds(50);
                         for (auto it = host.udp4_direct.begin(); it != host.udp4_direct.end();) { auto const& [id, s] = *it++; if (s->traffic.close_requested()) (void)host.udp4->close(id, now); }
                         for (auto it = host.udp6_direct.begin(); it != host.udp6_direct.end();) { auto const& [id, s] = *it++; if (s->traffic.close_requested()) (void)host.udp6->close(id, now); }
 #ifdef NEXUS_ENABLE_FAKEIP
-                        for (auto it = host.udp4_aliases.begin(); it != host.udp4_aliases.end();) { auto const& [id, s] = *it++; if (s->session.closed) (void)host.udp4->close(id, now); }
-                        for (auto it = host.udp6_aliases.begin(); it != host.udp6_aliases.end();) { auto const& [id, s] = *it++; if (s->session.closed) (void)host.udp6->close(id, now); }
+                        for (auto it = host.udp4_aliases.begin(); it != host.udp4_aliases.end();) { auto const& [id, s] = *it++; if (s->session.closed || s->proxy_failed) (void)host.udp4->close(id, now); }
+                        for (auto it = host.udp6_aliases.begin(); it != host.udp6_aliases.end();) { auto const& [id, s] = *it++; if (s->session.closed || s->proxy_failed) (void)host.udp6->close(id, now); }
 #endif
                     }
                     moved |= host.events.drain_ready_udp([&](auto key) {
@@ -480,9 +485,11 @@ export namespace cli::tun_enabled {
                     udp::Endpoint6 src{reply_src.address, reply_src.port};
                     built = host.udp6->reply(rep.flow, src, rep.payload, now);
                 }
-                if (built && host.queue_udp_reply(std::move(*built)) && rep.owner) {
-                    rep.owner->session.touched = std::chrono::steady_clock::now();
-                    rep.owner->session.count_traffic(false, rep.payload.size(), true);
+                if (built && host.queue_udp_reply(std::move(*built))) {
+                    if (rep.owner) { rep.owner->session.touched = std::chrono::steady_clock::now(); rep.owner->session.count_traffic(false, rep.payload.size(), true); }
+#ifdef NEXUS_ENABLE_FAKEIP
+                    else if (rep.alias_owner) { rep.alias_owner->session.touched = std::chrono::steady_clock::now(); rep.alias_owner->session.count_traffic(false, rep.payload.size(), true); }
+#endif
                 }
             }
             return moved;

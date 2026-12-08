@@ -71,8 +71,22 @@ export namespace cli::run_detail {
             command != "events" && command != "diagnostics" && command != "probe-result" &&
             command != "dns-query-result" &&
             !(command == "mode" && args.size() == 1)) return std::unexpected("permission-denied");
-        if (command == "mode")
-            return route_mode ? route_mode->handle_command(running, role, args, operations) : std::unexpected("mode-unavailable");
+        auto flush_dns_caches = [&]() {
+            if (reverse_cache) (void)reverse_cache->clear();
+            for (auto& l : listeners) if (l.server) l.server->clear_dns_caches();
+            for (auto const& g : retired_tcp) if (g) for (auto& l : g->listeners) if (l.server) l.server->clear_dns_caches();
+            if (endpoint_server) endpoint_server->clear_dns_caches();
+            LiveDnsQueryHub::instance().clear_active_dns_caches();
+        };
+        if (command == "mode") {
+            if (!route_mode) return std::unexpected("mode-unavailable");
+            auto pm = route_mode->shared->mode.load(std::memory_order_acquire);
+            auto po = route_mode->shared->global_outbound.load(std::memory_order_acquire);
+            auto res = route_mode->handle_command(running, role, args, operations);
+            if (args.size() >= 2 && (route_mode->shared->mode.load(std::memory_order_acquire) != pm ||
+                    route_mode->shared->global_outbound.load(std::memory_order_acquire) != po)) flush_dns_caches();
+            return res;
+        }
         if (command == "connection" && args.size() == 2) {
             auto id = control_number(args[1]);
             if (!id || !*id) return std::unexpected("invalid-id");
@@ -154,36 +168,21 @@ export namespace cli::run_detail {
             auto target = args.size() == 2 ? args[1] : std::string_view("all");
             if (target != "all" && target != "dns" && target != "rulesets" && target != "fakeip")
                 return std::unexpected("invalid-cache-target");
-            bool clear_dns = (target == "all" || target == "dns");
-            bool clear_rules = (target == "all" || target == "rulesets");
-            bool clear_fakeip = (target == "all" || target == "fakeip");
+            bool clear_dns = (target == "all" || target == "dns"), clear_rules = (target == "all" || target == "rulesets"), clear_fakeip = (target == "all" || target == "fakeip");
             if (running) {
                 auto options = running->state.value_or(config::StateOptions{});
                 if (!options.cache_directory.empty()) {
                     auto dir = ::state::ensure_private_directory(options.cache_directory);
                     if (!dir) return std::unexpected(std::string(::state::describe(dir.error().stage)));
-                    if (clear_dns) {
-                        auto done = ::state::DnsCache(options.cache_directory, options.dns_cache_max_bytes).clear();
-                        if (!done) return std::unexpected(std::string(::state::describe(done.error().stage)));
-                    }
-                    if (clear_rules) {
-                        auto done = ::state::RulesetCache(options.cache_directory, {options.ruleset_cache_max_bytes}).clear();
-                        if (!done) return std::unexpected(std::string(::state::describe(done.error().stage)));
-                    }
+                    if (clear_dns) if (auto d = ::state::DnsCache(options.cache_directory, options.dns_cache_max_bytes).clear(); !d) return std::unexpected(std::string(::state::describe(d.error().stage)));
+                    if (clear_rules) if (auto d = ::state::RulesetCache(options.cache_directory, {options.ruleset_cache_max_bytes}).clear(); !d) return std::unexpected(std::string(::state::describe(d.error().stage)));
                 }
             }
-            if (clear_dns) {
-                if (reverse_cache) (void)reverse_cache->clear();
-                for (auto& listener : listeners) if (listener.server) listener.server->clear_dns_caches();
-                for (auto const& gen : retired_tcp)
-                    if (gen) for (auto& listener : gen->listeners) if (listener.server) listener.server->clear_dns_caches();
-                LiveDnsQueryHub::instance().clear_active_dns_caches();
-            }
+            if (clear_dns) flush_dns_caches();
             std::optional<std::size_t> fakeip_flushed;
             if (clear_fakeip) {
                 fakeip_flushed = LiveDnsQueryHub::instance().flush_active_fakeip();
-                if (target == "fakeip" && !fakeip_flushed)
-                    return std::unexpected("fakeip-unavailable");
+                if (target == "fakeip" && !fakeip_flushed) return std::unexpected("fakeip-unavailable");
             }
             operations.published();
             operations.record(ControlOperations::EventKind::cache_cleared);

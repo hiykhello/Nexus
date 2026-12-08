@@ -39,7 +39,7 @@ export namespace cli::tun_enabled {
         auto operator=(TunEventWait const&) -> TunEventWait& = delete;
         ~TunEventWait();
 
-        auto start(corosio::io_context& io, int tun_fd, int uring_fd = -1) -> void;
+        auto start(corosio::io_context& io, int tun_fd, int uring_fd = -1, void* = nullptr) -> void;
         auto stop_uring() noexcept -> void {}
         auto notify_async() const noexcept -> void;
         auto wake_local() noexcept -> void;

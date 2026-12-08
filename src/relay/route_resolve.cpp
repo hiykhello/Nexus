@@ -148,7 +148,7 @@ namespace relay {
         sniff_deadline=std::min(sniff_deadline,deadline);
         std::size_t selected=fallback;
         std::optional<std::size_t> route_rule;
-        bool route_only=false, sniff_override_destination=false;
+        bool route_only=false, sniff_override_destination=false, resolved_sniffed=false;
         std::uint32_t route_fallback_delay_ms=0;
         StackDnsContextScratch dns_ctx_scratch;
         std::shared_ptr<dns::LocalSnapshot const> local_dns_snap;
@@ -190,47 +190,45 @@ namespace relay {
             EchCheck ech_check{session.reverse_cache,session.reverse_view,&input,&endpoints};
             auto result=co_await sniff::run_tcp_route_with_reader(program,cursor,input,sniffer,read,sniff_deadline,true,unknown_policy,
                 sniff::EchOuterNameFilter{&ech_check,&EchCheck::matches});
-            if(result.override_destination_with_sniff) sniff_override_destination=true;
+            if(result.override_destination_with_sniff && input.route_mode==rules::RouteMode::rule) sniff_override_destination=true;
             if(session.closed)co_return OrderedTcpResult{Stop::canceled};
             if(result.stop==Stop::options) {
                 auto const& step=*result.step;
-                if (auto timeout=step.action.connect_timeout_ms) {
-                    deadline=std::min(deadline,session.started+std::chrono::milliseconds(timeout));
-                    sniff_deadline=std::min(sniff_deadline,deadline);
+                if (input.route_mode==rules::RouteMode::rule) {
+                    if (auto t=step.action.connect_timeout_ms) { deadline=std::min(deadline,session.started+std::chrono::milliseconds(t)); sniff_deadline=std::min(sniff_deadline,deadline); }
+                    if (step.action.fallback_delay_ms) route_fallback_delay_ms = step.action.fallback_delay_ms;
+                    apply_direct_shaping(session,step.action);
                 }
-                if (step.action.fallback_delay_ms) route_fallback_delay_ms = step.action.fallback_delay_ms;
-                apply_direct_shaping(session,step.action);
                 if(!cursor.complete(step))co_return OrderedTcpResult{Stop::state_error};
                 continue;
             }
             if(result.stop==Stop::resolve) {
+                bool const was_sniffed=!input.fakeip_domain && !input.explicit_domain && input.sniffed_domain.has_value();
                 auto resolved=co_await resolve_route_action(session,context,cursor,*result.step,input,candidates,endpoints,deadline);
                 if(!resolved) {
                     auto error=resolved.error();
-                    auto code=error.action==sniff::RouteResolveError::deadline ? std::uint8_t{6}
-                        : error.dns ? dns_error_code(*error.dns) : std::uint8_t{1};
+                    auto code=error.action==sniff::RouteResolveError::deadline ? std::uint8_t{6} : error.dns ? dns_error_code(*error.dns) : std::uint8_t{1};
                     co_return OrderedTcpResult{Stop::io_error,code,error.dns};
                 }
+                if (was_sniffed) resolved_sniffed=true;
                 route_only=result.step->action.route_only;
                 continue;
             }
             if(result.stop==Stop::terminal) {
-                if(result.step->action.kind==rules::ProgramActionKind::reject) {
-                    if (input.route_mode!=rules::RouteMode::rule) break;
-                    bool drop=global_reject_storm_guard().should_drop(
-                        result.step->action.reject_method,result.step->action.reject_no_drop);
-                    co_return OrderedTcpResult{.stop=Stop::terminal,.code=2,.reject_drop=drop};
-                }
-                if (auto timeout=result.step->action.connect_timeout_ms)
-                    deadline=std::min(deadline,session.started+std::chrono::milliseconds(timeout));
-                if (Clock::now()>=deadline) co_return OrderedTcpResult{Stop::io_error,6};
-                if (result.step->action.kind==rules::ProgramActionKind::hijack_dns)
+                auto const& act=result.step->action;
+                if (act.kind==rules::ProgramActionKind::hijack_dns) {
+                    if (auto t=act.connect_timeout_ms) deadline=std::min(deadline,session.started+std::chrono::milliseconds(t));
+                    if (Clock::now()>=deadline) co_return OrderedTcpResult{Stop::io_error,6};
                     co_return OrderedTcpResult{.stop=Stop::terminal,.code=0,.deadline=deadline,.dns_hijacked=true};
-                if (result.step->action.fallback_delay_ms) route_fallback_delay_ms = result.step->action.fallback_delay_ms;
-                apply_direct_shaping(session,result.step->action);
-                selected=result.step->action.outbound;
-                route_rule=result.step->rule_index;
-                break;
+                }
+                if (input.route_mode!=rules::RouteMode::rule) break;
+                if(act.kind==rules::ProgramActionKind::reject)
+                    co_return OrderedTcpResult{.stop=Stop::terminal,.code=2,.reject_drop=global_reject_storm_guard().should_drop(act.reject_method,act.reject_no_drop)};
+                if (auto t=act.connect_timeout_ms) deadline=std::min(deadline,session.started+std::chrono::milliseconds(t));
+                if (Clock::now()>=deadline) co_return OrderedTcpResult{Stop::io_error,6};
+                if (act.fallback_delay_ms) route_fallback_delay_ms = act.fallback_delay_ms;
+                apply_direct_shaping(session,act);
+                selected=act.outbound; route_rule=result.step->rule_index; break;
             }
             if(result.stop==Stop::exhausted)break;
             co_return OrderedTcpResult{result.stop,1,{},std::move(result.rule_error),result.system};
@@ -255,7 +253,7 @@ namespace relay {
             }
         }
         if(!remote_domain && !ov_addr && domain &&
-           ((!candidates.view() && !overrode_ip) || (overrode_ip && (endpoints.empty() || selected<static_cast<std::size_t>(RouteAction::vless) || session.dns)))) {
+           ((!candidates.view() && !overrode_ip) || (overrode_ip && !resolved_sniffed && (endpoints.empty() || selected<static_cast<std::size_t>(RouteAction::vless) || session.dns)))) {
             if(!overrode_ip && (input.ip || !endpoints.empty()))co_return OrderedTcpResult{Stop::state_error};
             std::optional<platform::IpAddress> source;
             std::optional<std::span<std::uint8_t const>> source_bytes;

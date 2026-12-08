@@ -297,8 +297,8 @@ export namespace cli::run_detail {
             std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
             std::shared_ptr<rules::RuntimeRouteMode const> pub_mode;
             if (route_mode) {
-                if (selection) { staged_mode.emplace(route_mode->prepare(cfg, true)); pub_mode = staged_mode->next_shared; }
-                else pub_mode = route_mode->shared;
+                if (selection) staged_mode.emplace(route_mode->prepare(cfg, false));
+                pub_mode = route_mode->shared;
             }
             auto replacing_dns = selection && selection->dns && !selection->dns->rule_files.empty();
             auto published = publish_same_config_routes(rt.listeners, *rt.route_snapshots, cfg, *files,
@@ -432,14 +432,14 @@ export namespace cli::run_detail {
             if (rt.group_health) routes.distribution = rt.group_health->filter_distribution(next_cfg, std::move(routes.distribution));
             auto group_tags = build_group_tag_map(next_cfg);
             std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
-            if (route_mode) staged_mode.emplace(route_mode->prepare(next_cfg, true));
+            if (route_mode) staged_mode.emplace(route_mode->prepare(next_cfg, false));
             auto next = std::make_shared<std::vector<relay::RouteSnapshot>>();
             next->reserve(rt.listeners.size());
             for (std::size_t i = 0; i < rt.listeners.size(); ++i) {
                 auto candidate = rt.listeners[i].server->compile_route_snapshot({}, routes.default_outbound,
                     next_cfg.inbounds[i].name, routes.program(next_cfg), routes.distribution);
                 if (!candidate) return std::unexpected(std::move(candidate.error()));
-                if (staged_mode) candidate->matcher.set_runtime_mode(staged_mode->next_shared);
+                if (route_mode) candidate->matcher.set_runtime_mode(route_mode->shared);
                 candidate->dns = dns_rule_snap; candidate->dns_transports = *transports; candidate->dns_runtime = dns_runtime;
                 candidate->dns_disabled = !next_cfg.dns.has_value(); candidate->group_tags = group_tags; candidate->generation = generation;
                 next->push_back(std::move(*candidate));

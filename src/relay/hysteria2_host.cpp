@@ -14,10 +14,11 @@ auto Hysteria2Host::Worker::inherit(Server& routing,Server& parent,std::size_t i
 Hysteria2Host::Worker::Worker(Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,tls::ServerCredential const* credential,std::shared_ptr<tls::AtomicServerCredential> atomic_credential,hysteria2::TransportOptions options,config::Hysteria2Masquerade const& masquerade,std::shared_ptr<tls::EchServerKeys const> ech_keys)
     :hooks(inherit(routing,parent,index,count,passwords,names,masquerade)),listener(routing.executor_context(),hooks,credential,std::move(atomic_credential),options,std::move(ech_keys)) {
     hooks.udp_enabled=options.udp;hooks.listener=&listener;wake->attach(routing.executor_context());listener.set_wake(&wake->event());
+    routing.set_traffic_close_wake(this,[](void* ctx) noexcept { static_cast<Worker*>(ctx)->post_wake(); });
 }
 auto Hysteria2Host::Worker::post_wake() noexcept -> void { (void)wake->notify(); }
 auto Hysteria2Host::Worker::close_wake() noexcept -> void { wake->close(); }
-Hysteria2Host::Worker::~Worker() {close_wake();listener.set_wake(nullptr);listener.stop();routing.stop();listener.maintain();}
+Hysteria2Host::Worker::~Worker() {routing.set_traffic_close_wake(nullptr,nullptr);close_wake();listener.set_wake(nullptr);listener.stop();routing.stop();listener.maintain();}
 auto Hysteria2Host::record(Hysteria2RuntimeFailure value) noexcept -> void {
     std::lock_guard lock(failure_mutex_);if(!failure_)failure_=std::move(value);failed_.store(true,std::memory_order_release);
 }
@@ -46,6 +47,7 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
             worker.wake->event().clear();
             if(stop_.load(std::memory_order_acquire)) break;
             if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) worker.routing.start_pending_probe();
+            worker.routing.process_traffic_closes();
             auto const now=Clock::now();
             bool const has_business=worker.listener.business()>0;
             bool const active=worker.listener.size()>0 || has_business;

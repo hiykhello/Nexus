@@ -121,7 +121,6 @@ namespace relay {
         }
         slot->active_index = active_.size() - 1;
         connection.id = next_traffic_id();
-        next_id_ = connection.id + 1;
         slot->connection = std::move(connection);
         slot->path.store(ConnectPath::dialing, std::memory_order_relaxed);
         slot->close_requested.store(false, std::memory_order_relaxed);
@@ -294,21 +293,26 @@ namespace relay {
         }
     }
 
+    auto TrafficRegistry::set_close_wake(void* ctx, void (*fn)(void*) noexcept) noexcept -> void {
+        std::lock_guard lock(mutex_);
+        close_wake_ctx_ = ctx; close_wake_fn_ = fn;
+    }
+
     auto TrafficRegistry::request_close(std::uint64_t id) -> TrafficCloseRequest {
         std::vector<std::shared_ptr<TrafficRegistry>> children;
+        void* wake_ctx = nullptr; void (*wake_fn)(void*) noexcept = nullptr;
+        bool matched = false;
         {
             std::lock_guard lock(mutex_);
-            if (auto slot = std::ranges::find(active_, id, [](auto const* row) { return row->connection.id; });
-                slot != active_.end()) {
+            if (auto slot = std::ranges::find(active_, id, [](auto const* row) { return row->connection.id; }); slot != active_.end()) {
                 if (!(*slot)->connection.can_close) return TrafficCloseRequest::unavailable;
                 (*slot)->close_requested.store(true, std::memory_order_relaxed);
-                return TrafficCloseRequest::queued;
-            }
-            children = children_;
+                wake_ctx = close_wake_ctx_; wake_fn = close_wake_fn_; matched = true;
+            } else children = children_;
         }
-        for (auto const& child : children) {
+        if (matched) { if (wake_fn) wake_fn(wake_ctx); return TrafficCloseRequest::queued; }
+        for (auto const& child : children)
             if (auto status = child->request_close(id); status != TrafficCloseRequest::missing) return status;
-        }
         return TrafficCloseRequest::missing;
     }
 
@@ -316,18 +320,20 @@ namespace relay {
         -> std::size_t {
         std::size_t closed = 0;
         std::vector<std::shared_ptr<TrafficRegistry>> children;
+        void* wake_ctx = nullptr; void (*wake_fn)(void*) noexcept = nullptr;
         {
             std::lock_guard lock(mutex_);
             for (auto* slot : active_) {
                 if (!slot->connection.can_close) continue;
                 bool match = !group_tag.empty()
-                    ? (slot->connection.group_tag == group_tag &&
-                       (!outbound || (slot->connection.route && slot->connection.route->outbound == *outbound)))
+                    ? (slot->connection.group_tag == group_tag && (!outbound || (slot->connection.route && slot->connection.route->outbound == *outbound)))
                     : (outbound && slot->connection.route && slot->connection.route->outbound == *outbound);
                 if (match) { slot->close_requested.store(true, std::memory_order_relaxed); ++closed; }
             }
+            if (closed > 0) { wake_ctx = close_wake_ctx_; wake_fn = close_wake_fn_; }
             children = children_;
         }
+        if (wake_fn) wake_fn(wake_ctx);
         for (auto const& child : children) closed += child->close_group_sessions(group_tag, outbound);
         return closed;
     }
@@ -470,25 +476,23 @@ namespace relay {
         for (auto& w : workers) w->set_group_hooks(group_hooks);
     }
 
+    auto Server::set_traffic_close_wake(void* ctx, void (*fn)(void*) noexcept) noexcept -> void {
+        if (traffic) traffic->set_close_wake(ctx, fn);
+    }
     auto Server::close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound) -> std::size_t {
         std::size_t closed = traffic ? traffic->close_group_sessions(group_tag, outbound) : 0;
-        if (workers.empty()) {
-            if (closed > 0) process_traffic_closes();
-            return closed;
-        }
-        for (auto const& worker : workers) worker->context.stop();
+        if (workers.empty()) { if (closed > 0) process_traffic_closes(); return closed; }
+        if (closed > 0) for (auto const& worker : workers) worker->context.stop();
         return closed;
     }
-
     auto Server::request_traffic_close(std::uint64_t id) -> TrafficCloseRequest {
-        return traffic ? traffic->request_close(id) : TrafficCloseRequest::missing;
+        auto status = traffic ? traffic->request_close(id) : TrafficCloseRequest::missing;
+        if (status == TrafficCloseRequest::queued) {
+            if (workers.empty()) process_traffic_closes();
+            else for (auto const& worker : workers) worker->context.stop();
+        }
+        return status;
     }
-
-    auto Server::traffic_totals() const -> TrafficTotals {
-        return traffic ? traffic->totals_snapshot() : TrafficTotals{};
-    }
-
-    auto Server::traffic_snapshot() const -> TrafficSnapshot {
-        return traffic ? traffic->snapshot() : TrafficSnapshot{};
-    }
+    auto Server::traffic_totals() const -> TrafficTotals { return traffic ? traffic->totals_snapshot() : TrafficTotals{}; }
+    auto Server::traffic_snapshot() const -> TrafficSnapshot { return traffic ? traffic->snapshot() : TrafficSnapshot{}; }
 }

@@ -26,9 +26,9 @@ export namespace cli::tun_enabled {
 
     inline auto lookup_tun_owner(bool is_udp, std::span<std::uint8_t const> local_ip, std::uint16_t local_port,
         std::span<std::uint8_t const> remote_ip, std::uint16_t remote_port,
-        rules::RouteProgram const& policy, auto const* ordered) -> std::optional<TunOwnerInfo> {
-        bool need_uid = policy.uses_source_uid() || (ordered && ordered->program.uses_source_uid());
-        bool need_process = policy.uses_process() || (ordered && ordered->program.uses_process());
+        rules::RouteProgram const& policy, auto const* ordered, bool force_find_process = false) -> std::optional<TunOwnerInfo> {
+        bool need_uid = force_find_process || policy.uses_source_uid() || (ordered && ordered->program.uses_source_uid());
+        bool need_process = force_find_process || policy.uses_process() || (ordered && ordered->program.uses_process());
         if (!need_uid && !need_process)
             return {};
         auto lip = platform::normalize_socket_ip(local_ip);
@@ -82,14 +82,14 @@ export namespace cli::tun_enabled {
         [[nodiscard]] auto size() const noexcept -> std::size_t { return table_.size(); }
         auto lookup_or_query(std::uint64_t now_ms_val, std::span<std::uint8_t const> local_ip, std::uint16_t local_port,
             std::span<std::uint8_t const> remote_ip, std::uint16_t remote_port,
-            rules::RouteProgram const& policy, auto const* ordered) -> std::optional<TunOwnerInfo> {
-            bool need_uid = policy.uses_source_uid() || (ordered && ordered->program.uses_source_uid());
-            bool need_process = policy.uses_process() || (ordered && ordered->program.uses_process());
+            rules::RouteProgram const& policy, auto const* ordered, bool force_find_process = false) -> std::optional<TunOwnerInfo> {
+            bool need_uid = force_find_process || policy.uses_source_uid() || (ordered && ordered->program.uses_source_uid());
+            bool need_process = force_find_process || policy.uses_process() || (ordered && ordered->program.uses_process());
             if (!need_uid && !need_process) return {};
             auto lip = platform::normalize_socket_ip(local_ip);
             if (!lip || local_port == 0) return {};
             if (table_.capacity() == 0)
-                return lookup_tun_owner(true, local_ip, local_port, remote_ip, remote_port, policy, ordered);
+                return lookup_tun_owner(true, local_ip, local_port, remote_ip, remote_port, policy, ordered, force_find_process);
             Key key{lip->size, lip->bytes, local_port};
             auto const hash = KeyHash{}(key);
             auto matches = [&](Entry const& e) noexcept { return e.key == key; };
@@ -100,7 +100,7 @@ export namespace cli::tun_enabled {
                     return entry.info;
                 }
             }
-            auto info = lookup_tun_owner(true, local_ip, local_port, remote_ip, remote_port, policy, ordered);
+            auto info = lookup_tun_owner(true, local_ip, local_port, remote_ip, remote_port, policy, ordered, force_find_process);
             if (table_.capacity() != 0)
                 table_.upsert(hash, matches, Entry{key, info, now_ms_val + ttl_ms, need_process},
                     [&](Entry const& e) noexcept { return now_ms_val >= e.expires_ms; });
@@ -111,7 +111,7 @@ export namespace cli::tun_enabled {
     inline auto lookup_tun_owner_cached(TunUdpOwnerCache& cache, std::uint64_t now,
         std::span<std::uint8_t const> local_ip, std::uint16_t local_port,
         std::span<std::uint8_t const> remote_ip, std::uint16_t remote_port,
-        rules::RouteProgram const& policy, auto const* ordered) -> std::optional<TunOwnerInfo> {
-        return cache.lookup_or_query(now, local_ip, local_port, remote_ip, remote_port, policy, ordered);
+        rules::RouteProgram const& policy, auto const* ordered, bool force_find_process = false) -> std::optional<TunOwnerInfo> {
+        return cache.lookup_or_query(now, local_ip, local_port, remote_ip, remote_port, policy, ordered, force_find_process);
     }
 }

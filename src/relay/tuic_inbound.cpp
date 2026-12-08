@@ -39,6 +39,7 @@ namespace relay {
         routing.inherit_routing(parent, idx, count);
         wake->attach(routing.executor_context());
         hooks.listener = &listener; hooks.wake_ev = &wake->event(); listener.set_wake(&wake->event());
+        routing.set_traffic_close_wake(this, [](void* ctx) noexcept { static_cast<Worker*>(ctx)->post_wake(); });
     }
 
     auto TuicHost::Worker::post_wake() noexcept -> void { (void)wake->notify(); }
@@ -58,6 +59,7 @@ namespace relay {
     }
 
     TuicHost::Worker::~Worker() {
+        routing.set_traffic_close_wake(nullptr, nullptr);
         close_wake(); begin_stop(); listener.set_wake(nullptr); hooks.wake_ev = nullptr; routing.stop(); listener.maintain();
     }
 
@@ -251,6 +253,7 @@ namespace relay {
             if (stop_flag_.load(std::memory_order_acquire) || failed_flag_.load(std::memory_order_acquire) ||
                 (w.listener_launched && w.listener_done)) break;
             if (w.probe_pending.exchange(false, std::memory_order_acq_rel)) w.routing.start_pending_probe();
+            w.routing.process_traffic_closes();
             launch_pending(w);
             auto const now = Clock::now();
             bool const has_tasks = w.hooks.total_active_tasks > 0 || !w.hooks.udp_sockets.empty();

@@ -490,8 +490,8 @@ export namespace cli::run_detail {
         auto next = config::reselect_outbounds(running, requested);
         if (!next) return std::unexpected(std::move(next.error()));
         std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
-        if (route_mode) staged_mode.emplace(route_mode->prepare(*next, true));
-        auto rm = staged_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(staged_mode->next_shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
+        if (route_mode) staged_mode.emplace(route_mode->prepare(*next, false));
+        auto rm = route_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(route_mode->shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
         auto ok = publish_group_routes(listeners, snapshots, *next, files, false, {}, &health, std::move(rm), 0, {}, std::move(fallback_outbounds));
         if (ok) { if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode)); running = std::move(*next); (void)interrupt_group_sessions(listeners, prev, running, picked.group); }
         return ok;

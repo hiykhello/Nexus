@@ -124,9 +124,11 @@ export namespace cli::tun_enabled {
             sniff::QuicProbeResult const* pre_sniffed_quic = nullptr,
             std::unique_ptr<sniff::QuicProbe>* waiting_probe = nullptr,
             std::chrono::milliseconds* waiting_timeout = nullptr,
-            bool* route_cacheable = nullptr)
+            bool* route_cacheable = nullptr,
+            std::optional<std::size_t>* route_rule_out = nullptr)
             -> std::optional<rules::ProgramAction> {
             if (route_cacheable) *route_cacheable = false;
+            if (route_rule_out) route_rule_out->reset();
             auto const base_input = input;
             bool cacheable = route_cacheable && !pre_sniffed_quic && !policy.program.uses_dns_context();
             bool saw_non_terminal = false;
@@ -211,6 +213,7 @@ export namespace cli::tun_enabled {
                     step.action.override_address = ov_addr;
                     step.action.override_port = ov_port;
                     step.action.udp_disable_domain_unmapping = udp_disable_unmapping;
+                    if (route_rule_out) *route_rule_out = step.rule_index;
                     finish_cacheable(false, step.rule_index, step.action);
                     return step.action;
                 case rules::ProgramActionKind::hijack_dns:

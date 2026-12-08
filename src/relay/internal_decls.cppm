@@ -52,8 +52,8 @@ namespace relay {
     auto make_shadowsocks_inbound_factory(std::span<std::uint8_t const> key,
         std::span<ShadowsocksUserKey const> users, ShadowsocksCipher cipher, std::optional<config::InboundMultiplexConfig> multiplex = {}) -> std::expected<InboundFactory, std::string>;
     auto make_shadowsocks_factory(std::string_view host, std::uint16_t port, std::span<std::uint8_t const> key,
-        std::optional<std::size_t> bootstrap, bool udp_over_tcp, std::uint32_t timeout_ms, TcpSocketOptions tcp_options, bool fast_open,
-        std::span<std::array<std::uint8_t, 32> const> identities, ShadowsocksCipher cipher, bool udp_native)
+        std::optional<std::size_t> bootstrap, bool udp_over_tcp, std::uint32_t timeout_ms, TcpSocketOptions tcp_options = {}, bool fast_open = false,
+        std::span<std::array<std::uint8_t, 32> const> identities = {}, ShadowsocksCipher cipher = ShadowsocksCipher::aes, bool udp_native = false)
         -> std::expected<TunnelFactory, std::string>;
     auto make_shadowsocks_layer_factory(std::span<std::uint8_t const> key, bool udp_over_tcp, std::uint32_t timeout_ms)
         -> std::expected<TunnelLayerFactory, std::string>;
@@ -69,10 +69,6 @@ namespace relay {
         TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, AnyTlsOptions, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}) -> std::expected<TunnelFactory, std::string>;
     auto make_anytls_inbound_factory(std::string_view, std::string_view, std::span<std::string const>, std::span<std::string const>, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, InboundTlsRuntime const& tls_rt = {})
         -> std::expected<InboundFactory, std::string>;
-#endif
-#ifdef NEXUS_ENABLE_SNELL
-    auto make_snell_inbound_factory(std::string_view, std::optional<std::string_view>, std::uint32_t, std::shared_ptr<SnellReplayRegistry>, bool) -> std::expected<InboundFactory, std::string>;
-    auto make_snell_factory(std::string_view, std::uint16_t, std::string_view, std::optional<std::string_view>, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, bool fast_open = false, bool http_obfs = false, std::string_view obfs_host = {}, std::string_view obfs_uri = {}, bool reuse = false) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_HY2_CLIENT
     auto make_hysteria2_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, std::uint32_t, std::uint32_t, std::size_t, bool, std::optional<std::string_view>, std::optional<std::size_t>, bool, std::uint64_t, std::uint64_t, bool, TlsFingerprint = TlsFingerprint::native, bool lazy_tcp_response = false, QuicEchOptions const& ech = {}, bool dns_available = false, quic::ReceiveWindows windows = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<config::PortRange const> port_ranges = {}, std::uint32_t hop_interval_ms = 0, std::uint32_t hop_interval_max_ms = 0, Hysteria2DialTuning tuning = {}) -> std::expected<TunnelFactory, std::string>;
@@ -93,9 +89,6 @@ namespace relay {
         TlsKeyExchange, TlsFingerprint, std::uint32_t, std::uint32_t, std::size_t, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, MasqueIpOptions, QuicEchOptions const&, bool, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<std::uint8_t const> remote_public_key_spki = {}) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_WIREGUARD
-    auto make_wireguard_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::optional<std::string_view>,
-        bool, std::array<std::uint8_t, 4>, bool, std::array<std::uint8_t, 16>, bool, std::array<std::uint8_t, 3>,
-        std::uint16_t, std::uint16_t, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions) -> std::expected<TunnelFactory, std::string>;
     auto make_wireguard_factory(config::WireGuardEndpoint const&) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_SSH
@@ -153,7 +146,8 @@ namespace relay {
     export auto hijack_dns_query(Session&, io::io_context&, std::span<std::uint8_t const>, net::UdpEndpoint, Clock::time_point,
         rules::Network network = rules::Network::udp)
         -> capy::task<std::optional<std::vector<std::uint8_t>>>;
-    export auto ordered_datagram_router(Session&, io::io_context&, std::optional<net::UdpEndpoint>, std::optional<bool> fakeip_alias = {})
+    export auto ordered_datagram_router(Session&, io::io_context&, std::optional<net::UdpEndpoint>,
+        std::optional<bool> fakeip_alias = {}, bool skip_proxy_resolve = false)
         -> net::stream_datagrams::OrderedRouter;
     struct OrderedTcpResult {
         sniff::RouteTcpStop stop;
