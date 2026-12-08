@@ -89,7 +89,7 @@ component MtuPresetButton inherits Rectangle {
     height: 34px;
     border-radius: 10px;
     border-width: fs.has-focus ? 2px : root.active ? 0px : 1px;
-    border-color: fs.has-focus ? Theme.accent : (ta.has-hover ? Theme.hairline-strong : Theme.hairline-subtle);
+    border-color: fs.has-focus ? (root.active ? Theme.text-primary : Theme.accent) : (ta.has-hover ? Theme.hairline-strong : Theme.hairline-subtle);
     background: root.active
         ? Theme.pill-active-bot
         : ta.pressed ? Theme.control-fill-pressed
@@ -109,6 +109,15 @@ component MtuPresetButton inherits Rectangle {
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 
+    if fs.has-focus && root.active : Rectangle {
+        x: 2px; y: 2px;
+        width: max(0px, parent.width - 4px);
+        height: max(0px, parent.height - 4px);
+        border-radius: 8px;
+        border-width: 1.5px;
+        border-color: Theme.pill-active-fg;
+    }
+
     Text {
         text: root.value;
         font-size: 12px;
@@ -122,6 +131,7 @@ component MtuPresetButton inherits Rectangle {
 
 export component WorkspaceInboundsView inherits VerticalLayout {
     in property <length> grid-w: 960px;
+    in property <bool> show-tun-only: false;
     callback copy-text(string);
     callback open-tun-auth();
 
@@ -131,7 +141,9 @@ export component WorkspaceInboundsView inherits VerticalLayout {
     spacing: 14px;
 
     if WorkspaceState.host-notice != "" : Rectangle {
-        border-radius: 16px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.warn-border;
         background: Theme.warn-bg;
         HorizontalLayout {
             padding: 12px;
@@ -140,7 +152,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
     }
 
     // Card 1: Local Inbounds (Mixed / HTTP / SOCKS5 detailed adjustment cards + LAN & Auth)
-    Rectangle {
+    if !root.show-tun-only : Rectangle {
         border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
@@ -250,7 +262,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
                         }
                         VerticalLayout {
                             alignment: center;
-                            NexusSwitch { checked <=> WorkspaceState.host-allow-lan; }
+                            NexusSwitch { a11y-label: I18n.t("允许局域网连接", "Allow LAN"); checked <=> WorkspaceState.host-allow-lan; }
                         }
                     }
 
@@ -265,7 +277,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
     }
 
     // Card 2: TUN Mode & Detailed Parameters
-    Rectangle {
+    if root.show-tun-only : Rectangle {
         border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
@@ -317,14 +329,14 @@ export component WorkspaceInboundsView inherits VerticalLayout {
                 }
                 VerticalLayout {
                     alignment: center;
-                    NexusSwitch { checked <=> WorkspaceState.host-enable-tun; }
+                    NexusSwitch { a11y-label: I18n.t("TUN 模式", "TUN Mode"); checked <=> WorkspaceState.host-enable-tun; }
                 }
             }
 
             // Quick MTU Presets + Custom Input
             HorizontalLayout {
                 spacing: 8px;
-                Text { width: 76px; text: "MTU"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 92px; text: "MTU"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                 MtuPresetButton { value: "1280"; active: WorkspaceState.host-tun-mtu == "1280"; clicked => { WorkspaceState.host-tun-mtu = "1280"; } }
                 MtuPresetButton { value: "1400"; active: WorkspaceState.host-tun-mtu == "1400"; clicked => { WorkspaceState.host-tun-mtu = "1400"; } }
                 MtuPresetButton { value: "1500"; active: WorkspaceState.host-tun-mtu == "1500"; clicked => { WorkspaceState.host-tun-mtu = "1500"; } }
@@ -337,13 +349,13 @@ export component WorkspaceInboundsView inherits VerticalLayout {
 
                 HorizontalLayout {
                     spacing: 10px;
-                    Text { width: 76px; text: I18n.t("网卡名", "Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    Text { width: 92px; text: I18n.t("网卡名", "Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-name; placeholder-text: "nexus-tun0"; }
                 }
 
                 HorizontalLayout {
                     spacing: 10px;
-                    Text { width: 76px; text: I18n.t("UDP 映射", "UDP Map"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    Text { width: 92px; text: I18n.t("UDP 映射", "UDP Map"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     NexusSelect {
                         horizontal-stretch: 1;
                         control-height: 34px;
@@ -377,7 +389,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
 
                 HorizontalLayout {
                     spacing: 10px;
-                    Text { width: 76px; text: "IPv4 / v6"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    Text { width: 92px; text: "IPv4 / v6"; font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet4; placeholder-text: "172.19.0.1/30"; }
                     NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-inet6; placeholder-text: "fdfe:dcba:9876::1/126"; }
                 }
@@ -400,7 +412,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
 
                 HorizontalLayout {
                     spacing: 10px;
-                    Text { width: 76px; text: I18n.t("排除网段", "Exclude"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                    Text { width: 92px; text: I18n.t("排除网段", "Exclude"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-tun-exclude-cidr; placeholder-text: "10.0.0.0/8, 192.168.0.0/16"; }
                     IconActionButton {
                         icon: @image-url("../icons/x.svg");
@@ -413,7 +425,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
     }
 
     // Card 3: Network & Runtime
-    Rectangle {
+    if !root.show-tun-only : Rectangle {
         border-radius: Theme.radius-bento;
         border-width: 1px;
         border-color: Theme.card-border;
@@ -439,7 +451,7 @@ export component WorkspaceInboundsView inherits VerticalLayout {
 
             HorizontalLayout {
                 spacing: 10px;
-                Text { width: 76px; text: I18n.t("绑定网卡", "Bind Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { width: 94px; text: I18n.t("绑定网卡", "Bind Interface"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                 NexusInput { horizontal-stretch: 1; input-height: 34px; mono: true; text <=> WorkspaceState.host-bind-iface; placeholder-text: I18n.t("自动", "Auto"); }
                 Text { text: I18n.t("工作线程", "Workers"); font-size: 12.5px; font-weight: 600; color: Theme.text-secondary; vertical-alignment: center; }
                 NexusInput { width: 76px; input-height: 34px; mono: true; text <=> WorkspaceState.host-workers; placeholder-text: "1"; }

@@ -300,24 +300,28 @@ export component AppWindow inherits Window {
                             padding-top: active-tab == 0 ? 0px : 18px;
                             padding-bottom: active-tab == 0 ? 0px : 16px;
 
-                            if WorkspaceState.raw-config-active : Rectangle {
+                            if WorkspaceState.raw-config-active : VerticalLayout {
                                 vertical-stretch: 0;
-                                height: 34px;
-                                background: Theme.warn-bg;
-                                border-width: 1px;
-                                border-color: Theme.warn-border;
-                                HorizontalLayout {
-                                    padding-left: 14px; padding-right: 10px; spacing: 8px;
-                                    Text {
-                                        horizontal-stretch: 1; min-width: 0px;
-                                        text: I18n.t("原始配置 · ", "Raw Config · ") + WorkspaceState.raw-config-active-name;
-                                        font-size: 12px; font-weight: 700; color: Theme.warn-fg;
-                                        vertical-alignment: center; overflow: elide;
-                                    }
-                                    NexusButton {
-                                        btn-height: 24px;
-                                        label: I18n.t("退出", "Exit");
-                                        clicked => { WorkspaceState.deactivate-raw-config(); }
+                                padding-bottom: active-tab == 0 ? 0px : 12px;
+                                Rectangle {
+                                    height: 34px;
+                                    border-radius: active-tab == 0 ? 0px : Theme.radius-md;
+                                    background: Theme.warn-bg;
+                                    border-width: 1px;
+                                    border-color: Theme.warn-border;
+                                    HorizontalLayout {
+                                        padding-left: 14px; padding-right: 10px; spacing: 8px;
+                                        Text {
+                                            horizontal-stretch: 1; min-width: 0px;
+                                            text: I18n.t("原始配置 · ", "Raw Config · ") + WorkspaceState.raw-config-active-name;
+                                            font-size: 12px; font-weight: 700; color: Theme.warn-fg;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        NexusButton {
+                                            btn-height: 24px;
+                                            label: I18n.t("退出", "Exit");
+                                            clicked => { WorkspaceState.deactivate-raw-config(); }
+                                        }
                                     }
                                 }
                             }
@@ -349,6 +353,7 @@ export component AppWindow inherits Window {
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
                                 open-routing => { root.active-tab = 3; root.refresh-profiles(); }
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
+                                open-tun => { root.host-subtab = 2; root.active-tab = 4; }
                                 open-inbounds => { root.host-subtab = 1; root.active-tab = 4; }
                             }
 

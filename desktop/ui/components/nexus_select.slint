@@ -138,8 +138,8 @@ export component NexusSelect inherits Rectangle {
             width: 100%;
             height: min(260px, list-col.preferred-height);
             function scroll-highlighted-into-view(idx: int) {
-                let row-top = 4px + idx * 30px;
-                let row-bot = row-top + 28px;
+                let row-top = 6px + idx * 32px;
+                let row-bot = row-top + 30px;
                 let max-sc = max(0px, pop-flick.content-height - pop-flick.height);
                 if (max-sc <= 0px) {
                     pop-flick.content-y = 0px;

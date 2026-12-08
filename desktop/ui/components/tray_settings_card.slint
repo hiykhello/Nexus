@@ -33,6 +33,7 @@ component TraySwitchRow inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             NexusSwitch {
+                a11y-label: root.title;
                 checked <=> root.checked;
                 enabled: root.enabled;
                 auto-toggle: root.auto-toggle;

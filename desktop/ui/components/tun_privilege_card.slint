@@ -138,6 +138,7 @@ export component TunPrivilegeCard inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     NexusSwitch {
+                        a11y-label: I18n.t("持久授权", "Persistent Auth");
                         checked <=> root.tun-elevate-persistent;
                         enabled: !root.tun-privilege-busy;
                         toggled => { root.prefs-changed(); }

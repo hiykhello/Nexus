@@ -131,19 +131,21 @@ export component LogsPanel inherits VerticalLayout {
                 }
 
                 NexusSelect {
-                    width: 82px;
+                    width: 112px;
                     mono: false;
+                    prefix: I18n.t("筛选", "Show");
                     all-label: I18n.t("全部", "All");
-                    options: ["all", "ERR", "WRN", "INF", "DBG"];
+                    options: ["all", "ERR", "WRN", "INF", "DBG", "TRC"];
                     current-value <=> root.sev-choice;
                     selected(v) => {
-                        let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
+                        let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : v == "TRC" ? "trace" : "all";
                         root.sev-filter-changed(norm);
                     }
                 }
 
                 NexusSelect {
-                    width: 86px;
+                    width: 116px;
+                    prefix: I18n.t("级别", "Level");
                     options: ["error", "warn", "info", "debug", "trace"];
                     current-value <=> root.log-level;
                     selected(lvl) => { root.apply-log-level(lvl); }
@@ -191,16 +193,18 @@ export component LogsPanel inherits VerticalLayout {
                     NexusSelect {
                         horizontal-stretch: 1;
                         mono: false;
+                        prefix: I18n.t("筛选", "Show");
                         all-label: I18n.t("全部", "All");
-                        options: ["all", "ERR", "WRN", "INF", "DBG"];
+                        options: ["all", "ERR", "WRN", "INF", "DBG", "TRC"];
                         current-value <=> root.sev-choice;
                         selected(v) => {
-                            let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : "all";
+                            let norm = v == "ERR" ? "error" : v == "WRN" ? "warn" : v == "INF" ? "info" : v == "DBG" ? "debug" : v == "TRC" ? "trace" : "all";
                             root.sev-filter-changed(norm);
                         }
                     }
                     NexusSelect {
                         horizontal-stretch: 1;
+                        prefix: I18n.t("级别", "Level");
                         options: ["error", "warn", "info", "debug", "trace"];
                         current-value <=> root.log-level;
                         selected(lvl) => { root.apply-log-level(lvl); }
@@ -221,7 +225,9 @@ export component LogsPanel inherits VerticalLayout {
 
     if root.export-status != "" : Rectangle {
         vertical-stretch: 0;
-        border-radius: 16px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: root.export-ok ? Theme.success-border : Theme.error-border;
         background: root.export-ok ? Theme.success-bg : Theme.error-bg;
         HorizontalLayout {
             padding-left: 14px; padding-right: 14px; padding-top: 10px; padding-bottom: 10px;
@@ -362,7 +368,7 @@ export component LogsPanel inherits VerticalLayout {
                                             background:
                                                 entry.level == "error" ? Theme.error-fg.with-alpha(Theme.dark ? 0.24 : 0.16)
                                                 : entry.level == "warn" ? Theme.warn-fg.with-alpha(Theme.dark ? 0.24 : 0.16)
-                                                : entry.level == "info" ? Theme.proto-tls-bg
+                                                : entry.level == "info" ? Theme.telemetry-down-soft
                                                 : entry.level == "trace" ? Theme.telemetry-up-soft
                                                 : Theme.inset-bg;
                                             Text {

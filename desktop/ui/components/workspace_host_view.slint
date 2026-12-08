@@ -34,6 +34,7 @@ component ToggleOptionRow inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             NexusSwitch {
+                a11y-label: root.label;
                 checked <=> root.checked;
             }
         }
@@ -45,7 +46,7 @@ component ToggleOptionRow inherits VerticalLayout {
 // Strictly KDL-unaware DNS & Inbounds view (FlClash Material You Bento, centered max-width 980px).
 export component WorkspaceHostPortableView inherits VerticalLayout {
     in property <length> window-width: 1040px;
-    in-out property <int> sub-tab: 0; // 0: DNS | 1: Inbounds & TUN | 2: Sync & Probe
+    in-out property <int> sub-tab: 0; // 0: DNS | 1: Local Inbounds | 2: TUN Mode | 3: Sync & Probe
     callback copy-text(string);
     callback open-tun-auth();
 
@@ -57,8 +58,8 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
         spacing: Theme.space-sm;
 
         SlidingSegmentBar {
-            width: 320px;
-            options: [I18n.t("DNS", "DNS"), I18n.t("入站与 TUN", "Inbounds & TUN"), I18n.t("同步与检测", "Sync & Check")];
+            width: 392px;
+            options: [I18n.t("DNS", "DNS"), I18n.t("本地入站", "Inbounds"), I18n.t("TUN 模式", "TUN"), I18n.t("同步与检测", "Sync")];
             current-index: root.sub-tab;
             selected(i) => { root.sub-tab = i; sv.content-y = 0px; }
         }
@@ -72,7 +73,7 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
             clicked => { WorkspaceState.apply-dns-config(); }
         }
 
-        if root.sub-tab == 1 : NexusButton {
+        if root.sub-tab == 1 || root.sub-tab == 2 : NexusButton {
             btn-height: 34px; primary: true;
             has-icon: true; icon: @image-url("../icons/save.svg");
             label: I18n.t("应用", "Apply");
@@ -212,15 +213,16 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
                     }
                 }
 
-                // Tab 1: Canonical Inbounds (Mixed, HTTP, SOCKS5, TUN) + Host Flags
-                if root.sub-tab == 1 : WorkspaceInboundsView {
+                // Tab 1: Local Inbounds (Mixed, HTTP, SOCKS5) + Network & Runtime; Tab 2: TUN Mode
+                if root.sub-tab == 1 || root.sub-tab == 2 : WorkspaceInboundsView {
                     grid-w: body.width;
+                    show-tun-only: root.sub-tab == 2;
                     copy-text(t) => { root.copy-text(t); }
                     open-tun-auth => { root.open-tun-auth(); }
                 }
 
-                // Tab 2: E2EE WebDAV Sync + UDP Probe
-                if root.sub-tab == 2 : VerticalLayout {
+                // Tab 3: E2EE WebDAV Sync + UDP Probe
+                if root.sub-tab == 3 : VerticalLayout {
                     spacing: 14px;
                     WorkspaceSyncCard { grid-w: body.width; }
                     WorkspaceUdpProbeCard { grid-w: body.width; }

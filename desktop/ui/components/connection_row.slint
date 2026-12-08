@@ -32,13 +32,14 @@ export component ConnectionRow inherits Rectangle {
     height: 66px;
 
     card := Rectangle {
+        forward-focus: row-fs;
         x: 14px;
         y: 4px;
         width: max(0px, parent.width - 28px);
         height: 58px;
         border-radius: Theme.radius-md;
-        border-width: root.is-selected ? 1.5px : 1px;
-        border-color: root.is-selected ? Theme.accent : Theme.hairline-subtle;
+        border-width: row-fs.has-focus ? 2px : root.is-selected ? 1.5px : 1px;
+        border-color: (row-fs.has-focus || root.is-selected) ? Theme.accent : Theme.hairline-subtle;
         background:
             root.is-selected ? Theme.accent-soft
             : conn-ta.pressed ? Theme.control-fill-pressed
@@ -47,6 +48,20 @@ export component ConnectionRow inherits Rectangle {
         clip: true;
         animate background { duration: Motion.fast; }
         animate border-color { duration: Motion.fast; }
+
+        accessible-role: list-item;
+        accessible-label: root.display-host;
+        accessible-action-default => { root.toggle-select(root.proto-label, root.display-host); }
+
+        row-fs := FocusScope {
+            key-pressed(ev) => {
+                if (ev.text == Key.Return || ev.text == " ") {
+                    root.toggle-select(root.proto-label, root.display-host);
+                    return accept;
+                }
+                reject
+            }
+        }
 
         ContextMenuArea {
             Menu {

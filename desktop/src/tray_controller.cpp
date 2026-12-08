@@ -367,7 +367,7 @@ namespace desktop {
             icon_state = snap_.state;
             last_notif_ = notif;
         }
-        if (backend_) return backend_->show_notification(notif, icon_state);
+        if (backend_) return detail::platform_tray_show_notification(*backend_, notif, icon_state);
         if (!detail::native_tray_disabled_by_env()) {
             return detail::send_platform_fallback_notification(notif, icon_state);
         }
@@ -397,14 +397,14 @@ namespace desktop {
 
     auto TrayController::stop_impl() noexcept -> void {
         if (stopped_.exchange(true, std::memory_order_seq_cst)) return;
-        if (backend_) backend_->stop();
+        if (backend_) detail::platform_tray_stop(*backend_);
     }
 
     auto TrayController::transfer_from(TrayController&& other) noexcept -> void {
         auto old_other_backend = std::move(other.backend_);
         bool const had_backend = old_other_backend != nullptr;
         if (old_other_backend) {
-            old_other_backend->stop();
+            detail::platform_tray_stop(*old_other_backend);
             old_other_backend.reset();
         }
         bool was_stopped = true;
@@ -440,7 +440,7 @@ namespace desktop {
 
     auto TrayController::operator=(TrayController&& other) noexcept -> TrayController& {
         if (this != &other) {
-            if (backend_) { backend_->stop(); backend_.reset(); }
+            if (backend_) { detail::platform_tray_stop(*backend_); backend_.reset(); }
             transfer_from(std::move(other));
         }
         return *this;
@@ -459,7 +459,7 @@ namespace desktop {
             self.snap_ = std::move(snapshot);
             self.tooltip_text_ = std::move(tip);
         }
-        if (self.backend_) self.backend_->notify_snapshot_changed();
+        if (self.backend_) detail::platform_tray_notify_snapshot(*self.backend_);
     }
 
     auto TrayController::snapshot(this TrayController const& self) -> TraySnapshot { std::lock_guard lk(self.mutex_); return self.snap_; }
@@ -471,7 +471,9 @@ namespace desktop {
     auto TrayController::dispatch_menu_id(this TrayController& self, std::int32_t id) -> bool { return self.dispatch_id_impl(id); }
     auto TrayController::trigger_primary_click(this TrayController& self) -> void { self.primary_click_impl(); }
     auto TrayController::trigger_secondary_click(this TrayController& self) -> void { self.secondary_click_impl(); }
-    auto TrayController::native_backend_active(this TrayController const& self) noexcept -> bool { return self.backend_ && self.backend_->active(); }
+    auto TrayController::native_backend_active(this TrayController const& self) noexcept -> bool {
+        return self.backend_ && detail::platform_tray_active(*self.backend_);
+    }
     auto TrayController::notify(this TrayController& self, std::string title, std::string body, TrayNotificationUrgency urgency) -> bool {
         return self.notify_impl({std::move(title), std::move(body), urgency}, false);
     }

@@ -3,7 +3,14 @@
 #pragma once
 
 namespace desktop::ws_hash {
-  namespace {
+    constexpr auto is_ascii_alnum(unsigned char c) noexcept -> bool {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    }
+
+    constexpr auto to_ascii_lower(unsigned char c) noexcept -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
+    }
+
     class Sha256State {
         static constexpr std::array<std::uint32_t, 64> kK = {
             0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
@@ -23,10 +30,6 @@ namespace desktop::ws_hash {
         std::size_t block_len_ = 0;
         std::uint64_t total_bits_ = 0;
 
-        static constexpr auto rotr(std::uint32_t x, unsigned n) noexcept -> std::uint32_t {
-            return (x >> n) | (x << (32u - n));
-        }
-
         inline auto compress(std::uint8_t const* p) noexcept -> void {
             std::array<std::uint32_t, 64> w{};
             for (std::size_t i = 0; i < 16; ++i) {
@@ -36,16 +39,16 @@ namespace desktop::ws_hash {
                      | static_cast<std::uint32_t>(p[i * 4 + 3]);
             }
             for (std::size_t i = 16; i < 64; ++i) {
-                std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-                std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+                std::uint32_t s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+                std::uint32_t s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
                 w[i] = w[i - 16] + s0 + w[i - 7] + s1;
             }
             auto [a, b, c, d, e, f, g, h] = h_;
             for (std::size_t i = 0; i < 64; ++i) {
-                std::uint32_t s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+                std::uint32_t s1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
                 std::uint32_t ch = (e & f) ^ ((~e) & g);
                 std::uint32_t t1 = h + s1 + ch + kK[i] + w[i];
-                std::uint32_t s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+                std::uint32_t s0 = std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
                 std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
                 std::uint32_t t2 = s0 + maj;
                 h = g; g = f; f = e; e = d + t1;
@@ -77,11 +80,11 @@ namespace desktop::ws_hash {
         inline auto finalize_bytes() noexcept -> std::array<std::uint8_t, 32> {
             block_[block_len_++] = 0x80u;
             if (block_len_ > 56) {
-                std::fill(block_.begin() + static_cast<std::ptrdiff_t>(block_len_), block_.end(), std::uint8_t{0});
+                std::ranges::fill(std::span{block_}.subspan(block_len_), std::uint8_t{0});
                 compress(block_.data());
                 block_len_ = 0;
             }
-            std::fill(block_.begin() + static_cast<std::ptrdiff_t>(block_len_), block_.begin() + 56, std::uint8_t{0});
+            std::ranges::fill(std::span{block_}.subspan(block_len_, 56 - block_len_), std::uint8_t{0});
             for (int i = 0; i < 8; ++i) {
                 block_[56 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((total_bits_ >> (56 - i * 8)) & 0xFFu);
             }
@@ -124,7 +127,7 @@ namespace desktop::ws_hash {
     inline auto lower_ascii(std::string_view sv) -> std::string {
         std::string out;
         out.reserve(sv.size());
-        for (unsigned char c : sv) out.push_back(static_cast<char>(std::tolower(c)));
+        for (unsigned char c : sv) out.push_back(to_ascii_lower(c));
         return out;
     }
 
@@ -139,7 +142,7 @@ namespace desktop::ws_hash {
     inline auto is_clean_tag(std::string_view tag) noexcept -> bool {
         if (tag.empty() || tag.size() > 64u) return false;
         for (unsigned char c : tag) {
-            if (!(std::isalnum(c) || c == '-' || c == '_')) return false;
+            if (!(is_ascii_alnum(c) || c == '-' || c == '_')) return false;
         }
         return true;
     }
@@ -150,7 +153,7 @@ namespace desktop::ws_hash {
         slug.reserve(std::min<std::size_t>(id.size(), 44u));
         for (unsigned char c : id) {
             if (slug.size() >= 44u) break;
-            if (std::isalnum(c) || c == '-' || c == '_') slug.push_back(static_cast<char>(c));
+            if (is_ascii_alnum(c) || c == '-' || c == '_') slug.push_back(static_cast<char>(c));
             else if ((c == ' ' || c == '.' || c == '+' || c == '/') && !slug.empty() && slug.back() != '-') slug.push_back('-');
         }
         while (!slug.empty() && slug.front() == '-') slug.erase(slug.begin());
@@ -167,5 +170,4 @@ namespace desktop::ws_hash {
         if (l == "proxy") return "grp_proxy";
         return std::string(t);
     }
-  }
 }

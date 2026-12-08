@@ -50,6 +50,7 @@ export component StatusCard inherits Rectangle {
     callback open-connections();
     callback open-profiles();
     callback open-routing();
+    callback open-tun();
     callback open-inbounds();
 
     property <length> pad-x: root.window-width < 840px ? 16px : 28px;
@@ -213,6 +214,7 @@ export component StatusCard inherits Rectangle {
                     http-port: root.http-proxy-port;
                     open-connections => { root.open-connections(); }
                     open-routing => { root.open-routing(); }
+                    open-tun => { root.open-tun(); }
                     open-inbounds => { root.open-inbounds(); }
                 }
             }
@@ -245,6 +247,7 @@ export component StatusCard inherits Rectangle {
                 http-port: root.http-proxy-port;
                 open-connections => { root.open-connections(); }
                 open-routing => { root.open-routing(); }
+                open-tun => { root.open-tun(); }
                 open-inbounds => { root.open-inbounds(); }
             }
         }

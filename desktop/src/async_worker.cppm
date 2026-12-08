@@ -3,24 +3,71 @@ export module desktop.async_worker;
 import std;
 
 export namespace desktop {
-    // Move-only nullary task wrapper (portable across libstdc++, MSVC STL, and libc++ 23).
+    // Move-only nullary task wrapper with 48-byte SBO and zero virtual dispatch
+    // (portable across libstdc++, MSVC STL, and libc++ 23).
     class AsyncTask {
-        struct Concept {
-            virtual ~Concept() = default;
-            virtual auto invoke() -> void = 0;
-        };
-        template <typename F>
-        struct Model final : Concept {
-            F fn;
-            explicit Model(F&& f) : fn(std::move(f)) {}
-            auto invoke() -> void override { fn(); }
-        };
-        std::unique_ptr<Concept> impl_;
+        enum class Op : std::uint8_t { invoke, move, destroy };
+        using OpsFn = auto (*)(Op, void*, void*) -> void;
+
+        static constexpr std::size_t kInlineSize = 48;
+        static constexpr std::size_t kInlineAlign = alignof(std::max_align_t);
+
+        template <typename Fn>
+        static constexpr bool kFitsInline =
+            sizeof(Fn) <= kInlineSize &&
+            alignof(Fn) <= kInlineAlign &&
+            std::is_nothrow_move_constructible_v<Fn>;
+
+        template <typename Fn>
+        static auto inline_ops(Op op, void* dst, void* src) -> void {
+            if (op == Op::invoke) {
+                (*std::launder(static_cast<Fn*>(dst)))();
+            } else if (op == Op::move) {
+                auto* s = std::launder(static_cast<Fn*>(src));
+                std::construct_at(static_cast<Fn*>(dst), std::move(*s));
+                std::destroy_at(s);
+            } else {
+                std::destroy_at(std::launder(static_cast<Fn*>(dst)));
+            }
+        }
+
+        template <typename Fn>
+        static auto heap_ops(Op op, void* dst, void* src) -> void {
+            if (op == Op::invoke) {
+                (**std::launder(static_cast<Fn**>(dst)))();
+            } else if (op == Op::move) {
+                auto** s = std::launder(static_cast<Fn**>(src));
+                std::construct_at(static_cast<Fn**>(dst), *s);
+                *s = nullptr;
+            } else {
+                delete *std::launder(static_cast<Fn**>(dst));
+            }
+        }
+
+        auto reset() noexcept -> void {
+            if (auto fn = std::exchange(ops_, nullptr)) {
+                fn(Op::destroy, storage_.data(), nullptr);
+            }
+        }
+
+        alignas(kInlineAlign) std::array<std::byte, kInlineSize> storage_{};
+        OpsFn ops_ = nullptr;
     public:
         AsyncTask() noexcept = default;
         AsyncTask(std::nullptr_t) noexcept {}
-        AsyncTask(AsyncTask&&) noexcept = default;
-        auto operator=(AsyncTask&&) noexcept -> AsyncTask& = default;
+        ~AsyncTask() { reset(); }
+
+        AsyncTask(AsyncTask&& other) noexcept : ops_(std::exchange(other.ops_, nullptr)) {
+            if (ops_) ops_(Op::move, storage_.data(), other.storage_.data());
+        }
+        auto operator=(AsyncTask&& other) noexcept -> AsyncTask& {
+            if (this != &other) {
+                reset();
+                ops_ = std::exchange(other.ops_, nullptr);
+                if (ops_) ops_(Op::move, storage_.data(), other.storage_.data());
+            }
+            return *this;
+        }
         AsyncTask(AsyncTask const&) = delete;
         auto operator=(AsyncTask const&) -> AsyncTask& = delete;
 
@@ -33,12 +80,18 @@ export namespace desktop {
             if constexpr (std::is_pointer_v<Fn>) {
                 if (!f) return;
             }
-            impl_ = std::make_unique<Model<Fn>>(Fn(std::forward<F>(f)));
+            if constexpr (kFitsInline<Fn>) {
+                std::construct_at(reinterpret_cast<Fn*>(storage_.data()), std::forward<F>(f));
+                ops_ = &inline_ops<Fn>;
+            } else {
+                std::construct_at(reinterpret_cast<Fn**>(storage_.data()), new Fn(std::forward<F>(f)));
+                ops_ = &heap_ops<Fn>;
+            }
         }
 
-        explicit operator bool() const noexcept { return impl_ != nullptr; }
+        explicit operator bool() const noexcept { return ops_ != nullptr; }
         auto operator()() -> void {
-            if (impl_) impl_->invoke();
+            if (ops_) ops_(Op::invoke, storage_.data(), nullptr);
         }
     };
 

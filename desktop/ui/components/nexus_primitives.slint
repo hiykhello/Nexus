@@ -144,7 +144,7 @@ export component NexusInput inherits Rectangle {
     height: root.input-height;
     min-width: root.borderless ? 44px : 56px;
     border-radius: 10px;
-    border-width: ti.has-focus ? 1.5px : root.borderless ? 0px : 1px;
+    border-width: ti.has-focus ? 2px : root.borderless ? 0px : 1px;
     border-color:
         ti.has-focus ? Theme.accent
         : in-ta.has-hover && root.enabled ? Theme.hairline-strong

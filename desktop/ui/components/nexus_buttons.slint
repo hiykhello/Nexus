@@ -33,7 +33,7 @@ export component NexusButton inherits Rectangle {
     background:
         !root.enabled ? transparent
         : root.danger ? (ta.pressed ? Theme.error-fg.with-alpha(0.24) : ta.has-hover ? Theme.error-fg.with-alpha(0.16) : Theme.error-bg)
-        : root.warn ? Theme.warn-bg
+        : root.warn ? (ta.pressed ? Theme.warn-fg.with-alpha(0.24) : ta.has-hover ? Theme.warn-fg.with-alpha(0.16) : Theme.warn-bg)
         : root.primary ? (ta.pressed ? Theme.pill-active-bot.darker(0.12) : ta.has-hover ? Theme.pill-active-bot.brighter(0.06) : Theme.pill-active-bot)
         : root.subtle
             ? (root.active

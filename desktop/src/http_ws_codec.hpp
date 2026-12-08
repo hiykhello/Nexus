@@ -16,15 +16,14 @@ namespace desktop::ws_detail {
         while ((msg.size() % 64u) != 56u) msg.push_back(0x00u);
         for (int shift = 56; shift >= 0; shift -= 8) msg.push_back(static_cast<std::uint8_t>((bit_len >> shift) & 0xffu));
 
-        auto rol = [](std::uint32_t v, unsigned n) noexcept -> std::uint32_t { return (v << n) | (v >> (32u - n)); };
         for (std::size_t off = 0; off < msg.size(); off += 64u) {
-            std::uint32_t w[80]{};
+            std::array<std::uint32_t, 80> w{};
             for (std::size_t i = 0; i < 16; ++i) {
                 std::size_t p = off + i * 4u;
                 w[i] = (std::uint32_t{msg[p]} << 24) | (std::uint32_t{msg[p + 1]} << 16) |
                        (std::uint32_t{msg[p + 2]} << 8) | std::uint32_t{msg[p + 3]};
             }
-            for (std::size_t i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1u);
+            for (std::size_t i = 16; i < 80; ++i) w[i] = std::rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
             std::uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
             for (std::size_t i = 0; i < 80; ++i) {
                 std::uint32_t f = 0, k = 0;
@@ -32,13 +31,13 @@ namespace desktop::ws_detail {
                 else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
                 else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
                 else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
-                std::uint32_t temp = rol(a, 5u) + f + e + k + w[i];
-                e = d; d = c; c = rol(b, 30u); b = a; a = temp;
+                std::uint32_t temp = std::rotl(a, 5) + f + e + k + w[i];
+                e = d; d = c; c = std::rotl(b, 30); b = a; a = temp;
             }
             h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
         }
         std::array<std::uint8_t, 20> out{};
-        std::uint32_t const hs[5]{h0, h1, h2, h3, h4};
+        std::array<std::uint32_t, 5> const hs{h0, h1, h2, h3, h4};
         for (std::size_t i = 0; i < 5; ++i) {
             out[i * 4 + 0] = static_cast<std::uint8_t>((hs[i] >> 24) & 0xffu);
             out[i * 4 + 1] = static_cast<std::uint8_t>((hs[i] >> 16) & 0xffu);
@@ -64,10 +63,14 @@ namespace desktop::ws_detail {
         return out;
     }
 
+    constexpr auto ws_ascii_lower(unsigned char c) noexcept -> unsigned char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+    }
+
     inline auto ws_iequals(std::string_view a, std::string_view b) noexcept -> bool {
         if (a.size() != b.size()) return false;
         for (std::size_t i = 0; i < a.size(); ++i) {
-            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+            if (ws_ascii_lower(static_cast<unsigned char>(a[i])) != ws_ascii_lower(static_cast<unsigned char>(b[i]))) return false;
         }
         return true;
     }
@@ -121,11 +124,21 @@ namespace desktop::ws_detail {
         return false;
     }
 
+    inline auto next_ws_random_u32() -> std::uint32_t {
+        thread_local std::mt19937 rng = [] {
+            std::random_device rd;
+            std::array<std::uint32_t, 8> seed{};
+            for (auto& s : seed) s = rd();
+            std::seed_seq seq(seed.begin(), seed.end());
+            return std::mt19937(seq);
+        }();
+        return rng();
+    }
+
     inline auto generate_ws_key() -> std::string {
         std::array<std::uint8_t, 16> raw{};
-        std::random_device rd;
         for (std::size_t i = 0; i < 16; i += 4) {
-            std::uint32_t v = rd();
+            std::uint32_t v = next_ws_random_u32();
             raw[i + 0] = static_cast<std::uint8_t>(v & 0xffu);
             raw[i + 1] = static_cast<std::uint8_t>((v >> 8) & 0xffu);
             raw[i + 2] = static_cast<std::uint8_t>((v >> 16) & 0xffu);
@@ -149,8 +162,7 @@ namespace desktop::ws_detail {
             std::uint64_t n = static_cast<std::uint64_t>(payload.size());
             for (int shift = 56; shift >= 0; shift -= 8) out.push_back(static_cast<char>((n >> shift) & 0xffu));
         }
-        std::random_device rd;
-        std::uint32_t r = rd();
+        std::uint32_t r = next_ws_random_u32();
         std::array<std::uint8_t, 4> mask{
             static_cast<std::uint8_t>(r & 0xffu), static_cast<std::uint8_t>((r >> 8) & 0xffu),
             static_cast<std::uint8_t>((r >> 16) & 0xffu), static_cast<std::uint8_t>((r >> 24) & 0xffu),
@@ -163,8 +175,11 @@ namespace desktop::ws_detail {
     }
 
     inline auto encode_ws_client_close(std::uint16_t code) -> std::string {
-        char body[2]{static_cast<char>((code >> 8) & 0xffu), static_cast<char>(code & 0xffu)};
-        return encode_ws_client_frame(0x8u, std::string_view(body, 2));
+        std::array<char, 2> const body{
+            static_cast<char>((code >> 8) & 0xffu),
+            static_cast<char>(code & 0xffu),
+        };
+        return encode_ws_client_frame(0x8u, std::string_view(body.data(), body.size()));
     }
 
     enum class FrameStatus : std::uint8_t { need_more, ok, protocol_error, too_large };

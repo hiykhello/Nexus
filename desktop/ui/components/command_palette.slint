@@ -130,7 +130,7 @@ export component CommandPaletteModal inherits Rectangle {
                             width: parent.width;
                             height: parent.height;
                             text: I18n.t("搜索或输入域名…", "Search or domain…");
-                            font-size: 13px;
+                            font-size: 14px;
                             color: Theme.text-muted;
                             vertical-alignment: center;
                             overflow: elide;
@@ -233,7 +233,7 @@ export component CommandPaletteModal inherits Rectangle {
                                 for item[idx] in CommandPaletteState.items : Rectangle {
                                     property <bool> is-sel: idx == CommandPaletteState.selected-index;
                                     height: 42px;
-                                    border-radius: 14px;
+                                    border-radius: 10px;
                                     background: is-sel ? Theme.accent-soft : row-ta.has-hover ? Theme.well-bg : transparent;
 
                                     row-ta := TouchArea {

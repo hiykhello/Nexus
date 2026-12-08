@@ -209,15 +209,28 @@ export component OutboundGridCard inherits Rectangle {
     callback share-clicked();
     callback delete-clicked();
 
+    forward-focus: fs;
     height: 92px;
     border-radius: 12px;
-    border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.card-border;
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.accent : (root.active ? Theme.accent : Theme.card-border);
     background: root.active ? Theme.accent-soft : ta.has-hover ? Theme.well-bg : Theme.card-surface;
+    transform-scale: ta.pressed ? 0.985 : 1.0;
     clip: true;
     animate background { duration: Motion.fast; }
     animate border-color { duration: Motion.fast; }
+    animate transform-scale { duration: Motion.micro; easing: cubic-bezier(0.23, 1.0, 0.32, 1.0); }
 
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 
     if root.active : Rectangle {
@@ -246,7 +259,7 @@ export component OutboundGridCard inherits Rectangle {
             }
             Rectangle {
                 horizontal-stretch: 0; width: pb.preferred-width; height: 20px;
-                border-radius: Theme.radius-xs; border-width: 1px; border-color: Theme.hairline-subtle; background: Theme.card-bg-solid;
+                border-radius: Theme.radius-xs; border-width: 1px; border-color: Theme.hairline-subtle; background: Theme.well-bg;
                 pb := HorizontalLayout {
                     padding-left: 7px; padding-right: 7px;
                     Text {

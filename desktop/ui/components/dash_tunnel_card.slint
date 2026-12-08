@@ -55,10 +55,26 @@ component HeroMetaRow inherits Rectangle {
     in property <bool> clickable: false;
     callback clicked();
 
-    height: 22px;
-    border-radius: 6px;
+    forward-focus: fs;
+    height: 24px;
+    border-radius: 7px;
+    border-width: (root.clickable && fs.has-focus) ? 2px : 0px;
+    border-color: Theme.accent;
     background: (root.clickable && ta.has-hover) ? Theme.well-bg : transparent;
     animate background { duration: Motion.fast; }
+
+    accessible-role: button;
+    accessible-enabled: root.clickable;
+    accessible-label: root.label + ": " + root.value;
+    accessible-action-default => { if (root.clickable) { root.clicked(); } }
+
+    fs := FocusScope {
+        enabled: root.clickable;
+        key-pressed(ev) => {
+            if (root.clickable && (ev.text == Key.Return || ev.text == " ")) { root.clicked(); return accept; }
+            reject
+        }
+    }
 
     ta := TouchArea {
         enabled: root.clickable;
@@ -68,7 +84,7 @@ component HeroMetaRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 6px;
-        padding-right: 4px;
+        padding-right: 6px;
         spacing: 10px;
 
         Text {
@@ -205,6 +221,7 @@ export component DashboardTunnelCard inherits Rectangle {
                 spacing: 4px;
 
                 HorizontalLayout {
+                    padding-left: 4px;
                     spacing: 7px;
 
                     Rectangle {
@@ -245,10 +262,24 @@ export component DashboardTunnelCard inherits Rectangle {
                 }
 
                 Rectangle {
+                    forward-focus: node-fs;
                     height: root.compact ? 28px : 32px;
-                    border-radius: 6px;
+                    border-radius: 7px;
+                    border-width: node-fs.has-focus ? 2px : 0px;
+                    border-color: Theme.accent;
                     background: node-ta.has-hover ? Theme.well-bg : transparent;
                     animate background { duration: Motion.fast; }
+
+                    accessible-role: button;
+                    accessible-label: root.exit-title;
+                    accessible-action-default => { root.open-proxies(); }
+
+                    node-fs := FocusScope {
+                        key-pressed(ev) => {
+                            if (ev.text == Key.Return || ev.text == " ") { root.open-proxies(); return accept; }
+                            reject
+                        }
+                    }
 
                     node-ta := TouchArea {
                         mouse-cursor: pointer;
@@ -256,6 +287,8 @@ export component DashboardTunnelCard inherits Rectangle {
                     }
 
                     HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 6px;
                         spacing: 6px;
                         Text {
                             horizontal-stretch: 0;
@@ -267,7 +300,7 @@ export component DashboardTunnelCard inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        if node-ta.has-hover : Image {
+                        if node-ta.has-hover || node-fs.has-focus : Image {
                             width: 14px;
                             height: 14px;
                             y: (parent.height - self.height) / 2;
@@ -278,11 +311,14 @@ export component DashboardTunnelCard inherits Rectangle {
                     }
                 }
 
-                Text {
-                    text: root.tech-subtitle;
-                    font-size: 12px;
-                    color: root.is-error ? Theme.error-fg : Theme.text-muted;
-                    overflow: elide;
+                HorizontalLayout {
+                    padding-left: 4px;
+                    Text {
+                        text: root.tech-subtitle;
+                        font-size: 12px;
+                        color: root.is-error ? Theme.error-fg : Theme.text-muted;
+                        overflow: elide;
+                    }
                 }
             }
 
@@ -318,6 +354,27 @@ export component DashboardTunnelCard inherits Rectangle {
                     value: root.core-running && root.core-uptime != "" ? root.core-uptime : "--";
                     value-color: root.core-running && root.core-uptime != "" ? Theme.text-secondary : Theme.text-muted;
                 }
+            }
+        }
+
+        // Compact Inline Telemetry Strip (preserves Latency / Listen / Uptime on narrow viewports)
+        if root.compact : HorizontalLayout {
+            spacing: 8px;
+            HeroMetaRow {
+                horizontal-stretch: 1;
+                label: I18n.t("延迟", "RTT");
+                value: root.core-running && root.active-node-latency-ms > 0 ? "\{root.active-node-latency-ms} ms" : "--";
+                value-color: root.core-running && root.active-node-latency-ms > 0 ? Theme.latency-fg(root.active-node-latency-ms, "healthy") : Theme.text-muted;
+                clickable: root.core-running;
+                clicked => { root.probe-active(); }
+            }
+            HeroMetaRow {
+                horizontal-stretch: 1;
+                label: I18n.t("监听", "Listen");
+                value: root.listen-summary != "" ? root.listen-summary : "--";
+                value-color: root.listen-summary != "" ? Theme.text-primary-color : Theme.text-muted;
+                clickable: root.listen-summary != "";
+                clicked => { root.copy-proxy-env(); }
             }
         }
 

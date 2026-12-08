@@ -340,6 +340,7 @@ export component WorkspaceRoutingDnsView inherits VerticalLayout {
                                 padding-left: 14px; padding-right: 12px; spacing: 10px;
 
                                 NexusSwitch {
+                                    a11y-label: rule.match-summary;
                                     checked: rule.enabled; enabled: !rule.locked; auto-toggle: false;
                                     toggled => { WorkspaceState.toggle-routing-rule(rule.id, !rule.enabled); }
                                 }

@@ -46,30 +46,33 @@ export global Theme {
     out property <color> live-emerald-border: dark ? #34d39952 : #86efac;
 
     // Calm Sage-Neutral Default Accent + User Presets
-    out property <color> accent:
-        accent-preset == AccentPreset.ocean ? (dark ? #7aa2ff : #3b6ef6)
-        : accent-preset == AccentPreset.emerald ? (dark ? #34d399 : #059669)
-        : accent-preset == AccentPreset.violet ? (dark ? #a78bfa : #6d28d9)
-        : accent-preset == AccentPreset.amber ? (dark ? #fbbf24 : #d97706)
-        : accent-preset == AccentPreset.rose ? (dark ? #fb7185 : #e11d48)
-        : is-amber ? #d97706
-        : (dark ? #6e9c93 : #4f6f69);
+    public pure function accent-color-for(p: AccentPreset) -> color {
+        p == AccentPreset.ocean ? (dark ? #7aa2ff : #2f60e8)
+        : p == AccentPreset.emerald ? (dark ? #34d399 : #047857)
+        : p == AccentPreset.violet ? (dark ? #a78bfa : #6d28d9)
+        : p == AccentPreset.amber ? (dark ? #fbbf24 : #b45309)
+        : p == AccentPreset.rose ? (dark ? #fb7185 : #be123c)
+        : is-amber ? #f59e0b
+        : (dark ? #6e9c93 : #4f6f69)
+    }
+
+    out property <color> accent: accent-color-for(accent-preset);
 
     out property <color> pill-active-top:
-        accent-preset == AccentPreset.ocean ? (dark ? #3b6ef6 : #3b6ef6)
-        : accent-preset == AccentPreset.emerald ? (dark ? #059669 : #059669)
-        : accent-preset == AccentPreset.violet ? (dark ? #6d28d9 : #6d28d9)
-        : accent-preset == AccentPreset.amber ? (dark ? #d97706 : #d97706)
-        : accent-preset == AccentPreset.rose ? (dark ? #e11d48 : #e11d48)
+        accent-preset == AccentPreset.ocean ? #2f60e8
+        : accent-preset == AccentPreset.emerald ? #047857
+        : accent-preset == AccentPreset.violet ? #6d28d9
+        : accent-preset == AccentPreset.amber ? #b45309
+        : accent-preset == AccentPreset.rose ? #be123c
         : is-amber ? #b45309
         : (dark ? #3f6a62 : #4f6f69);
 
     out property <color> pill-active-bot:
-        accent-preset == AccentPreset.ocean ? (dark ? #2f60e8 : #2f60e8)
-        : accent-preset == AccentPreset.emerald ? (dark ? #047857 : #047857)
-        : accent-preset == AccentPreset.violet ? (dark ? #5b21b6 : #5b21b6)
-        : accent-preset == AccentPreset.amber ? (dark ? #b45309 : #b45309)
-        : accent-preset == AccentPreset.rose ? (dark ? #be123c : #be123c)
+        accent-preset == AccentPreset.ocean ? #2550d4
+        : accent-preset == AccentPreset.emerald ? #065f46
+        : accent-preset == AccentPreset.violet ? #5b21b6
+        : accent-preset == AccentPreset.amber ? #92400e
+        : accent-preset == AccentPreset.rose ? #9f1239
         : is-amber ? #92400e
         : (dark ? #355b54 : #435f5a);
 
@@ -168,7 +171,7 @@ export global Theme {
     out property <color> text-primary-color: is-amber ? #f5efe6 : dark ? #f2f4f3 : #181c1b;
     out property <brush> text-primary: text-primary-color;
     out property <brush> text-secondary: is-amber ? #c0b6a8 : dark ? #9ca8a4 : #5b6562;
-    out property <brush> text-muted: is-amber ? #9e9487 : dark ? #7d8985 : #6e7875;
+    out property <brush> text-muted: is-amber ? #a3998b : dark ? #8a9792 : #5d6764;
     out property <brush> success-bg: live-emerald-soft;
     out property <color> success-fg: live-emerald;
     out property <color> success-border: live-emerald-border;

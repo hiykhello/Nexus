@@ -4,6 +4,7 @@ import { Theme } from "../theme.slint";
 export component NexusSwitch inherits HorizontalLayout {
     in-out property <bool> checked: false;
     in property <string> text: "";
+    in property <string> a11y-label: "";
     in property <bool> enabled: true;
     in property <bool> interactive: true;
     in property <bool> auto-toggle: true;
@@ -15,7 +16,7 @@ export component NexusSwitch inherits HorizontalLayout {
     spacing: Theme.space-sm;
 
     accessible-role: switch;
-    accessible-label: root.text;
+    accessible-label: root.text != "" ? root.text : root.a11y-label;
     accessible-checked: root.checked;
     accessible-action-default => {
         if (root.enabled && root.interactive) {

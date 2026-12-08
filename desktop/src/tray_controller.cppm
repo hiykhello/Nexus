@@ -3,7 +3,11 @@ export module desktop.tray_controller;
 import std;
 
 namespace desktop::detail {
-    class NativeTrayBackend;
+    struct NativeTraySession;
+    struct NativeTrayDeleter {
+        auto operator()(NativeTraySession* p) const noexcept -> void;
+    };
+    using NativeTrayHandle = std::unique_ptr<NativeTraySession, NativeTrayDeleter>;
     struct NativeTrayHost;
 }
 
@@ -109,7 +113,7 @@ export namespace desktop {
         TraySnapshot snap_{};
         std::string tooltip_text_{"Nexus"};
         std::optional<TrayNotification> last_notif_;
-        std::unique_ptr<detail::NativeTrayBackend> backend_;
+        detail::NativeTrayHandle backend_;
 
         auto dispatch_id_impl(std::int32_t id) -> bool;
         auto primary_click_impl() -> void;
@@ -179,18 +183,6 @@ namespace desktop::detail {
     inline constexpr std::size_t kMaxQuickNodes = 8;
     inline constexpr std::size_t kMaxProfiles = 32;
 
-    class NativeTrayBackend {
-    public:
-        virtual ~NativeTrayBackend() = default;
-        [[nodiscard]] virtual auto active() const noexcept -> bool = 0;
-        virtual auto notify_snapshot_changed() -> void = 0;
-        virtual auto show_notification(TrayNotification const& notif, TrayState icon_state) -> bool {
-            (void)notif; (void)icon_state;
-            return false;
-        }
-        virtual auto stop() noexcept -> void = 0;
-    };
-
     struct NativeTrayHost {
         std::function<TraySnapshot()> get_snapshot;
         std::function<std::vector<TrayMenuItem>()> get_menu;
@@ -207,7 +199,12 @@ namespace desktop::detail {
     [[nodiscard]] auto escape_dbusmenu_label(std::string_view raw) -> std::string;
     [[nodiscard]] auto find_menu_item(std::vector<TrayMenuItem> const& items, std::int32_t id) -> TrayMenuItem const*;
     auto flatten_menu_items(std::vector<TrayMenuItem> const& items, std::vector<TrayMenuItem const*>& out) -> void;
-    [[nodiscard]] auto create_platform_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend>;
+    [[nodiscard]] auto create_platform_tray(NativeTrayHost host) -> NativeTrayHandle;
+    [[nodiscard]] auto platform_tray_active(NativeTraySession const& session) noexcept -> bool;
+    auto platform_tray_notify_snapshot(NativeTraySession& session) -> void;
+    [[nodiscard]] auto platform_tray_show_notification(
+        NativeTraySession& session, TrayNotification const& notif, TrayState icon_state) -> bool;
+    auto platform_tray_stop(NativeTraySession& session) noexcept -> void;
     [[nodiscard]] auto send_platform_fallback_notification(
         TrayNotification const& notif, TrayState icon_state) -> bool;
     [[nodiscard]] auto send_linux_dbus_notification_on_conn(

@@ -10,10 +10,26 @@ component SessionKvRow inherits Rectangle {
     in property <bool> clickable: false;
     callback clicked();
 
+    forward-focus: fs;
     height: 30px;
-    border-radius: 7px;
+    border-radius: Theme.radius-sm;
+    border-width: (root.clickable && fs.has-focus) ? 2px : 0px;
+    border-color: Theme.accent;
     background: (root.clickable && ta.has-hover) ? Theme.well-bg : transparent;
     animate background { duration: Motion.fast; }
+
+    accessible-role: button;
+    accessible-enabled: root.clickable;
+    accessible-label: root.label + ": " + root.value;
+    accessible-action-default => { if (root.clickable) { root.clicked(); } }
+
+    fs := FocusScope {
+        enabled: root.clickable;
+        key-pressed(ev) => {
+            if (root.clickable && (ev.text == Key.Return || ev.text == " ")) { root.clicked(); return accept; }
+            reject
+        }
+    }
 
     ta := TouchArea {
         enabled: root.clickable;
@@ -22,9 +38,9 @@ component SessionKvRow inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 4px;
-        spacing: 8px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
 
         Text {
             text: root.label;
@@ -41,6 +57,13 @@ component SessionKvRow inherits Rectangle {
             color: Theme.text-primary;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.clickable : Image {
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+            source: @image-url("../icons/chevron-right.svg");
+            colorize: ta.has-hover ? Theme.text-primary : Theme.text-muted;
         }
     }
 }
@@ -136,6 +159,7 @@ export component DashboardSessionCard inherits Rectangle {
 
     callback open-connections();
     callback open-routing();
+    callback open-tun();
     callback open-inbounds();
 
     property <int> eff-rules: ControlInspectState.live-rules.length > 0
@@ -207,7 +231,7 @@ export component DashboardSessionCard inherits Rectangle {
             summary: root.eff-tun
                 ? ("MTU " + (WorkspaceState.host-tun-mtu != "" ? WorkspaceState.host-tun-mtu : "1400"))
                 : I18n.t("未开启", "Off");
-            clicked => { root.open-inbounds(); }
+            clicked => { root.open-tun(); }
         }
 
         ActionIngressRow {

@@ -91,7 +91,7 @@ namespace desktop::detail {
             return menu;
         }
 
-        class Win32TrayBackend final : public NativeTrayBackend {
+        class Win32TrayBackend {
             NativeTrayHost host_;
             std::thread ui_thread_;
             std::mutex notif_mu_;
@@ -281,7 +281,7 @@ namespace desktop::detail {
 
         public:
             explicit Win32TrayBackend(NativeTrayHost host) : host_(std::move(host)) {}
-            ~Win32TrayBackend() override { stop(); }
+            ~Win32TrayBackend() { stop(); }
 
             auto start() -> bool {
                 std::promise<bool> ready;
@@ -294,18 +294,18 @@ namespace desktop::detail {
                 return true;
             }
 
-            auto active() const noexcept -> bool override {
+            auto active() const noexcept -> bool {
                 return active_.load(std::memory_order_acquire);
             }
 
-            auto notify_snapshot_changed() -> void override {
+            auto notify_snapshot_changed() -> void {
                 if (stopping_.load(std::memory_order_acquire)) return;
                 if (HWND w = hwnd_.load(std::memory_order_acquire)) {
                     ::PostMessageW(w, kTraySyncMsg, 0, 0);
                 }
             }
 
-            auto show_notification(TrayNotification const& notif, TrayState) -> bool override {
+            auto show_notification(TrayNotification const& notif, TrayState) -> bool {
                 if (stopping_.load(std::memory_order_acquire) || !active_.load(std::memory_order_acquire)) return false;
                 HWND w = hwnd_.load(std::memory_order_acquire);
                 if (!w) return false;
@@ -317,7 +317,7 @@ namespace desktop::detail {
                 return ::PostMessageW(w, kTrayNotifyMsg, 0, 0) != FALSE;
             }
 
-            auto stop() noexcept -> void override {
+            auto stop() noexcept -> void {
                 stopping_.store(true, std::memory_order_seq_cst);
                 active_.store(false, std::memory_order_release);
                 if (HWND w = hwnd_.load(std::memory_order_seq_cst)) {
@@ -331,11 +331,26 @@ namespace desktop::detail {
         };
     }
 
-    auto create_platform_tray(NativeTrayHost host) -> std::unique_ptr<NativeTrayBackend> {
-        auto backend = std::make_unique<win32_tray::Win32TrayBackend>(std::move(host));
-        if (!backend->start()) return nullptr;
-        return backend;
+    struct NativeTraySession {
+        win32_tray::Win32TrayBackend backend;
+        explicit NativeTraySession(NativeTrayHost host) : backend(std::move(host)) {}
+    };
+
+    auto NativeTrayDeleter::operator()(NativeTraySession* p) const noexcept -> void { delete p; }
+
+    auto create_platform_tray(NativeTrayHost host) -> NativeTrayHandle {
+        NativeTrayHandle session(new NativeTraySession(std::move(host)));
+        if (!session->backend.start()) return nullptr;
+        return session;
     }
+
+    auto platform_tray_active(NativeTraySession const& s) noexcept -> bool { return s.backend.active(); }
+    auto platform_tray_notify_snapshot(NativeTraySession& s) -> void { s.backend.notify_snapshot_changed(); }
+    auto platform_tray_show_notification(
+        NativeTraySession& s, TrayNotification const& notif, TrayState icon_state) -> bool {
+        return s.backend.show_notification(notif, icon_state);
+    }
+    auto platform_tray_stop(NativeTraySession& s) noexcept -> void { s.backend.stop(); }
 
     auto send_platform_fallback_notification(TrayNotification const&, TrayState) -> bool {
         return false;
