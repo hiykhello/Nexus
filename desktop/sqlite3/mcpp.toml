@@ -4,14 +4,26 @@ version = "3.0.0"
 standard = "c++26"
 c_standard = "c11"
 import_std = false
-mcpp = ">=2026.12.7.2"
+mcpp = ">=2026.12.9.1"
+
+[defines.SQLITE_THREADSAFE]
+type    = "integer"
+default = 1
+min     = 0
+max     = 2
+scope   = "private"
+
+[defines.SQLITE_DEFAULT_WAL_SYNCHRONOUS]
+type    = "integer"
+default = 1
+min     = 0
+max     = 3
+scope   = "private"
 
 [build]
 include_dirs = ["../../3rdparty/vendor/sqlite3"]
 defines = [
-    "SQLITE_THREADSAFE=1",
     "SQLITE_ENABLE_FTS5",
-    "SQLITE_DEFAULT_WAL_SYNCHRONOUS=1",
 ]
 cflags = ["-w"]
 sources = ["src/sqlite3_amalgamation.c"]

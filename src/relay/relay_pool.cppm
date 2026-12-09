@@ -7,8 +7,8 @@ import :types;
 namespace relay {
     class DirectBufferPool {
     public:
-        static constexpr std::size_t kBufferSize = 128 * 1024;
-        static constexpr std::size_t kMaxBuffers = 32;
+        static constexpr std::size_t kBufferSize = NEXUS_RELAY_DIRECT_BUF_BYTES;
+        static constexpr std::size_t kMaxBuffers = NEXUS_RELAY_DIRECT_POOL_CAP;
         static constexpr auto kIdleTtl = std::chrono::milliseconds(500);
 
         class Lease {

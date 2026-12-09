@@ -183,8 +183,41 @@ def check_subproject_opt_profiles() -> None:
     print(f"workspace & subproject optimization profiles ok ({len(entrypoints)} entrypoints)")
 
 
+def check_assignable_defines() -> None:
+    proc = subprocess.run(
+        ["mcpp", "why", "defines", "--offline", "--locked", "--features", "profile-sidecar"],
+        cwd=ROOT, check=True, capture_output=True, text=True,
+    )
+    expected_lines = (
+        "net-core NEXUS_SNIFF_INLINE_BYTES = 2048u",
+        "net-core NEXUS_STREAM_RELAY_LARGE_BYTES = 131072u",
+        "net-core NEXUS_STREAM_RELAY_POOL_CAP = 4u",
+        "protocols NEXUS_SS2022_POOL_BUF_BYTES = 131072u",
+        "protocols NEXUS_SS2022_POOL_CAP = 16u",
+        "relay-runtime NEXUS_RELAY_DIRECT_BUF_BYTES = 131072u",
+        "relay-runtime NEXUS_RELAY_DIRECT_POOL_CAP = 32u",
+    )
+    for snippet in expected_lines:
+        if snippet not in proc.stdout:
+            raise SystemExit(f"mcpp why defines missing expected entry: {snippet!r}")
+    ios_targets = (
+        ("src/net/core/mcpp.toml", {"NEXUS_SNIFF_INLINE_BYTES": 1024, "NEXUS_STREAM_RELAY_LARGE_BYTES": 32768, "NEXUS_STREAM_RELAY_POOL_CAP": 2}),
+        ("src/protocols/mcpp.toml", {"NEXUS_SS2022_POOL_BUF_BYTES": 32768, "NEXUS_SS2022_POOL_CAP": 4}),
+        ("src/relay/mcpp.toml", {"NEXUS_RELAY_DIRECT_BUF_BYTES": 32768, "NEXUS_RELAY_DIRECT_POOL_CAP": 4}),
+    )
+    for manifest, expected_ios in ios_targets:
+        data = tomllib.loads((ROOT / manifest).read_text(encoding="utf-8"))
+        ios_defs = data.get("target", {}).get('cfg(os = "ios")', {}).get("defines", {})
+        for macro, expected_val in expected_ios.items():
+            actual = ios_defs.get(macro, {}).get("default")
+            if actual != expected_val:
+                raise SystemExit(f"{manifest}: iOS target default for {macro} expected {expected_val}, got {actual!r}")
+    print("assignable [defines.<MACRO>] & iOS target defaults ok (7 core macros)")
+
+
 if __name__ == "__main__":
     check_sidecar_features()
+    check_assignable_defines()
     check_subproject_opt_profiles()
     check_index_descriptors()
     check_portable_sources()

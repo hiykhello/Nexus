@@ -165,7 +165,7 @@ export namespace shadowsocks::detail {
     }
 
     class PooledBuffer128K {
-        static constexpr std::size_t kMaxCached = 16;
+        static constexpr std::size_t kMaxCached = NEXUS_SS2022_POOL_CAP;
         struct Pool {
             std::vector<std::unique_ptr<std::uint8_t[]>> free;
             static auto reclaim(void* p) noexcept -> void { static_cast<Pool*>(p)->free.clear(); }
@@ -178,7 +178,7 @@ export namespace shadowsocks::detail {
         }
         std::unique_ptr<std::uint8_t[]> ptr_;
     public:
-        static constexpr std::size_t size = 131072;
+        static constexpr std::size_t size = NEXUS_SS2022_POOL_BUF_BYTES;
         PooledBuffer128K() noexcept = default;
         ~PooledBuffer128K() { reset(); }
         PooledBuffer128K(PooledBuffer128K const&) = delete;

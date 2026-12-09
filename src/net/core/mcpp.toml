@@ -1,6 +1,40 @@
 [package]
 name = "net-core"
 version = "0.1.0"
+mcpp = ">=2026.12.9.1"
+
+[defines.NEXUS_SNIFF_INLINE_BYTES]
+type    = "integer"
+default = 2048
+suffix  = "u"
+min     = 512
+max     = 16384
+scope   = "private"
+
+[defines.NEXUS_STREAM_RELAY_LARGE_BYTES]
+type    = "integer"
+default = 131072
+suffix  = "u"
+min     = 16384
+max     = 524288
+scope   = "private"
+
+[defines.NEXUS_STREAM_RELAY_POOL_CAP]
+type    = "integer"
+default = 4
+suffix  = "u"
+min     = 1
+max     = 64
+scope   = "private"
+
+[target.'cfg(os = "ios")'.defines.NEXUS_SNIFF_INLINE_BYTES]
+default = 1024
+
+[target.'cfg(os = "ios")'.defines.NEXUS_STREAM_RELAY_LARGE_BYTES]
+default = 32768
+
+[target.'cfg(os = "ios")'.defines.NEXUS_STREAM_RELAY_POOL_CAP]
+default = 2
 
 [build-dependencies]
 nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }

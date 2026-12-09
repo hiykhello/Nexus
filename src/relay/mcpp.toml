@@ -1,6 +1,29 @@
 [package]
 name = "relay-runtime"
 version = "0.1.0"
+mcpp = ">=2026.12.9.1"
+
+[defines.NEXUS_RELAY_DIRECT_BUF_BYTES]
+type    = "integer"
+default = 131072
+suffix  = "u"
+min     = 16384
+max     = 524288
+scope   = "private"
+
+[defines.NEXUS_RELAY_DIRECT_POOL_CAP]
+type    = "integer"
+default = 32
+suffix  = "u"
+min     = 1
+max     = 128
+scope   = "private"
+
+[target.'cfg(os = "ios")'.defines.NEXUS_RELAY_DIRECT_BUF_BYTES]
+default = 32768
+
+[target.'cfg(os = "ios")'.defines.NEXUS_RELAY_DIRECT_POOL_CAP]
+default = 4
 
 [build-dependencies]
 nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }

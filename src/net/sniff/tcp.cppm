@@ -16,7 +16,7 @@ export namespace sniff {
     // default 65535 aligns with sing-box). Every accepted input byte is retained
     // for wire() replay even when a parser finishes mid-chunk.
     class TcpSniffer {
-        static constexpr std::size_t kInlineCapacity = 2048;
+        static constexpr std::size_t kInlineCapacity = NEXUS_SNIFF_INLINE_BYTES;
         std::size_t max_bytes_=65535;
         std::array<std::uint8_t,kInlineCapacity> wire_inline_;
         std::array<std::uint8_t,kInlineCapacity> scratch_inline_;
