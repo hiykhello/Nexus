@@ -178,6 +178,54 @@ auto main() -> int {
         }
     }
 
+    // 5. Workspace v2 FinalMask emission (TCP http/fragment on VLESS/Trojan + UDP salamander/dtls on TUIC).
+    {
+        provider::Workspace ws{};
+        ws.schema_version = 2;
+
+        provider::WorkspaceOutbound ob_vless{};
+        ob_vless.id = "ob_fm_vless"; ob_vless.tag = "fm-vless"; ob_vless.name = "FM VLESS";
+        ob_vless.node.protocol = "vless"; ob_vless.node.server = "198.51.100.40"; ob_vless.node.port = 443;
+        ob_vless.node.password = "11111111-1111-1111-1111-111111111111";
+        ob_vless.node.tls.enabled = true; ob_vless.node.tls.sni = "fm.example";
+        ob_vless.node.extra.finalmask_type = "http"; ob_vless.node.extra.finalmask_param = "cdn.example";
+        ws.outbounds.push_back(std::move(ob_vless));
+
+        provider::WorkspaceOutbound ob_trojan{};
+        ob_trojan.id = "ob_fm_trojan"; ob_trojan.tag = "fm-trojan"; ob_trojan.name = "FM Trojan";
+        ob_trojan.node.protocol = "trojan"; ob_trojan.node.server = "198.51.100.41"; ob_trojan.node.port = 443;
+        ob_trojan.node.password = "trojan-pass";
+        ob_trojan.node.tls.enabled = true; ob_trojan.node.tls.sni = "tj.example";
+        ob_trojan.node.extra.finalmask_type = "fragment"; ob_trojan.node.extra.finalmask_param = "40-80";
+        ws.outbounds.push_back(std::move(ob_trojan));
+
+        provider::WorkspaceOutbound ob_tuic{};
+        ob_tuic.id = "ob_fm_tuic"; ob_tuic.tag = "fm-tuic"; ob_tuic.name = "FM TUIC";
+        ob_tuic.node.protocol = "tuic"; ob_tuic.node.server = "198.51.100.42"; ob_tuic.node.port = 443;
+        ob_tuic.node.username = "22222222-2222-2222-2222-222222222222"; ob_tuic.node.password = "tuic-pass";
+        ob_tuic.node.tls.enabled = true; ob_tuic.node.tls.sni = "tuic.example";
+        ob_tuic.node.extra.finalmask_type = "salamander"; ob_tuic.node.extra.finalmask_param = "salamander-secret-key";
+        ws.outbounds.push_back(std::move(ob_tuic));
+
+        std::string ws_json;
+        check(!glaze::write_json(ws, ws_json), "workspace FinalMask JSON write");
+        std::string host_json = R"({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"m","type":"mixed","listen":"127.0.0.1:7890"}]})";
+        auto composed = provider::compose_workspace(ws_json, host_json, {.secrets_dir = (sec_dir / "fm").string()});
+        check(composed.ok, composed.ok ? "workspace FinalMask compose ok" : (composed.errors.empty() ? "fm compose failed" : composed.errors[0]));
+        if (composed.ok) {
+            auto parsed = config::parse_kdl(composed.kdl);
+            check(bool(parsed), parsed ? "workspace FinalMask KDL parse ok" : parsed.error());
+            if (parsed) {
+                check(parsed->vless_outbounds.size() == 1 && parsed->vless_outbounds[0].config.finalmask.has_value() &&
+                      parsed->vless_outbounds[0].config.finalmask->has_tcp(), "VLESS FinalMask TCP http emitted & parsed");
+                check(parsed->trojan_outbounds.size() == 1 && parsed->trojan_outbounds[0].config.finalmask.has_value() &&
+                      parsed->trojan_outbounds[0].config.finalmask->has_tcp(), "Trojan FinalMask TCP fragment emitted & parsed");
+                check(parsed->tuic_outbounds.size() == 1 && parsed->tuic_outbounds[0].config.finalmask.has_value() &&
+                      parsed->tuic_outbounds[0].config.finalmask->has_udp(), "TUIC FinalMask UDP salamander emitted & parsed");
+            }
+        }
+    }
+
     if (g_failures > 0) {
         std::cerr << g_failures << " failure(s)\n";
         return 1;
