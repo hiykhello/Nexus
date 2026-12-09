@@ -85,12 +85,15 @@ namespace relay {
                 auto packet = ingress.pending_route(); auto source = ingress.pending_route_source();
                 if (!packet || !source) co_return sniff::QuicProbeResult{};
                 sniff::QuicProbeResult classification;
-                std::array<std::size_t, 8> members{}; std::size_t count = 0;
+                auto const max_packets = session.ordered_tcp ? session.ordered_tcp->sniff_max_packets : 16u;
+                auto const max_bytes = session.ordered_tcp ? session.ordered_tcp->sniff_max_bytes : static_cast<std::uint32_t>(sniff::kDefaultSniffMaxCryptoBytes);
+                std::vector<std::size_t> members;
                 auto limit = std::min(resolution.deadline, Clock::now() + timeout);
-                if (auto probe = sniff::make_quic_probe()) {
+                if (auto probe = sniff::make_quic_probe(max_bytes)) {
                     auto initial = probe->feed(packet->data);
                     if (initial.status == sniff::QuicProbeStatus::matched) classification = std::move(initial);
                     else if (initial.status == sniff::QuicProbeStatus::waiting) {
+                        ingress.set_route_lookahead_limits(max_packets, max_bytes ? std::max<std::size_t>(256 * 1024, std::size_t(max_bytes) * 4) : 0);
                         if (!ingress.begin_route_lookahead()) { session.close(); co_return sniff::QuicProbeResult{}; }
                         struct Collect { socks5::UdpIngress& ingress; ~Collect() { ingress.end_route_lookahead(); } } collect{ingress};
                         std::size_t index = 0;
@@ -108,12 +111,12 @@ namespace relay {
                             if (Clock::now() >= next->deadline || next->source != *source || target.address_type != packet->address_type ||
                                 target.port != packet->port || target.address_length != packet->address_length ||
                                 !std::equal(target.address.begin(), target.address.begin() + target.address_length, packet->address.begin())) continue;
-                            if (count >= members.size()) break;
+                            if (max_packets != 0 && members.size() >= max_packets) break;
                             auto observed = probe->feed(target.data);
                             if (observed.status == sniff::QuicProbeStatus::unrelated) continue;
                             // Unknown includes an authenticated conflicting fragment;
                             // it must not be independently re-sniffed during replay.
-                            members[count++] = current; limit = std::min(limit, next->deadline);
+                            members.push_back(current); limit = std::min(limit, next->deadline);
                             if (observed.status == sniff::QuicProbeStatus::matched) { classification = std::move(observed); break; }
                             if (observed.status == sniff::QuicProbeStatus::unknown) break;
                         }
@@ -139,10 +142,10 @@ namespace relay {
                 if (!ingress.remember_route_sniff(classification.domain, matched)) {
                     session.close(); co_return sniff::QuicProbeResult{};
                 }
-                for (std::size_t i = 0; i < count; ++i) {
-                    auto member = ingress.lookahead_route(members[i]);
+                for (auto member_idx : members) {
+                    auto member = ingress.lookahead_route(member_idx);
                     if (member && Clock::now() < member->deadline &&
-                        !ingress.remember_lookahead_sniff(members[i], classification.domain, matched)) {
+                        !ingress.remember_lookahead_sniff(member_idx, classification.domain, matched)) {
                         session.close(); co_return sniff::QuicProbeResult{};
                     }
                 }
@@ -170,7 +173,7 @@ namespace relay {
                         rules::RouteProgram const& program = ordered ? ordered->program : fallback_policy;
                         auto const fallback = ordered ? ordered->fallback : fallback_policy.default_outbound();
                         auto const unknown_policy = ordered ? ordered->unknown_policy : sniff::UnknownRoutePolicy::skip;
-                        auto const sniff_timeout = ordered ? ordered->sniff_timeout : std::chrono::milliseconds(200);
+                        auto const sniff_timeout = ordered ? ordered->sniff_timeout : std::chrono::milliseconds(300);
                         rules::ProgramInput input{.port = packet->port, .network = rules::Network::udp,
                             .source_port = source.port, .source_ip_bytes = std::span(source.address).first(source.family == 4 ? 4 : 16),
                             .inbound = session.inbound ? session.inbound : fallback_policy.inbound(), .auth_user = session.auth_user};

@@ -13,6 +13,17 @@ export namespace sniff {
         bool ech_offered=false;
         std::optional<std::string_view> client{};
     };
+    // Direct ClientHello handshake body inspection (without TLS record framing).
+    // Returned server_name borrows the caller-supplied body span.
+    struct ClientHelloInfo {
+        TlsStatus status=TlsStatus::malformed;
+        std::optional<std::string_view> server_name;
+        bool ech_offered=false;
+        std::optional<std::string_view> client{};
+        bool quic_go_hint=false;
+        bool safari_quic_hint=false;
+    };
+    [[nodiscard]] auto inspect_client_hello_body(std::span<std::uint8_t const> body) noexcept -> ClientHelloInfo;
 
     // Reads one plaintext ClientHello, including handshakes split across TLS
     // records. The caller retains the original wire for replay and supplies a
@@ -30,10 +41,13 @@ export namespace sniff {
         std::optional<std::string_view> server_name_;
         std::optional<std::string_view> client_;
 
-        static auto valid_name(std::string_view name) noexcept -> bool;
         auto parse() noexcept -> TlsStatus;
     public:
         [[nodiscard]] auto feed(std::span<std::uint8_t const> input,std::span<std::uint8_t> scratch) noexcept -> TlsStep;
+        // SBO + dynamic growth mode: uses inline_scratch when ClientHello body fits,
+        // otherwise resizes dyn_scratch once to exact body_size (max_bytes == 0 = unbounded).
+        [[nodiscard]] auto feed_growable(std::span<std::uint8_t const> input,std::span<std::uint8_t> inline_scratch,
+            std::vector<std::uint8_t>& dyn_scratch,std::size_t max_bytes) noexcept -> TlsStep;
         [[nodiscard]] auto finish() noexcept -> TlsStatus;
     };
 }
@@ -41,83 +55,120 @@ export namespace sniff {
 module :private;
 
 namespace sniff {
-    auto TlsSniffer::valid_name(std::string_view name) noexcept -> bool {
-        if (name.empty() || name.size()>253) return false;
-        std::size_t start=0;
-        bool non_numeric=false;
-        for (std::size_t i=0;i<=name.size();++i) {
-            if (i==name.size() || name[i]=='.') {
-                if (i==start || i-start>63 || name[start]=='-' || name[i-1]=='-') return false;
-                start=i+1;
-            } else {
-                char c=name[i];
-                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-')) return false;
-                non_numeric|=!(c>='0' && c<='9');
+    namespace {
+        auto valid_sni_name(std::string_view name) noexcept -> bool {
+            if (name.empty() || name.size()>253) return false;
+            std::size_t start=0;
+            bool non_numeric=false;
+            for (std::size_t i=0;i<=name.size();++i) {
+                if (i==name.size() || name[i]=='.') {
+                    if (i==start || i-start>63 || name[start]=='-' || name[i-1]=='-') return false;
+                    start=i+1;
+                } else {
+                    char c=name[i];
+                    if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-')) return false;
+                    non_numeric|=!(c>='0' && c<='9');
+                }
             }
+            return non_numeric;
         }
-        return non_numeric;
+        auto is_grease_u16(std::size_t v) noexcept -> bool {
+            return (v&0x0f0fu)==0x0a0au && ((v>>8)==(v&0xffu));
+        }
     }
-    auto TlsSniffer::parse() noexcept -> TlsStatus {
-        auto body=std::span(scratch_data_,body_size_);
+    auto inspect_client_hello_body(std::span<std::uint8_t const> body) noexcept -> ClientHelloInfo {
+        ClientHelloInfo out{};
         std::size_t pos=0;
         auto take=[&](std::size_t n) -> std::span<std::uint8_t const> {
             if (n>body.size()-pos) return {};
-            auto out=body.subspan(pos,n); pos+=n; return out;
+            auto s=body.subspan(pos,n); pos+=n; return s;
         };
         auto u8=[&](std::size_t& value) -> bool { auto b=take(1); if (b.empty()) return false; value=b[0]; return true; };
         auto u16=[&](std::size_t& value) -> bool { auto b=take(2); if (b.empty()) return false; value=(std::size_t(b[0])<<8)|b[1]; return true; };
         auto version=take(2);
-        if (version.size()!=2 || version[0]!=3 || version[1]>3 || take(32).size()!=32) return TlsStatus::malformed;
+        if (version.size()!=2 || version[0]!=3 || version[1]>3 || take(32).size()!=32) return out;
         std::size_t n=0;
-        if (!u8(n) || n>32 || take(n).size()!=n) return TlsStatus::malformed;
-        if (!u16(n) || n<2 || n%2) return TlsStatus::malformed;
+        if (!u8(n) || n>32 || take(n).size()!=n) return out;
+        if (!u16(n) || n<2 || n%2) return out;
         auto ciphers=take(n);
-        if (ciphers.size()!=n) return TlsStatus::malformed;
-        auto is_grease=[](std::size_t v) noexcept -> bool {
-            return (v&0x0f0fu)==0x0a0au && ((v>>8)==(v&0xffu));
-        };
-        bool has_grease=false,has_alps_or_cert_compress=false,has_firefox_hint=false;
+        if (ciphers.size()!=n) return out;
+        bool has_grease=false, has_alps_or_cert_compress=false, has_firefox_hint=false;
+        bool single_aes256_gcm=(ciphers.size()==2 && ciphers[0]==0x13u && ciphers[1]==0x02u);
         for (std::size_t i=0;i<ciphers.size();i+=2) {
             auto cs=(std::size_t(ciphers[i])<<8)|ciphers[i+1];
-            if (is_grease(cs)) has_grease=true;
+            if (is_grease_u16(cs)) has_grease=true;
         }
-        if (!u8(n) || !n || take(n).size()!=n) return TlsStatus::malformed;
+        if (!u8(n) || !n || take(n).size()!=n) return out;
         // Older ClientHello messages may omit extensions altogether.
-        if (pos==body.size()) return TlsStatus::matched;
-        if (!u16(n) || n!=body.size()-pos) return TlsStatus::malformed;
+        if (pos==body.size()) { out.status=TlsStatus::matched; return out; }
+        if (!u16(n) || n!=body.size()-pos) return out;
         std::bitset<65536> seen;
+        bool safari_versions=false, safari_curves=false, single_x25519=false, single_ecdsa_p256=false;
         while (pos<body.size()) {
             std::size_t type=0,len=0;
-            if (!u16(type) || !u16(len) || len>body.size()-pos || seen.test(type)) return TlsStatus::malformed;
+            if (!u16(type) || !u16(len) || len>body.size()-pos || seen.test(type)) return {};
             seen.set(type);
-            if (is_grease(type)) has_grease=true;
+            if (is_grease_u16(type)) has_grease=true;
             if (type==0x4469u || type==0x44cdu || type==0x001bu) has_alps_or_cert_compress=true;
             if (type==0x0022u || type==0x001cu) has_firefox_hint=true;
+            if (type==0xff01u) out.quic_go_hint=true;
             auto extension=take(len);
-            if (type==0xfe0d) ech_offered_=true;
+            if (type==0xfe0du) out.ech_offered=true;
+            else if (type==0x000au && extension.size()>=2) {
+                auto list_len=(std::size_t(extension[0])<<8)|extension[1];
+                if (list_len==extension.size()-2 && (list_len%2)==0 && list_len>=2) {
+                    auto first=(std::size_t(extension[2])<<8)|extension[3];
+                    if (list_len==10 && (first&0x0f0fu)==0x0a0au) safari_curves=true;
+                    if (list_len==2 && first==0x001du) single_x25519=true;
+                    for (std::size_t off=2;off<extension.size();off+=2) {
+                        auto g=(std::size_t(extension[off])<<8)|extension[off+1];
+                        if (g==0x11ecu) out.quic_go_hint=true;
+                    }
+                }
+            } else if (type==0x002bu && extension.size()>=3) {
+                auto list_len=std::size_t(extension[0]);
+                if (list_len==extension.size()-1 && list_len==4) {
+                    auto first=(std::size_t(extension[1])<<8)|extension[2];
+                    if ((first&0x0f0fu)==0x0a0au) safari_versions=true;
+                }
+            } else if (type==0x000du && extension.size()==4) {
+                auto list_len=(std::size_t(extension[0])<<8)|extension[1];
+                auto sig=(std::size_t(extension[2])<<8)|extension[3];
+                if (list_len==2 && sig==0x0403u) single_ecdsa_p256=true;
+            }
             if (type!=0) continue;
-            if (extension.size()<2) return TlsStatus::malformed;
+            if (extension.size()<2) return {};
             auto list_size=(std::size_t(extension[0])<<8)|extension[1];
-            if (list_size!=extension.size()-2 || !list_size) return TlsStatus::malformed;
+            if (list_size!=extension.size()-2 || !list_size) return {};
             std::size_t off=2;
             bool host_seen=false;
             while (off<extension.size()) {
-                if (extension.size()-off<3) return TlsStatus::malformed;
+                if (extension.size()-off<3) return {};
                 auto name_type=extension[off++];
                 auto size=(std::size_t(extension[off])<<8)|extension[off+1]; off+=2;
-                if (!size || size>extension.size()-off) return TlsStatus::malformed;
+                if (!size || size>extension.size()-off) return {};
                 if (name_type==0) {
-                    if (host_seen) return TlsStatus::malformed;
+                    if (host_seen) return {};
                     host_seen=true;
                     std::string_view name(reinterpret_cast<char const*>(extension.data()+off),size);
-                    if (!valid_name(name)) return TlsStatus::malformed;
-                    server_name_=name;
+                    if (!valid_sni_name(name)) return {};
+                    out.server_name=name;
                 }
                 off+=size;
             }
         }
-        if (has_grease) client_=has_alps_or_cert_compress ? std::string_view("chromium") : std::string_view("safari");
-        else if (has_firefox_hint) client_="firefox";
+        out.safari_quic_hint=(safari_versions && safari_curves) || (single_aes256_gcm && single_x25519 && single_ecdsa_p256);
+        if (has_grease) out.client=has_alps_or_cert_compress ? std::string_view("chromium") : std::string_view("safari");
+        else if (has_firefox_hint) out.client="firefox";
+        out.status=TlsStatus::matched;
+        return out;
+    }
+    auto TlsSniffer::parse() noexcept -> TlsStatus {
+        auto info=inspect_client_hello_body(std::span(scratch_data_,body_size_));
+        if (info.status!=TlsStatus::matched) return info.status;
+        server_name_=info.server_name;
+        ech_offered_=info.ech_offered;
+        client_=info.client;
         return TlsStatus::matched;
     }
     auto TlsSniffer::feed(std::span<std::uint8_t const> input,std::span<std::uint8_t> scratch) noexcept -> TlsStep {
@@ -146,6 +197,48 @@ namespace sniff {
                 if (body_size_>scratch_size_) { state_=TlsStatus::too_large; break; }
                 if (!body_size_) { state_=TlsStatus::malformed; break; }
                 body_known_=true;
+            }
+            auto count=std::min({record_remaining_,input.size()-pos,body_size_-body_written_});
+            std::copy_n(input.begin()+pos,count,scratch_data_+body_written_);
+            pos+=count; body_written_+=count; record_remaining_-=count;
+            if (body_written_==body_size_) {
+                state_=parse();
+                if (state_!=TlsStatus::matched) {server_name_.reset();ech_offered_=false;client_.reset();}
+                break;
+            }
+        }
+        return {state_,pos,server_name_,ech_offered_,client_};
+    }
+    auto TlsSniffer::feed_growable(std::span<std::uint8_t const> input,std::span<std::uint8_t> inline_scratch,
+        std::vector<std::uint8_t>& dyn_scratch,std::size_t max_bytes) noexcept -> TlsStep {
+        if (state_!=TlsStatus::need_more) return {state_,0,server_name_,ech_offered_,client_};
+        std::size_t pos=0;
+        while (pos<input.size()) {
+            if (!record_remaining_) {
+                while (record_header_<record_.size() && pos<input.size()) record_[record_header_++]=input[pos++];
+                if (record_header_<record_.size()) break;
+                auto length=(std::size_t(record_[3])<<8)|record_[4];
+                if (record_[0]!=22) { state_=saw_record_ ? TlsStatus::malformed : TlsStatus::not_tls; break; }
+                if (record_[1]!=3 || record_[2]>3 || !length || length>16384) { state_=TlsStatus::malformed; break; }
+                saw_record_=true; record_remaining_=length; record_header_=0;
+            }
+            while (handshake_header_<handshake_.size() && record_remaining_ && pos<input.size()) {
+                handshake_[handshake_header_++]=input[pos++]; --record_remaining_;
+            }
+            if (handshake_header_<handshake_.size()) continue;
+            if (!body_known_) {
+                if (handshake_[0]!=1) { state_=TlsStatus::not_tls; break; }
+                body_size_=(std::size_t(handshake_[1])<<16)|(std::size_t(handshake_[2])<<8)|handshake_[3];
+                if (!body_size_) { state_=TlsStatus::malformed; break; }
+                if (max_bytes!=0 && body_size_>max_bytes) { state_=TlsStatus::too_large; break; }
+                if (body_size_<=inline_scratch.size()) {
+                    scratch_data_=inline_scratch.data(); scratch_size_=inline_scratch.size();
+                } else {
+                    try { dyn_scratch.resize(body_size_); }
+                    catch (std::bad_alloc const&) { state_=TlsStatus::too_large; break; }
+                    scratch_data_=dyn_scratch.data(); scratch_size_=dyn_scratch.size();
+                }
+                scratch_bound_=true; body_known_=true;
             }
             auto count=std::min({record_remaining_,input.size()-pos,body_size_-body_written_});
             std::copy_n(input.begin()+pos,count,scratch_data_+body_written_);

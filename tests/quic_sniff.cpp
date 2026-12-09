@@ -71,17 +71,24 @@ auto hex(std::string_view value) -> std::vector<std::uint8_t> {
     for(std::size_t i=0;i<value.size();i+=2)result.push_back(static_cast<std::uint8_t>((digit(value[i])<<4)|digit(value[i+1])));
     return result;
 }
-auto packet(std::uint8_t id,std::size_t offset,std::span<std::uint8_t const> data,
-            std::string_view cid_hex="8394c8f03e515708") -> std::vector<std::uint8_t> {
+auto seal_plain(std::uint8_t id, std::vector<std::uint8_t> plain,
+                std::string_view cid_hex="8394c8f03e515708", std::uint32_t version=1u) -> std::vector<std::uint8_t> {
     namespace q=quic;
-    std::vector<std::uint8_t> plain; (void)q::append_varint(plain,6);(void)q::append_varint(plain,offset);
-    (void)q::append_varint(plain,data.size());plain.insert(plain.end(),data.begin(),data.end());
     while(plain.size()<4)plain.push_back(0);
-    auto cid=hex(cid_hex);q::InitialSecrets secrets;if(!secrets.reset(1,cid))throw std::runtime_error("secrets");
-    q::PacketKeys keys;if(!keys.reset(q::PacketSuite::aes128_gcm_sha256,secrets.client()))throw std::runtime_error("keys");
-    std::vector<std::uint8_t> header{0xc0,0,0,0,1,8};header.insert(header.end(),cid.begin(),cid.end());
-    header.push_back(0);header.push_back(0);std::array<std::uint8_t,2> length{};
-    if(!q::write_varint(length,1+plain.size()+16,2))throw std::runtime_error("length");
+    auto cid=hex(cid_hex);
+    auto secret=q::derive_client_initial_secret(version,cid); if(!secret)throw std::runtime_error("secrets");
+    q::PacketKeys keys;
+    auto keyed=(version==0x6b3343cfu) ? keys.reset_v2(q::PacketSuite::aes128_gcm_sha256,*secret)
+                                     : keys.reset(q::PacketSuite::aes128_gcm_sha256,*secret);
+    if(!keyed)throw std::runtime_error("keys");
+    std::uint8_t first_byte=(version==0x6b3343cfu) ? 0xd0u : 0xc0u;
+    std::vector<std::uint8_t> header{first_byte,
+        static_cast<std::uint8_t>(version>>24),static_cast<std::uint8_t>(version>>16),
+        static_cast<std::uint8_t>(version>>8),static_cast<std::uint8_t>(version),
+        static_cast<std::uint8_t>(cid.size())};
+    header.insert(header.end(),cid.begin(),cid.end());
+    header.push_back(0);header.push_back(0);
+    std::vector<std::uint8_t> length; (void)q::append_varint(length,1+plain.size()+16);
     header.insert(header.end(),length.begin(),length.end());
     auto pn=header.size();header.push_back(id);auto nonce=q::packet_nonce(keys.iv(),id);if(!nonce)throw std::runtime_error("nonce");
     std::vector<std::uint8_t> ciphertext(plain.size()+16);
@@ -89,6 +96,13 @@ auto packet(std::uint8_t id,std::size_t offset,std::span<std::uint8_t const> dat
     auto wire=header;wire.insert(wire.end(),ciphertext.begin(),ciphertext.end());std::array<std::uint8_t,16> mask{};
     if(!keys.mask_to(mask,std::span<std::uint8_t const,16>(wire.data()+pn+4,16)))throw std::runtime_error("mask");
     wire[0]^=mask[0]&15;wire[pn]^=mask[1];return wire;
+}
+auto packet(std::uint8_t id,std::size_t offset,std::span<std::uint8_t const> data,
+            std::string_view cid_hex="8394c8f03e515708", std::uint32_t version=1u) -> std::vector<std::uint8_t> {
+    namespace q=quic;
+    std::vector<std::uint8_t> plain; (void)q::append_varint(plain,6);(void)q::append_varint(plain,offset);
+    (void)q::append_varint(plain,data.size());plain.insert(plain.end(),data.begin(),data.end());
+    return seal_plain(id,std::move(plain),cid_hex,version);
 }
 }
 auto main(int argc,char** argv) -> int {
@@ -176,6 +190,88 @@ auto main(int argc,char** argv) -> int {
     ech.insert(ech.end(),{0xfe,0x0d,0,0});QuicSniffer encrypted;
     auto flagged=encrypted.feed(packet(0,0,ech));
     if(flagged.status!=QuicSniffStatus::matched || !flagged.ech_offered || flagged.server_name!="example.com")return 10;
+    // Draft-29 (0xff00001d) Initial packet support (aligned with sing-box).
+    {
+        auto d29_pkt=packet(0,0,hello,"8394c8f03e515708",kQuicVersionDraft29);
+        QuicSniffer d29;
+        auto d29_res=d29.feed(d29_pkt);
+        if(d29_res.status!=QuicSniffStatus::matched || d29_res.server_name!="example.com" || d29_res.client!="firefox")return 40;
+    }
+    // Unbounded CRYPTO fragment count (>128 single-byte CRYPTO frames in one Initial packet).
+    {
+        std::vector<std::uint8_t> many_plain;
+        for(std::size_t i=0;i<hello.size();++i) {
+            (void)quic::append_varint(many_plain,6);
+            (void)quic::append_varint(many_plain,i);
+            (void)quic::append_varint(many_plain,1);
+            many_plain.push_back(hello[i]);
+        }
+        auto many_pkt=seal_plain(0,std::move(many_plain));
+        QuicSniffer many;
+        auto many_res=many.feed(many_pkt);
+        if(many_res.status!=QuicSniffStatus::matched || many_res.server_name!="example.com" || many_res.client!="quic-go")return 41;
+    }
+    // Dynamic SBO promotion (>2048B ClientHello across 3 packets) + configurable/unbounded max_crypto_bytes.
+    {
+        auto big=std::vector<std::uint8_t>(hello.begin(),hello.end());
+        auto ext_pos=std::size_t{4+2+32}; ext_pos+=1+big[ext_pos];
+        auto cs=(std::size_t(big[ext_pos])<<8)|big[ext_pos+1]; ext_pos+=2+cs; ext_pos+=1+big[ext_pos];
+        constexpr std::size_t pad_len=3000;
+        auto exts=((std::size_t(big[ext_pos])<<8)|big[ext_pos+1])+4+pad_len;
+        big[ext_pos]=static_cast<std::uint8_t>(exts>>8); big[ext_pos+1]=static_cast<std::uint8_t>(exts);
+        big.insert(big.end(),{0x00,0x15,static_cast<std::uint8_t>(pad_len>>8),static_cast<std::uint8_t>(pad_len)});
+        big.insert(big.end(),pad_len,0);
+        auto body_len=big.size()-4;
+        big[1]=static_cast<std::uint8_t>(body_len>>16); big[2]=static_cast<std::uint8_t>(body_len>>8); big[3]=static_cast<std::uint8_t>(body_len);
+        auto p1=packet(0,0,std::span(big).subspan(0,1100));
+        auto p2=packet(1,1100,std::span(big).subspan(1100,1100));
+        auto p3=packet(2,2200,std::span(big).subspan(2200));
+        QuicSniffer tight(1024);
+        if(tight.feed(p1).status!=QuicSniffStatus::too_large)return 42;
+        QuicSniffer unbounded(0);
+        if(unbounded.feed(p1).status!=QuicSniffStatus::need_more ||
+           unbounded.feed(p2).status!=QuicSniffStatus::need_more)return 43;
+        auto big_res=unbounded.feed(p3);
+        if(big_res.status!=QuicSniffStatus::matched || big_res.server_name!="example.com")return 44;
+    }
+    // Sing-box-aligned QUIC client fingerprinting (quic-go leading PADDING, chromium PING, safari single-suite).
+    {
+        std::vector<std::uint8_t> lead_pad{0,0,0};
+        (void)quic::append_varint(lead_pad,6); (void)quic::append_varint(lead_pad,0);
+        (void)quic::append_varint(lead_pad,hello.size()); lead_pad.insert(lead_pad.end(),hello.begin(),hello.end());
+        QuicSniffer qgo;
+        auto qgo_res=qgo.feed(seal_plain(0,std::move(lead_pad)));
+        if(qgo_res.status!=QuicSniffStatus::matched || qgo_res.client!="quic-go")return 45;
+
+        // Build clean ClientHello without 0xFF01 so PING + CRYPTO classifies as chromium.
+        std::vector<std::uint8_t> ch_body{3,3}; ch_body.resize(34,0); ch_body.push_back(0);
+        ch_body.insert(ch_body.end(),{0,2,0x13,0x02,1,0});
+        // Extensions: SNI(example.com) + supported_groups(X25519) + sig_algs(ECDSA_P256).
+        std::vector<std::uint8_t> exts{
+            0x00,0x00,0x00,0x10, 0x00,0x0e,0x00,0x00,0x0b,'e','x','a','m','p','l','e','.','c','o','m',
+            0x00,0x0a,0x00,0x04, 0x00,0x02,0x00,0x1d,
+            0x00,0x0d,0x00,0x04, 0x00,0x02,0x04,0x03
+        };
+        ch_body.push_back(static_cast<std::uint8_t>(exts.size()>>8)); ch_body.push_back(static_cast<std::uint8_t>(exts.size()));
+        ch_body.insert(ch_body.end(),exts.begin(),exts.end());
+        std::vector<std::uint8_t> ch{1,0,static_cast<std::uint8_t>(ch_body.size()>>8),static_cast<std::uint8_t>(ch_body.size())};
+        ch.insert(ch.end(),ch_body.begin(),ch_body.end());
+
+        std::vector<std::uint8_t> safari_plain;
+        (void)quic::append_varint(safari_plain,6); (void)quic::append_varint(safari_plain,0);
+        (void)quic::append_varint(safari_plain,ch.size()); safari_plain.insert(safari_plain.end(),ch.begin(),ch.end());
+        safari_plain.insert(safari_plain.end(),{0,0,0});
+        QuicSniffer saf;
+        auto saf_res=saf.feed(seal_plain(0,std::move(safari_plain)));
+        if(saf_res.status!=QuicSniffStatus::matched || saf_res.client!="safari")return 46;
+
+        std::vector<std::uint8_t> chrome_plain{1}; // PING + CRYPTO
+        (void)quic::append_varint(chrome_plain,6); (void)quic::append_varint(chrome_plain,0);
+        (void)quic::append_varint(chrome_plain,ch.size()); chrome_plain.insert(chrome_plain.end(),ch.begin(),ch.end());
+        QuicSniffer chr;
+        auto chr_res=chr.feed(seal_plain(0,std::move(chrome_plain)));
+        if(chr_res.status!=QuicSniffStatus::matched || chr_res.client!="chromium")return 47;
+    }
     if(argc==2 && std::string_view(argv[1])=="--protocol-vectors") {
         auto protected_name=packet(0,0,ech);
         return emit({&original,&protected_name,&tampered,&first,&second});

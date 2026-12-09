@@ -320,13 +320,12 @@ namespace relay {
             std::string_view header,std::span<std::uint8_t const> first,bool& first_sent) -> capy::task<std::uint8_t> {
             OrderedTcpRequest owner;
             if(!owner.prepare(session,request))co_return 1;
-            std::array<std::uint8_t,http::max_connect_header_bytes> wire{},scratch{};
-            sniff::TcpSniffer sniffer(wire,scratch);
+            auto const& policy=*session.ordered_tcp;
+            sniff::TcpSniffer sniffer(policy.sniff_max_bytes);
             auto prefix=std::span(reinterpret_cast<std::uint8_t const*>(header.data()),header.size());
             auto fed=sniffer.feed(prefix);
             if(fed.consumed!=prefix.size())co_return 1;
             rules::ProgramCursor cursor;
-            auto const& policy=*session.ordered_tcp;
             auto sniff_deadline=std::min(session.handshake_deadline,Clock::now()+policy.sniff_timeout);
             auto branch=[&]() -> capy::task<capy::results<OrderedTcpResult>> {
                 auto result=co_await execute_ordered_tcp(session,context,policy.program,cursor,owner.input,sniffer,

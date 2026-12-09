@@ -108,14 +108,14 @@ export namespace http {
         }
     public:
         // Resubmit the unchanged cumulative prefix, including already parsed
-        // bytes. The caller handles EOF, deadlines, replay and buffer limits.
-        [[nodiscard]] auto inspect(std::string_view input) noexcept -> HttpSniffResult {
+        // bytes. max_bytes == 0 means unbounded; default preserves max_header_bytes.
+        [[nodiscard]] auto inspect(std::string_view input, std::size_t max_bytes = max_header_bytes) noexcept -> HttpSniffResult {
             auto end=input.find("\r\n\r\n",std::min(scan_,input.size()));
             if (end==input.npos) {
                 scan_=input.size()>3 ? input.size()-3 : 0;
-                return {input.size()>=max_header_bytes ? SniffStatus::too_large : SniffStatus::need_more,{}};
+                return {(max_bytes!=0 && input.size()>=max_bytes) ? SniffStatus::too_large : SniffStatus::need_more,{}};
             }
-            auto header=inspect_header(input);
+            auto header=inspect_header(input,max_bytes);
             if (header.status==HeaderStatus::too_large) return {SniffStatus::too_large,{}};
             if (header.status!=HeaderStatus::complete) return {SniffStatus::malformed,{}};
             auto line=header.first;
@@ -128,7 +128,9 @@ export namespace http {
                 return {SniffStatus::malformed,{}};
             std::optional<ParsedAuthority> host_auth;
             std::optional<std::string_view> user_agent;
-            HeaderFieldCursor fields(header.field_lines);
+            auto const line_cap=max_bytes==0 ? std::size_t{0} : std::max(max_header_line_bytes,max_bytes);
+            auto const field_cap=max_bytes==0 ? std::size_t{0} : std::max(max_header_fields,max_bytes/16);
+            HeaderFieldCursor fields(header.field_lines,line_cap,field_cap);
             for (;;) {
                 auto field=fields.next();
                 if (field.status==HeaderFieldStatus::end) break;

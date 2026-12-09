@@ -104,6 +104,52 @@ routing {
         require(cfg->ordered_tcp->rules[1].tls_fragment_fallback_delay_ms == 45, "fallback delay");
         require(cfg->ordered_tcp->rules[1].override_port == 8443, "override port");
         require(cfg->ordered_tcp->rules[2].override_address == std::optional<std::string>("198.51.100.2"), "override addr");
+        require(cfg->ordered_tcp->sniff_max_packets == 16 && cfg->ordered_tcp->sniff_max_bytes == 65535, "sing-box aligned default sniff caps");
+    }
+
+    // 4. Configurable sniff-max-packets and sniff-max-bytes (including 0 = unbounded).
+    {
+        auto parse_with = [](std::string_view props) {
+            std::string doc = "schema-version 1\nrole \"client\"\ninbounds { inbound \"socks\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\noutbounds { outbound \"direct\" type=\"direct\"; }\nrouting { rules ";
+            doc += props;
+            doc += " { - action=\"sniff\"; }; final \"direct\"; }\n";
+            return config::parse_kdl(doc);
+        };
+        auto def = parse_with("");
+        require(def.has_value() && def->ordered_tcp && def->ordered_tcp->sniff_timeout_ms == 300 &&
+                def->ordered_tcp->sniff_max_packets == 16 && def->ordered_tcp->sniff_max_bytes == 65535 &&
+                def->ordered_tcp->sniff_max_flows == 0 && !def->ordered_tcp->sniff_skip_ports.has_value(), "ergonomic defaults");
+        auto unb = parse_with("sniff-max-packets=0 sniff-max-bytes=0 sniff-max-flows=0 sniff-skip-ports=\"none\"");
+        require(unb.has_value() && unb->ordered_tcp && unb->ordered_tcp->sniff_max_packets == 0 &&
+                unb->ordered_tcp->sniff_max_bytes == 0 && unb->ordered_tcp->sniff_max_flows == 0 &&
+                unb->ordered_tcp->sniff_skip_ports.has_value() && unb->ordered_tcp->sniff_skip_ports->empty(), "unbounded sniff caps");
+        auto custom = parse_with("sniff-max-packets=32 sniff-max-bytes=131072 sniff-max-flows=64 sniff-skip-ports=\"25,110,143,587\"");
+        require(custom.has_value() && custom->ordered_tcp && custom->ordered_tcp->sniff_max_packets == 32 &&
+                custom->ordered_tcp->sniff_max_bytes == 131072 && custom->ordered_tcp->sniff_max_flows == 64 &&
+                custom->ordered_tcp->sniff_skip_ports && custom->ordered_tcp->sniff_skip_ports->size() == 4, "custom sniff caps");
+        require(!parse_with("sniff-skip-ports=\"0\"").has_value(), "reject invalid skip port 0");
+    }
+
+    // 5. Owning SBO TcpSniffer dynamic growth (>16 KiB HTTP header & unbounded 0 mode).
+    {
+        std::string big_http = "GET / HTTP/1.1\r\nHost: big.example\r\nX-Pad: ";
+        big_http.append(24000, 'a');
+        big_http += "\r\n\r\n";
+        auto bytes = std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(big_http.data()), big_http.size());
+        sniff::TcpSniffer def_sn; // default 65535
+        auto r1 = def_sn.feed(bytes);
+        require(r1.status == sniff::TcpStatus::matched && r1.protocol == sniff::TcpProtocol::http &&
+                r1.domain == std::optional<std::string_view>("big.example"), "default 65535 TcpSniffer handles >16 KiB HTTP");
+        std::string huge_http = "GET / HTTP/1.1\r\nHost: huge.example\r\nX-Pad: ";
+        huge_http.append(72000, 'b');
+        huge_http += "\r\n\r\n";
+        auto huge_bytes = std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(huge_http.data()), huge_http.size());
+        sniff::TcpSniffer cap_sn; // default 65535 rejects >65535
+        require(cap_sn.feed(huge_bytes).status == sniff::TcpStatus::too_large, "default 65535 caps >65535 HTTP");
+        sniff::TcpSniffer unb_sn(0); // 0 = unbounded
+        auto r2 = unb_sn.feed(huge_bytes);
+        require(r2.status == sniff::TcpStatus::matched && r2.domain == std::optional<std::string_view>("huge.example"),
+                "unbounded TcpSniffer(0) handles >65535 HTTP");
     }
 
     std::cout << "BATCH 167 SNIFF AND ROUTE ACTIONS UNIT TESTS PASSED\n";

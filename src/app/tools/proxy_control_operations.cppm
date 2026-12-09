@@ -241,6 +241,10 @@ export namespace cli::run_detail {
                 routing_changed = running.ordered_tcp->udp != candidate.ordered_tcp->udp ||
                     running.ordered_tcp->skip_unknown != candidate.ordered_tcp->skip_unknown ||
                     running.ordered_tcp->sniff_timeout_ms != candidate.ordered_tcp->sniff_timeout_ms ||
+                    running.ordered_tcp->sniff_max_packets != candidate.ordered_tcp->sniff_max_packets ||
+                    running.ordered_tcp->sniff_max_bytes != candidate.ordered_tcp->sniff_max_bytes ||
+                    running.ordered_tcp->sniff_max_flows != candidate.ordered_tcp->sniff_max_flows ||
+                    running.ordered_tcp->sniff_skip_ports != candidate.ordered_tcp->sniff_skip_ports ||
                     running.ordered_tcp->rules.size() != candidate.ordered_tcp->rules.size() ||
                     running.ordered_tcp->sets.size() != candidate.ordered_tcp->sets.size();
             }

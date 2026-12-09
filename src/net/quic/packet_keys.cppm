@@ -33,6 +33,10 @@ export namespace quic {
         auto client() const noexcept -> std::span<std::uint8_t const>;
         auto server() const noexcept -> std::span<std::uint8_t const>;
     };
+    // Client-only Initial secret derivation for QUIC v1 (0x1), v2 (0x6b3343cf),
+    // and draft-29 (0xff00001d). Skips the unused server Initial secret expansion.
+    auto derive_client_initial_secret(std::uint32_t version,std::span<std::uint8_t const> destination_id)
+        -> std::expected<std::array<std::uint8_t,32>,crypto::Error>;
     auto packet_nonce(std::span<std::uint8_t const,12> iv,std::uint64_t packet)
         -> std::expected<std::array<std::uint8_t,12>,crypto::Error>;
     // A library epoch borrows this stable address through its delete callback.

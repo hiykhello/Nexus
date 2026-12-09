@@ -89,7 +89,8 @@ namespace relay {
             auto program=rules::RouteProgram::compile(input.rules,outbound_count);
             if(!program)return std::unexpected(program.error().message);
             return OrderedTcpPolicy{std::move(*program),fallback,std::chrono::milliseconds(input.sniff_timeout_ms),
-                input.skip_unknown ? sniff::UnknownRoutePolicy::skip : sniff::UnknownRoutePolicy::pause,input.udp};
+                input.skip_unknown ? sniff::UnknownRoutePolicy::skip : sniff::UnknownRoutePolicy::pause,input.udp,
+                input.sniff_max_packets,input.sniff_max_bytes,input.sniff_max_flows,std::move(input.sniff_skip_ports)};
         }
     }
 
@@ -106,10 +107,12 @@ namespace relay {
     }
 
     auto Server::set_ordered_tcp(std::span<rules::ProgramRule const> entries,std::size_t fallback,
-        std::uint32_t timeout_ms,bool skip_unknown,bool udp) -> std::expected<void,std::string> {
+        std::uint32_t timeout_ms,bool skip_unknown,bool udp,std::uint32_t max_packets,std::uint32_t max_bytes,
+        std::uint32_t max_flows,std::optional<std::vector<std::uint16_t>> skip_ports) -> std::expected<void,std::string> {
         if(running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
             return std::unexpected("stop the server before changing rules");
-        auto candidate=compile_ordered_rules({entries,timeout_ms,skip_unknown,udp},fallback,2+outbound_factories().size());
+        auto candidate=compile_ordered_rules({entries,timeout_ms,skip_unknown,udp,max_packets,max_bytes,max_flows,std::move(skip_ports)},
+            fallback,2+outbound_factories().size());
         if(!candidate)return std::unexpected(std::move(candidate.error()));
         ordered_tcp=std::make_shared<OrderedTcpPolicy>(std::move(*candidate));
         return {};

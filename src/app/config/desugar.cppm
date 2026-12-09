@@ -438,7 +438,12 @@ export namespace config::desugar_detail {
             Value const* p_timeout = property(child, "sniff-timeout-ms");
             Value const* p_unknown = property(child, "unknown");
             Value const* p_udp = property(child, "udp");
-            std::size_t expected_props = std::size_t{bool(p_timeout)} + bool(p_unknown) + bool(p_udp);
+            Value const* p_max_pkt = property(child, "sniff-max-packets");
+            Value const* p_max_byt = property(child, "sniff-max-bytes");
+            Value const* p_max_flw = property(child, "sniff-max-flows");
+            Value const* p_skip = property(child, "sniff-skip-ports");
+            std::size_t expected_props = std::size_t{bool(p_timeout)} + bool(p_unknown) + bool(p_udp) +
+                bool(p_max_pkt) + bool(p_max_byt) + bool(p_max_flw) + bool(p_skip);
             if (child.properties.size() != expected_props)
                 return error("unsupported property on routing rules block");
             Node rules_node{.name = "rules"};
@@ -447,6 +452,10 @@ export namespace config::desugar_detail {
             rules_node.properties.push_back({"unknown",
                 p_unknown ? *p_unknown : Value{std::string("skip"), {}}});
             rules_node.properties.push_back({"udp", p_udp ? *p_udp : Value{true, {}}});
+            if (p_max_pkt) rules_node.properties.push_back({"sniff-max-packets", *p_max_pkt});
+            if (p_max_byt) rules_node.properties.push_back({"sniff-max-bytes", *p_max_byt});
+            if (p_max_flw) rules_node.properties.push_back({"sniff-max-flows", *p_max_flw});
+            if (p_skip) rules_node.properties.push_back({"sniff-skip-ports", *p_skip});
             std::vector<Node> lifted_defaults;
             std::vector<std::string_view> visiting;
             for (auto& r : child.children) {

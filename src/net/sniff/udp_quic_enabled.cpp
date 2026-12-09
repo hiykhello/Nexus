@@ -3,8 +3,8 @@ import std;
 import sniff.quic;
 
 namespace sniff {
-    auto make_quic_probe() -> std::unique_ptr<QuicProbe> {
-        return std::unique_ptr<QuicProbe>(new QuicProbe());
+    auto make_quic_probe(std::size_t max_crypto_bytes) -> std::unique_ptr<QuicProbe> {
+        return std::unique_ptr<QuicProbe>(new QuicProbe(max_crypto_bytes));
     }
 
     namespace {
@@ -30,8 +30,9 @@ namespace sniff {
         return classify(parser_.feed(packet));
     }
 
-    auto sniff_quic_datagram(std::span<std::uint8_t const> packet) -> QuicProbeResult {
-        QuicSniffer parser;
+    auto sniff_quic_datagram(std::span<std::uint8_t const> packet, std::size_t max_crypto_bytes) -> QuicProbeResult {
+        if (!looks_like_quic_long_header(packet)) return {QuicProbeStatus::unrelated, {}};
+        QuicSniffer parser(max_crypto_bytes);
         return classify(parser.feed(packet));
     }
 }

@@ -253,12 +253,11 @@ namespace relay {
             if(!owner.prepare(session,request)) {fail();co_return;}
             if (dns_hijack_only) owner.input.reverse_domain.reset();
             owner.input.dns_hijack_tcp=redirect_dns;
-            std::array<std::uint8_t,16384> wire{},scratch{};
-            sniff::TcpSniffer sniffer(wire,scratch);
+            auto const& policy=*session.ordered_tcp;
+            sniff::TcpSniffer sniffer(policy.sniff_max_bytes);
             sniff::TcpPrefetch prefetch;
             if(!prefetch.feed(sniffer,prefix)) {fail();co_return;}
             rules::ProgramCursor cursor;
-            auto const& policy=*session.ordered_tcp;
             auto sniff_deadline=std::min(session.handshake_deadline,Clock::now()+policy.sniff_timeout);
             auto branch=[&]() -> capy::task<capy::results<OrderedTcpResult>> {
                 OrderedTcpResult result;
@@ -268,8 +267,10 @@ namespace relay {
                     for (;;) {
                         if (session.closed) { result={sniff::RouteTcpStop::canceled}; break; }
                         if (Clock::now()>=deadline) { result={sniff::RouteTcpStop::io_error,6}; break; }
+                        std::optional<std::span<std::uint16_t const>> skip_ports;
+                        if (policy.sniff_skip_ports) skip_ports = *policy.sniff_skip_ports;
                         auto step=co_await sniff::run_tcp_route(policy.program,cursor,owner.input,session.client,sniffer,
-                            sniff_limit,true,policy.unknown_policy);
+                            sniff_limit,true,policy.unknown_policy,{},skip_ports);
                         if (session.closed) { result={sniff::RouteTcpStop::canceled}; break; }
                         if (step.stop==sniff::RouteTcpStop::options) {
                             if (auto timeout=step.step->action.connect_timeout_ms) {

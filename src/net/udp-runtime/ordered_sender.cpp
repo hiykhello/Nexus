@@ -314,19 +314,22 @@ namespace relay::udp_runtime {
         auto stop() noexcept -> void {if(stopped_)return;stopped_=true;timer_wake_.set();timer_stop_.request_stop();for(auto& slot:slots_)close(*slot);}
         [[nodiscard]] auto drained() const noexcept -> bool {return !active_ && !pending_;}
         auto finish() noexcept -> void {if(!drained())std::terminate();slots_.clear();}
-        [[nodiscard]] auto routing(std::shared_ptr<rules::RouteProgram const> program,std::size_t fallback,bool skip_unknown,std::chrono::milliseconds sniff_timeout)
+        [[nodiscard]] auto routing(std::shared_ptr<rules::RouteProgram const> program,std::size_t fallback,bool skip_unknown,
+            std::chrono::milliseconds sniff_timeout,std::uint32_t sniff_max_packets,std::uint32_t sniff_max_bytes,std::uint32_t sniff_max_flows)
             -> shadowsocks::detail::UdpOrderedRouting {
             auto self=shared_from_this();
             return {std::move(program),fallback,skip_unknown,sniff_timeout,
                 [self](std::size_t outbound){return self->allows(outbound);},
                 [self](auto& context,auto& dispatcher,auto token,auto outbound,auto candidates,auto inbound,auto deadline,auto sink) {
                     return self->submit(context,dispatcher,token,outbound,candidates,inbound,deadline,std::move(sink));
-                },[self]{self->stop();},[self]{return self->drained();},[self]{self->finish();}};
+                },[self]{self->stop();},[self]{return self->drained();},[self]{self->finish();},
+                sniff_max_packets,sniff_max_bytes,sniff_max_flows};
         }
     };
     auto make_ordered_udp_sender(Server& server,std::shared_ptr<rules::RouteProgram const> program,
-        std::size_t fallback,bool skip_unknown,std::chrono::milliseconds sniff_timeout) -> shadowsocks::detail::UdpOrderedRouting {
+        std::size_t fallback,bool skip_unknown,std::chrono::milliseconds sniff_timeout,
+        std::uint32_t sniff_max_packets,std::uint32_t sniff_max_bytes,std::uint32_t sniff_max_flows) -> shadowsocks::detail::UdpOrderedRouting {
         auto sender=std::make_shared<OrderedUdpSender>(server);
-        return sender->routing(std::move(program),fallback,skip_unknown,sniff_timeout);
+        return sender->routing(std::move(program),fallback,skip_unknown,sniff_timeout,sniff_max_packets,sniff_max_bytes,sniff_max_flows);
     }
 }

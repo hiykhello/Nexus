@@ -29,4 +29,15 @@ export namespace config::kdl {
         -> std::expected<void, std::string>;
     auto parse_hex_bytes(std::string_view text, std::span<std::uint8_t> out) -> std::optional<std::size_t>;
     auto parse_duration_ms(std::string_view text) -> std::optional<std::uint32_t>;
+    auto parse_port_list(std::string_view text) -> std::optional<std::vector<std::uint16_t>>;
+    struct RulesBlockOptions {
+        std::uint32_t timeout = 300;
+        bool skip = true;
+        bool udp = true;
+        std::uint32_t max_packets = 16;
+        std::uint32_t max_bytes = 65535;
+        std::uint32_t max_flows = 0;
+        std::optional<std::vector<std::uint16_t>> skip_ports{};
+    };
+    auto parse_rules_block_options(Node const& child) -> std::expected<RulesBlockOptions, std::string>;
 }

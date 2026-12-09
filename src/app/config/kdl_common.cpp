@@ -162,4 +162,54 @@ namespace config::kdl {
         if (total_ms == 0 || total_ms > std::numeric_limits<std::uint32_t>::max()) return {};
         return static_cast<std::uint32_t>(total_ms);
     }
+    auto parse_port_list(std::string_view text) -> std::optional<std::vector<std::uint16_t>> {
+        auto trim = [](std::string_view s) noexcept {
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+            return s;
+        };
+        text = trim(text);
+        std::vector<std::uint16_t> out;
+        if (text.empty() || text == "none" || text == "NONE") return out;
+        std::size_t pos = 0;
+        while (pos <= text.size()) {
+            auto comma = text.find(',', pos);
+            auto tok = trim(comma == text.npos ? text.substr(pos) : text.substr(pos, comma - pos));
+            if (tok.empty()) return {};
+            unsigned val = 0;
+            auto [ptr, ec] = std::from_chars(tok.data(), tok.data() + tok.size(), val);
+            if (ec != std::errc{} || ptr != tok.data() + tok.size() || val == 0 || val > 65535u) return {};
+            auto port = static_cast<std::uint16_t>(val);
+            if (!std::ranges::contains(out, port)) out.push_back(port);
+            if (comma == text.npos) break;
+            pos = comma + 1;
+        }
+        return out;
+    }
+    auto parse_rules_block_options(Node const& child) -> std::expected<RulesBlockOptions, std::string> {
+        auto timeout = property(child, "sniff-timeout-ms"), unknown_prop = property(child, "unknown"),
+             udp_value = property(child, "udp"), max_pkt_p = property(child, "sniff-max-packets"),
+             max_byt_p = property(child, "sniff-max-bytes"), max_flw_p = property(child, "sniff-max-flows"),
+             skip_p = property(child, "sniff-skip-ports");
+        auto number = timeout ? integer(*timeout) : std::optional<std::uint64_t>{300};
+        auto unknown_str = unknown_prop ? string(*unknown_prop) : nullptr;
+        std::string_view unknown = unknown_str ? std::string_view(*unknown_str) : "skip";
+        auto udp = udp_value && !udp_value->tag ? std::get_if<bool>(&udp_value->data) : nullptr;
+        auto max_pkt = max_pkt_p ? integer(*max_pkt_p) : std::optional<std::uint64_t>{16};
+        auto max_byt = max_byt_p ? integer(*max_byt_p) : std::optional<std::uint64_t>{65535};
+        auto max_flw = max_flw_p ? integer(*max_flw_p) : std::optional<std::uint64_t>{0};
+        auto skip_str = skip_p ? string(*skip_p) : nullptr;
+        auto skip_ports = skip_str ? parse_port_list(*skip_str) : std::optional<std::vector<std::uint16_t>>{};
+        std::size_t expected_opts = std::size_t{bool(timeout)} + bool(unknown_prop) + bool(udp_value) +
+            bool(max_pkt_p) + bool(max_byt_p) + bool(max_flw_p) + bool(skip_p);
+        if (child.tag || !child.arguments.empty() || child.properties.size() != expected_opts ||
+            (unknown_prop && !unknown_str) || (udp_value && !udp) || !number || !*number || *number > 10000 ||
+            !max_pkt || *max_pkt > 0xffffffffull || !max_byt || *max_byt > 0xffffffffull ||
+            !max_flw || *max_flw > 0xffffffffull || (skip_p && (!skip_str || !skip_ports)) ||
+            (unknown != "skip" && unknown != "pause"))
+            return error("invalid routing rules options");
+        return RulesBlockOptions{static_cast<std::uint32_t>(*number), unknown == "skip", !udp_value || *udp,
+            static_cast<std::uint32_t>(*max_pkt), static_cast<std::uint32_t>(*max_byt),
+            static_cast<std::uint32_t>(*max_flw), std::move(skip_ports)};
+    }
 }

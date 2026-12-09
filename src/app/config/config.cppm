@@ -34,7 +34,19 @@ export namespace config {
     enum class OrderedTcpAction { sniff,resolve,route,reject,route_options,hijack_dns,bypass };
     enum class OrderedTcpDomain { explicit_target,fakeip,reverse_dns,sniffed };
     struct OrderedTcpRule { std::optional<BlockRules> file; OrderedTcpAction action; OrderedTcpDomain domain; std::size_t outbound=0; std::uint32_t connect_timeout_ms=0; std::optional<std::string> outbound_name{}; bool route_only=false; rules::RuleSet predicates{}; std::optional<std::string> set_tag{}; rules::RejectMethod reject_method=rules::RejectMethod::default_rst; bool reject_no_drop=false, tls_record_fragment=false; std::uint16_t tls_fragment_min=0, tls_fragment_max=0; std::array<std::uint8_t,64> tcp_prefix{}; std::uint8_t tcp_prefix_len=0; std::uint32_t udp_timeout_ms=0; bool udp_adaptive_timeout=false; std::optional<std::string> override_address{}; std::uint16_t override_port=0; std::uint32_t tls_fragment_fallback_delay_ms=0, fallback_delay_ms=0; OrderedTcpActionExtra extra{}; };
-    struct OrderedTcpConfig { std::uint32_t sniff_timeout_ms; bool skip_unknown; bool udp; std::vector<OrderedTcpRule> rules; std::vector<std::pair<std::string,BlockRules>> sets; };
+    struct OrderedTcpConfig {
+        std::uint32_t sniff_timeout_ms = 300;
+        bool skip_unknown = true;
+        bool udp = true;
+        std::vector<OrderedTcpRule> rules;
+        std::vector<std::pair<std::string,BlockRules>> sets;
+        // 0 = unbounded; defaults (16 packets / 65535 bytes / 0 flows) align with sing-box.
+        // nullopt sniff_skip_ports uses sing-box defaults (25,110,143,465,587,993,995); empty skips none.
+        std::uint32_t sniff_max_packets = 16;
+        std::uint32_t sniff_max_bytes = 65535;
+        std::uint32_t sniff_max_flows = 0;
+        std::optional<std::vector<std::uint16_t>> sniff_skip_ports{};
+    };
     struct OutboundTlsExtras {
         std::vector<std::array<std::uint8_t,32>> certificate_sha256;
         QuicEchOptions ech;

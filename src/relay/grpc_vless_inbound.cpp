@@ -107,9 +107,8 @@ namespace relay {
         auto dial_ordered_rpc(Session& session,corosio::io_context& context,socks5::Request const& target,
             Incoming& incoming,Channel& owner,RpcTransport& channel,Clock::time_point limit) -> capy::task<bool> {
             OrderedTcpRequest route; if (!route.prepare(session,target)) co_return false;
-            std::array<std::uint8_t,16640> wire{},scratch{};
-            sniff::TcpSniffer sniffer(wire,scratch); rules::ProgramCursor cursor;
             auto const& ordered=*session.ordered_tcp;
+            sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
             auto branch=[&]() -> capy::task<capy::results<OrderedTcpResult>> {
                 auto r=co_await execute_ordered_tcp(session,context,ordered.program,cursor,route.input,sniffer,
                     route.candidates,route.endpoints,ordered.fallback,

@@ -21,16 +21,20 @@ export namespace shadowsocks::detail {
         std::array<std::uint8_t,16> source_{};
         std::optional<rules::Protocol> packet_protocol_;
         bool has_sniffed_=false,sniff_complete_=false;
-        std::array<rules::ProgramAddress,64> addresses_{};
-        std::array<UdpPeer,64> peers_{};
+        static constexpr std::size_t kInlineCandidates = 8;
+        std::array<rules::ProgramAddress,kInlineCandidates> addresses_{};
+        std::array<UdpPeer,kInlineCandidates> peers_{};
+        std::unique_ptr<rules::ProgramAddress[]> dyn_addresses_;
+        std::unique_ptr<UdpPeer[]> dyn_peers_;
         std::size_t address_count_=0;
         bool resolved_=false,valid_=false;
         std::optional<rules::ProgramStep> pending_;
         std::unique_ptr<sniff::QuicProbe> probe_;
+        std::size_t sniff_max_bytes_=sniff::kDefaultSniffMaxCryptoBytes;
     public:
         OrderedUdpRoute(UdpAccepted const& packet,rules::RouteProgram const& program,std::optional<std::string_view> inbound,
-                        Clock::time_point received=Clock::now())
-            :program_(program),received_(received) {
+                        Clock::time_point received=Clock::now(),std::size_t sniff_max_bytes=sniff::kDefaultSniffMaxCryptoBytes)
+            :program_(program),received_(received),sniff_max_bytes_(sniff_max_bytes) {
             auto const& address=packet.packet.address;
             if(address.empty() || (packet.source.family!=4 && packet.source.family!=6) || !packet.source.port)return;
             auto size=address[0]==1 ? 4u : address[0]==4 ? 16u : address[0]==3 && address.size()>=2 ? unsigned(address[1]) : 0u;
@@ -63,7 +67,7 @@ export namespace shadowsocks::detail {
             } else if(sniff::stun_datagram(packet.packet.payload)) {
                 packet_protocol_=rules::Protocol::stun;
             } else {
-                auto quic=sniff::sniff_quic_datagram(packet.packet.payload);
+                auto quic=sniff::sniff_quic_datagram(packet.packet.payload,sniff_max_bytes_);
                 if (quic.status==sniff::QuicProbeStatus::matched) {
                     packet_protocol_=rules::Protocol::quic;
                     if (quic.domain) {
@@ -81,7 +85,8 @@ export namespace shadowsocks::detail {
         [[nodiscard]] auto port() const noexcept -> std::optional<std::uint16_t> {return input_.port;}
         [[nodiscard]] auto resolved() const noexcept -> bool {return resolved_;}
         [[nodiscard]] auto candidates() const noexcept -> std::span<UdpPeer const> {
-            return std::span(peers_).first(address_count_);
+            auto const* ptr = address_count_<=kInlineCandidates ? peers_.data() : dyn_peers_.get();
+            return std::span(ptr,address_count_);
         }
         [[nodiscard]] auto poll(bool skip_unknown,std::size_t fallback,std::span<std::uint8_t const> payload={},bool collect_quic=false) -> OrderedUdpStep {
             if(!valid_ || pending_)return {OrderedUdpStop::error};
@@ -116,7 +121,7 @@ export namespace shadowsocks::detail {
                         input_.domain_absent[static_cast<std::size_t>(rules::DomainSource::sniffed)]=true;
                     if(has_sniffed_)input_.sniffed_domain=sniffed_;
                     else if(collect_quic && !sniff_complete_ && !packet_protocol_) {
-                        auto probe=sniff::make_quic_probe();
+                        auto probe=sniff::make_quic_probe(sniff_max_bytes_);
                         if(probe && probe->feed(payload).status==sniff::QuicProbeStatus::waiting) {
                             pending_=step;probe_=std::move(probe);return {OrderedUdpStop::sniff_wait};
                         }
@@ -131,20 +136,30 @@ export namespace shadowsocks::detail {
         // from unresolved. An invalid replacement does not alter the input.
     private:
         [[nodiscard]] auto set_candidates(std::span<UdpPeer const> candidates,bool explicit_action) noexcept -> bool {
-            if(!valid_ || candidates.size()>addresses_.size() ||
+            if(!valid_ ||
                 (explicit_action ? !pending_ : (pending_.has_value() || resolved_ || !input_.explicit_domain)))return false;
             if(explicit_action && pending_->action.kind!=rules::ProgramActionKind::resolve)return false;
-            std::array<rules::ProgramAddress,64> next{};
-            std::array<UdpPeer,64> peers{};
-            for(std::size_t i=0;i<candidates.size();++i) {
-                auto const& peer=candidates[i];
+            for(auto const& peer : candidates) {
                 if((peer.family!=4 && peer.family!=6) || peer.port!=*input_.port ||
                     (peer.family==4 && std::ranges::any_of(std::span(peer.address).subspan(4),[](auto b){return b!=0;})))return false;
-                next[i].size=peer.family==4 ? 4 : 16;next[i].bytes=peer.address;peers[i]=peer;
+            }
+            std::unique_ptr<rules::ProgramAddress[]> next_dyn_addr;
+            std::unique_ptr<UdpPeer[]> next_dyn_peers;
+            if(candidates.size()>kInlineCandidates) {
+                next_dyn_addr.reset(new (std::nothrow) rules::ProgramAddress[candidates.size()]);
+                next_dyn_peers.reset(new (std::nothrow) UdpPeer[candidates.size()]);
+                if(!next_dyn_addr || !next_dyn_peers)return false;
             }
             if(explicit_action && !cursor_.complete(*pending_))return false;
-            pending_.reset();addresses_=next;peers_=peers;address_count_=candidates.size();resolved_=true;
-            input_.candidates=std::span(addresses_).first(address_count_);return true;
+            auto* dst_addr = candidates.size()<=kInlineCandidates ? addresses_.data() : next_dyn_addr.get();
+            auto* dst_peer = candidates.size()<=kInlineCandidates ? peers_.data() : next_dyn_peers.get();
+            for(std::size_t i=0;i<candidates.size();++i) {
+                auto const& peer=candidates[i];
+                dst_addr[i].size=peer.family==4 ? 4 : 16;dst_addr[i].bytes=peer.address;dst_peer[i]=peer;
+            }
+            pending_.reset();dyn_addresses_=std::move(next_dyn_addr);dyn_peers_=std::move(next_dyn_peers);
+            address_count_=candidates.size();resolved_=true;
+            input_.candidates=std::span(dst_addr,address_count_);return true;
         }
     public:
         [[nodiscard]] auto supply(std::span<UdpPeer const> candidates) noexcept -> bool {
@@ -199,8 +214,8 @@ export namespace shadowsocks::detail {
     public:
         OrderedUdpDecision(UdpAccepted const& packet,rules::RouteProgram const& program,
                            std::optional<std::string_view> inbound,bool skip_unknown,std::size_t fallback,
-                           Clock::time_point received=Clock::now())
-            :route_(packet,program,inbound,received),skip_unknown_(skip_unknown),fallback_(fallback) {}
+                           Clock::time_point received=Clock::now(),std::size_t sniff_max_bytes=sniff::kDefaultSniffMaxCryptoBytes)
+            :route_(packet,program,inbound,received,sniff_max_bytes),skip_unknown_(skip_unknown),fallback_(fallback) {}
         [[nodiscard]] auto limit() const noexcept -> Clock::time_point {return route_.limit();}
         [[nodiscard]] auto next(std::span<std::uint8_t const> payload={},bool collect_quic=false) -> OrderedUdpStep {
             if(wait_!=Wait::none)return {OrderedUdpStop::error};

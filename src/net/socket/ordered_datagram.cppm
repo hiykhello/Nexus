@@ -16,7 +16,7 @@ export namespace net::stream_datagrams {
         std::uint16_t resolved_port = 0;
     };
     using OrderedSniffer=functional::move_only_function<capy::task<sniff::QuicProbeResult>(
-        std::chrono::steady_clock::time_point) const>;
+        std::chrono::steady_clock::time_point,std::uint32_t,std::uint32_t) const>;
     using OrderedRouter=functional::move_only_function<capy::task<std::optional<OrderedSelection>>(
         ProxyAddress const&,std::span<std::uint8_t const>,std::chrono::steady_clock::time_point received,
         std::chrono::steady_clock::time_point& deadline,OrderedSniffer const&) const>;

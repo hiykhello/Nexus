@@ -110,7 +110,7 @@ namespace cli::tailscale_endpoint {
                     services->set_control_connected(false); services->set_control_key_discovered(false);
                     services->fail_pending_set_dns(); services->attach_dns01_wake({});
                 }
-                if (dns01_bridge) dns01_bridge->detach();
+                if (dns01_bridge) dns01_bridge->close();
                 if (userspace) userspace->set_wake(nullptr, nullptr);
                 device.set_tun_wake(nullptr, nullptr);
                 pkt_wait_.close();
@@ -147,7 +147,7 @@ namespace cli::tailscale_endpoint {
                          Clock::time_point deadline, std::uint64_t generation, bool& finished) -> capy::task<capy::results<>> {
                 struct Done {
                     Runtime& r; bool& flag;
-                    ~Done() { flag = true; if (r.relay_state.active_relay) r.relay_state.active_relay->cancel(); r.relay_state.wake_all(); r.cert_dns_wake.set(); }
+                    ~Done() { flag = true; if (r.relay_state.active_relay) r.relay_state.active_relay->cancel(); r.relay_state.wake_all(); if (r.dns01_bridge) r.dns01_bridge->event().set(); }
                 } completion{*this, finished};
                 auto* ch = connection.channel();
                 if (!ch || stopping()) co_return capy::results<>{};

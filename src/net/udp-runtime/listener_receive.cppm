@@ -50,7 +50,8 @@ export namespace shadowsocks::detail {
                 auto packet = owner.state_.dispatcher().pending_packet(pending->token);
                 if (!packet) return true;
                 auto decision = std::make_shared<OrderedUdpDecision>(*packet, *owner.ordered_->program,
-                    policy ? policy->inbound() : std::nullopt, owner.ordered_->skip_unknown, owner.ordered_->fallback, now);
+                    policy ? policy->inbound() : std::nullopt, owner.ordered_->skip_unknown, owner.ordered_->fallback,
+                    now, owner.ordered_->sniff_max_bytes);
                 if (!owner.sniff_owner_->submit(pending->token, std::move(decision), deadline, now)) return true;
                 guard.transferred = true;
                 ListenerRouteOps::drain_ordered(owner);

@@ -314,12 +314,11 @@ namespace relay::snell_detail {
         if (session.ordered_tcp) {
             OrderedTcpRequest route;
             if (!route.prepare(session, destination)) co_return {false, 1, false};
-            std::array<std::uint8_t, 16640> wire{}, scratch{};
-            sniff::TcpSniffer sniffer(wire, scratch);
+            auto const& ordered = *session.ordered_tcp;
+            sniff::TcpSniffer sniffer(ordered.sniff_max_bytes);
             rules::ProgramCursor cursor;
             if (!early.empty())
                 (void)sniffer.feed(std::span<std::uint8_t const>(early.data(), std::min(early.size(), sniffer.remaining())));
-            auto const& ordered = *session.ordered_tcp;
             auto no_read = +[](void*, sniff::TcpSniffer& sn, Clock::time_point) -> capy::task<sniff::TcpReadResult> {
                 co_return {sniff::TcpReadStop::eof, sn.finish(), {}};
             };

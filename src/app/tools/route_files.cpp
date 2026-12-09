@@ -335,7 +335,8 @@ namespace cli {
     auto ProjectedRoutes::program(config::Config const& config) const -> std::optional<relay::OrderedRuleInput> {
         if (!config.ordered_tcp) return {};
         auto const& settings=*config.ordered_tcp;
-        return relay::OrderedRuleInput{ordered,settings.sniff_timeout_ms,settings.skip_unknown,settings.udp};
+        return relay::OrderedRuleInput{ordered,settings.sniff_timeout_ms,settings.skip_unknown,settings.udp,
+            settings.sniff_max_packets,settings.sniff_max_bytes,settings.sniff_max_flows,settings.sniff_skip_ports};
     }
 
     auto ProjectedRoutes::compile(config::Config const& config,std::string_view inbound)

@@ -174,7 +174,7 @@ namespace relay {
                         input.domain_absent[static_cast<std::size_t>(rules::DomainSource::sniffed)] = true;
                     } else if (allowed(rules::Protocol::quic)) {
                         auto to_ms = action.action.sniff_timeout_ms ? std::chrono::milliseconds(action.action.sniff_timeout_ms) : policy.sniff_timeout;
-                        auto quic = co_await inspect(std::min(deadline, Clock::now() + to_ms));
+                        auto quic = co_await inspect(std::min(deadline, Clock::now() + to_ms), policy.sniff_max_packets, policy.sniff_max_bytes);
                         if (quic.status == sniff::QuicProbeStatus::matched) {
                             input.protocol = rules::Protocol::quic;
                             if (quic.domain) {

@@ -464,7 +464,9 @@ namespace config {
             if (dns_hijack && (!result.dns || (!route->ordered_tcp->udp && !tun_dns_tcp) ||
                 (route->ordered_tcp->udp && !dns_udp_inbounds)))
                 return error("hijack-dns requires DNS and an enabled interception path");
-            OrderedTcpConfig program{route->ordered_tcp->timeout,route->ordered_tcp->skip,route->ordered_tcp->udp,{}};
+            OrderedTcpConfig program{route->ordered_tcp->timeout,route->ordered_tcp->skip,route->ordered_tcp->udp,{},{},
+                route->ordered_tcp->max_packets,route->ordered_tcp->max_bytes,
+                route->ordered_tcp->max_flows,route->ordered_tcp->skip_ports};
             for (auto const& file:route->files) program.sets.emplace_back(file.name,file.file);
             for(auto const& rule:route->ordered_tcp->rules) {
                 std::optional<BlockRules> file;

@@ -16,7 +16,7 @@ export namespace sniff {
     template<class Socket>
     auto read_tcp_sniff(Socket& socket,TcpSniffer& sniffer,std::chrono::steady_clock::time_point deadline)
         -> capy::task<TcpReadResult> {
-        std::array<std::uint8_t,4096> input{};
+        std::array<std::uint8_t,4096> input;
         for (;;) {
             auto state=sniffer.limit();
             if(state.status!=TcpStatus::need_more)co_return {TcpReadStop::classified,state,{}};

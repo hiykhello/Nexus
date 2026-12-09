@@ -1,5 +1,5 @@
---- a/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers/buffer_copy.hpp
-+++ b/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers/buffer_copy.hpp
+--- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffer_copy.hpp
++++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffer_copy.hpp
 @@ -23,7 +23,8 @@
  
      @functionobject
@@ -21,8 +21,8 @@
  
  } // capy
  } // boost
---- a/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers/buffers_front.hpp
-+++ b/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers/buffers_front.hpp
+--- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffers_front.hpp
++++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffers_front.hpp
 @@ -30,7 +30,8 @@
  
      @functionobject
@@ -44,9 +44,9 @@
  
  } // capy
  } // boost
---- a/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers.hpp
-+++ b/capy-f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/buffers.hpp
-@@ -431,7 +431,8 @@
+--- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers.hpp
++++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers.hpp
+@@ -368,7 +368,8 @@
  
      @functionobject
  */
@@ -56,7 +56,7 @@
  {
  #if BOOST_CAPY_HAS_CONCEPTS
      /** Return a pointer to a single buffer, forming a one-element range.
-@@ -497,13 +498,16 @@
+@@ -416,13 +417,16 @@
          return detail::adl_begin(bs);
      }
  #endif
@@ -75,7 +75,7 @@
  {
  #if BOOST_CAPY_HAS_CONCEPTS
      /** Return a pointer one past a single buffer, forming a one-element range.
-@@ -569,13 +573,16 @@
+@@ -470,7 +474,9 @@
          return detail::adl_end(bs);
      }
  #endif
@@ -84,7 +84,27 @@
 +} // detail
 +inline constexpr detail::buffer_sequence_end_fn buffer_sequence_end{};
  
- /** Return the total byte count across all buffers in a sequence.
+ #if BOOST_CAPY_HAS_CONCEPTS
+ 
+@@ -516,7 +522,6 @@
+ // tag::const_buffer_sequence_concept[]
+ template<typename T>
+ concept ConstBufferSequence =
+-    std::copy_constructible<T> &&
+     requires(T const& t)
+     {
+         { buffer_sequence_begin(t) } -> std::bidirectional_iterator;
+@@ -527,7 +532,8 @@
+         requires std::convertible_to<
+             std::iter_reference_t<decltype(buffer_sequence_begin(t))>,
+             const_buffer>;
+-    };
++    } &&
++    std::copy_constructible<T>;
+ // end::const_buffer_sequence_concept[]
+ 
+ /** Type recognized by the library as a _sequence_ of buffers with mutable access to data: either a type modelling @ref MutableBuffer or a range thereof.
+@@ -567,7 +573,8 @@
  
      @functionobject
  */
@@ -94,7 +114,7 @@
  {
      // GCC 13 falsely flags reads of arr_[i].n_ in detail::buffer_array
      // when iterating here. The class uses union storage with placement
-@@ -617,13 +624,16 @@
+@@ -616,13 +623,16 @@
  #if defined(__GNUC__) && !defined(__clang__)
  #pragma GCC diagnostic pop
  #endif
@@ -113,7 +133,7 @@
  {
      // See note on buffer_size above - same union-storage false positive.
  #if defined(__GNUC__) && !defined(__clang__)
-@@ -658,7 +668,9 @@
+@@ -657,7 +667,9 @@
  #if defined(__GNUC__) && !defined(__clang__)
  #pragma GCC diagnostic pop
  #endif

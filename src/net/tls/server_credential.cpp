@@ -140,14 +140,24 @@ namespace tls {
             auto no_password=[](char*,int,int,void*) -> int { return 0; };
             std::unique_ptr<EVP_PKEY,decltype(&EVP_PKEY_free)> key(bio ? PEM_read_bio_PrivateKey(bio.get(),nullptr,no_password,nullptr) : nullptr,EVP_PKEY_free);
             if (!key || BIO_ctrl_pending(bio.get())!=0) return std::unexpected(ServerCredentialError::invalid_private_key);
+            std::array<std::uint8_t, 4096> stack_buf{};
+            struct CleanseStack { std::array<std::uint8_t, 4096>& b; ~CleanseStack() { OPENSSL_cleanse(b.data(), b.size()); } } cleanse_stack{stack_buf};
             ScopedCBB cbb;
-            if (!CBB_init(cbb.get(), 256)) return std::unexpected(ServerCredentialError::invalid_private_key);
-            std::uint8_t* raw_buf = nullptr; std::size_t raw_len = 0;
-            if (!EVP_marshal_private_key(cbb.get(), key.get()) || !CBB_finish(cbb.get(), &raw_buf, &raw_len))
-                return std::unexpected(ServerCredentialError::invalid_private_key);
-            struct FreeRaw { std::uint8_t* p; std::size_t n; ~FreeRaw() { if (p) { OPENSSL_cleanse(p, n); OPENSSL_free(p); } } } free_raw{raw_buf, raw_len};
-            if (raw_len == 0 || raw_len > limit) return std::unexpected(ServerCredentialError::invalid_private_key);
-            key_der.assign(raw_buf, raw_buf + raw_len);
+            if (CBB_init_fixed(cbb.get(), stack_buf.data(), stack_buf.size()) &&
+                EVP_marshal_private_key(cbb.get(), key.get()) && CBB_flush(cbb.get())) {
+                auto raw_len = CBB_len(cbb.get());
+                if (raw_len == 0 || raw_len > limit) return std::unexpected(ServerCredentialError::invalid_private_key);
+                key_der.assign(CBB_data(cbb.get()), CBB_data(cbb.get()) + raw_len);
+            } else {
+                cbb.Reset();
+                if (!CBB_init(cbb.get(), 256)) return std::unexpected(ServerCredentialError::invalid_private_key);
+                std::uint8_t* raw_buf = nullptr; std::size_t raw_len = 0;
+                if (!EVP_marshal_private_key(cbb.get(), key.get()) || !CBB_finish(cbb.get(), &raw_buf, &raw_len))
+                    return std::unexpected(ServerCredentialError::invalid_private_key);
+                struct FreeRaw { std::uint8_t* p; std::size_t n; ~FreeRaw() { if (p) { OPENSSL_cleanse(p, n); OPENSSL_free(p); } } } free_raw{raw_buf, raw_len};
+                if (raw_len == 0 || raw_len > limit) return std::unexpected(ServerCredentialError::invalid_private_key);
+                key_der.assign(raw_buf, raw_buf + raw_len);
+            }
             private_key = key_der;
         }
         std::size_t list_size=certificate.size()+5;

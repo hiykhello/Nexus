@@ -121,7 +121,7 @@ namespace cli {
                         }
                     }
                 }
-                (void)co_await corosio::timeout(sock.write_some(capy::const_buffer(reply.data(), reply.size())), dl);
+                (void)co_await corosio::timeout(capy::write(sock, capy::const_buffer(reply.data(), reply.size())), dl);
             }
 
             auto serve_alpn01(corosio::tcp_socket sock) -> capy::task<> {

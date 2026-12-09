@@ -431,7 +431,9 @@ export namespace cli::run_detail {
         if (!result) { return std::unexpected("invalid routing: " + result.error()); }
         if (config.ordered_tcp) {
             auto const& program = *config.ordered_tcp;
-            auto configured = server.set_ordered_tcp(route_files.ordered, config.default_outbound, program.sniff_timeout_ms, program.skip_unknown, program.udp);
+            auto configured = server.set_ordered_tcp(route_files.ordered, config.default_outbound, program.sniff_timeout_ms,
+                program.skip_unknown, program.udp, program.sniff_max_packets, program.sniff_max_bytes,
+                program.sniff_max_flows, program.sniff_skip_ports);
             if (!configured) { return std::unexpected("invalid routing rules: " + configured.error()); }
         }
         return {};

@@ -3,7 +3,6 @@ export module cli.tun_udp_quic;
 import std;
 import capy;
 import corosio;
-import containers.inplace_vector;
 import cli.tun_fakeip;
 import net.udp_dial;
 import relay;
@@ -99,7 +98,9 @@ export namespace cli::tun_enabled {
         std::unique_ptr<sniff::QuicProbe> probe;
         std::chrono::steady_clock::time_point deadline{};
         std::size_t buffered_bytes = 0;
-        containers::inplace_vector<PendingQuicDatagram, 8> packets;
+        std::size_t max_packets = 16;
+        std::size_t max_bytes = 256 * 1024;
+        std::vector<PendingQuicDatagram> packets;
     };
 
     class TunUdpQuicPending {
@@ -107,7 +108,7 @@ export namespace cli::tun_enabled {
     public:
         using Clock = std::chrono::steady_clock;
         static constexpr std::size_t kMaxPendingFlows = 64;
-        static constexpr std::size_t kMaxPendingPackets = 8;
+        static constexpr std::size_t kMaxPendingPackets = 16;
         static constexpr std::size_t kMaxPendingBytes = 256 * 1024;
         static constexpr std::size_t kMaxRawPrefixBytes = 1280;
 
@@ -117,7 +118,9 @@ export namespace cli::tun_enabled {
 
         [[nodiscard]] auto empty() const noexcept -> bool { return flows_.empty(); }
         [[nodiscard]] auto size() const noexcept -> std::size_t { return flows_.size(); }
-        [[nodiscard]] auto full() const noexcept -> bool { return flows_.size() >= kMaxPendingFlows; }
+        [[nodiscard]] auto full(std::size_t max_flows = 0) const noexcept -> bool {
+            return max_flows != 0 && flows_.size() >= max_flows;
+        }
 
         [[nodiscard]] auto find(UdpQuicFlowKey const& key) noexcept -> PendingQuicFlow* {
             for (auto& f : flows_) {
@@ -138,8 +141,8 @@ export namespace cli::tun_enabled {
             return std::nullopt;
         }
 
-        [[nodiscard]] auto insert(PendingQuicFlow flow) -> bool {
-            if (flows_.size() >= kMaxPendingFlows) return false;
+        [[nodiscard]] auto insert(PendingQuicFlow flow, std::size_t max_flows = 0) -> bool {
+            if (max_flows != 0 && flows_.size() >= max_flows) return false;
             flows_.push_back(std::move(flow));
             return true;
         }
@@ -223,11 +226,17 @@ export namespace cli::tun_enabled {
         template<class Host>
         static auto try_defer(Host& host, UdpQuicFlowKey const& key, udp::FlowId flow,
             UdpDatagramRef const& first, std::unique_ptr<sniff::QuicProbe>& probe,
-            std::chrono::milliseconds waiting_timeout, Clock::time_point deadline) -> bool {
+            std::chrono::milliseconds waiting_timeout, Clock::time_point deadline,
+            std::uint32_t max_packets = TunUdpQuicPending::kMaxPendingPackets,
+            std::uint32_t max_crypto_bytes = sniff::kDefaultSniffMaxCryptoBytes,
+            std::uint32_t max_flows = 0) -> bool {
             auto max_idle = host.cfg.udp_idle_ms > 50 ? host.cfg.udp_idle_ms - 50 : std::uint64_t{0};
             auto sniff_to = std::min(waiting_timeout, std::chrono::milliseconds(max_idle));
             auto sniff_dl = std::min(deadline, first.received + sniff_to);
-            if (host.udp_quic_pending.full() || first.payload.size() > TunUdpQuicPending::kMaxPendingBytes ||
+            auto const byte_cap = max_crypto_bytes
+                ? std::max<std::size_t>(TunUdpQuicPending::kMaxPendingBytes, std::size_t(max_crypto_bytes) * 4)
+                : std::size_t{0};
+            if (host.udp_quic_pending.full(max_flows) || (byte_cap != 0 && first.payload.size() > byte_cap) ||
                 sniff_to.count() <= 0 || Clock::now() >= sniff_dl)
                 return false;
             PendingQuicFlow pf{};
@@ -236,8 +245,11 @@ export namespace cli::tun_enabled {
             pf.probe = std::move(probe);
             pf.deadline = sniff_dl;
             pf.buffered_bytes = first.payload.size();
+            pf.max_packets = max_packets;
+            pf.max_bytes = byte_cap;
+            pf.packets.reserve(max_packets ? std::min<std::size_t>(max_packets, 16) : 16);
             pf.packets.push_back(TunUdpQuicPending::make_datagram(first));
-            if (!host.udp_quic_pending.insert(std::move(pf))) return false;
+            if (!host.udp_quic_pending.insert(std::move(pf), max_flows)) return false;
             arm_wake(host);
             return true;
         }
@@ -245,9 +257,18 @@ export namespace cli::tun_enabled {
         template<class Host, class Replay>
         static auto finalize(Host& host, PendingQuicFlow& pending, sniff::QuicProbeResult const& quic,
             std::uint64_t now, Replay&& replay) -> void {
-            containers::inplace_vector<UdpDatagramRef, TunUdpQuicPending::kMaxPendingPackets> refs;
-            for (auto const& p : pending.packets) refs.push_back(p.as_ref());
-            replay(host, pending.key.ipv6, pending.flow, pending.key, std::span<UdpDatagramRef const>(refs), now, quic);
+            std::array<UdpDatagramRef, TunUdpQuicPending::kMaxPendingPackets> stack_refs{};
+            std::vector<UdpDatagramRef> heap_refs;
+            std::span<UdpDatagramRef const> span;
+            if (pending.packets.size() <= stack_refs.size()) {
+                for (std::size_t i = 0; i < pending.packets.size(); ++i) stack_refs[i] = pending.packets[i].as_ref();
+                span = std::span(stack_refs).first(pending.packets.size());
+            } else {
+                heap_refs.reserve(pending.packets.size());
+                for (auto const& p : pending.packets) heap_refs.push_back(p.as_ref());
+                span = heap_refs;
+            }
+            replay(host, pending.key.ipv6, pending.flow, pending.key, span, now, quic);
         }
 
         template<class Host, class Replay>
@@ -275,14 +296,16 @@ export namespace cli::tun_enabled {
                     return true;
                 }
                 auto res = found->probe->feed(payload);
-                if (found->packets.size() < TunUdpQuicPending::kMaxPendingPackets &&
-                    found->buffered_bytes + payload.size() <= TunUdpQuicPending::kMaxPendingBytes) {
+                bool const pkt_ok = found->max_packets == 0 || found->packets.size() < found->max_packets;
+                bool const bytes_ok = found->max_bytes == 0 || found->buffered_bytes + payload.size() <= found->max_bytes;
+                if (pkt_ok && bytes_ok) {
                     auto ingress = host.routing.transparent_metadata(source, dscp);
                     found->packets.push_back(TunUdpQuicPending::make_datagram({0, payload, raw_pkt, fragmented, dscp, received, ingress}));
                     found->buffered_bytes += payload.size();
+                    bool const pkt_full = found->max_packets != 0 && found->packets.size() >= found->max_packets;
+                    bool const bytes_full = found->max_bytes != 0 && found->buffered_bytes >= found->max_bytes;
                     if (res.status == sniff::QuicProbeStatus::matched || res.status == sniff::QuicProbeStatus::unknown ||
-                        found->packets.size() >= TunUdpQuicPending::kMaxPendingPackets ||
-                        found->buffered_bytes >= TunUdpQuicPending::kMaxPendingBytes) {
+                        pkt_full || bytes_full) {
                         auto pending = *host.udp_quic_pending.take(key);
                         auto final_res = res.status == sniff::QuicProbeStatus::matched ? std::move(res) : sniff::QuicProbeResult{};
                         finalize(host, pending, final_res, now, replay);

@@ -15,27 +15,24 @@ export namespace config::routing_detail {
 
     struct NamedRouteFile { std::string name; BlockRules file; };
     struct PendingOrderedTcpRule {
-        std::optional<std::string> set;
-        std::optional<std::string> outbound;
-        OrderedTcpAction action;
-        OrderedTcpDomain domain;
-        bool ip_cidr_match_source;
-        std::uint32_t connect_timeout_ms;
-        bool route_only;
+        std::optional<std::string> set, outbound;
+        OrderedTcpAction action; OrderedTcpDomain domain;
+        bool ip_cidr_match_source; std::uint32_t connect_timeout_ms; bool route_only;
         rules::RuleSet predicates;
         rules::RejectMethod reject_method = rules::RejectMethod::default_rst;
         bool reject_no_drop = false, tls_record_fragment = false;
         std::uint16_t tls_fragment_min = 0, tls_fragment_max = 0;
-        std::array<std::uint8_t, 64> tcp_prefix{};
-        std::uint8_t tcp_prefix_len = 0;
-        std::uint32_t udp_timeout_ms = 0;
-        bool udp_adaptive_timeout = false;
-        std::optional<std::string> override_address{};
-        std::uint16_t override_port = 0;
+        std::array<std::uint8_t, 64> tcp_prefix{}; std::uint8_t tcp_prefix_len = 0;
+        std::uint32_t udp_timeout_ms = 0; bool udp_adaptive_timeout = false;
+        std::optional<std::string> override_address{}; std::uint16_t override_port = 0;
         std::uint32_t tls_fragment_fallback_delay_ms = 0, fallback_delay_ms = 0;
         OrderedTcpActionExtra extra{};
     };
-    struct PendingOrderedTcp { std::uint32_t timeout; bool skip; bool udp; std::vector<PendingOrderedTcpRule> rules; };
+    struct PendingOrderedTcp {
+        std::uint32_t timeout; bool skip; bool udp; std::vector<PendingOrderedTcpRule> rules;
+        std::uint32_t max_packets = 16, max_bytes = 65535, max_flows = 0;
+        std::optional<std::vector<std::uint16_t>> skip_ports{};
+    };
     struct Route {
         std::vector<NamedRouteFile> files;
         std::optional<std::string> default_outbound;
@@ -187,19 +184,11 @@ export namespace config::routing_detail {
                     return error("invalid or duplicate default-http-client");
                 route.default_http_client = *value;
             } else if (child.name == "rules") {
-                auto timeout = property(child, "sniff-timeout-ms");
-                auto number = timeout ? integer(*timeout) : std::optional<std::uint64_t>{300};
-                auto unknown_prop = property(child, "unknown");
-                auto unknown_str = unknown_prop ? string(*unknown_prop) : nullptr;
-                std::string_view unknown = unknown_str ? std::string_view(*unknown_str) : "skip";
-                auto udp_value = property(child, "udp");
-                auto udp = udp_value && !udp_value->tag ? std::get_if<bool>(&udp_value->data) : nullptr;
-                std::size_t expected_opts = std::size_t{bool(timeout)} + bool(unknown_prop) + bool(udp_value);
-                if (route.ordered_tcp || child.tag || !child.arguments.empty() || child.properties.size() != expected_opts ||
-                    (unknown_prop && !unknown_str) || (udp_value && !udp) || !number || !*number || *number > 10000 ||
-                    (unknown != "skip" && unknown != "pause"))
-                    return error("invalid routing rules options");
-                PendingOrderedTcp program{static_cast<std::uint32_t>(*number), unknown == "skip", !udp_value || *udp, {}};
+                if (route.ordered_tcp) return error("invalid routing rules options");
+                auto opts = parse_rules_block_options(child);
+                if (!opts) return std::unexpected(std::move(opts.error()));
+                PendingOrderedTcp program{opts->timeout, opts->skip, opts->udp, {},
+                    opts->max_packets, opts->max_bytes, opts->max_flows, std::move(opts->skip_ports)};
                 std::size_t predicate_count = 0;
                 for (auto const& item : child.children) {
                     auto action = text_property(item, "action"), set = text_property(item, "rule-set"),

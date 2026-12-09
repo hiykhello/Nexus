@@ -373,7 +373,10 @@ export namespace relay {
         // Opt-in ordered TCP path, limited to SOCKS/Mixed CONNECT. Unknown
         // predicates may be skipped only when explicitly selected by caller.
         [[nodiscard]] auto set_ordered_tcp(std::span<rules::ProgramRule const>, std::size_t fallback,
-            std::uint32_t sniff_timeout_ms, bool skip_unknown, bool udp = false) -> std::expected<void, std::string>;
+            std::uint32_t sniff_timeout_ms, bool skip_unknown, bool udp = false,
+            std::uint32_t sniff_max_packets = 16, std::uint32_t sniff_max_bytes = 65535,
+            std::uint32_t sniff_max_flows = 0, std::optional<std::vector<std::uint16_t>> sniff_skip_ports = {})
+            -> std::expected<void, std::string>;
         // Authentication can be changed only while stopped. Mixed authentication
         // is rejected until both protocols can enforce the same credentials.
         [[nodiscard]] auto set_socks5_credentials(std::string_view username, std::string_view password)

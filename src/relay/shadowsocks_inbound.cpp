@@ -154,9 +154,8 @@ namespace relay {
         [[gnu::noinline]] auto serve_ordered_tcp(Session& session, io::io_context& context,
             socks5::Request const& target, Incoming& incoming) -> capy::task<bool> {
             OrderedTcpRequest route; if (!route.prepare(session, target)) co_return false;
-            std::array<std::uint8_t, 16384> wire{}, scratch{};
-            sniff::TcpSniffer sniffer(wire, scratch); rules::ProgramCursor cursor;
             auto const& ordered = *session.ordered_tcp; auto deadline = session.handshake_deadline;
+            sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
             auto branch = [&]() -> capy::task<capy::results<OrderedTcpResult>> {
                 auto result = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
                     route.candidates, route.endpoints, ordered.fallback,

@@ -48,9 +48,8 @@ namespace relay::trojan_in {
             socks5::Request const& target, TrojanInboundRef& incoming, Clock::time_point deadline) -> capy::task<bool> {
             OrderedTcpRequest request;
             if (!request.prepare(session, target)) co_return false;
-            std::array<std::uint8_t, 16640> wire{}, scratch{};
-            sniff::TcpSniffer sniffer(wire, scratch); rules::ProgramCursor cursor;
             auto const& ordered = *session.ordered_tcp;
+            sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
             OrderedTcpResult result;
             if (session.transport_owner) {
                 result = co_await execute_ordered_tcp(session, context, ordered.program, cursor, request.input, sniffer,

@@ -93,7 +93,7 @@ export namespace cli::tun_enabled {
         };
 #ifdef NEXUS_ENABLE_FAKEIP
         struct UdpAliasFlow {
-            static constexpr std::size_t kMaxPendingPackets = 8;
+            static constexpr std::size_t kMaxPendingPackets = 16;
             static constexpr std::size_t kMaxPendingBytes = 256 * 1024;
             struct PendingPacket {
                 std::uint64_t token = 0;
@@ -116,8 +116,16 @@ export namespace cli::tun_enabled {
             std::uint64_t route_generation = 0;
             rules::RouteMode route_mode = rules::RouteMode::rule;
             std::size_t global_outbound = 0;
-            containers::BoundedRing<PendingPacket, kMaxPendingPackets> pending_packets;
+            std::size_t max_pending_packets = kMaxPendingPackets;
+            std::size_t max_pending_bytes = kMaxPendingBytes;
+            std::deque<PendingPacket> pending_packets;
             std::size_t pending_bytes = 0;
+            [[nodiscard]] auto pending_full() const noexcept -> bool {
+                return max_pending_packets != 0 && pending_packets.size() >= max_pending_packets;
+            }
+            [[nodiscard]] auto pending_bytes_full(std::size_t extra = 0) const noexcept -> bool {
+                return max_pending_bytes != 0 && pending_bytes + extra > max_pending_bytes;
+            }
             capy::async_event pending_event;
             containers::BoundedRing<PendingWire, 64> tx_queue;
             capy::async_event tx_work;

@@ -268,7 +268,7 @@ export namespace cli::tun_enabled {
                             if (pre_sniffed_quic) {
                                 quic = *pre_sniffed_quic;
                             } else if (waiting_probe) {
-                                if (auto probe = sniff::make_quic_probe()) {
+                                if (auto probe = sniff::make_quic_probe(policy.sniff_max_bytes)) {
                                     quic = probe->feed(payload);
                                     if (quic.status == sniff::QuicProbeStatus::waiting) {
                                         *waiting_probe = std::move(probe);
@@ -280,7 +280,7 @@ export namespace cli::tun_enabled {
                                     }
                                 }
                             } else {
-                                quic = sniff::sniff_quic_datagram(payload);
+                                quic = sniff::sniff_quic_datagram(payload, policy.sniff_max_bytes);
                             }
                             matched_quic = apply_quic(std::move(quic));
                         }

@@ -36,7 +36,7 @@ export namespace shadowsocks::detail {
         std::vector<Flow> flows_;
         std::size_t count_=0;
         bool stopped_=false;
-        static constexpr std::size_t max_flows_=32,max_members_=8,max_count_=64,max_bytes_=256*1024;
+        std::size_t max_flows_=0,max_members_=16,max_count_=0,max_bytes_=256*1024;
 
         static auto reset(Flow& flow) noexcept -> void {
             flow.state=State::ready;
@@ -86,8 +86,12 @@ export namespace shadowsocks::detail {
             if(lost_fragment && flow.state==State::waiting)finish(flow,{});
         }
     public:
-        OrderedUdpSniffOwner(UdpDispatcher& dispatcher,std::chrono::milliseconds timeout)
-            :dispatcher_(dispatcher),timeout_(timeout) {}
+        OrderedUdpSniffOwner(UdpDispatcher& dispatcher,std::chrono::milliseconds timeout,
+            std::size_t max_members=16,std::size_t max_crypto_bytes=sniff::kDefaultSniffMaxCryptoBytes,
+            std::size_t max_flows=0)
+            :dispatcher_(dispatcher),timeout_(timeout),max_flows_(max_flows),max_members_(max_members),
+             max_count_((max_flows && max_members) ? std::max<std::size_t>(128,max_members*8) : 0),
+             max_bytes_(max_crypto_bytes ? std::max<std::size_t>(256*1024,max_crypto_bytes*4) : 0) {}
         OrderedUdpSniffOwner(OrderedUdpSniffOwner const&)=delete;
         auto operator=(OrderedUdpSniffOwner const&) -> OrderedUdpSniffOwner& = delete;
         // Transfer every authenticated token before advancing its decision.
@@ -104,7 +108,8 @@ export namespace shadowsocks::detail {
             for(auto& flow:flows_) {
                 if(!(flow.key==key))continue;
                 if(std::ranges::any_of(flow.members,[token](auto const& member){return member.item.token==token;}))return false;
-                if(count_>=max_count_ || flow.members.size()>=max_members_ || bytes>max_bytes_-flow.bytes) {
+                if((max_count_ && count_>=max_count_) || (max_members_ && flow.members.size()>=max_members_) ||
+                   (max_bytes_ && bytes>max_bytes_-flow.bytes)) {
                     if(flow.state==State::waiting)finish(flow,{});
                     return false;
                 }
@@ -112,7 +117,7 @@ export namespace shadowsocks::detail {
                 if(flow.state==State::waiting)scan(flow);
                 return true;
             }
-            if(count_>=max_count_ || flows_.size()>=max_flows_ || bytes>max_bytes_)return false;
+            if((max_count_ && count_>=max_count_) || (max_flows_ && flows_.size()>=max_flows_) || (max_bytes_ && bytes>max_bytes_))return false;
             Flow flow{std::move(key),{},bytes};flow.members.push_back({{token,std::move(decision),deadline},bytes});
             flows_.push_back(std::move(flow));++count_;return true;
         }

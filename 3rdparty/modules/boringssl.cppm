@@ -72,6 +72,7 @@ export namespace boringssl {
     using ::CBB_cleanup;
     using ::CBB_data;
     using ::CBB_finish;
+    using ::CBB_flush;
     using ::CBB_init;
     using ::CBB_init_fixed;
     using ::CBB_len;

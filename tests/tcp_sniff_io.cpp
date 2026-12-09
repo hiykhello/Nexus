@@ -77,10 +77,15 @@ auto candidates() -> bool {
     std::array<io::endpoint,2> endpoints{io::endpoint(io::ipv4_address::loopback(),80),io::endpoint(io::ipv6_address::loopback(),80)};
     if(!owner.assign(endpoints,input) || !input.candidates || !owner.view() || owner.view()->size()!=2 || (*owner.view())[0].size!=4 ||
         (*owner.view())[0].bytes[0]!=127 || (*owner.view())[1].size!=16 || (*owner.view())[1].bytes[15]!=1)return false;
-    std::array<io::endpoint,257> excessive{};
-    if(owner.assign(excessive,input) || !owner.view() || owner.view()->size()!=2)return false;
+    std::array<io::endpoint,257> many{};
+    for(auto& ep : many) ep = io::endpoint(io::ipv4_address::loopback(), 80);
+    // Default RouteCandidates is unbounded (dynamic spill past 8-entry SBO).
+    if(!owner.assign(many,input) || !owner.view() || owner.view()->size()!=257)return false;
+    // Explicit max_candidates bound still enforces cap transactionally.
+    s::RouteCandidates bounded(256);
+    if(!bounded.assign(endpoints,input) || bounded.assign(many,input) || !bounded.view() || bounded.view()->size()!=2)return false;
     input.ip="127.0.0.1";
-    if(owner.assign({},input) || owner.view()->size()!=2)return false;
+    if(owner.assign({},input) || owner.view()->size()!=257)return false;
     input.ip.reset();
     return owner.assign({},input) && owner.view() && owner.view()->empty() && input.candidates && input.candidates->empty();
 }

@@ -165,7 +165,8 @@ export namespace cli::tun_enabled {
                         (allow_defer && !pre_sniffed_quic) ? &waiting_timeout : nullptr,
                         can_cache_route ? &ordered_cacheable : nullptr, &route_rule);
                     if (waiting_probe) {
-                        if (TunUdpQuicOps::try_defer(host, key, flow, first, waiting_probe, waiting_timeout, deadline))
+                        if (TunUdpQuicOps::try_defer(host, key, flow, first, waiting_probe, waiting_timeout, deadline,
+                                ordered->sniff_max_packets, ordered->sniff_max_bytes, ordered->sniff_max_flows))
                             return;
                         sniff::QuicProbeResult const fallback_quic{};
                         deadline = received + std::chrono::seconds(10); flow_idle_ms = 0; ordered_cacheable = false;

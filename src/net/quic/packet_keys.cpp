@@ -47,6 +47,27 @@ namespace quic {
     }
     auto InitialSecrets::client() const noexcept -> std::span<std::uint8_t const> { return ready_ ? std::span(client_) : std::span<std::uint8_t const>{}; }
     auto InitialSecrets::server() const noexcept -> std::span<std::uint8_t const> { return ready_ ? std::span(server_) : std::span<std::uint8_t const>{}; }
+    auto derive_client_initial_secret(std::uint32_t version,std::span<std::uint8_t const> destination_id)
+        -> std::expected<std::array<std::uint8_t,32>,crypto::Error> {
+        if (destination_id.empty() || destination_id.size()>20) return std::unexpected(crypto::Error::invalid_length);
+        constexpr std::array<std::uint8_t,20> salt_v1{0x38,0x76,0x2c,0xf7,0xf5,0x59,0x34,0xb3,0x4d,0x17,0x9a,0xe6,0xa4,0xc8,0x0c,0xad,0xcc,0xbb,0x7f,0x0a};
+        constexpr std::array<std::uint8_t,20> salt_v2{0x0d,0xed,0xe3,0xde,0xf7,0x00,0xa6,0xdb,0x81,0x93,0x81,0xbe,0x6e,0x26,0x9d,0xcb,0xf9,0xbd,0x2e,0xd9};
+        constexpr std::array<std::uint8_t,20> salt_d29{0xaf,0xbf,0xec,0x28,0x99,0x93,0xd2,0x4c,0x9e,0x97,0x86,0xf1,0x9c,0x61,0x11,0xe0,0x43,0x90,0xa8,0x99};
+        std::span<std::uint8_t const> salt;
+        if (version==1u) salt=salt_v1;
+        else if (version==0x6b3343cfu) salt=salt_v2;
+        else if (version==0xff00001du) salt=salt_d29;
+        else return std::unexpected(crypto::Error::unsupported_algorithm);
+        auto initial=crypto::hkdf_extract(crypto::Hash::sha256,salt,destination_id);
+        if (!initial) return std::unexpected(initial.error());
+        packet_key_detail::EraseBytes erase_initial{*initial};
+        auto client=packet_key_detail::expand(crypto::Hash::sha256,*initial,"client in",32);
+        if (!client) return std::unexpected(client.error());
+        packet_key_detail::EraseBytes erase_client{*client};
+        std::array<std::uint8_t,32> out{};
+        std::ranges::copy(*client,out.begin());
+        return out;
+    }
     auto packet_nonce(std::span<std::uint8_t const,12> iv,std::uint64_t packet) -> std::expected<std::array<std::uint8_t,12>,crypto::Error> {
         if (packet>max_varint) return std::unexpected(crypto::Error::invalid_nonce);
         std::array<std::uint8_t,12> result{};

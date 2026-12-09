@@ -84,6 +84,10 @@ namespace relay {
         std::chrono::milliseconds sniff_timeout;
         sniff::UnknownRoutePolicy unknown_policy;
         bool udp = false;
+        std::uint32_t sniff_max_packets = 16;
+        std::uint32_t sniff_max_bytes = 65535;
+        std::uint32_t sniff_max_flows = 0;
+        std::optional<std::vector<std::uint16_t>> sniff_skip_ports{};
     };
     export struct DnsRuleSnapshot {
         std::vector<policy::DnsRule> rules;
@@ -179,6 +183,10 @@ namespace relay {
         std::span<rules::ProgramRule const> rules;
         std::uint32_t sniff_timeout_ms;
         bool skip_unknown, udp;
+        std::uint32_t sniff_max_packets = 16;
+        std::uint32_t sniff_max_bytes = 65535;
+        std::uint32_t sniff_max_flows = 0;
+        std::optional<std::vector<std::uint16_t>> sniff_skip_ports{};
     };
     export [[nodiscard]] auto compile_routes(std::span<IndexedRouteRule const>, std::size_t fallback,
         std::size_t physical_count, std::optional<std::string_view> inbound, std::optional<OrderedRuleInput>,

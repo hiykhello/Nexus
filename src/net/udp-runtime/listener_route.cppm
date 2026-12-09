@@ -17,13 +17,16 @@ export namespace shadowsocks::detail {
         std::shared_ptr<rules::RouteProgram const> program;
         std::size_t fallback = 0;
         bool skip_unknown = false;
-        std::chrono::milliseconds sniff_timeout{200};
+        std::chrono::milliseconds sniff_timeout{300};
         functional::move_only_function<bool(std::size_t) const> allows;
         functional::move_only_function<std::expected<void, UdpResolveError>(udp_io::io_context&, UdpDispatcher&, std::uint64_t, std::size_t,
             std::span<UdpPeer const>, std::optional<std::string_view>, std::chrono::steady_clock::time_point, UdpTunnelReplySink) const> send;
         functional::move_only_function<void() const> stop;
         functional::move_only_function<bool() const> drained;
         functional::move_only_function<void() const> finish;
+        std::uint32_t sniff_max_packets = 16;
+        std::uint32_t sniff_max_bytes = 65535;
+        std::uint32_t sniff_max_flows = 0;
     };
 
     struct ListenerRouteOps {

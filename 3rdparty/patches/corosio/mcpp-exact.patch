@@ -1,5 +1,5 @@
---- a/corosio-d9c558cec81f5baf7ee37b415b737b96a0675ad0/include/boost/corosio/detail/thread_local_ptr.hpp
-+++ b/corosio-d9c558cec81f5baf7ee37b415b737b96a0675ad0/include/boost/corosio/detail/thread_local_ptr.hpp
+--- a/corosio-835606d8e41809b3f5797d41b92eb5beb9e6ea3c/include/boost/corosio/detail/thread_local_ptr.hpp
++++ b/corosio-835606d8e41809b3f5797d41b92eb5beb9e6ea3c/include/boost/corosio/detail/thread_local_ptr.hpp
 @@ -79,7 +79,7 @@
  template<class T>
  class thread_local_ptr
@@ -38,9 +38,9 @@
  
  #endif
  
---- a/corosio-d9c558cec81f5baf7ee37b415b737b96a0675ad0/include/boost/corosio/native/detail/uring/uring_types.hpp
-+++ b/corosio-d9c558cec81f5baf7ee37b415b737b96a0675ad0/include/boost/corosio/native/detail/uring/uring_types.hpp
-@@ -109,7 +109,9 @@
+--- a/corosio-835606d8e41809b3f5797d41b92eb5beb9e6ea3c/include/boost/corosio/native/detail/uring/uring_types.hpp
++++ b/corosio-835606d8e41809b3f5797d41b92eb5beb9e6ea3c/include/boost/corosio/native/detail/uring/uring_types.hpp
+@@ -105,7 +105,9 @@
      uring_read_op rd_;
      uring_write_op wr_;
      uring_connect_op conn_;
@@ -51,7 +51,7 @@
  
      mutable detail::speculative_state spec_;
  
-@@ -378,30 +380,35 @@
+@@ -518,29 +520,34 @@
          std::stop_token token,
          std::error_code* ec) override
      {
@@ -78,13 +78,12 @@
 +        op.prepare(
              std::move(cont), ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
              token);
-         sched_->work_started();
+         sched_->work_started_for_io();
 -        if (wait_op_.cancelled.load(std::memory_order_acquire))
 +        if (op.cancelled.load(std::memory_order_acquire))
          {
-             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
--            sched_->push_completed_locked(&wait_op_);
-+            sched_->push_completed_locked(&op);
+-            sched_->post_deferred(&wait_op_);
++            sched_->post_deferred(&op);
              return std::noop_coroutine();
          }
 -        uring_submit_op(*sched_, &wait_op_);
@@ -92,7 +91,7 @@
          return std::noop_coroutine();
      }
  
-@@ -423,9 +430,11 @@
+@@ -562,9 +569,11 @@
          // A connect completing after this belongs to the descriptor
          // the caller takes; see close_socket().
          conn_.request_cancel();
@@ -106,7 +105,7 @@
          int fd           = fd_;
          fd_              = -1;
          family_          = AF_UNSPEC;
-@@ -441,7 +450,7 @@
+@@ -580,7 +589,7 @@
      void cancel() noexcept override
      {
          if (fd_ >= 0)
@@ -115,7 +114,7 @@
      }
  
      /// Cancel in-flight ops, close the fd, and reset cached endpoints.
-@@ -452,10 +461,12 @@
+@@ -591,10 +600,12 @@
          // A connect completing after this must not write endpoints into
          // a closed impl that may be recycled.
          conn_.request_cancel();
@@ -130,7 +129,7 @@
              ::close(fd_);
              fd_ = -1;
          }
-@@ -507,7 +518,9 @@
+@@ -646,7 +657,9 @@
          BOOST_COROSIO_ASSERT(!rd_.stop_cb);
          BOOST_COROSIO_ASSERT(!wr_.stop_cb);
          BOOST_COROSIO_ASSERT(!conn_.stop_cb);
@@ -141,7 +140,7 @@
          family_ = AF_UNSPEC;
          spec_.reset();
      }
-@@ -1125,7 +1138,9 @@
+@@ -1236,7 +1249,9 @@
      uring_read_op rd_;
      uring_write_op wr_;
      uring_local_connect_op conn_;
@@ -152,7 +151,7 @@
  
      mutable detail::speculative_state spec_;
  
-@@ -1391,30 +1406,35 @@
+@@ -1647,29 +1662,34 @@
          std::stop_token token,
          std::error_code* ec) override
      {
@@ -179,13 +178,12 @@
 +        op.prepare(
              std::move(cont), ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
              token);
-         sched_->work_started();
+         sched_->work_started_for_io();
 -        if (wait_op_.cancelled.load(std::memory_order_acquire))
 +        if (op.cancelled.load(std::memory_order_acquire))
          {
-             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
--            sched_->push_completed_locked(&wait_op_);
-+            sched_->push_completed_locked(&op);
+-            sched_->post_deferred(&wait_op_);
++            sched_->post_deferred(&op);
              return std::noop_coroutine();
          }
 -        uring_submit_op(*sched_, &wait_op_);
@@ -193,7 +191,7 @@
          return std::noop_coroutine();
      }
  
-@@ -1437,9 +1457,11 @@
+@@ -1692,9 +1712,11 @@
          // A connect completing after this belongs to the descriptor
          // the caller takes; see close_socket().
          conn_.request_cancel();
@@ -207,7 +205,7 @@
          int fd           = fd_;
          fd_              = -1;
          family_          = AF_UNSPEC;
-@@ -1453,7 +1475,7 @@
+@@ -1708,7 +1730,7 @@
      void cancel() noexcept override
      {
          if (fd_ >= 0)
@@ -216,7 +214,7 @@
      }
  
      /// Cancel in-flight ops, close the fd, and reset cached endpoints.
-@@ -1463,10 +1485,12 @@
+@@ -1718,10 +1740,12 @@
          // A connect completing after this must not write endpoints into
          // a closed impl that may be recycled.
          conn_.request_cancel();
@@ -231,7 +229,7 @@
              ::close(fd_);
              fd_ = -1;
          }
-@@ -1498,7 +1522,9 @@
+@@ -1753,7 +1777,9 @@
          BOOST_COROSIO_ASSERT(!rd_.stop_cb);
          BOOST_COROSIO_ASSERT(!wr_.stop_cb);
          BOOST_COROSIO_ASSERT(!conn_.stop_cb);
@@ -242,7 +240,7 @@
          spec_.reset();
      }
  
-@@ -2038,7 +2064,9 @@
+@@ -2286,7 +2312,9 @@
      uring_connect_op conn_;
      uring_dgram_send_op send_;
      uring_dgram_recv_op recv_;
@@ -253,7 +251,7 @@
  
      mutable detail::speculative_state spec_;
  
-@@ -2179,30 +2207,35 @@
+@@ -2424,29 +2452,34 @@
          std::stop_token token,
          std::error_code* ec) override
      {
@@ -280,13 +278,12 @@
 +        op.prepare(
              std::move(cont), ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
              token);
-         sched_->work_started();
+         sched_->work_started_for_io();
 -        if (wait_op_.cancelled.load(std::memory_order_acquire))
 +        if (op.cancelled.load(std::memory_order_acquire))
          {
-             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
--            sched_->push_completed_locked(&wait_op_);
-+            sched_->push_completed_locked(&op);
+-            sched_->post_deferred(&wait_op_);
++            sched_->post_deferred(&op);
              return std::noop_coroutine();
          }
 -        uring_submit_op(*sched_, &wait_op_);
@@ -294,7 +291,7 @@
          return std::noop_coroutine();
      }
  
-@@ -2224,10 +2257,12 @@
+@@ -2468,10 +2501,12 @@
          // A connect completing after this belongs to the descriptor
          // the caller takes; see close_socket().
          conn_.request_cancel();
@@ -309,7 +306,7 @@
          int fd           = fd_;
          fd_              = -1;
          family_          = AF_UNSPEC;
-@@ -2239,7 +2274,7 @@
+@@ -2483,7 +2518,7 @@
      void cancel() noexcept override
      {
          if (fd_ >= 0)
@@ -318,7 +315,7 @@
      }
  
      /// Cancel in-flight ops, close the fd, and reset cached endpoints.
-@@ -2249,11 +2284,13 @@
+@@ -2493,11 +2528,13 @@
          // A connect completing after this must not write endpoints into
          // a closed impl that may be recycled.
          conn_.request_cancel();
@@ -334,7 +331,7 @@
              ::close(fd_);
              fd_ = -1;
          }
-@@ -2285,7 +2322,9 @@
+@@ -2529,7 +2566,9 @@
          BOOST_COROSIO_ASSERT(!conn_.stop_cb);
          BOOST_COROSIO_ASSERT(!send_.stop_cb);
          BOOST_COROSIO_ASSERT(!recv_.stop_cb);
@@ -345,7 +342,7 @@
          family_ = AF_UNSPEC;
          spec_.reset();
      }
-@@ -2683,7 +2722,9 @@
+@@ -2922,7 +2961,9 @@
      uring_local_connect_op conn_;
      uring_dgram_send_op send_;
      uring_dgram_recv_op recv_;
@@ -356,7 +353,7 @@
  
      mutable detail::speculative_state spec_;
  
-@@ -2824,30 +2865,35 @@
+@@ -3060,29 +3101,34 @@
          std::stop_token token,
          std::error_code* ec) override
      {
@@ -383,13 +380,12 @@
 +        op.prepare(
              std::move(cont), ex, ec, fd_, sched_, detail::object_ref(this), poll_flags,
              token);
-         sched_->work_started();
+         sched_->work_started_for_io();
 -        if (wait_op_.cancelled.load(std::memory_order_acquire))
 +        if (op.cancelled.load(std::memory_order_acquire))
          {
-             uring_scheduler::lock_type lock(sched_->dispatch_mutex());
--            sched_->push_completed_locked(&wait_op_);
-+            sched_->push_completed_locked(&op);
+-            sched_->post_deferred(&wait_op_);
++            sched_->post_deferred(&op);
              return std::noop_coroutine();
          }
 -        uring_submit_op(*sched_, &wait_op_);
@@ -397,7 +393,7 @@
          return std::noop_coroutine();
      }
  
-@@ -2870,10 +2916,12 @@
+@@ -3105,10 +3151,12 @@
          // A connect completing after this belongs to the descriptor
          // the caller takes; see close_socket().
          conn_.request_cancel();
@@ -412,7 +408,7 @@
          int fd           = fd_;
          fd_              = -1;
          family_          = AF_UNSPEC;
-@@ -2885,7 +2933,7 @@
+@@ -3120,7 +3168,7 @@
      void cancel() noexcept override
      {
          if (fd_ >= 0)
@@ -421,7 +417,7 @@
      }
  
      /// Cancel in-flight ops, close the fd, and reset cached endpoints.
-@@ -2895,11 +2943,13 @@
+@@ -3130,11 +3178,13 @@
          // A connect completing after this must not write endpoints into
          // a closed impl that may be recycled.
          conn_.request_cancel();
@@ -437,7 +433,7 @@
              ::close(fd_);
              fd_ = -1;
          }
-@@ -2927,7 +2977,9 @@
+@@ -3162,7 +3212,9 @@
          BOOST_COROSIO_ASSERT(!conn_.stop_cb);
          BOOST_COROSIO_ASSERT(!send_.stop_cb);
          BOOST_COROSIO_ASSERT(!recv_.stop_cb);

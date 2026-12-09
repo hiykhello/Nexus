@@ -51,7 +51,7 @@ export namespace cli::tun_enabled {
 
         template<class AliasFlow>
         static auto enqueue_pending_packet(AliasFlow& flow, std::uint64_t token, std::span<std::uint8_t const> payload) -> bool {
-            if (flow.pending_packets.full() || flow.pending_bytes + payload.size() > AliasFlow::kMaxPendingBytes) {
+            if (flow.pending_full() || flow.pending_bytes_full(payload.size())) {
                 flow.pending_event.set();
                 return false;
             }
@@ -78,7 +78,11 @@ export namespace cli::tun_enabled {
 
         template<class Impl>
         static auto inspect_alias_quic(Impl& host, typename Impl::UdpAliasFlow& flow, std::string_view domain,
-            std::span<std::uint8_t const> payload, Clock::time_point until) -> capy::task<sniff::QuicProbeResult> {
+            std::span<std::uint8_t const> payload, Clock::time_point until,
+            std::uint32_t max_packets = Impl::UdpAliasFlow::kMaxPendingPackets,
+            std::uint32_t max_bytes = sniff::kDefaultSniffMaxCryptoBytes) -> capy::task<sniff::QuicProbeResult> {
+            flow.max_pending_packets = max_packets;
+            flow.max_pending_bytes = max_bytes ? std::max<std::size_t>(Impl::UdpAliasFlow::kMaxPendingBytes, std::size_t(max_bytes) * 4) : 0;
             auto sanitize = [&](sniff::QuicProbeResult res) -> sniff::QuicProbeResult {
                 if (res.status == sniff::QuicProbeStatus::matched && res.domain && res.ech_offered && flow.session.reverse_cache) {
                     auto now_v = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -89,7 +93,7 @@ export namespace cli::tun_enabled {
                 }
                 return res;
             };
-            auto probe = sniff::make_quic_probe();
+            auto probe = sniff::make_quic_probe(max_bytes);
             if (!probe) co_return sniff::QuicProbeResult{};
             auto initial = probe->feed(payload);
             if (initial.status == sniff::QuicProbeStatus::matched) {
@@ -109,7 +113,7 @@ export namespace cli::tun_enabled {
                     if (observed.status == sniff::QuicProbeStatus::unknown) co_return sniff::QuicProbeResult{};
                     continue;
                 }
-                if (flow.pending_packets.full() || flow.pending_bytes >= Impl::UdpAliasFlow::kMaxPendingBytes) break;
+                if (flow.pending_full() || (flow.max_pending_bytes != 0 && flow.pending_bytes >= flow.max_pending_bytes)) break;
                 auto [error] = co_await corosio::timeout(flow.pending_event.wait(), until);
                 if (error) break;
             }
@@ -163,8 +167,9 @@ export namespace cli::tun_enabled {
             if (!domain_pa) co_return std::nullopt;
             if (session.ordered_tcp) {
                 auto route = relay::ordered_datagram_router(session, host.routing.executor_context(), source, true, true);
-                net::stream_datagrams::OrderedSniffer inspect = [&host, &flow, domain_sv = std::string_view(domain), payload](Clock::time_point until) {
-                    return inspect_alias_quic(host, flow, domain_sv, payload, until);
+                net::stream_datagrams::OrderedSniffer inspect = [&host, &flow, domain_sv = std::string_view(domain), payload](
+                    Clock::time_point until, std::uint32_t max_pkts, std::uint32_t max_bytes) {
+                    return inspect_alias_quic(host, flow, domain_sv, payload, until, max_pkts, max_bytes);
                 };
                 auto result = co_await route(*domain_pa, payload, received, deadline, inspect);
                 if (!result || result->outbound == 1) co_return std::nullopt;

@@ -5,6 +5,7 @@ export import sniff.extra;
 import sniff.quic;
 
 export namespace sniff {
+    inline constexpr std::size_t kDefaultSniffMaxCryptoBytes = kDefaultQuicMaxCryptoBytes;
     enum class QuicProbeStatus { waiting, matched, unknown, unrelated };
     struct QuicProbeResult {
         QuicProbeStatus status = QuicProbeStatus::unknown;
@@ -14,8 +15,8 @@ export namespace sniff {
     };
     class QuicProbe {
         QuicSniffer parser_;
-        QuicProbe() = default;
-        friend auto make_quic_probe() -> std::unique_ptr<QuicProbe>;
+        explicit QuicProbe(std::size_t max_crypto_bytes) noexcept : parser_(max_crypto_bytes) {}
+        friend auto make_quic_probe(std::size_t) -> std::unique_ptr<QuicProbe>;
     public:
         ~QuicProbe() = default;
         QuicProbe(QuicProbe const&) = delete;
@@ -24,7 +25,8 @@ export namespace sniff {
     };
     // Returns null when this build has no QUIC sniffing. The caller bounds
     // probe count, lifetime and packet storage for each authenticated flow.
-    [[nodiscard]] auto make_quic_probe() -> std::unique_ptr<QuicProbe>;
+    // max_crypto_bytes == 0 means unbounded; default 65535 aligns with sing-box.
+    [[nodiscard]] auto make_quic_probe(std::size_t max_crypto_bytes = kDefaultSniffMaxCryptoBytes) -> std::unique_ptr<QuicProbe>;
     // A match requires a complete ClientHello. With ECH, the name stays unknown.
-    [[nodiscard]] auto sniff_quic_datagram(std::span<std::uint8_t const>) -> QuicProbeResult;
+    [[nodiscard]] auto sniff_quic_datagram(std::span<std::uint8_t const>, std::size_t max_crypto_bytes = kDefaultSniffMaxCryptoBytes) -> QuicProbeResult;
 }

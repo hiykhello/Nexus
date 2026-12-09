@@ -8,38 +8,48 @@ import corosio;
 
 export namespace sniff {
     // Own the exact DNS candidate order for the lifetime of rule evaluation.
-    // Replacement is transactional; published views stay valid only until the
-    // next successful replacement or destruction of this owner.
+    // 8-entry SBO inline fast-path (0 heap alloc for typical DNS responses),
+    // dynamically spills for larger responses. max_candidates == 0 means unbounded
+    // (aligned with sing-box).
     class RouteCandidates {
-        static constexpr std::size_t max_candidates_ = 256;
+        static constexpr std::size_t kInlineCapacity = 8;
+        std::size_t max_candidates_ = 0;
+        std::array<rules::ProgramAddress, kInlineCapacity> inline_{};
         std::unique_ptr<rules::ProgramAddress[]> addresses_;
         std::size_t size_=0;
         bool resolved_=false;
     public:
-        RouteCandidates()=default;
+        explicit RouteCandidates(std::size_t max_candidates = 0) noexcept : max_candidates_(max_candidates) {}
         RouteCandidates(RouteCandidates const&)=delete;
         auto operator=(RouteCandidates const&) -> RouteCandidates& = delete;
         [[nodiscard]] auto assign(std::span<corosio::endpoint const> endpoints,rules::ProgramInput& input) noexcept -> bool {
-            if(input.ip || endpoints.size()>max_candidates_)return false;
+            if(input.ip || (max_candidates_!=0 && endpoints.size()>max_candidates_))return false;
             for(auto const& endpoint : endpoints) {
                 auto address=endpoint.address();
                 if(!address.is_v4() && !address.is_v6())return false;
             }
-            std::unique_ptr<rules::ProgramAddress[]> next;
-            if(!endpoints.empty()) {
-                next.reset(new (std::nothrow) rules::ProgramAddress[endpoints.size()]);
-                if(!next)return false;
+            auto fill=[&](rules::ProgramAddress* dst) noexcept {
                 for(std::size_t i=0;i<endpoints.size();++i) {
                     auto address=endpoints[i].address();
-                    if(address.is_v4()) {auto bytes=address.to_v4().to_bytes();next[i].size=4;std::ranges::copy(bytes,next[i].bytes.begin());}
-                    else {auto bytes=address.to_v6().to_bytes();next[i].size=16;std::ranges::copy(bytes,next[i].bytes.begin());}
+                    if(address.is_v4()) {auto bytes=address.to_v4().to_bytes();dst[i].size=4;std::ranges::copy(bytes,dst[i].bytes.begin());}
+                    else {auto bytes=address.to_v6().to_bytes();dst[i].size=16;std::ranges::copy(bytes,dst[i].bytes.begin());}
                 }
+            };
+            if(endpoints.size()<=kInlineCapacity) {
+                fill(inline_.data());
+                addresses_.reset();
+            } else {
+                std::unique_ptr<rules::ProgramAddress[]> next(new (std::nothrow) rules::ProgramAddress[endpoints.size()]);
+                if(!next)return false;
+                fill(next.get());
+                addresses_=std::move(next);
             }
-            addresses_=std::move(next);size_=endpoints.size();resolved_=true;input.candidates=view();return true;
+            size_=endpoints.size();resolved_=true;input.candidates=view();return true;
         }
         [[nodiscard]] auto view() const noexcept -> std::optional<std::span<rules::ProgramAddress const>> {
             if(!resolved_)return {};
-            return std::span<rules::ProgramAddress const>(addresses_.get(),size_);
+            auto const* ptr = size_<=kInlineCapacity ? inline_.data() : addresses_.get();
+            return std::span<rules::ProgramAddress const>(ptr,size_);
         }
     };
     // The pre-read buffer is borrowed through replay. Feeding occurs once,
@@ -101,8 +111,10 @@ export namespace sniff {
         std::optional<TcpReadResult> sniff;
         bool override_destination_with_sniff=false;
     };
+    // Default server-first skip ports aligned with sing-box common/sniff/sniff.go
+    // (SMTP 25/465/587, IMAP 143/993, POP3 110/995). Overridable via sniff-skip-ports.
     [[nodiscard]] inline constexpr auto is_server_first_port(std::uint16_t port) noexcept -> bool {
-        return port==25 || port==110 || port==143 || port==587;
+        return port==25 || port==110 || port==143 || port==465 || port==587 || port==993 || port==995;
     }
 
     struct EchOuterNameFilter {
@@ -123,10 +135,15 @@ export namespace sniff {
         rules::ProgramInput& input,TcpSniffer& sniffer,Reader& reader,
         std::chrono::steady_clock::time_point sniff_deadline,bool wait_unknown=true,
         UnknownRoutePolicy unknown_policy=UnknownRoutePolicy::pause,
-        EchOuterNameFilter ech_filter={})
+        EchOuterNameFilter ech_filter={},
+        std::optional<std::span<std::uint16_t const>> skip_ports=std::nullopt)
         -> capy::task<RouteTcpResult> {
         std::optional<TcpReadResult> last_sniff;
         bool override_destination=false;
+        auto should_skip_port=[&](std::uint16_t port) noexcept -> bool {
+            if (skip_ports) return std::ranges::contains(*skip_ports, port);
+            return is_server_first_port(port);
+        };
         auto finish=[&](RouteTcpStop stop,std::optional<rules::ProgramStep> step={},
             std::optional<rules::Error> rule_error={},std::error_code system={}) -> RouteTcpResult {
             return {stop,std::move(step),std::move(rule_error),system,last_sniff,
@@ -146,7 +163,7 @@ export namespace sniff {
             if(step.action.kind==rules::ProgramActionKind::resolve)co_return finish(RouteTcpStop::resolve,step);
             if(step.action.kind==rules::ProgramActionKind::route_options)co_return finish(RouteTcpStop::options,step);
             if(step.action.kind!=rules::ProgramActionKind::sniff)co_return finish(RouteTcpStop::state_error,step);
-            if(step.action.sniff_protocols==0 && input.port && is_server_first_port(*input.port)) {
+            if(step.action.sniff_protocols==0 && input.port && should_skip_port(*input.port)) {
                 if(!cursor.complete(step))co_return finish(RouteTcpStop::state_error,step);
                 continue;
             }
@@ -218,9 +235,10 @@ export namespace sniff {
     auto run_tcp_route(rules::RouteProgram const& program,rules::ProgramCursor& cursor,rules::ProgramInput& input,
         Socket& socket,TcpSniffer& sniffer,std::chrono::steady_clock::time_point deadline,bool wait_unknown=true,
         UnknownRoutePolicy unknown_policy=UnknownRoutePolicy::pause,
-        EchOuterNameFilter ech_filter={}) -> capy::task<RouteTcpResult> {
+        EchOuterNameFilter ech_filter={},
+        std::optional<std::span<std::uint16_t const>> skip_ports=std::nullopt) -> capy::task<RouteTcpResult> {
         auto reader=[&](TcpSniffer& target,auto limit) {return read_tcp_sniff(socket,target,limit);};
-        co_return co_await run_tcp_route_with_reader(program,cursor,input,sniffer,reader,deadline,wait_unknown,unknown_policy,ech_filter);
+        co_return co_await run_tcp_route_with_reader(program,cursor,input,sniffer,reader,deadline,wait_unknown,unknown_policy,ech_filter,skip_ports);
     }
 
     enum class ReplayStatus { ready,active,complete,failed };

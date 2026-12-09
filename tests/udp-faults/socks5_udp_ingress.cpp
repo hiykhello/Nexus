@@ -32,9 +32,9 @@ auto lookahead_test(int client,r::RouteProgram const& policy,std::vector<std::ui
         wire.back()=static_cast<std::uint8_t>(id);
         return ::sendto(client,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&relay),sizeof(relay))==static_cast<ssize_t>(wire.size());
     };
-    std::array<Clock::time_point,10> deadlines{};
-    std::array<std::optional<std::string>,10> names{};
-    names[3]="three.example";names[8]="eight.example";
+    std::array<Clock::time_point,18> deadlines{};
+    std::array<std::optional<std::string>,18> names{};
+    names[3]="three.example";names[16]="sixteen.example";
     auto matches=[&](unsigned id) {
         auto packet=driver.pending_route();auto metadata=driver.route_metadata();
         return packet && packet->data.size()==2 && packet->data[1]==id && metadata &&
@@ -46,9 +46,9 @@ auto lookahead_test(int client,r::RouteProgram const& policy,std::vector<std::ui
     deadlines[0]=metadata->deadline;
     if(deadlines[0]<=Clock::now() || !driver.remember_route_sniff({}) || !driver.begin_route_lookahead())return 104;
     auto source=driver.pending_route_source();if(!source)return 105;
-    // The fixed head's borrowed bytes remain stable while seven tail entries
+    // The fixed head's borrowed bytes remain stable while fifteen tail entries
     // and the one overflow packet arrive through the same authenticated socket.
-    for(unsigned id=1;id<=8;++id) {
+    for(unsigned id=1;id<=16;++id) {
         if(!send(id))return 106;
         step=driver.step();auto tail=driver.lookahead_route(id-1);
         if(!step || !step->input || !step->route_pending || step->input_error || !tail ||
@@ -57,22 +57,22 @@ auto lookahead_test(int client,r::RouteProgram const& policy,std::vector<std::ui
         deadlines[id]=tail->deadline;
         if(!driver.remember_lookahead_sniff(id-1,names[id]))return 108;
     }
-    if(!driver.route_lookahead_full() || driver.deferred_count()!=7 || driver.lookahead_route(8) ||
-        driver.remember_lookahead_sniff(8,{}) || driver.replay_deferred())return 109;
-    if(!send(9))return 110;
+    if(!driver.route_lookahead_full() || driver.deferred_count()!=15 || driver.lookahead_route(16) ||
+        driver.remember_lookahead_sniff(16,{}) || driver.replay_deferred())return 109;
+    if(!send(17))return 110;
     step=driver.step();
-    if(!step || step->input || !matches(0) || driver.lookahead_route(8))return 111;
+    if(!step || step->input || !matches(0) || driver.lookahead_route(16))return 111;
     driver.end_route_lookahead();driver.discard_route();
     if(!driver.replay_deferred() || !matches(1))return 112;
     // Re-enter sniff collection from an already replayed head. The previous
-    // overflow moves into the tail and the unread ninth packet can now enter.
+    // overflow moves into the tail and the unread seventeenth packet can now enter.
     if(!driver.begin_route_lookahead())return 113;
-    step=driver.step();auto last=driver.lookahead_route(7);
+    step=driver.step();auto last=driver.lookahead_route(15);
     if(!step || !step->input || step->input_error || !matches(1) || !last ||
-        last->packet.data[1]!=9 || last->source!=*source || !driver.route_lookahead_full())return 114;
-    deadlines[9]=last->deadline;
-    if(!driver.remember_lookahead_sniff(7,{}) || driver.deferred_count()!=7)return 115;
-    for(unsigned id=2;id<=8;++id) {
+        last->packet.data[1]!=17 || last->source!=*source || !driver.route_lookahead_full())return 114;
+    deadlines[17]=last->deadline;
+    if(!driver.remember_lookahead_sniff(15,{}) || driver.deferred_count()!=15)return 115;
+    for(unsigned id=2;id<=16;++id) {
         auto tail=driver.lookahead_route(id-2);
         if(!tail || tail->packet.data[1]!=id || tail->deadline!=deadlines[id])return 116;
     }
@@ -84,7 +84,7 @@ auto lookahead_test(int client,r::RouteProgram const& policy,std::vector<std::ui
     if(!tunnel || tunnel->deadline!=deadlines[1] || driver.route_metadata() ||
         association->accepts_reply(destination))return 119;
     driver.complete_tunnel();
-    for(unsigned id=2;id<=9;++id) {
+    for(unsigned id=2;id<=17;++id) {
         if(!driver.replay_deferred() || !matches(id))return 120;
         driver.discard_route();
     }
@@ -342,19 +342,19 @@ int main() {
     s::UdpIngress ordered(*ordered_assoc,*policy,true,true,{},nullptr,true);
     auto ordered_endpoint=ordered.open({1,{127,0,0,1},0});if(!ordered_endpoint)return 91;
     relay.sin_port=htons(ordered_endpoint->port);
-    std::array<std::chrono::steady_clock::time_point,9> deferred_deadlines{};
-    for(unsigned i=0;i<9;++i) {
+    std::array<std::chrono::steady_clock::time_point,17> deferred_deadlines{};
+    for(unsigned i=0;i<17;++i) {
         wire.back()=static_cast<std::uint8_t>('0'+i);
         if(::sendto(client.fd,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&relay),sizeof(relay))!=static_cast<ssize_t>(wire.size()))return 92;
         step=ordered.step();if(!step || !step->route_pending || !ordered.pending_route())return 93;
         auto metadata=ordered.route_metadata();if(!metadata || metadata->quic_inspected)return 127;
         deferred_deadlines[i]=metadata->deadline;
         if(!ordered.remember_route_sniff({}))return 128;
-        if(i<8) {if(!ordered.defer_route())return 94;}
-        else if(ordered.defer_route() || ordered.deferred_count()!=8 || !ordered.pending_route())return 95;
+        if(i<16) {if(!ordered.defer_route())return 94;}
+        else if(ordered.defer_route() || ordered.deferred_count()!=16 || !ordered.pending_route())return 95;
     }
     if(!ordered.begin_deferred_replay())return 96;
-    for(unsigned i=0;i<9;++i) {
+    for(unsigned i=0;i<17;++i) {
         if(!ordered.replay_deferred())return 97;
         auto item=ordered.pending_route();auto source=ordered.pending_route_source();
         if(!item || !source || !source->port || item->data.size()!=2 || item->data[1]!='0'+i)return 98;
@@ -363,6 +363,15 @@ int main() {
         ordered.discard_route();
     }
     if(ordered.replay_deferred() || ordered.deferred_count() || ordered.deferred_bytes())return 99;
+    // Unbounded deferred/lookahead limit (0 = unlimited) accepts >16 deferred packets.
+    ordered.set_route_lookahead_limits(0, 0);
+    for(unsigned i=0;i<20;++i) {
+        wire.back()=static_cast<std::uint8_t>('a'+i);
+        if(::sendto(client.fd,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&relay),sizeof(relay))!=static_cast<ssize_t>(wire.size()))return 130;
+        step=ordered.step();if(!step || !step->route_pending || !ordered.defer_route())return 131;
+    }
+    if(ordered.deferred_count()!=20 || !ordered.begin_deferred_replay())return 132;
+    for(unsigned i=0;i<20;++i) { if(!ordered.replay_deferred())return 133; ordered.discard_route(); }
     ordered.close();
     if(auto error=lookahead_test(client.fd,*policy,wire))return error;
     // Regression (HIGH #2): inline IP fast path must enforce negated-domain block rules on numeric IPs!

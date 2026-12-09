@@ -91,7 +91,8 @@ export namespace socks5 {
         struct DeferredRoute { std::vector<std::uint8_t> wire; UdpPeer source; UdpRouteMetadata metadata; };
         std::deque<DeferredRoute> deferred_;
         std::size_t deferred_bytes_=0;
-        static constexpr std::size_t deferred_limit_=8, deferred_byte_limit_=256*1024;
+        static constexpr std::size_t kDefaultDeferredLimit = 16, kDefaultDeferredByteLimit = 256 * 1024;
+        std::size_t deferred_limit_ = kDefaultDeferredLimit, deferred_byte_limit_ = kDefaultDeferredByteLimit;
         std::vector<std::uint8_t> parked_bytes_;
         UdpPeer parked_source_{};
         UdpRouteMetadata parked_metadata_;
@@ -158,9 +159,14 @@ export namespace socks5 {
         // and annotate stable tail indices, but cannot consume them yet.
         [[nodiscard]] auto begin_route_lookahead() -> bool;
         auto end_route_lookahead() noexcept -> void {collecting_=false;wake();}
+        auto set_route_lookahead_limits(std::size_t max_packets, std::size_t max_bytes = kDefaultDeferredByteLimit) noexcept -> void {
+            deferred_limit_ = max_packets;
+            deferred_byte_limit_ = max_bytes;
+        }
         [[nodiscard]] auto route_lookahead_full() const noexcept -> bool {
             // Defer/replay can leave the overflow packet in current.
-            return parked_ || deferred_.size()>=deferred_limit_ || input_size_+deferred_bytes_>deferred_byte_limit_;
+            return parked_ || (deferred_limit_ != 0 && deferred_.size() >= deferred_limit_) ||
+                (deferred_byte_limit_ != 0 && input_size_ + deferred_bytes_ > deferred_byte_limit_);
         }
         [[nodiscard]] auto lookahead_route(std::size_t) const noexcept -> std::optional<UdpRouteLookahead>;
         [[nodiscard]] auto remember_lookahead_sniff(std::size_t,std::optional<std::string>,bool matched=false) -> bool;

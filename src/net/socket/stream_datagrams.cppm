@@ -236,7 +236,7 @@ export namespace net::stream_datagrams {
             if constexpr (requires { state.incoming.native_packets; })
                 state.session.ingress=packet.ingress;
             state.resolving=true;state.canceled=false;state.deadline=deadline;state.timeout_wake.set();
-            OrderedSniffer inspect=[&](Clock::time_point until) {return inspect_quic(state,packet,until);};
+            OrderedSniffer inspect=[&](Clock::time_point until,std::uint32_t max_pkts,std::uint32_t max_bytes) { return inspect_quic(state,packet,until,max_pkts,max_bytes); };
             auto choice=co_await state.ordered(address,frame.payload,packet.received,state.deadline,inspect);
             deadline=state.deadline;
             state.resolving=false;

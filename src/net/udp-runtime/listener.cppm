@@ -330,7 +330,7 @@ export namespace shadowsocks::detail {
             if (ordered_ && (!ordered_->program || ordered_->sniff_timeout<=Clock::duration::zero() || !ordered_->allows || !ordered_->send || !ordered_->stop || !ordered_->drained || !ordered_->finish))
                 return std::make_error_code(std::errc::invalid_argument);
             if (!validate_dns()) return std::make_error_code(std::errc::invalid_argument);
-            if (ordered_) sniff_owner_.emplace(state_.dispatcher(),ordered_->sniff_timeout);
+            if (ordered_) sniff_owner_.emplace(state_.dispatcher(),ordered_->sniff_timeout,ordered_->sniff_max_packets,ordered_->sniff_max_bytes,ordered_->sniff_max_flows);
             std::vector<std::uint8_t> receivers(listens.size(), 0);
             identities_=identities;
             try {

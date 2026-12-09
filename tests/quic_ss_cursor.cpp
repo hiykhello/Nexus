@@ -47,7 +47,7 @@ auto main() -> int {
     if(!fallback.finish_sniff({}) || fallback.next().stop!=d::OrderedUdpStop::route)return 11;
     if(fallback.needs_resolution() || fallback.candidates().size()!=1 || fallback.candidates()[0].port!=443)return 12;
     auto policy=r::Matcher::compile({});if(!policy)return 13;
-    s::UdpDispatcher dispatcher(std::move(*policy),128,8,128,8*1024*1024);
+    s::UdpDispatcher dispatcher(std::move(*policy),128,8,256,8*1024*1024);
     using namespace std::chrono_literals;
     using Clock=std::chrono::steady_clock;
     auto now=Clock::time_point{};std::array<std::uint8_t,16> key{};
@@ -140,10 +140,19 @@ auto main() -> int {
     {
         d::OrderedUdpSniffOwner owner(dispatcher,100ms);auto a=start(first,source);check(submit(owner,a),"capacity head");take(owner,a.token);
         check(advance(a,first)==d::OrderedUdpStop::sniff_wait && owner.wait(a.token,now),"capacity wait");
-        for(unsigned i=1;i<8;++i){auto item=start(first,source);check(submit(owner,item),"eight packet capacity");}
-        auto excess=start(second,source);check(!submit(owner,excess),"ninth packet rejected");(void)dispatcher.cancel(excess.token);
+        for(unsigned i=1;i<16;++i){auto item=start(first,source);check(submit(owner,item),"sixteen packet capacity");}
+        auto excess=start(second,source);check(!submit(owner,excess),"seventeenth packet rejected");(void)dispatcher.cancel(excess.token);
         take(owner,a.token);check(a.decision->next().stop==d::OrderedUdpStop::route,"full flow unknown");release(owner,a);
         owner.stop();check(!dispatcher.pending(),"full flow cleanup");
+    }
+    {
+        // Unbounded per-flow sniff packet limit (0 = unlimited).
+        d::OrderedUdpSniffOwner unbounded(dispatcher,100ms,0,0);auto a=start(first,source);check(submit(unbounded,a),"unbounded head");take(unbounded,a.token);
+        check(advance(a,first)==d::OrderedUdpStop::sniff_wait && unbounded.wait(a.token,now),"unbounded wait");
+        for(unsigned i=1;i<20;++i){auto item=start(first,source);check(submit(unbounded,item),"unbounded >16 packets");}
+        auto fin=start(second,source);check(submit(unbounded,fin),"unbounded final fragment");
+        take(unbounded,a.token);check(a.decision->next().stop==d::OrderedUdpStop::reject,"unbounded assembled");release(unbounded,a);
+        unbounded.stop();check(!dispatcher.pending(),"unbounded cleanup");
     }
     {
         d::OrderedUdpSniffOwner owner(dispatcher,100ms);std::vector<std::uint8_t> large(65000,0xff);
@@ -152,10 +161,16 @@ auto main() -> int {
         owner.stop();check(!dispatcher.pending(),"byte budget cleanup");
     }
     for(bool packets:{false,true}) {
-        d::OrderedUdpSniffOwner owner(dispatcher,100ms);auto count=packets ? 64u : 32u;
-        for(unsigned i=0;i<count;++i){auto peer=source;peer.port=20000+(packets ? i/8 : i);auto item=start(first,peer);check(submit(owner,item),"global admission");}
+        d::OrderedUdpSniffOwner owner(dispatcher,100ms,16,65535,32);auto count=packets ? 128u : 32u;
+        for(unsigned i=0;i<count;++i){auto peer=source;peer.port=20000+(packets ? i/16 : i);auto item=start(first,peer);check(submit(owner,item),"global admission");}
         auto peer=source;peer.port=21000;auto excess=start(first,peer);check(!submit(owner,excess),"global capacity");(void)dispatcher.cancel(excess.token);
         owner.stop();check(!dispatcher.pending(),"global cleanup");
+    }
+    {
+        // Default OrderedUdpSniffOwner has unbounded concurrent flows (0 = aligned with sing-box).
+        d::OrderedUdpSniffOwner unbounded_flows(dispatcher,100ms);
+        for(unsigned i=0;i<40;++i){auto peer=source;peer.port=22000+i;auto item=start(first,peer);check(submit(unbounded_flows,item),"unbounded concurrent flows");}
+        unbounded_flows.stop();check(!dispatcher.pending(),"unbounded flows cleanup");
     }
     {
         std::vector<r::ProgramRule> repeated{

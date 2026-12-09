@@ -333,7 +333,7 @@ routing {{
             check(sn_short.feed(short_len).status == sniff::TcpStatus::not_recognized, "TcpSniffer DNS-only rejects length < 12");
         }
 
-        // 2. run_tcp_route_with_reader: TCP DNS routing + server-first port skip (25/110/143/587; implicit-TLS 465/993/995 NOT skipped).
+        // 2. run_tcp_route_with_reader: TCP DNS routing + sing-box-aligned default skip ports (25/110/143/465/587/993/995) & custom overrides.
         {
             corosio::io_context io;
             auto run_sync = [&](capy::task<sniff::RouteTcpResult> task) -> sniff::RouteTcpResult {
@@ -352,9 +352,8 @@ routing {{
             auto prog = rules::RouteProgram::compile(prules, 2);
             check(bool(prog), "TCP route program compiles");
 
-            for (std::uint16_t port : std::array<std::uint16_t, 4>{25, 110, 143, 587}) {
-                std::array<std::uint8_t, 256> wire{}, scratch{};
-                sniff::TcpSniffer sn(wire, scratch);
+            for (std::uint16_t port : std::array<std::uint16_t, 7>{25, 110, 143, 465, 587, 993, 995}) {
+                sniff::TcpSniffer sn;
                 rules::ProgramCursor cursor;
                 rules::ProgramInput input{.port = port, .network = rules::Network::tcp};
                 int reader_calls = 0;
@@ -365,11 +364,11 @@ routing {{
                 auto res = run_sync(sniff::run_tcp_route_with_reader(*prog, cursor, input, sn, reader,
                     std::chrono::steady_clock::now() + std::chrono::seconds(1), true, sniff::UnknownRoutePolicy::skip));
                 check(reader_calls == 0 && res.stop == sniff::RouteTcpStop::terminal && res.step && res.step->action.outbound == 0,
-                    "server-first plaintext/STARTTLS port skips client-first peek without stalling");
+                    "sing-box aligned default server-first port skips client-first peek without stalling");
             }
+            std::array<std::uint16_t, 4> plaintext_only{25, 110, 143, 587};
             for (std::uint16_t port : std::array<std::uint16_t, 3>{465, 993, 995}) {
-                std::array<std::uint8_t, 256> wire{}, scratch{};
-                sniff::TcpSniffer sn(wire, scratch);
+                sniff::TcpSniffer sn;
                 rules::ProgramCursor cursor;
                 rules::ProgramInput input{.port = port, .network = rules::Network::tcp};
                 int reader_calls = 0;
@@ -378,9 +377,24 @@ routing {{
                     co_return sniff::TcpReadResult{sniff::TcpReadStop::deadline, target.current(), {}};
                 };
                 auto res = run_sync(sniff::run_tcp_route_with_reader(*prog, cursor, input, sn, reader,
-                    std::chrono::steady_clock::now() + std::chrono::seconds(1), true, sniff::UnknownRoutePolicy::skip));
+                    std::chrono::steady_clock::now() + std::chrono::seconds(1), true, sniff::UnknownRoutePolicy::skip,
+                    {}, std::span<std::uint16_t const>(plaintext_only)));
                 check(reader_calls == 1 && res.stop == sniff::RouteTcpStop::terminal && res.step && res.step->action.outbound == 0,
-                    "implicit-TLS port (465/993/995) is NOT skipped on unconditional sniff");
+                    "custom skip-ports override lets implicit-TLS ports (465/993/995) be sniffed");
+            }
+            {
+                sniff::TcpSniffer sn;
+                rules::ProgramCursor cursor;
+                rules::ProgramInput input{.port = 25, .network = rules::Network::tcp};
+                int reader_calls = 0;
+                auto reader = [&](sniff::TcpSniffer& target, std::chrono::steady_clock::time_point) -> capy::task<sniff::TcpReadResult> {
+                    ++reader_calls;
+                    co_return sniff::TcpReadResult{sniff::TcpReadStop::deadline, target.current(), {}};
+                };
+                auto res = run_sync(sniff::run_tcp_route_with_reader(*prog, cursor, input, sn, reader,
+                    std::chrono::steady_clock::now() + std::chrono::seconds(1), true, sniff::UnknownRoutePolicy::skip,
+                    {}, std::span<std::uint16_t const>{}));
+                check(reader_calls == 1 && res.stop == sniff::RouteTcpStop::terminal, "empty skip-ports disables skipping on all ports");
             }
             {
                 std::array<std::uint8_t, 256> wire{}, scratch{};

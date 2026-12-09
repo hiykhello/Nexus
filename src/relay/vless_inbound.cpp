@@ -165,10 +165,8 @@ namespace relay {
             socks5::Request const& target, Stream& incoming, Clock::time_point limit,
             tls::detail::ApplicationDeadline request_limit) -> capy::task<bool> {
             OrderedTcpRequest route; if (!route.prepare(session, target)) co_return false;
-            std::unique_ptr<std::uint8_t[]> sniff_buf(new (std::nothrow) std::uint8_t[2 * 16640]);
-            if (!sniff_buf) co_return false;
-            sniff::TcpSniffer sniffer({sniff_buf.get(), 16640}, {sniff_buf.get() + 16640, 16640}); rules::ProgramCursor cursor;
             auto const& ordered = *session.ordered_tcp;
+            sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
             auto branch = [&]() -> capy::task<capy::results<OrderedTcpResult>> {
                 auto result = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
                     route.candidates, route.endpoints, ordered.fallback,

@@ -128,7 +128,10 @@ namespace cli {
             if (ordered_policy) {
                 if (!shard.inbounds->set_ordered(relay::udp_runtime::make_ordered_udp_sender(*shard.routing, ordered_policy,
                     config.default_outbound, ordered_cfg && ordered_cfg->skip_unknown,
-                    std::chrono::milliseconds(ordered_cfg ? ordered_cfg->sniff_timeout_ms : 200))))
+                    std::chrono::milliseconds(ordered_cfg ? ordered_cfg->sniff_timeout_ms : 300),
+                    ordered_cfg ? ordered_cfg->sniff_max_packets : 16u,
+                    ordered_cfg ? ordered_cfg->sniff_max_bytes : 65535u,
+                    ordered_cfg ? ordered_cfg->sniff_max_flows : 0u)))
                     return std::unexpected("cannot configure ordered UDP routing");
             }
             if (shard.ingress) shard.inbounds->set_ingress(*shard.ingress, generation_);

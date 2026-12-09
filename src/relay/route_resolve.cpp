@@ -188,8 +188,10 @@ namespace relay {
                 }
             };
             EchCheck ech_check{session.reverse_cache,session.reverse_view,&input,&endpoints};
+            std::optional<std::span<std::uint16_t const>> skip_ports;
+            if (session.ordered_tcp && session.ordered_tcp->sniff_skip_ports) skip_ports = *session.ordered_tcp->sniff_skip_ports;
             auto result=co_await sniff::run_tcp_route_with_reader(program,cursor,input,sniffer,read,sniff_deadline,true,unknown_policy,
-                sniff::EchOuterNameFilter{&ech_check,&EchCheck::matches});
+                sniff::EchOuterNameFilter{&ech_check,&EchCheck::matches},skip_ports);
             if(result.override_destination_with_sniff && input.route_mode==rules::RouteMode::rule) sniff_override_destination=true;
             if(session.closed)co_return OrderedTcpResult{Stop::canceled};
             if(result.stop==Stop::options) {
@@ -349,10 +351,9 @@ namespace relay {
         OrderedTcpRequest owner;
         if (!owner.prepare(session,request)) co_return Result::rejected;
         owner.input.dns_hijack_tcp=dns!=nullptr;
-        std::array<std::uint8_t,16384> wire,scratch;
-        sniff::TcpSniffer sniffer(wire,scratch);
-        rules::ProgramCursor cursor;
         auto const& policy=*session.ordered_tcp;
+        sniff::TcpSniffer sniffer(policy.sniff_max_bytes);
+        rules::ProgramCursor cursor;
         auto result=co_await execute_ordered_tcp(session,context,policy.program,cursor,owner.input,sniffer,
             owner.candidates,owner.endpoints,policy.fallback,Clock::now()+policy.sniff_timeout,
             session.handshake_deadline,policy.unknown_policy,client,reader);
