@@ -128,18 +128,19 @@ export namespace net {
         auto operator=(UnifiedStreamSocket const&) -> UnifiedStreamSocket& = delete;
 
         auto bind(corosio::tcp_socket& socket) noexcept -> void {
-            kind_ = Kind::tcp; tcp_ = &socket; fast_ = nullptr; lower_ = {};
+            kind_ = Kind::tcp; tcp_ = &socket; fast_ = nullptr; lower_.reset();
         }
         auto bind(FastOpenStream& stream) noexcept -> void {
-            kind_ = Kind::fast_open; tcp_ = nullptr; fast_ = &stream; lower_ = {};
+            kind_ = Kind::fast_open; tcp_ = nullptr; fast_ = &stream; lower_.reset();
         }
         template<class Lower>
         auto bind(Lower& lower) noexcept -> void {
             kind_ = Kind::lower; tcp_ = nullptr; fast_ = nullptr;
-            lower_ = pro::make_proxy_view<LowerStreamFacade>(lower);
+            auto view = pro::make_proxy_view<LowerStreamFacade>(lower);
+            lower_.swap(view);
         }
         auto reset() noexcept -> void {
-            kind_ = Kind::none; tcp_ = nullptr; fast_ = nullptr; lower_ = {};
+            kind_ = Kind::none; tcp_ = nullptr; fast_ = nullptr; lower_.reset();
         }
 
         [[nodiscard]] auto native_handle() const noexcept -> int {
