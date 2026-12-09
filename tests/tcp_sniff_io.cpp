@@ -13,8 +13,8 @@ using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 auto exercise(io::local_stream_socket& reader,io::local_stream_socket& writer,bool& passed) -> c::task<> {
-    std::array<std::uint8_t,1024> wire{},scratch{},after{};
-    s::TcpSniffer sniff(wire,scratch);
+    std::array<std::uint8_t,1024> after{};
+    s::TcpSniffer sniff;
     std::string_view first="GET / HTTP/1.1\r\nHost: ";
     auto [write_error,written]=co_await writer.write_some(c::const_buffer(first.data(),first.size()));
     if(write_error || written!=first.size())co_return;
@@ -29,7 +29,7 @@ auto exercise(io::local_stream_socket& reader,io::local_stream_socket& writer,bo
     std::string_view full="GET / HTTP/1.1\r\nHost: site.example\r\n\r\nbody";
     auto [second_error,second_size]=co_await writer.write_some(c::const_buffer(full.data(),full.size()));
     if(second_error || second_size!=full.size())co_return;
-    std::array<std::uint8_t,1024> wire2{},scratch2{};s::TcpSniffer classified(wire2,scratch2);
+    s::TcpSniffer classified;
     auto second=co_await s::read_tcp_sniff(reader,classified,Clock::now()+1s);
     auto kept=classified.wire();
     if(second.stop!=s::TcpReadStop::classified || second.sniff.status!=s::TcpStatus::matched ||
@@ -46,7 +46,7 @@ auto exercise(io::local_stream_socket& reader,io::local_stream_socket& writer,bo
 }
 
 auto canceled(io::local_stream_socket& reader,bool& passed) -> c::task<> {
-    std::array<std::uint8_t,64> wire{},scratch{};s::TcpSniffer sniff(wire,scratch);
+    s::TcpSniffer sniff(64);
     auto result=co_await s::read_tcp_sniff(reader,sniff,Clock::now()+1s);
     passed=result.stop==s::TcpReadStop::canceled && sniff.wire().empty() && reader.is_open();
 }
@@ -60,7 +60,7 @@ auto route(io::local_stream_socket& reader,io::local_stream_socket& writer,bool&
     };
     auto program=r::RouteProgram::compile(rules,2);if(!program)co_return;
     r::ProgramCursor cursor;r::ProgramInput input{.network=r::Network::tcp};
-    std::array<std::uint8_t,1024> wire{},scratch{};s::TcpSniffer sniff(wire,scratch);
+    s::TcpSniffer sniff;
     std::string_view request="GET / HTTP/1.1\r\nHost: site.example\r\n\r\nbody";
     auto [error,size]=co_await writer.write_some(c::const_buffer(request.data(),request.size()));
     if(error || size!=request.size())co_return;
@@ -168,7 +168,7 @@ auto ech_filter_route(bool& passed) -> c::task<> {
     auto program = r::RouteProgram::compile(rules, 2); if (!program) co_return;
     auto run_case = [&](s::EchOuterNameFilter filter) -> c::task<std::pair<std::optional<std::string>, std::size_t>> {
         r::ProgramCursor cursor; r::ProgramInput input{.network=r::Network::tcp,.port=443};
-        std::array<std::uint8_t, 2048> wire{}, scratch{}; s::TcpSniffer sniffer(wire, scratch);
+        s::TcpSniffer sniffer;
         auto reader = [&](s::TcpSniffer& target, Clock::time_point) -> c::task<s::TcpReadResult> {
             auto step = target.feed(hello);
             co_return s::TcpReadResult{s::TcpReadStop::classified, step, {}};

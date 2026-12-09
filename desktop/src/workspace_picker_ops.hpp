@@ -105,7 +105,7 @@ namespace desktop_ui_helpers {
             bool multi = false;
             std::string title;
             if (purpose == "outbound-detour") {
-                title = tr(en, "选择前置代理", "Select Detour");
+                title = tr(en, "选择前置出站", "Select Detour");
                 ctx.picker_selected_ids.insert(std::string(g.get_editor_node_draft().detour_target));
             } else if (purpose == "group-members") {
                 multi = true;

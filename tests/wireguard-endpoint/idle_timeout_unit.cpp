@@ -1,12 +1,4 @@
 // Regression tests for R2B1-L11: WireGuard idle_timeout_s > 65535 (65536..86400) never wraps uint16_t to 0.
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/udp_socket.hpp>
 
 import std;
 import capy;

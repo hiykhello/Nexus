@@ -28,7 +28,7 @@ export function displayNameOrTag(
   return raw;
 }
 
-export function isCanonicalProxyGroupName(raw: string | undefined | null): boolean {
+function isCanonicalProxyGroupName(raw: string | undefined | null): boolean {
   return typeof raw === 'string' && raw.trim().toLowerCase() === 'proxy';
 }
 

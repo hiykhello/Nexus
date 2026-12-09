@@ -157,7 +157,7 @@ internal fun ProfileEditorSheet(
 
             if (!nodeDraft.protocol.equals("tailscale", ignoreCase = true)) {
                 PickerTriggerRow(
-                    label = "前置代理",
+                    label = "前置出站",
                     valueText = detourDisplay,
                     onClick = { showDetourPicker = true },
                 )
@@ -245,7 +245,7 @@ internal fun ProfileEditorSheet(
 
     if (showDetourPicker) {
         SingleTargetPickerModal(
-            title = "选择前置代理",
+            title = "选择前置出站",
             options = remember(workspaceState.document, editingOutbound?.id) {
                 buildLeafDetourOptions(workspaceState.document, excludeOutboundId = editingOutbound?.id.orEmpty())
             },
@@ -277,7 +277,7 @@ internal fun buildEditedOutbound(
 ): Result<WorkspaceOutbound> {
     val targetId = editingOutbound?.id ?: WorkspaceStore.newOutboundId()
     if (detourTarget.isNotBlank() && document.hasDetourCycle(targetId, detourTarget)) {
-        return Result.failure(IllegalArgumentException("前置代理成环"))
+        return Result.failure(IllegalArgumentException("前置出站成环"))
     }
     if (editingOutbound != null && editingOutbound.kind == OutboundKind.CUSTOM_KDL && editingOutbound.customKdl.isNotBlank()) {
         if (nodeDraft != editingOutbound.node) {

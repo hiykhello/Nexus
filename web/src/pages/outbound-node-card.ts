@@ -248,7 +248,7 @@ export function renderOutboundNodeCard(p: {
   `;
 }
 
-export function renderEndpointCard(p: {
+function renderEndpointCard(p: {
   endpoint: EndpointStatusItem;
   liveProbe?: OutboundProbeResult;
   probing: boolean;

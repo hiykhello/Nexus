@@ -42,6 +42,8 @@ export namespace sniff {
         std::optional<std::string_view> client_;
 
         auto parse() noexcept -> TlsStatus;
+        auto feed_impl(std::span<std::uint8_t const> input, std::span<std::uint8_t> inline_scratch,
+            std::vector<std::uint8_t>* dyn_scratch, std::size_t max_bytes) noexcept -> TlsStep;
     public:
         [[nodiscard]] auto feed(std::span<std::uint8_t const> input,std::span<std::uint8_t> scratch) noexcept -> TlsStep;
         // SBO + dynamic growth mode: uses inline_scratch when ClientHello body fits,
@@ -171,12 +173,8 @@ namespace sniff {
         client_=info.client;
         return TlsStatus::matched;
     }
-    auto TlsSniffer::feed(std::span<std::uint8_t const> input,std::span<std::uint8_t> scratch) noexcept -> TlsStep {
-        if (state_!=TlsStatus::need_more) return {state_,0,server_name_,ech_offered_,client_};
-        if (!scratch_bound_) { scratch_data_=scratch.data(); scratch_size_=scratch.size(); scratch_bound_=true; }
-        else if (scratch.data()!=scratch_data_ || scratch.size()!=scratch_size_) {
-            state_=TlsStatus::malformed; return {state_,0,{}};
-        }
+    auto TlsSniffer::feed_impl(std::span<std::uint8_t const> input, std::span<std::uint8_t> inline_scratch,
+        std::vector<std::uint8_t>* dyn_scratch, std::size_t max_bytes) noexcept -> TlsStep {
         std::size_t pos=0;
         while (pos<input.size()) {
             if (!record_remaining_) {
@@ -194,8 +192,21 @@ namespace sniff {
             if (!body_known_) {
                 if (handshake_[0]!=1) { state_=TlsStatus::not_tls; break; }
                 body_size_=(std::size_t(handshake_[1])<<16)|(std::size_t(handshake_[2])<<8)|handshake_[3];
-                if (body_size_>scratch_size_) { state_=TlsStatus::too_large; break; }
-                if (!body_size_) { state_=TlsStatus::malformed; break; }
+                if (dyn_scratch) {
+                    if (!body_size_) { state_=TlsStatus::malformed; break; }
+                    if (max_bytes!=0 && body_size_>max_bytes) { state_=TlsStatus::too_large; break; }
+                    if (body_size_<=inline_scratch.size()) {
+                        scratch_data_=inline_scratch.data(); scratch_size_=inline_scratch.size();
+                    } else {
+                        try { dyn_scratch->resize(body_size_); }
+                        catch (std::bad_alloc const&) { state_=TlsStatus::too_large; break; }
+                        scratch_data_=dyn_scratch->data(); scratch_size_=dyn_scratch->size();
+                    }
+                    scratch_bound_=true;
+                } else {
+                    if (body_size_>scratch_size_) { state_=TlsStatus::too_large; break; }
+                    if (!body_size_) { state_=TlsStatus::malformed; break; }
+                }
                 body_known_=true;
             }
             auto count=std::min({record_remaining_,input.size()-pos,body_size_-body_written_});
@@ -209,47 +220,18 @@ namespace sniff {
         }
         return {state_,pos,server_name_,ech_offered_,client_};
     }
+    auto TlsSniffer::feed(std::span<std::uint8_t const> input,std::span<std::uint8_t> scratch) noexcept -> TlsStep {
+        if (state_!=TlsStatus::need_more) return {state_,0,server_name_,ech_offered_,client_};
+        if (!scratch_bound_) { scratch_data_=scratch.data(); scratch_size_=scratch.size(); scratch_bound_=true; }
+        else if (scratch.data()!=scratch_data_ || scratch.size()!=scratch_size_) {
+            state_=TlsStatus::malformed; return {state_,0,{}};
+        }
+        return feed_impl(input,scratch,nullptr,0);
+    }
     auto TlsSniffer::feed_growable(std::span<std::uint8_t const> input,std::span<std::uint8_t> inline_scratch,
         std::vector<std::uint8_t>& dyn_scratch,std::size_t max_bytes) noexcept -> TlsStep {
         if (state_!=TlsStatus::need_more) return {state_,0,server_name_,ech_offered_,client_};
-        std::size_t pos=0;
-        while (pos<input.size()) {
-            if (!record_remaining_) {
-                while (record_header_<record_.size() && pos<input.size()) record_[record_header_++]=input[pos++];
-                if (record_header_<record_.size()) break;
-                auto length=(std::size_t(record_[3])<<8)|record_[4];
-                if (record_[0]!=22) { state_=saw_record_ ? TlsStatus::malformed : TlsStatus::not_tls; break; }
-                if (record_[1]!=3 || record_[2]>3 || !length || length>16384) { state_=TlsStatus::malformed; break; }
-                saw_record_=true; record_remaining_=length; record_header_=0;
-            }
-            while (handshake_header_<handshake_.size() && record_remaining_ && pos<input.size()) {
-                handshake_[handshake_header_++]=input[pos++]; --record_remaining_;
-            }
-            if (handshake_header_<handshake_.size()) continue;
-            if (!body_known_) {
-                if (handshake_[0]!=1) { state_=TlsStatus::not_tls; break; }
-                body_size_=(std::size_t(handshake_[1])<<16)|(std::size_t(handshake_[2])<<8)|handshake_[3];
-                if (!body_size_) { state_=TlsStatus::malformed; break; }
-                if (max_bytes!=0 && body_size_>max_bytes) { state_=TlsStatus::too_large; break; }
-                if (body_size_<=inline_scratch.size()) {
-                    scratch_data_=inline_scratch.data(); scratch_size_=inline_scratch.size();
-                } else {
-                    try { dyn_scratch.resize(body_size_); }
-                    catch (std::bad_alloc const&) { state_=TlsStatus::too_large; break; }
-                    scratch_data_=dyn_scratch.data(); scratch_size_=dyn_scratch.size();
-                }
-                scratch_bound_=true; body_known_=true;
-            }
-            auto count=std::min({record_remaining_,input.size()-pos,body_size_-body_written_});
-            std::copy_n(input.begin()+pos,count,scratch_data_+body_written_);
-            pos+=count; body_written_+=count; record_remaining_-=count;
-            if (body_written_==body_size_) {
-                state_=parse();
-                if (state_!=TlsStatus::matched) {server_name_.reset();ech_offered_=false;client_.reset();}
-                break;
-            }
-        }
-        return {state_,pos,server_name_,ech_offered_,client_};
+        return feed_impl(input,inline_scratch,&dyn_scratch,max_bytes);
     }
     auto TlsSniffer::finish() noexcept -> TlsStatus {
         if (state_==TlsStatus::need_more) state_=TlsStatus::truncated;

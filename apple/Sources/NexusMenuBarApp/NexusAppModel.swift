@@ -223,14 +223,6 @@ final class NexusAppModel {
         selectedSection = .settings
     }
 
-    func normalizeCompactSelection() {
-        selectedSection = CompactTabNormalizer.normalize(
-            selected: selectedSection,
-            compactTabs: Self.compactMobileTabs,
-            fallback: .overview
-        )
-    }
-
     func openCommandPalette(initialQuery: String = "") {
         commandPaletteInitialQuery = initialQuery
         showCommandPalette = true

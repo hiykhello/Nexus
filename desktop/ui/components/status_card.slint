@@ -142,7 +142,7 @@ export component StatusCard inherits Rectangle {
                     Text {
                         horizontal-stretch: 1;
                         min-width: 0px;
-                        text: I18n.t("暂无节点", "No nodes configured");
+                        text: I18n.t("暂无出站", "No outbounds configured");
                         font-size: 13px;
                         font-weight: 600;
                         color: Theme.text-secondary;
@@ -164,7 +164,7 @@ export component StatusCard inherits Rectangle {
                         alignment: center;
                         NexusButton {
                             btn-height: 30px;
-                            label: I18n.t("前往代理", "Open Proxies");
+                            label: I18n.t("前往出站", "Open Outbounds");
                             clicked => { root.open-profiles(); }
                         }
                     }

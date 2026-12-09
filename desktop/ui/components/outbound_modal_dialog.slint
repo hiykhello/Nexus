@@ -62,7 +62,7 @@ export component OutboundModalDialog inherits Rectangle {
                         ? (root.is-editing ? I18n.t("编辑策略组", "Edit Group") : I18n.t("新建策略组", "New Group"))
                         : WorkspaceState.editor-kind == "ovpn"
                             ? I18n.t("导入 OpenVPN (.ovpn)", "Import OpenVPN (.ovpn)")
-                            : (root.is-editing ? I18n.t("编辑节点", "Edit Outbound") : I18n.t("新建节点", "New Outbound"));
+                            : (root.is-editing ? I18n.t("编辑出站", "Edit Outbound") : I18n.t("新建出站", "New Outbound"));
                     font-size: 16px; font-weight: 800; color: Theme.text-primary; vertical-alignment: center;
                 }
 

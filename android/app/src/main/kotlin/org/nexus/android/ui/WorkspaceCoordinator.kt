@@ -284,7 +284,7 @@ class WorkspaceCoordinator(
             }
             workspaceStore.save(doc.copy(outbounds = nextList, groups = nextGroups))
             resolved
-        } ?: return@guardWorkspaceMutation loadInitialState() to "前置代理存在环路"
+        } ?: return@guardWorkspaceMutation loadInitialState() to "前置出站存在环路"
         if (running) reloadCurrentRunning()
         loadInitialState() to "已保存 · ${savedItem.displayName}"
     }

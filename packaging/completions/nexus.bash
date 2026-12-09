@@ -5,15 +5,14 @@ _nexus_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local top_cmds="run check rule endpoint control state generate tools workspace convert-config provider system-proxy service version -D --directory -V --version --help"
+    local top_cmds="run check rule control state generate tools workspace convert-config provider system-proxy service version -D --directory -V --version --help"
     local rule_cmds="convert merge explain fetch watch --help"
-    local control_cmds="status mode connections connection close close-any close-all select probe group-health user-usage reload clear-cache network-change operation events logs diagnostics log-level"
+    local control_cmds="status mode connections connection close close-any close-all select probe probe-outbound probe-result group-health user-usage reload clear-cache flush-fakeip dns-query dns-query-result network-change operation events logs diagnostics log-level"
     local state_cmds="inspect clear-cache reset --help"
-    local endpoint_cmds="check run --help"
     local provider_cmds="inspect sync --help"
-    local workspace_cmds="compose share-uri parse-uri sync-plan sync-merge --help"
-    local generate_cmds="uuid rand-base64 reality-keypair wg-keypair tls-self-signed --help"
-    local tools_cmds="fetch connect ip-check dns-query stun --help"
+    local workspace_cmds="compose refresh-subscription export-share import-share seal-sync open-sync --help"
+    local generate_cmds="uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair --help"
+    local tools_cmds="fetch connect stun udp-probe --help"
     local sysproxy_cmds="status on off --help"
     local service_cmds="install uninstall start stop restart status --help"
 
@@ -91,15 +90,6 @@ _nexus_completions() {
                         COMPREPLY=( $(compgen -W "-c --config --target --confirm --help" -- "$cur") )
                         ;;
                 esac
-            fi
-            ;;
-        endpoint)
-            if [[ $COMP_CWORD -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "$endpoint_cmds" -- "$cur") )
-            elif [[ "$prev" == "-c" || "$prev" == "--config" ]]; then
-                COMPREPLY=( $(compgen -f -X '!*.kdl' -- "$cur") )
-            else
-                COMPREPLY=( $(compgen -W "-c --config --resolve --help" -- "$cur") )
             fi
             ;;
         generate)

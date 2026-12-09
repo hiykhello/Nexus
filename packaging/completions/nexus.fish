@@ -1,6 +1,6 @@
 # Fish shell completions for nexus CLI
 
-set -l nexus_top run check rule endpoint control state generate tools workspace convert-config provider system-proxy service version
+set -l nexus_top run check rule control state generate tools workspace convert-config provider system-proxy service version
 
 complete -c nexus -f
 complete -c nexus -s D -l directory -r -d "Change working directory"
@@ -8,7 +8,6 @@ complete -c nexus -s V -l version -d "Print Nexus version"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a run -d "Run proxy server from KDL configuration"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a check -d "Validate KDL configuration"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a rule -d "Convert, merge, explain, fetch, or watch rule sets"
-complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a endpoint -d "Check or run standalone protocol endpoints"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a control -d "Send NEXUS/1 commands over control socket"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a state -d "Inspect, clear caches, or reset state"
 complete -c nexus -n "not __fish_seen_subcommand_from $nexus_top" -a generate -d "Generate UUIDs, keys, and certificates"
@@ -43,7 +42,7 @@ complete -c nexus -n "__fish_seen_subcommand_from rule" -l lenient -d "Allow len
 
 # control
 complete -c nexus -n "__fish_seen_subcommand_from control" -l server-uid -r -d "Expected server UID"
-for cmd in status mode connections connection close close-any close-all select probe group-health user-usage reload clear-cache network-change operation events logs diagnostics log-level
+for cmd in status mode connections connection close close-any close-all select probe probe-outbound probe-result group-health user-usage reload clear-cache flush-fakeip dns-query dns-query-result network-change operation events logs diagnostics log-level
     complete -c nexus -n "__fish_seen_subcommand_from control" -a $cmd
 end
 
@@ -57,16 +56,10 @@ complete -c nexus -n "__fish_seen_subcommand_from state" -l rulesets -d "Clear r
 complete -c nexus -n "__fish_seen_subcommand_from state" -l target -r -a "fakeip selectors" -d "Reset target"
 complete -c nexus -n "__fish_seen_subcommand_from state" -l confirm -d "Confirm destructive reset"
 
-# endpoint
-complete -c nexus -n "__fish_seen_subcommand_from endpoint; and not __fish_seen_subcommand_from check run" -a check -d "Validate endpoint config"
-complete -c nexus -n "__fish_seen_subcommand_from endpoint; and not __fish_seen_subcommand_from check run" -a run -d "Run endpoint"
-complete -c nexus -n "__fish_seen_subcommand_from endpoint" -s c -l config -r -F -d "KDL configuration file"
-complete -c nexus -n "__fish_seen_subcommand_from endpoint" -l resolve -d "Resolve endpoint addresses"
-
 # generate, tools, workspace
-complete -c nexus -n "__fish_seen_subcommand_from generate; and not __fish_seen_subcommand_from uuid rand-base64 reality-keypair wg-keypair tls-self-signed" -a "uuid rand-base64 reality-keypair wg-keypair tls-self-signed"
-complete -c nexus -n "__fish_seen_subcommand_from tools; and not __fish_seen_subcommand_from fetch connect ip-check dns-query stun" -a "fetch connect ip-check dns-query stun"
-complete -c nexus -n "__fish_seen_subcommand_from workspace; and not __fish_seen_subcommand_from compose share-uri parse-uri sync-plan sync-merge" -a "compose share-uri parse-uri sync-plan sync-merge"
+complete -c nexus -n "__fish_seen_subcommand_from generate; and not __fish_seen_subcommand_from uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair" -a "uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair"
+complete -c nexus -n "__fish_seen_subcommand_from tools; and not __fish_seen_subcommand_from fetch connect stun udp-probe" -a "fetch connect stun udp-probe"
+complete -c nexus -n "__fish_seen_subcommand_from workspace; and not __fish_seen_subcommand_from compose refresh-subscription export-share import-share seal-sync open-sync" -a "compose refresh-subscription export-share import-share seal-sync open-sync"
 
 # convert-config, provider, system-proxy, service, version
 complete -c nexus -n "__fish_seen_subcommand_from convert-config" -l from -r -d "Source format"

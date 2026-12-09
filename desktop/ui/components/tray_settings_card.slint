@@ -255,7 +255,7 @@ component TrayMenuCard inherits Rectangle {
                 color: Theme.text-secondary;
             }
             SlidingSegmentBar {
-                options: [I18n.t("显示 / 隐藏", "Toggle"), I18n.t("显示窗口", "Show"), I18n.t("开关代理", "Proxy")];
+                options: [I18n.t("显示 / 隐藏", "Toggle"), I18n.t("显示窗口", "Show"), I18n.t("系统代理", "Sys Proxy")];
                 current-index: root.tray-click-action == "show" ? 1 : root.tray-click-action == "toggle_proxy" ? 2 : 0;
                 selected(idx) => {
                     root.tray-click-action = idx == 1 ? "show" : idx == 2 ? "toggle_proxy" : "toggle";

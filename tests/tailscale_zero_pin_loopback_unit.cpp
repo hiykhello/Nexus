@@ -5,16 +5,6 @@
 // 3) Live dns type "tailscale" (MagicDNS A/AAAA, search-domain, split-DNS, default resolvers)
 //    + "openvpn" / "openconnect" DNS hook + collect_active_dns_context.
 // 4) Live certificate-provider "tailscale" + TS2021 /machine/set-dns DNS-01 + AtomicServerCredential.
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 import std;
 import capy;
 import corosio;

@@ -25,13 +25,13 @@ hash    = "fnv1a:500049b38c8985bd"
 variant = "0885a2ace5557322303774e370fe21a231950381cce09e03e680e928b72cb3c5"
 patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch#sha256:c63d5d9c692acf300883bda3a92ab8ca5a0a6534746db38481b56dc811b33c72"]
 
-[package."capy+p43a84606d5d8"]
+[package."capy+p2c6301347a4e"]
 namespace = "mcpplibs"
-version = "0.2.21"
-source  = "index+mcpplibs@0.2.21"
-hash    = "fnv1a:2a3e019ed75bd091"
-variant = "43a84606d5d83efdc9d02fc94cc6abb3d28afdc398e8b49ef8ea64b3901d8d98"
-patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:ea4c582370c961a75865fa864263f490bece6a9616aafb9352aeac29a0240cea"]
+version = "0.2.22"
+source  = "index+mcpplibs@0.2.22"
+hash    = "fnv1a:dbda55fd69cdab44"
+variant = "2c6301347a4e8e7bae257996a9861a376a8184e71951e5e4ba371a1b3b1e78a1"
+patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:140cfad3c51ee3fbcd2ba9e8378840103a9230a8aa7c0a386e326c94b5b451f7"]
 
 [package."corosio+pd8a9f165c5eb"]
 namespace = "mcpplibs"

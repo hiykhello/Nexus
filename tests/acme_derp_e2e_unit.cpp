@@ -8,7 +8,6 @@
 #include <openssl/bio.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
-#include <boost/capy/ex/run_async.hpp>
 
 import std;
 import boringssl;

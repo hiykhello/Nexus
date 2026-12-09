@@ -2,16 +2,6 @@
 // (a) Snell v6 multi-user + v4/v5 TLS obfs configured via KDL -> outbound_config / proxy_listener live loopback.
 // (b) EndpointKind::openvpn_server live startup, mTLS + IP forwarding, reload, drain/stop via openvpn_server_cli.
 // (c) OpenVPN/OpenConnect live DNS lookup via VpnDnsRegistry bridge + collect_active_dns_context + Server DNS rules.
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 #include <cstdlib>
 #include <unistd.h>
 import std;
@@ -41,7 +31,7 @@ namespace {
     using namespace std::chrono_literals;
 
     auto require(bool ok, std::string_view msg) -> void {
-        if (!ok) { std::println(stderr, "FAIL: {}", msg); std::exit(1); }
+        if (!ok) { std::println(std::cerr, "FAIL: {}", msg); std::exit(1); }
     }
 
     struct TempDir {

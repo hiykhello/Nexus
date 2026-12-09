@@ -24,7 +24,7 @@ public enum WorkspaceNodeValidationError: Error, LocalizedError, Sendable, Equat
         case .invalidField(let field, let detail):
             return "\(field) 无效：\(detail)"
         case .detourCycle:
-            return "前置代理配置形成环路"
+            return "前置出站配置形成环路"
         }
     }
 }
@@ -72,10 +72,10 @@ public enum WorkspaceNodeValidator {
                 issues.append(.invalidField(field: "UDP 映射", detail: mapping))
             }
             if n.extra.endpointOnDemand && !outbound.detourTarget.isEmpty {
-                issues.append(.invalidField(field: "按需连接", detail: "不可与前置代理同时启用"))
+                issues.append(.invalidField(field: "按需连接", detail: "不可与前置出站同时启用"))
             }
             if proto == .tailscale && !outbound.detourTarget.isEmpty {
-                issues.append(.invalidField(field: "前置代理", detail: "Tailscale 不支持前置代理"))
+                issues.append(.invalidField(field: "前置出站", detail: "Tailscale 不支持前置出站"))
             }
             if (proto == .openvpnClient || proto == .openconnect)
                 && n.extra.endpointSystem && n.extra.endpointOnDemand {

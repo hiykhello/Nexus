@@ -13,8 +13,7 @@ namespace {
 int main() {
     // 1. Extra TCP & UDP protocol sniffers.
     {
-        std::array<std::uint8_t, 64> wire{}, scratch{};
-        sniff::TcpSniffer bt_sniffer(wire, scratch);
+        sniff::TcpSniffer bt_sniffer;
         std::vector<std::uint8_t> partial{0x13, 'B', 'i', 't'};
         auto s1 = bt_sniffer.feed(partial);
         require(s1.status == sniff::TcpStatus::need_more, "bt partial");
@@ -22,14 +21,12 @@ int main() {
         auto s2 = bt_sniffer.feed(rest);
         require(s2.status == sniff::TcpStatus::matched && s2.protocol == sniff::TcpProtocol::bittorrent, "bt match");
 
-        std::array<std::uint8_t, 64> wire2{}, scratch2{};
-        sniff::TcpSniffer rdp_sniffer(wire2, scratch2);
+        sniff::TcpSniffer rdp_sniffer;
         std::vector<std::uint8_t> rdp{0x03, 0x00, 0x00, 0x13, 0x0e, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00, 'C', 'o', 'o', 'k', 'i', 'e', ':', ' '};
         auto sr = rdp_sniffer.feed(rdp);
         require(sr.status == sniff::TcpStatus::matched && sr.protocol == sniff::TcpProtocol::rdp, "rdp match");
 
-        std::array<std::uint8_t, 64> wire3{}, scratch3{};
-        sniff::TcpSniffer http_sniffer(wire3, scratch3);
+        sniff::TcpSniffer http_sniffer;
         std::string_view req = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
         auto sh = http_sniffer.feed(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(req.data()), req.size()));
         require(sh.status == sniff::TcpStatus::matched && sh.protocol == sniff::TcpProtocol::http, "http match");

@@ -213,18 +213,17 @@ routing {
     }
 
     auto test_sniff_fingerprints() -> void {
-        std::array<std::uint8_t, 512> wire{}, scratch{};
         auto ch_chrome = make_tls_client_hello("app.test", {0x0a0au, 0x1301u}, {0x44cdu});
-        { sniff::TcpSniffer sn(wire, scratch); auto st = sn.feed(ch_chrome);
+        { sniff::TcpSniffer sn; auto st = sn.feed(ch_chrome);
           require(st.status == sniff::TcpStatus::matched && st.protocol == sniff::TcpProtocol::tls && st.domain == "app.test" && st.client == "chromium", "TLS chromium"); }
         auto ch_safari = make_tls_client_hello("saf.test", {0x2a2au, 0x1301u}, {0x0010u});
-        { sniff::TcpSniffer sn(wire, scratch); auto st = sn.feed(ch_safari); require(st.status == sniff::TcpStatus::matched && st.client == "safari", "TLS safari"); }
+        { sniff::TcpSniffer sn; auto st = sn.feed(ch_safari); require(st.status == sniff::TcpStatus::matched && st.client == "safari", "TLS safari"); }
         auto ch_ff = make_tls_client_hello("ff.test", {0x1301u}, {0x001cu});
-        { sniff::TcpSniffer sn(wire, scratch); auto st = sn.feed(ch_ff); require(st.status == sniff::TcpStatus::matched && st.client == "firefox", "TLS firefox"); }
-        { sniff::TcpSniffer sn(wire, scratch); sn.set_allowed_protocols(sniff::TcpSniffer::protocol_bit(sniff::TcpProtocol::http));
+        { sniff::TcpSniffer sn; auto st = sn.feed(ch_ff); require(st.status == sniff::TcpStatus::matched && st.client == "firefox", "TLS firefox"); }
+        { sniff::TcpSniffer sn; sn.set_allowed_protocols(sniff::TcpSniffer::protocol_bit(sniff::TcpProtocol::http));
           require(sn.feed(ch_chrome).status == sniff::TcpStatus::not_recognized, "HTTP-only allowlist ignores TLS"); }
         auto feed_text = [&](std::string_view s) {
-            sniff::TcpSniffer sn(wire, scratch);
+            sniff::TcpSniffer sn;
             return sn.feed(std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(s.data()), s.size()));
         };
         require(feed_text("GET / HTTP/1.1\r\nHost: ex.test\r\nUser-Agent: curl/8.5.0\r\n\r\n").client == "curl", "HTTP curl");

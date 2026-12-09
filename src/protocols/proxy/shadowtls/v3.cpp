@@ -5,7 +5,6 @@ import crypto;
 namespace shadowtls {
     namespace {
         constexpr std::size_t ch_session_id_len_off = 1 + 3 + 2 + tls_random_size; // 38 inside handshake body
-        constexpr std::size_t sh_rec_random_off = tls_header_size + 1 + 3 + 2; // 11 inside record
 
         auto as_bytes(std::string_view text) noexcept -> std::span<std::uint8_t const> {
             return {reinterpret_cast<std::uint8_t const*>(text.data()), text.size()};

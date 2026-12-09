@@ -27,6 +27,6 @@ export namespace sniff {
     // probe count, lifetime and packet storage for each authenticated flow.
     // max_crypto_bytes == 0 means unbounded; default 65535 aligns with sing-box.
     [[nodiscard]] auto make_quic_probe(std::size_t max_crypto_bytes = kDefaultSniffMaxCryptoBytes) -> std::unique_ptr<QuicProbe>;
-    // A match requires a complete ClientHello. With ECH, the name stays unknown.
+    // A match requires a complete ClientHello; ech_offered flags outer ECH names for caller filtering.
     [[nodiscard]] auto sniff_quic_datagram(std::span<std::uint8_t const>, std::size_t max_crypto_bytes = kDefaultSniffMaxCryptoBytes) -> QuicProbeResult;
 }

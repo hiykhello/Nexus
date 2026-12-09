@@ -175,7 +175,7 @@
 | `find-process #bool` | 开启本机连接进程路径/名称查询（按需执行，受 20ms 预算保护；同时作用于 TUN TCP/UDP 归属查询并填充 TUN UDP 代理流的进程元数据与流量路由记录）。 |
 | `rulesets { ... }` | 具名规则集（`local`/`remote`/`inline`；格式：`kdl`/`beve`/`srs`/`nxmm`/`json`/`domain-list`/`ipcidr-list`/`classical`/`adguard`；默认具名 HTTP 客户端统一在顶层 `http-clients { default "<tag>" }` 声明，见 [§12](#12-http-clientsproxy-providerscertificate-providers-与-services)）。 |
 | `sub-rule "<name>" { - ... }` | 命名可复用子规则块，主 `rules` 中通过 `- sub-rule "<name>"` 调用。 |
-| `rules [sniff-timeout-ms=300] [unknown="skip"\|"pause"] [udp=#true] { - ... }` | 按声明顺序求值的路由规则列表。 |
+| `rules [sniff-timeout-ms=300] [sniff-max-packets=16] [sniff-max-bytes=65535] [sniff-max-flows=0] [sniff-skip-ports="25,110,143,465,587,993,995"\|"none"] [unknown="skip"\|"pause"] [udp=#true] { - ... }` | 按声明顺序求值的路由规则列表。嗅探上限默认对齐 sing-box（`sniff-max-packets=16`、`sniff-max-bytes=65535`、`sniff-max-flows=0`、7 个服务端先发端口）；前三项设为 `0` 表示不设上限，`sniff-skip-ports="none"` 表示不跳过任何端口。 |
 
 ### 路由动作（`action`）与谓词
 

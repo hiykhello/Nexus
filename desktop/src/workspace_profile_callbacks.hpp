@@ -162,7 +162,7 @@ namespace desktop_ui_helpers {
             (void)desktop::prune_telemetry_entries(ctx.telemetry, live);
             sync_workspace_to_ui(ctx);
             if (ctx.sync_tray) ctx.sync_tray();
-            push_toast(ctx.ui, tr(en, "已删除节点", "Outbound deleted"), "info");
+            push_toast(ctx.ui, tr(en, "已删除出站", "Outbound deleted"), "info");
             recompose_active_workspace(ctx);
         });
 

@@ -1,6 +1,4 @@
 #include <arpa/inet.h>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/corosio/udp_socket.hpp>
 #include <cstdlib>
 #include <errno.h>
 #include <poll.h>

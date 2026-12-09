@@ -1,13 +1,6 @@
 // Wave 4B-2 loopback test: Config::endpoints masque-client <-> masque-server
 // covering TLS certificate-provider, IP lease pool, advertise-routes/allow-ip,
 // ICMPv4 CONNECT-IP packet exchange, version/fallback validation, and on-demand options.
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/timeout.hpp>
 import std;
 import capy;
 import corosio;

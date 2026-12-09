@@ -49,8 +49,7 @@ int main() {
     if (!tls_route || !*tls_route || (**tls_route).action.outbound!=2) return 7;
     auto wrong_port=program->next({.sniffed_domain=tls_result.server_name,.port=80,.network=Network::tcp},(**initial).next_index);
     if (!wrong_port || !*wrong_port || (**wrong_port).action.kind!=ProgramActionKind::reject) return 8;
-    std::array<std::uint8_t,1024> retained{},scratch2{};
-    sniff::TcpSniffer buffered(retained,scratch2);
+    sniff::TcpSniffer buffered;
     auto bytes=std::span(reinterpret_cast<std::uint8_t const*>(http.data()),http.size());
     bool observed=false;
     for(std::size_t i=0;i<bytes.size();++i) {
@@ -65,22 +64,20 @@ int main() {
         if(step.status!=sniff::TcpStatus::need_more)return 11;
     }
     if(!observed)return 16;
-    std::array<std::uint8_t,1024> retained_tls{},scratch_tls{};
-    sniff::TcpSniffer buffered_tls(retained_tls,scratch_tls);
+    sniff::TcpSniffer buffered_tls;
     auto half=wire.size()/2;
     if(buffered_tls.feed(std::span(wire).first(half)).status!=sniff::TcpStatus::need_more)return 12;
     auto final=buffered_tls.feed(std::span(wire).subspan(half));
     if(final.status!=sniff::TcpStatus::matched || final.domain!="site.example" ||
         final.protocol!=sniff::TcpProtocol::tls || !std::ranges::equal(buffered_tls.wire(),wire))return 13;
-    std::array<std::uint8_t,1024> retained_full{},scratch_full{};
-    sniff::TcpSniffer full(retained_full,scratch_full);
+    sniff::TcpSniffer full;
     auto whole=full.feed(bytes);
     if(whole.status!=sniff::TcpStatus::matched || whole.consumed!=bytes.size() ||
         !std::ranges::equal(full.wire(),bytes))return 15;
-    std::array<std::uint8_t,4> tiny{},scratch_small{};sniff::TcpSniffer limited(tiny,scratch_small);
+    sniff::TcpSniffer limited(4);
     auto overflow=limited.feed(bytes);
-    if(overflow.status!=sniff::TcpStatus::too_large || overflow.consumed!=tiny.size() ||
-        !std::ranges::equal(limited.wire(),bytes.first(tiny.size())))return 14;
+    if(overflow.status!=sniff::TcpStatus::too_large || overflow.consumed!=4 ||
+        !std::ranges::equal(limited.wire(),bytes.first(4)))return 14;
     std::vector<ProgramRule> policy_rules{
         {RuleSet{{{"domain","special.example"},{"ip-cidr","10.0.0.0/8"}},2},{ProgramActionKind::route,1}},
         {RuleSet{{{"domain-suffix","example.org"}},2},{ProgramActionKind::route,2}}

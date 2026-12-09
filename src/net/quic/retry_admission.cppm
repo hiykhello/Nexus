@@ -77,7 +77,6 @@ export namespace quic {
         }
     public:
         using Statistics=RetryStatistics;
-        static constexpr bool tracks_statistics=TrackStatistics;
         RetryAdmission()=default;
         RetryAdmission(RetryAdmission const&)=delete;
         auto operator=(RetryAdmission const&) -> RetryAdmission& = delete;

@@ -17,8 +17,6 @@ export import config.listen_types;
 export import config.routing_defaults_types;
 export import config.endpoint_types;
 export namespace config {
-    using TransparentStringHash = containers::FlatStringHash;
-    using TransparentStringEq = std::equal_to<>;
     template<class V>
     using FlatNameMap = containers::FlatStringMap<V>;
     using TcpSocketOptions=platform::TcpSocketOptions;

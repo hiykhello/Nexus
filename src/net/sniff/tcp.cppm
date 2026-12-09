@@ -11,14 +11,12 @@ export namespace sniff {
     struct TcpStep { TcpStatus status;std::size_t consumed=0;TcpProtocol protocol=TcpProtocol::unknown;
         std::optional<std::string_view> domain;TcpNameKind name_kind=TcpNameKind::unknown;
         std::optional<std::string_view> client{}; };
-    // The two disjoint buffers remain stable until the caller has consumed the
-    // result and replayed wire(); feed input does not overlap either buffer.
-    // Every accepted input byte is retained, even
-    // when a parser finishes in the middle of the most recent input chunk.
+    // Owning SBO TCP sniffer: keeps a 2 KiB uninitialized inline fast-path for
+    // wire + scratch and spills dynamically up to max_bytes (0 = unbounded;
+    // default 65535 aligns with sing-box). Every accepted input byte is retained
+    // for wire() replay even when a parser finishes mid-chunk.
     class TcpSniffer {
         static constexpr std::size_t kInlineCapacity = 2048;
-        std::span<std::uint8_t> wire_,scratch_;
-        bool owned_=false;
         std::size_t max_bytes_=65535;
         std::array<std::uint8_t,kInlineCapacity> wire_inline_;
         std::array<std::uint8_t,kInlineCapacity> scratch_inline_;
@@ -36,17 +34,9 @@ export namespace sniff {
         auto result(std::size_t consumed) const noexcept -> TcpStep {return {status_,consumed,protocol_,domain_,name_kind_,client_};}
         auto allows(TcpProtocol p) const noexcept -> bool {return (allowed_protocols_&protocol_bit(p))!=0;}
         [[nodiscard]] auto wire_data() const noexcept -> std::uint8_t const* {
-            if (!owned_) return wire_.data();
             return !wire_dyn_.empty() ? wire_dyn_.data() : wire_inline_.data();
         }
         [[nodiscard]] auto append_wire(std::span<std::uint8_t const> input,std::size_t& size_out) noexcept -> std::span<std::uint8_t const> {
-            if (!owned_) {
-                size_out=std::min(input.size(),wire_.size()-used_);
-                auto appended=wire_.subspan(used_,size_out);
-                std::ranges::copy(input.first(size_out),appended.begin());
-                used_+=size_out;
-                return appended;
-            }
             size_out=max_bytes_==0 ? input.size() : std::min(input.size(),used_<max_bytes_ ? max_bytes_-used_ : 0);
             if (!size_out) return {};
             auto const next_used=used_+size_out;
@@ -109,11 +99,7 @@ export namespace sniff {
         static constexpr auto protocol_bit(TcpProtocol p) noexcept -> std::uint32_t {
             return p==TcpProtocol::unknown ? 0u : (std::uint32_t{1}<<static_cast<unsigned>(p));
         }
-        // Owning SBO mode: 2 KiB inline fast-path, dynamically grows up to
-        // max_bytes (0 = unbounded; default 65535 aligns with sing-box).
-        explicit TcpSniffer(std::size_t max_bytes = kDefaultMaxBytes) noexcept : owned_(true), max_bytes_(max_bytes) {}
-        TcpSniffer(std::span<std::uint8_t> wire,std::span<std::uint8_t> scratch) noexcept
-            : wire_(wire), scratch_(scratch), owned_(false), max_bytes_(wire.size()) {}
+        explicit TcpSniffer(std::size_t max_bytes = kDefaultMaxBytes) noexcept : max_bytes_(max_bytes) {}
         TcpSniffer(TcpSniffer const&)=delete;
         auto operator=(TcpSniffer const&) -> TcpSniffer& = delete;
         auto set_allowed_protocols(std::uint32_t mask) noexcept -> void {
@@ -130,7 +116,6 @@ export namespace sniff {
         }
         [[nodiscard]] auto wire() const noexcept -> std::span<std::uint8_t const> {return {wire_data(),used_};}
         [[nodiscard]] auto remaining() const noexcept -> std::size_t {
-            if (!owned_) return wire_.size()-used_;
             return max_bytes_==0 ? std::numeric_limits<std::size_t>::max() : (used_<max_bytes_ ? max_bytes_-used_ : 0);
         }
         [[nodiscard]] auto current() const noexcept -> TcpStep {return result(0);}
@@ -148,9 +133,7 @@ export namespace sniff {
                 if (!allows(TcpProtocol::tls)) {
                     status_=TcpStatus::not_recognized;
                 } else {
-                    auto step=owned_
-                        ? tls_.feed_growable(appended,scratch_inline_,scratch_dyn_,max_bytes_)
-                        : tls_.feed(appended,scratch_);
+                    auto step=tls_.feed_growable(appended,scratch_inline_,scratch_dyn_,max_bytes_);
                     switch(step.status) {
                     case TlsStatus::need_more:break;
                     case TlsStatus::matched:
@@ -184,8 +167,7 @@ export namespace sniff {
                             status_=TcpStatus::matched;protocol_=TcpProtocol::rdp;
                         } else {
                             any_need_more |= (rdp==ExtraSniffStatus::need_more);
-                            auto dns_scratch=owned_ ? std::span<std::uint8_t>(scratch_inline_) : scratch_;
-                            auto dns=allows(TcpProtocol::dns) ? inspect_dns_tcp(bytes,dns_scratch) : TcpDnsResult{};
+                            auto dns=allows(TcpProtocol::dns) ? inspect_dns_tcp(bytes,scratch_inline_) : TcpDnsResult{};
                             if (dns.status==ExtraSniffStatus::matched) {
                                 status_=TcpStatus::matched;protocol_=TcpProtocol::dns;
                                 domain_=dns.domain;
@@ -212,7 +194,7 @@ export namespace sniff {
         }
     private:
         auto inspect_http(std::string_view text) noexcept -> void {
-            auto step=owned_ ? http_.inspect(text,max_bytes_) : http_.inspect(text);
+            auto step=http_.inspect(text,max_bytes_);
             switch(step.status) {
             case http::SniffStatus::need_more:break;
             case http::SniffStatus::matched:

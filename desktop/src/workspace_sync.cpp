@@ -53,7 +53,7 @@ namespace desktop {
         res.ok = json_get_bool(o, "ok", false);
         res.revision = json_get_i64(o, "revision", 0);
         res.updated_at_ms = json_get_i64(o, "updated_at_ms", 0);
-        res.blob_name = json_get_string(o, "blob_name", "nexus-workspace-v2.enc");
+        res.blob_name = json_get_string(o, "blob_name", kWorkspaceSyncBlobV2);
         res.envelope_sha256 = json_get_string(o, "envelope_sha256");
         res.warnings = json_get_string_vec(o, "warnings");
         res.errors = json_get_string_vec(o, "errors");

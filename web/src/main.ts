@@ -217,7 +217,6 @@ export class NexusApp extends LitElement {
       case '/connections':
         return html`<nexus-connections-page data-active-page></nexus-connections-page>`;
       case '/routing':
-      case '/services':
         return html`<nexus-rules-services-page data-active-page></nexus-rules-services-page>`;
       case '/dns':
         return html`<nexus-dns-page data-active-page></nexus-dns-page>`;

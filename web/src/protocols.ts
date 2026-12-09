@@ -116,7 +116,7 @@ function makeSnellBadge(version?: number): ProtocolBadgeInfo {
   return PROXY_META.snell;
 }
 
-export function normalizeProtocolKey(raw?: string | null): string {
+function normalizeProtocolKey(raw?: string | null): string {
   const k = (raw ?? '').trim().toLowerCase().replace(/_/g, '-');
   if (!k) return '';
   if (k === 'wg') return 'wireguard';

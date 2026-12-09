@@ -116,17 +116,16 @@ namespace tailscale_r2_b2_detail {
             logs.shutdown();
         }
 
-        // 2) H-3: Dns01WakeBridge called ON the same executor thread must NEVER deadlock, and detach is safe!
+        // 2) H-3: Dns01WakeBridge called ON the same executor thread must NEVER deadlock, and close is safe!
         {
             io::io_context ctx;
-            auto ev = std::make_unique<capy::async_event>();
             auto bridge = std::make_shared<cli::tailscale_endpoint::runner_detail::Dns01WakeBridge>();
-            bridge->attach(ctx, *ev);
+            bridge->attach(ctx);
             std::atomic<bool> waiter_woke{false};
             std::atomic<bool> self_notified{false};
 
             auto waiter = [&]() -> capy::task<> {
-                auto [ec] = co_await io::timeout(ev->wait(), Clock::now() + std::chrono::seconds(3));
+                auto [ec] = co_await io::timeout(bridge->event().wait(), Clock::now() + std::chrono::seconds(3));
                 if (!ec) waiter_woke.store(true, std::memory_order_release);
                 ctx.stop();
             };
@@ -146,9 +145,8 @@ namespace tailscale_r2_b2_detail {
             ext.join();
             require(self_notified.load() && waiter_woke.load(),
                     "H-3 Dns01WakeBridge same-executor notify woke waiter without deadlock");
-            bridge->detach();
-            ev.reset(); // Destroy event AFTER detach, then notify must be a safe no-op!
-            bridge->notify();
+            bridge->close();
+            require(!bridge->notify(), "H-3 Dns01WakeBridge notify after close is a safe no-op");
         }
 
         // 3) M-6 & M-7: Two-phase prepare_commit/commit_prepared + ScopedRegistryBypass preserves live endpoint!

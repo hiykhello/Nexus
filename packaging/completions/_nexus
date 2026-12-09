@@ -1,17 +1,16 @@
 #compdef nexus
 
 _nexus() {
-    local -a commands rule_cmds control_cmds state_cmds endpoint_cmds provider_cmds workspace_cmds generate_cmds tools_cmds sysproxy_cmds service_cmds
+    local -a commands rule_cmds control_cmds state_cmds provider_cmds workspace_cmds generate_cmds tools_cmds sysproxy_cmds service_cmds
     commands=(
         'run:Run proxy server from KDL configuration'
         'check:Validate KDL configuration without starting'
         'rule:Convert, merge, explain, fetch, or watch rule sets'
-        'endpoint:Check or run standalone protocol endpoints'
         'control:Send NEXUS/1 commands over local control socket'
         'state:Inspect, clear caches, or reset persistent state'
         'generate:Generate UUIDs, keys, and self-signed certificates'
         'tools:Run network diagnostics and utility probes'
-        'workspace:Compose and synchronize Nexus workspace configs'
+        'workspace:Compose, share, and synchronize Nexus workspace configs'
         'convert-config:Convert external proxy/URI configs to Nexus KDL'
         'provider:Inspect or sync proxy providers'
         'system-proxy:Manage OS system proxy settings'
@@ -35,10 +34,15 @@ _nexus() {
         'close-all:Close all active connections across listeners'
         'select:Select outbound group member or --auto'
         'probe:Trigger immediate health probe for an outbound group'
+        'probe-outbound:Run ad-hoc probe against a specific outbound'
+        'probe-result:Fetch ad-hoc outbound probe result'
         'group-health:Show outbound group probe status'
         'user-usage:Show per-user traffic counters'
         'reload:Trigger live configuration reload'
         'clear-cache:Clear DNS and/or ruleset caches'
+        'flush-fakeip:Flush FakeIP DNS mappings'
+        'dns-query:Run live DNS query through runtime resolver'
+        'dns-query-result:Fetch live DNS query result'
         'network-change:Notify physical network generation change'
         'operation:Query control operation status'
         'events:Stream runtime control events'
@@ -51,34 +55,31 @@ _nexus() {
         'clear-cache:Clear DNS and/or ruleset caches'
         'reset:Reset fakeip or selector durable state'
     )
-    endpoint_cmds=(
-        'check:Validate endpoint configuration'
-        'run:Run endpoint'
-    )
     provider_cmds=(
         'inspect:Inspect configured proxy providers'
         'sync:Synchronize and expand proxy providers'
     )
     workspace_cmds=(
         'compose:Compose workspace JSON + host config into KDL'
-        'share-uri:Encode node to share URI'
-        'parse-uri:Parse share URI into node JSON'
-        'sync-plan:Compute workspace sync plan'
-        'sync-merge:Merge remote workspace snapshot'
+        'refresh-subscription:Fetch and parse a subscription source'
+        'export-share:Export workspace nodes as a nexus:// share bundle'
+        'import-share:Import a nexus:// or external share URI into workspace JSON'
+        'seal-sync:Encrypt workspace snapshot into a v2 sync envelope'
+        'open-sync:Decrypt a v2 sync envelope into workspace JSON'
     )
     generate_cmds=(
         'uuid:Generate random UUIDv4'
-        'rand-base64:Generate random base64 secret'
         'reality-keypair:Generate X25519 REALITY keypair'
         'wg-keypair:Generate WireGuard keypair'
-        'tls-self-signed:Generate self-signed TLS certificate'
+        'ss2022-key:Generate Shadowsocks 2022 base64 PSK'
+        'tls-selfsigned:Generate self-signed TLS certificate'
+        'ech-keypair:Generate TLS ECH keypair and config'
     )
     tools_cmds=(
         'fetch:HTTP fetch via configured client'
         'connect:TCP connectivity check'
-        'ip-check:Query outbound public IP'
-        'dns-query:Run DNS query diagnostic'
         'stun:Run RFC 5780 STUN NAT probe'
+        'udp-probe:Run UDP NAT/STUN reachability probe'
     )
     sysproxy_cmds=(
         'status:Show OS system proxy status'
@@ -155,16 +156,6 @@ _nexus() {
                             '--rulesets[Clear ruleset cache]' \
                             '--target[Reset target]:target:(fakeip selectors)' \
                             '--confirm[Confirm destructive reset]' \
-                            '--help[Show help]'
-                    fi
-                    ;;
-                endpoint)
-                    if (( CURRENT == 2 )); then
-                        _describe -t endpoint-commands 'endpoint subcommand' endpoint_cmds
-                    else
-                        _arguments \
-                            '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
-                            '--resolve[Resolve endpoints during check]' \
                             '--help[Show help]'
                     fi
                     ;;

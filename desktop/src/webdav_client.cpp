@@ -66,7 +66,7 @@ namespace desktop {
                 return {std::move(dir), base + query};
             }
             if (!base.ends_with('/')) base.push_back('/');
-            return {base + query, base + "nexus-workspace-v2.enc" + query};
+            return {base + query, base + std::string(kWorkspaceSyncBlobV2) + query};
         }
 
         auto prune_old_backups(std::filesystem::path const& backups_dir, std::size_t max_keep) -> void {

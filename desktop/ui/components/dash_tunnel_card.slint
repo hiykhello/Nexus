@@ -139,8 +139,8 @@ export component DashboardTunnelCard inherits Rectangle {
         root.core-running && root.outbound-mode == "direct" ? I18n.t("直连", "Direct")
         : root.active-node != "" ? root.active-node
         : root.active-profile != ""
-            ? (root.active-profile == "Proxy" ? I18n.t("默认节点", "Default") : root.active-profile)
-        : I18n.t("未选择节点", "No Node");
+            ? (root.active-profile == "Proxy" ? I18n.t("默认出站", "Default") : root.active-profile)
+        : I18n.t("未选择出站", "No Outbound");
     property <string> tech-subtitle:
         root.is-error && root.core-error-message != "" ? root.core-error-message
         : root.core-running && root.outbound-mode == "direct" ? I18n.t("直连出口", "Direct egress")

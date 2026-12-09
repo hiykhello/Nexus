@@ -2,9 +2,6 @@
 // - F3-M5: Exception-safe TUN route-set rollback (in-flight throwing inbound rolled back + single outer rollback)
 // - F3-M6: Atomic RuntimeRouteMode prepare/commit & per-generation publication on live and staged TCP reload
 // - F3-M7: Borrowed UDP shutdown scheduler exception retry & safe listener retention without std::terminate
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/io_context.hpp>
 #if !defined(_WIN32)
 #include <netinet/in.h>
 #include <sys/socket.h>

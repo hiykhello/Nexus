@@ -89,15 +89,6 @@ export namespace control_api::http_detail {
         return decoded;
     }
 
-    inline auto path_strictly_within(std::filesystem::path const& root, std::filesystem::path const& target) -> bool {
-        auto r = root.begin();
-        auto t = target.begin();
-        for (; r != root.end(); ++r, ++t) {
-            if (t == target.end() || *r != *t) return false;
-        }
-        return t != target.end();
-    }
-
     inline auto build_dashboard_http_response(std::string_view mime, std::string_view body,
         std::size_t content_length, bool immutable, bool gzipped = false) -> std::string {
         auto cache = immutable ? "public, max-age=31536000, immutable" : "no-cache";

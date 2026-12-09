@@ -1,6 +1,5 @@
 // Regression tests for route-mode persist-before-publish, HTTP pool Authorization rotation,
 // provider name isolation, candidate/readonly secret safety, offline cache preservation, and multi-TUN rollback.
-#include <boost/capy/ex/run_async.hpp>
 #include <openssl/asn1.h>
 #include <openssl/ec.h>
 #include <openssl/evp.h>

@@ -1,4 +1,3 @@
-#include <boost/capy/ex/run_async.hpp>
 import std;
 import capy;
 import corosio;

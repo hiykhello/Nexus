@@ -3,6 +3,8 @@ export module desktop.workspace_sync;
 import std;
 
 export namespace desktop {
+    inline constexpr std::string_view kWorkspaceSyncBlobV2 = "nexus-workspace-v2.enc";
+
     struct ShareExportResult {
         bool ok = false;
         std::string uri;
@@ -24,7 +26,7 @@ export namespace desktop {
         bool ok = false;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
-        std::string blob_name = "nexus-workspace-v2.enc";
+        std::string blob_name{kWorkspaceSyncBlobV2};
         std::string envelope_sha256;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;

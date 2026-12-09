@@ -1,12 +1,3 @@
-#include <boost/capy/buffers.hpp>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/capy/when_all.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 import std;
 import cli.outbounds;
 import config;
@@ -104,7 +95,7 @@ namespace {
 
 auto main() -> int {
     if (!check_address_replacement()) {
-        std::println(stderr, "CONNECT-IP address replacement did not retire active flows");
+        std::println(std::cerr, "CONNECT-IP address replacement did not retire active flows");
         return 26;
     }
     auto tmp = make_temp_files();

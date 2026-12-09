@@ -161,13 +161,4 @@ namespace desktop::ws_hash {
         if (slug.empty()) slug = "item";
         return std::string(prefix) + slug + "_" + sha256_hex(id).substr(0, 8u);
     }
-
-    inline auto normalize_target_ref(std::string_view raw) -> std::string {
-        auto t = trim_ascii(raw);
-        auto l = lower_ascii(t);
-        if (l == "direct") return "direct";
-        if (l == "block" || l == "reject") return "block";
-        if (l == "proxy") return "grp_proxy";
-        return std::string(t);
-    }
 }

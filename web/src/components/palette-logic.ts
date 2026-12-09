@@ -13,7 +13,7 @@ import {
 } from '../api.ts';
 import type { I18nKey } from '../i18n.ts';
 
-export function isSwitchableGroup(group: OutboundGroup): boolean {
+function isSwitchableGroup(group: OutboundGroup): boolean {
   return group.mode === 'selector' || group.mode === 'select' || group.mode === 'url-test';
 }
 

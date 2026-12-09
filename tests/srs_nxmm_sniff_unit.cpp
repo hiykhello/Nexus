@@ -312,9 +312,9 @@ routing {{
     auto test_sniff_parity() -> void {
         // 1. TCP DNS sniffing + rejection of invalid frames.
         {
-            std::array<std::uint8_t, 512> wire{}, scratch{};
+            std::array<std::uint8_t, 512> scratch{};
             auto q = build_dns_tcp_query("Api.Example.COM", true);
-            sniff::TcpSniffer sn(wire, scratch);
+            sniff::TcpSniffer sn;
             check(sn.feed(std::span(q).first(2)).status == sniff::TcpStatus::need_more, "TCP DNS 2-byte need_more");
             check(sn.feed(std::span(q).subspan(2, 10)).status == sniff::TcpStatus::need_more, "TCP DNS header need_more");
             auto s3 = sn.feed(std::span(q).subspan(12));
@@ -323,12 +323,12 @@ routing {{
                   "TCP DNS query matched with lowercase QNAME");
             auto resp = q; resp[4] |= 0x80u;
             check(sniff::inspect_dns_tcp(resp, scratch).status == sniff::ExtraSniffStatus::not_recognized, "TCP DNS response rejected");
-            sniff::TcpSniffer sn_bad(wire, scratch);
+            sniff::TcpSniffer sn_bad;
             sn_bad.set_allowed_protocols(sniff::TcpSniffer::protocol_bit(sniff::TcpProtocol::dns));
             check(sn_bad.feed(resp).status == sniff::TcpStatus::not_recognized, "TcpSniffer DNS-only rejects response");
             std::array<std::uint8_t, 4> short_len{0x00, 0x05, 0x00, 0x00};
             check(sniff::inspect_dns_tcp(short_len, scratch).status == sniff::ExtraSniffStatus::not_recognized, "TCP DNS length < 12 rejected");
-            sniff::TcpSniffer sn_short(wire, scratch);
+            sniff::TcpSniffer sn_short;
             sn_short.set_allowed_protocols(sniff::TcpSniffer::protocol_bit(sniff::TcpProtocol::dns));
             check(sn_short.feed(short_len).status == sniff::TcpStatus::not_recognized, "TcpSniffer DNS-only rejects length < 12");
         }
@@ -397,8 +397,7 @@ routing {{
                 check(reader_calls == 1 && res.stop == sniff::RouteTcpStop::terminal, "empty skip-ports disables skipping on all ports");
             }
             {
-                std::array<std::uint8_t, 256> wire{}, scratch{};
-                sniff::TcpSniffer sn(wire, scratch);
+                sniff::TcpSniffer sn;
                 rules::ProgramCursor cursor;
                 rules::ProgramInput input{.port = 53, .network = rules::Network::tcp};
                 auto q = build_dns_tcp_query("dns.tcp.test");
@@ -421,8 +420,7 @@ routing {{
                     {rules::RuleSet{.version = 2}, {rules::ProgramActionKind::route, 0}}
                 }};
                 auto eprog = rules::RouteProgram::compile(erules, 2);
-                std::array<std::uint8_t, 256> wire{}, scratch{};
-                sniff::TcpSniffer sn(wire, scratch);
+                sniff::TcpSniffer sn;
                 rules::ProgramCursor cursor;
                 rules::ProgramInput input{.port = 25, .network = rules::Network::tcp};
                 int reader_calls = 0;

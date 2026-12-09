@@ -107,7 +107,6 @@ export namespace cli::tun_enabled {
         std::vector<PendingQuicFlow> flows_;
     public:
         using Clock = std::chrono::steady_clock;
-        static constexpr std::size_t kMaxPendingFlows = 64;
         static constexpr std::size_t kMaxPendingPackets = 16;
         static constexpr std::size_t kMaxPendingBytes = 256 * 1024;
         static constexpr std::size_t kMaxRawPrefixBytes = 1280;

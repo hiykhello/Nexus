@@ -6,7 +6,6 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <boost/capy/ex/run_async.hpp>
 
 import std;
 import capy;

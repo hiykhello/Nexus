@@ -68,8 +68,6 @@ export namespace boringssl {
     using ::BIO_ctrl_pending;
     using ::BIO_free;
     using ::BIO_new_mem_buf;
-    using ::CBB;
-    using ::CBB_cleanup;
     using ::CBB_data;
     using ::CBB_finish;
     using ::CBB_flush;
@@ -119,8 +117,6 @@ export namespace boringssl {
     using ::EC_KEY_get0_group;
     using ::EVP_AEAD;
     using ::EVP_AEAD_CTX;
-    using ::EVP_AEAD_CTX_free;
-    using ::EVP_AEAD_CTX_new;
     using ::EVP_AEAD_CTX_init;
     using ::EVP_AEAD_CTX_cleanup;
     using ::EVP_AEAD_CTX_open;
@@ -139,12 +135,7 @@ export namespace boringssl {
     using ::EVP_DigestVerifyInit;
     using ::EVP_MD;
     using ::EVP_MD_CTX;
-    using ::EVP_MD_CTX_cleanup;
     using ::EVP_MD_CTX_copy_ex;
-    using ::EVP_MD_CTX_free;
-    using ::EVP_MD_CTX_init;
-    using ::EVP_MD_CTX_move;
-    using ::EVP_MD_CTX_new;
     using ::EVP_MD_size;
     using ::EVP_PBE_scrypt;
     using ::EVP_PKEY;
@@ -181,10 +172,8 @@ export namespace boringssl {
     using ::HKDF_extract;
     using ::HMAC;
     using ::HMAC_CTX;
-    using ::HMAC_CTX_cleanup;
     using ::HMAC_CTX_copy_ex;
     using ::HMAC_CTX_free;
-    using ::HMAC_CTX_init;
     using ::HMAC_CTX_new;
     using ::HMAC_Final;
     using ::HMAC_Init_ex;
@@ -240,7 +229,6 @@ export namespace boringssl {
     using ::X509_verify_cert;
     using ::d2i_AutoPrivateKey;
     using ::d2i_X509;
-    using ::env_md_ctx_st;
     using ::hmac_ctx_st;
     using ::evp_pkey_st;
     using ::i2d_X509;

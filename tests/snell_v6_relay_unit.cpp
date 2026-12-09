@@ -3,15 +3,6 @@
 // 2. Snell v6 multi-user (valid/invalid userkey) + replay rejection
 // 3. Snell v4 client <-> v5 server with obfs_mode=tls + multi-user
 // 4. Snell v6 over ShadowTLS v3 detour chain
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/tcp_acceptor.hpp>
-#include <boost/corosio/tcp_socket.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 import std;
 import capy;
 import corosio;
@@ -36,7 +27,7 @@ using namespace std::chrono_literals;
 
 namespace {
     auto require(bool ok, std::string_view msg) -> void {
-        if (!ok) { std::println(stderr, "FAIL: {}", msg); std::exit(1); }
+        if (!ok) { std::println(std::cerr, "FAIL: {}", msg); std::exit(1); }
     }
     struct TempDir {
         fs::path path;

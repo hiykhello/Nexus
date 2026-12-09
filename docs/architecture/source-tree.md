@@ -42,7 +42,7 @@ Nexus/
 - **核心附属目录**：`src/base/coro/`、`src/base/logging/`、`src/base/memory/`、`src/base/state/`。
 
 ### Layer 2 · `src/net/`（传输、协议底座、DNS 与包栈）
-- **核心传输与安全模块**：`src/net/socket/`（原 `src/net/`）、`src/net/tcp/`、`src/net/udp/`、`src/net/tls/`（自研 TLS 1.3/1.2 + uTLS + mTLS）、`src/net/http/`、`src/net/http2/`、`src/net/quic/`、`src/net/transport/`（`grpc`/`httpupgrade`/`mux`/`websocket`/`xhttp`）、`src/net/packet/`、`src/net/sniff/`、`src/net/rulefile/`。
+- **核心传输与安全模块**：`src/net/socket/`、`src/net/tcp/`、`src/net/udp/`、`src/net/tls/`（自研 TLS 1.3/1.2 + uTLS + mTLS）、`src/net/http/`、`src/net/http2/`、`src/net/quic/`、`src/net/transport/`（`grpc`/`httpupgrade`/`mux`/`websocket`/`xhttp`）、`src/net/packet/`、`src/net/sniff/`、`src/net/rulefile/`。
 - **同级独立 mcpp 工作区子包（严禁互相嵌套）**：
   - `src/net/udp-shared/`（`dns-group-udp`）与 `src/net/udp-runtime/`（`ss-udp-runtime`）保持兄弟关系。
   - `src/net/dns-shared/`（`dns-group-core`）与 `src/net/dns/`（`dns`）保持兄弟关系。

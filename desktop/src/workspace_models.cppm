@@ -5,7 +5,6 @@ import std;
 export namespace desktop {
     inline constexpr std::string_view kCanonicalProxyGroupId = "grp_proxy";
     inline constexpr std::string_view kCanonicalProxyGroupTag = "proxy";
-    inline constexpr std::string_view kWorkspaceSyncBlobV2 = "nexus-workspace-v2.enc";
 
     struct TlsConfig {
         bool enabled = true;

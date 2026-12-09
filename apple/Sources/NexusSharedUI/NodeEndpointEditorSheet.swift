@@ -408,7 +408,7 @@ public struct NodeEndpointEditorSheet: View {
                         TextField("端口", text: $draft.portText)
                     }
                     if draft.proto != .tailscale && !detours.isEmpty {
-                        Picker("前置代理", selection: $draft.detourTarget) {
+                        Picker("前置出站", selection: $draft.detourTarget) {
                             Text("无").tag("")
                             ForEach(detours) { ob in
                                 Text(ob.displayName).tag(ob.id)
