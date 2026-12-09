@@ -1,0 +1,187 @@
+// Provider import, Workspace v2 conversion, and KDL emission tests for
+// REALITY ML-DSA-65 (`pqv` / `mldsa65-verify`) and VLESS Encryption (`encryption`).
+import std;
+import config;
+import crypto;
+import crypto.mldsa;
+import crypto.mlkem;
+import encoding.base64;
+import glaze;
+import provider;
+import provider.node_convert;
+import provider.types;
+import provider.workspace_compose;
+import provider.workspace_types;
+
+namespace {
+    int g_failures = 0;
+    auto check(bool ok, std::string_view msg) -> void {
+        if (!ok) {
+            ++g_failures;
+            std::cerr << "FAIL: " << msg << '\n';
+        }
+    }
+
+    struct TempDir {
+        std::filesystem::path path;
+        explicit TempDir(std::string_view stem) {
+            auto tick = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+            path = std::filesystem::temp_directory_path() / std::format("{}-{}", stem, tick);
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+            std::filesystem::create_directories(path);
+        }
+        ~TempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    };
+}
+
+auto main() -> int {
+    TempDir tmp("nexus-provider-pq-vless");
+    auto sec_dir = tmp.path / "secrets";
+
+    // Generate genuine ML-DSA-65, X25519, and ML-KEM-768 public parameters.
+    auto dsa = crypto::Mldsa65Private::generate();
+    check(bool(dsa), "generate ML-DSA-65 keypair");
+    if (!dsa) return 1;
+    auto pqv_b64 = encoding::encode_base64url(dsa->public_key, false);
+
+    std::array<std::uint8_t, 32> x_raw{};
+    check(bool(crypto::random_bytes(x_raw)), "random X25519 bytes");
+    auto x_priv = crypto::X25519Private::from_bytes(x_raw);
+    check(bool(x_priv), "create X25519 private");
+    if (!x_priv) return 1;
+    auto x_pub = x_priv->public_key();
+    check(bool(x_pub), "derive X25519 pubkey");
+    if (!x_pub) return 1;
+    auto pbk_b64 = encoding::encode_base64url(*x_pub, false);
+
+    std::array<std::uint8_t, 64> mlkem_seed{};
+    auto mlkem_pub = crypto::Mlkem768Private::generate_seed(mlkem_seed);
+    check(bool(mlkem_pub), "generate ML-KEM-768 pubkey");
+    if (!mlkem_pub) return 1;
+    auto mlkem_b64 = encoding::encode_base64url(*mlkem_pub, false);
+    auto vless_enc = std::format("mlkem768x25519plus.native.0rtt.{}.{}", pbk_b64, mlkem_b64);
+
+    // 1. VLESS share URI: REALITY + ML-DSA-65 (`pqv`) + zero-TLS VLESS Encryption (`encryption`).
+    auto uris = std::format(
+        "vless://11111111-1111-1111-1111-111111111111@198.51.100.10:443?security=reality&sni=edge.example&fp=chrome&pbk={}&sid=a1b2&pqv={}#pq-reality\n"
+        "vless://22222222-2222-2222-2222-222222222222@198.51.100.11:8443?security=none&encryption={}#pq-enc-notls\n",
+        pbk_b64, pqv_b64, vless_enc);
+
+    auto kdl = provider::convert_config_to_kdl(uris, {.secrets_dir = sec_dir.string()});
+    check(bool(kdl), kdl ? "URI convert_config_to_kdl ok" : kdl.error());
+    if (kdl) {
+        auto parsed = config::parse_kdl(kdl->first);
+        check(bool(parsed), parsed ? "URI KDL parse ok" : parsed.error());
+        if (parsed) {
+            check(parsed->vless_outbounds.size() == 2, "parsed 2 VLESS outbounds");
+            if (parsed->vless_outbounds.size() == 2) {
+                auto const& r = parsed->vless_outbounds[0].config;
+                check(r.reality.has_value() && !r.reality->mldsa65_verify.empty(), "REALITY mldsa65_verify preserved");
+                if (r.reality)
+                    check(std::ranges::equal(r.reality->mldsa65_verify, dsa->public_key), "REALITY mldsa65_verify bytes match");
+                auto const& e = parsed->vless_outbounds[1].config;
+                check(e.encryption == vless_enc, "zero-TLS VLESS encryption preserved");
+                check(!e.reality.has_value() && e.server_name.empty(), "zero-TLS VLESS has no TLS block");
+            }
+        }
+    }
+
+    // 2. Clash YAML import with reality-opts.mldsa65-verify + zero-TLS encryption.
+    auto clash = std::format(
+        "proxies:\n"
+        "  - name: clash-pq\n"
+        "    type: vless\n"
+        "    server: 198.51.100.20\n"
+        "    port: 443\n"
+        "    uuid: 33333333-3333-3333-3333-333333333333\n"
+        "    tls: true\n"
+        "    servername: clash.example\n"
+        "    reality-opts:\n"
+        "      public-key: {}\n"
+        "      short-id: \"a1b2\"\n"
+        "      mldsa65-verify: {}\n"
+        "  - name: clash-enc\n"
+        "    type: vless\n"
+        "    server: 198.51.100.21\n"
+        "    port: 8443\n"
+        "    uuid: 44444444-4444-4444-4444-444444444444\n"
+        "    tls: false\n"
+        "    encryption: {}\n",
+        pbk_b64, pqv_b64, vless_enc);
+    auto clash_kdl = provider::convert_config_to_kdl(clash, {.secrets_dir = (sec_dir / "clash").string()});
+    check(bool(clash_kdl), clash_kdl ? "Clash convert ok" : clash_kdl.error());
+    if (clash_kdl) {
+        auto parsed = config::parse_kdl(clash_kdl->first);
+        check(bool(parsed) && parsed->vless_outbounds.size() == 2,
+              parsed ? "Clash KDL parse ok" : ("Clash KDL parse: " + parsed.error()));
+        if (parsed && parsed->vless_outbounds.size() == 2) {
+            check(parsed->vless_outbounds[0].config.reality && !parsed->vless_outbounds[0].config.reality->mldsa65_verify.empty(),
+                  "Clash REALITY mldsa65-verify preserved");
+            check(parsed->vless_outbounds[1].config.encryption == vless_enc && parsed->vless_outbounds[1].config.server_name.empty(),
+                  "Clash zero-TLS encryption preserved");
+        }
+    }
+
+    // 3. sing-box JSON import with reality.mldsa65_verify + encryption.
+    auto sb = std::format(
+        R"({{"outbounds":[
+          {{"type":"vless","tag":"sb-pq","server":"198.51.100.30","server_port":443,"uuid":"55555555-5555-5555-5555-555555555555",
+            "tls":{{"enabled":true,"server_name":"sb.example","reality":{{"enabled":true,"public_key":"{}","short_id":"beef","mldsa65_verify":"{}"}}}}}},
+          {{"type":"vless","tag":"sb-enc","server":"198.51.100.31","server_port":8443,"uuid":"66666666-6666-6666-6666-666666666666","encryption":"{}"}}
+        ]}})",
+        pbk_b64, pqv_b64, vless_enc);
+    auto sb_kdl = provider::convert_config_to_kdl(sb, {.secrets_dir = (sec_dir / "sb").string()});
+    check(bool(sb_kdl), sb_kdl ? "sing-box convert ok" : sb_kdl.error());
+    if (sb_kdl) {
+        auto parsed = config::parse_kdl(sb_kdl->first);
+        check(bool(parsed) && parsed->vless_outbounds.size() == 2, "sing-box KDL parse ok");
+        if (parsed && parsed->vless_outbounds.size() == 2) {
+            check(parsed->vless_outbounds[0].config.reality && !parsed->vless_outbounds[0].config.reality->mldsa65_verify.empty(),
+                  "sing-box REALITY mldsa65_verify preserved");
+            check(parsed->vless_outbounds[1].config.encryption == vless_enc, "sing-box VLESS encryption preserved");
+        }
+    }
+
+    // 4. Workspace v2 JSON serialization + compose_workspace KDL round-trip.
+    auto parsed_list = provider::parse_subscription(uris);
+    check(bool(parsed_list) && parsed_list->proxies.size() == 2, "parse_subscription 2 PQ nodes");
+    if (parsed_list && parsed_list->proxies.size() == 2) {
+        provider::Workspace ws{};
+        ws.schema_version = 2;
+        for (std::size_t i = 0; i < parsed_list->proxies.size(); ++i) {
+            provider::WorkspaceOutbound ob{};
+            ob.id = std::format("ob_{}", i);
+            ob.tag = parsed_list->proxies[i].tag;
+            ob.name = parsed_list->proxies[i].display_name;
+            ob.node = provider::convert_parsed_proxy_to_workspace_node(parsed_list->proxies[i]);
+            ws.outbounds.push_back(std::move(ob));
+        }
+        std::string ws_json;
+        check(!glaze::write_json(ws, ws_json), "workspace v2 serialize JSON");
+        std::string host_json = R"({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"m","type":"mixed","listen":"127.0.0.1:7890"}]})";
+        auto composed = provider::compose_workspace(ws_json, host_json, {.secrets_dir = (sec_dir / "ws").string()});
+        check(composed.ok, composed.ok ? "workspace compose ok" : (composed.errors.empty() ? "workspace compose failed" : composed.errors[0]));
+        if (composed.ok) {
+            auto parsed = config::parse_kdl(composed.kdl);
+            check(bool(parsed) && parsed->vless_outbounds.size() == 2, "workspace composed KDL parses");
+            if (parsed && parsed->vless_outbounds.size() == 2) {
+                check(parsed->vless_outbounds[0].config.reality &&
+                      std::ranges::equal(parsed->vless_outbounds[0].config.reality->mldsa65_verify, dsa->public_key),
+                      "workspace REALITY mldsa65-verify preserved");
+                check(parsed->vless_outbounds[1].config.encryption == vless_enc && parsed->vless_outbounds[1].config.server_name.empty(),
+                      "workspace zero-TLS encryption preserved");
+            }
+        }
+    }
+
+    if (g_failures > 0) {
+        std::cerr << g_failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "PASS: provider_pq_vless_unit\n";
+    return 0;
+}
