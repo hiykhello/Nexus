@@ -88,7 +88,7 @@ namespace config {
             return {};
         };
         for (auto& e : config.vless_outbounds)
-            if (!e.config.reality && (!e.config.xhttp || !e.config.server_name.empty()))
+            if (!e.config.reality && ((!e.config.xhttp && e.config.encryption.empty()) || !e.config.server_name.empty()))
                 if (auto ok = fill(e.config.ca_file, "vless"); !ok) return ok;
         for (auto& e : config.trojan_outbounds) if (auto ok = fill(e.config.ca_file, "Trojan"); !ok) return ok;
         for (auto& e : config.anytls_outbounds) if (auto ok = fill(e.config.connection.ca_file, "AnyTLS"); !ok) return ok;

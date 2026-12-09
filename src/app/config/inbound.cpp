@@ -12,6 +12,7 @@ namespace config {
     auto parse_anytls_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
     auto parse_vless_transport(g::KdlNode const&, bool)
         -> std::expected<std::variant<HttpUpgradeTransport, GrpcTransport, xhttp::Profile>, std::string>;
+    auto validate_vless_encryption_spec(std::string_view, bool) -> std::expected<bool, std::string>;
     auto parse_masque_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
     auto parse_snell_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
     auto parse_hysteria2_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
@@ -240,14 +241,10 @@ namespace config {
             (*type != "socks5" && *type != "mixed" && *type != "http" && *type != "vless" && *type != "shadowsocks"))
             return error("inbound requires a name and a supported type");
         auto tcp_proxy = *type == "socks5" || *type == "mixed" || *type == "http";
-        bool listen_seen = false, auth_seen = false, tls_seen = false, flow_seen = false;
+        bool listen_seen = false, auth_seen = false, tls_seen = false, flow_seen = false, dec_seen = false;
         bool http2_seen = false, http3_seen = false, connect_udp_seen = false, hs_seen = false, idle_seen = false, mem_seen = false;
-        std::string listen_host_str;
-        std::optional<platform::IpAddress> listen_ip_parsed;
-        HttpInbound http_cfg;
-        VlessInbound vless;
-        ShadowsocksInbound ss;
-        std::uint16_t port = 0;
+        std::string listen_host_str; std::optional<platform::IpAddress> listen_ip_parsed;
+        HttpInbound http_cfg; VlessInbound vless; ShadowsocksInbound ss; std::uint16_t port = 0;
         for (auto const& child : node.children) {
             if (child.name == "udp-advertise-ip" && (*type == "socks5" || *type == "mixed")) {
                 auto text = scalar(child);
@@ -266,13 +263,8 @@ namespace config {
                 if (!host || !number || *number == 0 || *number > 65535 || !parsed_ip)
                     return error("listen requires a supported numeric host and port 1..65535");
                 (void)tcp_proxy;
-                result.listen_ipv6 = parsed_ip->size == 16;
-                result.listen_host = *host;
-                result.listen_address = parsed_ip->bytes;
-                listen_host_str = *host;
-                listen_ip_parsed = *parsed_ip;
-                port = static_cast<std::uint16_t>(*number);
-                listen_seen = true;
+                result.listen_ipv6 = parsed_ip->size == 16; result.listen_host = *host; result.listen_address = parsed_ip->bytes;
+                listen_host_str = *host; listen_ip_parsed = *parsed_ip; port = static_cast<std::uint16_t>(*number); listen_seen = true;
             } else if (*type == "http" && child.name == "tls") {
                 if (tls_seen || child.tag || !child.arguments.empty() || !child.properties.empty()) return error("invalid HTTP inbound TLS");
                 LocalSharedTls stls;
@@ -350,6 +342,12 @@ namespace config {
                 auto value = scalar(child);
                 if (flow_seen || !value || *value != "xtls-rprx-vision") return error("invalid vless inbound flow");
                 vless.vision = true; flow_seen = true;
+            } else if (child.name == "decryption" && *type == "vless") {
+                auto value = scalar(child);
+                if (dec_seen || !value) return error("invalid vless inbound decryption");
+                auto active = validate_vless_encryption_spec(*value, false);
+                if (!active) return std::unexpected(active.error());
+                if (*active) vless.decryption = *value; dec_seen = true;
             } else if (child.name == "authentication" && *type == "vless") {
                 if (auth_seen || child.tag || !child.arguments.empty() || !child.properties.empty())
                     return error("invalid vless authentication");
@@ -464,7 +462,7 @@ namespace config {
             } else return error("unsupported inbound node: " + child.name);
         }
         if (!listen_seen || (*type == "shadowsocks" ? ss.method.empty() || ss.key_file.empty() || auth_seen : !auth_seen) ||
-            (*type == "vless" && !tls_seen && !vless.xhttp))
+            (*type == "vless" && !tls_seen && !vless.xhttp && vless.decryption.empty()))
             return error("inbound is missing required fields");
         if (*type == "http") {
             if (!http_cfg.has_tls) {
@@ -473,8 +471,7 @@ namespace config {
             } else {
                 if (http_cfg.connect_udp && !http_cfg.http3) return error("HTTP inbound connect-udp requires http3 #true");
                 if (!http_cfg.http2 && !http_cfg.http3) return error("TLS HTTP inbound requires http2 or http3");
-                http_cfg.listen_host = std::move(listen_host_str);
-                http_cfg.listen_address = listen_ip_parsed->bytes;
+                http_cfg.listen_host = std::move(listen_host_str); http_cfg.listen_address = listen_ip_parsed->bytes;
                 result.http = std::move(http_cfg);
             }
         }
@@ -484,6 +481,8 @@ namespace config {
             return error("HTTPUpgrade/gRPC requires ordinary VLESS TLS");
         if (vless.xhttp && (vless.vision || (vless.xhttp->endpoint.version == xhttp::HttpVersion::http3 && (!tls_seen || vless.reality))))
             return error("invalid VLESS XHTTP TLS or flow options");
+        if (!vless.decryption.empty() && (vless.vision || vless.grpc || vless.xhttp))
+            return error("VLESS inbound decryption cannot be combined with vision, grpc or xhttp");
         if (vless.multiplex && vless.multiplex->enabled && (vless.vision || vless.xhttp))
             return error("VLESS inbound multiplex cannot be combined with vision or xhttp");
         result.type = *type == "mixed" ? Inbound::mixed : *type == "http" ? Inbound::http :

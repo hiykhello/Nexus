@@ -15,11 +15,46 @@ namespace config {
     auto parse_vless_transport(Node const&,bool) -> std::expected<std::variant<HttpUpgradeTransport,GrpcTransport,xhttp::Profile>,std::string>;
     auto parse_outbound_multiplex(Node const&) -> std::expected<MultiplexConfig,std::string>;
 
+    auto validate_vless_encryption_spec(std::string_view spec, bool is_client) -> std::expected<bool, std::string> {
+        if (spec.empty() || spec == "none") return false;
+        if (spec.size() > 65536) return error("vless encryption spec too long");
+        std::vector<std::string_view> parts;
+        for (std::size_t pos = 0; pos <= spec.size(); ) {
+            auto dot = spec.find('.', pos);
+            if (dot == std::string_view::npos) { parts.push_back(spec.substr(pos)); break; }
+            parts.push_back(spec.substr(pos, dot - pos));
+            pos = dot + 1;
+        }
+        if (parts.size() < 4 || parts[0] != "mlkem768x25519plus")
+            return error("vless encryption requires mlkem768x25519plus.<mode>.<rtt|ticket>.<keys>");
+        if (parts[1] != "native" && parts[1] != "xorpub" && parts[1] != "random")
+            return error("vless encryption mode must be native, xorpub or random");
+        if (is_client) {
+            if (parts[2] != "1rtt" && parts[2] != "0rtt")
+                return error("vless encryption client rtt must be 1rtt or 0rtt");
+        } else {
+            auto ticket = parts[2];
+            if (ticket.size() < 2 || ticket.back() != 's')
+                return error("vless decryption ticket must end with 's'");
+        }
+        std::size_t key_idx = 3;
+        while (key_idx < parts.size() && parts[key_idx].size() < 20) ++key_idx;
+        if (key_idx >= parts.size()) return error("vless encryption missing relay keys");
+        for (std::size_t i = key_idx; i < parts.size(); ++i) {
+            auto decoded = encoding::decode_base64url(parts[i], true, is_client ? 1184 : 64);
+            if (!decoded) return error("invalid vless encryption base64url key");
+            if (is_client ? (decoded->size() != 32 && decoded->size() != 1184)
+                          : (decoded->size() != 32 && decoded->size() != 64))
+                return error("invalid vless encryption key length");
+        }
+        return true;
+    }
+
     auto parse_vless_outbound(Node const& node) -> std::expected<VlessOutbound, std::string> {
         VlessOutbound result;
         TcpSocketOptions parsed_tcp{};
         OutboundTlsExtras parsed_tls_extras{};
-        bool server_seen=false, auth_seen=false, tls_seen=false, flow_seen=false, timeout_seen=false, encoding_seen=false;
+        bool server_seen=false, auth_seen=false, tls_seen=false, flow_seen=false, timeout_seen=false, encoding_seen=false, enc_seen=false;
         std::optional<bool> fast_open;
         for (auto const& child : node.children) {
             if (child.name == "server") {
@@ -48,6 +83,13 @@ namespace config {
                 auto value=scalar(child);
                 if (flow_seen || !value || *value!="xtls-rprx-vision") return error("invalid vless flow");
                 result.vision=true; flow_seen=true;
+            } else if (child.name == "encryption") {
+                auto value=scalar(child);
+                if (enc_seen || !value) return error("invalid vless encryption");
+                auto active=validate_vless_encryption_spec(*value, true);
+                if (!active) return std::unexpected(active.error());
+                if (*active) result.encryption=*value;
+                enc_seen=true;
             } else if (child.name == "connect-timeout-ms") {
                 auto value=connect_timeout(child);
                 if (timeout_seen || !value) return error("invalid vless connect-timeout-ms");
@@ -156,7 +198,9 @@ namespace config {
                 if (!*option) return error("unsupported vless node: " + child.name);
             }
         }
-        if (!server_seen || !auth_seen || (!tls_seen && !result.xhttp)) return error("vless requires server, authentication and tls");
+        if (!server_seen || !auth_seen || (!tls_seen && !result.xhttp && result.encryption.empty())) return error("vless requires server, authentication and tls or encryption");
+        if (!result.encryption.empty() && (result.vision || result.grpc || result.xhttp))
+            return error("VLESS encryption cannot be combined with vision, grpc or xhttp");
         if (result.xhttp && (result.vision || result.packetaddr || result.fixed_udp || result.detour ||
             fast_open.value_or(false) || result.fingerprint==TlsFingerprint::tls12 ||
             (result.xhttp->endpoint.version==xhttp::HttpVersion::http3 && (!tls_seen || result.reality))))

@@ -89,6 +89,7 @@ export namespace config {
         std::string certificate_provider, ech_key_file;
         std::vector<std::string> alpn;
         bool cert_hot_reload = false;
+        std::string decryption;
     };
     struct ShadowsocksUser { std::string name, key_file; };
     struct ShadowsocksInbound {

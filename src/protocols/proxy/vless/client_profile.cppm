@@ -4,6 +4,8 @@ import utility;
 import config;
 import rulefile;
 import vless;
+import vless.encryption_config;
+import vless.encryption_session;
 import crypto;
 import reality.client;
 import tls.certificate_trust;
@@ -27,6 +29,7 @@ export namespace vless::detail {
             tls::OutboundFragmentOptions tls_fragment{};
             std::vector<std::string> custom_alpn;
             std::shared_ptr<crypto::Mldsa65Public const> reality_mldsa65_verify;
+            std::shared_ptr<vless::encryption::ClientContext> encryption;
         };
         std::string host;
         std::uint16_t port;
@@ -39,7 +42,7 @@ export namespace vless::detail {
         utility::IndirectOptional<httpupgrade::Profile> transport;
         config::TlsFingerprint fingerprint=config::TlsFingerprint::native;
         std::optional<std::uint16_t> record_size_limit;
-        bool packetaddr=false,fixed_udp=false;
+        bool packetaddr=false,fixed_udp=false,has_tls=true;
         utility::IndirectOptional<Extras> extras;
 
         [[nodiscard]] auto certificate_pins_view() const noexcept -> std::span<std::array<std::uint8_t,32> const> {
@@ -54,6 +57,9 @@ export namespace vless::detail {
         }
         [[nodiscard]] auto reality_mldsa65_verify() const noexcept -> std::shared_ptr<crypto::Mldsa65Public const> {
             return extras ? extras->reality_mldsa65_verify : nullptr;
+        }
+        [[nodiscard]] auto encryption_context() const noexcept -> std::shared_ptr<vless::encryption::ClientContext> {
+            return extras ? extras->encryption : nullptr;
         }
 
         [[nodiscard]] static auto is_low_order_x25519(std::array<std::uint8_t,32> const& key) noexcept -> bool {
@@ -273,9 +279,22 @@ export namespace vless::detail {
             -> std::expected<ClientProfile, std::string> {
             if (config.key_exchange!=config::TlsKeyExchange::x25519 && config.key_exchange!=config::TlsKeyExchange::x25519_mlkem768 && config.key_exchange!=config::TlsKeyExchange::x25519_mlkem768_only)
                 return std::unexpected("invalid TLS key exchange");
+            std::shared_ptr<vless::encryption::ClientContext> enc_ctx;
+            if (!config.encryption.empty() && config.encryption != "none") {
+                if (config.vision) return std::unexpected("VLESS encryption cannot be combined with vision");
+                auto parsed_enc = vless::encryption::parse_client_config(config.encryption);
+                if (!parsed_enc) return std::unexpected("invalid VLESS encryption: " + parsed_enc.error());
+                if (*parsed_enc) {
+                    auto created = vless::encryption::ClientContext::create(**parsed_enc);
+                    if (!created) return std::unexpected("invalid VLESS encryption: " + created.error());
+                    enc_ctx = std::move(*created);
+                }
+            }
+            bool const has_tls = config.reality.has_value() || !config.ca_file.empty();
             if (config.host.empty() || config.host.size()>253 || !config.port ||
                 std::ranges::any_of(config.host,[](unsigned char c) { return c<33 || c>126; }) ||
-                (!config.reality && !platform::is_absolute_path(config.ca_file)) ||
+                (!has_tls && !enc_ctx) ||
+                (has_tls && !config.reality && !platform::is_absolute_path(config.ca_file)) ||
                 (config.reality && !config.ca_file.empty()))
                 return std::unexpected("invalid VLESS server or CA path");
             auto* batch = active_load_cache();
@@ -297,7 +316,7 @@ export namespace vless::detail {
                 if (batch) batch->uuids.emplace(config.uuid_file.str(), user_bytes);
             }
             tls::SharedTrustAnchors anchors;
-            if (!config.reality) {
+            if (has_tls && !config.reality) {
                 if (batch) {
                     if (auto it = batch->anchors.find(config.ca_file.str()); it != batch->anchors.end()) anchors = it->second;
                 }
@@ -312,6 +331,7 @@ export namespace vless::detail {
             profile.fingerprint=config.fingerprint;profile.record_size_limit=config.record_size_limit;
             profile.packetaddr=config.packetaddr;
             profile.fixed_udp=config.fixed_udp;
+            profile.has_tls=has_tls;
             auto const pins = config.effective_certificate_sha256();
             auto const alpn = config.effective_alpn();
             auto const& frag = config.effective_tls_fragment();
@@ -321,7 +341,7 @@ export namespace vless::detail {
                 if (!parsed_mldsa) return std::unexpected("invalid Reality ML-DSA-65 verify key");
                 reality_mldsa65=std::make_shared<crypto::Mldsa65Public>(std::move(*parsed_mldsa));
             }
-            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment || reality_mldsa65) {
+            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment || reality_mldsa65 || enc_ctx) {
                 profile.extras.emplace(Extras{
                     .certificate_pins={pins.begin(), pins.end()},
                     .tls_fragment={
@@ -333,6 +353,7 @@ export namespace vless::detail {
                     },
                     .custom_alpn={alpn.begin(), alpn.end()},
                     .reality_mldsa65_verify=std::move(reality_mldsa65),
+                    .encryption=std::move(enc_ctx),
                 });
             }
             if (config.transport) {
@@ -341,16 +362,18 @@ export namespace vless::detail {
                 std::vector<httpupgrade::Field> headers;
                 headers.reserve(options.headers.size());
                 for (auto const& field:options.headers) headers.push_back({field.name,field.value});
-                std::string default_host=config.server_name;
+                std::string default_host=config.server_name.empty() ? config.host : config.server_name;
                 if (options.host.empty()) if (auto ip=platform::parse_ip_address(default_host);ip && ip->size==16)
                     default_host="["+default_host+"]";
                 auto compiled=httpupgrade::Profile::client(options.host.empty() ? default_host : options.host,options.path,headers,options.websocket,options.max_early_data,options.early_data_header_name);
                 if (!compiled) return std::unexpected("invalid HTTPUpgrade client profile");
                 profile.transport.emplace(std::move(*compiled));
             }
-            // Validate the identity and the complete TLS configuration without startup keygen.
-            auto validation=profile.validate();
-            if (!validation) return std::unexpected(validation.error());
+            if (has_tls) {
+                // Validate the identity and the complete TLS configuration without startup keygen.
+                auto validation=profile.validate();
+                if (!validation) return std::unexpected(validation.error());
+            }
             return profile;
         }
     };

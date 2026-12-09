@@ -89,7 +89,7 @@ export namespace cli {
                 same_ech(a.effective_ech(), b.effective_ech()) && a.effective_tls_fragment() == b.effective_tls_fragment() &&
                 std::ranges::equal(a.effective_alpn(), b.effective_alpn()) &&
                 same_opt(a.transport, b.transport, same_http_upgrade) && same_opt(a.grpc, b.grpc, same_grpc) &&
-                same_opt(a.xhttp, b.xhttp, eq) && same_opt(a.multiplex, b.multiplex, eq);
+                same_opt(a.xhttp, b.xhttp, eq) && same_opt(a.multiplex, b.multiplex, eq) && a.encryption == b.encryption;
         }
         inline auto same_hysteria2(config::Hysteria2Outbound const& a, config::Hysteria2Outbound const& b) noexcept -> bool {
             auto const &x = a.transport, &y = b.transport;

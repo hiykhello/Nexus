@@ -78,8 +78,8 @@ test-fakeip-abandon = { implies = ["test-fakeip"], defines = ["NEXUS_TEST_FAKEIP
 io-uring = ["net-core/io-uring", "platform/io-uring"]
 h2mux = { implies = ["net-core/h2mux"], defines = ["NEXUS_ENABLE_H2MUX"], sources = ["mux_h2_outbound.cpp"] }
 mux-inbound = { implies = ["protocols/stream-datagrams", "h2mux"], sources = ["mux_inbound.cppm"] }
-vless-outbound = { implies = ["quic-ech", "protocols/vless-client", "protocols/stream-datagrams"], defines = ["NEXUS_ENABLE_VLESS"], sources = ["vless.cpp", "vless_inbound_disabled.cpp"] }
-vless = { implies = ["vless-outbound", "mux-inbound", "protocols/vless"], sources = ["reality_tcp_server.cppm", "vless_inbound.cpp", "vless_mux.cppm", "!vless_inbound_disabled.cpp"] }
+vless-outbound = { implies = ["quic-ech", "protocols/vless-client", "protocols/stream-datagrams"], defines = ["NEXUS_ENABLE_VLESS"], sources = ["vless.cpp", "vless_enc_outbound.cpp", "vless_inbound_disabled.cpp"] }
+vless = { implies = ["vless-outbound", "mux-inbound", "protocols/vless"], sources = ["reality_tcp_server.cppm", "vless_inbound.cpp", "vless_enc_inbound.cpp", "vless_mux.cppm", "!vless_inbound_disabled.cpp"] }
 grpc-vless-outbound = { implies = ["vless-outbound", "grpc-pool", "net-core/grpc-tls"], defines = ["NEXUS_ENABLE_GRPC_VLESS"], sources = ["grpc_vless.cpp"] }
 grpc-vless = { implies = ["grpc-vless-outbound", "vless"], sources = ["grpc_vless_inbound.cpp"] }
 xhttp-vless-outbound = { implies = ["vless-outbound", "net-core/http2-client", "protocols/masque-client"], defines = ["NEXUS_ENABLE_XHTTP_VLESS"], sources = ["xhttp_http1.cppm", "xhttp_http3_streams.cppm", "xhttp_http3_channel.cppm", "xhttp_http1_dial.cppm", "xhttp_http1_client.cppm", "xhttp_http2_client.cppm", "xhttp_http3_client.cppm", "xhttp_carrier.cppm", "xhttp_http2_pool.cppm", "xhttp_stream_client.cppm", "xhttp_vless.cpp", "xhttp_vless_inbound_disabled.cpp"] }

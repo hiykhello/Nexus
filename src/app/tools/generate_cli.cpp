@@ -12,6 +12,7 @@ module cli.gen_tools;
 import std;
 import crypto;
 import crypto.mldsa;
+import crypto.mlkem;
 import encoding.base64;
 
 namespace cli {
@@ -165,7 +166,7 @@ namespace cli {
 
     auto nexus_generate(int argc, char** argv) -> int {
         auto usage = [] {
-            std::cerr << "usage: nexus generate <uuid|reality-keypair|mldsa65|wg-keypair|ss2022-key|tls-selfsigned|ech-keypair> [options]\n";
+            std::cerr << "usage: nexus generate <uuid|reality-keypair|mldsa65|vless-enc|wg-keypair|ss2022-key|tls-selfsigned|ech-keypair> [options]\n";
         };
         if (argc < 2 || std::string_view(argv[1]) == "--help") { usage(); return argc < 2 ? 2 : 0; }
         std::string_view sub = argv[1];
@@ -186,6 +187,27 @@ namespace cli {
             if (!kp) { std::cerr << "failed to generate ML-DSA-65 keypair\n"; return 1; }
             std::cout << "Seed: " << encoding::encode_base64url(kp->seed.view(), false)
                       << "\nVerify: " << encoding::encode_base64url(kp->public_key, false) << '\n';
+            return 0;
+        }
+        if (sub == "vless-enc") {
+            auto x = generate_x25519_keypair(true);
+            if (!x) { std::cerr << x.error() << '\n'; return 1; }
+            std::array<std::uint8_t, 64> mlkem_seed{};
+            auto mlkem_pub = crypto::Mlkem768Private::generate_seed(mlkem_seed);
+            if (!mlkem_pub) {
+                crypto::cleanse(mlkem_seed);
+                std::cerr << "failed to generate ML-KEM-768 keypair\n";
+                return 1;
+            }
+            auto seed_b64 = encoding::encode_base64url(mlkem_seed, false);
+            auto pub_b64 = encoding::encode_base64url(*mlkem_pub, false);
+            crypto::cleanse(mlkem_seed);
+            std::cout << "Authentication: X25519, not Post-Quantum\n"
+                      << "\"decryption\": \"mlkem768x25519plus.native.600s." << x->first << "\"\n"
+                      << "\"encryption\": \"mlkem768x25519plus.native.0rtt." << x->second << "\"\n\n"
+                      << "Authentication: ML-KEM-768, Post-Quantum\n"
+                      << "\"decryption\": \"mlkem768x25519plus.native.600s." << seed_b64 << "\"\n"
+                      << "\"encryption\": \"mlkem768x25519plus.native.0rtt." << pub_b64 << "\"\n";
             return 0;
         }
         if (sub == "ss2022-key") {

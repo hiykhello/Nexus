@@ -46,8 +46,10 @@ stream-datagrams = { implies = ["net-core/stream-datagram-base"], sources = ["..
 ntp = { sources = ["service/ntp/sntp.cppm", "service/ntp/sntp.cpp", "service/ntp/sntp_posix.cpp", "service/ntp/sntp_windows.cpp"] }
 acme = { implies = ["net-core/tls"], sources = ["service/acme/types.cppm", "service/acme/jws.cppm", "service/acme/jws.cpp", "service/acme/store.cppm", "service/acme/store.cpp", "service/acme/client.cppm", "service/acme/client.cpp", "service/acme/dns01_providers.cppm", "service/acme/dns01_providers.cpp"] }
 
-vless-client = { implies = ["net-core/tls", "net-core/websocket", "net-core/xhttp-client"], sources = [
+vless-client = { implies = ["net-core/tls", "net-core/websocket", "net-core/xhttp-client", "net-core/blake3"], sources = [
     "proxy/vless/reality/auth.cpp", "proxy/vless/reality/auth.cppm", "proxy/vless/reality/client.cpp", "proxy/vless/reality/client.cppm",
+    "proxy/vless/encryption/config.cppm", "proxy/vless/encryption/common.cppm",
+    "proxy/vless/encryption/session.cppm", "proxy/vless/encryption/handshake.cppm",
     "proxy/vless/vision/random.cpp", "proxy/vless/vision/random.cppm",
     "proxy/vless/vision/corosio_reader.cppm", "proxy/vless/vision/corosio_writer.cppm",
     "proxy/vless/client_profile.cppm", "proxy/vless/corosio_client.cppm",

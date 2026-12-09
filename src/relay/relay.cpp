@@ -320,13 +320,13 @@ namespace relay {
     }
 
     auto Server::add_vless(std::string_view host, std::uint16_t port, std::string_view uuid_file,
-                           std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms,TcpSocketOptions tcp_options,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,bool packetaddr,bool fixed_udp,std::optional<xhttp::Profile> xhttp,std::span<std::array<std::uint8_t,32> const> pins,QuicEchOptions const& ech,config::OutboundTlsFragment const& tls_fragment,std::span<std::string const> alpn) -> std::expected<std::size_t, std::string> {
+                           std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms,TcpSocketOptions tcp_options,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,bool packetaddr,bool fixed_udp,std::optional<xhttp::Profile> xhttp,std::span<std::array<std::uint8_t,32> const> pins,QuicEchOptions const& ech,config::OutboundTlsFragment const& tls_fragment,std::span<std::string const> alpn,std::string_view encryption) -> std::expected<std::size_t, std::string> {
         if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_VLESS
         if (this->outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many VLESS outbounds");
         if (bootstrap && (!this->dns_routing || *bootstrap>=this->dns_routing->resolver_count())) return std::unexpected("invalid bootstrap resolver");
-        if (xhttp && (vision || transport || grpc || fast_open || packetaddr || fixed_udp))
+        if (xhttp && (vision || transport || grpc || fast_open || packetaddr || fixed_udp || (!encryption.empty() && encryption != "none")))
             return std::unexpected("invalid VLESS XHTTP outbound options");
 #ifndef NEXUS_ENABLE_XHTTP_VLESS
         if (xhttp) return std::unexpected("VLESS XHTTP outbound is unavailable in this build");
@@ -337,14 +337,14 @@ namespace relay {
                 std::move(*xhttp),fingerprint,record_size_limit,reality,pins,ech,this->dns_routing.has_value()) :
 #endif
             make_vless_factory(host,port,uuid_file,server_name,ca_file,key_exchange,bootstrap,reality,vision,timeout_ms,tcp_options,
-                std::move(transport),std::move(grpc),fast_open,fingerprint,record_size_limit,packetaddr,fixed_udp,pins,ech,this->dns_routing.has_value(),tls_fragment,alpn);
+                std::move(transport),std::move(grpc),fast_open,fingerprint,record_size_limit,packetaddr,fixed_udp,pins,ech,this->dns_routing.has_value(),tls_fragment,alpn,encryption);
         if (!factory) return std::unexpected(factory.error());
         auto index=this->outbounds.size()+2;
         this->outbounds.push_back(std::move(*factory));
         if (bootstrap && (!this->max_bootstrap_index || *bootstrap>*this->max_bootstrap_index)) this->max_bootstrap_index=bootstrap;
         return index;
 #else
-        (void)host; (void)port; (void)uuid_file; (void)server_name; (void)ca_file; (void)key_exchange; (void)bootstrap; (void)reality; (void)vision; (void)timeout_ms; (void)tcp_options; (void)transport; (void)grpc; (void)fast_open; (void)fingerprint; (void)record_size_limit; (void)packetaddr; (void)fixed_udp; (void)xhttp; (void)pins; (void)ech; (void)tls_fragment; (void)alpn;
+        (void)host; (void)port; (void)uuid_file; (void)server_name; (void)ca_file; (void)key_exchange; (void)bootstrap; (void)reality; (void)vision; (void)timeout_ms; (void)tcp_options; (void)transport; (void)grpc; (void)fast_open; (void)fingerprint; (void)record_size_limit; (void)packetaddr; (void)fixed_udp; (void)xhttp; (void)pins; (void)ech; (void)tls_fragment; (void)alpn; (void)encryption;
         return std::unexpected("VLESS outbound is not yet available in this build");
 #endif
     }
@@ -370,12 +370,12 @@ namespace relay {
 
     auto Server::prepare_vless_inbound(std::string_view certificate,std::string_view key,
             std::span<std::string const> users, bool vision, std::optional<RealityInbound> reality,
-            std::span<std::string const> names,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,std::optional<xhttp::Profile> xhttp,std::optional<config::InboundMultiplexConfig> multiplex) -> std::expected<void,std::string> {
+            std::span<std::string const> names,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,std::optional<xhttp::Profile> xhttp,std::optional<config::InboundMultiplexConfig> multiplex,std::string_view decryption) -> std::expected<void,std::string> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty()) return std::unexpected("server is running");
 #ifdef NEXUS_ENABLE_VLESS
         auto fallback_resolver=reality ? reality->fallback_resolver : std::nullopt;
         if (fallback_resolver && (!dns_routing || *fallback_resolver>=dns_routing->servers.size())) return std::unexpected("invalid Reality fallback resolver");
-        if (xhttp && (vision || transport || grpc || (multiplex && multiplex->enabled)))
+        if (xhttp && (vision || transport || grpc || (multiplex && multiplex->enabled) || (!decryption.empty() && decryption != "none")))
             return std::unexpected("invalid VLESS XHTTP inbound options");
 #ifndef NEXUS_ENABLE_XHTTP_VLESS
         if (xhttp) return std::unexpected("VLESS XHTTP inbound is unavailable in this build");
@@ -391,7 +391,7 @@ namespace relay {
 #ifdef NEXUS_ENABLE_XHTTP_VLESS
             xhttp ? make_vless_xhttp_inbound_factory(certificate,key,users,names,std::move(*xhttp),std::move(reality),inbound_tls_runtime) :
 #endif
-            make_vless_inbound_factory(certificate,key,users,vision,std::move(reality),names,std::move(transport),std::move(grpc),std::move(multiplex),inbound_tls_runtime);
+            make_vless_inbound_factory(certificate,key,users,vision,std::move(reality),names,std::move(transport),std::move(grpc),std::move(multiplex),inbound_tls_runtime,decryption);
         if (!prepared) return std::unexpected(prepared.error());
 #ifdef NEXUS_ENABLE_XHTTP_VLESS
         xhttp3_inbound.reset();
@@ -401,7 +401,7 @@ namespace relay {
         if (fallback_resolver && (!max_bootstrap_index || *fallback_resolver>*max_bootstrap_index)) max_bootstrap_index=fallback_resolver;
         return {};
 #else
-        (void)vision; (void)reality; (void)names; (void)transport; (void)grpc; (void)xhttp; (void)multiplex;
+        (void)vision; (void)reality; (void)names; (void)transport; (void)grpc; (void)xhttp; (void)multiplex; (void)decryption;
         return std::unexpected("VLESS inbound is not available in this build");
 #endif
     }

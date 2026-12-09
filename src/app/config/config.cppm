@@ -83,6 +83,7 @@ export namespace config {
         utility::IndirectOptional<GrpcTransport> grpc;
         utility::IndirectOptional<xhttp::Profile> xhttp;
         utility::IndirectOptional<MultiplexConfig> multiplex;
+        std::string encryption;
 
         [[nodiscard]] auto effective_tcp_options() const noexcept -> TcpSocketOptions const& {
             static TcpSocketOptions const kDefault{};
