@@ -37,6 +37,8 @@ namespace provider::detail {
                         return std::unexpected("invalid Reality short-id on " + p.tag);
                     os << "        short-id " << kdl_escape(sid) << '\n';
                 }
+                if (!p.reality_mldsa65_verify.empty())
+                    os << "        mldsa65-verify " << kdl_escape(p.reality_mldsa65_verify) << '\n';
                 os << "      }\n";
             } else {
                 os << "      verify #true\n";
@@ -194,8 +196,10 @@ namespace provider::detail {
             os << "    authentication {\n      uuid-file " << kdl_escape(*uf) << "\n    }\n";
             bool is_vision = (p.flow == "xtls-rprx-vision" && p.transport.empty());
             bool is_xhttp = (p.transport == "xhttp");
+            bool has_enc = !p.vless_encryption.empty() && lower_ascii(p.vless_encryption) != "none";
             if (is_vision) os << "    flow \"xtls-rprx-vision\"\n";
-            if (p.tls_enabled || !is_xhttp || !p.reality_public_key.empty()) {
+            if (has_enc) os << "    encryption " << kdl_escape(p.vless_encryption) << '\n';
+            if (p.tls_enabled || (!is_xhttp && !has_enc) || !p.reality_public_key.empty()) {
                 if (auto ok = emit_tls_block(os, p, write_secret, fallback_ca,
                         p.transport.empty() || is_xhttp,
                         !is_vision && p.reality_public_key.empty() && !is_xhttp, true, true); !ok)

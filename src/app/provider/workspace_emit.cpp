@@ -65,6 +65,8 @@ namespace provider::ws_detail {
                         return std::unexpected("invalid Reality short_id on " + std::string(tag));
                     os << "        short-id " << kdl_quote(sid) << '\n';
                 }
+                if (!t.reality_mldsa65_verify.empty())
+                    os << "        mldsa65-verify " << kdl_quote(t.reality_mldsa65_verify) << '\n';
                 os << "      }\n";
             } else if (allow_rpk && !n.extra.masque_remote_public_key.empty()) {
                 os << "      verify #true\n";
@@ -280,12 +282,14 @@ namespace provider::ws_detail {
             bool is_xhttp = (tr == "xhttp" || tr == "splithttp");
             bool is_h3 = is_xhttp && lower_ascii(n.transport.xhttp_protocol) == "h3";
             bool is_vision = (n.flow == "xtls-rprx-vision" && tr.empty());
+            bool has_enc = !n.encryption.empty() && lower_ascii(n.encryption) != "none";
             if (is_vision) os << "    flow \"xtls-rprx-vision\"\n";
+            if (has_enc) os << "    encryption " << kdl_quote(n.encryption) << '\n';
             auto pe = lower_ascii(n.packet_encoding);
             if (!is_vision && !is_xhttp && tr != "grpc" && (pe == "xudp" || pe == "packetaddr" || pe == "fixed"))
                 os << "    packet-encoding " << kdl_quote(pe) << '\n';
             bool allow_reality = tr.empty() || (is_xhttp && !is_h3);
-            if (n.tls.enabled || !is_xhttp || !n.tls.reality_public_key.empty() || is_h3) {
+            if (n.tls.enabled || (!is_xhttp && !has_enc) || !n.tls.reality_public_key.empty() || is_h3) {
                 if (auto ok = emit_tls(ctx, os, n, tag, allow_reality,
                         !is_vision && n.tls.reality_public_key.empty() && !is_xhttp, true, true, !is_h3); !ok)
                     return std::unexpected(ok.error());

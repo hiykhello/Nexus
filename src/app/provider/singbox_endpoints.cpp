@@ -142,6 +142,8 @@ namespace provider::detail {
         if (auto* real = tls->get("reality"); real && real->get("enabled") && real->get("enabled")->as_bool()) {
             if (auto* pk = real->get("public_key")) p.reality_public_key = pk->as_str();
             if (auto* sid = real->get("short_id")) p.reality_short_id = sid->as_str();
+            if (auto* mv = real->get("mldsa65_verify")) p.reality_mldsa65_verify = mv->as_str();
+            else if (auto* pqv = real->get("pqv")) p.reality_mldsa65_verify = pqv->as_str();
         }
         if (p.tls_enabled && p.sni.empty()) p.sni = p.host;
         return {};

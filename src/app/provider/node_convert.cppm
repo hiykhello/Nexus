@@ -65,9 +65,11 @@ export namespace provider {
             case ProxyProtocol::masque_client:
                 uses_ca = p.masque_remote_public_key.empty();
                 break;
-            case ProxyProtocol::vless:
-                uses_ca = (p.tls_enabled || p.transport != "xhttp") && p.reality_public_key.empty();
+            case ProxyProtocol::vless: {
+                bool has_enc = !p.vless_encryption.empty() && p.vless_encryption != "none";
+                uses_ca = (p.tls_enabled || (p.transport != "xhttp" && !has_enc)) && p.reality_public_key.empty();
                 break;
+            }
             case ProxyProtocol::http_connect:
                 uses_ca = p.tls_enabled;
                 break;
@@ -99,6 +101,7 @@ export namespace provider {
         else n.password = p.secret;
         n.method = p.method;
         n.flow = p.flow;
+        n.encryption = p.vless_encryption;
         if (p.protocol == ProxyProtocol::shadowsocks && p.uot) n.packet_encoding = "uot";
         n.tls.enabled = p.tls_enabled;
         n.tls.sni = p.sni;
@@ -113,6 +116,7 @@ export namespace provider {
         else n.tls.cert_sha256 = p.certificate_sha256;
         n.tls.reality_public_key = p.reality_public_key;
         n.tls.reality_short_id = p.reality_short_id;
+        n.tls.reality_mldsa65_verify = p.reality_mldsa65_verify;
         if (p.ech_dns) n.tls.ech_mode = "dns";
         else if (!p.ech_config_pem.empty()) { n.tls.ech_mode = "config"; n.tls.ech_config = p.ech_config_pem; }
         else if (!p.ech_config_file.empty()) { n.tls.ech_mode = "config"; n.tls.ech_config = p.ech_config_file; }

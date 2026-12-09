@@ -293,6 +293,8 @@ namespace provider::detail {
 
             if (type == "vless") {
                 p.protocol = ProxyProtocol::vless; p.secret = get_str(ob, "uuid"); p.flow = get_str(ob, "flow");
+                if (auto enc = get_str(ob, "encryption"); !enc.empty() && lower_ascii(enc) != "none")
+                    p.vless_encryption = std::move(enc);
             } else if (type == "trojan") {
                 p.protocol = ProxyProtocol::trojan; p.secret = get_str(ob, "password");
             } else if (type == "shadowsocks") {

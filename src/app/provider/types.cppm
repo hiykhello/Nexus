@@ -81,7 +81,8 @@ export namespace provider {
         std::string ws_early_data_header_name;
         std::uint32_t grpc_idle_timeout_ms = 0, grpc_ping_timeout_ms = 0;
         bool grpc_permit_without_stream = false;
-        std::string reality_public_key, reality_short_id;
+        std::string reality_public_key, reality_short_id, reality_mldsa65_verify;
+        std::string vless_encryption;
         bool udp = true, uot = false;
         std::string obfs, obfs_password, obfs_uri;
         std::string hy2_ports;

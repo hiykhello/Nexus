@@ -14,17 +14,17 @@ namespace provider {
     namespace {
         auto tier1_key(WorkspaceOutbound const& o) -> std::string {
             auto const& n = o.node;
-            return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 lower_ascii(n.protocol), lower_ascii(n.server), n.port, n.username, n.password,
-                lower_ascii(n.method), n.flow, lower_ascii(n.tls.sni), n.tls.reality_public_key,
-                lower_ascii(n.transport.type), n.transport.path, n.transport.service_name, o.name);
+                lower_ascii(n.method), n.flow, n.encryption, lower_ascii(n.tls.sni), n.tls.reality_public_key,
+                n.tls.reality_mldsa65_verify, lower_ascii(n.transport.type), n.transport.path, n.transport.service_name, o.name);
         }
         auto tier2_key(WorkspaceOutbound const& o) -> std::string {
             auto const& n = o.node;
-            return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 lower_ascii(n.protocol), lower_ascii(n.server), n.port, n.username, n.password,
-                lower_ascii(n.method), n.flow, lower_ascii(n.tls.sni), n.tls.reality_public_key,
-                lower_ascii(n.transport.type), n.transport.path, n.transport.service_name);
+                lower_ascii(n.method), n.flow, n.encryption, lower_ascii(n.tls.sni), n.tls.reality_public_key,
+                n.tls.reality_mldsa65_verify, lower_ascii(n.transport.type), n.transport.path, n.transport.service_name);
         }
         auto tier3_key(WorkspaceOutbound const& o) -> std::string {
             auto const& n = o.node;

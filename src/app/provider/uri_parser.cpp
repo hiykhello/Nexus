@@ -218,6 +218,11 @@ namespace provider {
         out.flow = qget({"flow"});
         out.reality_public_key = qget({"pbk"});
         out.reality_short_id = qget({"sid"});
+        out.reality_mldsa65_verify = qget({"pqv", "mldsa65verify", "mldsa65-verify"});
+        if (out.protocol == ProxyProtocol::vless) {
+            auto enc = qget({"encryption"});
+            if (!enc.empty() && lower_ascii(enc) != "none") out.vless_encryption = std::move(enc);
+        }
         if (is_truthy(qget({"insecure", "allowinsecure"}))) out.skip_cert_verify = true;
         auto sec = lower_ascii(qget({"security"}));
         if (sec == "none") out.tls_enabled = false;

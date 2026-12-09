@@ -58,6 +58,8 @@ namespace provider::detail {
                 p.protocol = ProxyProtocol::vless;
                 p.secret = item.get("uuid") ? item.get("uuid")->as_str() : std::string{};
                 p.flow = item.get("flow") ? item.get("flow")->as_str() : std::string{};
+                if (auto* enc = item.get("encryption"); enc && !enc->as_str().empty() && lower_ascii(enc->as_str()) != "none")
+                    p.vless_encryption = enc->as_str();
                 p.tls_enabled = item.get("tls") ? item.get("tls")->as_bool(true) : true;
             } else if (kind == "trojan") {
                 p.protocol = ProxyProtocol::trojan;
@@ -157,6 +159,8 @@ namespace provider::detail {
             if (auto* ro = item.get("reality-opts")) {
                 if (auto* pk = ro->get("public-key")) p.reality_public_key = pk->as_str();
                 if (auto* sid = ro->get("short-id")) p.reality_short_id = sid->as_str();
+                if (auto* mv = ro->get("mldsa65-verify")) p.reality_mldsa65_verify = mv->as_str();
+                else if (auto* pqv = ro->get("pqv")) p.reality_mldsa65_verify = pqv->as_str();
             }
             if (auto* net = item.get("network")) {
                 auto nt = lower_ascii(net->as_str());

@@ -12,7 +12,7 @@ export namespace provider {
         bool enabled = true;
         std::string sni, fingerprint, key_exchange, ca_pem;
         std::vector<std::string> cert_sha256;
-        std::string reality_public_key, reality_short_id;
+        std::string reality_public_key, reality_short_id, reality_mldsa65_verify;
         std::string ech_mode, ech_config, ech_query_server_name;
         bool fragment = false, record_fragment = false;
         std::vector<std::string> alpn;
@@ -116,6 +116,7 @@ export namespace provider {
         std::string password;
         std::string method;
         std::string flow;
+        std::string encryption;
         std::string packet_encoding;
         WorkspaceTls tls{};
         WorkspaceTransport transport{};
