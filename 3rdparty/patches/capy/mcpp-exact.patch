@@ -1,5 +1,5 @@
---- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffer_copy.hpp
-+++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffer_copy.hpp
+--- a/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers/buffer_copy.hpp
++++ b/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers/buffer_copy.hpp
 @@ -23,7 +23,8 @@
  
      @functionobject
@@ -21,8 +21,8 @@
  
  } // capy
  } // boost
---- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffers_front.hpp
-+++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers/buffers_front.hpp
+--- a/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers/buffers_front.hpp
++++ b/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers/buffers_front.hpp
 @@ -30,7 +30,8 @@
  
      @functionobject
@@ -44,8 +44,8 @@
  
  } // capy
  } // boost
---- a/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers.hpp
-+++ b/capy-be9bdecfa38088914e073ded864a3199a280a47d/include/boost/capy/buffers.hpp
+--- a/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers.hpp
++++ b/capy-05904f6caeab83cf5ed046ff2538e611a1d6c3fc/include/boost/capy/buffers.hpp
 @@ -368,7 +368,8 @@
  
      @functionobject

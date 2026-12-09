@@ -37,13 +37,13 @@ version = "1.2.1"
 source  = "index+mcpplibs@1.2.1"
 hash    = "fnv1a:2019e4d0974c138b"
 
-[package."capy+pbe6fac67c1c5"]
+[package."capy+p43a84606d5d8"]
 namespace = "mcpplibs"
-version = "0.2.20"
-source  = "index+mcpplibs@0.2.20"
-hash    = "fnv1a:4544f6d39068c4e9"
-variant = "be6fac67c1c5ec0dc9930ff8666dc33b9e1a68cb71c85d1a2770e84eb61d4a8a"
-patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:56eff1a5c80f8eb999d1b5958e700ab85103a622937179265a8db5ec0b8351dd"]
+version = "0.2.21"
+source  = "index+mcpplibs@0.2.21"
+hash    = "fnv1a:2a3e019ed75bd091"
+variant = "43a84606d5d83efdc9d02fc94cc6abb3d28afdc398e8b49ef8ea64b3901d8d98"
+patches = ["../../3rdparty/patches/capy/mcpp-exact.patch#sha256:ea4c582370c961a75865fa864263f490bece6a9616aafb9352aeac29a0240cea"]
 
 [package."corosio+pd8a9f165c5eb"]
 namespace = "mcpplibs"
