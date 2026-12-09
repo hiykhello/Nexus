@@ -10,10 +10,11 @@ export namespace acme {
 
     class EcAccountKey {
         std::string private_pem_;
-        std::array<std::uint8_t, 32> x_{};
-        std::array<std::uint8_t, 32> y_{};
-        EcAccountKey(std::string pem, std::array<std::uint8_t, 32> x, std::array<std::uint8_t, 32> y) noexcept
-            : private_pem_(std::move(pem)), x_(x), y_(y) {}
+        KeyType key_type_ = KeyType::p256;
+        std::vector<std::uint8_t> x_{};
+        std::vector<std::uint8_t> y_{};
+        EcAccountKey(std::string pem, KeyType kt, std::vector<std::uint8_t> x, std::vector<std::uint8_t> y) noexcept
+            : private_pem_(std::move(pem)), key_type_(kt), x_(std::move(x)), y_(std::move(y)) {}
         auto cleanse() noexcept -> void {
             if (!private_pem_.empty())
                 crypto::cleanse({reinterpret_cast<std::uint8_t*>(private_pem_.data()), private_pem_.size()});
@@ -21,24 +22,29 @@ export namespace acme {
     public:
         EcAccountKey(EcAccountKey const&) = default;
         auto operator=(EcAccountKey const& other) -> EcAccountKey& {
-            if (this != &other) { cleanse(); private_pem_ = other.private_pem_; x_ = other.x_; y_ = other.y_; }
+            if (this != &other) { cleanse(); private_pem_ = other.private_pem_; key_type_ = other.key_type_; x_ = other.x_; y_ = other.y_; }
             return *this;
         }
         EcAccountKey(EcAccountKey&& other) noexcept
-            : private_pem_(std::move(other.private_pem_)), x_(other.x_), y_(other.y_) {}
+            : private_pem_(std::move(other.private_pem_)), key_type_(other.key_type_), x_(std::move(other.x_)), y_(std::move(other.y_)) {}
         auto operator=(EcAccountKey&& other) noexcept -> EcAccountKey& {
-            if (this != &other) { cleanse(); private_pem_ = std::move(other.private_pem_); x_ = other.x_; y_ = other.y_; }
+            if (this != &other) { cleanse(); private_pem_ = std::move(other.private_pem_); key_type_ = other.key_type_; x_ = std::move(other.x_); y_ = std::move(other.y_); }
             return *this;
         }
         ~EcAccountKey() { cleanse(); }
+        [[nodiscard]] static auto generate(KeyType key_type) -> std::expected<EcAccountKey, std::string>;
         [[nodiscard]] static auto generate_p256() -> std::expected<EcAccountKey, std::string>;
+        [[nodiscard]] static auto generate_p384() -> std::expected<EcAccountKey, std::string>;
         [[nodiscard]] static auto from_pem(std::string_view pem) -> std::expected<EcAccountKey, std::string>;
         [[nodiscard]] auto to_pem() const noexcept -> std::string_view { return private_pem_; }
+        [[nodiscard]] auto key_type() const noexcept -> KeyType { return key_type_; }
+        [[nodiscard]] auto jws_alg() const noexcept -> std::string_view { return key_type_ == KeyType::p384 ? "ES384" : "ES256"; }
         [[nodiscard]] auto jwk_json() const -> std::string;
         [[nodiscard]] auto jwk_thumbprint() const -> std::expected<std::string, std::string>;
         [[nodiscard]] auto key_authorization(std::string_view token) const -> std::expected<std::string, std::string>;
         [[nodiscard]] auto dns01_txt_value(std::string_view token) const -> std::expected<std::string, std::string>;
         [[nodiscard]] auto tls_alpn01_digest(std::string_view token) const -> std::expected<std::array<std::uint8_t, 32>, std::string>;
+        [[nodiscard]] auto sign_raw(std::span<std::uint8_t const> msg) const -> std::expected<std::vector<std::uint8_t>, std::string>;
         [[nodiscard]] auto sign_es256_raw(std::span<std::uint8_t const> msg) const -> std::expected<std::array<std::uint8_t, 64>, std::string>;
     };
 
@@ -69,7 +75,10 @@ export namespace acme {
             if (!key_pem.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(key_pem.data()), key_pem.size()});
         }
     };
+    [[nodiscard]] auto generate_csr(std::span<std::string const> domains, KeyType key_type = KeyType::p256)
+        -> std::expected<GeneratedCsr, std::string>;
     [[nodiscard]] auto generate_csr_p256(std::span<std::string const> domains) -> std::expected<GeneratedCsr, std::string>;
+    [[nodiscard]] auto generate_csr_p384(std::span<std::string const> domains) -> std::expected<GeneratedCsr, std::string>;
 
     struct AlpnValidationCert {
         std::string cert_pem;

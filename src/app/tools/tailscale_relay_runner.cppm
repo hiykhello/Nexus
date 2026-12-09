@@ -56,7 +56,12 @@ export namespace cli::tailscale_endpoint::runner_detail {
         std::span<PreparedRelay const> relays;
         crypto::X25519Private const& node_identity;
         std::shared_ptr<EndpointServices> services;
-        ds::DerpMapSelector selector{};
+        ds::DerpMapSelector selector{ds::SelectorOptions{
+            .home_hysteresis_ratio = 0.85,
+            .home_hysteresis_min_delta = std::chrono::milliseconds(5),
+            .home_min_dwell = std::chrono::seconds(15),
+            .rtt_ewma_alpha = 0.35,
+        }};
         PreparedRelay const* selected_static = nullptr;
         PreparedRelay const* home_static = nullptr;
         std::vector<PreparedRelay const*> authorized_static{};

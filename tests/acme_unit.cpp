@@ -300,6 +300,39 @@ int main() {
         assert(!res.has_value() && !stuck_srv.finalized && !store.current());
     }
 
-    std::println("ACME unit tests (HTTP-01 / TLS-ALPN-01 / DNS-01 / CSR / R6 P1-3 / R6 P2-3) passed");
+    // Phase 4: ACME P-384 account key (ES384 JWS) & P-384 leaf CSR rotation end-to-end.
+    {
+        auto p384 = acme::EcAccountKey::generate_p384();
+        assert(p384.has_value() && p384->key_type() == acme::KeyType::p384 && p384->jws_alg() == "ES384");
+        assert(p384->jwk_json().contains("\"crv\":\"P-384\""));
+        auto reloaded = acme::EcAccountKey::from_pem(p384->to_pem());
+        assert(reloaded.has_value() && reloaded->key_type() == acme::KeyType::p384 &&
+               reloaded->jwk_json() == p384->jwk_json());
+        auto sig = reloaded->sign_raw({reinterpret_cast<std::uint8_t const*>("es384-test"), 10});
+        assert(sig.has_value() && sig->size() == 96);
+        auto jws = acme::sign_jws(*reloaded, "https://mock.acme/order", "n-p384", "{}");
+        assert(jws.has_value() && jws->contains("\"protected\""));
+        std::vector<std::string> p384_domains{"p384.example.com"};
+        auto csr384 = acme::generate_csr_p384(p384_domains);
+        assert(csr384.has_value() && !csr384->csr_der_base64url.empty() && !csr384->key_pem.empty());
+
+        std::filesystem::remove_all(tmp_dir);
+        MockAcmeServer p384_srv{};
+        acme::CertificateStore store;
+        acme::AcmeConfig cfg{
+            .directory_url = "https://mock.acme/dir", .domains = {"edge.example.com"},
+            .email = "ops@example.com", .challenge = acme::ChallengeType::http01,
+            .state_dir = tmp_dir, .renew_before_seconds = 3600, .poll_initial_backoff_ms = 0,
+            .key_type = acme::KeyType::p384,
+        };
+        acme::ChallengeHooks hooks{.publish_http01 = [&](std::string_view, std::string_view) { return true; }};
+        auto issued = acme::ensure_certificate(cfg, store, *reloaded,
+            [&](acme::HttpRequest const& req) { return p384_srv.exchange(req); }, hooks, now_ep);
+        assert(issued.has_value() && *issued && store.current() != nullptr);
+        assert(acme::verify_cert_key_pair(store.current()->cert_pem, store.current()->key_pem).has_value());
+        std::filesystem::remove_all(tmp_dir);
+    }
+
+    std::println("ACME unit tests (HTTP-01 / TLS-ALPN-01 / DNS-01 / CSR P-256 & P-384 / R6 P1-3 / R6 P2-3) passed");
     return 0;
 }

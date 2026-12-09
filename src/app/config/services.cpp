@@ -123,22 +123,25 @@ namespace config {
                 auto das = opt_str_prop(child, "dns01-access-key-secret-file", cfg.dns01_access_key_secret_file);
                 auto ek = opt_str_prop(child, "eab-kid", cfg.eab_kid);
                 auto eh = opt_str_prop(child, "eab-hmac-file", cfg.eab_hmac_file);
+                auto kt = opt_str_prop(child, "key-type", cfg.key_type);
                 std::uint64_t hlp = cfg.http_listen_port, alp = cfg.tls_alpn_listen_port;
                 std::uint64_t rbs = static_cast<std::uint64_t>(cfg.renew_before_seconds), cim = cfg.check_interval_ms;
                 auto hlp_s = opt_u64_prop(child, "http-listen-port", hlp);
                 auto alp_s = opt_u64_prop(child, "tls-alpn-listen-port", alp);
                 auto rbs_s = opt_u64_prop(child, "renew-before-seconds", rbs);
                 auto cim_s = opt_u64_prop(child, "check-interval-ms", cim);
-                if (!dir || !em || !ch || !sd || !hlh || !alh || !caf || !dp || !dt || !dak || !das || !ek || !eh ||
+                if (!dir || !em || !ch || !sd || !hlh || !alh || !caf || !dp || !dt || !dak || !das || !ek || !eh || !kt ||
                     !hlp_s || !alp_s || !rbs_s || !cim_s)
                     return error("invalid acme property");
-                expected += *dir + *em + *ch + *sd + *hlh + *alh + *caf + *dp + *dt + *dak + *das + *ek + *eh +
+                expected += *dir + *em + *ch + *sd + *hlh + *alh + *caf + *dp + *dt + *dak + *das + *ek + *eh + *kt +
                             *hlp_s + *alp_s + *rbs_s + *cim_s;
                 if (child.properties.size() != expected || cfg.directory_url.empty() || cfg.state_dir.empty() ||
                     !cfg.state_dir.starts_with('/') || hlp > 65535 || alp > 65535 || !cim)
                     return error("acme requires directory-url and absolute state-dir");
                 if (cfg.challenge != "http-01" && cfg.challenge != "tls-alpn-01" && cfg.challenge != "dns-01")
                     return error("invalid acme challenge type");
+                if (cfg.key_type != "p256" && cfg.key_type != "p384")
+                    return error("acme key-type must be p256 or p384");
                 cfg.http_listen_port = static_cast<std::uint16_t>(hlp);
                 cfg.tls_alpn_listen_port = static_cast<std::uint16_t>(alp);
                 cfg.renew_before_seconds = static_cast<std::int64_t>(rbs);

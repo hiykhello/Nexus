@@ -40,23 +40,33 @@ namespace acme {
             return std::string(mem->data, mem->length);
         }
 
-        auto ec_coords(EC_KEY const* ec, std::array<std::uint8_t, 32>& x, std::array<std::uint8_t, 32>& y) -> bool {
+        auto ec_coords(EC_KEY const* ec, KeyType& key_type, std::vector<std::uint8_t>& x, std::vector<std::uint8_t>& y) -> bool {
             auto const* group = EC_KEY_get0_group(ec);
             auto const* pub = EC_KEY_get0_public_key(ec);
-            if (!group || !pub || EC_GROUP_get_curve_name(group) != NID_X9_62_prime256v1) return false;
+            if (!group || !pub) return false;
+            int nid = EC_GROUP_get_curve_name(group);
+            std::size_t coord_len = 0;
+            if (nid == NID_X9_62_prime256v1) { key_type = KeyType::p256; coord_len = 32; }
+            else if (nid == NID_secp384r1) { key_type = KeyType::p384; coord_len = 48; }
+            else return false;
+            x.assign(coord_len, 0);
+            y.assign(coord_len, 0);
             SslPtr<BIGNUM, BN_free> bx(BN_new()), by(BN_new());
             if (!bx || !by || !EC_POINT_get_affine_coordinates_GFp(group, pub, bx.get(), by.get(), nullptr)) return false;
             return BN_bn2bin_padded(x.data(), x.size(), bx.get()) && BN_bn2bin_padded(y.data(), y.size(), by.get());
         }
 
-        auto make_p256_evp() -> SslPtr<EVP_PKEY, EVP_PKEY_free> {
-            SslPtr<EC_KEY, EC_KEY_free> ec(EC_KEY_new_by_curve_name(NID_X9_62_prime256v1));
+        auto make_ec_evp(KeyType key_type) -> SslPtr<EVP_PKEY, EVP_PKEY_free> {
+            int nid = key_type == KeyType::p384 ? NID_secp384r1 : NID_X9_62_prime256v1;
+            SslPtr<EC_KEY, EC_KEY_free> ec(EC_KEY_new_by_curve_name(nid));
             if (!ec || !EC_KEY_generate_key(ec.get())) return SslPtr<EVP_PKEY, EVP_PKEY_free>{};
             SslPtr<EVP_PKEY, EVP_PKEY_free> pkey(EVP_PKEY_new());
             if (!pkey || !EVP_PKEY_assign_EC_KEY(pkey.get(), ec.ptr)) return SslPtr<EVP_PKEY, EVP_PKEY_free>{};
             ec.ptr = nullptr;
             return pkey;
         }
+
+        auto make_p256_evp() -> SslPtr<EVP_PKEY, EVP_PKEY_free> { return make_ec_evp(KeyType::p256); }
 
         auto key_to_pem(EVP_PKEY* pkey) -> std::expected<std::string, std::string> {
             SslPtr<BIO, BIO_free> bio(BIO_new(BIO_s_mem()));
@@ -106,14 +116,23 @@ namespace acme {
         return out;
     }
 
-    auto EcAccountKey::generate_p256() -> std::expected<EcAccountKey, std::string> {
-        auto pkey = make_p256_evp();
-        if (!pkey) return std::unexpected("P-256 keygen failed");
+    auto EcAccountKey::generate(KeyType key_type) -> std::expected<EcAccountKey, std::string> {
+        auto pkey = make_ec_evp(key_type);
+        if (!pkey) return std::unexpected(key_type == KeyType::p384 ? "P-384 keygen failed" : "P-256 keygen failed");
         auto pem = key_to_pem(pkey.get());
         if (!pem) return std::unexpected(pem.error());
-        std::array<std::uint8_t, 32> x{}, y{};
-        if (!ec_coords(EVP_PKEY_get0_EC_KEY(pkey.get()), x, y)) return std::unexpected("invalid EC coords");
-        return EcAccountKey(std::move(*pem), x, y);
+        KeyType detected = key_type;
+        std::vector<std::uint8_t> x, y;
+        if (!ec_coords(EVP_PKEY_get0_EC_KEY(pkey.get()), detected, x, y)) return std::unexpected("invalid EC coords");
+        return EcAccountKey(std::move(*pem), detected, std::move(x), std::move(y));
+    }
+
+    auto EcAccountKey::generate_p256() -> std::expected<EcAccountKey, std::string> {
+        return generate(KeyType::p256);
+    }
+
+    auto EcAccountKey::generate_p384() -> std::expected<EcAccountKey, std::string> {
+        return generate(KeyType::p384);
     }
 
     auto EcAccountKey::from_pem(std::string_view pem) -> std::expected<EcAccountKey, std::string> {
@@ -121,14 +140,16 @@ namespace acme {
         if (!bio) return std::unexpected("BIO alloc failed");
         SslPtr<EVP_PKEY, EVP_PKEY_free> pkey(PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr));
         if (!pkey || EVP_PKEY_id(pkey.get()) != EVP_PKEY_EC) return std::unexpected("not an EC private key");
-        std::array<std::uint8_t, 32> x{}, y{};
-        if (!ec_coords(EVP_PKEY_get0_EC_KEY(pkey.get()), x, y)) return std::unexpected("not a P-256 key");
-        return EcAccountKey(std::string(pem), x, y);
+        KeyType kt = KeyType::p256;
+        std::vector<std::uint8_t> x, y;
+        if (!ec_coords(EVP_PKEY_get0_EC_KEY(pkey.get()), kt, x, y)) return std::unexpected("not a P-256 or P-384 key");
+        return EcAccountKey(std::string(pem), kt, std::move(x), std::move(y));
     }
 
     auto EcAccountKey::jwk_json() const -> std::string {
-        return std::format("{{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"{}\",\"y\":\"{}\"}}",
-                           base64url_encode(x_), base64url_encode(y_));
+        std::string_view crv = key_type_ == KeyType::p384 ? "P-384" : "P-256";
+        return std::format("{{\"crv\":\"{}\",\"kty\":\"EC\",\"x\":\"{}\",\"y\":\"{}\"}}",
+                           crv, base64url_encode(x_), base64url_encode(y_));
     }
 
     auto EcAccountKey::jwk_thumbprint() const -> std::expected<std::string, std::string> {
@@ -156,22 +177,37 @@ namespace acme {
         return sha256_bytes(std::span(reinterpret_cast<std::uint8_t const*>(ka->data()), ka->size()));
     }
 
-    auto EcAccountKey::sign_es256_raw(std::span<std::uint8_t const> msg) const -> std::expected<std::array<std::uint8_t, 64>, std::string> {
-        auto digest = sha256_bytes(msg);
-        if (!digest) return std::unexpected(digest.error());
+    auto EcAccountKey::sign_raw(std::span<std::uint8_t const> msg) const -> std::expected<std::vector<std::uint8_t>, std::string> {
+        std::array<std::uint8_t, 48> digest_buf{};
+        std::size_t const coord_len = key_type_ == KeyType::p384 ? 48u : 32u;
+        if (key_type_ == KeyType::p384) {
+            if (!SHA384(msg.data(), msg.size(), digest_buf.data())) return std::unexpected("SHA384 failed");
+        } else {
+            if (!SHA256(msg.data(), msg.size(), digest_buf.data())) return std::unexpected("SHA256 failed");
+        }
         SslPtr<BIO, BIO_free> bio(BIO_new_mem_buf(private_pem_.data(), static_cast<int>(private_pem_.size())));
         SslPtr<EVP_PKEY, EVP_PKEY_free> pkey(bio ? PEM_read_bio_PrivateKey(bio.get(), nullptr, nullptr, nullptr) : nullptr);
         EC_KEY* ec = pkey ? EVP_PKEY_get0_EC_KEY(pkey.get()) : nullptr;
         if (!ec) return std::unexpected("failed to reload signing key");
-        SslPtr<ECDSA_SIG, ECDSA_SIG_free> sig(ECDSA_do_sign(digest->data(), static_cast<int>(digest->size()), ec));
+        SslPtr<ECDSA_SIG, ECDSA_SIG_free> sig(ECDSA_do_sign(digest_buf.data(), static_cast<int>(coord_len), ec));
         if (!sig) return std::unexpected("ECDSA_do_sign failed");
         BIGNUM const* r = nullptr;
         BIGNUM const* s = nullptr;
         ECDSA_SIG_get0(sig.get(), &r, &s);
-        std::array<std::uint8_t, 64> raw{};
-        if (!BN_bn2bin_padded(raw.data(), 32, r) || !BN_bn2bin_padded(raw.data() + 32, 32, s))
-            return std::unexpected("ES256 signature encoding failed");
+        std::vector<std::uint8_t> raw(coord_len * 2u, 0);
+        if (!BN_bn2bin_padded(raw.data(), coord_len, r) || !BN_bn2bin_padded(raw.data() + coord_len, coord_len, s))
+            return std::unexpected("ECDSA signature encoding failed");
         return raw;
+    }
+
+    auto EcAccountKey::sign_es256_raw(std::span<std::uint8_t const> msg) const -> std::expected<std::array<std::uint8_t, 64>, std::string> {
+        if (key_type_ != KeyType::p256) return std::unexpected("sign_es256_raw requires a P-256 key");
+        auto raw = sign_raw(msg);
+        if (!raw) return std::unexpected(raw.error());
+        if (raw->size() != 64) return std::unexpected("unexpected ES256 signature length");
+        std::array<std::uint8_t, 64> out{};
+        std::ranges::copy(*raw, out.begin());
+        return out;
     }
 
     auto sign_jws(EcAccountKey const& key, std::string_view url, std::string_view nonce,
@@ -179,13 +215,14 @@ namespace acme {
         if (url.empty() || nonce.empty() || !valid_jws_header_value(url) || !valid_jws_header_value(nonce) ||
             (!kid.empty() && !valid_jws_header_value(kid)))
             return std::unexpected("invalid JWS protected header field");
+        auto const alg = key.jws_alg();
         std::string protected_json = kid.empty()
-            ? std::format("{{\"alg\":\"ES256\",\"jwk\":{},\"nonce\":\"{}\",\"url\":\"{}\"}}", key.jwk_json(), nonce, url)
-            : std::format("{{\"alg\":\"ES256\",\"kid\":\"{}\",\"nonce\":\"{}\",\"url\":\"{}\"}}", kid, nonce, url);
+            ? std::format("{{\"alg\":\"{}\",\"jwk\":{},\"nonce\":\"{}\",\"url\":\"{}\"}}", alg, key.jwk_json(), nonce, url)
+            : std::format("{{\"alg\":\"{}\",\"kid\":\"{}\",\"nonce\":\"{}\",\"url\":\"{}\"}}", alg, kid, nonce, url);
         auto prot_b64 = base64url_encode(std::span(reinterpret_cast<std::uint8_t const*>(protected_json.data()), protected_json.size()));
         auto pay_b64 = base64url_encode(std::span(reinterpret_cast<std::uint8_t const*>(payload_json.data()), payload_json.size()));
         auto signing_input = prot_b64 + "." + pay_b64;
-        auto sig = key.sign_es256_raw(std::span(reinterpret_cast<std::uint8_t const*>(signing_input.data()), signing_input.size()));
+        auto sig = key.sign_raw(std::span(reinterpret_cast<std::uint8_t const*>(signing_input.data()), signing_input.size()));
         if (!sig) return std::unexpected(sig.error());
         return std::format("{{\"protected\":\"{}\",\"payload\":\"{}\",\"signature\":\"{}\"}}",
                            prot_b64, pay_b64, base64url_encode(*sig));
@@ -213,11 +250,11 @@ namespace acme {
                            prot_b64, pay_b64, base64url_encode(*mac));
     }
 
-    auto generate_csr_p256(std::span<std::string const> domains) -> std::expected<GeneratedCsr, std::string> {
+    auto generate_csr(std::span<std::string const> domains, KeyType key_type) -> std::expected<GeneratedCsr, std::string> {
         if (domains.empty()) return std::unexpected("ACME CSR requires at least one domain");
         for (auto const& d : domains)
             if (!valid_san_domain(d)) return std::unexpected("invalid ACME CSR domain");
-        auto pkey = make_p256_evp();
+        auto pkey = make_ec_evp(key_type);
         if (!pkey) return std::unexpected("leaf keygen failed");
         auto pem = key_to_pem(pkey.get());
         if (!pem) return std::unexpected(pem.error());
@@ -241,7 +278,8 @@ namespace acme {
         if (!ext || !exts || !sk_X509_EXTENSION_push(exts.get(), ext.ptr))
             return std::unexpected("SAN extension build failed");
         ext.ptr = nullptr;
-        if (!X509_REQ_add_extensions(req.get(), exts.get()) || !X509_REQ_sign(req.get(), pkey.get(), EVP_sha256()))
+        EVP_MD const* md = key_type == KeyType::p384 ? EVP_sha384() : EVP_sha256();
+        if (!X509_REQ_add_extensions(req.get(), exts.get()) || !X509_REQ_sign(req.get(), pkey.get(), md))
             return std::unexpected("CSR signing failed");
 
         int len = i2d_X509_REQ(req.get(), nullptr);
@@ -250,6 +288,14 @@ namespace acme {
         unsigned char* p = der.data();
         if (i2d_X509_REQ(req.get(), &p) != len) return std::unexpected("CSR DER write failed");
         return GeneratedCsr{base64url_encode(der), std::move(*pem)};
+    }
+
+    auto generate_csr_p256(std::span<std::string const> domains) -> std::expected<GeneratedCsr, std::string> {
+        return generate_csr(domains, KeyType::p256);
+    }
+
+    auto generate_csr_p384(std::span<std::string const> domains) -> std::expected<GeneratedCsr, std::string> {
+        return generate_csr(domains, KeyType::p384);
     }
 
     auto generate_alpn01_cert(std::string_view domain, std::array<std::uint8_t, 32> const& acme_digest)

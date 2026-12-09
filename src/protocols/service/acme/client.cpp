@@ -291,7 +291,7 @@ namespace acme {
             if (!ack || ack->status >= 300) return std::unexpected("ACME challenge trigger failed");
         }
 
-        auto csr = generate_csr_p256(cfg.domains);
+        auto csr = generate_csr(cfg.domains, cfg.key_type);
         if (!csr) return std::unexpected(csr.error());
 
         // Unified state-machine order polling with bounded exponential backoff and overall deadline.

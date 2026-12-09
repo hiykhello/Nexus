@@ -34,11 +34,11 @@
 
 | 上游仓库 | 跟踪分支 | 当前水位 Commit | 已落地对照基线 | 待追踪候选项（验证稳定后直修接入） |
 | --- | --- | --- | --- | --- |
-| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `10f38883`（2026-12-08 复核） | 7 类顶层 `endpoints`、全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、FakeIP 瞬时写入重试与 TUN FakeIP UDP 代理、EDNS0 标准选项与并发双栈 DNS、`RuntimeRouteMode` 隔离、默认 PQ 浏览器指纹与 pin-only 叶证书验证、Windows Wintun 事件唤醒与即时关闭唤醒 | 新版 Android/Apple NE 睡眠恢复、Tailscale 重认证交互 |
+| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `10f38883`（2026-12-09 复核） | 7 类顶层 `endpoints`、全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、FakeIP 瞬时写入重试与 TUN FakeIP UDP 代理、EDNS0 标准选项与并发双栈 DNS、`RuntimeRouteMode` 隔离、默认 PQ 浏览器指纹与 pin-only 叶证书验证、Windows Wintun 事件唤醒与即时关闭唤醒、Apple NE `sleep`/`wake` 与 Android Doze 退眠唤醒恢复 | Tailscale 重认证交互与后续增量 |
 | **SagerNet/sing-tun** | `dev` | `95b95fdb`（2026-12-06） | 全平台 TUN、`ENOBUFS`/`ENOMEM`/`EINTR` 全链路可恢复读/写、`nftables` `NFT_EXPR_BITWISE` 掩码保留外部 `fwmark`、link-local 绕过与 `include_uids`/路由过滤优先于 53 端口劫持、禁止伪造 FakeIP ICMP 回包 | `strict_route` 禁用协议族不可达规则演进 |
-| **XTLS/Xray-core** | `main` | `919d0ae8`（2026-12-09 落地） | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片、REALITY `ML-DSA-65` 后量子证书签名/验签（`mldsa65-seed-file`/`mldsa65-verify` + `nexus generate mldsa65`）、`VLESS Encryption`（`mlkem768x25519plus` 1-RTT/0-RTT/`native`/`xorpub`/`random` + `nexus generate vless-enc`）、`FinalMask` 正交 TCP/UDP 流量遮罩（`net.finalmask`） | Xray-core 后续 XHTTP / FinalMask / 后量子增量演进 |
+| **XTLS/Xray-core** | `main` | `919d0ae8`（2026-12-09 落地） | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片、REALITY `ML-DSA-65` 后量子证书签名/验签（`mldsa65-seed-file`/`mldsa65-verify` + `nexus generate mldsa65`）、`VLESS Encryption`（`mlkem768x25519plus` 1-RTT/0-RTT/`native`/`xorpub`/`random` + `nexus generate vless-enc`）、`FinalMask` 正交 TCP/UDP 流量遮罩全协议接入（VLESS 入/出站、Trojan、AnyTLS、TUIC QUIC）与 Provider URI/Clash/sing-box/Workspace v2 适配 | Xray-core 后续 XHTTP / FinalMask / 后量子增量演进 |
 | **MetaCubeX/mihomo** | `Alpha` | `88001617`（2026-12-04） | Clash YAML 导入、Provider 刷新、FakeIP 热重载保活、Linux `/proc` `ENOENT`/`ESRCH` 安全扫描、DERP WebSocket 101 严格校验、ShadowTLS v3 多记录 PQ ClientHello、TUIC ECH 重试、切网取消在途 DNS 查询 | `Alpha` 分支后续增量与桌面代理绕过边角 |
-| **tailscale/tailscale** | `main` | `5bab2a00`（2026-12-05） | 零静态 Pin `/key` 引导、动态 `DERPMap`、MagicDNS、DoQ IP-SAN、停机窗口拦截延迟 `MapResponse` / `Device::closed_` / 取消 `/key` 与退避定时器、DERP `CallMeMaybe` 与未知端点动态 NAT 穿透 | 多 Home DERP 抖动抑制、ACME P-384 轮换 |
+| **tailscale/tailscale** | `main` | `5bab2a00`（2026-12-09 落地） | 零静态 Pin `/key` 引导、动态 `DERPMap`、MagicDNS、DoQ IP-SAN、停机窗口拦截延迟 `MapResponse` / `Device::closed_` / 取消 `/key` 与退避定时器、DERP `CallMeMaybe` 与未知端点动态 NAT 穿透、多 Home DERP 抖动抑制（EWMA 平滑 + 最小绝对差值 + 驻留窗口）、ACME P-384 密钥与 CSR 轮换 | 后续 `tailscale/tailscale` 增量演进 |
 | **apernet/hysteria** | `master` | `383bf22f`（2026-11-28） | Salamander、`ngtcp2` / `nghttp3` 承载、端口跳跃、TUN 普通/FakeIP UDP 多包 `QuicProbe` 重组队列、直连 UDP 按流有界域名缓存 | 后续 MTU/PMTU 上游演进 |
 
 ---
@@ -110,3 +110,16 @@
 1. **DNS EDNS0、FakeIP、DoH 与双栈并发**（`5a1c165`）：响应校验与缓存放行常见标准服务端 EDNS0 选项（`COOKIE=10`、`PADDING=12`、`EDE=15`）及 `DO=1`（仍拒绝未知选项与错配 ECS）；本地合成传输（`hosts`/`mdns`/本地 `tailscale`）回显最小 OPT 记录；FakeIP 接受 `AD|CD`/下划线/`DO=1`/入站 EDNS0 并在未配 `ipv6-pool` 时对 `AAAA` 返回合成 `NOERROR/NODATA`；本地 hosts 跳过合法带作用域链路本地 IPv6；DoH 剥离 `Content-Type` 附加参数；`CoalescedDualResolver` 改用 `capy::when_all` 并发执行 `A`/`AAAA` 解析（实测 25ms RTT 场景冷解析延迟 `-49.3%`）。
 2. **路由模式一致性、TUN FakeIP UDP 代理、嗅探与跨平台唤醒**（`5d46b67`）：`RuntimeRouteMode` 在 `select`/健康选路/在线 TUN 重载间保持单一共享指针并挂载至 `endpoint_server`，跨模式切换/重启保留显式 `global-outbound` 并在变更时清空 DNS 缓存，防止 `hijack-dns` 场景下规则级选项泄漏到 `global`/`direct` 模式；支持 IP 目标 TCP 的 `sniff`+`resolve`、纯 UDP 嗅探跳过 TCP 预读、服务端先发端口保留既有嗅探字段；补齐 `TunHost`/`TunFakeIp` 完整 FakeIP UDP 代理出站（含 UoT 封帧、回包地址重写、进程元数据与流量路由记录）与 `find-process` 生效；在 TCP worker、`TunHost`、`Hysteria2Host`、`TuicHost` 全量接入 `TrafficRegistry::set_close_wake` 即时关闭唤醒，并以 Wintun 读事件 + `capy::BoundWake<corosio::io_context>` 替代 Windows `TunEventWait` 空桩。
 3. **默认 PQ 浏览器指纹、pin-only 叶证书验证与协议收口**（`ed6f9dd`）：浏览器/随机 uTLS 指纹未显式指定 `key-exchange` 时默认启用 `X25519MLKEM768`，HTTP CONNECT 与 Naive TLS 尊重配置的 `key-exchange`；`certificate_trust.cpp` 支持自签/无锚叶证书的 pin-only 叶证书/SPKI SHA-256 验证并强制校验有效期（拒绝过期、错钉与仅中间证书命中）；修正固定 UDP 入站与 H3 `CONNECT-UDP` 的 UoT 请求封帧、Mux/H2Mux 停机排空屏障、TUIC/MASQUE/OpenVPN 多候选端点遍历及 Hysteria 2 物理/分层双层静默检查，并统一接入 `WorkerEpoch`/`reap_context`/`pinned_egress` 同时裁剪 22 组死隧道存根。
+
+## 七、Round 4 实查与直修记录（2026-12-09）
+
+完成 Xray-core 后量子与正交遮罩全协议收口，以及 Tailscale / ACME / 移动端睡眠唤醒剩余候选项清零：
+
+1. **Xray-core 后量子与 `FinalMask` 全协议落地**：
+   - REALITY `ML-DSA-65` 后量子证书签名/验签（`mldsa65-seed-file` / `mldsa65-verify` / `nexus generate mldsa65`）；
+   - `VLESS Encryption`（`mlkem768x25519plus` 1-RTT/0-RTT、`native`/`xorpub`/`random`、零 TLS 与 TLS 叠加、`nexus generate vless-enc`）；
+   - 正交 `net.finalmask` 覆盖 VLESS 入/出站、Trojan、AnyTLS（`UnifiedConnector` TCP 分片/`tlshello`/HTTP 头）与 TUIC QUIC（`FinalMaskDatagramPort` 保留无遮罩 UDP GSO 批处理零退化，支持 Salamander + 6 类 UDP 头 + Noise）；
+   - `src/app/provider/` 补齐 URI（`pqv`/`encryption`）、Clash YAML、sing-box JSON 与 Workspace v2 编解码与零 TLS KDL 输出，并通过双进程全链路 6 场景 E2E（`tests/vless_pq_finalmask_e2e.py`）与 `tests/provider_pq_vless_unit.cpp` 验证。
+2. **Tailscale 多 Home DERP 抖动抑制**（`src/protocols/vpn/tailscale/derp_selector.{cppm,cpp}`）：新增 EWMA RTT 平滑（`rtt_ewma_alpha = 0.35`）、最小绝对延迟差值门槛（`home_hysteresis_min_delta = 5ms`）与健康驻留窗口（`home_min_dwell = 15s`），同时在当前 Home 故障或控制面下发 `HomeParams`/`DERPMap` 变更时立即清零驻留确保秒级切换。
+3. **ACME P-384 密钥与 CSR 轮换**（`src/protocols/service/acme/`、`src/app/config/services.cpp`、`src/app/tools/svc_acme.cpp`）：`EcAccountKey` 与 `generate_csr` 全面支持 `KeyType::p256`（`ES256`）与 `KeyType::p384`（`ES384`），支持 KDL `key-type "p256"|"p384"` 配置及 PEM 自动曲线识别。
+4. **Apple NE & Android Doze 睡眠唤醒恢复**：`NexusPacketTunnelProvider.swift` 重写 `sleep()`（休眠前 `clearCache()`）与 `wake()`（同 SSID 唤醒主动触发 `notifyNetworkChange` 与内存水位检查）；`NexusVpnService.kt` 在退出 Android Doze（`wasIdle && !idle`）时主动触发 `notifyNetworkChange` 清理半开 socket 与过期 DNS 池。

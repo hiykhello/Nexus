@@ -5,6 +5,7 @@ import functional;
 
 export namespace acme {
     enum class ChallengeType : std::uint8_t { http01, tls_alpn01, dns01 };
+    enum class KeyType : std::uint8_t { p256, p384 };
 
     struct EabCredentials {
         std::string kid;
@@ -50,6 +51,7 @@ export namespace acme {
         std::uint32_t poll_initial_backoff_ms = 250;
         std::uint32_t poll_max_backoff_ms = 5000;
         std::uint32_t poll_deadline_ms = 120000;
+        KeyType key_type = KeyType::p256;
         std::optional<EabCredentials> eab;
     };
 

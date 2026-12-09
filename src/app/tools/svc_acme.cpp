@@ -255,6 +255,7 @@ namespace cli {
         if (auto ok = platform::ensure_private_directory(cfg.state_dir); !ok)
             return std::unexpected("acme: cannot create state_dir: " + ok.error());
 
+        acme::KeyType const key_type = cfg.key_type == "p384" ? acme::KeyType::p384 : acme::KeyType::p256;
         auto key_path = (std::filesystem::path(cfg.state_dir) / "account.key").string();
         std::optional<acme::EcAccountKey> acct_key;
         if (auto existing = rulefile::read_private_file(key_path); existing) {
@@ -262,7 +263,7 @@ namespace cli {
             if (parsed) acct_key.emplace(std::move(*parsed));
         }
         if (!acct_key) {
-            auto gen = acme::EcAccountKey::generate_p256();
+            auto gen = acme::EcAccountKey::generate(key_type);
             if (!gen) return std::unexpected("acme: account key generation failed: " + gen.error());
             if (auto saved = rulefile::replace_file(key_path, gen->to_pem()); !saved)
                 return std::unexpected("acme: cannot persist account key: " + saved.error());
@@ -280,6 +281,7 @@ namespace cli {
             .challenge = ct,
             .state_dir = cfg.state_dir,
             .renew_before_seconds = cfg.renew_before_seconds,
+            .key_type = key_type,
             .eab = std::move(*eab),
         };
         auto shared_cred = std::static_pointer_cast<tls::AtomicServerCredential>(hooks.shared_credential);

@@ -450,12 +450,45 @@ namespace {
         auto rej = hs_zero.start({derp::Type::server_key, zero_sk}, nonce, now);
         require(!rej && rej.error() == derp::HandshakeError::server_identity, "reject all-zero DERP server key");
     }
+    auto test_derp_jitter_suppression() -> void {
+        ds::DerpMap map{};
+        map.regions[1] = ds::DerpRegionSpec{1, "r1", "R1", false, false, {{"1a", 1, "r1.example.com", "", "198.51.100.1"}}};
+        map.regions[2] = ds::DerpRegionSpec{2, "r2", "R2", false, false, {{"2a", 2, "r2.example.com", "", "198.51.100.2"}}};
+        ds::DerpMapSelector sel(ds::SelectorOptions{
+            .home_hysteresis_ratio = 0.85,
+            .home_hysteresis_min_delta = std::chrono::milliseconds(5),
+            .home_min_dwell = std::chrono::seconds(15),
+            .rtt_ewma_alpha = 0.5,
+        });
+        require(sel.apply_map(map), "jitter test map loaded");
+        auto t0 = ds::Clock::now();
+        sel.record_probe_rtt(1, "1a", std::chrono::milliseconds(6), t0);
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(20), t0);
+        require(sel.select_home(t0)->region_id == 1, "initial home region 1");
+        // Min-delta suppression: 4ms beats 6ms*0.85 (5.1ms), but delta=2ms < 5ms -> stays on region 1!
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(4), t0 + std::chrono::seconds(20));
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(4), t0 + std::chrono::seconds(21));
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(4), t0 + std::chrono::seconds(22));
+        require(sel.select_home(t0 + std::chrono::seconds(22))->region_id == 1, "min-delta blocks 6ms->4ms flapping");
+        // Dwell suppression: make region 1 slow (50ms) & region 2 at 15ms -> switches to region 2!
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(15), t0 + std::chrono::seconds(23));
+        sel.record_probe_rtt(2, "2a", std::chrono::milliseconds(15), t0 + std::chrono::seconds(23));
+        sel.record_probe_rtt(1, "1a", std::chrono::milliseconds(50), t0 + std::chrono::seconds(23));
+        sel.record_probe_rtt(1, "1a", std::chrono::milliseconds(50), t0 + std::chrono::seconds(24));
+        require(sel.select_home(t0 + std::chrono::seconds(24))->region_id == 2, "past dwell + >5ms switches to region 2");
+        // Within new 15s dwell window, region 1 recovers to 1ms (decays below 5ms) -> held on region 2 until dwell elapses!
+        for (int i = 0; i < 6; ++i)
+            sel.record_probe_rtt(1, "1a", std::chrono::milliseconds(1), t0 + std::chrono::seconds(25 + i));
+        require(sel.select_home(t0 + std::chrono::seconds(30))->region_id == 2, "dwell window suppresses rapid flip back");
+        require(sel.select_home(t0 + std::chrono::seconds(40))->region_id == 1, "switches cleanly after dwell expires");
+    }
 }
 
 auto main() -> int {
     test_control_url_parsing();
     test_control_key_json_and_http();
     test_derp_selector_ranking_deltas_and_failover();
+    test_derp_jitter_suppression();
     test_zero_pin_derp_handshake();
     std::cout << "tailscale_bootstrap_unit: ALL PASSED\n";
     return 0;

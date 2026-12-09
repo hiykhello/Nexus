@@ -349,7 +349,9 @@ class NexusVpnService : VpnService() {
             if (!started) error("内核引擎启动失败")
 
             val screen = ScreenStateMonitor(this) { interactive, idle ->
+                val wokeFromDoze = _dozeMode.value && !idle
                 _dozeMode.value = idle
+                if (wokeFromDoze) scope.launch { ignoreFailure { controlClient.notifyNetworkChange(networkGeneration.incrementAndGet()) } }
                 val paused = ScreenStateMonitor.shouldPausePolling(
                     interactive = interactive,
                     deviceIdle = idle,

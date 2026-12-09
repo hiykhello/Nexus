@@ -89,6 +89,9 @@ export namespace tailscale::derp_selector {
     struct SelectorOptions {
         std::uint16_t preferred_home_region = 0;
         double home_hysteresis_ratio = 0.85;
+        std::chrono::microseconds home_hysteresis_min_delta{0};
+        std::chrono::seconds home_min_dwell{0};
+        double rtt_ewma_alpha = 1.0;
         std::chrono::seconds failure_cooldown = std::chrono::seconds(30);
         std::chrono::seconds probe_ttl = std::chrono::seconds(120);
         bool allow_insecure_for_tests = false;
@@ -117,6 +120,7 @@ export namespace tailscale::derp_selector {
         DerpMap map_;
         std::map<std::pair<std::uint16_t, std::string>, NodeHealth> health_;
         std::uint16_t current_home_ = 0;
+        Clock::time_point current_home_since_{};
         std::uint64_t generation_ = 0;
 
         [[nodiscard]] auto node_key(DerpNodeSpec const& node) const -> std::pair<std::uint16_t, std::string>;

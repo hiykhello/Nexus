@@ -163,7 +163,12 @@ namespace tailscale::derp_selector {
             });
             if (pos != items.end()) {
                 double ratio = std::clamp(options_.home_hysteresis_ratio, 0.1, 1.0);
-                if (items[0].target.effective_score_us >= pos->target.effective_score_us * ratio) {
+                double min_delta_us = static_cast<double>(std::max<std::int64_t>(0, options_.home_hysteresis_min_delta.count()));
+                bool in_dwell = options_.home_min_dwell.count() > 0 && current_home_ == anchor &&
+                    current_home_since_ != Clock::time_point{} && now < current_home_since_ + options_.home_min_dwell;
+                double delta_us = pos->target.effective_score_us - items[0].target.effective_score_us;
+                if (in_dwell || items[0].target.effective_score_us >= pos->target.effective_score_us * ratio ||
+                    delta_us < min_delta_us) {
                     std::rotate(items.begin(), pos, pos + 1);
                 }
             }
@@ -192,8 +197,10 @@ namespace tailscale::derp_selector {
         health_ = std::move(kept);
         if (current_home_ != 0) {
             auto it = map_.regions.find(current_home_);
-            if (it == map_.regions.end() || !it->second.can_serve_home(options_.allow_insecure_for_tests))
+            if (it == map_.regions.end() || !it->second.can_serve_home(options_.allow_insecure_for_tests)) {
                 current_home_ = 0;
+                current_home_since_ = Clock::time_point{};
+            }
         }
     }
 
@@ -221,7 +228,7 @@ namespace tailscale::derp_selector {
             if (current_home_ == 0) current_home_ = self_home_derp;
             hint_changed = true;
         }
-        if (*updated) { reconcile_health_locked(prev); ++generation_; }
+        if (*updated) { reconcile_health_locked(prev); current_home_since_ = Clock::time_point{}; ++generation_; }
         return *updated || hint_changed;
     }
 
@@ -237,6 +244,7 @@ namespace tailscale::derp_selector {
             DerpMap prev = std::move(map_);
             map_ = std::move(map);
             reconcile_health_locked(prev);
+            current_home_since_ = Clock::time_point{};
             ++generation_;
         }
         return changed;
@@ -247,6 +255,7 @@ namespace tailscale::derp_selector {
         map_ = {};
         health_.clear();
         current_home_ = options_.preferred_home_region;
+        current_home_since_ = Clock::time_point{};
         ++generation_;
     }
 
@@ -255,7 +264,16 @@ namespace tailscale::derp_selector {
         if (region_id == 0 || rtt.count() < 0) return;
         std::lock_guard lock(mutex_);
         auto& h = health_[{region_id, std::string(node_name)}];
-        h.rtt = rtt;
+        double alpha = options_.rtt_ewma_alpha;
+        bool fresh_prev = h.rtt.has_value() &&
+            (options_.probe_ttl.count() <= 0 || now <= h.rtt_updated + options_.probe_ttl);
+        if (fresh_prev && alpha > 0.0 && alpha < 1.0) {
+            double blended = alpha * static_cast<double>(rtt.count()) +
+                (1.0 - alpha) * static_cast<double>(h.rtt->count());
+            h.rtt = std::chrono::microseconds(std::max<std::int64_t>(0, static_cast<std::int64_t>(blended + 0.5)));
+        } else {
+            h.rtt = rtt;
+        }
         h.rtt_updated = now;
         h.failed_until = Clock::time_point{};
         h.consecutive_failures = 0;
@@ -310,7 +328,10 @@ namespace tailscale::derp_selector {
         std::lock_guard lock(mutex_);
         auto ranked = rank_locked(now);
         if (ranked.empty()) return std::nullopt;
-        current_home_ = ranked.front().region_id;
+        if (current_home_ != ranked.front().region_id || current_home_since_ == Clock::time_point{}) {
+            current_home_ = ranked.front().region_id;
+            current_home_since_ = now;
+        }
         return std::move(ranked.front());
     }
 

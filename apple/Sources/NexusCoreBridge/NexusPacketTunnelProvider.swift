@@ -204,6 +204,22 @@ open class NexusPacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendabl
         activeControlClient = nil
     }
 
+    open override func sleep() async {
+        if let client = activeControlClient {
+            _ = try? await client.clearCache()
+        }
+    }
+
+    open override func wake() {
+        guard let client = activeControlClient else { return }
+        let counter = generationCounter
+        Task { [weak self, client, counter] in
+            let nextGen = await counter.next()
+            try? await client.notifyNetworkChange(generation: nextGen)
+            _ = await self?.enforceMemoryWatermark()
+        }
+    }
+
     public func enforceMemoryWatermark() async -> MemoryPressureLevel {
         let resident = TunnelMemoryMonitor.currentResidentMemoryMiB()
         let level = TunnelMemoryMonitor.pressureLevel(residentMiB: resident, budgetMiB: activeLaunchConfig.memoryBudgetMiB)

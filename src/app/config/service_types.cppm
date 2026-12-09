@@ -52,6 +52,7 @@ export namespace config {
         std::string dns01_access_key_secret_file;
         std::string eab_kid;
         std::string eab_hmac_file;
+        std::string key_type = "p256";
         auto operator==(AcmeServiceConfig const&) const -> bool = default;
     };
 
