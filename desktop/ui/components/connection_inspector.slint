@@ -6,6 +6,63 @@ import { ProportionBar } from "nexus_primitives.slint";
 import { IconActionButton } from "icon_button.slint";
 import { NexusButton } from "nexus_buttons.slint";
 
+component TraceTimelineStep inherits HorizontalLayout {
+    in property <string> step-label;
+    in property <string> step-value;
+    in property <color> dot-color: Theme.accent;
+    in property <bool> accent-val: false;
+    in property <bool> is-last: false;
+
+    vertical-stretch: 0;
+    spacing: 10px;
+
+    Rectangle {
+        width: 12px;
+        height: root.is-last ? 18px : 24px;
+
+        if !root.is-last : Rectangle {
+            x: 5.25px;
+            y: 11px;
+            width: 1.5px;
+            height: max(0px, parent.height - 9px);
+            background: Theme.hairline-strong;
+        }
+
+        Rectangle {
+            x: 3px;
+            y: 5px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.dot-color;
+        }
+    }
+
+    Text {
+        horizontal-stretch: 0;
+        width: 44px;
+        height: 18px;
+        text: root.step-label;
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        height: 18px;
+        text: root.step-value != "" ? root.step-value : "-";
+        font-size: 11.5px;
+        font-weight: root.accent-val ? 700 : 600;
+        font-family: Theme.mono-font;
+        color: root.accent-val ? Theme.accent : Theme.text-primary;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 component MetaKeyValueRow inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
@@ -18,14 +75,14 @@ component MetaKeyValueRow inherits VerticalLayout {
     vertical-stretch: 0;
 
     HorizontalLayout {
-        height: 34px;
+        height: 32px;
         spacing: Theme.space-sm;
 
         Text {
             horizontal-stretch: 0;
-            width: 52px;
+            width: 48px;
             text: root.label;
-            font-size: 11.5px;
+            font-size: 11px;
             font-weight: 600;
             color: Theme.text-muted;
             vertical-alignment: center;
@@ -36,7 +93,7 @@ component MetaKeyValueRow inherits VerticalLayout {
             horizontal-stretch: 1;
             min-width: 0px;
             text: root.value != "" ? root.value : "-";
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: root.accent-value ? 700 : 600;
             font-family: root.mono ? Theme.mono-font : "";
             color: root.accent-value ? Theme.accent : Theme.text-primary;
@@ -65,7 +122,7 @@ component MetaKeyValueRow inherits VerticalLayout {
 component RuleToneSegment inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
-    in property <string> tone: "accent"; // "direct" | "accent" | "danger"
+    in property <string> tone: "accent";
     callback clicked();
 
     forward-focus: fs;
@@ -150,6 +207,7 @@ export component ConnectionInspectorCard inherits Rectangle {
     property <bool> has-selection: root.conn-id != "" || root.raw-detail != "";
     property <bool> is-udp: root.protocol == "QUIC" || root.protocol == "UDP" || root.protocol == "udp/quic";
     property <bool> is-tls: root.protocol == "TLS" || root.protocol == "tcp/tls";
+    property <bool> is-direct: root.outbound == "direct" || root.outbound == "DIRECT";
     property <string> display-target:
         root.target-host != "" ? root.target-host
         : root.dest-port > 0 ? "\{root.outbound}:\{root.dest-port}" : root.outbound;
@@ -161,8 +219,8 @@ export component ConnectionInspectorCard inherits Rectangle {
     clip: true;
 
     VerticalLayout {
-        padding: 20px;
-        spacing: 14px;
+        padding: 18px;
+        spacing: 12px;
 
         if !root.has-selection : VerticalLayout {
             padding: Theme.space-lg;
@@ -183,19 +241,19 @@ export component ConnectionInspectorCard inherits Rectangle {
             }
         }
 
-        // Header: Capsule protocol pill + #id + capsule duration pill + circular close button
+        // Header: Protocol badge + #id + duration pill + close button
         if root.has-selection : HorizontalLayout {
             vertical-stretch: 0;
             spacing: 8px;
 
             if root.protocol != "" : Rectangle {
                 horizontal-stretch: 0;
-                height: 24px; y: (parent.height - self.height) / 2; border-radius: 12px;
+                height: 22px; y: (parent.height - self.height) / 2; border-radius: 6px;
                 background: root.is-udp ? Theme.proto-quic-bg : root.is-tls ? Theme.proto-tls-bg : Theme.proto-direct-bg;
                 HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px;
+                    padding-left: 8px; padding-right: 8px;
                     Text {
-                        text: root.protocol; font-size: 10.5px; font-weight: 800; font-family: Theme.mono-font;
+                        text: root.protocol; font-size: 10px; font-weight: 800; font-family: Theme.mono-font;
                         color: root.is-udp ? Theme.proto-quic-fg : root.is-tls ? Theme.proto-tls-fg : Theme.proto-direct-fg;
                         vertical-alignment: center;
                     }
@@ -205,18 +263,18 @@ export component ConnectionInspectorCard inherits Rectangle {
             Text {
                 horizontal-stretch: 0;
                 text: root.conn-id != "" ? "#\{root.conn-id}" : I18n.t("连接详情", "Details");
-                font-size: 16px; font-weight: 800; letter-spacing: -0.2px;
+                font-size: 15px; font-weight: 800; letter-spacing: -0.2px;
                 font-family: root.conn-id != "" ? Theme.mono-font : "";
                 color: Theme.text-primary; vertical-alignment: center;
             }
 
             if root.duration-text != "" : Rectangle {
                 horizontal-stretch: 0;
-                height: 22px; y: (parent.height - self.height) / 2; border-radius: 11px;
+                height: 20px; y: (parent.height - self.height) / 2; border-radius: 6px;
                 background: Theme.well-bg;
                 HorizontalLayout {
-                    padding-left: 9px; padding-right: 9px;
-                    Text { text: root.duration-text; font-size: 10.5px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
+                    padding-left: 8px; padding-right: 8px;
+                    Text { text: root.duration-text; font-size: 10px; font-weight: 700; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; }
                 }
             }
 
@@ -225,34 +283,60 @@ export component ConnectionInspectorCard inherits Rectangle {
             IconActionButton {
                 icon: @image-url("../icons/x.svg");
                 label: I18n.t("关闭", "Dismiss");
-                size: 28px;
+                size: 26px;
                 clicked => { root.dismiss(); }
             }
         }
 
-        // Grouped Tonal Inset Metadata Block (FlClash 18px well)
+        // V2 4-Step Vertical Trace Timeline (zero nested mini-cards)
         if root.has-selection : Rectangle {
-            border-radius: Theme.radius-block;
+            border-radius: Theme.radius-md;
             background: Theme.well-bg;
 
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                MetaKeyValueRow { label: I18n.t("目标", "Target"); value: root.display-target; copyable: true; copy-clicked(v) => { root.copy-text(v); } }
-                MetaKeyValueRow { label: I18n.t("出站", "Outbound"); value: root.outbound; accent-value: true; }
-                MetaKeyValueRow { label: I18n.t("规则", "Rule"); value: root.route-rule != "" ? root.route-rule : I18n.t("默认", "Default"); copyable: root.route-rule != ""; copy-clicked(v) => { root.copy-text(v); } }
-                MetaKeyValueRow { label: I18n.t("来源", "Source"); value: root.source-addr; }
-                MetaKeyValueRow { label: I18n.t("进程", "Process"); value: root.process-path; show-divider: false; }
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 0px;
+
+                TraceTimelineStep {
+                    step-label: I18n.t("来源", "Source");
+                    step-value: root.source-addr != "" ? root.source-addr : I18n.t("本地入站", "Local");
+                    dot-color: Theme.text-muted;
+                }
+                TraceTimelineStep {
+                    step-label: I18n.t("协议", "Proto");
+                    step-value: root.protocol != "" ? root.protocol : "TCP";
+                    dot-color: root.is-udp ? Theme.proto-quic-fg : Theme.accent;
+                }
+                TraceTimelineStep {
+                    step-label: I18n.t("规则", "Rule");
+                    step-value: root.route-rule != "" ? root.route-rule : I18n.t("默认路由", "Default");
+                    dot-color: Theme.accent;
+                }
+                TraceTimelineStep {
+                    step-label: I18n.t("出站", "Exit");
+                    step-value: root.outbound != "" ? root.outbound : "-";
+                    dot-color: root.is-direct ? Theme.live-emerald : Theme.accent;
+                    accent-val: true;
+                    is-last: true;
+                }
             }
+        }
+
+        // Clean Borderless Hairline Metadata Scanlines
+        if root.has-selection : VerticalLayout {
+            padding-left: 2px;
+            padding-right: 2px;
+            spacing: 0px;
+            MetaKeyValueRow { label: I18n.t("目标", "Target"); value: root.display-target; copyable: true; copy-clicked(v) => { root.copy-text(v); } }
+            MetaKeyValueRow { label: I18n.t("进程", "Process"); value: root.process-path; show-divider: false; }
         }
 
         // Traffic Distribution Tonal Block
         if root.has-selection : Rectangle {
             border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: Theme.hairline-subtle;
             background: Theme.well-bg;
 
             VerticalLayout {
@@ -274,7 +358,7 @@ export component ConnectionInspectorCard inherits Rectangle {
             }
         }
 
-        // Concentric Capsule Quick Rule Deck (calm elevated active pill, zero harsh neon blocks)
+        // Quick Rule Deck
         if root.has-selection : VerticalLayout {
             vertical-stretch: 0;
             spacing: 10px;

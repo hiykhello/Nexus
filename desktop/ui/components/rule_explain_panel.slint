@@ -74,18 +74,28 @@ export component RuleExplainPanel inherits VerticalLayout {
                 }
             }
 
-            // Pipeline Visualization Trace
+            // Recessed Tonal Pipeline Result Block (zero heavy border, clean 3px left semantic bar)
             Rectangle {
                 border-radius: Theme.radius-md;
-                border-width: 1px;
-                border-color:
-                    root.explain-result == "" ? Theme.well-border
-                    : root.explain-ok ? Theme.success-border
-                    : Theme.error-border;
                 background: Theme.well-bg;
+                clip: true;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 3px;
+                    height: parent.height;
+                    background:
+                        root.explain-result == "" ? Theme.hairline-strong
+                        : root.explain-ok ? Theme.accent
+                        : Theme.error-fg;
+                }
 
                 VerticalLayout {
-                    padding: Theme.space-md;
+                    padding-left: 16px;
+                    padding-right: 14px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
                     spacing: Theme.space-sm;
 
                     // Pipeline Breadcrumb Chips

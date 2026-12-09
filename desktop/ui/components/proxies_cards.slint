@@ -3,6 +3,27 @@ import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { IconActionButton } from "icon_button.slint";
 
+component LatencySignalBars inherits Rectangle {
+    in property <int> ms: -1;
+    in property <string> state: "healthy";
+
+    property <int> active-bars:
+        root.ms <= 0 ? 0
+        : root.ms < 80 ? 4
+        : root.ms < 180 ? 3
+        : root.ms < 350 ? 2
+        : 1;
+    property <color> bar-color: Theme.latency-fg(root.ms, root.state);
+
+    width: 15px;
+    height: 12px;
+
+    Rectangle { x: 0px; y: 8px; width: 2.5px; height: 4px; border-radius: 1px; background: root.active-bars >= 1 ? root.bar-color : Theme.hairline-strong.with-alpha(0.45); }
+    Rectangle { x: 4px; y: 5.5px; width: 2.5px; height: 6.5px; border-radius: 1px; background: root.active-bars >= 2 ? root.bar-color : Theme.hairline-strong.with-alpha(0.45); }
+    Rectangle { x: 8px; y: 3px; width: 2.5px; height: 9px; border-radius: 1px; background: root.active-bars >= 3 ? root.bar-color : Theme.hairline-strong.with-alpha(0.45); }
+    Rectangle { x: 12px; y: 0px; width: 2.5px; height: 12px; border-radius: 1px; background: root.active-bars >= 4 ? root.bar-color : Theme.hairline-strong.with-alpha(0.45); }
+}
+
 export component BentoRailItem inherits Rectangle {
     in property <string> label;
     in property <string> badge: "";
@@ -32,6 +53,15 @@ export component BentoRailItem inherits Rectangle {
         }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+
+    if root.active : Rectangle {
+        x: 0px;
+        y: 8px;
+        width: 2.5px;
+        height: max(0px, parent.height - 16px);
+        border-radius: 1.25px;
+        background: Theme.accent;
+    }
 
     HorizontalLayout {
         padding-left: 12px;
@@ -220,6 +250,11 @@ export component ProxyGridCard inherits Rectangle {
                 }
                 HorizontalLayout {
                     padding-left: 4px; padding-right: 4px;
+                    spacing: 5px;
+                    if !root.probing && root.latency-ms > 0 : VerticalLayout {
+                        alignment: center;
+                        LatencySignalBars { ms: root.latency-ms; state: root.state; }
+                    }
                     Text {
                         text: root.probing ? "…"
                             : root.latency-ms > 0 ? "\{root.latency-ms} ms"
@@ -325,7 +360,11 @@ export component OutboundGridCard inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
 
         HorizontalLayout {
-            spacing: 4px;
+            spacing: 5px;
+            if root.delay-ms > 0 : VerticalLayout {
+                alignment: center;
+                LatencySignalBars { ms: root.delay-ms; state: "healthy"; }
+            }
             Text {
                 horizontal-stretch: 1;
                 text: root.delay-ms > 0 ? "\{root.delay-ms} ms" : "--";
