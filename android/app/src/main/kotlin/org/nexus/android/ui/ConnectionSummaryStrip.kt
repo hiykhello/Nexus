@@ -161,7 +161,9 @@ private fun BentoKpiTile(
 }
 
 /**
- * Border-first Connection Card (`12dp` radius, `0.75dp` hairline, soft tonal pills).
+ * V2 borderless scannable connection row inside the parent `16dp` Bento container:
+ * - Subtle `0.75dp` bottom hairline divider
+ * - Crisp `2.5dp` left primary accent bar + soft tint fill when selected
  */
 @Composable
 internal fun ConnectionItemCard(
@@ -183,120 +185,134 @@ internal fun ConnectionItemCard(
         (connTotal.toFloat() / maxTotalBytes.toFloat()).coerceIn(0.06f, 1f)
     } else 0f
     val rxFrac = if (connTotal > 0L) (conn.downloadBytes.toFloat() / connTotal.toFloat()).coerceIn(0f, 1f) else 0f
+    val selTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.14f else 0.08f) else Color.Transparent
+    val hairlineColor = ext.hairline
 
-    OpticalCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 12.dp,
-        borderColor = if (selected) primary else ext.hairline,
-        borderWidth = if (selected) 1.5.dp else 0.75.dp,
-        accentTint = if (selected) primary.copy(alpha = if (ext.isDark) 0.16f else 0.09f) else Color.Transparent,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 58.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onInspect)
-                        .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = if (shareFrac > 0f) 6.dp else 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    StatusPill(
-                        text = formatProtocolLabel(conn.protocol),
-                        containerColor = protocolContainerColor(conn.protocol),
-                        contentColor = protocolContentColor(conn.protocol),
-                        mono = true,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(selTint)
+            .drawBehind {
+                if (selected) {
+                    val vPad = 6.dp.toPx()
+                    drawRect(
+                        color = primary,
+                        topLeft = Offset(0f, vPad),
+                        size = Size(2.5.dp.toPx(), (size.height - vPad * 2f).coerceAtLeast(0f)),
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                }
+                val hPad = 14.dp.toPx()
+                val stroke = 0.75.dp.toPx()
+                drawRect(
+                    color = hairlineColor,
+                    topLeft = Offset(hPad, size.height - stroke),
+                    size = Size((size.width - hPad * 2f).coerceAtLeast(0f), stroke),
+                )
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 54.dp)
+                    .clickable(onClick = onInspect)
+                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = if (shareFrac > 0f) 5.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StatusPill(
+                    text = formatProtocolLabel(conn.protocol),
+                    containerColor = protocolContainerColor(conn.protocol),
+                    contentColor = protocolContentColor(conn.protocol),
+                    mono = true,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = targetHost,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            if (ruleBadge.isNotEmpty()) {
-                                StatusPill(
-                                    text = ruleBadge,
-                                    containerColor = if (isDirect) ext.successContainer else ext.wellSurface,
-                                    contentColor = if (isDirect) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = conn.outboundLabel.ifEmpty { conn.path },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isDirect) ext.success else primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Text(
-                                text = "↓ ${formatTrafficBytes(conn.downloadBytes)}",
-                                style = NexusNumericStyles.monoBadge,
-                                color = ext.telemetryDownload,
-                            )
-                            Text(
-                                text = "↑ ${formatTrafficBytes(conn.uploadBytes)}",
-                                style = NexusNumericStyles.monoBadge,
-                                color = ext.telemetryUpload,
+                        Text(
+                            text = targetHost,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (selected) primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (ruleBadge.isNotEmpty()) {
+                            StatusPill(
+                                text = ruleBadge,
+                                containerColor = if (isDirect) ext.successContainer else ext.wellSurface,
+                                contentColor = if (isDirect) ext.success else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-                IconButton(onClick = onClose) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .background(ext.wellSurface, CircleShape),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "断开连接",
-                            tint = ext.danger,
-                            modifier = Modifier.size(15.dp),
+                        Text(
+                            text = conn.outboundLabel.ifEmpty { conn.path },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDirect) ext.success else primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = "↓ ${formatTrafficBytes(conn.downloadBytes)}",
+                            style = NexusNumericStyles.monoBadge,
+                            color = ext.telemetryDownload,
+                        )
+                        Text(
+                            text = "↑ ${formatTrafficBytes(conn.uploadBytes)}",
+                            style = NexusNumericStyles.monoBadge,
+                            color = ext.telemetryUpload,
                         )
                     }
                 }
             }
-            if (shareFrac > 0f) {
-                val trackColor = ext.insetSurface
+            IconButton(onClick = onClose) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .drawBehind {
-                            drawRect(color = trackColor)
-                            val barW = size.width * shareFrac
-                            val rxW = barW * rxFrac
-                            val txW = (barW - rxW).coerceAtLeast(0f)
-                            if (rxW > 0.5f) drawRect(ext.telemetryDownload, Offset.Zero, Size(rxW, size.height))
-                            if (txW > 0.5f) drawRect(ext.telemetryUpload, Offset(rxW, 0f), Size(txW, size.height))
-                        },
-                )
+                        .size(28.dp)
+                        .background(ext.wellSurface, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = "断开连接",
+                        tint = ext.danger,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
             }
+        }
+        if (shareFrac > 0f) {
+            val trackColor = ext.insetSurface
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 9.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .drawBehind {
+                        drawRect(color = trackColor)
+                        val barW = size.width * shareFrac
+                        val rxW = barW * rxFrac
+                        val txW = (barW - rxW).coerceAtLeast(0f)
+                        if (rxW > 0.5f) drawRect(ext.telemetryDownload, Offset.Zero, Size(rxW, size.height))
+                        if (txW > 0.5f) drawRect(ext.telemetryUpload, Offset(rxW, 0f), Size(txW, size.height))
+                    },
+            )
         }
     }
 }

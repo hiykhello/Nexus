@@ -367,43 +367,48 @@ fun ConnectionsScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                OpticalCard(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    contentPadding = PaddingValues(bottom = bottomPad + 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    cornerRadius = 16.dp,
                 ) {
-                    items(
-                        items = filtered,
-                        key = { it.id },
-                        contentType = { "connection" },
-                    ) { conn ->
-                        ConnectionItemCard(
-                            conn = conn,
-                            selected = selectedId == conn.id,
-                            maxTotalBytes = maxConnBytes,
-                            onInspect = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (twoPane && selectedId == conn.id) {
-                                    dismissDetail()
-                                    return@ConnectionItemCard
-                                }
-                                val targetId = conn.id
-                                actionFeedback = ""
-                                resolvedOwner = null
-                                selectedId = targetId
-                                inspectedDetail = conn
-                                scope.launch {
-                                    val detail = latestInspect(targetId) ?: conn
-                                    if (selectedId == targetId) {
-                                        inspectedDetail = detail
-                                        val owner = latestResolveOwner(detail)
-                                        if (selectedId == targetId) resolvedOwner = owner
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = bottomPad + 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        items(
+                            items = filtered,
+                            key = { it.id },
+                            contentType = { "connection" },
+                        ) { conn ->
+                            ConnectionItemCard(
+                                conn = conn,
+                                selected = selectedId == conn.id,
+                                maxTotalBytes = maxConnBytes,
+                                onInspect = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (twoPane && selectedId == conn.id) {
+                                        dismissDetail()
+                                        return@ConnectionItemCard
                                     }
-                                }
-                            },
-                            onClose = { closeSingle(conn.id) },
-                        )
+                                    val targetId = conn.id
+                                    actionFeedback = ""
+                                    resolvedOwner = null
+                                    selectedId = targetId
+                                    inspectedDetail = conn
+                                    scope.launch {
+                                        val detail = latestInspect(targetId) ?: conn
+                                        if (selectedId == targetId) {
+                                            inspectedDetail = detail
+                                            val owner = latestResolveOwner(detail)
+                                            if (selectedId == targetId) resolvedOwner = owner
+                                        }
+                                    }
+                                },
+                                onClose = { closeSingle(conn.id) },
+                            )
+                        }
                     }
                 }
             }

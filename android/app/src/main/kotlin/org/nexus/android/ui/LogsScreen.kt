@@ -3,24 +3,29 @@ package org.nexus.android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -341,16 +346,13 @@ fun LogsScreen(
                         }
                     }
 
+                    Box(Modifier.fillMaxWidth().height(0.75.dp).background(ext.hairline))
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 2.dp,
-                            bottom = bottomPad + 14.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         items(
                             items = visibleLogs,
@@ -359,6 +361,37 @@ fun LogsScreen(
                         ) { entry ->
                             LogLineRow(line = entry.text, onCopy = onCopyLogLine)
                         }
+                    }
+
+                    // Calm Ring-Buffer Status Footer
+                    Box(Modifier.fillMaxWidth().height(0.75.dp).background(ext.hairline))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ext.wellSurface)
+                            .padding(start = 14.dp, end = 14.dp, top = 7.dp, bottom = bottomPad + 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .background(
+                                    if (pauseAutoScroll) ext.warning else if (sseStreaming || running) ext.success else ext.muted,
+                                    CircleShape,
+                                ),
+                        )
+                        Text(
+                            text = if (pauseAutoScroll) nxT("已暂停跟随", "Paused") else if (sseStreaming) nxT("实时日志流", "Live stream") else nxT("本地缓冲", "Local buffer"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "${visibleLogs.size} ${nxT("条记录", "entries")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

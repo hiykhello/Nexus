@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -331,7 +333,16 @@ internal fun GroupMemberCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    if (!member.breakerOpen && member.latencyMs > 0L) {
+                        val sigTier = classifyLatencyTier(member.latencyMs, member.state)
+                        LatencySignalBars(
+                            latencyMs = member.latencyMs,
+                            activeColor = latencyTierContentColor(sigTier, ext),
+                            trackColor = ext.hairline,
+                        )
+                    }
                     LatencyReadoutText(
                         latencyMs = member.latencyMs,
                         state = if (member.breakerOpen) "circuit_open" else member.state,
@@ -376,4 +387,37 @@ internal fun GroupMemberCard(
             }
         }
     }
+}
+
+@Composable
+private fun LatencySignalBars(
+    latencyMs: Long,
+    activeColor: Color,
+    trackColor: Color,
+) {
+    val activeBars = when {
+        latencyMs < 80L -> 4
+        latencyMs < 180L -> 3
+        latencyMs < 350L -> 2
+        else -> 1
+    }
+    Box(
+        modifier = Modifier
+            .width(15.dp)
+            .height(11.dp)
+            .drawBehind {
+                val barW = 2.5.dp.toPx()
+                val gap = 1.5.dp.toPx()
+                val rad = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                for (i in 0 until 4) {
+                    val h = ((i + 1) * 2.5f + 1f).dp.toPx()
+                    drawRoundRect(
+                        color = if (i < activeBars) activeColor else trackColor,
+                        topLeft = Offset(i * (barW + gap), size.height - h),
+                        size = Size(barW, h),
+                        cornerRadius = rad,
+                    )
+                }
+            },
+    )
 }

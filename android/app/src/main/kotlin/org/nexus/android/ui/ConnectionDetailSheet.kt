@@ -3,6 +3,7 @@ package org.nexus.android.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -33,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -130,43 +134,18 @@ fun ConnectionDetailContent(
             }
         }
 
+        // V2 4-Step Vertical Trace Timeline (zero nested mini-cards)
+        val isDirect = detail.outbound.equals("direct", ignoreCase = true)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             color = ext.wellSurface,
-            border = BorderStroke(0.75.dp, ext.hairline),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    text = shortApp,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text("  →  ", style = MaterialTheme.typography.labelMedium, color = ext.muted)
-                Text(
-                    text = shortRule,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text("  →  ", style = MaterialTheme.typography.labelMedium, color = ext.muted)
-                Text(
-                    text = shortExit,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                TraceStepRow("应用", shortApp, ext.muted, accent = false, isLast = false, lineColor = ext.hairline)
+                TraceStepRow("协议", formatProtocolLabel(detail.protocol), primary, accent = false, isLast = false, lineColor = ext.hairline)
+                TraceStepRow("规则", shortRule, primary, accent = false, isLast = false, lineColor = ext.hairline)
+                TraceStepRow("出站", shortExit, if (isDirect) ext.success else primary, accent = true, isLast = true, lineColor = ext.hairline)
             }
         }
 
@@ -375,6 +354,43 @@ fun ConnectionDetailContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TraceStepRow(
+    label: String,
+    value: String,
+    dotColor: Color,
+    accent: Boolean,
+    isLast: Boolean,
+    lineColor: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(10.dp)) {
+            Box(Modifier.padding(top = 5.dp).size(6.dp).background(dotColor, CircleShape))
+            if (!isLast) Box(Modifier.width(1.5.dp).height(14.dp).background(lineColor))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(min = 34.dp).padding(top = 1.dp),
+        )
+        Text(
+            text = value,
+            style = NexusNumericStyles.rateReadout,
+            fontWeight = if (accent) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (accent) dotColor else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

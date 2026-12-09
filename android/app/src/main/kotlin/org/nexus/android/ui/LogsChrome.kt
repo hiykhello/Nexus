@@ -29,6 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -314,80 +317,92 @@ internal fun LogLineRow(
     onCopy: ((String) -> Unit)? = null,
 ) {
     val ext = NexusTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
     val parsed = remember(line) { parseLogEntry(line) }
     val (badgeBg, badgeFg, rowBg) = when (parsed.level) {
         "FATAL", "ERROR" -> Triple(ext.cardSurface, ext.danger, ext.dangerContainer)
         "WARN" -> Triple(ext.cardSurface, ext.warning, ext.warningContainer)
-        "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, ext.wellSurface)
-        else -> Triple(ext.insetSurface, ext.muted, ext.wellSurface)
+        "INFO" -> Triple(ext.telemetryDownloadContainer, ext.telemetryDownload, Color.Transparent)
+        else -> Triple(ext.insetSurface, ext.muted, Color.Transparent)
     }
+    val accentBar = when (parsed.level) {
+        "FATAL", "ERROR" -> ext.danger
+        "WARN" -> ext.warning
+        "INFO" -> primary.copy(alpha = if (ext.isDark) 0.65f else 0.55f)
+        else -> Color.Transparent
+    }
+    val hairline = ext.hairline
     val badgeBorder = when (parsed.level) {
         "FATAL", "ERROR" -> BorderStroke(0.75.dp, ext.danger.copy(alpha = 0.45f))
         "WARN" -> BorderStroke(0.75.dp, ext.warning.copy(alpha = 0.45f))
         else -> null
     }
 
-    val rowShape = RoundedCornerShape(12.dp)
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onCopy != null) Modifier.heightIn(min = 48.dp) else Modifier)
-            .clip(rowShape)
+            .then(if (onCopy != null) Modifier.heightIn(min = 44.dp) else Modifier)
+            .background(rowBg)
+            .drawBehind {
+                if (accentBar != Color.Transparent) {
+                    drawRect(color = accentBar, topLeft = Offset.Zero, size = Size(2.dp.toPx(), size.height))
+                }
+                val hPad = 14.dp.toPx()
+                val stroke = 0.75.dp.toPx()
+                drawRect(
+                    color = hairline,
+                    topLeft = Offset(hPad, size.height - stroke),
+                    size = Size((size.width - hPad * 2f).coerceAtLeast(0f), stroke),
+                )
+            }
             .then(
                 if (onCopy != null) Modifier.clickable(onClickLabel = "复制日志") { onCopy(line) }
                 else Modifier,
-            ),
-        shape = rowShape,
-        color = rowBg,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                modifier = Modifier.widthIn(min = 46.dp),
-                shape = RoundedCornerShape(999.dp),
-                color = badgeBg,
-                border = badgeBorder,
-            ) {
-                Text(
-                    text = parsed.level,
-                    style = NexusNumericStyles.monoBadge,
-                    fontWeight = FontWeight.Bold,
-                    color = badgeFg,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
-            }
-            if (parsed.timestamp.isNotEmpty()) {
-                Text(
-                    text = parsed.timestamp,
-                    style = NexusNumericStyles.monoBadge,
-                    color = ext.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Text(
-                text = parsed.message,
-                style = NexusNumericStyles.codeBlock,
-                color = if (parsed.level == "ERROR" || parsed.level == "FATAL") ext.danger else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
             )
-            if (onCopy != null) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_copy),
-                    contentDescription = null,
-                    tint = ext.muted,
-                    modifier = Modifier.padding(top = 2.dp).size(14.dp),
-                )
-            }
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(min = 44.dp),
+            shape = RoundedCornerShape(6.dp),
+            color = badgeBg,
+            border = badgeBorder,
+        ) {
+            Text(
+                text = parsed.level,
+                style = NexusNumericStyles.monoBadge,
+                fontWeight = FontWeight.Bold,
+                color = badgeFg,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        if (parsed.timestamp.isNotEmpty()) {
+            Text(
+                text = parsed.timestamp,
+                style = NexusNumericStyles.monoBadge,
+                color = ext.muted,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Text(
+            text = parsed.message,
+            style = NexusNumericStyles.codeBlock,
+            color = if (parsed.level == "ERROR" || parsed.level == "FATAL") ext.danger else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (onCopy != null) {
+            Icon(
+                painter = painterResource(R.drawable.ic_copy),
+                contentDescription = null,
+                tint = ext.muted.copy(alpha = 0.65f),
+                modifier = Modifier.padding(top = 2.dp).size(14.dp),
+            )
         }
     }
 }
