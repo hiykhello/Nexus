@@ -94,6 +94,7 @@ internal object WorkspaceJsonEncoder {
         put("password", n.password)
         put("method", n.method)
         put("flow", n.flow)
+        if (n.encryption.isNotEmpty()) put("encryption", n.encryption)
         put("packet_encoding", n.packetEncoding)
         put("tls", JSONObject().apply {
             put("enabled", n.tls.enabled)
@@ -107,6 +108,7 @@ internal object WorkspaceJsonEncoder {
             put("cert_sha256", toJsonStringArray(n.tls.certSha256))
             put("reality_public_key", n.tls.realityPublicKey)
             put("reality_short_id", n.tls.realityShortId)
+            if (n.tls.realityMldsa65Verify.isNotEmpty()) put("reality_mldsa65_verify", n.tls.realityMldsa65Verify)
             put("ech_mode", n.tls.echMode)
             put("ech_config", n.tls.echConfig)
             if (n.tls.echQueryServerName.isNotEmpty()) put("ech_query_server_name", n.tls.echQueryServerName)
@@ -211,6 +213,8 @@ internal object WorkspaceJsonEncoder {
         put("oc_dtls", e.ocDtls)
         put("oc_user_agent", e.ocUserAgent)
         put("oc_mtu", e.ocMtu)
+        if (e.finalmaskType.isNotEmpty()) put("finalmask_type", e.finalmaskType)
+        if (e.finalmaskParam.isNotEmpty()) put("finalmask_param", e.finalmaskParam)
     }
 
     private fun encodeWireGuardPeer(p: WorkspaceWireGuardPeer): JSONObject = JSONObject().apply {

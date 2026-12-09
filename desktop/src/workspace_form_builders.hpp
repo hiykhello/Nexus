@@ -6,7 +6,7 @@ namespace desktop_ui_helpers {
         std::string edit_id;
         std::string sub_id = "manual";
         std::string proto = "vless";
-        std::string tag, host, port = "443", secret, uuid_str, username, flow, packet_encoding = "xudp";
+        std::string tag, host, port = "443", secret, uuid_str, username, flow, encryption, packet_encoding = "xudp";
         std::string detour_target;
         std::string hy2_ports, hy2_hop_interval, hy2_salamander, hy2_up_mbps, hy2_down_mbps;
         std::string tuic_cc = "bbr";
@@ -31,7 +31,7 @@ namespace desktop_ui_helpers {
         bool tls_enabled = true;
         std::string sni, fingerprint = "chrome", key_exchange = "default", cert_sha256;
         bool use_reality = false;
-        std::string reality_pbk, reality_sid;
+        std::string reality_pbk, reality_sid, reality_mldsa65_verify, finalmask_type, finalmask_param;
         bool client_hello_fragment = false, tls_fragment = false, ech_dns = false;
         std::string ech_config, ech_query_sni, transport = "tcp", transport_path, transport_host, xhttp_mode = "auto";
         std::string ws_max_early_data, ws_early_data_header;
@@ -187,9 +187,9 @@ namespace desktop_ui_helpers {
         }
         if (proto == "vless") {
             if (d.flow != "none") n.flow = std::string(trim_ascii_ws(d.flow));
+            if (auto enc = trim_ascii_ws(d.encryption); !enc.empty() && enc != "none") n.encryption = std::string(enc);
             if (auto pe = trim_ascii_ws(d.packet_encoding); !pe.empty() && pe != "none") n.packet_encoding = std::string(pe);
         }
-
         bool const supports_tls = proto != "shadowsocks" && proto != "snell" && proto != "ssh" &&
                                   proto != "wireguard" && proto != "socks5" && proto != "tor" && proto != "tailscale";
         bool const tls_optional = proto == "http" || proto == "vless";
@@ -199,19 +199,16 @@ namespace desktop_ui_helpers {
         bool const can_frag = has_tls && proto != "hysteria2" && proto != "tuic" && proto != "masque" &&
                               proto != "masque-client" && !(proto == "naive" && trim_ascii_ws(d.naive_proto) == "h3");
         if (has_tls) {
-            n.tls.enabled = true;
-            n.tls.sni = std::string(trim_ascii_ws(d.sni));
+            n.tls.enabled = true; n.tls.sni = std::string(trim_ascii_ws(d.sni));
             if (d.fingerprint != "default" && !trim_ascii_ws(d.fingerprint).empty()) n.tls.fingerprint = std::string(trim_ascii_ws(d.fingerprint));
             if (d.key_exchange != "default" && !trim_ascii_ws(d.key_exchange).empty()) n.tls.key_exchange = std::string(trim_ascii_ws(d.key_exchange));
             if (auto pin = trim_ascii_ws(d.cert_sha256); !pin.empty()) n.tls.cert_sha256 = split_csv_trim(pin);
             if (proto == "vless" && d.use_reality && !trim_ascii_ws(d.reality_pbk).empty()) {
                 n.tls.reality_public_key = std::string(trim_ascii_ws(d.reality_pbk));
                 n.tls.reality_short_id = std::string(trim_ascii_ws(d.reality_sid));
+                n.tls.reality_mldsa65_verify = std::string(trim_ascii_ws(d.reality_mldsa65_verify));
             }
-            if (can_frag) {
-                n.tls.fragment = d.client_hello_fragment;
-                n.tls.record_fragment = d.tls_fragment;
-            }
+            if (can_frag) { n.tls.fragment = d.client_hello_fragment; n.tls.record_fragment = d.tls_fragment; }
             if (can_ech && d.ech_dns) {
                 n.tls.ech_config = std::string(trim_ascii_ws(d.ech_config));
                 n.tls.ech_mode = n.tls.ech_config.empty() ? "dns" : "config";
@@ -320,6 +317,9 @@ namespace desktop_ui_helpers {
             n.extra.naive_protocol = std::string(trim_ascii_ws(d.naive_proto));
         } else if (proto == "ssh") {
             n.extra.ssh_host_key_sha256 = split_csv_trim(d.ssh_host_sha);
+        }
+        if (proto == "vless" || proto == "trojan" || proto == "anytls" || proto == "tuic") {
+            if (auto fm = trim_ascii_ws(d.finalmask_type); !fm.empty() && fm != "none") { n.extra.finalmask_type = std::string(fm); n.extra.finalmask_param = std::string(trim_ascii_ws(d.finalmask_param)); }
         }
         bool const is_l3_ep = proto == "wireguard" || proto == "tailscale" || proto == "openvpn-client" ||
                               proto == "openconnect" || proto == "masque-client" ||

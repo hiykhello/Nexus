@@ -19,6 +19,9 @@ component OutboundTransportCard inherits VerticalLayout {
     in property <bool> can-ech: true;
     in property <bool> can-mux: true;
     in property <bool> can-tls-frag: true;
+    in property <bool> can-finalmask-tcp: false;
+    in property <bool> can-finalmask-udp: false;
+    in-out property <EndpointDraft> ep;
     in-out property <bool> tls-enabled: true;
     in-out property <string> sni: "";
     in-out property <string> fingerprint: "chrome";
@@ -108,6 +111,12 @@ component OutboundTransportCard inherits VerticalLayout {
         NexusInput { width: 74px; mono: true; text <=> root.reality-sid; placeholder-text: "01ab"; }
     }
 
+    if root.has-tls && root.can-reality && root.use-reality : HorizontalLayout {
+        spacing: 6px;
+        Text { width: 64px; text: "ML-DSA-65"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+        NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.reality-mldsa65-verify; placeholder-text: I18n.t("抗量子验签公钥 (可选)", "ML-DSA-65 verify key (optional)"); edited(v) => { root.ep.reality-mldsa65-verify = v; } }
+    }
+
     if root.has-transport : HorizontalLayout {
         spacing: 6px;
         Text { width: 64px; text: I18n.t("传输层", "Network"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
@@ -151,6 +160,30 @@ component OutboundTransportCard inherits VerticalLayout {
         if root.mux-enabled : NexusSelect { width: 94px; options: ["smux-v2", "h2mux"]; current-value <=> root.mux-proto; }
         if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-max-conns; placeholder-text: "4"; }
         if root.mux-enabled : NexusSwitch { text: I18n.t("填充", "Padding"); checked <=> root.mux-padding; }
+    }
+
+    if root.can-finalmask-tcp || root.can-finalmask-udp : HorizontalLayout {
+        spacing: 6px;
+        Text { width: 64px; text: "FinalMask"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+        NexusSelect {
+            width: 112px;
+            options: root.can-finalmask-udp
+                ? ["none", "salamander", "dtls", "srtp", "utp", "wechat-video", "wireguard", "dns"]
+                : ["none", "http", "fragment"];
+            current-value: root.ep.finalmask-type != "" ? root.ep.finalmask-type : "none";
+            selected(v) => { root.ep.finalmask-type = v; }
+        }
+        if root.ep.finalmask-type != "" && root.ep.finalmask-type != "none" : NexusInput {
+            horizontal-stretch: 1;
+            mono: true;
+            password: root.ep.finalmask-type == "salamander";
+            text: root.ep.finalmask-param;
+            placeholder-text: root.ep.finalmask-type == "salamander" ? I18n.t("混淆密码", "Password")
+                : root.ep.finalmask-type == "http" ? I18n.t("伪装 Host (可选)", "Host (optional)")
+                : root.ep.finalmask-type == "fragment" ? I18n.t("分片长度如 50-100", "Length e.g. 50-100")
+                : I18n.t("参数/域名 (可选)", "Param / domain");
+            edited(v) => { root.ep.finalmask-param = v; }
+        }
     }
 
     if root.has-tls : CollapsibleSection {
@@ -276,6 +309,8 @@ export component OutboundEditorTab inherits VerticalLayout {
     property <bool> can-tls-frag:
         root.has-tls && root.proto != "hysteria2" && root.proto != "tuic" &&
         root.proto != "masque" && root.proto != "masque-client" && !(root.proto == "naive" && root.naive-proto == "h3");
+    property <bool> can-finalmask-tcp: root.proto == "vless" || root.proto == "trojan" || root.proto == "anytls";
+    property <bool> can-finalmask-udp: root.proto == "tuic";
 
     pure function current-draft() -> OutboundNodeDraft {
         {
@@ -338,6 +373,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             supports-tls: root.supports-tls; tls-optional: root.tls-optional;
             has-tls: root.has-tls; has-transport: root.has-transport; can-reality: root.can-reality; can-xhttp: root.can-xhttp;
             can-ech: root.can-ech; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+            can-finalmask-tcp: root.can-finalmask-tcp; can-finalmask-udp: root.can-finalmask-udp; ep <=> root.ep;
             tls-enabled <=> root.tls-enabled;
             sni <=> root.sni; fingerprint <=> root.fingerprint; key-exchange <=> root.key-exchange; cert-sha256 <=> root.cert-sha256;
             use-reality <=> root.use-reality; reality-pbk <=> root.reality-pbk; reality-sid <=> root.reality-sid;
@@ -355,6 +391,7 @@ export component OutboundEditorTab inherits VerticalLayout {
         supports-tls: root.supports-tls; tls-optional: root.tls-optional;
         has-tls: root.has-tls; has-transport: root.has-transport; can-reality: root.can-reality; can-xhttp: root.can-xhttp;
         can-ech: root.can-ech; can-mux: root.can-mux; can-tls-frag: root.can-tls-frag;
+        can-finalmask-tcp: root.can-finalmask-tcp; can-finalmask-udp: root.can-finalmask-udp; ep <=> root.ep;
         tls-enabled <=> root.tls-enabled;
         sni <=> root.sni; fingerprint <=> root.fingerprint; key-exchange <=> root.key-exchange; cert-sha256 <=> root.cert-sha256;
         use-reality <=> root.use-reality; reality-pbk <=> root.reality-pbk; reality-sid <=> root.reality-sid;

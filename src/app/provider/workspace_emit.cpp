@@ -147,6 +147,36 @@ namespace provider::ws_detail {
             return {};
         }
 
+        auto emit_finalmask(ComposeContext& ctx, std::ostringstream& os, WorkspaceNodeExtra const& ex,
+                            std::string_view tag, bool udp_only) -> std::expected<void, std::string> {
+            auto fm = lower_ascii(trim(ex.finalmask_type));
+            if (fm.empty() || fm == "none") return {};
+            auto param = trim(ex.finalmask_param);
+            if (udp_only) {
+                if (fm == "salamander") {
+                    if (param.size() < 4) return std::unexpected("FinalMask salamander password must be >= 4 chars on " + std::string(tag));
+                    auto pf = ctx.write_hashed_secret("fm-sal", param);
+                    if (!pf) return std::unexpected(pf.error());
+                    os << "    finalmask {\n      udp {\n        salamander password-file=" << kdl_quote(*pf) << "\n      }\n    }\n";
+                } else if (fm == "dtls" || fm == "srtp" || fm == "utp" || fm == "wechat-video" || fm == "wireguard" || fm == "dns") {
+                    os << "    finalmask {\n      udp {\n        header type=" << kdl_quote(fm);
+                    if (fm == "dns" && !param.empty()) os << " domain=" << kdl_quote(param);
+                    os << "\n      }\n    }\n";
+                }
+                return {};
+            }
+            if (fm == "http") {
+                os << "    finalmask {\n      tcp {\n        header type=\"http\"";
+                if (!param.empty()) os << " host=" << kdl_quote(param);
+                os << "\n      }\n    }\n";
+            } else if (fm == "fragment") {
+                os << "    finalmask {\n      tcp {\n        fragment packets=\"tlshello\"";
+                if (!param.empty()) os << " length=" << kdl_quote(param);
+                os << "\n      }\n    }\n";
+            }
+            return {};
+        }
+
         auto emit_transport(ComposeContext& ctx, std::ostringstream& os, WorkspaceTransport const& tr,
                             std::string_view tag, bool allow_xhttp) -> void {
             auto kind = lower_ascii(tr.type);
@@ -298,6 +328,7 @@ namespace provider::ws_detail {
             if (!is_vision && !is_xhttp) {
                 if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
             }
+            if (auto ok = emit_finalmask(ctx, os, n.extra, tag, false); !ok) return std::unexpected(ok.error());
         } else if (proto == "trojan" || proto == "anytls") {
             if (n.password.empty()) return std::unexpected("missing password on " + std::string(tag));
             auto pf = ctx.write_hashed_secret("pass", n.password);
@@ -308,6 +339,7 @@ namespace provider::ws_detail {
             if (proto == "trojan") {
                 if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
             }
+            if (auto ok = emit_finalmask(ctx, os, n.extra, tag, false); !ok) return std::unexpected(ok.error());
         } else if (proto == "shadowsocks") {
             if (!is_ss2022(n.method))
                 return std::unexpected("unsupported legacy Shadowsocks cipher '" + n.method + "' on " + std::string(tag));
@@ -358,6 +390,7 @@ namespace provider::ws_detail {
             auto cc = lower_ascii(n.extra.tuic_congestion_control);
             if (cc == "bbr" || cc == "cubic" || cc == "reno") os << "    congestion-control " << kdl_quote(cc) << '\n';
             os << "    udp-over-stream " << (n.extra.tuic_udp_over_stream ? "#true" : "#false") << '\n';
+            if (auto ok = emit_finalmask(ctx, os, n.extra, tag, true); !ok) return std::unexpected(ok.error());
         } else if (proto == "snell") {
             if (n.password.empty()) return std::unexpected("Snell missing PSK on " + std::string(tag));
             auto kf = ctx.write_hashed_secret("snell-psk", n.password);

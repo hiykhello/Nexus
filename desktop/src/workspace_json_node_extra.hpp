@@ -130,6 +130,7 @@ namespace desktop::ws_codec {
             {"oc_group", e.oc_group}, {"oc_cookie", e.oc_cookie},
             {"oc_token_mode", e.oc_token_mode}, {"oc_token_secret", e.oc_token_secret},
             {"oc_dtls", e.oc_dtls}, {"oc_user_agent", e.oc_user_agent}, {"oc_mtu", e.oc_mtu},
+            {"finalmask_type", e.finalmask_type}, {"finalmask_param", e.finalmask_param},
         };
         if (e.ovpn_key_direction.has_value()) {
             extra.emplace_back("ovpn_key_direction", *e.ovpn_key_direction);
@@ -214,6 +215,8 @@ namespace desktop::ws_codec {
         e.oc_dtls = json_get_bool(o, "oc_dtls", true);
         e.oc_user_agent = json_get_string(o, "oc_user_agent");
         e.oc_mtu = json_get_i64(o, "oc_mtu", 0);
+        e.finalmask_type = json_get_string(o, "finalmask_type");
+        e.finalmask_param = json_get_string(o, "finalmask_param");
         return e;
     }
 }

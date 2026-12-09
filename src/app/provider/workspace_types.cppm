@@ -106,6 +106,7 @@ export namespace provider {
         bool masque_disable_version_fallback = false;
         std::vector<std::string> masque_advertise_routes;
         std::uint16_t masque_mtu = 0;
+        std::string finalmask_type, finalmask_param;
     };
 
     struct WorkspaceNode {

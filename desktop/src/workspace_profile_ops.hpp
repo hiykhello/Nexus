@@ -14,6 +14,7 @@ namespace desktop_ui_helpers {
             true, slint::SharedString(""),
             slint::SharedString(""), slint::SharedString("3"), slint::SharedString(""),
             slint::SharedString(""), slint::SharedString(""),
+            slint::SharedString(""), slint::SharedString(""), slint::SharedString("none"), slint::SharedString(""),
         };
     }
 
@@ -140,6 +141,10 @@ namespace desktop_ui_helpers {
                 slint::SharedString(n.extra.masque_remote_public_key),
                 slint::SharedString(join_csv(n.extra.masque_advertise_routes)),
                 slint::SharedString(n.extra.masque_mtu > 0 ? std::to_string(n.extra.masque_mtu) : ""),
+                slint::SharedString(n.encryption),
+                slint::SharedString(n.tls.reality_mldsa65_verify),
+                slint::SharedString(n.extra.finalmask_type.empty() ? "none" : n.extra.finalmask_type),
+                slint::SharedString(n.extra.finalmask_param),
             },
         });
         ws.set_editor_revision(ws.get_editor_revision() + 1);

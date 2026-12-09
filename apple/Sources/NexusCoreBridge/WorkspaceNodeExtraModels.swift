@@ -87,6 +87,8 @@ public struct WorkspaceNodeExtraConfig: Sendable, Equatable {
     public var ocDtls: Bool
     public var ocUserAgent: String
     public var ocMtu: Int
+    public var finalmaskType: String
+    public var finalmaskParam: String
 
     /// Alias matching KDL `obfs-mode` for Snell v4 (`"none"` | `"http"` | `"tls"`).
     public var obfsMode: String {
@@ -168,6 +170,8 @@ public struct WorkspaceNodeExtraConfig: Sendable, Equatable {
         case ocDtls = "oc_dtls"
         case ocUserAgent = "oc_user_agent"
         case ocMtu = "oc_mtu"
+        case finalmaskType = "finalmask_type"
+        case finalmaskParam = "finalmask_param"
     }
 
     public init(
@@ -243,7 +247,9 @@ public struct WorkspaceNodeExtraConfig: Sendable, Equatable {
         ocTokenSecret: String = "",
         ocDtls: Bool = true,
         ocUserAgent: String = "",
-        ocMtu: Int = 0
+        ocMtu: Int = 0,
+        finalmaskType: String = "",
+        finalmaskParam: String = ""
     ) {
         self.hy2Ports = hy2Ports
         self.hy2HopIntervalMs = hy2HopIntervalMs
@@ -318,5 +324,7 @@ public struct WorkspaceNodeExtraConfig: Sendable, Equatable {
         self.ocDtls = ocDtls
         self.ocUserAgent = ocUserAgent
         self.ocMtu = ocMtu
+        self.finalmaskType = finalmaskType
+        self.finalmaskParam = finalmaskParam
     }
 }

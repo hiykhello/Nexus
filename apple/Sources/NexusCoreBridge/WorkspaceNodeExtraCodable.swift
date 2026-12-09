@@ -78,6 +78,8 @@ extension WorkspaceNodeExtraConfig: Codable {
         self.ocDtls = try c.decodeIfPresent(Bool.self, forKey: .ocDtls) ?? true
         self.ocUserAgent = try c.decodeIfPresent(String.self, forKey: .ocUserAgent) ?? ""
         self.ocMtu = try c.decodeIfPresent(Int.self, forKey: .ocMtu) ?? 0
+        self.finalmaskType = try c.decodeIfPresent(String.self, forKey: .finalmaskType) ?? ""
+        self.finalmaskParam = try c.decodeIfPresent(String.self, forKey: .finalmaskParam) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -157,5 +159,7 @@ extension WorkspaceNodeExtraConfig: Codable {
         if !ocDtls { try c.encode(ocDtls, forKey: .ocDtls) }
         if !ocUserAgent.isEmpty { try c.encode(ocUserAgent, forKey: .ocUserAgent) }
         if ocMtu > 0 { try c.encode(ocMtu, forKey: .ocMtu) }
+        if !finalmaskType.isEmpty { try c.encode(finalmaskType, forKey: .finalmaskType) }
+        if !finalmaskParam.isEmpty { try c.encode(finalmaskParam, forKey: .finalmaskParam) }
     }
 }

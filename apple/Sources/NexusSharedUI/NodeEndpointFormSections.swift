@@ -23,6 +23,7 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                     Text("packetaddr").tag("packetaddr")
                     Text("fixed").tag("fixed")
                 }
+                TextField("VLESS 抗量子加密 (可选)", text: $draft.encryption)
             case .trojan, .anytls:
                 SecureField("密码", text: $draft.password)
             case .shadowsocks:
@@ -50,6 +51,21 @@ internal struct NodeEndpointProtocolFieldsSection: View {
                     Text("Reno").tag("reno")
                 }
                 Toggle("UDP over Stream", isOn: $draft.extra.tuicUdpOverStream)
+                Picker("FinalMask", selection: $draft.extra.finalmaskType) {
+                    Text("无").tag("")
+                    Text("Salamander").tag("salamander")
+                    Text("DTLS").tag("dtls")
+                    Text("SRTP").tag("srtp")
+                    Text("uTP").tag("utp")
+                    Text("WeChat Video").tag("wechat-video")
+                    Text("WireGuard").tag("wireguard")
+                    Text("DNS").tag("dns")
+                }
+                if draft.extra.finalmaskType == "salamander" {
+                    SecureField("FinalMask 密码", text: $draft.extra.finalmaskParam)
+                } else if draft.extra.finalmaskType == "dns" {
+                    TextField("FinalMask DNS 域名", text: $draft.extra.finalmaskParam)
+                }
             case .naive:
                 Picker("承载协议", selection: $draft.extra.naiveProtocol) {
                     Text("HTTP/2").tag("h2")
@@ -252,6 +268,7 @@ internal struct NodeEndpointTlsSection: View {
                     TextField("REALITY 公钥", text: $draft.tls.realityPublicKey)
                     if !draft.tls.realityPublicKey.isEmpty {
                         TextField("REALITY Short ID", text: $draft.tls.realityShortId)
+                        TextField("ML-DSA-65 验签公钥 (可选)", text: $draft.tls.realityMldsa65Verify)
                     }
                 }
                 if supportsEch {
@@ -305,6 +322,16 @@ internal struct NodeEndpointTransportSection: View {
                 Text("gRPC").tag("grpc")
                 if draft.proto == .vless {
                     Text("XHTTP").tag("xhttp")
+                }
+            }
+            if draft.proto == .vless || draft.proto == .trojan || draft.proto == .anytls {
+                Picker("FinalMask", selection: $draft.extra.finalmaskType) {
+                    Text("无").tag("")
+                    Text("HTTP 伪装").tag("http")
+                    Text("TLS 分片").tag("fragment")
+                }
+                if !draft.extra.finalmaskType.isEmpty {
+                    TextField(draft.extra.finalmaskType == "http" ? "FinalMask Host (可选)" : "分片长度如 50-100", text: $draft.extra.finalmaskParam)
                 }
             }
             if !draft.transport.type.isEmpty {

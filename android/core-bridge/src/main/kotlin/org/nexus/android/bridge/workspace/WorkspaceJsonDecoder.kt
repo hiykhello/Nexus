@@ -126,6 +126,7 @@ internal object WorkspaceJsonDecoder {
             password = obj.optString("password", ""),
             method = obj.optString("method", ""),
             flow = obj.optString("flow", ""),
+            encryption = obj.optString("encryption", ""),
             packetEncoding = obj.optString("packet_encoding", ""),
             tls = if (tlsObj != null) {
                 NodeTlsConfig(
@@ -140,6 +141,7 @@ internal object WorkspaceJsonDecoder {
                     certSha256 = readStringList(tlsObj.optJSONArray("cert_sha256")),
                     realityPublicKey = tlsObj.optString("reality_public_key", ""),
                     realityShortId = tlsObj.optString("reality_short_id", ""),
+                    realityMldsa65Verify = tlsObj.optString("reality_mldsa65_verify", ""),
                     echMode = tlsObj.optString("ech_mode", ""),
                     echConfig = tlsObj.optString("ech_config", ""),
                     echQueryServerName = tlsObj.optString("ech_query_server_name", ""),
@@ -252,6 +254,8 @@ internal object WorkspaceJsonDecoder {
         ocDtls = obj.optBoolean("oc_dtls", true),
         ocUserAgent = obj.optString("oc_user_agent", ""),
         ocMtu = obj.optInt("oc_mtu", 0),
+        finalmaskType = obj.optString("finalmask_type", ""),
+        finalmaskParam = obj.optString("finalmask_param", ""),
     )
 
     private fun decodeWireGuardPeer(obj: JSONObject): WorkspaceWireGuardPeer = WorkspaceWireGuardPeer(

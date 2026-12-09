@@ -10,6 +10,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
     public var certSha256: [String]
     public var realityPublicKey: String
     public var realityShortId: String
+    public var realityMldsa65Verify: String
     public var echMode: String
     public var echConfig: String
     public var echQueryServerName: String
@@ -26,6 +27,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         case certSha256 = "cert_sha256"
         case realityPublicKey = "reality_public_key"
         case realityShortId = "reality_short_id"
+        case realityMldsa65Verify = "reality_mldsa65_verify"
         case echMode = "ech_mode"
         case echConfig = "ech_config"
         case echQueryServerName = "ech_query_server_name"
@@ -43,6 +45,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         certSha256: [String] = [],
         realityPublicKey: String = "",
         realityShortId: String = "",
+        realityMldsa65Verify: String = "",
         echMode: String = "",
         echConfig: String = "",
         echQueryServerName: String = "",
@@ -60,6 +63,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         self.certSha256 = certSha256
         self.realityPublicKey = realityPublicKey
         self.realityShortId = realityShortId
+        self.realityMldsa65Verify = realityMldsa65Verify
         self.echMode = echMode
         self.echConfig = echConfig
         self.echQueryServerName = echQueryServerName
@@ -80,6 +84,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         self.certSha256 = try c.decodeIfPresent([String].self, forKey: .certSha256) ?? []
         self.realityPublicKey = try c.decodeIfPresent(String.self, forKey: .realityPublicKey) ?? ""
         self.realityShortId = try c.decodeIfPresent(String.self, forKey: .realityShortId) ?? ""
+        self.realityMldsa65Verify = try c.decodeIfPresent(String.self, forKey: .realityMldsa65Verify) ?? ""
         self.echMode = try c.decodeIfPresent(String.self, forKey: .echMode) ?? ""
         self.echConfig = try c.decodeIfPresent(String.self, forKey: .echConfig) ?? ""
         self.echQueryServerName = try c.decodeIfPresent(String.self, forKey: .echQueryServerName) ?? ""
@@ -231,6 +236,7 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
     public var password: String
     public var method: String
     public var flow: String
+    public var encryption: String
     public var packetEncoding: String
     public var tls: WorkspaceTlsConfig
     public var transport: WorkspaceTransportConfig
@@ -239,7 +245,7 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case protocolName = "protocol"
-        case server, port, username, password, method, flow, tls, transport, multiplex, extra
+        case server, port, username, password, method, flow, encryption, tls, transport, multiplex, extra
         case packetEncoding = "packet_encoding"
     }
 
@@ -251,6 +257,7 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
         password: String = "",
         method: String = "",
         flow: String = "",
+        encryption: String = "",
         packetEncoding: String = "",
         tls: WorkspaceTlsConfig = WorkspaceTlsConfig(),
         transport: WorkspaceTransportConfig = WorkspaceTransportConfig(),
@@ -264,6 +271,7 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
         self.password = password
         self.method = method
         self.flow = flow
+        self.encryption = encryption
         self.packetEncoding = packetEncoding
         self.tls = tls
         self.transport = transport
@@ -280,6 +288,7 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
         self.password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
         self.method = try c.decodeIfPresent(String.self, forKey: .method) ?? ""
         self.flow = try c.decodeIfPresent(String.self, forKey: .flow) ?? ""
+        self.encryption = try c.decodeIfPresent(String.self, forKey: .encryption) ?? ""
         self.packetEncoding = try c.decodeIfPresent(String.self, forKey: .packetEncoding) ?? ""
         self.tls = try c.decodeIfPresent(WorkspaceTlsConfig.self, forKey: .tls) ?? WorkspaceTlsConfig()
         self.transport = try c.decodeIfPresent(WorkspaceTransportConfig.self, forKey: .transport) ?? WorkspaceTransportConfig()

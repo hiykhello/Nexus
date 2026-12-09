@@ -18,6 +18,7 @@ export namespace desktop {
         std::vector<std::string> cert_sha256;
         std::string reality_public_key;
         std::string reality_short_id;
+        std::string reality_mldsa65_verify;
         std::string ech_mode;
         std::string ech_config;
         std::string ech_query_server_name;
@@ -143,6 +144,8 @@ export namespace desktop {
         bool oc_dtls = true;
         std::string oc_user_agent;
         std::int64_t oc_mtu = 0;
+        std::string finalmask_type;
+        std::string finalmask_param;
     };
 
     struct NodeConfig {
@@ -153,6 +156,7 @@ export namespace desktop {
         std::string password;
         std::string method;
         std::string flow;
+        std::string encryption;
         std::string packet_encoding;
         TlsConfig tls;
         TransportConfig transport;

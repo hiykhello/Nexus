@@ -129,6 +129,12 @@ export component OutboundProtoCard inherits VerticalLayout {
         NexusSelect { width: 96px; options: ["xudp", "packetaddr", "fixed", "none"]; current-value <=> root.packet-encoding; }
     }
 
+    if root.proto == "vless" : HorizontalLayout {
+        spacing: 6px;
+        Text { width: 62px; text: I18n.t("抗量子加密", "PQ Enc"); font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+        NexusInput { horizontal-stretch: 1; mono: true; text: root.ep.vless-encryption; placeholder-text: "mlkem768x25519plus.native.0rtt..."; edited(v) => { root.ep.vless-encryption = v; } }
+    }
+
     if root.proto == "trojan" || root.proto == "anytls" || root.proto == "shadowtls" : VerticalLayout {
         spacing: 6px;
         HorizontalLayout {

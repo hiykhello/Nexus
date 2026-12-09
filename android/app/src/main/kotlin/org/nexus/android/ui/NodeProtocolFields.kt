@@ -132,6 +132,7 @@ internal fun NodeProtocolFields(
                 EditorChoiceChip("UDP: fixed", node.packetEncoding == "fixed") { onChange(node.copy(packetEncoding = "fixed")) }
                 EditorChoiceChip("UDP: 无", node.packetEncoding == "none") { onChange(node.copy(packetEncoding = "none")) }
             }
+            OutlinedTextField(node.encryption, { onChange(node.copy(encryption = it)) }, label = { Text("VLESS 抗量子加密 (可选)") }, placeholder = { Text("mlkem768x25519plus.native.0rtt...") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
         }
         "trojan", "anytls", "shadowtls" -> {
             OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("认证密码") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -164,6 +165,14 @@ internal fun NodeProtocolFields(
                     EditorChoiceChip("拥塞: $cc", curCc == cc) { onChange(node.copy(extra = node.extra.copy(tuicCongestionControl = cc))) }
                 }
                 EditorChoiceChip("UDP over Stream", node.extra.tuicUdpOverStream) { onChange(node.copy(extra = node.extra.copy(tuicUdpOverStream = !node.extra.tuicUdpOverStream))) }
+            }
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("" to "Mask: 无", "salamander" to "Salamander", "dtls" to "DTLS", "srtp" to "SRTP", "utp" to "uTP", "wireguard" to "WG", "dns" to "DNS").forEach { (k, l) ->
+                    EditorChoiceChip(l, node.extra.finalmaskType == k) { onChange(node.copy(extra = node.extra.copy(finalmaskType = k))) }
+                }
+            }
+            if (node.extra.finalmaskType == "salamander" || node.extra.finalmaskType == "dns") {
+                OutlinedTextField(node.extra.finalmaskParam, { onChange(node.copy(extra = node.extra.copy(finalmaskParam = it))) }, label = { Text(if (node.extra.finalmaskType == "salamander") "FinalMask 密码" else "FinalMask DNS 域名") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         }
         "wireguard", "tailscale", "openvpn-client", "openconnect", "masque", "masque-client" -> {
@@ -248,27 +257,35 @@ internal fun NodeProtocolFields(
                 EditorChoiceChip(l, node.transport.type == k) { onChange(node.copy(transport = node.transport.copy(type = k))) }
             }
         }
-        if (node.transport.type.isNotEmpty()) {
-            val isGrpc = node.transport.type == "grpc"
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = if (isGrpc) node.transport.authority else node.transport.host,
-                    onValueChange = { v -> onChange(node.copy(transport = if (isGrpc) node.transport.copy(authority = v) else node.transport.copy(host = v))) },
-                    label = { Text(if (isGrpc) "Authority" else "Host") },
-                    shape = RoundedCornerShape(8.dp),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.5f),
-                )
-                OutlinedTextField(
-                    value = if (isGrpc) node.transport.serviceName else node.transport.path,
-                    onValueChange = { v -> onChange(node.copy(transport = if (isGrpc) node.transport.copy(serviceName = v) else node.transport.copy(path = v))) },
-                    label = { Text(if (isGrpc) "ServiceName" else "Path") },
-                    shape = RoundedCornerShape(8.dp),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.5f),
-                )
+            if (node.transport.type.isNotEmpty()) {
+                val isGrpc = node.transport.type == "grpc"
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = if (isGrpc) node.transport.authority else node.transport.host,
+                        onValueChange = { v -> onChange(node.copy(transport = if (isGrpc) node.transport.copy(authority = v) else node.transport.copy(host = v))) },
+                        label = { Text(if (isGrpc) "Authority" else "Host") },
+                        shape = RoundedCornerShape(8.dp),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.5f),
+                    )
+                    OutlinedTextField(
+                        value = if (isGrpc) node.transport.serviceName else node.transport.path,
+                        onValueChange = { v -> onChange(node.copy(transport = if (isGrpc) node.transport.copy(serviceName = v) else node.transport.copy(path = v))) },
+                        label = { Text(if (isGrpc) "ServiceName" else "Path") },
+                        shape = RoundedCornerShape(8.dp),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.5f),
+                    )
+                }
             }
-        }
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("" to "FinalMask: 无", "http" to "HTTP 伪装", "fragment" to "TLS 分片").forEach { (k, l) ->
+                    EditorChoiceChip(l, node.extra.finalmaskType == k) { onChange(node.copy(extra = node.extra.copy(finalmaskType = k))) }
+                }
+            }
+            if (node.extra.finalmaskType.isNotEmpty()) {
+                OutlinedTextField(node.extra.finalmaskParam, { onChange(node.copy(extra = node.extra.copy(finalmaskParam = it))) }, label = { Text(if (node.extra.finalmaskType == "http") "FinalMask Host (可选)" else "分片长度如 50-100") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
     }
 
     if (usesTls) {
@@ -287,6 +304,9 @@ internal fun NodeProtocolFields(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(node.tls.realityPublicKey, { onChange(node.copy(tls = node.tls.copy(realityPublicKey = it))) }, label = { Text("REALITY PublicKey") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.65f))
                             OutlinedTextField(node.tls.realityShortId, { onChange(node.copy(tls = node.tls.copy(realityShortId = it))) }, label = { Text("ShortId") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.35f))
+                        }
+                        if (node.tls.realityPublicKey.isNotBlank()) {
+                            OutlinedTextField(node.tls.realityMldsa65Verify, { onChange(node.copy(tls = node.tls.copy(realityMldsa65Verify = it))) }, label = { Text("ML-DSA-65 验签公钥 (可选)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
                     }
                     if (supportsEch) {

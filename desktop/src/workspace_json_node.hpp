@@ -43,6 +43,7 @@ namespace desktop::ws_codec {
             {"client_key_pem", n.tls.client_key_pem},
             {"cert_sha256", json_from_string_vec(n.tls.cert_sha256)},
             {"reality_public_key", n.tls.reality_public_key}, {"reality_short_id", n.tls.reality_short_id},
+            {"reality_mldsa65_verify", n.tls.reality_mldsa65_verify},
             {"ech_mode", n.tls.ech_mode}, {"ech_config", n.tls.ech_config},
             {"ech_query_server_name", n.tls.ech_query_server_name},
             {"fragment", n.tls.fragment}, {"record_fragment", n.tls.record_fragment},
@@ -64,7 +65,7 @@ namespace desktop::ws_codec {
         return JsonValue(JsonObject{
             {"protocol", n.protocol}, {"server", n.server}, {"port", n.port},
             {"username", n.username}, {"password", n.password}, {"method", n.method},
-            {"flow", n.flow}, {"packet_encoding", n.packet_encoding},
+            {"flow", n.flow}, {"encryption", n.encryption}, {"packet_encoding", n.packet_encoding},
             {"tls", JsonValue(std::move(tls))}, {"transport", JsonValue(std::move(tr))},
             {"multiplex", JsonValue(std::move(mux))}, {"extra", node_extra_to_json(n.extra)},
         });
@@ -79,6 +80,7 @@ namespace desktop::ws_codec {
         n.password = json_get_string(obj, "password");
         n.method = json_get_string(obj, "method");
         n.flow = json_get_string(obj, "flow");
+        n.encryption = json_get_string(obj, "encryption");
         n.packet_encoding = json_get_string(obj, "packet_encoding");
         if (auto const* t = json_find(obj, "tls"); t && t->is_object()) {
             auto const& o = std::get<JsonObject>(t->data);
@@ -93,6 +95,7 @@ namespace desktop::ws_codec {
             n.tls.cert_sha256 = json_get_string_vec(o, "cert_sha256");
             n.tls.reality_public_key = json_get_string(o, "reality_public_key");
             n.tls.reality_short_id = json_get_string(o, "reality_short_id");
+            n.tls.reality_mldsa65_verify = json_get_string(o, "reality_mldsa65_verify");
             n.tls.ech_mode = json_get_string(o, "ech_mode");
             n.tls.ech_config = json_get_string(o, "ech_config");
             n.tls.ech_query_server_name = json_get_string(o, "ech_query_server_name");

@@ -12,6 +12,7 @@ data class NodeTlsConfig(
     val certSha256: List<String> = emptyList(),
     val realityPublicKey: String = "",
     val realityShortId: String = "",
+    val realityMldsa65Verify: String = "",
     val echMode: String = "",
     val echConfig: String = "",
     val echQueryServerName: String = "",
@@ -142,6 +143,8 @@ data class NodeExtraConfig(
     val ocDtls: Boolean = true,
     val ocUserAgent: String = "",
     val ocMtu: Int = 0,
+    val finalmaskType: String = "",
+    val finalmaskParam: String = "",
 )
 
 data class NodeConfig(
@@ -152,6 +155,7 @@ data class NodeConfig(
     val password: String = "",
     val method: String = "",
     val flow: String = "",
+    val encryption: String = "",
     val packetEncoding: String = "",
     val tls: NodeTlsConfig = NodeTlsConfig(),
     val transport: NodeTransportConfig = NodeTransportConfig(),

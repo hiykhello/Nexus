@@ -21,6 +21,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
     var password: String
     var method: String
     var flow: String
+    var encryption: String
     var packetEncoding: String
     var detourTarget: String
     var tls: WorkspaceTlsConfig
@@ -56,6 +57,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             self.password = ob.node.password
             self.method = ob.node.method
             self.flow = ob.node.flow
+            self.encryption = ob.node.encryption
             self.packetEncoding = (resolvedProto == .shadowsocks && ob.node.packetEncoding.lowercased() == "v2")
                 ? "uot"
                 : ob.node.packetEncoding
@@ -103,6 +105,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             self.password = ""
             self.method = defaults.method
             self.flow = ""
+            self.encryption = ""
             self.packetEncoding = ""
             self.detourTarget = ""
             self.tls = defaults.tls
@@ -229,6 +232,7 @@ internal struct NodeEndpointDraft: Sendable, Equatable {
             password: password,
             method: method.trimmingCharacters(in: .whitespacesAndNewlines),
             flow: flow.trimmingCharacters(in: .whitespacesAndNewlines),
+            encryption: encryption.trimmingCharacters(in: .whitespacesAndNewlines),
             packetEncoding: packetEncoding.trimmingCharacters(in: .whitespacesAndNewlines),
             tls: nextTls,
             transport: transport,
