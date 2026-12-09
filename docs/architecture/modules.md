@@ -19,12 +19,24 @@
 | `src/base/encoding/`（`encoding.*`） | `base64`（含 `decode_base64_pem`）、`base64_key`（SS-2022 密钥解码）、`endian`、`hex` 与 `json` |
 | `src/base/platform/`（`platform.*`） | OS 文件、IP 地址、进程归属、Unix Socket、网络选择、Netlink/resolved 与平台后端 |
 | `src/base/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM 原语包装 |
-| `src/`（`protocols`） | 传输协议（TLS/uTLS、HTTP/1/2/3、QUIC、VLESS、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、SSH、Naive 等）、Logging 与 State |
-| `src/net/rules/`（`policy`） | 规则语义模型、KDL/BEVE/SRS 配置解码与匹配器 |
-| `src/net/dns/`（`dns`） | 解析视图、UDP/TCP/DoT/DoH/DoQ/DoH3 上游、乐观缓存与 FakeIP |
-| `src/net/tun/`（`tun`） | 用户态 TUN TCP/IP 协议栈与 Linux/Darwin/Windows TUN 适配 |
-| `src/relay/`（`relay-runtime`） | 入站监听、会话接管、转发调度与服务端运行时 |
-| 根包 `nexus`（`src/app/tools/`） | CLI（`nexus`）、嵌入式 Thin C ABI（`include/nexus/core_c_api.h`）与可选 HTTP/UDS 控制面 |
+| `src/net/rules/`（`policy`） | 独立规则语义模型、KDL/BEVE/SRS 解码、`NXMM` 零拷贝 mmap 规则集、DNS 策略与 `rulefile` 原子 I/O（零代理/应用依赖） |
+| `src/net/core/`（`net-core`） | 独立 C++26 协程异步网络框架：Coro/Socket、TLS 1.3/1.2（+ uTLS/ECH/mTLS/kTLS）、HTTP/1.1 & HTTP/2、QUIC & HTTP/3、WebSocket/gRPC/HTTPUpgrade/XHTTP/Mux、SBO 协议嗅探与 Logging/Memory/State（零代理/应用依赖） |
+| `src/net/dns/`（`dns`）与 `src/net/dns-shared/`（`dns-group-core`） | 独立异步 DNS 引擎（DoU/DoT/DoH/DoQ/DHCP/mDNS/乐观缓存/单飞去重/共享视图；仅 `fakeip` 与 `https3-query` 可选特性引入 `protocols`） |
+| `src/net/tun/`（`tun`） | 独立零宏跨平台系统 TUN 与用户态 L3/L4 TCP/UDP/ICMP 协议栈（零代理/应用依赖） |
+| `src/protocols/`（`protocols`） | Layer 3 代理、VPN 与运维协议状态机（SOCKS5、UoT、VLESS/REALITY/Vision/XUDP、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、Tailscale、OpenVPN、OpenConnect、SSH、Naive、Snell、ShadowTLS、ACME、NTP） |
+| `src/relay/`（`relay-runtime`） | 零虚派发异步转发内核、入站监听、会话接管、7 类 L3 Endpoints 运行时与代际热重载 |
+| `src/app/config/`（`app-config`） | Nexus KDL 2.0 主配置解析与强类型校验（单向依赖 `policy`、`net-core` 与 `base/*`） |
+| `src/app/provider/`（`app-provider`） | 外部订阅格式转换（URI / Clash YAML / sing-box JSON / OVPN）与 Workspace v2 合成/E2EE 同步 |
+| 根包 `nexus`（`src/app/tools/`、`src/app/control_api/`） | CLI（`nexus`）、嵌入式 Thin C ABI（`include/nexus/core_c_api.h`）与可选 HTTP/UDS 控制面 |
+
+## 可独立复用的框架子包边界
+
+通过 `mcpp` 源码级模块组合（C++26 命名模块 + 全程序 LTO / PGO 内联），上述解耦带来**零运行时性能损耗**（零虚派发、零额外 ABI 边界、零堆分配增加），同时形成 4 组可直接对外复用的纯基础/网络框架子包：
+
+- **`src/base/*`**（`containers` / `functional` / `utility` / `encoding` / `crypto` / `platform`）：纯 `import std;` 现代 C++26 叶子基础库。
+- **`src/net/core/`**（`net-core`）：独立异步网络框架（可脱离代理业务单独构建，例如 `mcpp build -p net-core --features tls,http2,quic-tls,http3-core,quic-sniff,websocket,grpc-tls,h2mux`）。
+- **`src/net/tun/`**（`tun`）与 **`src/net/dns/`**（`dns`）：可独立复用的跨平台用户态包栈与异步 DNS 引擎。
+- **`src/net/rules/`**（`policy`）：可独立复用的高性能规则编译与 `NXMM` mmap 匹配引擎（例如 `mcpp build -p policy --features srs`）。
 
 ## 模块解耦原则
 

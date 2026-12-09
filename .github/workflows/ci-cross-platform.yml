@@ -186,9 +186,9 @@ jobs:
             ${{ env.MCPP_HOME }}/build-cache
             desktop/target
             mcpp/windows-x64/target
-          key: desktop-win-build-v${{ env.MCPP_VER }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/windows-x64/mcpp.toml', 'src/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
+          key: desktop-win-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/windows-x64/mcpp.toml', '3rdparty/**', 'src/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
           restore-keys: |
-            desktop-win-build-v${{ env.MCPP_VER }}-
+            desktop-win-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-
       - name: Build & link Windows Core (profile-sidecar) + Desktop Bridge & TUN helper (mcpp + llvm@23.1.6)
         shell: cmd
         run: |
@@ -270,9 +270,9 @@ jobs:
           path: |
             ~/.mcpp/build-cache
             mcpp/darwin-arm64/target
-          key: apple-macos-build-v${{ env.MCPP_VER }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/darwin-arm64/mcpp.toml', 'src/**', '3rdparty/**') }}
+          key: apple-macos-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/darwin-arm64/mcpp.toml', 'src/**', '3rdparty/**') }}
           restore-keys: |
-            apple-macos-build-v${{ env.MCPP_VER }}-
+            apple-macos-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-
       - name: Build & verify macOS arm64 C++26 Core (profile-sidecar) & Apple packaging plans
         run: |
           bash scripts/build-apple-xcframework.sh --dry-run
@@ -334,9 +334,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.mcpp/musl-build-cache
-          key: musl-build-v${{ env.MCPP_VER }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/linux-musl-mimalloc/**', 'scripts/build-linux-musl-mimalloc.sh', '3rdparty/**', 'src/**') }}
+          key: musl-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/linux-musl-mimalloc/**', 'scripts/build-linux-musl-mimalloc.sh', '3rdparty/**', 'src/**') }}
           restore-keys: |
-            musl-build-v${{ env.MCPP_VER }}-
+            musl-build-v2-${{ env.MCPP_VER }}-${{ hashFiles('3rdparty/modules/**') }}-
       - name: Build static musl + mimalloc + io_uring full & client-only binaries
         run: |
           export NEXUS_MUSL_BUILD_CACHE="$HOME/.mcpp/musl-build-cache"

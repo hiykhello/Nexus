@@ -11,7 +11,7 @@ nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 containers = { path = "../../base/containers" }
 dns = { path = "../dns" }
 functional = { path = "../../base/functional" }
-protocols = { path = "../.." }
+net-core = { path = "../core" }
 
 [features]
 dns-response = { defines = ["NEXUS_DNS_RESPONSE"], sources = ["response_coordinator.cpp"] }

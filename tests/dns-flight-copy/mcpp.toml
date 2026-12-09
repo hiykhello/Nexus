@@ -4,7 +4,7 @@ version = "0.1.0"
 [dependencies]
 dns = { path = "../../src/net/dns" }
 dns-group-core = { path = "../../src/net/dns-shared" }
-protocols = { path = "../../src" }
+net-core = { path = "../../src/net/core" }
 [features]
 response = { defines = ["NEXUS_DNS_RESPONSE"] }
 [build]

@@ -5,8 +5,8 @@ version = "0.1.0"
 [build-dependencies]
 nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
-# Configuration and rule-file parsing share the rule model and its Glaze
-# adapter; this member owns those modules independently of the proxy runtime.
+# Standalone rule compilation, NXMM mmap ruleset, SRS decoder, DNS policy,
+# and atomic rulefile I/O engine. Independent of proxy, config, and app layers.
 [dependencies]
 glaze-kdl = "=0.1.2"
 containers = { path = "../../base/containers" }
@@ -25,19 +25,13 @@ zlib = "=1.4.0"
 
 [build]
 sources = [
-    "../http/header.cppm", "../http/connect.cppm", "../http/connect.cpp", "../http/forward.cpp", "../http/request.cpp", "../http/chunk.cpp", "../http/response.cpp",
-    "../quic/receive_windows.cppm", "../transport/xhttp/config.cppm", "../transport/xhttp/wire.cppm", "../../app/config/xhttp.cpp",
     "../../../3rdparty/modules/glaze.cppm",
-    "../../protocols/vpn/openvpn/types.cppm", "../../protocols/vpn/openvpn/ovpn_parser.cppm", "../../protocols/vpn/openvpn/ovpn_parser.cpp",
-    "../../app/provider/types.cppm", "../../app/provider/kdl_escape.cppm", "../../app/provider/secret_file.cppm", "../../app/provider/detail.cppm", "../../app/provider/provider.cppm", "../../app/provider/uri_parser.cpp", "../../app/provider/yaml_dom.cpp", "../../app/provider/clash_yaml.cpp", "../../app/provider/singbox_validate.cpp", "../../app/provider/singbox_endpoints.cpp", "../../app/provider/singbox_json.cpp", "../../app/provider/singbox_route.cpp", "../../app/provider/ovpn_import.cpp", "../../app/provider/kdl_emit_endpoints.cpp", "../../app/provider/kdl_emit.cpp", "../../app/provider/kdl_convert.cpp", "../../app/provider/kdl_expand.cpp",
-    "../../app/provider/workspace_types.cppm", "../../app/provider/node_convert.cppm", "../../app/provider/workspace_detail.cppm", "../../app/provider/workspace_compose.cppm", "../../app/provider/workspace_reconcile.cpp", "../../app/provider/workspace_refresh.cpp", "../../app/provider/workspace_emit_endpoints.cpp", "../../app/provider/workspace_emit.cpp", "../../app/provider/workspace_host.cpp", "../../app/provider/workspace_raw_kdl.cpp", "../../app/provider/workspace_dns.cpp", "../../app/provider/workspace_route_dns.cpp", "../../app/provider/workspace_compose.cpp", "../../app/provider/workspace_share.cpp", "../../app/provider/workspace_sync.cpp",
-    "../../base/logging/options.cppm", "../../app/config/logging.cpp", "../../app/config/kdl_common.cppm", "../../app/config/kdl_common.cpp", "../../app/config/service_types.cppm", "../../app/config/provider_types.cppm", "../../app/config/extra_types.cppm", "../../app/config/dns_extra_types.cppm", "../../app/config/group_types.cppm", "../../app/config/tun_types.cppm", "../../app/config/endpoint_types.cppm", "../../app/config/listen_types.cppm", "../../app/config/listen_types.cpp", "../../app/config/routing_defaults_types.cppm", "../../app/config/config.cppm", "../../app/config/desugar.cppm", "../../app/config/desugar_blocks.cppm", "../../app/config/rule_set_parse.cppm", "../../app/config/dns_predefined.cppm", "../../app/config/routing.cppm", "../../app/config/config.cpp", "../../app/config/workers.cpp", "../../app/config/providers.cpp", "../../app/config/shadowsocks.cpp", "../../app/config/inbound.cpp", "../../app/config/user_limits.cpp", "../../app/config/http_clients.cpp", "../../app/config/state_options.cpp", "../../app/config/extra_parse.cpp", "../../app/config/groups.cpp", "../../app/config/reload.cpp", "../../app/config/vless_outbound.cpp", "../../app/config/dns.cpp", "../../app/config/dns_fakeip.cpp", "../../app/config/dns_rule.cpp", "../../app/config/dial.cpp", "../../app/config/dependencies.cpp", "../../app/config/trojan.cpp", "../../app/config/anytls.cpp", "../../app/config/hysteria2.cpp", "../../app/config/snell.cpp", "../../app/config/tcp_proxy.cpp", "../../app/config/masque.cpp", "../../app/config/httpupgrade.cpp", "../../app/config/grpc.cpp", "../../app/config/mux.cpp", "../../app/config/tun.cpp", "../../app/config/endpoints.cpp", "../../app/config/endpoints_tailscale.cpp", "../../app/config/endpoints_vpn.cpp", "../../app/config/endpoints_vpn_extra.cpp", "../../app/config/endpoints_masque.cpp", "../../app/config/ssh.cpp", "../../app/config/naive.cpp", "../../app/config/protocols_ext.cpp", "../../app/config/protocols_ext_inbounds.cpp", "../../app/config/services.cpp",
     "types.cppm", "rules.cppm", "mmap_ruleset.cppm", "mmap_ruleset.cpp", "rule_input.cppm", "rule_input.cpp", "convert_external.cppm", "convert_json.cpp", "convert_text.cpp", "srs_input_disabled.cpp", "srs_domain.cppm", "srs_payload.cppm", "domain_pattern.cppm", "regex.cppm", "any_index.cppm", "dns_policy_types.cppm", "dns_policy.cppm", "validate.cpp", "kdl.cpp", "kdl_predicate.cppm", "references.cpp", "beve.cpp", "beve_profile.cpp", "matcher.cpp", "matcher_eval.cpp", "program.cpp", "program_policy.cpp",
     "../rulefile/rulefile.cppm",
 ]
 
 [target.'cfg(not(os = "windows"))'.build]
-sources = ["../rulefile/posix.cpp", "../../app/provider/secret_file_posix.cpp"]
+sources = ["../rulefile/posix.cpp"]
 
 [target.'cfg(os = "windows")'.build]
-sources = ["../rulefile/windows.cpp", "../../app/provider/secret_file_windows.cpp"]
+sources = ["../rulefile/windows.cpp"]

@@ -22,28 +22,28 @@ ss-tunnel-profile = ["protocols/ss2022", "relay-runtime/test-ss-tunnel-profile"]
 sources = []
 
 [feature-deps.relay-throw]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.relay-abandon]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.root-launch]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.vless-accept]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.vless-reconfigure]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.ss-abandon]
-protocols = { path = "../../src", features = ["vless", "ss2022"] }
+protocols = { path = "../../src/protocols", features = ["vless", "ss2022"] }
 
 [feature-deps.tunnel-abandon]
-protocols = { path = "../../src", features = ["vless", "ss2022"] }
+protocols = { path = "../../src/protocols", features = ["vless", "ss2022"] }
 
 [feature-deps.ss-tunnel-profile]
-protocols = { path = "../../src", features = ["vless", "ss2022"] }
+protocols = { path = "../../src/protocols", features = ["vless", "ss2022"] }
 
 [targets.nexus-vless-relay-throw-fixture]
 kind = "bin"

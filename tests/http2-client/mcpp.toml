@@ -3,14 +3,14 @@ name = "http2-client-tests"
 version = "0.1.0"
 
 [dependencies]
-protocols = { path = "../../src", features = ["http2"] }
+net-core = { path = "../../src/net/core", features = ["http2"] }
 
 [features]
 default = ["io-uring", "probe"]
-io-uring = ["protocols/io-uring"]
+io-uring = ["net-core/io-uring"]
 probe = { sources = ["client_probe.cpp"] }
 allocation = { sources = ["allocation_meter.cpp"] }
-grpc = ["protocols/grpc"]
+grpc = ["net-core/grpc"]
 
 [build]
 sources = []

@@ -4,11 +4,11 @@ version = "0.1.0"
 
 # Exercise the real HTTP/2 headers and memory accounting independently of the proxy.
 [dependencies]
-protocols = { path = "../../src", features = ["http2"] }
+net-core = { path = "../../src/net/core", features = ["http2"] }
 
 [features]
 default = ["io-uring"]
-io-uring = ["protocols/io-uring"]
+io-uring = ["net-core/io-uring"]
 
 [build]
 sources = []

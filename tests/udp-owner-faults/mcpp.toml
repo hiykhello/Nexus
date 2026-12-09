@@ -7,12 +7,13 @@ version = "0.1.0"
 [dependencies]
 ss-udp-runtime = { path = "../../src/net/udp-runtime" }
 dns = { path = "../../src/net/dns", features = ["test-dns-lifetime"] }
-protocols = { path = "../../src", features = ["ss2022"] }
+net-core = { path = "../../src/net/core" }
+protocols = { path = "../../src/protocols", features = ["ss2022"] }
 policy = { path = "../../src/net/rules" }
 
 [features]
 default = ["io-uring"]
-io-uring = ["protocols/io-uring"]
+io-uring = ["net-core/io-uring"]
 
 [build]
 sources = []

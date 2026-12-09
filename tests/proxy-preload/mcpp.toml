@@ -20,16 +20,16 @@ hy2-budget-fixture = ["nexus/hy2-cli"]
 "relay-runtime" = { path = "../../src/relay", features = ["test-detour-factory"] }
 
 [feature-deps.ss2022]
-protocols = { path = "../../src", features = ["ss2022"] }
+protocols = { path = "../../src/protocols", features = ["ss2022"] }
 
 [feature-deps.vless]
-protocols = { path = "../../src", features = ["vless"] }
+protocols = { path = "../../src/protocols", features = ["vless"] }
 
 [feature-deps.trojan]
-protocols = { path = "../../src", features = ["trojan"] }
+protocols = { path = "../../src/protocols", features = ["trojan"] }
 
 [feature-deps.anytls]
-protocols = { path = "../../src", features = ["anytls"] }
+protocols = { path = "../../src/protocols", features = ["anytls"] }
 
 [build]
 sources = []

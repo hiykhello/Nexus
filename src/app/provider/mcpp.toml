@@ -1,0 +1,38 @@
+[package]
+name = "app-provider"
+version = "0.1.0"
+
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
+
+# Subscription converters (URI, Clash YAML, sing-box JSON, OVPN) and Workspace v2
+# composition, sharing, and E2EE sync.
+[dependencies]
+app-config = { path = "../config" }
+policy = { path = "../../net/rules" }
+protocols = { path = "../../protocols" }
+glaze-kdl = "=0.1.2"
+containers = { path = "../../base/containers" }
+crypto = { path = "../../base/crypto" }
+functional = { path = "../../base/functional" }
+utility = { path = "../../base/utility" }
+encoding = { path = "../../base/encoding" }
+platform = { path = "../../base/platform" }
+
+[build]
+sources = [
+    "kdl_escape.cppm", "secret_file.cppm", "detail.cppm", "provider.cppm",
+    "uri_parser.cpp", "yaml_dom.cpp", "clash_yaml.cpp",
+    "singbox_validate.cpp", "singbox_endpoints.cpp", "singbox_json.cpp", "singbox_route.cpp",
+    "ovpn_import.cpp", "kdl_emit_endpoints.cpp", "kdl_emit.cpp", "kdl_convert.cpp", "kdl_expand.cpp",
+    "workspace_types.cppm", "node_convert.cppm", "workspace_detail.cppm", "workspace_compose.cppm",
+    "workspace_reconcile.cpp", "workspace_refresh.cpp", "workspace_emit_endpoints.cpp",
+    "workspace_emit.cpp", "workspace_host.cpp", "workspace_raw_kdl.cpp", "workspace_dns.cpp",
+    "workspace_route_dns.cpp", "workspace_compose.cpp", "workspace_share.cpp", "workspace_sync.cpp",
+]
+
+[target.'cfg(not(os = "windows"))'.build]
+sources = ["secret_file_posix.cpp"]
+
+[target.'cfg(os = "windows")'.build]
+sources = ["secret_file_windows.cpp"]

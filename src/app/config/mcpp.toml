@@ -1,0 +1,39 @@
+[package]
+name = "app-config"
+version = "0.1.0"
+
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
+
+# Nexus KDL 2.0 configuration schema, parser, and validator.
+[dependencies]
+policy = { path = "../../net/rules" }
+net-core = { path = "../../net/core" }
+glaze-kdl = "=0.1.2"
+containers = { path = "../../base/containers" }
+functional = { path = "../../base/functional" }
+utility = { path = "../../base/utility" }
+encoding = { path = "../../base/encoding" }
+platform = { path = "../../base/platform" }
+
+[features]
+dns-response = { implies = ["policy/dns-response"], defines = ["NEXUS_DNS_RESPONSE"] }
+
+[build]
+sources = [
+    "../provider/types.cppm",
+    "xhttp.cpp", "logging.cpp", "kdl_common.cppm", "kdl_common.cpp",
+    "service_types.cppm", "provider_types.cppm", "extra_types.cppm", "dns_extra_types.cppm",
+    "group_types.cppm", "tun_types.cppm", "endpoint_types.cppm",
+    "listen_types.cppm", "listen_types.cpp", "routing_defaults_types.cppm",
+    "config.cppm", "desugar.cppm", "desugar_blocks.cppm", "rule_set_parse.cppm",
+    "dns_predefined.cppm", "routing.cppm", "config.cpp",
+    "workers.cpp", "providers.cpp", "shadowsocks.cpp", "inbound.cpp", "user_limits.cpp",
+    "http_clients.cpp", "state_options.cpp", "extra_parse.cpp", "groups.cpp", "reload.cpp",
+    "vless_outbound.cpp", "dns.cpp", "dns_fakeip.cpp", "dns_rule.cpp", "dial.cpp",
+    "dependencies.cpp", "trojan.cpp", "anytls.cpp", "hysteria2.cpp", "snell.cpp",
+    "tcp_proxy.cpp", "masque.cpp", "httpupgrade.cpp", "grpc.cpp", "mux.cpp", "tun.cpp",
+    "endpoints.cpp", "endpoints_tailscale.cpp", "endpoints_vpn.cpp",
+    "endpoints_vpn_extra.cpp", "endpoints_masque.cpp", "ssh.cpp", "naive.cpp",
+    "protocols_ext.cpp", "protocols_ext_inbounds.cpp", "services.cpp",
+]

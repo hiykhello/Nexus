@@ -6,12 +6,12 @@ version = "0.1.0"
 # server, without pulling the proxy into each standalone test executable.
 [dependencies]
 dns = { path = "../../src/net/dns" }
-protocols = { path = "../../src" }
+net-core = { path = "../../src/net/core" }
 platform-tests = { path = "../platform" }
 
 [features]
 default = ["io-uring"]
-io-uring = ["protocols/io-uring"]
+io-uring = ["net-core/io-uring"]
 test-fakeip = { implies = ["dns/test-fakeip"], defines = ["NEXUS_TEST_FAKEIP"] }
 test-random = { implies = ["platform-tests/test-random"], defines = ["NEXUS_TEST_LINUX_RANDOM"] }
 

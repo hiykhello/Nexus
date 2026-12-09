@@ -5,12 +5,14 @@ version = "0.1.0"
 [dependencies]
 ss-udp-runtime = { path = "../../src/net/udp-runtime" }
 policy = { path = "../../src/net/rules" }
+net-core = { path = "../../src/net/core" }
+app-config = { path = "../../src/app/config" }
 relay-runtime = { path = "../../src/relay" }
-protocols = { path = "../../src", features = ["ss2022"] }
+protocols = { path = "../../src/protocols", features = ["ss2022"] }
 
 [features]
 default = ["io-uring"]
-io-uring = ["protocols/io-uring"]
+io-uring = ["net-core/io-uring"]
 test-udp-pending = { implies = ["ss-udp-runtime/test-udp-pending"], defines = ["NEXUS_TEST_UDP_PENDING"] }
 test-udp-send = { implies = ["ss-udp-runtime/test-udp-send"], defines = ["NEXUS_TEST_UDP_SEND_DELAY"] }
 

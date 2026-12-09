@@ -3,17 +3,17 @@ name = "tls-tests"
 version = "0.1.0"
 
 [dependencies]
-protocols = { path = "../../src", features = ["tls"] }
+net-core = { path = "../../src/net/core", features = ["tls"] }
 containers = { path = "../../src/base/containers" }
 functional = { path = "../../src/base/functional" }
 platform = { path = "../../src/base/platform" }
 
 [features]
-quic-resumption = ["resumption", "protocols/quic-resumption"]
-resumption = ["protocols/tls-resumption"]
-quic-tls = ["protocols/quic-tls"]
-https = { sources = ["../../src/net/http/corosio_https.cppm"] }
-io-uring = ["protocols/io-uring"]
+quic-resumption = ["resumption", "net-core/quic-resumption"]
+resumption = ["net-core/tls-resumption"]
+quic-tls = ["net-core/quic-tls"]
+https = ["net-core/http1-tls-client"]
+io-uring = ["net-core/io-uring"]
 
 [build]
 sources = []

@@ -7,8 +7,11 @@ version = "0.1.0"
 [dependencies]
 nexus = { path = "../.." }
 policy = { path = "../../src/net/rules" }
+net-core = { path = "../../src/net/core", features = ["logging", "state"] }
+app-config = { path = "../../src/app/config" }
+app-provider = { path = "../../src/app/provider" }
 dns = { path = "../../src/net/dns" }
-protocols = { path = "../../src", features = ["logging", "state"] }
+protocols = { path = "../../src/protocols" }
 relay-runtime = { path = "../../src/relay" }
 containers = { path = "../../src/base/containers" }
 functional = { path = "../../src/base/functional" }
@@ -140,7 +143,7 @@ test-datagram-fixture = { implies = ["datagram-driver", "test-http3-fixture"], s
 test-hy2-production = { implies = ["test-hy2-retry-fixture", "hysteria2-listener"], sources = ["../support/hy2_production_resource_link.cppm", "../support/hy2_production_resource_link.cpp"] }
 test-hy2-retry-fixture = { implies = ["test-hy2-fixture", "quic-retry"], sources = ["../support/hy2_retry_port_link.cppm"] }
 test-hy2-retry-resource = { implies = ["test-hy2-retry-fixture"], sources = ["../support/hy2_retry_resource_link.cppm", "../support/hy2_retry_resource_link.cpp"] }
-test-hy2-fixture = { implies = ["test-datagram-fixture", "hysteria2-application", "quic-shared-port", "protocols/byte-ring"], sources = ["../support/hysteria2_application_link.cppm", "../support/hy2_port_link.cppm", "../support/hy2_native_memory.cppm"] }
+test-hy2-fixture = { implies = ["test-datagram-fixture", "hysteria2-application", "quic-shared-port", "net-core/byte-ring"], sources = ["../support/hysteria2_application_link.cppm", "../support/hy2_port_link.cppm", "../support/hy2_native_memory.cppm"] }
 test-hy2-resource = { implies = ["test-hy2-fixture"], sources = ["../support/hy2_resource_link.cppm", "../support/hy2_resource_link.cpp"] }
 
 [feature-deps.crypto-primitives]

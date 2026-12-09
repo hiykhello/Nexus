@@ -4,11 +4,12 @@ version = "0.1.0"
 
 # Exercise real SOCKS and UoT modules with process-local socket faults.
 [dependencies]
-protocols = { path = "../../src" }
+net-core = { path = "../../src/net/core" }
+protocols = { path = "../../src/protocols" }
 policy = { path = "../../src/net/rules" }
 
 [features]
-send = ["protocols/udp-direct"]
+send = ["net-core/udp-direct"]
 ingress = []
 ss-relay = ["protocols/ss2022"]
 
