@@ -175,8 +175,9 @@ namespace cli {
         }
         for (auto const& named:config.trojan_outbounds) {
             auto const& outbound=named.config;
+            std::optional<net::finalmask::Config> fm; if (outbound.finalmask) fm=*outbound.finalmask;
             auto prepared=server.add_trojan(outbound.host,outbound.port,outbound.password_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),
-                outbound.bootstrap_index,outbound.connect_timeout_ms,outbound.tcp_options,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.certificate_sha256,outbound.transport,outbound.grpc,outbound.ech,outbound.tls_fragment,outbound.alpn);
+                outbound.bootstrap_index,outbound.connect_timeout_ms,outbound.tcp_options,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.certificate_sha256,outbound.transport,outbound.grpc,outbound.ech,outbound.tls_fragment,outbound.alpn,std::move(fm));
             if (!prepared) { return std::unexpected("Trojan configuration: "+prepared.error()); }
             if (outbound.multiplex && outbound.multiplex->enabled) {
                 if (auto wrapped=server.wrap_outbound_multiplex(*prepared,*outbound.multiplex); !wrapped)
@@ -187,8 +188,9 @@ namespace cli {
             auto const& outbound=named.config.connection;
             auto const& options=named.config.pool;
             relay::AnyTlsOptions pool{options.max_sessions,options.min_idle,std::chrono::milliseconds(options.idle_timeout_ms),std::chrono::milliseconds(options.check_interval_ms)};
+            std::optional<net::finalmask::Config> fm; if (outbound.finalmask) fm=*outbound.finalmask;
             auto prepared=server.add_anytls(outbound.host,outbound.port,outbound.password_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),
-                outbound.bootstrap_index,outbound.connect_timeout_ms,outbound.tcp_options,pool,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.certificate_sha256,outbound.transport,outbound.grpc,outbound.ech,outbound.tls_fragment,outbound.alpn);
+                outbound.bootstrap_index,outbound.connect_timeout_ms,outbound.tcp_options,pool,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.certificate_sha256,outbound.transport,outbound.grpc,outbound.ech,outbound.tls_fragment,outbound.alpn,std::move(fm));
             if (!prepared) { return std::unexpected("AnyTLS configuration: "+prepared.error()); }
         }
         for (auto const& named:config.hysteria2_outbounds) {
@@ -218,7 +220,8 @@ namespace cli {
                 return std::unexpected("ShadowTLS configuration: "+r.error()); }
         }
         for (auto const& n : config.tuic_outbounds) { auto const& t = n.config;
-            if (auto r = server.add_tuic(t.host, t.port, t.uuid_file, t.password_file, t.server_name, t.ca_file, to_kx(t.key_exchange), t.fingerprint, t.congestion_control, t.udp_over_stream, t.heartbeat_ms, t.handshake_timeout_ms, t.idle_timeout_ms, t.native_bytes, t.bootstrap_index, t.connect_timeout_ms, t.tcp_options, t.ech, t.certificate_sha256, t.zero_rtt_handshake); !r) {
+            auto fm = t.finalmask ? std::optional<net::finalmask::Config>(*t.finalmask) : std::nullopt;
+            if (auto r = server.add_tuic(t.host, t.port, t.uuid_file, t.password_file, t.server_name, t.ca_file, to_kx(t.key_exchange), t.fingerprint, t.congestion_control, t.udp_over_stream, t.heartbeat_ms, t.handshake_timeout_ms, t.idle_timeout_ms, t.native_bytes, t.bootstrap_index, t.connect_timeout_ms, t.tcp_options, t.ech, t.certificate_sha256, t.zero_rtt_handshake, std::move(fm)); !r) {
                 return std::unexpected("TUIC configuration: "+r.error()); }
         }
         for (auto const& n : config.masque_outbounds) { auto const& m = n.config;

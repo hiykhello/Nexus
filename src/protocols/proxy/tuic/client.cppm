@@ -14,6 +14,7 @@ import quic.cid_registry;
 import quic.datagram_port;
 import quic.datagram_session;
 import net.datagram_driver;
+import net.finalmask_udp;
 import net.udp_connect;
 import tls.profiles;
 import tls.fingerprint;
@@ -185,7 +186,8 @@ export namespace tuic {
 
     public:
         using Port = quic::DatagramPort<Factory, 1, 8, 8, true>;
-        using Driver = net::DatagramDriver<Port, Socket>;
+        using MaskedPort = net::finalmask::FinalMaskDatagramPort<Port>;
+        using Driver = net::DatagramDriver<MaskedPort, Socket>;
         using Channel = TcpStream<App, Driver>;
 
     private:
@@ -194,7 +196,9 @@ export namespace tuic {
         corosio::endpoint local_;
         Factory factory_;
         Port port_{factory_};
-        Driver driver_{socket_, port_};
+        net::finalmask::UdpMaskPipeline udp_mask_;
+        MaskedPort masked_port_{port_, udp_mask_};
+        Driver driver_{socket_, masked_port_};
         std::optional<quic::SessionHandle> owner_;
         bool started_ = false;
 
@@ -218,6 +222,11 @@ export namespace tuic {
                    platform::SocketDeadline deadline = platform::SocketDeadline::max(),std::error_code* socket_error=nullptr)
             -> std::expected<void,std::string> {
             if (started_) return std::unexpected("TUIC client already started");
+            if (!profile_.transport().finalmask_udp.empty()) {
+                auto mask = net::finalmask::UdpMaskPipeline::create(profile_.transport().finalmask_udp);
+                if (!mask) return std::unexpected("invalid TUIC UDP finalmask: " + mask.error());
+                udp_mask_ = std::move(*mask);
+            }
             if constexpr (std::same_as<Socket, corosio::udp_socket>) {
                 if (auto error=net::prepare_udp_socket(socket_,peer,binding,deadline)) {
                     if (socket_error) *socket_error=error;

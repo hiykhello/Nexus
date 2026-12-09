@@ -11,6 +11,7 @@ namespace config {
     auto dns_hostname(std::string_view) -> bool;
     auto parse_password_tls_outbound(glaze::KdlNode const&, std::string_view, std::string_view)
         -> std::expected<PasswordTlsOutbound, std::string>;
+    auto parse_finalmask(glaze::KdlNode const&) -> std::expected<net::finalmask::Config, std::string>;
 
     namespace {
         using namespace config::kdl;
@@ -277,6 +278,12 @@ namespace config {
             } else if (child.name == "native-bytes") {
                 auto v = integer(child); if (mem || !v || *v < 65536 || *v > 1024ull * 1024 * 1024) return error("invalid TUIC native-bytes");
                 cfg.native_bytes = static_cast<std::size_t>(*v); mem = true;
+            } else if (child.name == "finalmask") {
+                if (cfg.finalmask) return error("duplicate TUIC finalmask");
+                auto fm = parse_finalmask(child);
+                if (!fm) return std::unexpected(fm.error());
+                if (fm->has_tcp()) return error("TUIC finalmask only supports udp masks");
+                cfg.finalmask = std::move(*fm);
             } else return error("unsupported TUIC inbound field: " + child.name);
         }
         if (!listen || !auth || !tls) return error("TUIC inbound requires listen, authentication and TLS");

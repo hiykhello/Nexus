@@ -76,7 +76,7 @@ udp-direct = { sources = ["../socket/udp_direct.cpp", "../socket/udp_direct.cppm
 unified-datagram = { sources = ["../socket/unified_datagram.cppm"] }
 stream-datagram-base = { implies = ["udp-direct"], sources = ["../socket/stream_datagram_quic.cppm", "../socket/stream_datagram_wait_linux.cppm", "../socket/stream_datagram_wait_linux.cpp", "../socket/stream_datagram_wait_other.cppm", "../socket/stream_datagram_reply.cppm"] }
 
-tls = { implies = ["memory-budget", "unified-stream"], sources = [
+tls = { implies = ["memory-budget", "unified-stream", "finalmask"], sources = [
     "../tls/*.cpp", "../tls/*.cppm", "../tls/ktls/ktls_disabled.cppm", "../tls/resumption/psk.cpp", "../tls/resumption/psk.cppm", "../tls/resumption/client_policy.cppm",
     "../quic/ech_config.cppm", "../quic/ech_config.cpp", "../quic/ech_client.cppm", "../quic/ech_client.cpp",
 ] }

@@ -14,6 +14,7 @@ namespace config {
     auto validate_password_tls_outbound(PasswordTlsOutbound&,Config const&,std::string_view) -> std::expected<void,std::string>;
     auto validate_naive_outbounds(Config&,std::string_view,std::optional<std::string> const&,bool (*)(void const*,std::string_view),void const*) -> std::expected<void,std::string>;
     auto validate_proxy_providers(Config&) -> std::expected<void,std::string>;
+    auto parse_finalmask(glaze::KdlNode const&) -> std::expected<net::finalmask::Config,std::string>;
 
     auto parse_quic_ech_field(kdl::Node const& field, QuicEchOptions& options) -> bool {
         if (field.name == "ech-query-server-name") {
@@ -189,6 +190,12 @@ namespace config {
                 auto v = scalar(child); auto& t = child.name == "detour" ? cfg.detour : cfg.bootstrap_resolver;
                 if (t || !v || !valid_name(*v)) return error("invalid TUIC outbound dependency");
                 t = *v;
+            } else if (child.name == "finalmask") {
+                if (cfg.finalmask) return error("duplicate TUIC finalmask");
+                auto fm = parse_finalmask(child);
+                if (!fm) return std::unexpected(fm.error());
+                if (fm->has_tcp()) return error("TUIC finalmask only supports udp masks");
+                cfg.finalmask = std::move(*fm);
             } else {
                 auto opt = parse_tcp_dial_option(child, cfg.tcp_options);
                 if (!opt) return std::unexpected(opt.error());

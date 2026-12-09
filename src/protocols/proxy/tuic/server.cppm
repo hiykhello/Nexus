@@ -16,6 +16,7 @@ import quic.optional_client_resumption;
 import tls.ech_server;
 import tls.server_credential;
 import net.datagram_driver;
+import net.finalmask_udp;
 import platform.socket_options;
 import platform.udp_batch;
 import ngtcp2;
@@ -235,7 +236,8 @@ export namespace tuic {
 
     public:
         using Port = quic::DatagramPort<Factory, Sessions, 8, 8, false>;
-        using Driver = net::DatagramDriver<Port, corosio::udp_socket>;
+        using MaskedPort = net::finalmask::FinalMaskDatagramPort<Port>;
+        using Driver = net::DatagramDriver<MaskedPort, corosio::udp_socket>;
 
     private:
         corosio::udp_socket socket_;
@@ -252,7 +254,9 @@ export namespace tuic {
         Hooks& hooks_;
         Factory factory_{*this};
         Port port_{factory_};
-        Driver driver_{socket_, port_};
+        net::finalmask::UdpMaskPipeline udp_mask_;
+        MaskedPort masked_port_{port_, udp_mask_};
+        Driver driver_{socket_, masked_port_};
         capy::async_event* wake_ = nullptr;
         std::uint8_t worker_index_ = 0;
         std::uint16_t worker_count_ = 1;
@@ -309,6 +313,12 @@ export namespace tuic {
             -> std::expected<corosio::endpoint, std::error_code> {
             if (!worker_count || worker_count > 256 || worker_index >= worker_count || (worker_count > 1 && !reuse))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+            if (!options_.finalmask_udp.empty()) {
+                if (worker_count > 1) return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+                auto mask = net::finalmask::UdpMaskPipeline::create(options_.finalmask_udp);
+                if (!mask) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+                udp_mask_ = std::move(*mask);
+            }
             if (!factory_.retry.configure_rate_limit(quic::RetryRateLimit{0, 0, true}))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));

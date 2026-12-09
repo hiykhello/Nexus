@@ -196,7 +196,7 @@ namespace relay {
         };
     }
     auto make_trojan_factory(std::string_view host,std::uint16_t port,std::string_view password_file,std::string_view server_name,
-        std::string_view ca_file,TlsKeyExchange exchange,std::optional<std::size_t> bootstrap,std::uint32_t timeout_ms,TcpSocketOptions options,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,std::span<std::array<std::uint8_t,32> const> pins,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc_cfg,QuicEchOptions const& ech,bool dns_available,config::OutboundTlsFragment const& tls_fragment,std::span<std::string const> custom_alpn)
+        std::string_view ca_file,TlsKeyExchange exchange,std::optional<std::size_t> bootstrap,std::uint32_t timeout_ms,TcpSocketOptions options,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,std::span<std::array<std::uint8_t,32> const> pins,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc_cfg,QuicEchOptions const& ech,bool dns_available,config::OutboundTlsFragment const& tls_fragment,std::span<std::string const> custom_alpn,std::optional<net::finalmask::Config> finalmask)
         -> std::expected<TunnelFactory,std::string> {
         if (host.empty() || host.size()>253 || !port || std::ranges::any_of(host,[](unsigned char c) { return c<33 || c>126; })) return std::unexpected("invalid Trojan server");
         if (!timeout_ms || timeout_ms>3600000 || !options.valid()) return std::unexpected("invalid Trojan dial options");
@@ -229,6 +229,7 @@ namespace relay {
         if (!profile_tls) return std::unexpected(profile_tls.error());
         profile_tls->certificate_pins.assign(pins.begin(),pins.end());
         profile_tls->tls_fragment={.enabled=tls_fragment.enabled,.record_fragment=tls_fragment.record_fragment,.min_bytes=tls_fragment.min_bytes,.max_bytes=tls_fragment.max_bytes,.fallback_delay_ms=tls_fragment.fallback_delay_ms};
+        if (finalmask && finalmask->has_tcp()) profile_tls->finalmask_tcp=std::move(finalmask->tcp);
         auto shape=tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
         if (!shape) return std::unexpected("invalid TLS fingerprint configuration");
         auto shaped=tls::ShapedClientProfile::create(std::move(*profile_tls),*shape,record_size_limit);

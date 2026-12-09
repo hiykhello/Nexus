@@ -300,10 +300,11 @@ namespace relay {
     }
     auto make_vless_enc_inbound_factory(std::string_view, std::string_view, std::span<std::string const>,
         std::optional<RealityInbound>, std::span<std::string const>, std::optional<HttpUpgradeTransport>,
-        std::optional<config::InboundMultiplexConfig>, InboundTlsRuntime const&, std::string_view)
+        std::optional<config::InboundMultiplexConfig>, InboundTlsRuntime const&, std::string_view,
+        std::optional<net::finalmask::Config>)
         -> std::expected<InboundFactory, std::string>;
 
-    auto make_vless_inbound_factory(std::string_view certificate,std::string_view key,std::span<std::string const> users, bool vision, std::optional<RealityInbound> reality_config,std::span<std::string const> names,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,std::optional<config::InboundMultiplexConfig> multiplex,InboundTlsRuntime const& tls_rt,std::string_view decryption)
+    auto make_vless_inbound_factory(std::string_view certificate,std::string_view key,std::span<std::string const> users, bool vision, std::optional<RealityInbound> reality_config,std::span<std::string const> names,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,std::optional<config::InboundMultiplexConfig> multiplex,InboundTlsRuntime const& tls_rt,std::string_view decryption,std::optional<net::finalmask::Config> finalmask)
         -> std::expected<InboundFactory,std::string> {
         if (grpc) {
             if (!decryption.empty() && decryption != "none") return std::unexpected("VLESS decryption cannot be combined with gRPC");
@@ -323,10 +324,12 @@ namespace relay {
             if (n.empty() || n.size()>255 || n.find('\0')!=std::string::npos || !seen_names.insert(n).second)
                 return std::unexpected("invalid or duplicate VLESS user name");
         }
-        if (!decryption.empty() && decryption != "none") {
-            if (vision) return std::unexpected("VLESS decryption cannot be combined with Vision");
+        bool const has_dec = !decryption.empty() && decryption != "none";
+        bool const has_fm_tcp = finalmask && finalmask->has_tcp();
+        if (has_dec || has_fm_tcp) {
+            if (vision) return std::unexpected("VLESS decryption/FinalMask cannot be combined with Vision");
             return make_vless_enc_inbound_factory(certificate, key, users, std::move(reality_config), names,
-                std::move(transport), std::move(multiplex), tls_rt, decryption);
+                std::move(transport), std::move(multiplex), tls_rt, decryption, std::move(finalmask));
         }
         auto profile=reality_config ? vless::ServerProfile::load_users(users)
             : tls_rt.atomic_credential ? vless::ServerProfile::load_dynamic(std::static_pointer_cast<tls::AtomicServerCredential>(tls_rt.atomic_credential),users)

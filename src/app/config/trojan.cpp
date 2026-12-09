@@ -17,6 +17,7 @@ namespace config {
         -> std::expected<std::variant<HttpUpgradeTransport,GrpcTransport,xhttp::Profile>,std::string>;
     auto parse_outbound_multiplex(glaze::KdlNode const&) -> std::expected<MultiplexConfig,std::string>;
     auto parse_inbound_multiplex(glaze::KdlNode const&) -> std::expected<InboundMultiplexConfig,std::string>;
+    auto parse_finalmask(glaze::KdlNode const&) -> std::expected<net::finalmask::Config,std::string>;
     namespace {
         using Node=glaze::KdlNode;
         using Value=glaze::KdlValue;
@@ -297,6 +298,11 @@ namespace config {
                 auto parsed=parse_outbound_multiplex(child);
                 if (!parsed) return std::unexpected(parsed.error());
                 result.multiplex=std::move(*parsed);
+            } else if (child.name=="finalmask" && (kind=="Trojan" || kind=="AnyTLS")) {
+                if (result.finalmask) return error("duplicate "+label+" finalmask");
+                auto parsed=parse_finalmask(child);
+                if (!parsed) return std::unexpected(parsed.error());
+                result.finalmask.emplace(std::move(*parsed));
             } else {
                 auto option=parse_tcp_dial_option(child,result.tcp_options);
                 if (!option) return std::unexpected(option.error());

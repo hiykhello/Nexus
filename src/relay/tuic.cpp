@@ -2,6 +2,7 @@ module relay;
 import std;
 import proxy.v4;
 import config;
+import rulefile;
 import platform.ip_address;
 import tuic.wire;
 import tuic.application;
@@ -402,7 +403,7 @@ namespace relay {
         TlsKeyExchange exchange, TlsFingerprint fingerprint, std::string_view cc, bool udp_over_stream,
         std::uint32_t heartbeat_ms, std::uint32_t handshake_ms, std::uint32_t idle_ms, std::size_t native_bytes,
         std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options,
-        QuicEchOptions const& ech, bool dns_available, std::span<std::array<std::uint8_t,32> const> pins, bool zero_rtt_handshake) -> std::expected<TunnelFactory, std::string> {
+        QuicEchOptions const& ech, bool dns_available, std::span<std::array<std::uint8_t,32> const> pins, bool zero_rtt_handshake, std::optional<net::finalmask::Config> finalmask) -> std::expected<TunnelFactory, std::string> {
         if (host.empty() || !port || !timeout_ms || timeout_ms > 3600000 || !options.valid())
             return std::unexpected("invalid TUIC dial options");
         auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
@@ -411,6 +412,16 @@ namespace relay {
             std::chrono::milliseconds(heartbeat_ms), native_bytes,
             cc == "bbr" ? tuic::CongestionControl::bbr : cc == "reno" ? tuic::CongestionControl::reno : tuic::CongestionControl::cubic,
             udp_over_stream, zero_rtt_handshake};
+        if (finalmask && finalmask->has_udp()) {
+            topts.finalmask_udp = std::move(finalmask->udp);
+            for (auto& entry : topts.finalmask_udp) {
+                if (entry.kind == net::finalmask::UdpMaskKind::salamander && !entry.salamander.password_file.empty()) {
+                    auto pw = rulefile::read_password_file(entry.salamander.password_file);
+                    if (!pw) return std::unexpected("TUIC finalmask salamander password: " + pw.error());
+                    entry.salamander.password = std::move(*pw);
+                }
+            }
+        }
         auto ech_profile = quic_ech::Profile::load(ech, server_name, dns_available);
         if (!ech_profile) return std::unexpected(ech_profile.error());
         auto client = tuic::ClientProfile::load(server_name, ca_file, uuid_file, password_file,

@@ -22,6 +22,8 @@ import websocket.stream;
 import httpupgrade;
 import httpupgrade.stream;
 import net.socket_stream;
+import net.unified_stream;
+import net.finalmask_tcp;
 import net.stream_datagrams;
 import net.datagram_frame;
 import relay.stream_relay;
@@ -32,11 +34,12 @@ import :reality_tcp_server;
 
 namespace relay {
     namespace {
-        using TlsConn = tls::detail::ApplicationConnection<corosio::tcp_socket>;
+        using InSocket = net::UnifiedStreamSocket;
+        using TlsConn = tls::detail::ApplicationConnection<InSocket>;
 
         struct EncInboundLower {
-            net::SocketByteStream<corosio::tcp_socket>* raw = nullptr;
-            websocket::VlessByteStream<corosio::tcp_socket>* tls = nullptr;
+            net::SocketByteStream<InSocket>* raw = nullptr;
+            websocket::VlessByteStream<InSocket>* tls = nullptr;
             auto cancel() noexcept -> void {
                 if (tls) tls->cancel();
                 else if (raw) raw->cancel();
@@ -63,11 +66,11 @@ namespace relay {
         };
 
         using EncInStream = vless::encryption::EncryptedStream<EncInboundLower>;
-        using EncIncoming = vless::detail::TlsInbound<corosio::tcp_socket, false, EncInStream&>;
 
         struct OwnedEncInbound {
             vless::ServerProfile value;
             std::shared_ptr<vless::encryption::ServerContext> decryption;
+            std::vector<net::finalmask::TcpMaskEntry> finalmask_tcp;
             std::vector<std::string> names;
             std::optional<RealityTcpProfile> reality;
             std::optional<httpupgrade::Profile> transport;
@@ -77,9 +80,10 @@ namespace relay {
                 : value(std::move(profile)), decryption(std::move(dec)) {}
         };
 
+        template<class Incoming>
         struct EncMuxStream {
             Session& session;
-            EncIncoming* incoming;
+            Incoming* incoming;
             auto read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t, int>> {
                 auto result = co_await incoming->read(bytes);
                 if (!result || session.closed) co_return std::unexpected(1);
@@ -100,10 +104,10 @@ namespace relay {
             }
         };
         using EncMuxResolver = vless_mux::Resolver<Session, EncMuxLookup>;
-        using EncMuxServer = vless_mux::Server<EncMuxStream, EncMuxResolver>;
 
+        template<class Incoming>
         auto sniff_vless_enc(void* context, sniff::TcpSniffer& sniffer, Clock::time_point deadline) -> capy::task<sniff::TcpReadResult> {
-            auto& incoming = *static_cast<EncIncoming*>(context);
+            auto& incoming = *static_cast<Incoming*>(context);
             std::array<std::uint8_t, 4096> buffer{};
             for (;;) {
                 auto state = sniffer.limit();
@@ -120,8 +124,9 @@ namespace relay {
             }
         }
 
+        template<class Incoming>
         auto serve_enc_udp(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
-            EncIncoming& incoming, vless::TcpRequest const& request, Clock::time_point deadline) -> capy::task<> {
+            Incoming& incoming, vless::TcpRequest const& request, Clock::time_point deadline) -> capy::task<> {
             auto accepted = co_await incoming.complete_dial(true, deadline);
             if (!accepted || session.closed) co_return;
             net::ProxyAddress destination;
@@ -147,35 +152,114 @@ namespace relay {
             catch (...) { session.close(); state.cancel(); throw; }
         }
 
-        auto establish_enc_tls(Session& session, corosio::io_context& context, OwnedEncInbound const& owned,
+        auto establish_enc_tls(Session& session, InSocket& client_sock, corosio::io_context& context, OwnedEncInbound const& owned,
             std::shared_ptr<memory::Budget> budget, std::uint64_t start, std::uint64_t deadline)
             -> capy::task<std::optional<tls::detail::ServerAsyncResult>> {
             if (!owned.reality) {
                 auto handshake = owned.value.tls_handshake(start, deadline, budget, owned.transport ? "http/1.1" : "");
                 if (!handshake) co_return std::nullopt;
-                auto result = co_await tls::detail::server_handshake(session.client, *handshake, budget);
+                auto result = co_await tls::detail::server_handshake(client_sock, *handshake, budget);
                 if (!result || session.closed) co_return std::nullopt;
                 co_return std::move(*result);
             }
             co_return co_await reality_tcp::establish(session, context, *owned.reality, std::move(budget), start, deadline);
         }
 
+        template<class Incoming>
+        auto dispatch_vless_incoming(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
+            OwnedEncInbound const& owned, Incoming& incoming, Clock::time_point limit) -> capy::task<> {
+            auto const& profile = owned.value;
+            if (!incoming.allow_mux()) co_return;
+            auto header = co_await incoming.read_header(limit);
+            if (!header || session.closed) co_return;
+            if (!owned.names.empty()) {
+                auto const& identity = std::holds_alternative<vless::UserId>(*header) ? std::get<vless::UserId>(*header) : std::get<vless::TcpRequest>(*header).user;
+                auto index = profile.user_index(identity);
+                if (!index || *index >= owned.names.size() || !session.admit_principal(owned.names[*index])) co_return;
+            }
+            if (std::holds_alternative<vless::UserId>(*header)) {
+                auto accepted = co_await incoming.complete_dial(true, limit);
+                if (!accepted || session.closed) co_return;
+                session.relaying = true; session.touched = Clock::now();
+                EncMuxStream<Incoming> stream{session, &incoming};
+                EncMuxResolver resolver{session, context};
+                auto source = source_endpoint(session, policy);
+                vless_mux::Server<EncMuxStream<Incoming>, EncMuxResolver> mux(stream, resolver, policy, 256, 65535, source ? &*source : nullptr, session.auth_user,
+                    session.direct_tcp_options ? &session.direct_tcp_options->binding : nullptr, vless_mux::FlowAccounting(session));
+                try { (void)co_await capy::when_all(vless_mux::read(session, mux), vless_mux::poll(session, mux), vless_mux::timeout(session, mux, resolver)); }
+                catch (...) { mux.cancel(); }
+                co_return;
+            }
+            auto request = std::get_if<vless::TcpRequest>(&*header);
+            if (request->command == vless::TargetCommand::udp) {
+                co_await serve_enc_udp(session, context, policy, incoming, *request, limit);
+                co_return;
+            }
+            if (request->command == vless::TargetCommand::tcp && owned.multiplex && owned.multiplex->enabled &&
+                request->kind == vless::AddressKind::domain &&
+                mux::sing::is_mux_destination(std::string_view(reinterpret_cast<char const*>(request->address.data()), request->address.size()), request->port)) {
+                auto accepted = co_await incoming.complete_dial(true, limit);
+                if (!accepted || session.closed) co_return;
+                co_await serve_mux_session(session, context, policy, incoming, *owned.multiplex);
+                co_return;
+            }
+            socks5::Request target; target.status = socks5::Status::accepted; target.port = request->port;
+            target.address_type = request->kind == vless::AddressKind::ipv4 ? 1 : request->kind == vless::AddressKind::ipv6 ? 4 : 3;
+            target.address_length = static_cast<std::uint8_t>(request->address.size());
+            std::copy(request->address.begin(), request->address.end(), target.address.begin());
+            session.begin_traffic(TrafficProtocol::vless, target.port);
+            if (session.ordered_tcp) {
+                OrderedTcpRequest route; if (!route.prepare(session, target)) co_return;
+                auto const& ordered = *session.ordered_tcp;
+                sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
+                auto branch = [&]() -> capy::task<capy::results<OrderedTcpResult>> {
+                    auto result = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
+                        route.candidates, route.endpoints, ordered.fallback,
+                        std::min(limit, Clock::now() + ordered.sniff_timeout), limit, ordered.unknown_policy, &incoming, &sniff_vless_enc<Incoming>);
+                    co_return capy::results<OrderedTcpResult>{std::make_error_code(std::errc::operation_canceled), std::move(result)};
+                };
+                auto [signal, result, watch] = co_await capy::when_all(branch(), watch_client_error(session));
+                (void)signal; (void)watch;
+                if (session.closed || result.stop != sniff::RouteTcpStop::terminal || result.code ||
+                    !co_await incoming.complete_dial(true, limit)) co_return;
+                sniff::TcpReplay replay(result.first_sent ? std::span<std::uint8_t const>{} : sniffer.wire());
+                if (!co_await replay_ordered_tcp(session, replay, limit)) co_return;
+            } else {
+                auto result = co_await dial(session, context, policy, target, limit);
+                if (result || session.closed || !co_await incoming.complete_dial(true, limit)) co_return;
+            }
+            session.relaying = true; session.touched = Clock::now();
+            try {
+                auto first = stream_relay::direction(session, stream_relay::upload(session, incoming));
+                auto second = stream_relay::direction(session, stream_relay::download(session, incoming));
+                (void)co_await capy::when_all(std::move(first), std::move(second));
+            } catch (...) { session.close(); }
+        }
+
         auto serve_enc(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
             OwnedEncInbound const& owned) -> capy::task<> {
             auto fail = [&] { session.close(); session.done = true; };
             auto limit = session.started + std::chrono::seconds(10);
+            std::optional<net::finalmask::TcpMaskStream<corosio::tcp_socket>> tcp_mask;
+            InSocket client_sock;
+            if (!owned.finalmask_tcp.empty()) {
+                tcp_mask.emplace(session.client, owned.finalmask_tcp);
+                client_sock.bind(*tcp_mask);
+            } else {
+                client_sock.bind(session.client);
+            }
             std::optional<TlsConn> tls_conn;
-            std::optional<websocket::VlessByteStream<corosio::tcp_socket>> tls_stream;
-            std::optional<net::SocketByteStream<corosio::tcp_socket>> raw_stream;
+            std::optional<websocket::VlessByteStream<InSocket>> tls_stream;
+            std::optional<net::SocketByteStream<InSocket>> raw_stream;
             EncInboundLower lower{};
             if (owned.has_tls) {
                 auto ms = [](Clock::time_point time) { return std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count(); };
                 auto start = ms(session.started), deadline = ms(limit);
                 if (start < 0 || deadline <= start) { fail(); co_return; }
                 auto budget = std::make_shared<memory::Budget>(8u * 1024 * 1024);
-                auto established = co_await establish_enc_tls(session, context, owned, budget, start, deadline);
+                auto established = co_await establish_enc_tls(session, client_sock, context, owned, budget, start, deadline);
                 if (!established || session.closed) { fail(); co_return; }
-                tls_conn.emplace(session.client, std::move(established->records), std::move(established->unread));
+                tls_conn.emplace(client_sock, std::move(established->records), std::move(established->unread));
                 if (!established->release_unread_reservation()) { fail(); co_return; }
                 tls_stream.emplace(*tls_conn);
                 if (owned.transport) {
@@ -189,84 +273,22 @@ namespace relay {
                 }
                 lower = {nullptr, &*tls_stream};
             } else {
-                raw_stream.emplace(session.client);
+                raw_stream.emplace(client_sock);
                 lower = {&*raw_stream, nullptr};
             }
 
-            auto enc_res = co_await vless::encryption::server_handshake(owned.decryption, lower, limit, &context);
-            if (!enc_res || session.closed) { fail(); co_return; }
-            auto enc_stream = std::move(*enc_res);
-
-            auto const& profile = owned.value;
-            auto state = profile.vless_handshake();
-            if (!state) { fail(); co_return; }
-            if ((!session.ordered_tcp || session.ordered_tcp->udp) && !state->allow_udp()) { fail(); co_return; }
-            EncIncoming incoming(enc_stream, std::move(*state));
-            if (!incoming.allow_mux()) { fail(); co_return; }
-            auto header = co_await incoming.read_header(limit);
-            if (!header || session.closed) { fail(); co_return; }
-            if (!owned.names.empty()) {
-                auto const& identity = std::holds_alternative<vless::UserId>(*header) ? std::get<vless::UserId>(*header) : std::get<vless::TcpRequest>(*header).user;
-                auto index = profile.user_index(identity);
-                if (!index || *index >= owned.names.size() || !session.admit_principal(owned.names[*index])) { fail(); co_return; }
-            }
-            if (std::holds_alternative<vless::UserId>(*header)) {
-                auto accepted = co_await incoming.complete_dial(true, limit);
-                if (!accepted || session.closed) { fail(); co_return; }
-                session.relaying = true; session.touched = Clock::now();
-                EncMuxStream stream{session, &incoming};
-                EncMuxResolver resolver{session, context};
-                auto source = source_endpoint(session, policy);
-                EncMuxServer mux(stream, resolver, policy, 256, 65535, source ? &*source : nullptr, session.auth_user,
-                    session.direct_tcp_options ? &session.direct_tcp_options->binding : nullptr, vless_mux::FlowAccounting(session));
-                try { (void)co_await capy::when_all(vless_mux::read(session, mux), vless_mux::poll(session, mux), vless_mux::timeout(session, mux, resolver)); }
-                catch (...) { mux.cancel(); }
-                fail(); co_return;
-            }
-            auto request = std::get_if<vless::TcpRequest>(&*header);
-            if (request->command == vless::TargetCommand::udp) {
-                co_await serve_enc_udp(session, context, policy, incoming, *request, limit);
-                fail(); co_return;
-            }
-            if (request->command == vless::TargetCommand::tcp && owned.multiplex && owned.multiplex->enabled &&
-                request->kind == vless::AddressKind::domain &&
-                mux::sing::is_mux_destination(std::string_view(reinterpret_cast<char const*>(request->address.data()), request->address.size()), request->port)) {
-                auto accepted = co_await incoming.complete_dial(true, limit);
-                if (!accepted || session.closed) { fail(); co_return; }
-                co_await serve_mux_session(session, context, policy, incoming, *owned.multiplex);
-                fail(); co_return;
-            }
-            socks5::Request target; target.status = socks5::Status::accepted; target.port = request->port;
-            target.address_type = request->kind == vless::AddressKind::ipv4 ? 1 : request->kind == vless::AddressKind::ipv6 ? 4 : 3;
-            target.address_length = static_cast<std::uint8_t>(request->address.size());
-            std::copy(request->address.begin(), request->address.end(), target.address.begin());
-            session.begin_traffic(TrafficProtocol::vless, target.port);
-            if (session.ordered_tcp) {
-                OrderedTcpRequest route; if (!route.prepare(session, target)) { fail(); co_return; }
-                auto const& ordered = *session.ordered_tcp;
-                sniff::TcpSniffer sniffer(ordered.sniff_max_bytes); rules::ProgramCursor cursor;
-                auto branch = [&]() -> capy::task<capy::results<OrderedTcpResult>> {
-                    auto result = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
-                        route.candidates, route.endpoints, ordered.fallback,
-                        std::min(limit, Clock::now() + ordered.sniff_timeout), limit, ordered.unknown_policy, &incoming, &sniff_vless_enc);
-                    co_return capy::results<OrderedTcpResult>{std::make_error_code(std::errc::operation_canceled), std::move(result)};
-                };
-                auto [signal, result, watch] = co_await capy::when_all(branch(), watch_client_error(session));
-                (void)signal; (void)watch;
-                if (session.closed || result.stop != sniff::RouteTcpStop::terminal || result.code ||
-                    !co_await incoming.complete_dial(true, limit)) { fail(); co_return; }
-                sniff::TcpReplay replay(result.first_sent ? std::span<std::uint8_t const>{} : sniffer.wire());
-                if (!co_await replay_ordered_tcp(session, replay, limit)) { fail(); co_return; }
+            auto state = owned.value.vless_handshake();
+            if (!state || ((!session.ordered_tcp || session.ordered_tcp->udp) && !state->allow_udp())) { fail(); co_return; }
+            if (owned.decryption) {
+                auto enc_res = co_await vless::encryption::server_handshake(owned.decryption, lower, limit, &context);
+                if (!enc_res || session.closed) { fail(); co_return; }
+                auto enc_stream = std::move(*enc_res);
+                vless::detail::TlsInbound<InSocket, false, EncInStream&> incoming(enc_stream, std::move(*state));
+                co_await dispatch_vless_incoming(session, context, policy, owned, incoming, limit);
             } else {
-                auto result = co_await dial(session, context, policy, target, limit);
-                if (result || session.closed || !co_await incoming.complete_dial(true, limit)) { fail(); co_return; }
+                vless::detail::TlsInbound<InSocket, false, EncInboundLower&> incoming(lower, std::move(*state));
+                co_await dispatch_vless_incoming(session, context, policy, owned, incoming, limit);
             }
-            session.relaying = true; session.touched = Clock::now();
-            try {
-                auto first = stream_relay::direction(session, stream_relay::upload(session, incoming));
-                auto second = stream_relay::direction(session, stream_relay::download(session, incoming));
-                (void)co_await capy::when_all(std::move(first), std::move(second));
-            } catch (...) { session.close(); }
             fail();
         }
     }
@@ -275,12 +297,20 @@ namespace relay {
         std::span<std::string const> users, std::optional<RealityInbound> reality_config,
         std::span<std::string const> names, std::optional<HttpUpgradeTransport> transport,
         std::optional<config::InboundMultiplexConfig> multiplex, InboundTlsRuntime const& tls_rt,
-        std::string_view decryption) -> std::expected<InboundFactory, std::string> {
-        auto parsed = vless::encryption::parse_server_config(decryption);
-        if (!parsed || !*parsed) return std::unexpected(parsed ? "empty VLESS decryption" : "invalid VLESS decryption: " + parsed.error());
-        auto srv_ctx = vless::encryption::ServerContext::create(**parsed);
-        if (!srv_ctx) return std::unexpected("invalid VLESS decryption: " + srv_ctx.error());
+        std::string_view decryption, std::optional<net::finalmask::Config> finalmask)
+        -> std::expected<InboundFactory, std::string> {
+        std::shared_ptr<vless::encryption::ServerContext> srv_ctx;
+        if (!decryption.empty() && decryption != "none") {
+            auto parsed = vless::encryption::parse_server_config(decryption);
+            if (!parsed || !*parsed) return std::unexpected(parsed ? "empty VLESS decryption" : "invalid VLESS decryption: " + parsed.error());
+            auto created = vless::encryption::ServerContext::create(**parsed);
+            if (!created) return std::unexpected("invalid VLESS decryption: " + created.error());
+            srv_ctx = std::move(*created);
+        }
         bool const has_tls = reality_config.has_value() || tls_rt.atomic_credential != nullptr || !certificate.empty();
+        if (!srv_ctx && !has_tls) return std::unexpected("VLESS inbound requires TLS or decryption");
+        if (finalmask && finalmask->has_tcp() && reality_config)
+            return std::unexpected("VLESS inbound FinalMask TCP cannot be combined with REALITY");
         if (transport && (!has_tls || reality_config))
             return std::unexpected("HTTPUpgrade requires ordinary VLESS TLS");
         auto profile = !has_tls || reality_config ? vless::ServerProfile::load_users(users)
@@ -293,8 +323,9 @@ namespace relay {
             if (!ech) return std::unexpected("VLESS ECH key: " + ech.error());
             profile->set_ech_keys(std::move(*ech));
         }
-        auto shared = std::make_unique<OwnedEncInbound>(std::move(*profile), std::move(*srv_ctx));
+        auto shared = std::make_unique<OwnedEncInbound>(std::move(*profile), std::move(srv_ctx));
         shared->has_tls = has_tls;
+        if (finalmask) shared->finalmask_tcp = std::move(finalmask->tcp);
         shared->multiplex = std::move(multiplex);
         shared->names.assign(names.begin(), names.end());
         if (transport) {

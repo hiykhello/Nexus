@@ -8,6 +8,7 @@ import net.stream_relay;
 import net.tcp_connect;
 import net.tcp_fast_open_stream;
 import net.unified_stream;
+import net.finalmask_tcp;
 import platform.wall_clock;
 import quic.ech_config;
 import capy;
@@ -234,9 +235,23 @@ export namespace tls::detail {
         std::optional<Lower> lower_;
         std::optional<corosio::tcp_socket> tcp_;
         std::unique_ptr<net::FastOpenStream> fast_;
-        net::UnifiedStreamSocket socket_;
+        net::UnifiedStreamSocket inner_socket_, socket_;
+        std::unique_ptr<net::finalmask::TcpMaskStream<net::UnifiedStreamSocket>> tcp_mask_;
         std::unique_ptr<ClientConnection<net::UnifiedStreamSocket>> owner_;
         bool starting_=false,canceled_=false;
+
+        template<class Underlying>
+        auto bind_transport(Underlying& underlying) -> void {
+            if constexpr (requires { profile_.finalmask_tcp(); }) {
+                if (auto fm = profile_.finalmask_tcp(); !fm.empty()) {
+                    inner_socket_.bind(underlying);
+                    tcp_mask_ = std::make_unique<net::finalmask::TcpMaskStream<net::UnifiedStreamSocket>>(inner_socket_, fm);
+                    socket_.bind(*tcp_mask_);
+                    return;
+                }
+            }
+            socket_.bind(underlying);
+        }
 
         auto make_handshake(ConnectClock::time_point deadline,corosio::endpoint const* ep,quic::EchConfig const* ech=nullptr)
             -> std::expected<decltype(profile_.handshake(0,0,0)),ConnectResult> {
@@ -264,6 +279,7 @@ export namespace tls::detail {
             if (resolver_) resolver_->cancel();
             if (owner_) owner_->cancel();
             socket_.cancel();
+            if (tcp_mask_) tcp_mask_->cancel();
             if (tcp_) tcp_->cancel();
             if (fast_) fast_->cancel();
             if (lower_) lower_->cancel();
@@ -291,7 +307,7 @@ export namespace tls::detail {
             };
             if (mode_==TransportMode::layered) {
                 typename Lower::Candidates candidates;
-                socket_.bind(*lower_);
+                bind_transport(*lower_);
                 for (;;) {
                     auto connected=co_await lower_->connect(deadline,candidates);
                     if (connected!=ConnectResult::connected || canceled_) co_return canceled_ ? ConnectResult::failed : connected;
@@ -334,7 +350,7 @@ export namespace tls::detail {
                     if (!hs) co_return hs.error();
                     auto eps_copy = attempt == 0 ? fast_eps : std::move(fast_eps);
                     fast_=std::make_unique<net::FastOpenStream>(context_,std::move(eps_copy),deadline,options_);
-                    socket_.bind(*fast_);
+                    bind_transport(*fast_);
                     owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
                     auto ready=co_await owner_->start();
                     if (canceled_) co_return ConnectResult::failed;
@@ -346,7 +362,7 @@ export namespace tls::detail {
                     auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
                     auto rc=owner_->ech_retry_configs();
                     std::vector<std::uint8_t> retry_wire(rc.begin(),rc.end());
-                    owner_.reset(); socket_.reset(); fast_.reset();
+                    owner_.reset(); socket_.reset(); tcp_mask_.reset(); inner_socket_.reset(); fast_.reset();
                     if (timeout) co_return ConnectResult::timeout;
                     if (auto const* next=pick_ech_retry(retry_wire)) { active_ech=next; continue; }
                     co_return ConnectResult::failed;
@@ -379,10 +395,10 @@ export namespace tls::detail {
                         break;
                     }
                     platform::tune_tcp_low_latency(tcp_->native_handle());
-                    socket_.bind(*tcp_);
+                    bind_transport(*tcp_);
                     owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
                     auto ready=co_await owner_->start();
-                    if (canceled_) { owner_.reset(); socket_.reset(); tcp_.reset(); co_return ConnectResult::failed; }
+                    if (canceled_) { owner_.reset(); socket_.reset(); tcp_mask_.reset(); inner_socket_.reset(); tcp_.reset(); co_return ConnectResult::failed; }
                     if (ready) {
                         if constexpr (requires { resolver_->connected(endpoint); }) resolver_->connected(endpoint);
                         guard.done=true;
@@ -391,7 +407,7 @@ export namespace tls::detail {
                     auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
                     auto rc=owner_->ech_retry_configs();
                     std::vector<std::uint8_t> retry_wire(rc.begin(),rc.end());
-                    owner_.reset(); socket_.reset(); tcp_.reset();
+                    owner_.reset(); socket_.reset(); tcp_mask_.reset(); inner_socket_.reset(); tcp_.reset();
                     if (timeout) co_return ConnectResult::timeout;
                     if (auto const* next=pick_ech_retry(retry_wire)) { active_ech=next; continue; }
                     break;

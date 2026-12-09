@@ -412,18 +412,18 @@ export namespace relay {
             -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto prepare_vless_inbound(std::string_view certificate, std::string_view key,
             std::span<std::string const> users, bool vision = false, std::optional<RealityInbound> reality = {},
-            std::span<std::string const> names = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<xhttp::Profile> xhttp = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, std::string_view decryption = {}) -> std::expected<void, std::string>;
+            std::span<std::string const> names = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<xhttp::Profile> xhttp = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, std::string_view decryption = {}, std::optional<net::finalmask::Config> finalmask = {}) -> std::expected<void, std::string>;
         // Configure once; matching keys share a process-lifetime replay table.
         [[nodiscard]] auto prepare_shadowsocks_inbound(std::span<std::uint8_t const> key,
             std::span<ShadowsocksUserKey const> users = {}, ShadowsocksCipher cipher = ShadowsocksCipher::aes, std::optional<config::InboundMultiplexConfig> multiplex = {}) -> std::expected<void, std::string>;
         [[nodiscard]] auto wrap_outbound_multiplex(std::size_t outbound_index, config::MultiplexConfig const& cfg) -> std::expected<void, std::string>;
         [[nodiscard]] auto add_trojan(std::string_view host, std::uint16_t port, std::string_view password_file,
             std::string_view server_name, std::string_view ca_file, TlsKeyExchange exchange = TlsKeyExchange::x25519,
-            std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {})
+            std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}, std::optional<net::finalmask::Config> finalmask = {})
             -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_anytls(std::string_view host, std::uint16_t port, std::string_view password_file,
             std::string_view server_name, std::string_view ca_file, TlsKeyExchange exchange = TlsKeyExchange::x25519,
-            std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, AnyTlsOptions pool = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {})
+            std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, AnyTlsOptions pool = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}, std::optional<net::finalmask::Config> finalmask = {})
             -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_snell(config::SnellOutbound const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_hysteria2(std::string_view host, std::uint16_t port, std::string_view password_file, std::string_view server_name,
@@ -448,7 +448,7 @@ export namespace relay {
             TlsFingerprint fingerprint = TlsFingerprint::native, std::string_view cc = "cubic", bool udp_over_stream = false,
             std::uint32_t heartbeat_ms = 10000, std::uint32_t handshake_ms = 10000, std::uint32_t idle_ms = 60000,
             std::size_t native_bytes = 8 * 1024 * 1024, std::optional<std::size_t> bootstrap = {},
-            std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, bool zero_rtt_handshake = false) -> std::expected<std::size_t, std::string>;
+            std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, bool zero_rtt_handshake = false, std::optional<net::finalmask::Config> finalmask = {}) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_masque(std::string_view host, std::uint16_t port, std::string_view authority, std::string_view bearer_file,
             std::string_view server_name, std::string_view ca_file, TlsKeyExchange exchange = TlsKeyExchange::x25519,
             TlsFingerprint fingerprint = TlsFingerprint::native, std::uint32_t handshake_ms = 10000, std::uint32_t idle_ms = 300000,

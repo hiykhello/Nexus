@@ -145,6 +145,7 @@ export namespace config {
         QuicEchOptions ech;
         utility::IndirectOptional<HttpUpgradeTransport> transport; utility::IndirectOptional<GrpcTransport> grpc; utility::IndirectOptional<MultiplexConfig> multiplex;
         OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn;
+        utility::IndirectOptional<net::finalmask::Config> finalmask;
     };
     using TrojanOutbound=PasswordTlsOutbound;
     struct NamedTrojanOutbound { std::string name; TrojanOutbound config; };
@@ -184,6 +185,7 @@ export namespace config {
         QuicEchOptions ech;
         std::vector<std::string> alpn;
         bool zero_rtt_handshake=false;
+        utility::IndirectOptional<net::finalmask::Config> finalmask;
     };
     struct NamedTuicOutbound {std::string name;TuicOutbound config;};
     struct MasqueOutbound {

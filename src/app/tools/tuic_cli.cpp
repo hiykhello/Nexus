@@ -54,6 +54,16 @@ namespace cli::tuic_enabled {
                               cfg.congestion_control == "reno" ? tuic::CongestionControl::reno :
                               tuic::CongestionControl::cubic;
         profile->options.zero_rtt_handshake = cfg.zero_rtt_handshake;
+        if (cfg.finalmask && cfg.finalmask->has_udp()) {
+            profile->options.finalmask_udp = cfg.finalmask->udp;
+            for (auto& entry : profile->options.finalmask_udp) {
+                if (entry.kind == net::finalmask::UdpMaskKind::salamander && !entry.salamander.password_file.empty()) {
+                    auto pw = rulefile::read_password_file(entry.salamander.password_file);
+                    if (!pw) return std::unexpected("TUIC finalmask salamander password: " + pw.error());
+                    entry.salamander.password = std::move(*pw);
+                }
+            }
+        }
         for (auto const& u : cfg.users) {
             auto raw_uuid = rulefile::read_password_file(u.uuid_file);
             if (!raw_uuid) return std::unexpected("TUIC UUID: " + raw_uuid.error());

@@ -63,7 +63,8 @@ export namespace cli {
                 a.bootstrap_index == b.bootstrap_index && same_opt(a.detour, b.detour, eq) && a.detour_index == b.detour_index &&
                 a.tcp_options == b.tcp_options && a.tcp_fast_open == b.tcp_fast_open && same_ech(a.ech, b.ech) &&
                 same_opt(a.transport, b.transport, same_http_upgrade) && same_opt(a.grpc, b.grpc, same_grpc) &&
-                same_opt(a.multiplex, b.multiplex, eq) && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn;
+                same_opt(a.multiplex, b.multiplex, eq) && a.tls_fragment == b.tls_fragment && a.alpn == b.alpn &&
+                same_opt(a.finalmask, b.finalmask, eq);
         }
         inline auto same_masque_client(config::MasqueClientEndpoint const& a, config::MasqueClientEndpoint const& b) noexcept -> bool { return a == b; }
         inline auto same_masque_server(config::MasqueServerEndpoint const& a, config::MasqueServerEndpoint const& b) noexcept -> bool { return a == b; }
@@ -169,7 +170,7 @@ export namespace cli {
                         a.bootstrap_resolver == b.bootstrap_resolver && a.detour == b.detour &&
                         a.bootstrap_index == b.bootstrap_index && a.detour_index == b.detour_index &&
                         a.tcp_options == b.tcp_options && same_ech(a.ech, b.ech) && a.alpn == b.alpn &&
-                        a.zero_rtt_handshake == b.zero_rtt_handshake;
+                        a.zero_rtt_handshake == b.zero_rtt_handshake && a.finalmask == b.finalmask;
                 }, [](auto const& x) { return x.detour_index; }, [](auto const& x) { return x.bootstrap_index; })) != 0) return r > 0;
             if ((r = chk(running.masque_outbounds, candidate.masque_outbounds,
                 [](auto const& a, auto const& b) noexcept {

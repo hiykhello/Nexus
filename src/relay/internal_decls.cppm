@@ -30,7 +30,7 @@ import :session_interface;
 
 namespace relay {
 #ifdef NEXUS_ENABLE_VLESS
-    auto make_vless_inbound_factory(std::string_view certificate, std::string_view key, std::span<std::string const> users, bool vision, std::optional<RealityInbound> reality, std::span<std::string const> names, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, InboundTlsRuntime const& tls_rt = {}, std::string_view decryption = {})
+    auto make_vless_inbound_factory(std::string_view certificate, std::string_view key, std::span<std::string const> users, bool vision, std::optional<RealityInbound> reality, std::span<std::string const> names, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, InboundTlsRuntime const& tls_rt = {}, std::string_view decryption = {}, std::optional<net::finalmask::Config> finalmask = {})
         -> std::expected<InboundFactory, std::string>;
     auto make_vless_factory(std::string_view host, std::uint16_t port, std::string_view uuid_file,
         std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms, TcpSocketOptions tcp_options = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, bool packetaddr = false, bool fixed_udp = false, std::span<std::array<std::uint8_t, 32> const> pins = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}, std::string_view encryption = {}, std::optional<net::finalmask::Config> finalmask = {}) -> std::expected<TunnelFactory, std::string>;
@@ -60,13 +60,13 @@ namespace relay {
 #endif
 #ifdef NEXUS_ENABLE_TROJAN
     auto make_trojan_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view,
-        TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}) -> std::expected<TunnelFactory, std::string>;
+        TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}, std::optional<net::finalmask::Config> finalmask = {}) -> std::expected<TunnelFactory, std::string>;
     auto make_trojan_inbound_factory(std::string_view, std::string_view, std::span<std::string const>, std::span<std::string const>, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, std::optional<config::FallbackTarget> fallback = {}, std::span<std::pair<std::string, config::FallbackTarget> const> fallback_for_alpn = {}, InboundTlsRuntime const& tls_rt = {})
         -> std::expected<InboundFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_ANYTLS
     auto make_anytls_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view,
-        TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, AnyTlsOptions, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}) -> std::expected<TunnelFactory, std::string>;
+        TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, AnyTlsOptions, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, bool dns_available = false, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {}, std::optional<net::finalmask::Config> finalmask = {}) -> std::expected<TunnelFactory, std::string>;
     auto make_anytls_inbound_factory(std::string_view, std::string_view, std::span<std::string const>, std::span<std::string const>, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, InboundTlsRuntime const& tls_rt = {})
         -> std::expected<InboundFactory, std::string>;
 #endif
@@ -82,7 +82,7 @@ namespace relay {
 #ifdef NEXUS_ENABLE_TUIC
     auto make_tuic_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, std::string_view,
         TlsKeyExchange, TlsFingerprint, std::string_view, bool, std::uint32_t, std::uint32_t, std::uint32_t, std::size_t,
-        std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, QuicEchOptions const&, bool, std::span<std::array<std::uint8_t, 32> const> pins = {}, bool zero_rtt_handshake = false) -> std::expected<TunnelFactory, std::string>;
+        std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, QuicEchOptions const&, bool, std::span<std::array<std::uint8_t, 32> const> pins = {}, bool zero_rtt_handshake = false, std::optional<net::finalmask::Config> = {}) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_MASQUE_OUTBOUND
     auto make_masque_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, std::string_view,

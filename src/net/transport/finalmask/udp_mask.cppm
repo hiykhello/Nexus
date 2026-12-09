@@ -378,6 +378,12 @@ export namespace net::finalmask {
             return port_.transmitted(token, now);
         }
 
+        auto mtu_rejected(std::uint64_t token, net::DatagramClock::time_point now) -> std::expected<void, Failure>
+            requires requires(Port& p) { p.mtu_rejected(token, now); } {
+            if (token == kNoiseToken) return {};
+            return port_.mtu_rejected(token, now);
+        }
+
         auto receive(corosio::endpoint const& peer, std::span<std::uint8_t const> packet,
             net::DatagramClock::time_point now) -> std::expected<void, Failure> {
             if (pipeline_.empty()) return port_.receive(peer, packet, now);
@@ -385,12 +391,12 @@ export namespace net::finalmask {
             return port_.receive(peer, scratch_, now);
         }
 
-        auto send(std::span<std::uint8_t> output, net::DatagramClock::time_point now)
+        auto output(std::span<std::uint8_t> buf, net::DatagramClock::time_point now)
             -> std::expected<std::optional<net::DatagramOutput>, Failure> {
             if (!pending_noise_.empty()) {
                 auto const& pkt = pending_noise_.front();
-                if (pkt.size() <= output.size()) {
-                    std::copy(pkt.begin(), pkt.end(), output.begin());
+                if (pkt.size() <= buf.size()) {
+                    std::copy(pkt.begin(), pkt.end(), buf.begin());
                     auto const sz = pkt.size();
                     pending_noise_.pop_front();
                     return net::DatagramOutput{last_peer_, sz, kNoiseToken};
@@ -398,18 +404,29 @@ export namespace net::finalmask {
                 pending_noise_.pop_front();
             }
             auto const overhead = pipeline_.overhead_bytes();
-            if (output.size() <= overhead) return std::optional<net::DatagramOutput>{};
-            auto inner = port_.send(output.first(output.size() - overhead), now);
+            if (buf.size() <= overhead) return std::optional<net::DatagramOutput>{};
+            auto inner = port_.output(buf.first(buf.size() - overhead), now);
             if (!inner || !*inner) return inner;
             last_peer_ = (*inner)->peer;
             auto noise = pipeline_.collect_noise_packets(now);
             for (auto& n : noise) pending_noise_.push_back(std::move(n));
             if (pipeline_.empty()) return inner;
-            if (!pipeline_.encode(output.first((*inner)->size), scratch_) || scratch_.size() > output.size())
+            if (!pipeline_.encode(buf.first((*inner)->size), scratch_) || scratch_.size() > buf.size())
                 return std::optional<net::DatagramOutput>{};
-            std::copy(scratch_.begin(), scratch_.end(), output.begin());
+            std::copy(scratch_.begin(), scratch_.end(), buf.begin());
             (*inner)->size = scratch_.size();
             return inner;
+        }
+
+        auto output_batch(std::span<std::uint8_t> buf, net::DatagramClock::time_point now)
+            -> std::expected<std::optional<net::DatagramBatchOutput>, Failure>
+            requires requires(Port& p) { p.output_batch(buf, now); } {
+            if (pipeline_.empty()) return port_.output_batch(buf, now);
+            auto single = output(buf.first(std::min<std::size_t>(buf.size(), 1500u)), now);
+            if (!single) return std::unexpected(std::move(single.error()));
+            if (!*single) return std::optional<net::DatagramBatchOutput>{};
+            auto const& p = **single;
+            return net::DatagramBatchOutput{p.peer, p.size, static_cast<std::uint16_t>(p.size), p.token, p.mtu_probe, p.mtu_recoverable};
         }
     };
 }

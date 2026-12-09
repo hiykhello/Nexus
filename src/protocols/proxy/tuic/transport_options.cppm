@@ -1,6 +1,7 @@
 export module tuic.transport_options;
 import std;
 import tuic.wire;
+export import net.finalmask_config;
 import ngtcp2;
 
 export namespace tuic {
@@ -27,6 +28,7 @@ export namespace tuic {
         bool udp_over_stream = false;
         bool zero_rtt_handshake = false;
         std::chrono::milliseconds auth_timeout{5000};
+        std::vector<net::finalmask::UdpMaskEntry> finalmask_udp{};
         auto valid() const noexcept -> bool {
             return handshake_timeout.count() > 0 && handshake_timeout <= std::chrono::hours(1) &&
                 idle_timeout.count() > 0 && idle_timeout <= std::chrono::hours(24) &&

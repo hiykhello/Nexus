@@ -160,7 +160,7 @@ namespace {
             last_received.assign(packet.begin(), packet.end());
             return {};
         }
-        auto send(std::span<std::uint8_t> out, net::DatagramClock::time_point)
+        auto output(std::span<std::uint8_t> out, net::DatagramClock::time_point)
             -> std::expected<std::optional<net::DatagramOutput>, Failure> {
             if (!has_outbound || to_send.size() > out.size()) return std::optional<net::DatagramOutput>{};
             std::copy(to_send.begin(), to_send.end(), out.begin());
@@ -240,13 +240,13 @@ auto main() -> int {
         fm::FinalMaskDatagramPort<MockPort> port(mock, *pipe);
         std::array<std::uint8_t, 512> buf{};
         auto now = net::DatagramClock::now();
-        auto sent = port.send(buf, now);
+        auto sent = port.output(buf, now);
         if (!sent || !*sent || (*sent)->size != payload.size() + 25 || (*sent)->token != 42) return 18;
         if (!port.transmitted((*sent)->token, now) || mock.tx_acked != 42) return 19;
         if (!port.receive(mock.peer, std::span(buf).first((*sent)->size), now) || mock.last_received != payload) return 20;
         // Next two sends should emit the 2 queued noise packets wrapped in outer DTLS + WireGuard!
-        auto n1 = port.send(buf, now);
-        auto n2 = port.send(buf, now);
+        auto n1 = port.output(buf, now);
+        auto n2 = port.output(buf, now);
         if (!n1 || !*n1 || (*n1)->size != 4 + 13 + 4 || buf[0] != 0x04) return 21;
         if (!n2 || !*n2 || (*n2)->size < 16 + 13 + 4 || (*n2)->size > 24 + 13 + 4) return 22;
         // Short salamander PSK must fail cleanly.

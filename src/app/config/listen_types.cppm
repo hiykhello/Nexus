@@ -201,6 +201,7 @@ export namespace config {
         std::vector<std::string> alpn;
         bool cert_hot_reload = false;
         bool zero_rtt_handshake = false;
+        std::optional<net::finalmask::Config> finalmask;
     };
     struct FixedUdpInbound {
         std::string listen_host, target_host;
