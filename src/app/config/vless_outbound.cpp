@@ -14,6 +14,7 @@ namespace config {
     auto parse_alpn_list(Node const&,std::vector<std::string>&) -> std::expected<void,std::string>;
     auto parse_vless_transport(Node const&,bool) -> std::expected<std::variant<HttpUpgradeTransport,GrpcTransport,xhttp::Profile>,std::string>;
     auto parse_outbound_multiplex(Node const&) -> std::expected<MultiplexConfig,std::string>;
+    auto parse_finalmask(Node const&) -> std::expected<net::finalmask::Config,std::string>;
 
     auto validate_vless_encryption_spec(std::string_view spec, bool is_client) -> std::expected<bool, std::string> {
         if (spec.empty() || spec == "none") return false;
@@ -112,6 +113,11 @@ namespace config {
                 auto parsed = parse_outbound_multiplex(child);
                 if (!parsed) return std::unexpected(parsed.error());
                 result.multiplex = std::move(*parsed);
+            } else if (child.name == "finalmask") {
+                if (result.finalmask) return error("duplicate vless finalmask");
+                auto parsed = parse_finalmask(child);
+                if (!parsed) return std::unexpected(parsed.error());
+                result.finalmask.emplace(std::move(*parsed));
             } else if (child.name == "authentication") {
                 if (auth_seen || child.tag || !child.arguments.empty() || !child.properties.empty() || child.children.size()!=1 ||
                     child.children.front().name!="uuid-file") return error("vless requires one uuid-file");

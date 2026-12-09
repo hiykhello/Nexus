@@ -23,6 +23,7 @@ import net.stream_relay;
 import net.tcp_connect;
 import net.tcp_fast_open_stream;
 import net.unified_stream;
+import net.finalmask_tcp;
 import quic.ech_config;
 import :quic_ech;
 #ifdef NEXUS_TEST_TUNNEL_PROFILE
@@ -108,7 +109,8 @@ namespace relay {
             LowerStream lower_stream_{lower_.tunnel};
             std::optional<io::tcp_socket> tcp_;
             std::unique_ptr<net::FastOpenStream> fast_;
-            Socket socket_;
+            Socket inner_socket_, socket_;
+            std::unique_ptr<net::finalmask::TcpMaskStream<Socket>> tcp_mask_;
             std::unique_ptr<tls::detail::ClientConnection<Socket>> owner_;
             std::unique_ptr<Client> client_;
             std::unique_ptr<Relay> relay_;
@@ -126,8 +128,18 @@ namespace relay {
                 if (!hs) return std::unexpected(mode_ == Mode::layered ? TunnelConnectResult::failed : TunnelConnectResult::retryable);
                 return std::move(*hs);
             }
+            template<class Underlying>
+            auto bind_transport(Underlying& underlying) -> void {
+                if (auto fm = profile_.finalmask_tcp(); !fm.empty()) {
+                    inner_socket_.bind(underlying);
+                    tcp_mask_ = std::make_unique<net::finalmask::TcpMaskStream<Socket>>(inner_socket_, fm);
+                    socket_.bind(*tcp_mask_);
+                } else {
+                    socket_.bind(underlying);
+                }
+            }
             auto reset_attempt() noexcept -> void {
-                client_.reset(); owner_.reset(); socket_.reset(); tcp_.reset(); fast_.reset();
+                client_.reset(); owner_.reset(); socket_.reset(); tcp_mask_.reset(); inner_socket_.reset(); tcp_.reset(); fast_.reset();
             }
             auto connect_tls(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 std::optional<quic::EchConfig> ech;
@@ -140,7 +152,7 @@ namespace relay {
                 auto const* ech_ptr = ech ? &*ech : nullptr;
                 if (mode_ == Mode::layered) {
                     if (!lower_.tunnel && !lower_.factory) co_return TunnelConnectResult::failed;
-                    socket_.bind(lower_stream_);
+                    bind_transport(lower_stream_);
                     LowerConnector::Candidates candidates;
                     for (;;) {
                         if (lower_.factory) {
@@ -189,7 +201,7 @@ namespace relay {
                     auto hs = make_handshake(deadline, ech_ptr);
                     if (!hs) co_return TunnelConnectResult::failed;
                     fast_ = std::make_unique<net::FastOpenStream>(context_, std::move(*resolved), deadline, tcp_options_);
-                    socket_.bind(*fast_);
+                    bind_transport(*fast_);
                     owner_ = std::make_unique<tls::detail::ClientConnection<Socket>>(socket_, std::move(*hs));
                     auto connected = co_await owner_->start();
                     if (stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
@@ -226,7 +238,7 @@ namespace relay {
                         continue;
                     }
                     platform::tune_tcp_low_latency(tcp_->native_handle());
-                    socket_.bind(*tcp_);
+                    bind_transport(*tcp_);
                     owner_ = std::make_unique<tls::detail::ClientConnection<Socket>>(socket_, std::move(*hs));
                     auto connected = co_await owner_->start();
                     if (stop_.stop_requested() || session_.closed) { reset_attempt(); co_return TunnelConnectResult::failed; }
@@ -324,6 +336,7 @@ namespace relay {
                 if (vision_relay_) vision_relay_->cancel();
                 if (client_) client_->cancel();
                 if (owner_) owner_->cancel();
+                if (tcp_mask_) tcp_mask_->cancel();
                 if (tcp_) tcp_->cancel();
                 if (fast_) fast_->cancel();
                 lower_.cancel();
@@ -404,7 +417,7 @@ namespace relay {
     }
 
     auto make_vless_factory(std::string_view host, std::uint16_t port, std::string_view uuid_file,
-                            std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms, TcpSocketOptions tcp_options, std::optional<HttpUpgradeTransport> transport, std::optional<GrpcTransport> grpc, bool fast_open, TlsFingerprint fingerprint, std::optional<std::uint16_t> record_size_limit, bool packetaddr, bool fixed_udp, std::span<std::array<std::uint8_t, 32> const> pins, QuicEchOptions const& ech, bool dns_available, config::OutboundTlsFragment const& tls_fragment, std::span<std::string const> alpn, std::string_view encryption)
+                            std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms, TcpSocketOptions tcp_options, std::optional<HttpUpgradeTransport> transport, std::optional<GrpcTransport> grpc, bool fast_open, TlsFingerprint fingerprint, std::optional<std::uint16_t> record_size_limit, bool packetaddr, bool fixed_udp, std::span<std::array<std::uint8_t, 32> const> pins, QuicEchOptions const& ech, bool dns_available, config::OutboundTlsFragment const& tls_fragment, std::span<std::string const> alpn, std::string_view encryption, std::optional<net::finalmask::Config> finalmask)
         -> std::expected<TunnelFactory, std::string> {
         if (packetaddr && fixed_udp) return std::unexpected("conflicting VLESS packet encodings");
         if ((packetaddr || fixed_udp) && (vision || grpc))
@@ -433,6 +446,7 @@ namespace relay {
         config.key_exchange = group;
         config.vision = vision; config.transport = std::move(transport); config.fingerprint = fingerprint; config.record_size_limit = record_size_limit;
         config.encryption.assign(encryption);
+        if (finalmask && !finalmask->empty()) config.finalmask.emplace(std::move(*finalmask));
         if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id, reality->mldsa65_verify};
         config.packetaddr = packetaddr; config.fixed_udp = fixed_udp;
         if (!pins.empty() || !alpn.empty() || tls_fragment.enabled || tls_fragment.record_fragment) {

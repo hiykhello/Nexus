@@ -136,7 +136,9 @@ namespace cli {
             auto const& outbound=named.config;
             std::optional<relay::Reality> reality;
             if (outbound.reality) reality=relay::Reality{outbound.reality->public_key,outbound.reality->short_id,outbound.reality->mldsa65_verify};
-            auto prepared=server.add_vless(outbound.host,outbound.port,outbound.uuid_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),outbound.bootstrap_index,reality,outbound.vision,outbound.connect_timeout_ms,outbound.effective_tcp_options(),outbound.transport,outbound.grpc,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.packetaddr,outbound.fixed_udp,outbound.xhttp,outbound.effective_certificate_sha256(),outbound.effective_ech(),outbound.effective_tls_fragment(),outbound.effective_alpn(),outbound.encryption);
+            std::optional<net::finalmask::Config> fm;
+            if (outbound.finalmask) fm = *outbound.finalmask;
+            auto prepared=server.add_vless(outbound.host,outbound.port,outbound.uuid_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),outbound.bootstrap_index,reality,outbound.vision,outbound.connect_timeout_ms,outbound.effective_tcp_options(),outbound.transport,outbound.grpc,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.packetaddr,outbound.fixed_udp,outbound.xhttp,outbound.effective_certificate_sha256(),outbound.effective_ech(),outbound.effective_tls_fragment(),outbound.effective_alpn(),outbound.encryption,std::move(fm));
             if (!prepared) { return std::unexpected("configuration: "+prepared.error()); }
             if (outbound.multiplex && outbound.multiplex->enabled) {
                 if (auto wrapped=server.wrap_outbound_multiplex(*prepared,*outbound.multiplex); !wrapped)

@@ -19,6 +19,7 @@ import httpupgrade;
 import platform.ip_address;
 import platform.os_fs;
 import quic.ech_config;
+import net.finalmask_config;
 
 export namespace vless::detail {
     // Prepared once before accepting clients. The CA bundle is a shared immutable snapshot; every
@@ -30,6 +31,7 @@ export namespace vless::detail {
             std::vector<std::string> custom_alpn;
             std::shared_ptr<crypto::Mldsa65Public const> reality_mldsa65_verify;
             std::shared_ptr<vless::encryption::ClientContext> encryption;
+            net::finalmask::Config finalmask{};
         };
         std::string host;
         std::uint16_t port;
@@ -60,6 +62,10 @@ export namespace vless::detail {
         }
         [[nodiscard]] auto encryption_context() const noexcept -> std::shared_ptr<vless::encryption::ClientContext> {
             return extras ? extras->encryption : nullptr;
+        }
+        [[nodiscard]] auto finalmask_tcp() const noexcept -> std::span<net::finalmask::TcpMaskEntry const> {
+            return extras ? std::span<net::finalmask::TcpMaskEntry const>{extras->finalmask.tcp}
+                          : std::span<net::finalmask::TcpMaskEntry const>{};
         }
 
         [[nodiscard]] static auto is_low_order_x25519(std::array<std::uint8_t,32> const& key) noexcept -> bool {
@@ -341,7 +347,8 @@ export namespace vless::detail {
                 if (!parsed_mldsa) return std::unexpected("invalid Reality ML-DSA-65 verify key");
                 reality_mldsa65=std::make_shared<crypto::Mldsa65Public>(std::move(*parsed_mldsa));
             }
-            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment || reality_mldsa65 || enc_ctx) {
+            bool const has_finalmask = config.finalmask && !config.finalmask->empty();
+            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment || reality_mldsa65 || enc_ctx || has_finalmask) {
                 profile.extras.emplace(Extras{
                     .certificate_pins={pins.begin(), pins.end()},
                     .tls_fragment={
@@ -354,6 +361,7 @@ export namespace vless::detail {
                     .custom_alpn={alpn.begin(), alpn.end()},
                     .reality_mldsa65_verify=std::move(reality_mldsa65),
                     .encryption=std::move(enc_ctx),
+                    .finalmask=has_finalmask ? *config.finalmask : net::finalmask::Config{},
                 });
             }
             if (config.transport) {

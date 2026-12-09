@@ -4,6 +4,7 @@ import std;
 import platform.ip_address;
 import quic.receive_windows;
 import xhttp.config;
+export import net.finalmask_config;
 import config.extra_types;
 import config.tun_types;
 
@@ -90,6 +91,7 @@ export namespace config {
         std::vector<std::string> alpn;
         bool cert_hot_reload = false;
         std::string decryption;
+        std::optional<net::finalmask::Config> finalmask;
     };
     struct ShadowsocksUser { std::string name, key_file; };
     struct ShadowsocksInbound {

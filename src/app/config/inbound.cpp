@@ -13,6 +13,7 @@ namespace config {
     auto parse_vless_transport(g::KdlNode const&, bool)
         -> std::expected<std::variant<HttpUpgradeTransport, GrpcTransport, xhttp::Profile>, std::string>;
     auto validate_vless_encryption_spec(std::string_view, bool) -> std::expected<bool, std::string>;
+    auto parse_finalmask(g::KdlNode const&) -> std::expected<net::finalmask::Config, std::string>;
     auto parse_masque_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
     auto parse_snell_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
     auto parse_hysteria2_inbound(g::KdlNode const&) -> std::expected<InboundConfig, std::string>;
@@ -348,6 +349,10 @@ namespace config {
                 auto active = validate_vless_encryption_spec(*value, false);
                 if (!active) return std::unexpected(active.error());
                 if (*active) vless.decryption = *value; dec_seen = true;
+            } else if (child.name == "finalmask" && *type == "vless") {
+                if (vless.finalmask) return error("duplicate vless inbound finalmask");
+                auto parsed = parse_finalmask(child); if (!parsed) return std::unexpected(parsed.error());
+                vless.finalmask = std::move(*parsed);
             } else if (child.name == "authentication" && *type == "vless") {
                 if (auth_seen || child.tag || !child.arguments.empty() || !child.properties.empty())
                     return error("invalid vless authentication");

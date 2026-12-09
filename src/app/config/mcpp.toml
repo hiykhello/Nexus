@@ -30,7 +30,7 @@ sources = [
     "dns_predefined.cppm", "routing.cppm", "config.cpp",
     "workers.cpp", "providers.cpp", "shadowsocks.cpp", "inbound.cpp", "user_limits.cpp",
     "http_clients.cpp", "state_options.cpp", "extra_parse.cpp", "groups.cpp", "reload.cpp",
-    "vless_outbound.cpp", "dns.cpp", "dns_fakeip.cpp", "dns_rule.cpp", "dial.cpp",
+    "vless_outbound.cpp", "finalmask.cpp", "dns.cpp", "dns_fakeip.cpp", "dns_rule.cpp", "dial.cpp",
     "dependencies.cpp", "trojan.cpp", "anytls.cpp", "hysteria2.cpp", "snell.cpp",
     "tcp_proxy.cpp", "masque.cpp", "httpupgrade.cpp", "grpc.cpp", "mux.cpp", "tun.cpp",
     "endpoints.cpp", "endpoints_tailscale.cpp", "endpoints_vpn.cpp",

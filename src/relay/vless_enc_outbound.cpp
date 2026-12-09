@@ -22,6 +22,7 @@ import net.socket_stream;
 import net.tcp_connect;
 import net.tcp_fast_open_stream;
 import net.unified_stream;
+import net.finalmask_tcp;
 import quic.ech_config;
 import :quic_ech;
 
@@ -126,7 +127,8 @@ namespace relay {
             EncDetourStream lower_stream_{lower_.tunnel};
             std::optional<io::tcp_socket> tcp_;
             std::unique_ptr<net::FastOpenStream> fast_;
-            Socket socket_;
+            Socket inner_socket_, socket_;
+            std::unique_ptr<net::finalmask::TcpMaskStream<Socket>> tcp_mask_;
             std::unique_ptr<tls::detail::ClientConnection<Socket>> owner_;
             std::optional<net::SocketByteStream<Socket>> raw_stream_;
             std::unique_ptr<websocket::VlessByteStream<Socket>> tls_stream_;
@@ -148,9 +150,20 @@ namespace relay {
                 return std::move(*hs);
             }
 
+            template<class Underlying>
+            auto bind_transport(Underlying& underlying) -> void {
+                if (auto fm = profile_.finalmask_tcp(); !fm.empty()) {
+                    inner_socket_.bind(underlying);
+                    tcp_mask_ = std::make_unique<net::finalmask::TcpMaskStream<Socket>>(inner_socket_, fm);
+                    socket_.bind(*tcp_mask_);
+                } else {
+                    socket_.bind(underlying);
+                }
+            }
+
             auto reset_attempt() noexcept -> void {
                 relay_.reset(); client_.reset(); enc_stream_.reset(); enc_lower_ = {};
-                tls_stream_.reset(); raw_stream_.reset(); owner_.reset(); socket_.reset(); tcp_.reset(); fast_.reset();
+                tls_stream_.reset(); raw_stream_.reset(); owner_.reset(); socket_.reset(); tcp_mask_.reset(); inner_socket_.reset(); tcp_.reset(); fast_.reset();
             }
 
             auto negotiate_layers(Clock::time_point deadline, quic::EchConfig const* ech_ptr) -> capy::task<TunnelConnectResult> {
@@ -199,7 +212,7 @@ namespace relay {
                 auto const* ech_ptr = ech ? &*ech : nullptr;
                 if (mode_ == Mode::layered) {
                     if (!lower_.tunnel && !lower_.factory) co_return TunnelConnectResult::failed;
-                    socket_.bind(lower_stream_);
+                    bind_transport(lower_stream_);
                     LowerConnector::Candidates candidates;
                     for (;;) {
                         if (lower_.factory) {
@@ -231,7 +244,7 @@ namespace relay {
                 }
                 if (mode_ == Mode::fast_open) {
                     fast_ = std::make_unique<net::FastOpenStream>(context_, std::move(*resolved), deadline, tcp_options_);
-                    socket_.bind(*fast_);
+                    bind_transport(*fast_);
                     auto res = co_await negotiate_layers(deadline, ech_ptr);
                     co_return res == TunnelConnectResult::connected ? res
                         : (res == TunnelConnectResult::timeout || Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed);
@@ -262,7 +275,7 @@ namespace relay {
                         continue;
                     }
                     platform::tune_tcp_low_latency(tcp_->native_handle());
-                    socket_.bind(*tcp_);
+                    bind_transport(*tcp_);
                     auto res = co_await negotiate_layers(deadline, ech_ptr);
                     if (res == TunnelConnectResult::connected) co_return res;
                     reset_attempt();
@@ -319,6 +332,7 @@ namespace relay {
                 if (enc_stream_) enc_stream_->cancel();
                 if (tls_stream_) tls_stream_->cancel();
                 if (owner_) owner_->cancel();
+                if (tcp_mask_) tcp_mask_->cancel();
                 if (tcp_) tcp_->cancel();
                 if (fast_) fast_->cancel();
                 lower_.cancel();

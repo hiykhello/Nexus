@@ -9,6 +9,7 @@ import rules;
 export import dns.policy;
 export import quic.receive_windows;
 export import xhttp.config;
+export import net.finalmask_config;
 export import config.extra_types;
 export import config.dns_extra_types;
 export import config.group_types;
@@ -84,6 +85,7 @@ export namespace config {
         utility::IndirectOptional<xhttp::Profile> xhttp;
         utility::IndirectOptional<MultiplexConfig> multiplex;
         std::string encryption;
+        utility::IndirectOptional<net::finalmask::Config> finalmask;
 
         [[nodiscard]] auto effective_tcp_options() const noexcept -> TcpSocketOptions const& {
             static TcpSocketOptions const kDefault{};
